@@ -41,6 +41,7 @@ from . import (
     link,
     mail,
     market,
+    nearby,
     options,
     outcomes,
     outlook,
@@ -58,6 +59,7 @@ from . import (
     update,
     words,
     workday,
+    worksearch,
     workspace,
 )
 from . import score as scoring
@@ -278,6 +280,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # The deadline, pay, skills' ages and rarity, with what pay and rarity add to the priority.
     context = context or signals.alone(cfg, date.fromisoformat(today))
     signals.apply(job, signals.read(dict(row), cfg, context, ROOT / job["app_folder"] if job["app_folder"] else None))
+    # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
+    # role, which names no place to measure, and for a place the list doesn't have.
+    job["miles"] = nearby.distance(job["location"], cfg.get("location") or {}) if job["location_kind"] != "remote" else None
     if job["status"] not in NOT_SENT:
         job["blockers"], job["decide_soon"] = [], False
     return job
@@ -693,7 +698,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     orders = (_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
               + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                         bool(cfg.get("dashboard", {}).get("reach_out", True)))
-              + _gaps_order(gaps.view(conn, ROOT)))
+              + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg))
     return {
         "jobs": jobs,
         "stats": stats,
@@ -710,6 +715,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "before_send": cfg.get("dashboard", {}).get("before_send", []),
         # The currency [pay] compares ranges in, so the Prospects tab's lowest pay leaves another currency's alone.
         "pay_currency": pay.settings(cfg)["currency"],
+        # This week's work search against the rule, for the rail. None until a rule and a claim_start are set.
+        "work_search": worksearch.this_week(conn, cfg),
         "usage": claude_code.usage(conn),
         "tasks": tasks.latest(conn),
         # Runs this workspace can't start at all yet, with why, so their buttons say so instead of being pressed.
@@ -1082,6 +1089,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(market.view(conn, load_config()))
                 finally:
                     conn.close()
+            if path in ("/api/work-search", "/api/work-search.csv"):
+                conn = connect()
+                try:
+                    if path == "/api/work-search":
+                        return self._json(worksearch.view(conn, load_config()))
+                    # With a byte-order mark, so a spreadsheet opens an employer's accented name as written.
+                    record = worksearch.csv_text(conn, load_config()).encode("utf-8-sig")
+                    return self._send(200, record, "text/csv; charset=utf-8",
+                                      {"Content-Disposition": f'attachment; filename="work-search-{date.today().isoformat()}.csv"'})
+                finally:
+                    conn.close()
             match = re.fullmatch(rf"/api/job/{JOB_ID}", path)
             if match:
                 conn = connect()
@@ -1190,6 +1208,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._update(conn, cfg, body.get("switch") is True)
             if path == "/api/industries/outlook":
                 outlook.start(cfg, str(body.get("name") or ""))
+                return self._json({"ok": True}, 202)
+            if path == "/api/work-search/log":
+                if IS_EXAMPLE:
+                    raise ValueError("This is the demo, so nothing is logged. Point PYRITE_HOME at your own workspace to keep yours.")
+                item = body.get("id")
+                if item:
+                    worksearch.update(conn, item, body)
+                    found: dict[str, Any] = {"ok": True}
+                else:
+                    found = worksearch.add(conn, body)
+                conn.commit()
+                return self._json(found)
+            if path == "/api/work-search/remove":
+                if IS_EXAMPLE:
+                    raise ValueError("This is the demo, so nothing is taken off.")
+                worksearch.remove(conn, body.get("id"), undo=body.get("undo") is True)
+                conn.commit()
+                return self._json({"ok": True})
+            if path == "/api/work-search/research":
+                worksearch.start(str(body.get("state") or ""))
                 return self._json({"ok": True}, 202)
             match = re.fullmatch(rf"/api/job/{JOB_ID}/culture", path)
             if match:
@@ -1476,6 +1514,7 @@ PROFILE_WRITES = {
     "/api/profile/backup": _back_up,
     "/api/profile/rescore": _rescore_now,
     "/api/gaps": _gap_question,
+    "/api/work-search/rule": worksearch.save_rule,
 }
 
 

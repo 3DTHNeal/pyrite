@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, deadline, quality, sources, store
+from . import backup, deadline, nearby, quality, sources, store
 from . import score as scoring
 from .store import (
     ACTIVE,
@@ -408,6 +408,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
 def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minutes: float = 45) -> dict[str, Any]:
     cfg = cfg or load_config()
     check_patterns(cfg)
+    # The Census list that measures miles from home, downloaded the first time home and radius_miles are both set.
+    unmeasured = nearby.ensure_for(cfg)
     started = now()
     run_id = conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
     if fresh:
@@ -447,6 +449,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
              "closed": 0, "reposted": 0, "redated": 0, "new_ids": []}
     if rescored:
         stats["rescored"] = rescored
+    if unmeasured:
+        stats["unmeasured"] = unmeasured
 
     # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
     # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
@@ -866,6 +870,7 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
     """
     cfg = cfg or load_config()
     check_patterns(cfg)
+    nearby.ensure_for(cfg)  # Best effort: without the list, places are judged by name alone, as they were before.
     kept = dropped = held = 0
     removed = []
     _fill_in_existing(conn, cfg)

@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, checks, claude_code, demo, discover, fill, outcomes, score, signals, store, words, workspace
+from . import __version__, checks, claude_code, demo, discover, fill, outcomes, score, signals, store, words, worksearch, workspace
 from .store import CODE_ROOT, ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
 # The tests and anything else that read these from here still find them.
@@ -894,6 +894,96 @@ def cmd_outreach(args, conn):
     print(f"{args.id} {job['company']} - {job['title']}: reached out.{when}")
 
 
+def _week_text(week: dict[str, Any], rule: dict[str, Any]) -> list[str]:
+    """One week of work search for a terminal: how it stands, then each activity."""
+    start, end = date.fromisoformat(week["start"]), date.fromisoformat(week["end"])
+    mark = "this week" if week["current"] else ("met" if week["met"] else ("short" if week["judged"] else ""))
+    lines = [f"{start:%a %b} {start.day} to {end:%a %b} {end.day}: {worksearch.week_line(week)}" + (f" ({mark})" if mark else "")]
+    for item in week["activities"]:
+        day = date.fromisoformat(item["day"])
+        who = ", ".join(part for part in (item["employer"], item["position"]) if part)
+        by = f"#{item['job_id']}" if item["job_id"] else item["id"].replace("logged-", "logged #")
+        lines.append(f"  {day:%a %b} {day.day}  {item['label']}" + (f": {words.plain(who)}" if who else "")
+                     + (f" ({words.plain(item['result'])})" if item["result"] else "") + f"  [{by}]")
+    return lines
+
+
+@_with_db
+def cmd_worksearch(args, conn):
+    """Work search for unemployment benefits: each week against your state's rule, logging what Pyrite can't see,
+    saving the record, and looking the rule up."""
+    from .claude_code import ClaudeFailed
+
+    cfg = load_config()
+    if store.IS_EXAMPLE and args.action in ("log", "remove", "undo", "rules"):
+        sys.exit("This is the fictional example, so nothing is logged or looked up. Point PYRITE_HOME at your own workspace.")
+    if args.action == "log":
+        try:
+            added = worksearch.add(conn, {"day": args.day or date.today().isoformat(), "kind": args.kind,
+                                          "employer": args.employer, "position": args.position, "method": args.how,
+                                          "contact": args.contact, "result": args.result, "note": args.note})
+        except ValueError as err:
+            sys.exit(str(err))
+        conn.commit()
+        print(f"Logged #{added['id']}: {worksearch.KINDS[args.kind][0]}." + (f" {added['note']}" if added["note"] else ""))
+        return
+    if args.action in ("remove", "undo"):
+        try:
+            worksearch.remove(conn, args.item, undo=args.action == "undo")
+        except ValueError as err:
+            sys.exit(str(err))
+        conn.commit()
+        print(f"Put back #{args.item}." if args.action == "undo" else f"Took #{args.item} off. `pyrite worksearch undo {args.item}` puts it back.")
+        return
+    if args.action == "export":
+        text = worksearch.csv_text(conn, cfg)
+        if args.item:
+            Path(args.item).write_text(text, encoding="utf-8-sig", newline="")
+            print(f"Saved the record to {args.item}.")
+        else:
+            sys.stdout.write(text)
+        return
+    if args.action == "rules":
+        if args.use:
+            try:
+                values = worksearch.use_found(worksearch.status()["report"], cfg)
+                worksearch.save_rule(values)
+            except ValueError as err:
+                sys.exit(str(err))
+            print("Saved the rule under [work_search] in search.toml.")
+            return
+        state = args.item or worksearch.state_for(cfg)[0]
+        if not state:
+            sys.exit("Name the state, as `pyrite worksearch rules Wisconsin`, or set home under [location] in search.toml.")
+        if not args.worker and worksearch.status()["state"] == "running":
+            sys.exit("The work search rule is already being looked up.")
+        try:
+            report = worksearch.run(conn, cfg, state)
+        except (ClaudeFailed, ValueError) as err:
+            sys.exit(str(err))
+        if _as_json(args):
+            _print_json(report)
+        else:
+            print(words.plain(worksearch.research_text(report)))
+        return
+    found = worksearch.view(conn, cfg)
+    if _as_json(args):
+        _print_json(found)
+        return
+    rule = found["rule"]
+    if rule["per_week"] is None:
+        print("No rule is set, so weeks aren't counted against one. `pyrite worksearch rules` looks yours up with Claude, "
+              "or set per_week under [work_search] in search.toml.")
+    else:
+        contacts = f", {rule['employer_contacts']} of them with employers" if rule["employer_contacts"] else ""
+        state = f" in {rule['state']}" if rule["state"] else ""
+        print(f"The rule{state}: {rule['per_week']} activities a week{contacts}, weeks starting "
+              f"{rule['week_starts'].capitalize()}." + ("" if rule["claim_start"] else " Set claim_start under [work_search] to count from your claim."))
+    for week in found["weeks"][:args.weeks]:
+        print()
+        print("\n".join(_week_text(week, rule)))
+
+
 @_with_db
 def cmd_add(args, conn):
     """Add a posting you found yourself, such as one from LinkedIn."""
@@ -1439,6 +1529,36 @@ def build_parser() -> argparse.ArgumentParser:
             description="Import earlier applications into your current workspace. Fill profile/seed.toml with your "
                         "entries first. Running this again skips applications already in the workspace.",
             epilog="See docs/setup.md for what goes into profile/seed.toml.").set_defaults(func=cmd_seed)
+    p = command("worksearch", "count your work search for unemployment benefits each week, against your state's rule",
+                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=textwrap.dedent("""                    examples:
+                      pyrite worksearch
+                      pyrite worksearch log --kind job_fair --employer "County job fair" --how "In person"
+                      pyrite worksearch log --kind application --day 2026-11-30 --employer "Acme" --position "Engineer"
+                      pyrite worksearch remove 3
+                      pyrite worksearch export record.csv
+                      pyrite worksearch rules Wisconsin
+                      pyrite worksearch rules --use
+
+                    Applications you marked I applied, notes logged with Reached out and jobs moved to Interviewing
+                    count by themselves. The rule is [work_search] in search.toml. Pyrite never files anything with
+                    the state."""))
+    p.add_argument("action", nargs="?", choices=("log", "remove", "undo", "export", "rules"),
+                   help="log an activity, take one off or put it back, save the record as a spreadsheet, or look up the rule")
+    p.add_argument("item", nargs="?", help="remove and undo: the activity's number. export: the file. rules: the state")
+    p.add_argument("--kind", choices=tuple(worksearch.KINDS), default="contact",
+                   help="log: what you did (contact)")
+    p.add_argument("--day", help="log: when, as YYYY-MM-DD (today)")
+    p.add_argument("--employer", default="", help="log: the employer, or the event's name")
+    p.add_argument("--position", default="", help="log: the job")
+    p.add_argument("--how", default="", help="log: how, such as Online, Email, Phone or In person")
+    p.add_argument("--contact", default="", help="log: who, and their address, phone, email or the web address")
+    p.add_argument("--result", default="", help="log: what came of it")
+    p.add_argument("--note", default="", help="log: anything else")
+    p.add_argument("--use", action="store_true", help="rules: save the rule last looked up under [work_search]")
+    p.add_argument("--weeks", type=_whole_number(1), default=4, help="how many weeks to list, newest first (4)")
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    _json_flag(p)
+    p.set_defaults(func=cmd_worksearch)
     command("where", "print which workspace is in use").set_defaults(func=cmd_where)
     command("code", "show the code the dashboard is asking for, if its notification didn't show").set_defaults(func=cmd_code)
 

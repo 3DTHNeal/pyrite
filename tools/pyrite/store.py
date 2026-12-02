@@ -278,6 +278,23 @@ CREATE TABLE IF NOT EXISTS reply_mail (
     kind TEXT DEFAULT '',
     excerpt TEXT DEFAULT ''
 );
+-- Work search activities you logged yourself, for unemployment benefits: ones Pyrite can't know, such as a job fair or
+-- an application made in person. Applications, outreach and interviews on a job are counted from the job. One taken
+-- off keeps its row, with the time, so it can be put back.
+CREATE TABLE IF NOT EXISTS work_search (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    employer TEXT DEFAULT '',
+    position TEXT DEFAULT '',
+    method TEXT DEFAULT '',
+    contact TEXT DEFAULT '',
+    result TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    removed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS work_search_day ON work_search (day);
 """
 
 
@@ -368,8 +385,9 @@ def config_problems(cfg: dict[str, Any]) -> list[str]:
             problems.append(_not_a_list(f"title under the [[track]] named {name}", "title", track["title"]))
         if "titles" in track and not (isinstance(track["titles"], str) or _is_strings(track["titles"])):
             problems.append(_not_a_list(f"titles under the [[track]] named {name}", "titles", track["titles"]))
-    from . import relocate  # Here, so this module still loads before every other one of Pyrite's, as it always has.
-    problems += relocate.problems(cfg)
+    # Here, so this module still loads before every other one of Pyrite's, as it always has.
+    from . import nearby, relocate, worksearch
+    problems += relocate.problems(cfg) + nearby.problems(cfg) + worksearch.problems(cfg)
     return problems
 
 

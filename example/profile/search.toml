@@ -16,6 +16,12 @@ local = [
 ]
 # Also local: the state abbreviation, matched case-sensitively.
 local_exact = [', WI\b', '\bWI, US', '\bUS-WI\b', 'Remote\s*[-–]\s*WI\b']
+# Also local: anywhere within radius_miles of home, in a straight line, so the towns nearby needn't each be listed.
+# home is a town and its state, or a ZIP code. Pyrite downloads the Census Bureau's list of places the first time both
+# are set, keeps it in data/places/, and works the miles out on this computer. A remote role open only to the state
+# home is in, as "Remote - TX" for a home in Texas, is open to you too.
+home = "Madison, WI"
+radius_miles = 25
 accept_remote = true      # US remote roles count
 accept_relocation = false # onsite roles elsewhere are dropped
 # A remote role's location is read with built-in lists that assume you're in the US: "Remote - US"
@@ -79,6 +85,17 @@ state = "Wisconsin"
 metro = "Madison, WI"
 # country = "United States"
 # model = "claude-sonnet-5-5"  # which model researches the industry outlooks
+
+# Work search for unemployment benefits, which the Work search tab counts week by week. Applications you send, notes
+# you log with Reached out and jobs moved to Interviewing count by themselves, and you log the rest there. The numbers
+# here are only for the fictional candidate: look up your own state's on the tab, or with `pyrite worksearch rules`,
+# and check them on the state's own page. Pyrite never files anything with the state.
+[work_search]
+per_week = 4                  # activities each week
+employer_contacts = 0         # how many of those must be contacts with employers, if your state says
+week_starts = "sunday"        # the day the state's benefit week starts
+# claim_start = "2026-11-01"  # the first day of your claim: weeks are counted from it, with a to-do item when one runs short
+# state = "Wisconsin"         # read from home under [location] when left out
 
 # Priority = filter score + age points + promotion points + pay and rarity points - repost, place and rejection penalties. It only decides
 # the order you and the daily run see things in. The filter score still decides what's kept and tailored.

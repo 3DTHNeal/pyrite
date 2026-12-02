@@ -7,7 +7,7 @@ from datetime import date, datetime
 from functools import lru_cache
 from typing import Any
 
-from . import quality
+from . import nearby, quality
 
 # Which scoring the postings in a database were scored with. Raise it by one in any change that alters what `evaluate`,
 # `quality.rejection` or `discover.gate` returns for a posting already stored: its score, reasons, flags, track, or whether
@@ -312,11 +312,22 @@ def _foreign(text: str) -> bool:
     return False
 
 
+def _open_from_home(place: str, home_state: str | None) -> bool:
+    """Whether a remote role open only to one state is open to you, because it's the state you live in."""
+    if not home_state:
+        return False
+    return bool(re.search(rf"(?<![A-Za-z]){home_state}(?![A-Za-z])", place)
+                or re.search(rf"\b{US_STATES[home_state]}\b", place, re.I))
+
+
 def classify_location(location: str, workplace: str, cfg: dict[str, Any]) -> str:
     """Return local, remote, unknown or out."""
     loc_cfg = cfg["location"]
     text = location or ""
     if _any(local_patterns(loc_cfg), text) or _any(loc_cfg.get("local_exact", []), text, flags=0):
+        return "local"
+    # Within radius_miles of home, by the Census Bureau's list of places, once it's downloaded.
+    if nearby.within(text, loc_cfg):
         return "local"
 
     is_remote = workplace.lower() == "remote" or bool(REMOTE.search(text))
@@ -332,7 +343,10 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any]) -> str
         # Out only when every place it names is: "San Francisco | Toronto" is open from San Francisco. A bare "Remote"
         # names no place, so "Remote | Toronto" is still Toronto's.
         places = [place for place in re.split(r"[|;]", text) if REMOTE.sub("", place).strip(" -–,:()/")]
-        return "out" if places and all(_foreign(place) or STATE_LIMITED.search(place) for place in places) else "remote"
+        # One open only to the state you live in is open to you, once home under [location] says which that is.
+        state = nearby.home_state(loc_cfg)
+        return "out" if places and all(
+            _foreign(place) or (STATE_LIMITED.search(place) and not _open_from_home(place, state)) for place in places) else "remote"
 
     if not text.strip() or MULTI_LOCATION.match(text):
         return "unknown"

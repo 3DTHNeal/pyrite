@@ -16,6 +16,22 @@ A posting you add is kept whatever the filters think, and still gets a score so 
 
 **Tailor** and **Pass** sit on each row of Prospects, so a quick no doesn't need the panel. The panel's header shows the job's number, which the `pyrite` commands take, and while it's open the address ends in `#job-` and that number, so the link opens the same job again. In the job panel, **J** and **K** step through the list you opened it from, and on a job nothing has been written for yet, **T** tailors it and **P** passes, then the next one opens. A pass shows **Undo** for ten seconds, and a passed job that hadn't been sent offers **Undo pass**, which puts it back where it was. A ready draft is only passed with the button, never a key. The first time you open a prospect it's marked as looked at; the Prospects count says how many you haven't opened, and **Not looked at yet** filters to them. This browser remembers the filters you last used. While one leaves postings out, its box is outlined, the count says which filters are on, such as *1 of 4 postings, filtered by track*, and **Show all** clears them.
 
+## Miles from home
+
+Local can mean within so many miles of where you live, so the towns nearby needn't each be listed. Set `home`, a town and its state or a ZIP code, and `radius_miles` under `[location]`, or **Home and distance** under [Where you'll work](profile.md#where-youll-work):
+
+```toml
+[location]
+home = "Springfield, IL"   # or a ZIP code, as "62701"
+radius_miles = 25
+```
+
+A posting is then local when a place it lists, written with its state, as "Chatham, IL", "Chatham, Illinois" or "US-IL-Chatham", is within that many miles of home. Your places and patterns still count as they always have, so a town Pyrite can't find, or one a board writes without its state, is local only if you name it. A remote role open only to the state home is in, such as "Remote - IL", is open to you too.
+
+Distances come from the Census Bureau's [Gazetteer files](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html), its list of every town and city in the US with the point at its middle, and of every ZIP code area for a home written as one. Pyrite downloads the list the first time both settings are set, about a megabyte, trims it to names and points and keeps it in the workspace's `data/places/`. Nothing about you is sent: the same file goes to whoever asks, and the miles are worked out on your computer. Until it's downloaded, places are judged by name alone, and the next pan tries again. Miles are as the crow flies between the Census Bureau's points, so a big city's far side can be a few miles nearer or farther, and the drive is usually longer.
+
+Prospects shows each posting's miles beside its place, and a local card says **Local, 12 mi**. **Sort by nearest** puts the closest first, with remote roles and places Pyrite couldn't measure after them, and **Within** under **Filters** hides every posting not measured that close, remote roles included. **Show the filtered out** says why each is hidden: so many miles away, remote, or distance unknown. Like the other filters, it hides postings and never drops one.
+
 ## New listings, reposts and possible ghost jobs
 
 Prospects, the to-do list and the daily run put the newest listings first, ahead of older ones with a similar score. **Priority** is the filter score plus points for age and for a preferred city or industry, minus a penalty for each repost, for a job outside your area and for an employer that turned you down. The weights are under `[freshness]` and `[promote]` in `search.toml`. Priority only changes the order, and the filter score still decides what's kept and tailored.
