@@ -70,6 +70,41 @@ class Reading(unittest.TestCase):
         self.assertEqual(nearby.names("Fitchburg CDP")[0], "fitchburg")
         self.assertIn("nashville", nearby.names("Nashville-Davidson metropolitan government (balance)"))
 
+    def test_the_census_bureau_s_odd_names_are_read_as_people_write_them(self):
+        # Each is written so on the Census Bureau's own list.
+        for raw, written in (
+            ("San Buenaventura (Ventura) city", "ventura"),  # The name in brackets is the one people use,
+            ("San Buenaventura (Ventura) city", "san buenaventura"),  # and the other still counts.
+            ("Macon-Bibb County", "macon"),  # A city and county governed as one.
+            ("Hartsville/Trousdale County", "hartsville"),
+            ("Louisville/Jefferson County metro government (balance)", "louisville"),
+            ("Lynchburg, Moore County metropolitan government", "lynchburg"),  # The part before a comma.
+            ("Islamorada, Village of Islands village", "islamorada"),
+            ("DeForest village", "deforest"),
+            ("La Crosse city", "lacrosse"),  # Run together, as some write it.
+        ):
+            with self.subTest(raw=raw, written=written):
+                self.assertIn(written, nearby.names(raw))
+        butte = nearby.names("Butte-Silver Bow (balance)")
+        self.assertEqual(butte[0], "butte silver bow")  # "(balance)" isn't another name, only the city's part.
+        self.assertIn("butte", butte)
+
+
+class OddNames(NoList):
+    def test_a_town_is_found_however_its_name_is_spaced_or_known(self):
+        (self.folder / "places.tsv").write_text(
+            "# Places as the Census Bureau writes them\n"
+            "WI\tDeForest village\t43.2460\t-89.3449\nWI\tLa Crosse city\t43.8241\t-91.2268\n"
+            "NY\tNew York city\t40.6635\t-73.9387\nHI\tUrban Honolulu CDP\t21.3245\t-157.8459\n"
+            "CA\tSan Buenaventura (Ventura) city\t34.2678\t-119.2542\nGA\tMacon-Bibb County\t32.8076\t-83.6957\n",
+            encoding="utf-8")
+        for town, state in (("De Forest", "WI"), ("DeForest", "WI"), ("LaCrosse", "WI"), ("La Crosse", "WI"),
+                            ("Brooklyn", "NY"), ("The Bronx", "NY"), ("Honolulu", "HI"), ("Ventura", "CA"), ("Macon", "GA")):
+            with self.subTest(town):
+                self.assertTrue(nearby.points(town, state))
+        self.assertEqual(nearby.points("Brooklyn", "NY"), nearby.points("New York", "NY"))
+        self.assertFalse(nearby.points("Brooklyn", "WI"))  # An alias holds in its own state only.
+
 
 class Distances(unittest.TestCase):
     def test_miles_are_as_the_crow_flies(self):

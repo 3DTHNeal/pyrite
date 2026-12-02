@@ -63,10 +63,18 @@ _KIND = re.compile(
 # The same, in the Census Bureau's own case, for a name as it's shown: "Fitchburg CDP" is shown as Fitchburg.
 _KIND_SHOWN = re.compile(_KIND.pattern, re.I)
 # A city and county governed as one, where the city goes by the name before the dash or slash: Nashville-Davidson,
-# Louisville/Jefferson County, Augusta-Richmond County.
-_JOINED = re.compile(r"government|urban county|\(balance\)")
-# Names the Census Bureau writes otherwise than everyone else does, by state.
-ALIASES = {("ID", "boise"): "boise city"}
+# Louisville/Jefferson County, Augusta-Richmond County, Macon-Bibb County.
+_JOINED = re.compile(r"government|urban county|\(balance\)|[-/][^,]*\bcounty$")
+# Another name in brackets, which is the one people use: "San Buenaventura (Ventura) city". Not "(balance)", which
+# only says the city's part of a joined government.
+_OTHER_NAME = re.compile(r"\s*\((?!balance\))([^)]*)\)")
+# Names the Census Bureau writes otherwise than everyone else does, by state. New York City's boroughs aren't places
+# of their own on its list, so each is measured from the city's middle.
+ALIASES = {
+    ("ID", "boise"): "boise city",
+    ("HI", "honolulu"): "urban honolulu",
+    **{("NY", borough): "new york" for borough in ("manhattan", "brooklyn", "queens", "bronx", "the bronx", "staten island")},
+}
 
 _lock = threading.Lock()
 
@@ -99,14 +107,17 @@ def normalize(name: str) -> str:
 
 def names(raw: str) -> list[str]:
     """The ways a place on the Census list may be written in a posting: its name with and without what kind of place it
-    is, and for a city and county governed as one, the city's own name."""
-    full = normalize(raw)
+    is, run together too, as "DeForest" is "De Forest"; another name it has in brackets; the part before a comma, as in
+    "Lynchburg, Moore County metropolitan government"; and for a city and county governed as one, the city's own name."""
+    plain = _OTHER_NAME.sub("", raw)
+    full = normalize(plain)
     bare = re.sub(r"\s+balance$", "", full)
     bare = _KIND.sub("", bare) or bare
-    found = [bare, full]
-    if _JOINED.search(raw.lower()):
-        first = re.split(r"[-/]", raw, maxsplit=1)[0]
-        found.append(normalize(first))
+    found = [bare, full, bare.replace(" ", ""), *map(normalize, _OTHER_NAME.findall(raw))]
+    if "," in plain:
+        found.append(normalize(plain.split(",", 1)[0]))
+    if _JOINED.search(plain.lower()):
+        found.append(normalize(re.split(r"[-/,]", plain, maxsplit=1)[0]))
     return list(dict.fromkeys(name for name in found if name))
 
 
@@ -326,7 +337,9 @@ def points(town: str, state: str) -> list[tuple[float, float]]:
     """Where a town is, from the kept list: more than one point when a state has two places of that name."""
     key = normalize(town)
     table = _places(_stamp("place"))
-    return table.get((state, key)) or table.get((state, ALIASES.get((state, key), ""))) or []
+    # Run together as well, so "De Forest" finds the Census Bureau's "DeForest".
+    return (table.get((state, key)) or table.get((state, key.replace(" ", "")))
+            or table.get((state, ALIASES.get((state, key), ""))) or [])
 
 
 def miles(a: tuple[float, float], b: tuple[float, float]) -> float:
