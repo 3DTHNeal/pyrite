@@ -179,7 +179,7 @@ div.order:hover { background: transparent; }
 .order-list li { display: flex; align-items: flex-start; gap: 8px; }
 .order-list .order { flex: 1; }
 .order-list .dismiss { flex: none; font-size: 12px; padding: 4px 8px; margin-top: 6px; }
-.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework { --tone: var(--warn); }
+.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search { --tone: var(--warn); }
 .kind-send { --tone: var(--good); }
 .kind-check-again, .kind-closing-soon { --tone: var(--bad); }
 .order-list .order-batch { justify-content: flex-end; }
@@ -515,6 +515,25 @@ textarea { width: 100%; resize: vertical; }
 .industries-tab .grid td:nth-child(2), .industries-tab .grid td.num { white-space: nowrap; }
 .up { color: var(--good); }
 .down { color: var(--bad); }
+/* Work search: this week's tiles, the rule and its lookup, the form for logging an activity, and a panel for each week. */
+.worksearch-tab .panel, .worksearch-tab .info-tiles { margin-bottom: 12px; }
+.worksearch-tab .settings-intro p { max-width: 70ch; margin: 0 0 12px; }
+.worksearch-tab .panel > p { margin: 0 0 8px; max-width: 80ch; }
+.work-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; margin-top: 10px; }
+.work-field { display: flex; flex-direction: column; gap: 3px; font-size: 13px; min-width: 0; }
+.work-field .work-label { font-weight: 600; }
+.work-field .hint { font-size: 12px; }
+.work-field input, .work-field select, .work-field textarea { width: 100%; }
+.work-log > .work-field { margin-top: 10px; }
+.work-found { margin: 4px 0 8px; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
+.work-week > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
+.work-week > summary .industry-name { font-weight: 700; font-size: 14px; }
+.work-week[open] > summary { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+/* Wide enough that words stay whole: a narrow window scrolls the table rather than breaking "Phone" into letters. */
+.work-week .grid { min-width: 820px; }
+.work-week .grid td { overflow-wrap: break-word; }
+.row-actions-inline { display: inline-flex; gap: 6px; }
+.miles { white-space: nowrap; }
 /* A job panel's Moving for it: the break-even and the range in home dollars, one column for each view of prices. */
 .relocation .grid th.num { text-align: right; white-space: normal; }
 .relocation .grid td { white-space: nowrap; }

@@ -92,6 +92,17 @@ BLANK_COMMENTS = (
     ('# as "local", because [location] accepts anywhere in Wisconsin.', None),
     ("# Either or both will do. Madison is tied to Wisconsin here, so Madison, Alabama isn't local.",
      "# Either or both will do."),
+    ('home = "Madison, WI"', '# home = "Springfield, IL"'),
+    ("radius_miles = 25", "# radius_miles = 25"),
+    # The fictional candidate's work search numbers are made up, and a real state's would be wrong anywhere else.
+    ("# here are only for the fictional candidate: look up your own state's on the tab, or with `pyrite worksearch rules`,",
+     "# here start unset: look up your own state's on the tab, or with `pyrite worksearch rules`,"),
+    ("per_week = 4                  # activities each week",
+     "# per_week = 3                # activities each week"),
+    ("employer_contacts = 0         # how many of those must be contacts with employers, if your state says",
+     "# employer_contacts = 0       # how many of those must be contacts with employers, if your state says"),
+    ('# state = "Wisconsin"         # read from home under [location] when left out',
+     '# state = "Illinois"          # read from home under [location] when left out'),
 )
 
 # What `pyrite init --git` keeps out of the workspace's repository. pyrite.db isn't among it: it can't be regenerated,

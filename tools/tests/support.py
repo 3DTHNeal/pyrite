@@ -85,9 +85,55 @@ WORKSPACE = Path(_workspace.name) / "workspace"
 shutil.copytree(CODE_ROOT / "example", WORKSPACE, ignore=shutil.ignore_patterns("data"))
 os.environ["PYRITE_HOME"] = str(WORKSPACE)  # Before anything loads: this decides where every path below points.
 
+# A few lines of the Census Bureau's list of places and of ZIP code areas, as nearby.py keeps them, so distances from
+# the example's home are measured with nothing downloaded. The points are the Census Bureau's, rounded.
+PLACES = """\
+# A few places from the Census Bureau's Gazetteer, for the tests
+WI\tMadison city\t43.0878\t-89.4301
+WI\tMiddleton city\t43.1058\t-89.5048
+WI\tSun Prairie city\t43.1825\t-89.2362
+WI\tVerona city\t42.9919\t-89.5332
+WI\tWaunakee village\t43.1916\t-89.4556
+WI\tFitchburg city\t42.9860\t-89.4246
+WI\tMcFarland village\t43.0137\t-89.2896
+WI\tStoughton city\t42.9217\t-89.2179
+WI\tJanesville city\t42.6855\t-89.0185
+WI\tMilwaukee city\t43.0642\t-87.9673
+IL\tRockford city\t42.2597\t-89.0641
+IL\tChicago city\t41.8376\t-87.6818
+IL\tSpringfield city\t39.7911\t-89.6446
+AL\tMadison city\t34.7108\t-86.7449
+NY\tNew York city\t40.6635\t-73.9387
+DC\tWashington city\t38.9047\t-77.0163
+ID\tBoise City city\t43.6006\t-116.2312
+MO\tSt. Louis city\t38.6357\t-90.2446
+NC\tWinston-Salem city\t36.1027\t-80.2610
+TN\tNashville-Davidson metropolitan government (balance)\t36.1718\t-86.7850
+"""
+ZIPS = """\
+# A few ZIP code areas from the Census Bureau's Gazetteer, for the tests
+53703\t43.0767\t-89.3827
+53562\t43.1094\t-89.5243
+62701\t39.8002\t-89.6497
+"""
+(WORKSPACE / "data" / "places").mkdir(parents=True)
+(WORKSPACE / "data" / "places" / "places.tsv").write_text(PLACES, encoding="utf-8")
+(WORKSPACE / "data" / "places" / "zips.tsv").write_text(ZIPS, encoding="utf-8")
+
 sys.path.insert(0, str(CODE_ROOT / "tools"))
 
-from pyrite import checks, claude_code, cli, daily, doctor, prep, refresh, schedule, server, sources, store, tasks  # noqa: E402
+from pyrite import checks, claude_code, cli, daily, doctor, nearby, prep, refresh, schedule, server, sources, store, tasks  # noqa: E402
+
+# No test reaches the Census Bureau: a list that isn't here can't be downloaded, as when it's out of reach. The tests of
+# the download call the original kept here, with urlopen stood in for.
+NEARBY_DOWNLOAD = nearby._download
+
+
+def _no_download(url):
+    raise nearby.Unavailable("The tests download nothing.")
+
+
+nearby._download = _no_download
 
 # This suite's workspace is an unedited copy of the example, which a real workspace mustn't be: the dashboard would put
 # "Finish setup" items at the top of every to-do list, and the Claude runs would refuse to start. Here the copy stands in

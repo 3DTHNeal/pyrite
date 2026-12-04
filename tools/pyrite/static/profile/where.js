@@ -14,7 +14,7 @@ profileStep("where", {
         places: [...data.places], local: [...data.local], local_exact: [...data.local_exact],
         remote_home: [...(data.remote_home || [])], remote_elsewhere: [...(data.remote_elsewhere || [])],
         accept_remote: data.accept_remote, accept_relocation: data.accept_relocation,
-        market: { ...data.market }, test: "",
+        market: { ...data.market }, test: "", home: data.home || "", radius_miles: data.radius_miles ?? "",
       };
     }
     const form = memo.form;
@@ -27,6 +27,7 @@ profileStep("where", {
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
     const tested = h("div", { "aria-live": "polite" });
     const counted = h("div", { "aria-live": "polite" });
+    const around = h("div", { "aria-live": "polite" });
     let last = null;
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
@@ -34,6 +35,7 @@ profileStep("where", {
         last = result.preview;
         showTest();
         showProspects();
+        showAround();
         linkPromoted(result);
       }
     });
@@ -41,6 +43,7 @@ profileStep("where", {
       places: form.places, local: form.local, local_exact: form.local_exact,
       remote_home: form.remote_home, remote_elsewhere: form.remote_elsewhere,
       accept_remote: form.accept_remote, accept_relocation: form.accept_relocation, market: form.market, test: form.test,
+      home: form.home, radius_miles: form.radius_miles === "" ? null : Number(form.radius_miles),
     }, now);
 
     const chip = (text, attrs, onRemove, label) => h("span", attrs, h("span", {}, text),
@@ -148,6 +151,35 @@ profileStep("where", {
           : h("small", { class: "muted" }, `All ${profileCount(found.total, "prospect")} count the same as now.`));
     }
 
+    // Home and the miles from it that count as local, with the nearest towns the Census list has, as a check that
+    // it found the home you meant.
+    const homeInput = h("input", { type: "text", value: form.home, placeholder: "Springfield, IL or a ZIP code", maxlength: "100",
+      autocomplete: "off", disabled: off, "aria-label": "Home" });
+    homeInput.addEventListener("input", () => { form.home = homeInput.value; changed(); });
+    const milesInput = h("input", { type: "number", min: "1", max: "250", step: "1", inputmode: "numeric", value: form.radius_miles,
+      placeholder: "25", disabled: off, "aria-label": "Miles from home" });
+    milesInput.addEventListener("input", () => { form.radius_miles = milesInput.value.trim(); changed(); });
+    function showAround() {
+      const near = last && last.where ? last.where.nearby : data.nearby;
+      const reach = last && last.where ? last.where.radius_miles : data.radius_miles;
+      if (!form.home.trim()) {
+        fill(around, h("small", { class: "muted" }, "Set where you live and how many miles count, and every town that close counts as local, without listing each one."));
+        return;
+      }
+      if (!near || !near.found) {
+        fill(around, h("small", { class: "muted" }, near && near.have_list === false
+          ? "Pyrite finds home on the Census Bureau's list of places, which it downloads once you set the miles too."
+          : "Pyrite can't find this on the Census Bureau's list of places yet."));
+        return;
+      }
+      const towns = near.near ? near.near.towns : [];
+      fill(around,
+        h("p", {}, "Home is ", h("b", {}, near.label), "."),
+        reach && near.near ? h("p", { class: "muted" }, `${profileCount(near.near.count, "other place")} on the Census list ${near.near.count === 1 ? "is" : "are"} within ${reach} miles of home`,
+          towns.length ? [", nearest first: ", towns.map((t) => `${t.name} (${t.miles} mi)`).join(", "), near.near.count > towns.length ? ", and more." : "."] : ".")
+          : h("small", { class: "muted" }, "Set how many miles count."));
+    }
+
     const marketField = (key, label, placeholder, help) => {
       const input = h("input", { type: "text", value: form.market[key], placeholder, disabled: off });
       input.addEventListener("input", () => { form.market[key] = input.value; changed(); });
@@ -155,8 +187,13 @@ profileStep("where", {
     };
 
     const main = h("div", { class: "stack profile-form" },
+      h("section", { class: "panel stack", "aria-label": "Home and distance" },
+        h("h3", { class: "profile-sub" }, "Home and distance"),
+        h("small", { class: "muted" }, "A posting counts as local when a town it names is within this many miles of home, in a straight line. Home is a town and its state, or a ZIP code. It stays on this computer: the Census Bureau's list of places is downloaded once, and the miles are worked out here."),
+        h("div", { class: "profile-grid" }, profileField("Home", homeInput), profileField("Miles from home", milesInput, "Up to 250.")),
+        around),
       h("section", { class: "panel stack", "aria-label": "Your places" },
-        h("h3", { class: "profile-sub" }, "Places that count as local"),
+        h("h3", { class: "profile-sub" }, "Places that count as local too"),
         h("small", { class: "muted" }, "Write each as you would: a town, a city and state, or a whole state. Each word is matched whole in any case, so “Springfield, IL” also matches “springfield il” and “Springfield, Illinois”, but not Springfield, Missouri."),
         placesBox,
         adder("A place, such as Springfield, IL", "Add place", form.places),
@@ -205,6 +242,7 @@ profileStep("where", {
     draw();
     showTest();
     showProspects();
+    showAround();
     changed(true);
     return { main };
   },

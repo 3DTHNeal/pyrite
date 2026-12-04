@@ -901,10 +901,15 @@ class Init(unittest.TestCase):
         # The limits start where a title and place that match reach them, and the pay is the person's own to give.
         example["run"]["min_score"] = example["run"]["tailor_min_score"] = workspace.BLANK_MIN_SCORE
         del example["relocation"]["current_pay"]
+        # Home, the miles from it and the weekly work search numbers are the person's own, shown as comments to fill in.
+        del example["location"]["home"], example["location"]["radius_miles"]
+        del example["work_search"]["per_week"], example["work_search"]["employer_contacts"]
         self.assertEqual(cfg, example)
         text = (profile / "search.toml").read_text(encoding="utf-8")
         self.assertIn("# [[track]]", text)  # The form is shown where they go.
         self.assertIn("# current_pay = ", text)  # And the pay's, for Settings › Relocation to fill in where it is.
+        for setting in ("# home = ", "# radius_miles = ", "# per_week = ", "# employer_contacts = "):
+            self.assertIn(setting, text)
 
     def test_a_blank_search_keeps_a_plain_match_and_can_draft_it(self):
         # A blank search.toml has no points for skills, so the example's limits would drop a remote posting with exactly

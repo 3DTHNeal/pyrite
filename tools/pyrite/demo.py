@@ -95,6 +95,15 @@ LEFT_OUT = {
     "ashby:cyberdyne": {"title": 42, "location": 11, "score": 1},
     "workday:contoso": {"title": 146, "location": 46, "score": 3},
 }
+# Work search done outside Pyrite, as (days ago, kind, employer or event, position, how, contact, result, note), so the
+# Work search tab has weeks to count. Applications and interviews on the jobs above count by themselves.
+WORK_SEARCH = [
+    (1, "job_fair", "County tech job fair", "", "In person", "Exhibition hall", "Talked to 4 employers", ""),
+    (3, "contact", "Wayne Aerospace", "Senior Embedded Software Engineer", "Phone", "Front desk, (555) 010-0188", "Sent to the hiring manager", ""),
+    (9, "workshop", "Job center resume workshop", "", "In person", "", "", "Resume review and a session on interviewing"),
+    (12, "application", "Northwind Fabrication", "Controls Engineer", "In person", "Plant office", "Waiting to hear", ""),
+    (16, "networking", "Embedded systems meetup", "", "In person", "", "", "Met two engineers from local employers"),
+]
 BRIEFING = (
     "Four new postings overnight. Two resumes are ready: send Initech Controls first, since it's local and matches "
     "your management years. The Globex draft is blocked by the assay and needs a rewrite. Umbrella Instruments' "
@@ -107,7 +116,8 @@ def _stamp(days_ago: float) -> str:
 
 
 def _clear(conn) -> None:
-    for table in ("events", "reply_mail", "listings", "claude_runs", "tasks", "jobs", "rejected", "source_status", "runs", "briefings"):
+    for table in ("events", "reply_mail", "listings", "claude_runs", "tasks", "jobs", "rejected", "source_status", "runs", "briefings",
+                  "work_search"):
         conn.execute(f"DELETE FROM {table}")
 
 
@@ -208,6 +218,10 @@ def load(conn, cfg: dict[str, Any]) -> str:
              "new": 4, "rejected": {"title": 3, "location": 1}, "left_out": left_out, "closed": 0, "new_ids": []}
     conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)", (_stamp(PAN_AGO + 0.01), now_stamp, json.dumps(stats)))
     conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (_stamp(0.1), BRIEFING))
+    for days_ago, kind, employer, position, how, contact, result, note in WORK_SEARCH:
+        day = (datetime.now().astimezone() - timedelta(days=days_ago)).date().isoformat()
+        conn.execute("INSERT INTO work_search (day, kind, employer, position, method, contact, result, note, created_at) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (day, kind, employer, position, how, contact, result, note, _stamp(days_ago)))
     # Scored with the settings in search.toml now, as the pan that found them would have been.
     set_meta(conn, SCORING_VERSION, str(scoring.VERSION))
     set_meta(conn, SCORING_SETTINGS, scoring.settings_key(cfg))

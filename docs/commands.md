@@ -68,5 +68,6 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 | `code` | [Confirming with a code](profile.md#confirming-with-a-code) |
 | `triage`, `brief`, `usage` | [Scheduling and Claude runs](schedule.md) |
 | `inbox` | [Reply detection](mail.md) |
+| `worksearch` | [Work search for unemployment benefits](work-search.md) |
 
 On a terminal, `discover`, `rescore`, `queue`, `job`, `check`, `finish`, `fill`, `gaps` and `usage` say what they found in a few lines of words. Add `--json` for JSON instead, which is also what they print whenever their output goes to a file or another program, so a script or a scheduled run reads the same JSON as before. `sources` prints its table either way, and JSON with `--json`.

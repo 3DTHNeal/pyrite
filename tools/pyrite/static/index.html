@@ -23,6 +23,7 @@
     <button type="button" data-tab="radar"><span class="rail-icon"><img src="/static/icons/pan-24.png" alt="" width="24" height="24"></span><span class="rail-label">Prospects</span><span id="count-radar" class="rail-count"></span></button>
     <button type="button" data-tab="archive"><span class="rail-icon"><img src="/static/icons/tarnished-24.png" alt="" width="24" height="24"></span><span class="rail-label">Closed</span><span id="count-archive" class="rail-count"></span></button>
     <button type="button" data-tab="industries"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V7l3.5 2.2V7L9 9.2V4h5v10z"/></svg></span><span class="rail-label">Industries</span></button>
+    <button type="button" data-tab="worksearch"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10.5" rx="1"/><path d="M2.5 6.2h11M5.5 1.8v2.4M10.5 1.8v2.4M5 9.3l1.5 1.5L10.8 7.5"/></svg></span><span class="rail-label">Work search</span><span id="count-worksearch" class="rail-count"></span></button>
     <p class="rail-group">Setup</p>
     <button type="button" data-tab="profile"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.7"/><path d="M2.8 14c.6-2.8 2.7-4.3 5.2-4.3s4.6 1.5 5.2 4.3"/></svg></span><span class="rail-label">Profile</span><span id="count-profile" class="rail-count"></span></button>
     <button type="button" data-tab="facts"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h6l3 3v9H4z"/><path d="m6.3 8.8 1.4 1.4 2.8-2.8"/></svg></span><span class="rail-label">Facts</span></button>
@@ -96,6 +97,7 @@
         <option value="deadline">Sort by deadline</option>
         <option value="newest">Sort by newest</option>
         <option value="score">Sort by score</option>
+        <option value="nearest">Sort by nearest</option>
       </select>
       <span id="radar-count" class="muted"></span>
     </div>
@@ -107,10 +109,11 @@
         <label>Score at least <input id="radar-min-score" type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="Any"></label>
         <label>Priority at least <input id="radar-min-priority" type="number" step="1" inputmode="numeric" placeholder="Any"></label>
         <label>Pay at least <input id="radar-min-pay" type="text" inputmode="decimal" maxlength="20" placeholder="e.g. 120k" spellcheck="false"></label>
+        <label title="Miles from home, set under Where you'll work, to the nearest place a posting lists">Within <input id="radar-max-miles" type="number" min="1" max="500" step="1" inputmode="numeric" placeholder="Any"> miles</label>
         <label class="limits-places">Hide places <input id="radar-hide-places" type="text" maxlength="500" placeholder="e.g. Texas, Seattle, Remote - Canada" spellcheck="false"></label>
         <button id="radar-limits-clear" class="btn small" type="button">Clear</button>
       </div>
-      <p class="muted limits-help">Pay compares the top of a posting's range, as a year's pay, so a range that reaches your number stays. A posting with no pay stated is kept. Hide places takes names separated by commas, each matched as whole words, and hides a posting only when every place it lists matches one. A posting with no place stated is kept.</p>
+      <p class="muted limits-help">Pay compares the top of a posting's range, as a year's pay, so a range that reaches your number stays. A posting with no pay stated is kept. Hide places takes names separated by commas, each matched as whole words, and hides a posting only when every place it lists matches one. A posting with no place stated is kept. Within so many miles keeps only postings measured that close to home, in a straight line, so it hides remote roles and places Pyrite couldn't find; set home under Where you'll work on the Profile tab.</p>
       <p id="radar-pay-error" class="error" role="alert"></p>
     </details>
     <p class="muted radar-note">Priority is the score, plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost. Repost counts begin with the first pan.</p>
@@ -121,6 +124,12 @@
     <div class="view-head"><h2>Industries</h2></div>
     <div id="industries-view"></div>
     <p id="industries-error" class="error" role="alert"></p>
+  </section>
+
+  <section id="view-worksearch" class="view worksearch-tab" hidden>
+    <div class="view-head"><h2>Work search</h2></div>
+    <div id="worksearch-view"></div>
+    <p id="worksearch-error" class="error" role="alert"></p>
   </section>
 
   <section id="view-archive" class="view" hidden>

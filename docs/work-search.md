@@ -1,0 +1,91 @@
+# Work search for unemployment benefits
+
+[All of the guide](README.md)
+
+Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+
+Most states pay unemployment benefits only to people who look for work each week, and set how many work search activities a week that takes: applications, contacts with employers, job fairs, workshops at a job center. Some ask that a few of them be contacts with employers, and every state asks you to keep a record it can ask to see. The **Work search** tab keeps that record and counts each week against your state's rule.
+
+Pyrite never files anything with the state and never certifies a week for you. You still claim each week with the state yourself, and the state's own pages decide what counts.
+
+## The rule
+
+The rule is `[work_search]` in `search.toml`, which the tab's **Your state's rule** panel sets:
+
+```toml
+[work_search]
+per_week = 3                  # activities each week
+employer_contacts = 1         # how many of those must be contacts with employers
+week_starts = "sunday"        # the day the state's benefit week starts
+claim_start = "2026-11-01"    # the first day of your claim
+state = "Wisconsin"           # read from home under [location] when left out
+```
+
+Weeks are counted from the week `claim_start` falls in, and activities before that day don't count. Without it, the tab shows the last eight weeks and their counts, but calls none met or short and puts nothing on the to-do list, since those may be weeks you weren't claiming. Without `per_week`, the same. A new workspace starts with neither set, and the example's numbers are made up.
+
+The state is the one you set, or else the state of home under `[location]` ([Miles from home](prospects.md#miles-from-home)), or else the state under `[market]`.
+
+### Looking it up
+
+The button that looks it up, such as **Look up Wisconsin's rule with Claude**, has Claude find your state's rule on the web: how many activities a week, how many must be with employers, the day the benefit week starts, and short points on what counts, what records to keep, registering with the state's job bank, and who doesn't have to search. Like the Industries tab's outlook and the local tax lookup, it's a Claude run with web search and fetch and nothing else, started in an empty folder rather than your workspace. Nothing about you goes in but the state's name. Plain code then keeps only the points, and the rule, that cite a page the run opened or its searches listed, so a number from memory is dropped. That can't prove a page says what Claude read in it, so open the sources before relying on it. It uses Sonnet unless `model` under `[work_search]` says otherwise, and takes a few minutes. The tab checks back while it runs.
+
+Nothing it finds is saved to `search.toml` until you click **Use this rule**, which sets `per_week`, `employer_contacts`, `week_starts` and the state, with `source` and `checked` saying where and when it came from. Some states set the number by area or by claimant, and some count differently in the first weeks: when the lookup finds no single number, it says so and leaves `per_week` for you to set.
+
+## What counts by itself
+
+Pyrite counts these from what it already has, so you don't log them twice:
+
+- **An application**: a job you marked **I applied**, on the day you applied, with its posting's link as where you applied. One you added yourself has no way of applying recorded, so fill that in on the state's form.
+- **A contact with an employer**: each note you logged with **Reached out**, on the day it names, and to whoever you wrote it to.
+- **An interview**: the day a job moved to **Interviewing**.
+
+Each shows the job it came from, and opens it. To change one, change the job. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off.
+
+## Logging the rest
+
+**Log an activity** records what happened outside Pyrite: an application made in person, a call, a job fair, a workshop at the job center, a networking event. Each has the day, what you did, the employer or event, the position, how you made contact, who you contacted and how to reach them, what came of it and a note. The state asks who you contacted, so an application, a contact or an interview needs the employer. A job fair or workshop needs its name somewhere.
+
+**Change** edits one you logged, and **Take off** takes it off the record, with **Undo** to put it back. Taken off, it's kept, so `pyrite worksearch undo` can put it back later too.
+
+## Weeks
+
+Each week shows how many activities it has against the rule, and how many with employers when the rule asks for some, such as *2 of 3 activities, 1 of 1 with employers*. A week that meets the rule is marked met, and one that ended without meeting it is marked short. The rail shows this week's count beside **Work search** once a rule and a claim are set.
+
+Two to-do items keep a short week from slipping by:
+
+| Item | When it shows |
+|---|---|
+| **Work search** | This week is short of the rule and ends in two days or less. It says what it still needs |
+| **Work search** | Last week ended short, for the first two days of the next, when most states ask you to claim it. Log anything you did that Pyrite doesn't know |
+
+## Saving the record
+
+**Save as a spreadsheet** downloads every week's activities, oldest first, as a CSV file a spreadsheet opens: the week, the day, what you did, the employer or event, the position, how, the contact, the result, your note, and whether Pyrite counted it from a job or you logged it. Copy it onto the state's form, or keep it as your record. A cell that starts with `=`, `+`, `-` or `@` is written with a `'` first, so a spreadsheet shows it as text rather than running it.
+
+## The command
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py worksearch
+```
+
+lists the rule and the last four weeks, with each activity and its number. `--weeks 8` lists more.
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py worksearch log --kind job_fair --employer "County job fair" --how "In person"
+```
+
+logs an activity, today unless `--day` gives another. `--kind` is one of `application`, `contact` (the default), `interview`, `job_fair`, `workshop`, `networking`, `job_center` and `other`. `--position`, `--how`, `--contact`, `--result` and `--note` fill in the rest. `worksearch remove 3` takes activity 3 off, and `worksearch undo 3` puts it back.
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py worksearch export record.csv
+```
+
+saves the record as a spreadsheet, or prints it with no file named.
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py worksearch rules Wisconsin
+```
+
+looks the rule up as the tab's button does, for the state named or else the one Pyrite reads from your settings, and prints what it found with its sources. `worksearch rules --use` then saves it under `[work_search]`, as **Use this rule** does.
+
+The demo shows a few made-up activities and logs nothing.

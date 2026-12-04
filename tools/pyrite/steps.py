@@ -21,7 +21,7 @@ from assay import factbank
 from assay.names import term_pattern
 from assay.text import matchable
 
-from . import checks, confirm, discover, doctor, factsdoc, forms, gaps, market, profile, score, store, tomledit, workspace
+from . import checks, confirm, discover, doctor, factsdoc, forms, gaps, market, nearby, profile, score, store, tomledit, workspace
 
 # Parts of a contact line: "Madison, WI · (555) 010-0142 · alex@example.com".
 CONTACT_SEP = re.compile(r"(\s+[·|•]\s+)")
@@ -1901,7 +1901,20 @@ def _where_view(cfg: dict[str, Any]) -> dict[str, Any]:
         "remote_home": patterns("remote_home") if loc.get("remote_home") is not None else None,
         "remote_elsewhere": patterns("remote_elsewhere") if loc.get("remote_elsewhere") is not None else None,
         "market": {key: str(chosen.get(key) or "") for key in MARKET_KEYS},
+        "home": str(loc.get("home") or ""), "radius_miles": nearby.radius(loc),
+        "nearby": _nearby_view(loc),
     }
+
+
+def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
+    """Where home is and the towns within the radius, as Where you'll work shows them, from the Census list if it's
+    here. Nothing is downloaded for a view."""
+    if not str(loc.get("home") or "").strip():
+        return None
+    found = nearby.home(loc)
+    if not found:
+        return {"found": False, "have_list": nearby.have("place")}
+    return {"found": True, "label": found["label"], "state": found["state"], "near": nearby.towns_near(loc)}
 
 
 def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "") -> str:
@@ -1926,6 +1939,12 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
                     return f"It matches the pattern {pattern!r} under {key}."
             except re.error:
                 continue
+    far, reach = nearby.distance(location, loc), nearby.radius(loc)
+    if far is not None and reach is not None and far <= reach:
+        return f"It's {_miles(far)} from home, within your {_miles(reach)}."
+    if far is not None and reach is not None and not score.REMOTE.search(location):
+        beyond = f"It's {_miles(far)} from home, past your {_miles(reach)}, and isn't one of your places"
+        return f"{beyond}, but you'll relocate, so it's kept." if loc.get("accept_relocation") else f"{beyond}."
     kind = score.classify_location(location, "", cfg)
     remote = bool(score.REMOTE.search(location))
     if remote and loc.get("accept_remote", True):
@@ -1942,6 +1961,10 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
     if remote:
         return "It reads as remote, and you don't take remote roles."
     return "It isn't one of your places, and you won't relocate."
+
+
+def _miles(value: float) -> str:
+    return f"{value:g} {'mile' if value == 1 else 'miles'}" if value < 10 else f"{round(value)} miles"
 
 
 def _where_remote_why(location: str, loc: dict[str, Any]) -> str | None:
@@ -2096,6 +2119,29 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             config = tomledit.set_value(config, "location", key, value)
             count += 1
 
+    distance_changed = False
+    if "home" in edits:
+        home = _one_line(edits["home"], "Home")
+        if len(home) > MAX_PLACE:
+            raise ValueError(f"Home can be at most {MAX_PLACE} characters.")
+        if home != shown["home"]:
+            config = tomledit.set_value(config, "location", "home", home) if home else tomledit.delete_value(config, "location", "home")
+            count += 1
+            distance_changed = True
+    if "radius_miles" in edits:
+        reach = edits["radius_miles"]
+        if reach in (None, ""):
+            reach = None
+        elif isinstance(reach, bool) or not isinstance(reach, int | float) or not 1 <= reach <= nearby.MAX_RADIUS:
+            raise ValueError(f"Miles from home must be a number from 1 to {nearby.MAX_RADIUS}.")
+        elif float(reach).is_integer():
+            reach = int(reach)  # Written as 25, not 25.0, as anyone would.
+        if reach != shown["radius_miles"]:
+            config = (tomledit.set_value(config, "location", "radius_miles", reach) if reach is not None
+                      else tomledit.delete_value(config, "location", "radius_miles"))
+            count += 1
+            distance_changed = True
+
     chosen = dict(shown["market"])
     if "market" in edits:
         wanted_market = edits["market"]
@@ -2117,12 +2163,24 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     new_cfg = _config(config)
     new_cfg["location"] = new_cfg.get("location") or {}
     old_cfg = {**cfg, "location": loc}
+    # The Census list that distances are measured with, downloaded the first time you set both home and a radius.
+    unmeasured = nearby.ensure_for(new_cfg) if distance_changed else None
+    if unmeasured:
+        notes.append(f"{unmeasured} Places are judged by name alone until it's downloaded, which the next check of the "
+                     "boards tries again.")
     after = _where_view(new_cfg)
+    if after["home"] and after["nearby"] and not after["nearby"]["found"] and after["nearby"]["have_list"]:
+        raise ValueError(f"Pyrite can't find “{after['home']}” on the Census Bureau's list of places. Write it as a town "
+                         "and its state, as “Madison, WI”, or as a ZIP code.")
+    if after["home"] and after["radius_miles"] is None:
+        notes.append("Home is set with no miles, so nothing counts as local for being near it. Set how many miles count.")
+    if after["radius_miles"] is not None and not after["home"]:
+        notes.append("Miles from home are set with no home to measure from, so they count for nothing yet.")
     if not after["places"] and not after["local"] and not after["local_exact"] and not after["accept_remote"] \
-            and not after["accept_relocation"]:
+            and not after["accept_relocation"] and not (after["home"] and after["radius_miles"]):
         notes.append("With no places, no remote roles and no relocation, every posting that names a place is dropped.")
     filters_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_remote",
-                                                               "accept_relocation", *WHERE_REMOTE_LISTS))
+                                                               "accept_relocation", "home", "radius_miles", *WHERE_REMOTE_LISTS))
     prospects = _place_prospects(old_cfg, new_cfg)
     if filters_changed and prospects and prospects["moved"]:
         notes.append("Prospects already found keep their place and score until they're scored again: by Rescore now "
@@ -2131,7 +2189,8 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
                      "`pyrite discover --fresh` gives postings dropped before another look.")
     notes += _where_remote_notes(after)
     # Named when the edit changes which onsite places count, so a change to remote roles or the area doesn't repeat it.
-    onsite_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_relocation"))
+    onsite_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_relocation", "home",
+                                                              "radius_miles"))
     promoted_out = _where_promoted_out(new_cfg) if onsite_changed else []
     if promoted_out:
         notes.append(_where_promoted_note(promoted_out))
