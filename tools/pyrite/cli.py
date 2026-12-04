@@ -975,9 +975,9 @@ def cmd_worksearch(args, conn):
         print("No rule is set, so weeks aren't counted against one. `pyrite worksearch rules` looks yours up with Claude, "
               "or set per_week under [work_search] in search.toml.")
     else:
-        contacts = f", {rule['employer_contacts']} of them with employers" if rule["employer_contacts"] else ""
+        mix = worksearch.rule_mix(rule["employer_contacts"], rule["other_activities"])
         state = f" in {rule['state']}" if rule["state"] else ""
-        print(f"The rule{state}: {rule['per_week']} activities a week{contacts}, weeks starting "
+        print(f"The rule{state}: {rule['per_week']} activities a week{mix}, weeks starting "
               f"{rule['week_starts'].capitalize()}." + ("" if rule["claim_start"] else " Set claim_start under [work_search] to count from your claim."))
     for week in found["weeks"][:args.weeks]:
         print()

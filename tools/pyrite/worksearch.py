@@ -31,17 +31,24 @@ from .claude_code import NEW_GROUP, NO_WINDOW, ClaudeFailed, find_claude, sign_i
 
 TABLE = "work_search"
 # What an activity can be, as (its label, whether it's a contact with an employer). Most states count applications,
-# contacts and interviews as contacts with employers, and some ask for a few of those each week.
+# contacts and interviews as contacts with employers, and some ask for a few of those each week. A few also ask for some
+# of another kind, and count a skills test or take-home assignment among those, so it isn't a contact here.
 KINDS: dict[str, tuple[str, bool]] = {
     "application": ("Applied for a job", True),
     "contact": ("Contacted an employer", True),
     "interview": ("Interviewed", True),
+    "assessment": ("Did a skills test or take-home", False),
     "job_fair": ("Went to a job fair", False),
     "workshop": ("Went to a workshop or class", False),
     "networking": ("Networked", False),
+    "post": ("Posted on a professional site", False),
+    "resume": ("Updated a resume or profile", False),
+    "listings": ("Searched job listings", False),
     "job_center": ("Used a job center or job bank", False),
     "other": ("Something else", False),
 }
+# The numbers under [work_search] that count activities each week.
+NUMBERS = ("per_week", "employer_contacts", "other_activities")
 # How you made contact, as the page offers it. Anything else you type is kept as written.
 METHODS = ("Online", "Email", "Phone", "In person", "Mail")
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -105,17 +112,35 @@ def state_for(cfg: dict[str, Any]) -> tuple[str, str]:
     return (state_name(market), "market") if market else ("", "")
 
 
+def _fits(per_week: int | None, contacts: int | None, others: int | None) -> tuple[int | None, int | None]:
+    """Contacts with employers, and activities of another kind, as many as the week's activities hold: a number more
+    than per_week can't be met, so it's None. Contacts come first, since nearly every state that splits asks for them."""
+    if per_week is None:
+        return contacts, others
+    contacts = contacts if contacts is None or contacts <= per_week else None
+    return contacts, others if others is None or (contacts or 0) + others <= per_week else None
+
+
+def rule_mix(contacts: int, others: int) -> str:
+    """How the week's activities must be split, in words: ", 2 of them with employers and 1 not"."""
+    if contacts and others:
+        return f", {contacts} of them with employers and {others} not"
+    if contacts:
+        return f", {contacts} of them with employers"
+    return f", {others} of them not with an employer" if others else ""
+
+
 def rule(cfg: dict[str, Any]) -> dict[str, Any]:
     """[work_search] as it's counted: what's set, with the week starting on Sunday when it isn't said."""
     section = _section(cfg)
     starts = str(section.get("week_starts") or DEFAULT_WEEK_STARTS).lower()
-    per_week = _whole(section.get("per_week"), 0, MAX_PER_WEEK)
-    contacts = _whole(section.get("employer_contacts"), 0, MAX_PER_WEEK)
+    per_week, contacts, others = (_whole(section.get(key), 0, MAX_PER_WEEK) for key in NUMBERS)
+    contacts, others = _fits(per_week, contacts, others)
     state, said_by = state_for(cfg)
     claim = _day(section.get("claim_start"))
     checked = _day(section.get("checked"))
     return {
-        "per_week": per_week, "employer_contacts": contacts if contacts and (per_week is None or contacts <= per_week) else 0,
+        "per_week": per_week, "employer_contacts": contacts or 0, "other_activities": others or 0,
         "week_starts": starts if starts in WEEKDAYS else DEFAULT_WEEK_STARTS,
         "claim_start": claim.isoformat() if claim else None,
         "state": state, "state_from": said_by,
@@ -131,14 +156,18 @@ def problems(cfg: dict[str, Any]) -> list[str]:
     if not isinstance(section, dict):
         return ["work_search needs to be a table, under its own [work_search] heading."]
     found = []
-    for key in ("per_week", "employer_contacts"):
+    for key in NUMBERS:
         if key in section and _whole(section[key], 0, MAX_PER_WEEK) is None:
             found.append(f"{key} under [work_search] is {json.dumps(section[key], default=str)}, which needs to be a whole "
                          f"number from 0 to {MAX_PER_WEEK}, written without quotes.")
-    per_week, contacts = section.get("per_week"), section.get("employer_contacts")
-    if isinstance(per_week, int) and isinstance(contacts, int) and contacts > per_week:
+    per_week, contacts, others = (_whole(section.get(key), 0, MAX_PER_WEEK) for key in NUMBERS)
+    fit_contacts, fit_others = _fits(per_week, contacts, others)
+    if contacts is not None and fit_contacts is None:
         found.append(f"employer_contacts under [work_search] is {contacts}, more than the {per_week} activities a week "
                      "under per_week.")
+    elif others is not None and fit_others is None:
+        found.append(f"other_activities under [work_search] is {others}, which with {contacts or 0} employer_contacts is "
+                     f"more than the {per_week} activities a week under per_week.")
     if "week_starts" in section and str(section["week_starts"]).lower() not in WEEKDAYS:
         found.append(f"week_starts under [work_search] is {json.dumps(section['week_starts'], default=str)}, which needs "
                      "to be a day of the week, such as \"sunday\".")
@@ -330,17 +359,19 @@ def weeks(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str
     while at >= first:
         items = [item for item in by_week.get(at, []) if not claim or item["day"] >= claim]
         count, contacts = len(items), sum(item["with_employer"] for item in items)
-        needed, contacts_needed = held["per_week"], held["employer_contacts"]
+        needed, contacts_needed, others_needed = held["per_week"], held["employer_contacts"], held["other_activities"]
         short = max(0, (needed or 0) - count)
         contacts_short = max(0, contacts_needed - contacts)
+        others_short = max(0, others_needed - (count - contacts))
         end = at + timedelta(days=6)
         found.append({
             "start": at.isoformat(), "end": end.isoformat(), "current": at == current,
             "days_left": (end - today).days if at == current else 0,
             "activities": [{**item, "day": item["day"].isoformat()} for item in items],
-            "count": count, "contacts": contacts, "needed": needed, "contacts_needed": contacts_needed,
-            "short": short, "contacts_short": contacts_short,
-            "met": needed is not None and not short and not contacts_short, "judged": judged,
+            "count": count, "contacts": contacts, "others": count - contacts,
+            "needed": needed, "contacts_needed": contacts_needed, "others_needed": others_needed,
+            "short": short, "contacts_short": contacts_short, "others_short": others_short,
+            "met": needed is not None and not short and not contacts_short and not others_short, "judged": judged,
         })
         at -= timedelta(weeks=1)
     return found
@@ -351,11 +382,13 @@ def _plural(count: int, word: str) -> str:
 
 
 def week_line(week: dict[str, Any]) -> str:
-    """How a week stands, in words: "3 of 4 activities, 1 with an employer"."""
+    """How a week stands, in words: "3 of 5 activities, 1 of 2 with employers, 2 of 1 not"."""
     count, needed = week["count"], week["needed"]
     line = f"{count} of {needed} {'activity' if needed == 1 else 'activities'}" if needed else _plural(count, "activity")
     if week["contacts_needed"]:
         line += f", {week['contacts']} of {week['contacts_needed']} with employers"
+    if week["others_needed"]:
+        line += f", {week['others']} of {week['others_needed']} not with employers"
     return line
 
 
@@ -369,12 +402,20 @@ def this_week(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str,
 
 
 def still_needed(week: dict[str, Any]) -> str:
-    """What a short week still needs, in words. A contact with an employer is an activity too, so it counts for both."""
-    short, contacts = week["short"], week["contacts_short"]
-    activities = f"{short} more {'activity' if short == 1 else 'activities'}"
-    if contacts >= short and contacts:
+    """What a short week still needs, in words. A contact with an employer is an activity too, and so is one of another
+    kind, so each counts toward the week's number as well."""
+    contacts, others = week["contacts_short"], week.get("others_short", 0)
+    total = max(week["short"], contacts + others)
+    activities = f"{total} more {'activity' if total == 1 else 'activities'}"
+    if contacts and contacts == total:
         return f"{contacts} more {'contact' if contacts == 1 else 'contacts'} with employers"
-    return f"{activities}, {contacts} of them with employers" if contacts else activities
+    if others and others == total:
+        return f"{activities} not with {'an employer' if others == 1 else 'employers'}"
+    if contacts and others:
+        return f"{activities}, {contacts} of them with employers and {others} not"
+    if contacts:
+        return f"{activities}, {contacts} of them with employers"
+    return f"{activities}, {others} of them not with {'an employer' if others == 1 else 'employers'}" if others else activities
 
 
 def reminders(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str, Any]]:
@@ -450,7 +491,9 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
     }
 
 
-RULE_KEYS = ("claim_start", "per_week", "employer_contacts", "week_starts", "state", "source", "checked")
+RULE_KEYS = ("claim_start", *NUMBERS, "week_starts", "state", "source", "checked")
+NUMBER_NAMES = {"per_week": "Activities a week", "employer_contacts": "Contacts with employers",
+                "other_activities": "Activities not with employers"}
 
 
 def _rule_values(body: dict[str, Any]) -> dict[str, Any]:
@@ -467,10 +510,9 @@ def _rule_values(body: dict[str, Any]) -> dict[str, Any]:
             if not day:
                 raise ValueError(f"Give the {'first day of your claim' if key == 'claim_start' else 'day'} as YYYY-MM-DD.")
             values[key] = day.isoformat()
-        elif key in ("per_week", "employer_contacts"):
+        elif key in NUMBERS:
             if _whole(raw, 0, MAX_PER_WEEK) is None:
-                raise ValueError(f"{'Activities a week' if key == 'per_week' else 'Contacts with employers'} must be a whole "
-                                 f"number from 0 to {MAX_PER_WEEK}.")
+                raise ValueError(f"{NUMBER_NAMES[key]} must be a whole number from 0 to {MAX_PER_WEEK}.")
             values[key] = raw
         elif key == "week_starts":
             if str(raw).lower() not in WEEKDAYS:
@@ -486,9 +528,13 @@ def _rule_values(body: dict[str, Any]) -> dict[str, Any]:
             if text not in score.US_STATES.values():
                 raise ValueError("Name a US state, as \"Wisconsin\" or \"WI\".")
             values[key] = text
-    per_week, contacts = values.get("per_week", ...), values.get("employer_contacts", ...)
-    if isinstance(per_week, int) and isinstance(contacts, int) and contacts > per_week:
+    per_week, contacts, others = (values.get(key) for key in NUMBERS)
+    fit_contacts, fit_others = _fits(per_week, contacts, others)
+    if contacts is not None and fit_contacts is None:
         raise ValueError("Contacts with employers can't be more than the activities a week.")
+    if others is not None and fit_others is None:
+        raise ValueError("Contacts with employers and activities not with employers can't add up to more than the "
+                         "activities a week.")
     return values
 
 
@@ -623,6 +669,9 @@ def prompt(state: str, today: str) -> str:
         "under \"The weekly rule\".",
         "- employer_contacts: how many of those must be direct contacts with employers, such as applications or "
         "interviews, as a whole number. 0 if the state doesn't ask for any in particular, null if you can't tell.",
+        "- other_activities: how many of those must be activities other than contacting employers, such as a workshop "
+        "or registering with the state's job bank, as a whole number. 0 if the rest may be any activity, including "
+        "more contacts with employers, which is usual. null if you can't tell.",
         "- week_starts: the day the state's benefit week starts, in lower case, such as \"sunday\". null if you can't tell.",
         f"- Short points under these headings, as they apply: {sections}. \"What counts\" lists the kinds of activity "
         "the state accepts. \"Records to keep\" says what to write down for each activity and how long to keep it. "
@@ -643,7 +692,7 @@ def prompt(state: str, today: str) -> str:
         "sentences.",
         "",
         "Reply with only a JSON object, with nothing before or after it, in this shape:",
-        '{"rule": {"per_week": 4, "employer_contacts": 0, "week_starts": "sunday", "sources": [1]},',
+        '{"rule": {"per_week": 4, "employer_contacts": 0, "other_activities": 0, "week_starts": "sunday", "sources": [1]},',
         ' "sections": [{"heading": "The weekly rule", "points": [{"text": "...", "sources": [1]}]}],',
         ' "sources": [{"id": 1, "title": "...", "publisher": "...", "url": "https://...", "date": "2026-01-01"}]}',
     ])
@@ -656,7 +705,8 @@ def vet(answer: str, seen: set[str]) -> dict[str, Any]:
     sources, _ = outlook.vetted_sources(data, seen)
     raw = outlook._dict(data.get("rule"))
     cited = [i for i in outlook._list(raw.get("sources")) if isinstance(i, int) and not isinstance(i, bool) and i in sources]
-    found: dict[str, Any] = {"per_week": None, "employer_contacts": None, "week_starts": None, "sources": []}
+    found: dict[str, Any] = {"per_week": None, "employer_contacts": None, "other_activities": None, "week_starts": None,
+                             "sources": []}
     if cited:
         by_url = {source["url"]: source["n"] for source in kept}
         for i in cited:
@@ -666,9 +716,8 @@ def vet(answer: str, seen: set[str]) -> dict[str, Any]:
                 by_url[url] = len(kept)
             if url in by_url:
                 found["sources"].append(by_url[url])
-        found["per_week"] = _whole(raw.get("per_week"), 0, MAX_PER_WEEK)
-        contacts = _whole(raw.get("employer_contacts"), 0, MAX_PER_WEEK)
-        found["employer_contacts"] = contacts if found["per_week"] is None or contacts is None or contacts <= found["per_week"] else None
+        found["per_week"], contacts, others = (_whole(raw.get(key), 0, MAX_PER_WEEK) for key in NUMBERS)
+        found["employer_contacts"], found["other_activities"] = _fits(found["per_week"], contacts, others)
         starts = str(raw.get("week_starts") or "").lower()
         found["week_starts"] = starts if starts in WEEKDAYS else None
         found["sources"] = sorted(set(found["sources"]))
@@ -710,9 +759,9 @@ def research_text(report: dict[str, Any]) -> str:
     if found["sources"]:
         cite = " ".join(f"[{n}]" for n in found["sources"])
         number = f"{found['per_week']} activities a week" if found["per_week"] is not None else "no set number a week"
-        contacts = f", {found['employer_contacts']} of them with employers" if found["employer_contacts"] else ""
+        mix = rule_mix(found["employer_contacts"] or 0, found.get("other_activities") or 0)
         starts = f", weeks starting {found['week_starts'].capitalize()}" if found["week_starts"] else ""
-        lines.append(f"The rule: {number}{contacts}{starts}. {cite}")
+        lines.append(f"The rule: {number}{mix}{starts}. {cite}")
     else:
         lines.append("No rule came with a source Claude had opened, so none was kept. The points below may say why.")
     for section in report["sections"]:
@@ -733,6 +782,7 @@ def use_found(report: dict[str, Any] | None, cfg: dict[str, Any]) -> dict[str, A
     first = next((s["url"] for s in report["sources"] if s["n"] == found["sources"][0]), "")
     values: dict[str, Any] = {"state": report["state"], "per_week": found["per_week"],
                               "employer_contacts": found["employer_contacts"] or None,
+                              "other_activities": found.get("other_activities") or None,
                               "week_starts": found["week_starts"] or None, "source": first or None,
                               "checked": str(report["generated_at"])[:10]}
     return {**values, "version": _version(cfg)}

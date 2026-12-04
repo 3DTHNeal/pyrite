@@ -44,6 +44,17 @@ class Rule(unittest.TestCase):
                          (3, 1, "monday", "2026-11-01"))
         # More contacts than activities can't be met, so they aren't asked for.
         self.assertEqual(worksearch.rule(config(employer_contacts=5))["employer_contacts"], 0)
+        # Nor more activities of another kind than the contacts leave room for.
+        self.assertEqual(worksearch.rule(config(other_activities=1))["other_activities"], 1)
+        held = worksearch.rule(config(other_activities=3))
+        self.assertEqual((held["employer_contacts"], held["other_activities"]), (1, 0))
+        self.assertEqual(worksearch.rule(config(per_week=None, other_activities=3))["other_activities"], 3)
+
+    def test_the_rule_s_split_in_words(self):
+        self.assertEqual(worksearch.rule_mix(2, 1), ", 2 of them with employers and 1 not")
+        self.assertEqual(worksearch.rule_mix(2, 0), ", 2 of them with employers")
+        self.assertEqual(worksearch.rule_mix(0, 1), ", 1 of them not with an employer")
+        self.assertEqual(worksearch.rule_mix(0, 0), "")
         # TOML reads an unquoted date as a date.
         self.assertEqual(worksearch.rule(config(claim_start=date(2026, 11, 3)))["claim_start"], "2026-11-03")
 
@@ -61,6 +72,9 @@ class Rule(unittest.TestCase):
         self.assertIn("needs to be a table", worksearch.problems({"work_search": 3})[0])
         for section, said in (({"per_week": "4"}, "per_week under [work_search]"), ({"per_week": 40}, "from 0 to 30"),
                               ({"per_week": 2, "employer_contacts": 3}, "more than the 2 activities"),
+                              ({"other_activities": -1}, "other_activities under [work_search]"),
+                              ({"per_week": 3, "employer_contacts": 2, "other_activities": 2},
+                               "other_activities under [work_search] is 2, which with 2 employer_contacts is more than the 3"),
                               ({"week_starts": "someday"}, "a day of the week"), ({"claim_start": "Nov 1"}, "a date")):
             with self.subTest(section):
                 self.assertIn(said, worksearch.problems({"work_search": section})[0])
@@ -197,6 +211,38 @@ class Weeks(Base):
         week = {"short": 1, "contacts_short": 2}
         self.assertEqual(worksearch.still_needed(week), "2 more contacts with employers")
         self.assertEqual(worksearch.still_needed({"short": 2, "contacts_short": 0}), "2 more activities")
+        for short, contacts, others, said in ((0, 0, 1, "1 more activity not with an employer"),
+                                              (2, 0, 2, "2 more activities not with employers"),
+                                              (3, 0, 1, "3 more activities, 1 of them not with an employer"),
+                                              (3, 1, 1, "3 more activities, 1 of them with employers and 1 not"),
+                                              (1, 1, 1, "2 more activities, 1 of them with employers and 1 not")):
+            with self.subTest(said):
+                self.assertEqual(worksearch.still_needed({"short": short, "contacts_short": contacts, "others_short": others}), said)
+
+    def test_a_rule_asking_for_activities_of_another_kind_counts_them(self):
+        # Five a week, two of them with employers and one not.
+        rule = config(per_week=5, employer_contacts=2, other_activities=1)
+        for day in ("2026-11-15", "2026-11-16", "2026-11-17"):
+            self.log(day, "application", "Acme")
+        self.log("2026-11-18", "contact", "Initech")
+        self.log("2026-11-18", "interview", "Globex")
+        week = worksearch.weeks(self.conn, rule, THURSDAY)[0]
+        # Five, all with employers: enough of them, but none of another kind.
+        self.assertEqual((week["count"], week["contacts"], week["others"], week["short"], week["others_short"], week["met"]),
+                         (5, 5, 0, 0, 1, False))
+        self.assertEqual(worksearch.week_line(week), "5 of 5 activities, 5 of 2 with employers, 0 of 1 not with employers")
+        self.assertEqual(worksearch.still_needed(week), "1 more activity not with an employer")
+        # A take-home test is done for an employer, and counts as another kind, as the states asking for one count it.
+        self.log("2026-11-19", "assessment", "Acme")
+        week = worksearch.weeks(self.conn, rule, THURSDAY)[0]
+        self.assertEqual((week["count"], week["others"], week["met"]), (6, 1, True))
+        self.assertEqual(worksearch.this_week(self.conn, rule, THURSDAY)["line"],
+                         "6 of 5 activities, 5 of 2 with employers, 1 of 1 not with employers")
+
+    def test_every_kind_beyond_applications_contacts_and_interviews_is_not_with_an_employer(self):
+        self.assertEqual([kind for kind, (_, employer) in worksearch.KINDS.items() if employer], ["application", "contact", "interview"])
+        for kind in ("assessment", "post", "resume", "listings"):
+            self.assertIn(kind, worksearch.KINDS)
 
     def test_this_week_for_the_rail(self):
         self.log("2026-11-16", "contact", "Acme")
@@ -292,6 +338,14 @@ class SaveRule(unittest.TestCase):
         from pyrite import profile
         self.assertEqual([entry["reason"] for entry in profile.history()], ["Changed the work search rule"])
 
+    def test_activities_of_another_kind_are_saved_and_taken_out(self):
+        self.save(per_week=5, employer_contacts=2, other_activities=1)
+        section = self.cfg()["work_search"]
+        self.assertEqual((section["per_week"], section["employer_contacts"], section["other_activities"]), (5, 2, 1))
+        self.assertEqual(worksearch.rule(self.cfg())["other_activities"], 1)
+        self.save(other_activities="")
+        self.assertNotIn("other_activities", self.cfg()["work_search"])
+
     def test_an_empty_value_takes_the_setting_out(self):
         self.save(per_week=None, employer_contacts="")
         self.assertNotIn("per_week", self.cfg()["work_search"])
@@ -302,7 +356,12 @@ class SaveRule(unittest.TestCase):
     def test_a_bad_rule_saves_nothing(self):
         before = self.path.read_bytes()
         for values, said in (({"per_week": "4"}, "whole number"), ({"per_week": 31}, "whole number"),
-                             ({"per_week": 2, "employer_contacts": 3}, "can't be more"), ({"week_starts": "someday"}, "day of the week"),
+                             ({"per_week": 2, "employer_contacts": 3}, "can't be more"),
+                             ({"per_week": 3, "employer_contacts": 2, "other_activities": 2}, "can't add up to more"),
+                             ({"other_activities": 31}, "Activities not with employers must be a whole number"),
+                             # Saved alone, it's checked against what search.toml has: 4 a week, so 5 can't fit.
+                             ({"other_activities": 5}, "other_activities under \\[work_search\\] is 5"),
+                             ({"week_starts": "someday"}, "day of the week"),
                              ({"claim_start": "the 1st"}, "YYYY-MM-DD"), ({"state": "Ontario"}, "US state"),
                              ({"source": "javascript:alert(1)"}, "web address"), ({}, "Nothing to save")):
             with self.subTest(values), self.assertRaisesRegex(ValueError, said):
@@ -351,21 +410,34 @@ class Lookup(unittest.TestCase):
 
     def test_only_what_cites_a_page_the_run_saw_is_kept(self):
         found = worksearch.vet(answer(), {PAGE, HANDBOOK})
-        self.assertEqual(found["rule"], {"per_week": 4, "employer_contacts": 2, "week_starts": "sunday", "sources": [1]})
+        self.assertEqual(found["rule"], {"per_week": 4, "employer_contacts": 2, "other_activities": None, "week_starts": "sunday", "sources": [1]})
         self.assertEqual([section["heading"] for section in found["sections"]], ["The weekly rule", "Records to keep"])
         self.assertEqual([point["text"] for point in found["sections"][1]["points"]], ["Keep a log for each week."])
         self.assertEqual([source["url"] for source in found["sources"]], [PAGE, HANDBOOK])
 
     def test_a_rule_citing_nothing_seen_is_dropped(self):
         found = worksearch.vet(answer(sources=[3]), {PAGE})
-        self.assertEqual(found["rule"], {"per_week": None, "employer_contacts": None, "week_starts": None, "sources": []})
+        self.assertEqual(found["rule"], {"per_week": None, "employer_contacts": None, "other_activities": None, "week_starts": None, "sources": []})
         self.assertTrue(found["dropped"]["rule"])
 
     def test_a_rule_that_cannot_be_counted_keeps_only_what_can(self):
         found = worksearch.vet(answer(per_week="four", employer_contacts=9, week_starts="Funday"), {PAGE})
-        self.assertEqual(found["rule"], {"per_week": None, "employer_contacts": 9, "week_starts": None, "sources": [1]})
+        self.assertEqual(found["rule"], {"per_week": None, "employer_contacts": 9, "other_activities": None, "week_starts": None, "sources": [1]})
         found = worksearch.vet(answer(per_week=3, employer_contacts=9), {PAGE})
         self.assertIsNone(found["rule"]["employer_contacts"])
+        found = worksearch.vet(answer(per_week=3, employer_contacts=2, other_activities=2), {PAGE})
+        self.assertEqual((found["rule"]["employer_contacts"], found["rule"]["other_activities"]), (2, None))
+
+    def test_a_rule_asking_for_activities_of_another_kind_is_kept_and_used(self):
+        found = worksearch.vet(answer(per_week=5, other_activities=1), {PAGE})
+        self.assertEqual((found["rule"]["per_week"], found["rule"]["employer_contacts"], found["rule"]["other_activities"]), (5, 2, 1))
+        report = {"generated_at": "2026-12-04T10:00:00+00:00", "model": "m", "state": "Wisconsin", **found}
+        self.assertIn("The rule: 5 activities a week, 2 of them with employers and 1 not, weeks starting Sunday. [1]",
+                      worksearch.research_text(report))
+        self.assertEqual(worksearch.use_found(report, {})["other_activities"], 1)
+        # A report from before the rule could ask for them takes the setting out, as one asking for none does.
+        del report["rule"]["other_activities"]
+        self.assertIsNone(worksearch.use_found(report, {})["other_activities"])
 
     def test_the_rule_cited_by_a_page_no_point_cites_still_lists_it(self):
         found = worksearch.vet(answer(sources=[2]), {PAGE, HANDBOOK})

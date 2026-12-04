@@ -3125,16 +3125,24 @@ async function loadWorkSearch() {
 const activities = (n) => `${n} ${n === 1 ? "activity" : "activities"}`;
 const weekRange = (w) => `${dayName(w.start)} to ${dayName(w.end)}`;
 
-// How a week stands, as a few words: "3 of 4 activities, 1 of 2 with employers".
+// How a week stands, as a few words: "3 of 5 activities, 1 of 2 with employers, 2 of 1 not with employers".
 function weekLine(w) {
   const done = w.needed ? `${w.count} of ${activities(w.needed)}` : activities(w.count);
-  return w.contacts_needed ? `${done}, ${w.contacts} of ${w.contacts_needed} with employers` : done;
+  return done + (w.contacts_needed ? `, ${w.contacts} of ${w.contacts_needed} with employers` : "")
+    + (w.others_needed ? `, ${w.others} of ${w.others_needed} not with employers` : "");
+}
+
+// How the rule splits the week's activities: ", 2 of them with employers and 1 not".
+function ruleMix(contacts, others) {
+  if (contacts && others) return `, ${contacts} of them with employers and ${others} not`;
+  if (contacts) return `, ${contacts} of them with employers`;
+  return others ? `, ${others} of them not with an employer` : "";
 }
 
 function weekPill(w) {
   if (w.current) return pill(w.met ? "good" : "info", w.met ? "Met" : "This week", w.met ? "This week meets the rule already" : `${plural(w.days_left, "day")} left`);
   if (!w.judged) return null;  // Not until the first day of your claim is set.
-  return w.met ? pill("good", "Met") : pill("warn", "Short", "Fewer activities than the rule asks. If you did more, log them.");
+  return w.met ? pill("good", "Met") : pill("warn", "Short", "Short of what the rule asks. If you did more, log it.");
 }
 
 function workTiles(data) {
@@ -3142,8 +3150,9 @@ function workTiles(data) {
   const tile = (value, label, sub) => h("div", { class: "kpi" },
     h("span", { class: "value" }, value), h("span", { class: "label" }, label), h("span", { class: "sub" }, sub));
   return h("div", { class: "info-tiles" },
-    tile(w.needed ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week", w.needed ? (w.short ? `${w.short} more to meet the rule` : "Meets the rule") : "No weekly number set"),
+    tile(w.needed ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week", w.needed ? (w.short ? `${w.short} more to meet the rule` : w.met ? "Meets the rule" : "Enough, but not of the kinds it asks") : "No weekly number set"),
     tile(w.contacts_needed ? `${w.contacts} / ${w.contacts_needed}` : String(w.contacts), "With employers", "Applications, contacts and interviews"),
+    w.others_needed ? tile(`${w.others} / ${w.others_needed}`, "Not with employers", "Workshops, tests, posts and the like") : null,
     tile(dayName(w.end), "Week ends", w.days_left ? `${plural(w.days_left, "day")} left after today` : "Today is the last day"),
     tile(String(data.totals.activities), "On record", data.rule.per_week && data.rule.claim_start
       ? `${plural(data.totals.met, "past week")} met, ${data.totals.short} short` : "In the weeks below"));
@@ -3159,6 +3168,7 @@ function workRulePanel(data) {
     h("option", { value: "" }, "Not set"), data.states.map((name) => h("option", { value: name, selected: name === r.state }, name)));
   const perWeek = number(r.per_week, "Activities a week");
   const contacts = number(r.employer_contacts || null, "Contacts with employers a week");
+  const others = number(r.other_activities || null, "Activities not with employers a week");
   const starts = h("select", { disabled: off, "aria-label": "The week starts on" },
     data.weekdays.map((day) => h("option", { value: day, selected: day === r.week_starts }, capitalized(day))));
   const claim = h("input", { type: "date", value: r.claim_start || "", max: data.today, disabled: off, "aria-label": "The first day of your claim" });
@@ -3169,7 +3179,7 @@ function workRulePanel(data) {
     const whole = (input) => (input.value.trim() === "" ? "" : Number(input.value));
     try {
       await api("/api/work-search/rule", { version: data.version, state: state.value, per_week: whole(perWeek),
-        employer_contacts: whole(contacts), week_starts: starts.value, claim_start: claim.value });
+        employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
       await loadWorkSearch();
     } catch (err) {
       error.textContent = err.message;
@@ -3182,7 +3192,7 @@ function workRulePanel(data) {
     h("h2", {}, "Your state's rule"),
     r.per_week === null
       ? h("p", {}, "No weekly number is set yet, so the weeks below aren't counted against one. Set it here, or look up your state's with Claude.")
-      : h("p", {}, h("strong", {}, `${activities(r.per_week)} a week`), r.employer_contacts ? `, ${r.employer_contacts} of them with employers` : "",
+      : h("p", {}, h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
         `, in weeks that start on ${capitalized(r.week_starts)}`, r.state ? ` in ${r.state}` : "", ".",
         source ? [" From ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "the state's page"),
           r.checked ? `, looked up ${shortDate(r.checked)}` : "", "."] : ""),
@@ -3192,6 +3202,7 @@ function workRulePanel(data) {
       field("State", state, from ? `Now ${r.state}, ${from}` : null),
       field("Activities a week", perWeek),
       field("With employers", contacts, "How many must be contacts with employers. Blank if none in particular."),
+      field("Not with employers", others, "How many must be something else, such as a workshop or a skills test. Blank if the rest can be anything."),
       field("Week starts on", starts),
       field("First day of your claim", claim)),
     h("div", { class: "part-actions" }, save), error,
@@ -3233,7 +3244,8 @@ function workResearch(data) {
     try {
       const first = sources.get(found.sources[0]);
       await api("/api/work-search/rule", { version: data.version, state: report.state, per_week: found.per_week ?? "",
-        employer_contacts: found.employer_contacts || "", week_starts: found.week_starts || "", source: first ? first.url : "",
+        employer_contacts: found.employer_contacts || "", other_activities: found.other_activities || "",
+        week_starts: found.week_starts || "", source: first ? first.url : "",
         checked: String(report.generated_at).slice(0, 10) });
       await loadWorkSearch();
     } catch (err) {
@@ -3243,7 +3255,7 @@ function workResearch(data) {
   } }, "Use this rule") : null;
   const ruleLine = found && found.sources.length ? h("p", { class: "work-found" },
     h("strong", {}, found.per_week === null ? "No set number a week" : `${activities(found.per_week)} a week`),
-    found.employer_contacts ? `, ${found.employer_contacts} of them with employers` : "",
+    ruleMix(found.employer_contacts, found.other_activities),
     found.week_starts ? `, weeks starting ${capitalized(found.week_starts)}` : "", ". ", found.sources.map(cite), " ", use)
     : report ? h("p", { class: "muted" }, "No weekly number came with a source Claude had opened, so none was kept. The points below may say why.") : null;
   return h("div", { class: "outlook" },
@@ -3307,7 +3319,7 @@ function workLogPanel(data) {
   form.addEventListener("submit", save);
   return h("div", { class: "panel", id: "work-log-panel" },
     h("h2", {}, editing ? "Change an activity" : "Log an activity"),
-    h("p", { class: "muted" }, "For what Pyrite can't see: an application made in person or on a site it doesn't watch, a call to an employer, a job fair, a workshop at a job center. Applications you mark I applied, notes you log with Reached out and jobs moved to Interviewing count by themselves."),
+    h("p", { class: "muted" }, "For what Pyrite can't see: an application made in person or on a site it doesn't watch, a call to an employer, a skills test, a job fair, a workshop at a job center, a post on a professional site. Applications you mark I applied, notes you log with Reached out and jobs moved to Interviewing count by themselves."),
     form);
 }
 

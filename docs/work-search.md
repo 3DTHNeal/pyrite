@@ -16,10 +16,13 @@ The rule is `[work_search]` in `search.toml`, which the tab's **Your state's rul
 [work_search]
 per_week = 3                  # activities each week
 employer_contacts = 1         # how many of those must be contacts with employers
+other_activities = 0          # how many must be something else, such as a workshop or a skills test
 week_starts = "sunday"        # the day the state's benefit week starts
 claim_start = "2026-11-01"    # the first day of your claim
 state = "Wisconsin"           # read from home under [location] when left out
 ```
+
+Most states that split the week ask only for some contacts with employers, and the rest can be anything, more contacts included. Set `other_activities` only when yours asks for a few that aren't: a week with every activity an application then falls short of it. `employer_contacts` and `other_activities` together can't be more than `per_week`.
 
 Weeks are counted from the week `claim_start` falls in, and activities before that day don't count. Without it, the tab shows the last eight weeks and their counts, but calls none met or short and puts nothing on the to-do list, since those may be weeks you weren't claiming. Without `per_week`, the same. A new workspace starts with neither set, and the example's numbers are made up.
 
@@ -27,9 +30,9 @@ The state is the one you set, or else the state of home under `[location]` ([Mil
 
 ### Looking it up
 
-The button that looks it up, such as **Look up Wisconsin's rule with Claude**, has Claude find your state's rule on the web: how many activities a week, how many must be with employers, the day the benefit week starts, and short points on what counts, what records to keep, registering with the state's job bank, and who doesn't have to search. Like the Industries tab's outlook and the local tax lookup, it's a Claude run with web search and fetch and nothing else, started in an empty folder rather than your workspace. Nothing about you goes in but the state's name. Plain code then keeps only the points, and the rule, that cite a page the run opened or its searches listed, so a number from memory is dropped. That can't prove a page says what Claude read in it, so open the sources before relying on it. It uses Sonnet unless `model` under `[work_search]` says otherwise, and takes a few minutes. The tab checks back while it runs.
+The button that looks it up, such as **Look up Wisconsin's rule with Claude**, has Claude find your state's rule on the web: how many activities a week, how many must be with employers and how many must not, the day the benefit week starts, and short points on what counts, what records to keep, registering with the state's job bank, and who doesn't have to search. Like the Industries tab's outlook and the local tax lookup, it's a Claude run with web search and fetch and nothing else, started in an empty folder rather than your workspace. Nothing about you goes in but the state's name. Plain code then keeps only the points, and the rule, that cite a page the run opened or its searches listed, so a number from memory is dropped. That can't prove a page says what Claude read in it, so open the sources before relying on it. It uses Sonnet unless `model` under `[work_search]` says otherwise, and takes a few minutes. The tab checks back while it runs.
 
-Nothing it finds is saved to `search.toml` until you click **Use this rule**, which sets `per_week`, `employer_contacts`, `week_starts` and the state, with `source` and `checked` saying where and when it came from. Some states set the number by area or by claimant, and some count differently in the first weeks: when the lookup finds no single number, it says so and leaves `per_week` for you to set.
+Nothing it finds is saved to `search.toml` until you click **Use this rule**, which sets `per_week`, `employer_contacts`, `other_activities`, `week_starts` and the state, with `source` and `checked` saying where and when it came from. Some states set the number by area or by claimant, and some count differently in the first weeks: when the lookup finds no single number, it says so and leaves `per_week` for you to set.
 
 ## What counts by itself
 
@@ -43,13 +46,15 @@ Each shows the job it came from, and opens it. To change one, change the job. Lo
 
 ## Logging the rest
 
-**Log an activity** records what happened outside Pyrite: an application made in person, a call, a job fair, a workshop at the job center, a networking event. Each has the day, what you did, the employer or event, the position, how you made contact, who you contacted and how to reach them, what came of it and a note. The state asks who you contacted, so an application, a contact or an interview needs the employer. A job fair or workshop needs its name somewhere.
+**Log an activity** records what happened outside Pyrite: an application made in person, a call, a skills test or take-home assignment, a job fair, a workshop at the job center, a networking event, a post on a professional site, an update to your resume or a profile, a search of job listings. Each has the day, what you did, the employer or event, the position, how you made contact, who you contacted and how to reach them, what came of it and a note. The state asks who you contacted, so an application, a contact or an interview needs the employer. Anything else needs its name somewhere, such as the job fair's, or a note saying what it was.
+
+An application, a contact and an interview count as contacts with employers. Everything else counts as not with an employer, a skills test or take-home included, though it's done for one, since the states that ask for a few activities of another kind tend to count it among those. If yours counts it as a contact with the employer, log it as a contact.
 
 **Change** edits one you logged, and **Take off** takes it off the record, with **Undo** to put it back. Taken off, it's kept, so `pyrite worksearch undo` can put it back later too.
 
 ## Weeks
 
-Each week shows how many activities it has against the rule, and how many with employers when the rule asks for some, such as *2 of 3 activities, 1 of 1 with employers*. A week that meets the rule is marked met, and one that ended without meeting it is marked short. The rail shows this week's count beside **Work search** once a rule and a claim are set.
+Each week shows how many activities it has against the rule, and how many with employers and not when the rule asks for some, such as *4 of 5 activities, 3 of 2 with employers, 1 of 1 not with employers*. A week that meets the rule is marked met, and one that ended without meeting it is marked short. The rail shows this week's count beside **Work search** once a rule and a claim are set.
 
 Two to-do items keep a short week from slipping by:
 
@@ -74,7 +79,7 @@ lists the rule and the last four weeks, with each activity and its number. `--we
 .venv/Scripts/python.exe tools/pyrite.py worksearch log --kind job_fair --employer "County job fair" --how "In person"
 ```
 
-logs an activity, today unless `--day` gives another. `--kind` is one of `application`, `contact` (the default), `interview`, `job_fair`, `workshop`, `networking`, `job_center` and `other`. `--position`, `--how`, `--contact`, `--result` and `--note` fill in the rest. `worksearch remove 3` takes activity 3 off, and `worksearch undo 3` puts it back.
+logs an activity, today unless `--day` gives another. `--kind` is one of `application`, `contact` (the default), `interview`, `assessment` (a skills test or take-home), `job_fair`, `workshop`, `networking`, `post` (on a professional site), `resume` (a resume or profile updated), `listings` (job listings searched), `job_center` and `other`. `--position`, `--how`, `--contact`, `--result` and `--note` fill in the rest. `worksearch remove 3` takes activity 3 off, and `worksearch undo 3` puts it back.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py worksearch export record.csv
