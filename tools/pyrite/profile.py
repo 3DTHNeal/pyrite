@@ -229,6 +229,11 @@ def _plural(count: int, one: str, many: str = "") -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
+def _first_up(text: str) -> str:
+    """A capital first letter, leaving the rest as it was: str.capitalize would lowercase a place's name in it."""
+    return text[:1].upper() + text[1:]
+
+
 def _watched(cfg: dict[str, Any]) -> int:
     return sum(len(board) for board in cfg.get("watch", {}).values() if isinstance(board, dict))
 
@@ -282,6 +287,9 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     counted = ([_plural(named, "place")] if named else []) + \
         ([_plural(patterns, "pattern" if named else "location pattern")] if patterns else [])
     where = [" and ".join(counted)] if counted else []
+    reach, home = location.get("radius_miles"), str(location.get("home") or "").strip()
+    within = f"within {reach:g} miles of {home}" if home and isinstance(reach, int | float) and not isinstance(reach, bool) else ""
+    where = [within, *where] if within else where
     where += ["remote" if location.get("accept_remote", True) else "no remote"]  # Taken unless it's turned off.
     where += ["will relocate"] if location.get("accept_relocation") else []
     watched, by_hand = _watched(cfg), len(cfg.get("manual_check", []))
@@ -298,7 +306,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "masters": (has_master, master),
         "roles": (bool(tracks), f"{_plural(len(tracks), 'role type')}: {', '.join(tracks[:3])}{'…' if len(tracks) > 3 else ''}"
                   if tracks else "No role types yet"),
-        "where": (bool(places or location.get("accept_remote", True)), ", ".join(where).capitalize()),
+        "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
         "companies": (bool(watched or by_hand), f"{watched} watched, {by_hand} by hand"),
         "priorities": (bool(cities or industries), f"{_plural(cities, 'city', 'cities')}, {_plural(industries, 'industry', 'industries')}"),
         "tools": _tools_summary(),

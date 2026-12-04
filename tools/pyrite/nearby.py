@@ -1,0 +1,485 @@
+"""How far a posting's place is from home, in a straight line, so "local" can mean within so many miles of where you
+live and not only the towns you name.
+
+[location] home is where you live: a town and its state, as "Madison, WI", or a ZIP code. radius_miles is how far
+counts as local. A posting counts when a place it names, as a town and its state, is on the Census Bureau's list of
+places and within that many miles of home. A place the list doesn't have, or one written without its state, isn't
+measured, so the towns you name under `places` still count as they always have.
+
+The list is the Census Bureau's Gazetteer of places, and of ZIP code areas for a home written as a ZIP code: public
+files, with no key or account. Each is downloaded once, trimmed to the names and coordinates, and kept in the
+workspace's data/places/. Nothing about you is sent, since the same file is downloaded whoever asks, and the distances
+are worked out on this computer.
+
+Miles are as the crow flies, between the points the Census Bureau gives as each place's middle, so a large city's
+far side can be a few miles nearer or farther than it says. A road trip is usually longer.
+"""
+import io
+import math
+import re
+import threading
+import unicodedata
+import urllib.error
+import urllib.request
+import zipfile
+from datetime import date
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from . import score, store
+
+GAZETTEER = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/{year}_Gazetteer/{year}_Gaz_{kind}_national.zip"
+ABOUT = "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html"
+# The newest year first. A year that isn't published yet answers 404 and the next is tried.
+YEARS = (2025, 2024, 2023)
+# The Gazetteer's own name for each list, and the file its trimmed copy is kept in.
+FILES = {"place": "places.tsv", "zcta": "zips.tsv"}
+TIMEOUT = 60
+EARTH_MILES = 3958.8
+MAX_RADIUS = 250
+# Nearby towns shown when you set home, as a check that it's the home you meant.
+TOWNS_SHOWN = 12
+# Fewer places than this in a downloaded list means it isn't the list it should be.
+MIN_ROWS = 1000
+
+ZIP = re.compile(r"\d{5}")
+# A ZIP code inside a posting's place, as in "Madison, WI 53703", which says nothing the town and state don't.
+_ZIP_IN = re.compile(r"\b\d{5}(?:-\d{4})?\b")
+# Workday's way of writing a place: "US-WI-Madison" or "USA-WI-Madison".
+_CODED = re.compile(r"^\s*(?:US|USA)\s*-\s*([A-Z]{2})\s*-\s*(.+?)\s*$")
+# What separates the parts of a place: commas, slashes and brackets, and a dash with space around it, since a dash
+# between letters is part of a name, as in Winston-Salem.
+_PARTS = re.compile(r"\s*(?:[,/()\[\]]|\s[-–—]\s|^[-–—]\s|\s[-–—]$)\s*")
+_COUNTRY = re.compile(r"^(?:the\s+)?(?:united states(?: of america)?|u\.?\s?s\.?(?:\s?a\.?)?|usa|america)$", re.I)
+# Words around a place that aren't part of its name.
+_NOT_NAME = re.compile(
+    r"\b(?:remote|hybrid|on-?site|in[- ]office|in[- ]person|office|flexible|headquarters|hq|campus|downtown|"
+    r"greater|metro(?:politan)?(?:\s+area)?|area|region|based|location|near)\b", re.I)
+# What the Census Bureau writes after a place's name: "Madison city", "Waunakee village", "Fitchburg CDP".
+_KIND = re.compile(
+    r"\s+(?:city and borough|consolidated government|metropolitan government|metro government|unified government|"
+    r"urban county|city|town|township|village|borough|cdp|municipality|plantation|corporation|comunidad|zona urbana)$")
+# The same, in the Census Bureau's own case, for a name as it's shown: "Fitchburg CDP" is shown as Fitchburg.
+_KIND_SHOWN = re.compile(_KIND.pattern, re.I)
+# A city and county governed as one, where the city goes by the name before the dash or slash: Nashville-Davidson,
+# Louisville/Jefferson County, Augusta-Richmond County, Macon-Bibb County.
+_JOINED = re.compile(r"government|urban county|\(balance\)|[-/][^,]*\bcounty$")
+# Another name in brackets, which is the one people use: "San Buenaventura (Ventura) city". Not "(balance)", which
+# only says the city's part of a joined government.
+_OTHER_NAME = re.compile(r"\s*\((?!balance\))([^)]*)\)")
+# Names the Census Bureau writes otherwise than everyone else does, by state. New York City's boroughs aren't places
+# of their own on its list, so each is measured from the city's middle.
+ALIASES = {
+    ("ID", "boise"): "boise city",
+    ("HI", "honolulu"): "urban honolulu",
+    **{("NY", borough): "new york" for borough in ("manhattan", "brooklyn", "queens", "bronx", "the bronx", "staten island")},
+}
+
+_lock = threading.Lock()
+
+
+class Unavailable(Exception):
+    """The Census list couldn't be downloaded, with the reason in words."""
+
+
+def folder() -> Path:
+    return store.ROOT / "data" / "places"
+
+
+def path(kind: str = "place") -> Path:
+    return folder() / FILES[kind]
+
+
+def have(kind: str = "place") -> bool:
+    return path(kind).is_file()
+
+
+def normalize(name: str) -> str:
+    """A place's name as it's compared: plain letters in lower case, with St., Ft. and Mt. written one way."""
+    text = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"[.'’`]", "", text)
+    text = " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+    text = re.sub(r"\bsaint\b", "st", text)
+    text = re.sub(r"\bft\b", "fort", text)
+    return re.sub(r"\bmt\b", "mount", text)
+
+
+def names(raw: str) -> list[str]:
+    """The ways a place on the Census list may be written in a posting: its name with and without what kind of place it
+    is, run together too, as "DeForest" is "De Forest"; another name it has in brackets; the part before a comma, as in
+    "Lynchburg, Moore County metropolitan government"; and for a city and county governed as one, the city's own name."""
+    plain = _OTHER_NAME.sub("", raw)
+    full = normalize(plain)
+    bare = re.sub(r"\s+balance$", "", full)
+    bare = _KIND.sub("", bare) or bare
+    found = [bare, full, bare.replace(" ", ""), *map(normalize, _OTHER_NAME.findall(raw))]
+    if "," in plain:
+        found.append(normalize(plain.split(",", 1)[0]))
+    if _JOINED.search(plain.lower()):
+        found.append(normalize(re.split(r"[-/,]", plain, maxsplit=1)[0]))
+    return list(dict.fromkeys(name for name in found if name))
+
+
+# ---------- The Census list ----------
+
+
+def _download(url: str) -> bytes | None:
+    """The file, or None when there's no such file, which is how a year not yet published looks."""
+    from .sources import USER_AGENT  # Here, since sources reads the boards and this only needs its name for itself.
+
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as err:
+        err.close()
+        if err.code == 404:
+            return None
+        raise Unavailable(f"The Census Bureau answered {err.code}.") from err
+    except OSError as err:
+        raise Unavailable(f"Couldn't reach the Census Bureau: {getattr(err, 'reason', err)}") from err
+
+
+def read_table(body: bytes) -> list[dict[str, str]]:
+    """The rows of a Gazetteer file, from the zip it comes in or as plain text, by the names in its first line.
+
+    Columns are found by name, since each year's file may add one, and the separator is a tab in older years and a
+    bar in newer ones. The last column's name has spaces after it in some years.
+    """
+    if body[:2] == b"PK":
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            member = next((n for n in archive.namelist() if n.lower().endswith(".txt")), None)
+            if member is None:
+                raise Unavailable("The Census Bureau's file had no list in it.")
+            body = archive.read(member)
+    try:
+        text = body.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = body.decode("latin-1")
+    lines = text.splitlines()
+    if not lines:
+        return []
+    separator = "|" if "|" in lines[0] else "\t"
+    header = [column.strip().upper() for column in lines[0].split(separator)]
+    return [dict(zip(header, (cell.strip() for cell in line.split(separator)), strict=False)) for line in lines[1:] if line.strip()]
+
+
+def _coordinate(text: str, low: float, high: float) -> float | None:
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value if low <= value <= high and math.isfinite(value) else None
+
+
+def _trim(kind: str, rows: list[dict[str, str]]) -> list[str]:
+    """The lines kept from a Gazetteer file: the state, name and point of each place, or the ZIP code and point of each
+    ZIP code area."""
+    needed = ("USPS", "NAME") if kind == "place" else ("GEOID",)
+    if rows and not all(column in rows[0] for column in (*needed, "INTPTLAT", "INTPTLONG")):
+        raise Unavailable("The Census Bureau's file isn't laid out as Pyrite expects, so nothing was kept.")
+    kept = []
+    for row in rows:
+        lat, lon = _coordinate(row["INTPTLAT"], -90, 90), _coordinate(row["INTPTLONG"], -180, 180)
+        if lat is None or lon is None:
+            continue
+        if kind == "place":
+            state, name = row["USPS"].upper(), " ".join(row["NAME"].split())
+            if re.fullmatch(r"[A-Z]{2}", state) and name and "\t" not in name:
+                kept.append(f"{state}\t{name}\t{lat:.5f}\t{lon:.5f}")
+        elif ZIP.fullmatch(row["GEOID"]):
+            kept.append(f"{row['GEOID']}\t{lat:.5f}\t{lon:.5f}")
+    return kept
+
+
+def fetch(kind: str = "place") -> Path:
+    """Download a Gazetteer list, newest year first, and keep a trimmed copy. Raises Unavailable."""
+    for year in YEARS:
+        body = _download(GAZETTEER.format(year=year, kind=kind))
+        if body is None:
+            continue
+        try:
+            kept = _trim(kind, read_table(body))
+        except (zipfile.BadZipFile, KeyError) as err:
+            raise Unavailable(f"The Census Bureau's {year} file couldn't be read: {err}") from err
+        if len(kept) < MIN_ROWS:
+            raise Unavailable(f"The Census Bureau's {year} file had only {len(kept)} places in it, so nothing was kept.")
+        target = path(kind)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".tmp")
+        heading = f"# The Census Bureau's {year} Gazetteer of {'places' if kind == 'place' else 'ZIP code areas'}, " \
+                  f"downloaded {date.today().isoformat()} from {ABOUT}\n"
+        temporary.write_text(heading + "\n".join(kept) + "\n", encoding="utf-8")
+        temporary.replace(target)
+        return target
+    raise Unavailable("The Census Bureau has none of the years Pyrite knows to ask for.")
+
+
+def ensure(kind: str = "place") -> Path:
+    """The kept list, downloaded first if it isn't here yet. Raises Unavailable."""
+    with _lock:
+        return path(kind) if have(kind) else fetch(kind)
+
+
+def _stamp(kind: str) -> tuple[str, float]:
+    """The kept list and when it last changed, so a fresh download, or another workspace's list, is read afresh. The
+    time is 0 when there's none."""
+    file = path(kind)
+    try:
+        return str(file), file.stat().st_mtime
+    except OSError:
+        return str(file), 0.0
+
+
+@lru_cache(maxsize=2)
+def _places(stamp: tuple[str, float]) -> dict[tuple[str, str], list[tuple[float, float]]]:
+    """Every place's point, by its state and each way its name may be written."""
+    found: dict[tuple[str, str], list[tuple[float, float]]] = {}
+    if not stamp[1]:
+        return found
+    with Path(stamp[0]).open(encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) != 4 or line.startswith("#"):
+                continue
+            point = (float(parts[2]), float(parts[3]))
+            for name in names(parts[1]):
+                found.setdefault((parts[0], name), []).append(point)
+    return found
+
+
+@lru_cache(maxsize=2)
+def _towns(stamp: tuple[str, float]) -> list[tuple[str, str, float, float]]:
+    """Every place as (state, its name without what kind of place it is, latitude, longitude), for the towns near home."""
+    found: list[tuple[str, str, float, float]] = []
+    if not stamp[1]:
+        return found
+    with Path(stamp[0]).open(encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 4 and not line.startswith("#"):
+                bare = re.sub(r"\s+\(balance\)$", "", parts[1])
+                bare = _KIND_SHOWN.sub("", bare) or bare
+                found.append((parts[0], bare, float(parts[2]), float(parts[3])))
+    return found
+
+
+@lru_cache(maxsize=2)
+def _zips(stamp: tuple[str, float]) -> dict[str, tuple[float, float]]:
+    found: dict[str, tuple[float, float]] = {}
+    if not stamp[1]:
+        return found
+    with Path(stamp[0]).open(encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 3 and not line.startswith("#"):
+                found[parts[0]] = (float(parts[1]), float(parts[2]))
+    return found
+
+
+# ---------- Reading a place ----------
+
+
+@lru_cache(maxsize=1)
+def _state_names() -> dict[str, str]:
+    """Each state's abbreviation by its name in lower case."""
+    return {name.lower(): abbr for abbr, name in score.US_STATES.items()}
+
+
+def _state(part: str) -> str | None:
+    """The state a part of a place is, by its abbreviation in capitals (so "in" and "or" stay words) or its name."""
+    bare = part.replace(".", "").strip()
+    if re.fullmatch(r"[A-Z]{2}", bare) and bare in score.US_STATES:
+        return bare
+    return _state_names().get(" ".join(part.lower().split()))
+
+
+def _clean(part: str) -> str:
+    return " ".join(_NOT_NAME.sub(" ", part).split()).strip(" -–—.:")
+
+
+def towns_and_states(location: str) -> list[tuple[str, str]]:
+    """Each (town, state) a posting's place could be naming, likeliest first. "Madison, WI | Chicago, IL" gives both;
+    "Madison" alone gives nothing, since a town without its state could be in any of several."""
+    found: list[tuple[str, str]] = []
+    for place in re.split(r"[|;]|\s+or\s+", location or ""):
+        coded = _CODED.match(place)
+        if coded and coded.group(1) in score.US_STATES:
+            found.append((coded.group(2), coded.group(1)))
+            continue
+        parts = [_clean(part) for part in _PARTS.split(_ZIP_IN.sub(" ", place))]
+        parts = [part for part in parts if part and not _COUNTRY.match(part)]
+        # "Madison WI" and "Madison Wisconsin", with no comma: the state is the last word or words.
+        split: list[str] = []
+        for part in parts:
+            tail = re.match(rf"^(.+?)\s+({'|'.join(score.US_STATES)})$", part) or re.match(
+                rf"^(.+?)\s+({'|'.join(sorted(score.US_STATES.values(), key=len, reverse=True))})$", part, re.I)
+            if tail and not _state(part) and _state(tail.group(2)):
+                split += [tail.group(1), tail.group(2)]
+            else:
+                split.append(part)
+        states = [(at, _state(part)) for at, part in enumerate(split)]
+        for at, state in states:
+            if not state:
+                continue
+            # The part beside the state is likeliest to be its town: before it, as in "Madison, WI", then after it, as
+            # in "Wisconsin - Madison".
+            for near in (at - 1, at + 1, *range(len(split))):
+                if 0 <= near < len(split) and near != at and not re.fullmatch(r"[A-Z]{2}", split[near]):
+                    pair = (split[near], state)
+                    if pair not in found:
+                        found.append(pair)
+    return found
+
+
+def points(town: str, state: str) -> list[tuple[float, float]]:
+    """Where a town is, from the kept list: more than one point when a state has two places of that name."""
+    key = normalize(town)
+    table = _places(_stamp("place"))
+    # Run together as well, so "De Forest" finds the Census Bureau's "DeForest".
+    return (table.get((state, key)) or table.get((state, key.replace(" ", "")))
+            or table.get((state, ALIASES.get((state, key), ""))) or [])
+
+
+def miles(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """The distance between two points on the earth, in miles, as the crow flies."""
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 2 * EARTH_MILES * math.asin(min(1.0, math.sqrt(h)))
+
+
+# ---------- Home ----------
+
+
+def _nearest_state(point: tuple[float, float]) -> str | None:
+    """The state of the place nearest a point, for a home written as a ZIP code."""
+    towns = _towns(_stamp("place"))
+    if not towns:
+        return None
+    return min(towns, key=lambda town: miles(point, (town[2], town[3])))[0]
+
+
+@lru_cache(maxsize=8)
+def _home(home: str, places_stamp: tuple[str, float], zips_stamp: tuple[str, float]) -> dict[str, Any] | None:
+    home = " ".join(home.split())
+    if ZIP.fullmatch(home):
+        point = _zips(zips_stamp).get(home)
+        if not point:
+            return None
+        return {"point": point, "state": _nearest_state(point), "label": f"ZIP code {home}"}
+    for town, state in towns_and_states(home):
+        found = points(town, state)
+        if found:
+            return {"point": found[0], "state": state, "label": f"{town}, {state}"}
+    return None
+
+
+def home(loc_cfg: dict[str, Any]) -> dict[str, Any] | None:
+    """Where home is, as {"point", "state", "label"}, or None when it isn't set or isn't on the lists Pyrite has."""
+    raw = str(loc_cfg.get("home") or "").strip()
+    if not raw:
+        return None
+    return _home(raw, _stamp("place"), _stamp("zcta"))
+
+
+def home_state(loc_cfg: dict[str, Any]) -> str | None:
+    """The state you live in, as its abbreviation: read from home as you wrote it when it names one, so it's known
+    before the Census list is downloaded."""
+    raw = " ".join(str(loc_cfg.get("home") or "").split())
+    return _home_state(raw, _stamp("place"), _stamp("zcta")) if raw else None
+
+
+@lru_cache(maxsize=8)
+def _home_state(raw: str, places_stamp: tuple[str, float], zips_stamp: tuple[str, float]) -> str | None:
+    pairs = towns_and_states(raw)
+    if pairs:
+        return pairs[0][1]
+    found = _home(raw, places_stamp, zips_stamp)
+    return found["state"] if found else None
+
+
+def radius(loc_cfg: dict[str, Any]) -> float | None:
+    value = loc_cfg.get("radius_miles")
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value <= MAX_RADIUS:
+        return None
+    return float(value)
+
+
+@lru_cache(maxsize=50000)
+def _distance(location: str, home_text: str, places_stamp: tuple[str, float], zips_stamp: tuple[str, float]) -> float | None:
+    found = _home(home_text, places_stamp, zips_stamp)
+    if not found:
+        return None
+    best = None
+    for town, state in towns_and_states(location):
+        for point in points(town, state):
+            far = miles(found["point"], point)
+            best = far if best is None else min(best, far)
+    return None if best is None else round(best, 1)
+
+
+def distance(location: str, loc_cfg: dict[str, Any]) -> float | None:
+    """How far the nearest place a posting names is from home, in miles, or None when home isn't set or no place it
+    names is on the list."""
+    raw = " ".join(str(loc_cfg.get("home") or "").split())
+    if not raw or not location:
+        return None
+    return _distance(location, raw, _stamp("place"), _stamp("zcta"))
+
+
+def within(location: str, loc_cfg: dict[str, Any]) -> bool:
+    """Whether a place a posting names is within radius_miles of home."""
+    limit = radius(loc_cfg)
+    if limit is None:
+        return False
+    far = distance(location, loc_cfg)
+    return far is not None and far <= limit
+
+
+def towns_near(loc_cfg: dict[str, Any], limit: int = TOWNS_SHOWN) -> dict[str, Any] | None:
+    """How many other places on the list are within the radius of home, and the nearest few with their miles, or None
+    when there's no home or radius to measure from."""
+    found, reach = home(loc_cfg), radius(loc_cfg)
+    if not found or reach is None:
+        return None
+    near = []
+    for state, name, lat, lon in _towns(_stamp("place")):
+        far = miles(found["point"], (lat, lon))
+        # The town home is in is at 0 miles, and says nothing.
+        if 0.5 <= far <= reach:
+            near.append((far, name, state))
+    near.sort()
+    return {"count": len(near), "towns": [{"name": name, "state": state, "miles": round(far)} for far, name, state in near[:limit]]}
+
+
+def problems(cfg: dict[str, Any]) -> list[str]:
+    """What's wrong with home and radius_miles under [location], as search.toml holds them."""
+    loc = cfg.get("location")
+    if not isinstance(loc, dict):
+        return []
+    found = []
+    raw = loc.get("home")
+    if raw is not None and not isinstance(raw, str):
+        found.append(f"home under [location] is {raw!r}, which needs to be a town and its state in quotes, as "
+                     "\"Madison, WI\", or a ZIP code in quotes, as \"53703\".")
+    value = loc.get("radius_miles")
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value <= MAX_RADIUS):
+        found.append(f"radius_miles under [location] is {value!r}, which needs to be a number of miles from 1 to {MAX_RADIUS}.")
+    return found
+
+
+def ensure_for(cfg: dict[str, Any]) -> str | None:
+    """Download the lists home and the radius need, if they aren't here yet, before postings are judged. Returns why
+    they couldn't be, or None. Nothing is downloaded until both are set."""
+    loc = cfg.get("location") or {}
+    raw = str(loc.get("home") or "").strip()
+    if not raw or radius(loc) is None:
+        return None
+    try:
+        ensure("place")
+        if ZIP.fullmatch(raw):
+            ensure("zcta")
+    except Unavailable as err:
+        return f"Distances from home weren't measured: {err}"
+    return None

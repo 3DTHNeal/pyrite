@@ -506,6 +506,9 @@ function renderRail() {
   count("count-radar", state.stats.to_triage, "", `${state.stats.fresh} new, ${plural(state.stats.possible_ghosts, "possible ghost")}`);
   const closed = (state.closed || []).reduce((sum, c) => sum + c.count, 0);
   count("count-archive", closed, "", closedLine());
+  // This week's work search against the rule, once a rule and the start of your claim are set.
+  const work = state.work_search;
+  count("count-worksearch", work ? `${work.count}/${work.needed}` : "", "", work ? `This week: ${work.line}` : null);
   const failing = state.sources.filter((s) => s.last_error).length;
   count("count-sources", failing, failing ? "bad" : "", failing ? `${plural(failing, "source")} failing` : null);
   // While a new workspace is set up, Profile shows how many of its required sections are set.
@@ -659,7 +662,7 @@ function cardMeta(job) {
   if (job.quiet) meta.push(pill("warn", "Gone quiet"));
   if (job.reached_out && sent) meta.push(pill("info", "Reached out"));
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
-  if (job.location_kind === "local") meta.push(h("span", {}, "Local"));
+  if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
   if (job.location_kind === "remote") meta.push(h("span", {}, "Remote"));
   (job.flags || []).forEach((flag) => meta.push(pill("warn", flag)));
   return [...meta, ...(sent ? [] : freshnessPills(job, false))];
@@ -696,6 +699,8 @@ const RADAR_SORTS = {
   deadline: (a, b) => byDeadline(a) - byDeadline(b) || b.rank - a.rank,
   newest: (a, b) => (a.age_days ?? Infinity) - (b.age_days ?? Infinity) || b.rank - a.rank,
   score: (a, b) => b.score - a.score || b.rank - a.rank,
+  // Nearest first. A posting with no distance, such as a remote one, goes after every one with a distance.
+  nearest: (a, b) => (a.miles ?? Infinity) - (b.miles ?? Infinity) || b.rank - a.rank,
 };
 const RADAR_SHOWS = {
   "": () => true,
@@ -708,7 +713,7 @@ const RADAR_SHOWS = {
 
 // The Prospects filters that set a bar a posting has to clear. They hide, never drop: Show the filtered out lists
 // what they leave out, each with why.
-const RADAR_LIMITS = ["radar-min-score", "radar-min-priority", "radar-min-pay", "radar-hide-places"];
+const RADAR_LIMITS = ["radar-min-score", "radar-min-priority", "radar-min-pay", "radar-max-miles", "radar-hide-places"];
 // The Prospects filters you last used, kept in this browser only. Storage can be switched off, so a failed read or write is ignored.
 const RADAR_FILTERS = ["radar-track", "radar-place", "radar-show", "radar-sort", ...RADAR_LIMITS];
 const RADAR_STORE = "pyrite.radar-filters";
@@ -760,8 +765,9 @@ function radarLimits() {
   $("radar-pay-error").textContent = Number.isNaN(pay) ? "Pay at least takes a figure, such as 120k or 120,000." : "";
   const places = $("radar-hide-places").value.split(",").map((name) => name.trim()).filter(Boolean)
     .map((name) => ({ name, test: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name).replace(/\s+/g, "\\s*")}(?![\\p{L}\\p{N}])`, "iu") }));
+  const miles = wholeNumber("radar-max-miles");
   return { score: wholeNumber("radar-min-score"), priority: wholeNumber("radar-min-priority"),
-    pay: Number.isNaN(pay) ? null : pay, places };
+    pay: Number.isNaN(pay) ? null : pay, miles: miles !== null && miles > 0 ? miles : null, places };
 }
 
 // Each limit that hides a posting, as a short label and the sentence its tooltip gives. None when it clears them all.
@@ -778,6 +784,14 @@ function limitReasons(job, limits) {
     why.push({ label: `Pay under ${briefPay(limits.pay)}`,
       detail: `Even the top of its range, ${briefPay(job.pay_high)} a year, is under the ${briefPay(limits.pay)} you set.` });
   }
+  // Only a posting measured within the miles you set stays. A remote one, or a place Pyrite couldn't find, has no distance.
+  if (limits.miles !== null && !(job.miles !== null && job.miles !== undefined && job.miles <= limits.miles)) {
+    const far = job.miles !== null && job.miles !== undefined;
+    why.push({ label: far ? `${milesAway(job.miles)} away` : job.location_kind === "remote" ? "Remote" : "Distance unknown",
+      detail: far ? `The nearest place it lists is ${milesAway(job.miles)} from home, past the ${limits.miles} you set.`
+        : job.location_kind === "remote" ? "A remote role names no place to measure from home."
+          : "None of the places it lists is one Pyrite could find on the Census list, or no home is set under Where you'll work." });
+  }
   const places = placesOf(job.location);
   const hits = places.map((place) => limits.places.find((p) => p.test.test(place)));
   if (places.length && hits.every(Boolean)) {
@@ -790,7 +804,7 @@ function limitReasons(job, limits) {
 // The limits that are set, in a few words, for the Filters heading and the count line.
 function limitsSet(limits) {
   return [limits.score !== null ? `score ${limits.score}+` : "", limits.priority !== null ? `priority ${limits.priority}+` : "",
-    limits.pay !== null ? `pay ${briefPay(limits.pay)}+` : "",
+    limits.pay !== null ? `pay ${briefPay(limits.pay)}+` : "", limits.miles !== null ? `within ${limits.miles} mi` : "",
     limits.places.length ? `hiding ${listed(limits.places.map((p) => p.name))}` : ""].filter(Boolean);
 }
 
@@ -899,7 +913,7 @@ function renderRadar() {
           h("span", { class: "fold-track muted" }, j.track),
           h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : "Posting date unknown"),
           signals(j, "signals fold-signals")),
-        h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location))),
+        h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location)), milesTag(j)),
         h("td", { class: "col-track" }, j.track),
         payCell(j.comp),
         h("td", { class: "col-posted nowrap", title: postedOn }, posted || "Unknown"),
@@ -930,6 +944,15 @@ function fitRadar() {
 function payCell(comp) {
   const pay = shortPay(comp);
   return h("td", { class: pay !== (comp || "").trim() ? "pay nowrap" : "pay", title: comp || null }, pay);
+}
+
+// Miles as the crow flies, whole above 10 and to a tenth below, since "3.4 mi" helps and "43.4 mi" doesn't.
+const milesAway = (n) => `${n >= 10 ? Math.round(n) : n.toFixed(1).replace(/\.0$/, "")} mi`;
+// How far the nearest place a posting lists is from home, beside its place, once home is set.
+function milesTag(job) {
+  if (job.miles === null || job.miles === undefined) return null;
+  return h("span", { class: "miles muted", title: "From home to the nearest place it lists, in a straight line, by the Census Bureau's list of places" },
+    ` · ${milesAway(job.miles)}`);
 }
 
 // A posting can list dozens of places. Show the first few and keep the rest in the tooltip.
@@ -3067,6 +3090,293 @@ function renderIndustries() {
     }));
 }
 
+// ---- Work search ----
+// Work search for unemployment benefits: each week against your state's rule, from what Pyrite counts by itself and
+// what you log, with the rule and Claude's sourced lookup of it. Pyrite never files anything with the state.
+
+let workData = null;
+let workLoading = false;
+let workWatch = null;
+// The activity you're changing in the form, or null while it logs a new one, and the one you just took off.
+let workEditing = null;
+let workRemoved = null;
+const workOpen = new Set();
+
+async function loadWorkSearch() {
+  if (workLoading) return;
+  workLoading = true;
+  if (!workData) fill($("worksearch-view"), h("p", { class: "muted" }, "Counting your weeks."));
+  try {
+    workData = await api("/api/work-search");
+    renderWorkSearch();
+    $("worksearch-error").textContent = "";
+  } catch (err) {
+    $("worksearch-error").textContent = err.message;
+  } finally {
+    workLoading = false;
+  }
+  // While the rule is being looked up, look again now and then, until it's done or you've moved to another tab.
+  clearTimeout(workWatch);
+  if (workData && workData.research.state === "running") {
+    workWatch = setTimeout(() => { if (!$("view-worksearch").hidden) loadWorkSearch(); }, 8000);
+  }
+}
+
+const activities = (n) => `${n} ${n === 1 ? "activity" : "activities"}`;
+const weekRange = (w) => `${dayName(w.start)} to ${dayName(w.end)}`;
+
+// How a week stands, as a few words: "3 of 4 activities, 1 of 2 with employers".
+function weekLine(w) {
+  const done = w.needed ? `${w.count} of ${activities(w.needed)}` : activities(w.count);
+  return w.contacts_needed ? `${done}, ${w.contacts} of ${w.contacts_needed} with employers` : done;
+}
+
+function weekPill(w) {
+  if (w.current) return pill(w.met ? "good" : "info", w.met ? "Met" : "This week", w.met ? "This week meets the rule already" : `${plural(w.days_left, "day")} left`);
+  if (!w.judged) return null;  // Not until the first day of your claim is set.
+  return w.met ? pill("good", "Met") : pill("warn", "Short", "Fewer activities than the rule asks. If you did more, log them.");
+}
+
+function workTiles(data) {
+  const w = data.weeks[0];
+  const tile = (value, label, sub) => h("div", { class: "kpi" },
+    h("span", { class: "value" }, value), h("span", { class: "label" }, label), h("span", { class: "sub" }, sub));
+  return h("div", { class: "info-tiles" },
+    tile(w.needed ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week", w.needed ? (w.short ? `${w.short} more to meet the rule` : "Meets the rule") : "No weekly number set"),
+    tile(w.contacts_needed ? `${w.contacts} / ${w.contacts_needed}` : String(w.contacts), "With employers", "Applications, contacts and interviews"),
+    tile(dayName(w.end), "Week ends", w.days_left ? `${plural(w.days_left, "day")} left after today` : "Today is the last day"),
+    tile(String(data.totals.activities), "On record", data.rule.per_week && data.rule.claim_start
+      ? `${plural(data.totals.met, "past week")} met, ${data.totals.short} short` : "In the weeks below"));
+}
+
+// The rule the weeks are counted against, as you can set it by hand.
+function workRulePanel(data) {
+  const r = data.rule;
+  const off = !data.editable;
+  const error = h("p", { class: "error", role: "alert" });
+  const number = (value, label) => h("input", { type: "number", min: "0", max: "30", step: "1", inputmode: "numeric", value: value ?? "", disabled: off, "aria-label": label });
+  const state = h("select", { disabled: off, "aria-label": "State" },
+    h("option", { value: "" }, "Not set"), data.states.map((name) => h("option", { value: name, selected: name === r.state }, name)));
+  const perWeek = number(r.per_week, "Activities a week");
+  const contacts = number(r.employer_contacts || null, "Contacts with employers a week");
+  const starts = h("select", { disabled: off, "aria-label": "The week starts on" },
+    data.weekdays.map((day) => h("option", { value: day, selected: day === r.week_starts }, capitalized(day))));
+  const claim = h("input", { type: "date", value: r.claim_start || "", max: data.today, disabled: off, "aria-label": "The first day of your claim" });
+  const field = (label, input, hint) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input, hint ? h("span", { class: "muted hint" }, hint) : null);
+  const save = h("button", { class: "btn primary", type: "button", disabled: off, title: off ? "The demo can't save the rule" : null, onclick: async () => {
+    save.disabled = true;
+    error.textContent = "";
+    const whole = (input) => (input.value.trim() === "" ? "" : Number(input.value));
+    try {
+      await api("/api/work-search/rule", { version: data.version, state: state.value, per_week: whole(perWeek),
+        employer_contacts: whole(contacts), week_starts: starts.value, claim_start: claim.value });
+      await loadWorkSearch();
+    } catch (err) {
+      error.textContent = err.message;
+      save.disabled = false;
+    }
+  } }, "Save the rule");
+  const from = { home: "from home under Where you'll work", market: "from the area under Where you'll work", work_search: "" }[r.state_from] || "";
+  const source = r.source && safeHref(r.source);
+  return h("div", { class: "panel" },
+    h("h2", {}, "Your state's rule"),
+    r.per_week === null
+      ? h("p", {}, "No weekly number is set yet, so the weeks below aren't counted against one. Set it here, or look up your state's with Claude.")
+      : h("p", {}, h("strong", {}, `${activities(r.per_week)} a week`), r.employer_contacts ? `, ${r.employer_contacts} of them with employers` : "",
+        `, in weeks that start on ${capitalized(r.week_starts)}`, r.state ? ` in ${r.state}` : "", ".",
+        source ? [" From ", h("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, "the state's page"),
+          r.checked ? `, looked up ${shortDate(r.checked)}` : "", "."] : ""),
+    h("p", { class: "muted" }, r.claim_start ? `Counting from the first day of your claim, ${shortDate(r.claim_start)}.`
+      : "Set the first day of your claim, and the weeks are counted from it, with a to-do item when one is running short."),
+    h("div", { class: "work-form" },
+      field("State", state, from ? `Now ${r.state}, ${from}` : null),
+      field("Activities a week", perWeek),
+      field("With employers", contacts, "How many must be contacts with employers. Blank if none in particular."),
+      field("Week starts on", starts),
+      field("First day of your claim", claim)),
+    h("div", { class: "part-actions" }, save), error,
+    workResearch(data));
+}
+
+// Claude's lookup of the rule, with every point linked to the page it came from.
+function workResearch(data) {
+  const o = data.research;
+  const running = o.state === "running";
+  const report = o.report;
+  const wanted = data.rule.state;
+  const error = h("p", { class: "error", role: "alert" });
+  const start = h("button", { class: "btn", type: "button", disabled: running || !wanted || inDemo(), title: inDemo() ? DEMO_NO_RUNS : !wanted ? "Pick your state first" : null,
+    onclick: async () => {
+      start.disabled = true;
+      try {
+        await api("/api/work-search/research", { state: wanted });
+        await loadWorkSearch();
+      } catch (err) {
+        error.textContent = err.message;
+        start.disabled = false;
+      }
+    } }, running ? "Looking up…" : `Look up ${wanted || "your state"}'s rule with Claude`);
+  let line;
+  if (running) line = `Searching the web for ${o.for}'s rule, started ${ago(o.started_at)}. This takes a few minutes.`;
+  else if (o.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${o.detail}${report ? " What's below is from the one before it." : ""}`);
+  else if (report) line = `Looked up for ${report.state} ${ago(report.generated_at)}. Open the sources before you rely on it.`;
+  else line = "Claude reads your state's unemployment pages and brings back the weekly rule, with every point linked to its source. It uses your Claude plan for a few minutes, and is told only the state's name.";
+  const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
+  const cite = (n) => {
+    const source = sources.get(n);
+    const href = source && safeHref(source.url);
+    return href ? h("a", { class: "cite", href, target: "_blank", rel: "noopener noreferrer", title: source.title }, `[${n}]`) : null;
+  };
+  const found = report && report.rule;
+  const use = found && found.sources.length ? h("button", { class: "btn primary", type: "button", disabled: !data.editable, onclick: async () => {
+    use.disabled = true;
+    try {
+      const first = sources.get(found.sources[0]);
+      await api("/api/work-search/rule", { version: data.version, state: report.state, per_week: found.per_week ?? "",
+        employer_contacts: found.employer_contacts || "", week_starts: found.week_starts || "", source: first ? first.url : "",
+        checked: String(report.generated_at).slice(0, 10) });
+      await loadWorkSearch();
+    } catch (err) {
+      error.textContent = err.message;
+      use.disabled = false;
+    }
+  } }, "Use this rule") : null;
+  const ruleLine = found && found.sources.length ? h("p", { class: "work-found" },
+    h("strong", {}, found.per_week === null ? "No set number a week" : `${activities(found.per_week)} a week`),
+    found.employer_contacts ? `, ${found.employer_contacts} of them with employers` : "",
+    found.week_starts ? `, weeks starting ${capitalized(found.week_starts)}` : "", ". ", found.sources.map(cite), " ", use)
+    : report ? h("p", { class: "muted" }, "No weekly number came with a source Claude had opened, so none was kept. The points below may say why.") : null;
+  return h("div", { class: "outlook" },
+    h("h3", { class: "info-heading" }, "Look it up"),
+    h("div", { class: "outlook-head" }, start, h("span", { class: "muted" }, line)),
+    error,
+    report ? [
+      ruleLine,
+      report.sections.map((section) => [h("h4", {}, section.heading),
+        h("ul", {}, section.points.map((point) => h("li", {}, point.text, " ", point.sources.map(cite))))]),
+      h("details", { class: "outlook-sources" }, h("summary", {}, `Sources (${report.sources.length})`),
+        h("ol", {}, report.sources.map((s) => h("li", { value: String(s.n) },
+          safeHref(s.url) ? h("a", { href: safeHref(s.url), target: "_blank", rel: "noopener noreferrer" }, s.title) : s.title,
+          [s.publisher, s.date].filter(Boolean).length ? h("span", { class: "muted" }, ` · ${[s.publisher, s.date].filter(Boolean).join(", ")}`) : null)))),
+      h("p", { class: "info-note" }, "Written by Claude from a web search. Pyrite kept only what cites a page that search came across. It can't tell whether a page says what a point claims, and rules change, so check the state's own page, and ask the state if anything is unclear."),
+    ] : null);
+}
+
+// Log an activity Pyrite can't see, or change one you logged.
+function workLogPanel(data) {
+  const off = !data.editable;
+  const editing = workEditing && data.weeks.flatMap((w) => w.activities).find((a) => a.id === workEditing);
+  const item = editing || { day: data.today, kind: "application", employer: "", position: "", method: "", contact: "", result: "", note: "" };
+  const error = h("p", { class: "error", role: "alert" });
+  const said = h("p", { class: "muted", "aria-live": "polite" });
+  const text = (value, label, max, attrs = {}) => h("input", { type: "text", value, maxlength: String(max), disabled: off, "aria-label": label, ...attrs });
+  const day = h("input", { type: "date", value: item.day, max: data.today, disabled: off, "aria-label": "When" });
+  const kind = h("select", { disabled: off, "aria-label": "What you did" },
+    data.kinds.map((k) => h("option", { value: k.id, selected: k.id === item.kind }, k.label)));
+  const employer = text(item.employer, "Employer or event", 150);
+  const position = text(item.position, "Position", 150);
+  const method = text(item.method, "How", 40, { list: "work-methods" });
+  const contact = text(item.contact, "Contact", 300, { placeholder: "A name, an address, a phone number or a link" });
+  const result = text(item.result, "Result", 200, { placeholder: "e.g. Waiting to hear" });
+  const note = h("textarea", { rows: "2", maxlength: "1000", disabled: off, "aria-label": "Notes" }, item.note);
+  const field = (label, input) => h("label", { class: "work-field" }, h("span", { class: "work-label" }, label), input);
+  const submit = h("button", { class: "btn primary", type: "submit", disabled: off, title: off ? "The demo can't log activities" : null }, editing ? "Save changes" : "Log it");
+  const save = async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    error.textContent = "";
+    try {
+      const answer = await api("/api/work-search/log", { id: editing ? editing.id : null, day: day.value, kind: kind.value,
+        employer: employer.value, position: position.value, method: method.value, contact: contact.value, result: result.value, note: note.value });
+      workEditing = null;
+      await loadWorkSearch();
+      if (answer.note) $("worksearch-error").textContent = answer.note;
+    } catch (err) {
+      error.textContent = err.message;
+      submit.disabled = false;
+    }
+  };
+  // A listener, not an onsubmit attribute: h() turns only onclick into one, and the page's policy blocks inline handlers.
+  const form = h("form", { class: "work-log" },
+  h("datalist", { id: "work-methods" }, data.methods.map((m) => h("option", { value: m }))),
+  h("div", { class: "work-form" }, field("When", day), field("What you did", kind), field("Employer or event", employer),
+    field("Position", position), field("How", method), field("Contact", contact), field("Result", result)),
+  field("Notes", note),
+  h("div", { class: "part-actions" }, submit, editing ? h("button", { class: "btn", type: "button", onclick: () => { workEditing = null; renderWorkSearch(); } }, "Cancel") : null),
+  error, said);
+  form.addEventListener("submit", save);
+  return h("div", { class: "panel", id: "work-log-panel" },
+    h("h2", {}, editing ? "Change an activity" : "Log an activity"),
+    h("p", { class: "muted" }, "For what Pyrite can't see: an application made in person or on a site it doesn't watch, a call to an employer, a job fair, a workshop at a job center. Applications you mark I applied, notes you log with Reached out and jobs moved to Interviewing count by themselves."),
+    form);
+}
+
+function workRow(item, data) {
+  const off = !data.editable;
+  const small = (label, onclick, title) => h("button", { class: "btn small", type: "button", disabled: off, title, onclick }, label);
+  const from = item.source === "pyrite"
+    ? h("button", { class: "linkish", type: "button", title: "Open the job this comes from", onclick: () => openJob(item.job_id) }, `Job ${item.job_id}`)
+    : off ? h("span", { class: "muted", title: "Logged on this tab" }, "You")
+    : h("span", { class: "row-actions-inline" },
+      small("Change", () => { workEditing = item.id; renderWorkSearch(); $("work-log-panel").scrollIntoView({ block: "start" }); }),
+      small("Take off", async () => {
+        try {
+          await api("/api/work-search/remove", { id: item.id });
+          workRemoved = item;
+          await loadWorkSearch();
+        } catch (err) {
+          $("worksearch-error").textContent = err.message;
+        }
+      }, "Take it off the record. You can put it back"));
+  const link = safeHref(item.contact);
+  return h("tr", {},
+    h("td", { class: "nowrap" }, dayName(item.day)),
+    h("td", {}, item.label, item.with_employer ? null : h("span", { class: "muted", title: "Not a contact with an employer" }, " ·")),
+    h("td", {}, clamped(item.employer)),
+    h("td", {}, clamped(item.position)),
+    h("td", {}, item.method),
+    h("td", {}, link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer", title: link }, "Posting") : clamped(item.contact)),
+    h("td", {}, item.result, item.note ? h("span", { class: "muted", title: item.note }, item.result ? " · note" : "Note") : null),
+    h("td", { class: "nowrap" }, from));
+}
+
+function workWeek(week, data) {
+  const key = week.start;
+  const open = workOpen.has(key) || (!workOpen.size && week.current) || Boolean(workEditing && week.activities.some((a) => a.id === workEditing));
+  const root = h("details", { class: "panel work-week", open },
+    h("summary", {}, h("span", { class: "industry-name" }, weekRange(week)), h("span", { class: "muted" }, weekLine(week)), weekPill(week)),
+    week.activities.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+      h("thead", {}, h("tr", {}, ["When", "Activity", "Employer or event", "Position", "How", "Contact", "Result", "From"].map((c) => h("th", {}, c)))),
+      h("tbody", {}, week.activities.map((item) => workRow(item, data)))))
+      : h("p", { class: "muted" }, week.current ? "Nothing yet this week." : "Nothing on record this week."));
+  root.addEventListener("toggle", () => { if (root.open) workOpen.add(key); else workOpen.delete(key); });
+  return root;
+}
+
+function renderWorkSearch() {
+  const data = workData;
+  const undo = workRemoved ? h("p", { class: "info-note" }, `Took off “${workRemoved.label}” on ${dayName(workRemoved.day)}. `,
+    h("button", { class: "btn small", type: "button", onclick: async () => {
+      try {
+        await api("/api/work-search/remove", { id: workRemoved.id, undo: true });
+        workRemoved = null;
+        await loadWorkSearch();
+      } catch (err) {
+        $("worksearch-error").textContent = err.message;
+      }
+    } }, "Undo")) : null;
+  fill($("worksearch-view"),
+    h("div", { class: "settings-intro" },
+      h("p", { class: "muted" }, "Unemployment benefits ask you to look for work each week, and to keep a record of it. Pyrite counts what it already knows, you log the rest, and each week is held against your state's rule. Pyrite never files anything with the state or claims a week for you."),
+      h("a", { class: "btn", href: "/api/work-search.csv", download: "" }, "Save as a spreadsheet")),
+    undo,
+    workTiles(data),
+    workRulePanel(data),
+    workLogPanel(data),
+    h("h3", { class: "info-heading" }, data.rule.claim_start ? "Each week of your claim" : "The last few weeks"),
+    data.weeks.map((week) => workWeek(week, data)));
+}
+
 // ---- Wiring ----
 
 // The views are named in the rail. Each is still called a tab in the code and the address, as it was.
@@ -3096,6 +3406,7 @@ function showTab(name, focus = false) {
   if (tab.dataset.tab === "settings" && !dirtyParts.size && (arriving || !settings)) loadSettings();
   if (tab.dataset.tab === "facts" && !factsOpen) loadFacts();
   if (tab.dataset.tab === "industries") loadIndustries();
+  if (tab.dataset.tab === "worksearch") loadWorkSearch();
 }
 
 // Coming back to the Profile or Settings tab returns to the section you left it on.

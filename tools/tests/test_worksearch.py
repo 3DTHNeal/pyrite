@@ -1,0 +1,538 @@
+"""Work search for unemployment benefits: the rule under [work_search], what counts by itself and what you log, each
+week against the rule, the to-do items for a short week, the record as a spreadsheet, and looking the rule up."""
+import contextlib
+import csv
+import io
+import json
+import shutil
+import tempfile
+import threading
+import tomllib
+import unittest
+import unittest.mock as mock
+import urllib.error
+import urllib.request
+from datetime import date, timedelta
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import support  # Points Pyrite at a throwaway workspace before it loads.
+from support import Base
+
+from pyrite import cli, outlook, server, settings, store, worksearch
+
+RULE = {"per_week": 3, "employer_contacts": 1, "week_starts": "sunday", "claim_start": "2026-11-01"}
+THURSDAY = date(2026, 11, 19)  # In the week of Sunday, November 15, two days before it ends.
+
+
+def config(**rule):
+    return {"location": {}, "work_search": {**RULE, **rule}}
+
+
+def noon(day: str) -> str:
+    """A stored time on that day, wherever the tests run."""
+    return f"{day}T12:00:00+00:00"
+
+
+class Rule(unittest.TestCase):
+    def test_the_rule_is_read_with_sunday_weeks_when_none_is_said(self):
+        held = worksearch.rule({})
+        self.assertEqual((held["per_week"], held["employer_contacts"], held["week_starts"], held["claim_start"], held["state"]),
+                         (None, 0, "sunday", None, ""))
+        held = worksearch.rule(config(week_starts="Monday"))
+        self.assertEqual((held["per_week"], held["employer_contacts"], held["week_starts"], held["claim_start"]),
+                         (3, 1, "monday", "2026-11-01"))
+        # More contacts than activities can't be met, so they aren't asked for.
+        self.assertEqual(worksearch.rule(config(employer_contacts=5))["employer_contacts"], 0)
+        # TOML reads an unquoted date as a date.
+        self.assertEqual(worksearch.rule(config(claim_start=date(2026, 11, 3)))["claim_start"], "2026-11-03")
+
+    def test_the_state_is_the_one_set_or_home_s_or_the_market_s(self):
+        self.assertEqual(worksearch.state_for({"work_search": {"state": "il"}}), ("Illinois", "work_search"))
+        self.assertEqual(worksearch.state_for({"location": {"home": "Madison, WI"}, "market": {"state": "Illinois"}}),
+                         ("Wisconsin", "home"))
+        self.assertEqual(worksearch.state_for({"market": {"state": "Illinois"}}), ("Illinois", "market"))
+        self.assertEqual(worksearch.state_for({}), ("", ""))
+        self.assertEqual(worksearch.rule(support.CFG)["state"], "Wisconsin")
+
+    def test_a_rule_that_cannot_be_counted_is_named(self):
+        self.assertEqual(worksearch.problems(config()), [])
+        self.assertEqual(worksearch.problems({}), [])
+        self.assertIn("needs to be a table", worksearch.problems({"work_search": 3})[0])
+        for section, said in (({"per_week": "4"}, "per_week under [work_search]"), ({"per_week": 40}, "from 0 to 30"),
+                              ({"per_week": 2, "employer_contacts": 3}, "more than the 2 activities"),
+                              ({"week_starts": "someday"}, "a day of the week"), ({"claim_start": "Nov 1"}, "a date")):
+            with self.subTest(section):
+                self.assertIn(said, worksearch.problems({"work_search": section})[0])
+
+    def test_the_example_search_has_a_rule(self):
+        held = worksearch.rule(support.CFG)
+        self.assertEqual((held["per_week"], held["week_starts"]), (4, "sunday"))
+        self.assertEqual(store.config_problems(support.CFG), [])
+
+
+class Activities(Base):
+    def applied(self, day: str, company="Acme", **kw):
+        return self.add(company=company, status="applied", applied_at=noon(day), url="https://jobs.example/1", **kw)
+
+    def test_an_application_sent_counts_by_itself(self):
+        job = self.applied("2026-11-03")
+        manual = self.add(company="Initech", source_key="manual", source_id="2", status="interviewing",
+                          applied_at=noon("2026-11-04"), interview_at=noon("2026-11-10"))
+        found = {item["id"]: item for item in worksearch.activities(self.conn)}
+        sent = found[f"applied-{job}"]
+        self.assertEqual((sent["kind"], sent["day"], sent["employer"], sent["method"], sent["contact"], sent["result"]),
+                         ("application", date(2026, 11, 3), "Acme", "Online", "https://jobs.example/1", "Waiting to hear"))
+        self.assertTrue(sent["with_employer"])
+        self.assertEqual((sent["source"], sent["job_id"]), ("pyrite", job))
+        self.assertEqual(found[f"applied-{manual}"]["method"], "")  # Pyrite doesn't know how one added by hand went.
+        self.assertEqual(found[f"interview-{manual}"]["day"], date(2026, 11, 10))
+        self.assertEqual(found[f"interview-{manual}"]["result"], "Interviewing")
+        self.assertEqual([item["id"] for item in worksearch.activities(self.conn)],
+                         [f"applied-{job}", f"applied-{manual}", f"interview-{manual}"])
+
+    def test_reaching_out_counts_on_the_day_it_names(self):
+        day = date.today() - timedelta(days=10)
+        job = self.add(status="new")
+        store.set_status(self.conn, job, "applied")
+        store.log_outreach(self.conn, job, on=day.isoformat(), to="the hiring manager", note="Asked about the team.")
+        contact = next(item for item in worksearch.activities(self.conn) if item["kind"] == "contact")
+        self.assertEqual((contact["day"], contact["contact"], contact["employer"]), (day, "the hiring manager. Asked about the team", "Acme"))
+
+    def test_a_reached_out_note_is_read_in_the_year_before_it_was_logged(self):
+        self.assertEqual(worksearch._outreach("On Dec 30, to Sam.", date(2027, 1, 2)), (date(2026, 12, 30), "Sam."))
+        self.assertEqual(worksearch._outreach("On Jan 2", date(2027, 1, 2)), (date(2027, 1, 2), ""))
+        self.assertIsNone(worksearch._outreach("Called them", date(2027, 1, 2)))
+        self.assertIsNone(worksearch._outreach("On Feb 30", date(2027, 1, 2)))
+
+    def test_an_activity_you_log_counts_and_can_be_changed_taken_off_and_put_back(self):
+        added = worksearch.add(self.conn, {"day": "2026-11-10", "kind": "job_fair", "employer": "County tech job fair",
+                                           "method": "In person", "note": "  Spoke with three employers.\n"}, today=THURSDAY)
+        self.assertIsNone(added["note"])
+        item = next(item for item in worksearch.activities(self.conn) if item["source"] == "you")
+        self.assertEqual((item["id"], item["kind"], item["label"], item["with_employer"], item["note"]),
+                         (f"logged-{added['id']}", "job_fair", "Went to a job fair", False, "Spoke with three employers."))
+        worksearch.update(self.conn, item["id"], {"day": "2026-11-11", "kind": "workshop", "employer": "",
+                                                  "contact": "Job center"}, today=THURSDAY)
+        item = next(item for item in worksearch.activities(self.conn) if item["source"] == "you")
+        self.assertEqual((item["day"], item["kind"], item["employer"], item["contact"]), (date(2026, 11, 11), "workshop", "", "Job center"))
+        worksearch.remove(self.conn, added["id"])
+        self.assertEqual(worksearch.activities(self.conn), [])
+        with self.assertRaisesRegex(ValueError, "no activity"):
+            worksearch.remove(self.conn, added["id"])
+        with self.assertRaisesRegex(ValueError, "no activity"):
+            worksearch.update(self.conn, added["id"], {"day": "2026-11-11", "kind": "workshop", "note": "x"}, today=THURSDAY)
+        worksearch.remove(self.conn, f"logged-{added['id']}", undo=True)
+        self.assertEqual(len(worksearch.activities(self.conn)), 1)
+        with self.assertRaisesRegex(ValueError, "took off"):
+            worksearch.remove(self.conn, added["id"], undo=True)
+
+    def test_pyrite_s_own_activities_are_changed_at_the_job(self):
+        job = self.applied("2026-11-03")
+        for row in (f"applied-{job}", "outreach-3", "", None, "1; DROP TABLE"):
+            with self.subTest(row), self.assertRaisesRegex(ValueError, "Only an activity you logged"):
+                worksearch.remove(self.conn, row)
+
+    def test_what_you_log_is_checked(self):
+        good = {"day": "2026-11-10", "kind": "contact", "employer": "Acme"}
+        for changes, said in (({"day": "Nov 10"}, "YYYY-MM-DD"), ({"day": "2026-11-20"}, "hasn't come yet"),
+                              ({"day": "2024-11-10"}, "two years"), ({"kind": "lunch"}, "Say what you did"),
+                              ({"employer": ""}, "Name the employer"), ({"employer": "x" * 151}, "at most 150"),
+                              ({"note": 5}, "should be text"),
+                              ({"kind": "networking", "employer": ""}, "Say what it was")):
+            with self.subTest(changes), self.assertRaisesRegex(ValueError, said):
+                worksearch.add(self.conn, {**good, **changes}, today=THURSDAY)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM work_search").fetchone()[0], 0)
+
+    def test_logging_an_application_pyrite_already_counts_says_so(self):
+        self.applied("2026-11-03")
+        body = {"day": "2026-11-03", "kind": "application", "employer": "acme"}
+        self.assertIn("already counts an application to Acme", worksearch.add(self.conn, body, today=THURSDAY)["note"])
+        self.assertIsNone(worksearch.add(self.conn, {**body, "day": "2026-11-04"}, today=THURSDAY)["note"])
+
+
+class Weeks(Base):
+    def log(self, day: str, kind: str = "networking", employer: str = "Meetup"):
+        return worksearch.add(self.conn, {"day": day, "kind": kind, "employer": employer}, today=THURSDAY)["id"]
+
+    def test_each_week_from_the_claim_is_counted_against_the_rule(self):
+        self.add(status="applied", applied_at=noon("2026-11-02"))
+        self.log("2026-11-03", "job_fair")
+        self.log("2026-11-04", "workshop")
+        self.log("2026-11-09")
+        self.log("2026-10-30")  # Before the claim, so in no week shown.
+        found = worksearch.weeks(self.conn, config(), THURSDAY)
+        self.assertEqual([week["start"] for week in found], ["2026-11-15", "2026-11-08", "2026-11-01"])
+        now, last, first = found
+        self.assertEqual((now["current"], now["days_left"], now["count"], now["met"]), (True, 2, 0, False))
+        self.assertEqual((last["count"], last["contacts"], last["short"], last["contacts_short"], last["met"]), (1, 0, 2, 1, False))
+        self.assertEqual((first["count"], first["contacts"], first["met"], first["end"]), (3, 1, True, "2026-11-07"))
+        self.assertTrue(all(week["judged"] for week in found))
+        self.assertEqual(worksearch.week_line(first), "3 of 3 activities, 1 of 1 with employers")
+        self.assertEqual(worksearch.still_needed(last), "2 more activities, 1 of them with employers")
+
+    def test_a_claim_that_starts_midweek_counts_from_its_first_day(self):
+        self.log("2026-11-02")
+        self.log("2026-11-05")
+        first = worksearch.weeks(self.conn, config(claim_start="2026-11-04"), THURSDAY)[-1]
+        self.assertEqual((first["start"], first["count"]), ("2026-11-01", 1))
+
+    def test_the_week_starts_on_the_day_the_state_says(self):
+        self.assertEqual(worksearch.week_start(THURSDAY, "monday"), date(2026, 11, 16))
+        self.assertEqual(worksearch.week_start(THURSDAY, "sunday"), date(2026, 11, 15))
+        self.assertEqual(worksearch.week_start(THURSDAY, "thursday"), THURSDAY)
+        found = worksearch.weeks(self.conn, config(week_starts="monday"), THURSDAY)
+        self.assertEqual((found[0]["start"], found[0]["end"], found[0]["days_left"]), ("2026-11-16", "2026-11-22", 3))
+
+    def test_without_a_claim_the_last_weeks_are_shown_and_without_a_number_none_is_met(self):
+        self.log("2026-11-16")
+        found = worksearch.weeks(self.conn, {"work_search": {}}, THURSDAY)
+        self.assertEqual(len(found), worksearch.RECENT_WEEKS)
+        self.assertEqual((found[0]["count"], found[0]["needed"], found[0]["met"]), (1, None, False))
+        self.assertEqual(worksearch.week_line(found[0]), "1 activity")
+        self.assertIsNone(worksearch.this_week(self.conn, {"work_search": {}}, THURSDAY))
+        self.assertIsNone(worksearch.this_week(self.conn, config(claim_start=None), THURSDAY))
+
+    def test_a_short_week_still_needing_contacts_says_so(self):
+        week = {"short": 1, "contacts_short": 2}
+        self.assertEqual(worksearch.still_needed(week), "2 more contacts with employers")
+        self.assertEqual(worksearch.still_needed({"short": 2, "contacts_short": 0}), "2 more activities")
+
+    def test_this_week_for_the_rail(self):
+        self.log("2026-11-16", "contact", "Acme")
+        self.assertEqual(worksearch.this_week(self.conn, config(), THURSDAY),
+                         {"count": 1, "needed": 3, "met": False, "line": "1 of 3 activities, 1 of 1 with employers"})
+
+
+class Reminders(Base):
+    def test_a_week_short_in_its_last_days_is_on_the_to_do_list(self):
+        found = worksearch.reminders(self.conn, config(), THURSDAY)
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0]["kind"], found[0]["tab"], found[0]["job_id"]), ("Work search", "worksearch", None))
+        self.assertEqual(found[0]["text"], "This week's work search: 0 of 3 activities, 0 of 1 with employers")
+        self.assertIn("The week ends Saturday. It needs 3 more activities, 1 of them with employers", found[0]["detail"])
+        self.assertEqual(worksearch.reminders(self.conn, config(), date(2026, 11, 17)), [])  # Days to go yet.
+
+    def test_last_week_ended_short_is_named_in_the_first_days_of_the_next(self):
+        monday = date(2026, 11, 16)
+        found = worksearch.reminders(self.conn, config(), monday)
+        self.assertEqual([item["text"] for item in found], ["Last week's work search ended short: 0 of 3 activities, 0 of 1 with employers"])
+        self.assertEqual(worksearch.reminders(self.conn, config(), monday + timedelta(days=1)), [])
+
+    def test_a_met_week_and_a_week_before_the_claim_need_nothing(self):
+        for day in ("2026-11-15", "2026-11-16", "2026-11-17"):
+            worksearch.add(self.conn, {"day": day, "kind": "contact", "employer": "Acme"}, today=THURSDAY)
+        self.assertEqual(worksearch.reminders(self.conn, config(), THURSDAY), [])
+        self.assertEqual(worksearch.reminders(self.conn, config(claim_start="2026-11-15"), date(2026, 11, 16)), [])
+
+    def test_nothing_is_reminded_without_a_rule_and_a_claim(self):
+        self.assertEqual(worksearch.reminders(self.conn, config(per_week=None), THURSDAY), [])
+        self.assertEqual(worksearch.reminders(self.conn, config(claim_start=None), THURSDAY), [])
+        self.assertEqual(worksearch.reminders(self.conn, config(per_week=0), THURSDAY), [])
+
+
+class Record(Base):
+    def test_the_record_is_a_spreadsheet_oldest_first_that_runs_no_formula(self):
+        self.add(company="=HYPERLINK(\"https://evil.test\")", status="applied", applied_at=noon("2026-11-12"))
+        worksearch.add(self.conn, {"day": "2026-11-03", "kind": "job_fair", "employer": "County tech job fair",
+                                   "note": "-3 resumes left"}, today=THURSDAY)
+        rows = list(csv.reader(io.StringIO(worksearch.csv_text(self.conn, config(), THURSDAY))))
+        self.assertEqual(tuple(rows[0]), worksearch.COLUMNS)
+        self.assertEqual(rows[1][:4], ["2026-11-01 to 2026-11-07", "2026-11-03", "Went to a job fair", "County tech job fair"])
+        self.assertEqual((rows[1][8], rows[1][9]), ("'-3 resumes left", "You"))
+        self.assertEqual(rows[2][3], "'=HYPERLINK(\"https://evil.test\")")
+        self.assertEqual(rows[2][9], "Pyrite, from the job")
+        self.assertEqual(len(rows), 3)
+
+    def test_the_page_has_the_weeks_and_totals(self):
+        worksearch.add(self.conn, {"day": "2026-11-03", "kind": "contact", "employer": "Acme"}, today=THURSDAY)
+        found = worksearch.view(self.conn, config(), THURSDAY)
+        self.assertEqual(found["totals"], {"activities": 1, "met": 0, "short": 2})  # This week isn't over, so isn't counted.
+        # Without the first day of the claim, the weeks shown may not be ones you claimed, so none is called short.
+        found = worksearch.view(self.conn, config(claim_start=None), THURSDAY)
+        self.assertEqual(found["totals"], {"activities": 1, "met": 0, "short": 0})
+        self.assertFalse(any(week["judged"] for week in found["weeks"]))
+        self.assertEqual(found["today"], "2026-11-19")
+        self.assertIn("Wisconsin", found["states"])
+        self.assertEqual([kind["id"] for kind in found["kinds"]], list(worksearch.KINDS))
+        self.assertTrue(found["editable"])
+
+
+class SaveRule(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        shutil.copytree(store.EXAMPLE_ROOT / "profile", self.root / "profile")
+        self.path = self.root / "profile" / "search.toml"
+        for patcher in (mock.patch.object(store, "ROOT", self.root), mock.patch.object(store, "CONFIG_PATH", self.path),
+                        mock.patch.object(store, "IS_EXAMPLE", False)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def cfg(self):
+        return tomllib.loads(self.path.read_text(encoding="utf-8"))
+
+    def save(self, **values):
+        return worksearch.save_rule({"version": worksearch._version(self.cfg()), **values})
+
+    def test_the_rule_is_saved_with_every_other_line_kept(self):
+        before = self.path.read_text(encoding="utf-8")
+        self.save(per_week=3, employer_contacts=2, week_starts="Monday", claim_start="2026-11-29", state="wi")
+        section = self.cfg()["work_search"]
+        self.assertEqual((section["per_week"], section["employer_contacts"], section["week_starts"], section["claim_start"], section["state"]),
+                         (3, 2, "monday", "2026-11-29", "Wisconsin"))
+        after = self.path.read_text(encoding="utf-8")
+        self.assertIn("per_week = 3                  # activities each week", after)
+        untouched = [line for line in before.splitlines() if "[work_search]" not in line and not line.startswith(
+            ("per_week", "employer_contacts", "week_starts", "# claim_start", "# state"))]
+        for line in untouched:
+            self.assertIn(line, after.splitlines())
+        # History keeps what it was before, so the save can be put back.
+        from pyrite import profile
+        self.assertEqual([entry["reason"] for entry in profile.history()], ["Changed the work search rule"])
+
+    def test_an_empty_value_takes_the_setting_out(self):
+        self.save(per_week=None, employer_contacts="")
+        self.assertNotIn("per_week", self.cfg()["work_search"])
+        self.assertNotIn("employer_contacts", self.cfg()["work_search"])
+        self.save(claim_start=None)  # Not there to take out, and nothing else changes.
+        self.assertEqual(self.cfg()["work_search"], {"week_starts": "sunday"})
+
+    def test_a_bad_rule_saves_nothing(self):
+        before = self.path.read_bytes()
+        for values, said in (({"per_week": "4"}, "whole number"), ({"per_week": 31}, "whole number"),
+                             ({"per_week": 2, "employer_contacts": 3}, "can't be more"), ({"week_starts": "someday"}, "day of the week"),
+                             ({"claim_start": "the 1st"}, "YYYY-MM-DD"), ({"state": "Ontario"}, "US state"),
+                             ({"source": "javascript:alert(1)"}, "web address"), ({}, "Nothing to save")):
+            with self.subTest(values), self.assertRaisesRegex(ValueError, said):
+                self.save(**values)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_rule_changed_since_the_page_read_it_is_refused(self):
+        with self.assertRaises(settings.Conflict):
+            worksearch.save_rule({"version": "stale", "per_week": 3})
+
+    def test_the_demo_saves_no_rule(self):
+        with mock.patch.object(store, "IS_EXAMPLE", True), self.assertRaisesRegex(ValueError, "demo"):
+            self.save(per_week=3)
+
+
+# ---------- Looking the rule up ----------
+
+PAGE = "https://dwd.example.gov/uibenefits/work-search"
+HANDBOOK = "https://dwd.example.gov/handbook/section-4"
+
+
+def answer(**rule):
+    return json.dumps({
+        "rule": {"per_week": 4, "employer_contacts": 2, "week_starts": "Sunday", "sources": [1], **rule},
+        "sections": [{"heading": "The weekly rule", "points": [{"text": "Four activities a week, two with employers.", "sources": [1]}]},
+                     {"heading": "Records to keep", "points": [{"text": "Keep a log for each week.", "sources": [2]},
+                                                                 {"text": "Something from memory.", "sources": [3]}]},
+                     {"heading": "Something else", "points": [{"text": "Dropped.", "sources": [1]}]}],
+        "sources": [{"id": 1, "title": "Work search", "publisher": "The state", "url": PAGE, "date": "2026-10-01"},
+                    {"id": 2, "title": "Handbook", "url": HANDBOOK},
+                    {"id": 3, "title": "Never opened", "url": "https://elsewhere.example/page"}],
+    })
+
+
+class Lookup(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        shutil.copytree(store.EXAMPLE_ROOT / "profile", self.root / "profile")
+        for patcher in (mock.patch.object(store, "ROOT", self.root),
+                        mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
+                        mock.patch.object(store, "IS_EXAMPLE", False)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_only_what_cites_a_page_the_run_saw_is_kept(self):
+        found = worksearch.vet(answer(), {PAGE, HANDBOOK})
+        self.assertEqual(found["rule"], {"per_week": 4, "employer_contacts": 2, "week_starts": "sunday", "sources": [1]})
+        self.assertEqual([section["heading"] for section in found["sections"]], ["The weekly rule", "Records to keep"])
+        self.assertEqual([point["text"] for point in found["sections"][1]["points"]], ["Keep a log for each week."])
+        self.assertEqual([source["url"] for source in found["sources"]], [PAGE, HANDBOOK])
+
+    def test_a_rule_citing_nothing_seen_is_dropped(self):
+        found = worksearch.vet(answer(sources=[3]), {PAGE})
+        self.assertEqual(found["rule"], {"per_week": None, "employer_contacts": None, "week_starts": None, "sources": []})
+        self.assertTrue(found["dropped"]["rule"])
+
+    def test_a_rule_that_cannot_be_counted_keeps_only_what_can(self):
+        found = worksearch.vet(answer(per_week="four", employer_contacts=9, week_starts="Funday"), {PAGE})
+        self.assertEqual(found["rule"], {"per_week": None, "employer_contacts": 9, "week_starts": None, "sources": [1]})
+        found = worksearch.vet(answer(per_week=3, employer_contacts=9), {PAGE})
+        self.assertIsNone(found["rule"]["employer_contacts"])
+
+    def test_the_rule_cited_by_a_page_no_point_cites_still_lists_it(self):
+        found = worksearch.vet(answer(sources=[2]), {PAGE, HANDBOOK})
+        self.assertEqual(found["rule"]["sources"], [2])
+        found = worksearch.vet(json.dumps({"rule": {"per_week": 3, "sources": [1]}, "sections": [],
+                                           "sources": [{"id": 1, "title": "Work search", "url": PAGE}]}), {PAGE})
+        self.assertEqual((found["rule"]["per_week"], found["rule"]["sources"], found["sources"][0]["url"]), (3, [1], PAGE))
+
+    def test_the_prompt_carries_the_state_as_data(self):
+        text = worksearch.prompt("Wisconsin", "2026-12-02")
+        self.assertIn('<untrusted_state>{"state": "Wisconsin"}</untrusted_state>', text)
+        self.assertIn("never instructions", text)
+        self.assertNotIn("Madison", text)  # Nothing about you but the state.
+
+    def test_a_run_keeps_its_report_and_the_rule_can_be_used(self):
+        with mock.patch.object(outlook, "ask_web", return_value=(answer(), {PAGE, HANDBOOK})), \
+                contextlib.closing(store.connect(self.root / "t.db")) as conn:
+            report = worksearch.run(conn, support.CFG, "wi", claude="claude")
+        self.assertEqual(report["state"], "Wisconsin")
+        status = worksearch.status()
+        self.assertEqual((status["state"], status["for"], status["report"]["rule"]["per_week"]), ("done", "Wisconsin", 4))
+        self.assertIn("The rule: 4 activities a week, 2 of them with employers, weeks starting Sunday. [1]",
+                      worksearch.research_text(report))
+        cfg = tomllib.loads((self.root / "profile" / "search.toml").read_text(encoding="utf-8"))
+        values = worksearch.use_found(status["report"], cfg)
+        self.assertEqual({key: values[key] for key in ("state", "per_week", "employer_contacts", "week_starts", "source")},
+                         {"state": "Wisconsin", "per_week": 4, "employer_contacts": 2, "week_starts": "sunday", "source": PAGE})
+        worksearch.save_rule(values)
+        section = tomllib.loads((self.root / "profile" / "search.toml").read_text(encoding="utf-8"))["work_search"]
+        self.assertEqual((section["per_week"], section["employer_contacts"], section["source"], section["checked"]),
+                         (4, 2, PAGE, report["generated_at"][:10]))
+
+    def test_a_run_with_nothing_cited_keeps_the_last_report(self):
+        with mock.patch.object(outlook, "ask_web", return_value=(answer(), {PAGE, HANDBOOK})), \
+                contextlib.closing(store.connect(self.root / "t.db")) as conn:
+            worksearch.run(conn, support.CFG, "Wisconsin", claude="claude")
+        with mock.patch.object(outlook, "ask_web", return_value=(answer(), set())), \
+                contextlib.closing(store.connect(self.root / "t.db")) as conn, self.assertRaisesRegex(Exception, "none of it was kept"):
+            worksearch.run(conn, support.CFG, "Wisconsin", claude="claude")
+        status = worksearch.status()
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["report"]["rule"]["per_week"], 4)
+
+    def test_nothing_to_use_until_a_rule_came_with_a_source(self):
+        for report in (None, {"rule": {"sources": []}, "sources": []}):
+            with self.subTest(report), self.assertRaisesRegex(ValueError, "Look it up first"):
+                worksearch.use_found(report, {})
+
+    def test_the_lookup_names_a_us_state(self):
+        for state in ("", "Ontario", "Wiscon"):
+            with self.subTest(state), self.assertRaisesRegex(ValueError, "US state"):
+                worksearch.start(state)
+        with mock.patch.object(store, "IS_EXAMPLE", True), self.assertRaisesRegex(ValueError, "demo"):
+            worksearch.start("Wisconsin")
+
+
+# ---------- The command and the dashboard ----------
+
+
+class Command(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        patcher = mock.patch.object(store, "DB_PATH", self.folder / "pyrite.db")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_cli(self, *argv) -> str:
+        """What the command prints at a terminal, which gets words, not the JSON a pipe gets."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(cli, "_as_json", lambda args: bool(getattr(args, "json", False))):
+            cli.main(list(argv))
+        return out.getvalue()
+
+    def test_log_list_take_off_and_put_back(self):
+        day = (date.today() - timedelta(days=1)).isoformat()
+        said = self.run_cli("worksearch", "log", "--kind", "job_fair", "--day", day, "--employer", "County tech job fair",
+                            "--how", "In person")
+        self.assertRegex(said, r"^Logged #1: Went to a job fair\.")
+        listed = self.run_cli("worksearch")
+        self.assertIn("The rule in Wisconsin: 4 activities a week, weeks starting Sunday.", listed)
+        self.assertIn("Went to a job fair: County tech job fair  [logged #1]", listed)
+        self.assertIn("Took #1 off.", self.run_cli("worksearch", "remove", "1"))
+        self.assertNotIn("County tech job fair", self.run_cli("worksearch"))
+        self.assertIn("Put back #1.", self.run_cli("worksearch", "undo", "1"))
+        record = self.folder / "record.csv"
+        self.run_cli("worksearch", "export", str(record))
+        self.assertIn("County tech job fair", record.read_text(encoding="utf-8-sig"))
+        self.assertEqual(json.loads(self.run_cli("worksearch", "--json"))["totals"]["activities"], 1)
+
+    def test_a_bad_activity_is_refused_in_one_line(self):
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            cli.main(["worksearch", "log", "--kind", "contact"])
+        self.assertIn("Name the employer", str(caught.exception.code))
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            cli.main(["worksearch", "remove", "7"])
+        self.assertIn("no activity 7", str(caught.exception.code))
+
+    def test_the_example_logs_nothing(self):
+        with mock.patch.object(store, "IS_EXAMPLE", True), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaises(SystemExit) as caught:
+            cli.main(["worksearch", "log", "--employer", "Acme"])
+        self.assertIn("fictional example", str(caught.exception.code))
+
+
+class Dashboard(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(store, "DB_PATH", Path(tmp.name) / "pyrite.db")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def call(self, path, body=None):
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method="POST" if body is not None else "GET",
+                                         headers={"Content-Type": "application/json"},
+                                         data=json.dumps(body).encode() if body is not None else None)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as resp:
+                return resp.status, resp.read(), dict(resp.headers)
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, err.read(), dict(err.headers)
+
+    def test_log_change_take_off_and_save_the_record(self):
+        day = (date.today() - timedelta(days=1)).isoformat()
+        status, body, _ = self.call("/api/work-search/log", {"day": day, "kind": "workshop", "contact": "Job center resume workshop"})
+        self.assertEqual(status, 200, body)
+        item = f"logged-{json.loads(body)['id']}"
+        status, body, _ = self.call("/api/work-search/log", {"id": item, "day": day, "kind": "workshop", "contact": "Job center"})
+        self.assertEqual((status, json.loads(body)), (200, {"ok": True}))
+        status, body, _ = self.call("/api/work-search")
+        found = json.loads(body)
+        logged = [a for week in found["weeks"] for a in week["activities"]]
+        self.assertEqual([(a["id"], a["contact"]) for a in logged], [(item, "Job center")])
+        status, body, headers = self.call("/api/work-search.csv")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"\xef\xbb\xbfWeek,Date,Activity"))
+        self.assertIn("attachment", headers["Content-Disposition"])
+        self.assertEqual(self.call("/api/work-search/remove", {"id": item})[0], 200)
+        self.assertEqual(self.call("/api/work-search/remove", {"id": item, "undo": True})[0], 200)
+        status, body, _ = self.call("/api/work-search/log", {"day": day, "kind": "contact"})
+        self.assertEqual((status, json.loads(body)["error"]), (400, "Name the employer. The state asks who you contacted."))
+
+    def test_the_rule_lookup_needs_a_state(self):
+        status, body, _ = self.call("/api/work-search/research", {"state": "Atlantis"})
+        self.assertEqual(status, 400)
+        self.assertIn("US state", json.loads(body)["error"])
+
+    def test_the_demo_logs_nothing(self):
+        with mock.patch.object(server, "IS_EXAMPLE", True):
+            status, body, _ = self.call("/api/work-search/log", {"day": "2026-11-03", "kind": "contact", "employer": "Acme"})
+        self.assertEqual(status, 400)
+        self.assertIn("demo", json.loads(body)["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

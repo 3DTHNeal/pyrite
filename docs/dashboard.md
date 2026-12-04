@@ -11,7 +11,7 @@ To use another port, such as for a second copy of Pyrite with its own workspace,
 port = 8790
 ```
 
-A rail down the left names every view: **To do** first, then **Pipeline** with each of its stages under it, **Prospects**, **Closed** and **Industries**, then the **Setup** views, **Profile**, **Facts**, **Sources** and **Settings**. Each shows a count where one helps, such as how many things need you beside To do, and a stage under Pipeline opens the board at its column. To do also has the key numbers on one line beside its name, each with its detail in a tooltip. On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Track, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them.
+A rail down the left names every view: **To do** first, then **Pipeline** with each of its stages under it, **Prospects**, **Closed**, **Industries** and **Work search**, then the **Setup** views, **Profile**, **Facts**, **Sources** and **Settings**. Each shows a count where one helps, such as how many things need you beside To do, and a stage under Pipeline opens the board at its column. To do also has the key numbers on one line beside its name, each with its detail in a tooltip. On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Track, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them.
 
 The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one. The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source or a run that failed. When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, and clearing that site's data removes it. Click it for the whole story and the two run buttons. It names each failing source, up to three, with what went wrong, and **Open Sources** goes to the rest. It also says how many of the postings the boards list your filters leave out, and why, such as *1,100 by title, 60 by location and 20 below the score floor*, since "0 new" alone reads the same on a quiet day as when every title misses your role types. The Sources tab says the same for each board, in plain text rather than grey when a board's postings are all left out.
 
@@ -55,7 +55,7 @@ The colours mean the same thing everywhere, on the to-do list's tags, on cards a
 |---|---|---|
 | Brass | Something to act on | The main button, the view you're on, the count of things to do, a key number that needs you |
 | Red | It stops you or is urgent | **Blocked**, **Failed assay**, **Possible ghost**, a deadline within two days |
-| Orange | Worth acting on soon | **Follow up**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days` |
+| Orange | Worth acting on soon | **Follow up**, **Work search**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days` |
 | Teal | Information | **New listing**, **Reach out**, **Gaps to answer**, **Your pick**, a preferred city or industry, **Rare near you** |
 | Green | Good news | **Send**, **New**, a strong or good fit |
 | Grey | For reference | A deadline still weeks away, **May be a repost** |
@@ -82,6 +82,7 @@ Each runs in the background, shows its progress in the status line while the cry
 | **Possible reply** | Mail that looks like a reply to an application, marked as a likely rejection or response, with **Read its text** to see its start. Only your buttons change its status |
 | **Act now** | You're interviewing or have an offer, and the date on its **Next step** has come |
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`) |
+| **Work search** | This week's [work search](work-search.md) is short of your state's rule in its last two days, or last week ended short, in the first two days of the next |
 | **Send** | A draft passed the assay and its posting is still up. The five best, those closing within two days first |
 | **Check again** | A ready draft's files changed after the assay passed it ([The assay](assay.md)) |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |

@@ -73,6 +73,8 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     ) if stats.get(key)]
     if moved:
         lines.append(_sentence(", ".join(moved)))
+    if stats.get("unmeasured"):
+        lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
     best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))
     lines += [f"New: #{job['id']} {plain(job['company'])}, {plain(job['title'])} (score {job['score']})" for job in best[:NAMED]]
     if len(best) > NAMED:
