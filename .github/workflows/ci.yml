@@ -193,16 +193,29 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # The one check main's ruleset needs to require. It fails when any job above failed or was cancelled, so adding,
-  # renaming or dropping a job or a matrix cell needs no change to the ruleset.
+  # The one check main's ruleset needs to require. It fails when any job above, each matrix cell included, ended other
+  # than passed or skipped, so adding, renaming or dropping a job or a matrix cell needs no change to the ruleset.
+  # needs.*.result can't be trusted for that: when both macOS cells were cancelled waiting for a runner, it still read
+  # success for test. So this reads every job in this attempt of the run from the API. A re-run attempt lists the jobs
+  # it didn't re-run too, with the results they kept.
   all-passed:
     if: always()
     needs: [lint, test, bare-demo, privacy]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      - env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "A job failed or was cancelled: ${{ join(needs.*.result, ', ') }}"
-          exit 1
-      - run: echo "Every job passed."
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name != "all-passed") | "\(.name): \(.conclusion // .status)"')
+          echo "$jobs"
+          failed=$(echo "$jobs" | grep -vE ': (success|skipped)$' || true)
+          if [ -z "$jobs" ] || [ -n "$failed" ]; then
+            echo "These jobs didn't pass:"
+            echo "${failed:-(the API listed no jobs)}"
+            exit 1
+          fi
+          echo "Every job passed."
