@@ -1,0 +1,100 @@
+/* The Interviewing stage's page: an agenda of conversations, each a card with a calendar leaf for its date, and the
+   soonest opened out into a prep desk. Every selector is scoped under .interviewing-page, so nothing leaks into
+   another view. The page holds reading, so it stops at a width a line of notes can still be read at. */
+.interviewing-page { max-width: 1240px; }
+.interviewing-page .stage-section > h3 + .interviewing-list { margin-top: 2px; }
+.interviewing-list { display: grid; gap: 8px; }
+
+/* One conversation. Each is a container, so its parts reflow by the card's own width, whatever the window and the
+   rail leave it. */
+.interviewing-page .interviewing-entry { container-type: inline-size; min-width: 0; padding: 12px 14px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.interviewing-page .interviewing-entry.open { border-color: var(--line-strong); }
+/* A date that's passed is urgent, so its card carries red down its edge, as a callout does. */
+.interviewing-page .interviewing-entry.past { border-left: 3px solid var(--bad); }
+
+.interviewing-page .interviewing-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 14px; align-items: start; }
+.interviewing-page .interviewing-what { display: grid; gap: 1px; min-width: 0; }
+.interviewing-page .interviewing-what h4 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.interviewing-page .interviewing-who { font-size: 13px; overflow-wrap: anywhere; }
+.interviewing-page .interviewing-who .linkish { font-weight: 600; color: var(--ink); }
+.interviewing-page .interviewing-who .linkish:hover { color: var(--accent-ink); text-decoration: underline; }
+.interviewing-page .interviewing-role { font-weight: 400; color: var(--ink-2); }
+.interviewing-page .interviewing-meta { font-size: 12.5px; }
+.interviewing-page .interviewing-meta strong { font-weight: 600; color: var(--ink-2); }
+.interviewing-page .interviewing-meta strong.interviewing-late { color: var(--bad); }
+.interviewing-page .interviewing-side { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; max-width: 340px; }
+.interviewing-page .interviewing-toggle { white-space: nowrap; }
+
+/* A leaf off a desk calendar, in the icons' mono type: the weekday on a band, the day large, the month under it.
+   Today's band is brass, a day that's passed is red, and a step with no date is a dashed outline. */
+.interviewing-page .interviewing-tile { display: grid; justify-items: center; width: 52px; overflow: hidden; text-align: center;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: var(--shadow); }
+.interviewing-page .interviewing-tile-wk { width: 100%; padding: 1px 0; font: 650 10.5px/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ink-2); background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.interviewing-page .interviewing-tile-day { padding-top: 3px; font: 650 20px/1.1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.interviewing-page .interviewing-tile-mon { padding: 1px 0 4px; font: 600 10.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.interviewing-page .interviewing-tile.today { border-color: var(--brass-lo); }
+.interviewing-page .interviewing-tile.today .interviewing-tile-wk { color: var(--on-accent); background: linear-gradient(var(--brass-hi), var(--brass)); border-bottom-color: var(--brass-lo); }
+.interviewing-page .interviewing-tile.past { border-color: color-mix(in srgb, var(--bad) 55%, var(--line-strong)); }
+.interviewing-page .interviewing-tile.past .interviewing-tile-wk { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, var(--surface)); }
+.interviewing-page .interviewing-tile.undated { border-style: dashed; box-shadow: none; background: transparent; }
+.interviewing-page .interviewing-tile.undated .interviewing-tile-wk { background: transparent; color: var(--ink-3); }
+.interviewing-page .interviewing-tile.undated .interviewing-tile-day { color: var(--ink-3); }
+
+/* The prep desk and the next step sit under the words, not under the calendar leaf, where there's room for it. */
+.interviewing-page .interviewing-dossier { display: grid; gap: 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
+.interviewing-page .interviewing-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px 28px; }
+.interviewing-page .interviewing-col { display: grid; gap: 18px; align-content: start; min-width: 0; }
+.interviewing-page .interviewing-block { display: grid; gap: 6px; align-content: start; min-width: 0; font-size: 13px; }
+.interviewing-page .interviewing-block h5 { margin: 0; font: 650 11.5px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.interviewing-page .interviewing-block p { margin: 0; max-width: 78ch; }
+.interviewing-page .interviewing-why { font-size: 12.5px; }
+.interviewing-page .interviewing-hand { gap: 6px 8px; }
+.interviewing-page .interviewing-posting { max-height: min(50vh, 420px); }
+
+/* The brief scrolls in its own box, so a long one doesn't push the rest of the agenda off the page. */
+.interviewing-page .interviewing-brief-text { max-height: min(65vh, 620px); }
+.interviewing-page .interviewing-brief-text h6 { margin: 14px 0 4px; font-size: 13.5px; }
+.interviewing-page .interviewing-notes { overflow-wrap: anywhere; }
+.interviewing-page .interviewing-notes > :first-child { margin-top: 0; }
+.interviewing-page .interviewing-notes li + li { margin-top: 3px; }
+.interviewing-page .interviewing-points { margin: 0; padding-left: 18px; }
+.interviewing-page .interviewing-points li + li { margin-top: 3px; }
+.interviewing-page .interviewing-points .cite { font-size: 11.5px; text-decoration: none; }
+.interviewing-page .interviewing-own { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; background: var(--surface-2); border-radius: 4px; }
+
+/* The process so far, as a line of pixel squares: grey for what's done, an outline for today, brass for what's next. */
+.interviewing-page .interviewing-story { list-style: none; margin: 0; padding: 0; display: grid; }
+.interviewing-page .interviewing-story li { position: relative; display: grid; grid-template-columns: 7.5ch minmax(0, 1fr); column-gap: 4px;
+  padding: 0 0 9px 20px; overflow-wrap: anywhere; }
+.interviewing-page .interviewing-story li::before { content: ""; position: absolute; left: 0; top: 6px; width: 7px; height: 7px; background: var(--ink-3); }
+.interviewing-page .interviewing-story li::after { content: ""; position: absolute; left: 3px; top: 15px; bottom: 0; border-left: 1px solid var(--line-strong); }
+.interviewing-page .interviewing-story li:last-child { padding-bottom: 0; }
+.interviewing-page .interviewing-story li:last-child::after { display: none; }
+.interviewing-page .interviewing-story li.now::before { background: var(--surface); box-shadow: inset 0 0 0 2px var(--ink-2); }
+.interviewing-page .interviewing-story li.now .interviewing-step { font-weight: 600; }
+.interviewing-page .interviewing-story li.next::before { background: var(--brass); box-shadow: 1px 1px 0 var(--brass-lo); }
+.interviewing-page .interviewing-story li.next .interviewing-step { font-weight: 600; color: var(--ink); }
+.interviewing-page .interviewing-story time { padding-top: 1px; font: 12px/1.45 var(--mono); color: var(--ink-3); }
+.interviewing-page .interviewing-days { color: var(--ink-3); font-size: 12px; }
+.interviewing-page .interviewing-step-note { display: block; color: var(--ink-2); font-size: 12.5px; }
+
+/* The next step and the outcome, under a dashed rule: what you do once it's over. */
+.interviewing-page .interviewing-after { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 28px; margin-top: 12px; padding-top: 12px;
+  border-top: 1px dashed var(--line-strong); }
+.interviewing-page .interviewing-after .stage-next .row { flex-wrap: wrap; }
+
+/* A card wide enough for it lines the desk up under the words, and splits it into reading on the left and the record
+   on the right. */
+@container (min-width: 640px) {
+  .interviewing-page .interviewing-dossier, .interviewing-page .interviewing-after { margin-left: 66px; }
+}
+@container (min-width: 820px) {
+  .interviewing-page .interviewing-cols, .interviewing-page .interviewing-after { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
+/* A narrow card moves the tags and the button under the words, beside the calendar leaf. */
+@container (max-width: 680px) {
+  .interviewing-page .interviewing-head { grid-template-columns: auto minmax(0, 1fr); }
+  .interviewing-page .interviewing-side { grid-column: 2; justify-content: flex-start; max-width: none; }
+}
