@@ -73,7 +73,9 @@ def _save(company: str, record: dict[str, Any]) -> None:
 def age_days(report: dict[str, Any] | None, today: date | None = None) -> int | None:
     if not report or not report.get("generated_at"):
         return None
-    return ((today or date.today()) - date.fromisoformat(str(report["generated_at"])[:10])).days
+    # Stamped in UTC, which is already tomorrow on an evening west of Greenwich, so it's counted on this computer's clock.
+    made = datetime.fromisoformat(str(report["generated_at"])).astimezone().date()
+    return ((today or date.today()) - made).days
 
 
 def status(company: str) -> dict[str, Any]:

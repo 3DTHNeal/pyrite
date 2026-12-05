@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 import unittest.mock as mock
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from support import CFG, Base
@@ -128,6 +128,11 @@ class Research(Base):
         self.assertIn("Researched today", text)
         self.assertEqual(text.count("</untrusted_research>"), 1)
         self.assertIn("https://www.example-news.com/acme-curve/", text)
+
+    def test_a_report_made_late_in_the_evening_is_from_today(self):
+        # Stamped in UTC, which anywhere west of Greenwich is already tomorrow by 23:00.
+        late = datetime.now().astimezone().replace(hour=23, minute=0).astimezone(UTC).isoformat()
+        self.assertEqual(culture.age_days({"generated_at": late}), 0)
 
     def test_an_old_report_is_marked_out_of_date(self):
         self.research()

@@ -784,5 +784,6 @@ def use_found(report: dict[str, Any] | None, cfg: dict[str, Any]) -> dict[str, A
                               "employer_contacts": found["employer_contacts"] or None,
                               "other_activities": found.get("other_activities") or None,
                               "week_starts": found["week_starts"] or None, "source": first or None,
-                              "checked": str(report["generated_at"])[:10]}
+                              # The day here, not the UTC stamp's, which is tomorrow's on an evening west of Greenwich.
+                              "checked": datetime.fromisoformat(str(report["generated_at"])).astimezone().date().isoformat()}
     return {**values, "version": _version(cfg)}

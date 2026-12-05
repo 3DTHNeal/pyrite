@@ -62,6 +62,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _model("culture.model", "Employer research", "Researches how an employer works when you ask, from a job's panel.", outlook.DEFAULT_MODEL),
               _model("relocation.model", "Local tax research", "Looks up the local taxes where you live, from Settings › Relocation.",
                      outlook.DEFAULT_MODEL),
+              _model("work_search.model", "Work search rules", "Looks up your state's unemployment work search rule, from the Work search tab.",
+                     outlook.DEFAULT_MODEL),
           )},
      )},
     {"id": "mail", "label": "Mail", "status": "mail",
