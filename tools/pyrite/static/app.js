@@ -1034,7 +1034,7 @@ function renderUsage() {
     h("td", { class: "num" }, tokens(t.input_tokens)),
     h("td", { class: "num" }, tokens(t.output_tokens)),
     h("td", { class: "num" }, cost(t)));
-  const counted = "Every Claude run Pyrite starts is counted: the daily run, judging postings, Refresh resume, Interview prep, checking mail, industry outlooks, employer research, skill ages and checking a model's name. A Claude Code session of your own isn't.";
+  const counted = "Every Claude run Pyrite starts is counted: the daily run, judging postings, Refresh resume, Interview prep, checking mail, industry outlooks, employer research, skill ages, local tax research, your state's work search rule and checking a model's name. A Claude Code session of your own isn't.";
   $("usage-summary").textContent = usage.all.runs
     ? `${counted} Cost is Claude Code's own estimate at API prices, which isn't a bill if you're on a Claude plan.`
     : `No Claude runs have been started from here yet. ${counted}`;

@@ -191,7 +191,7 @@ The price levels don't ship with Pyrite. The first comparison downloads them fro
 
 | Section | What it sets | In `search.toml` |
 |---|---|---|
-| **Claude** | Which model judges postings and writes drafts, and how hard it thinks. The models for the smaller jobs: reading mail, industry outlooks, skill ages, employer research and local tax research | `[claude]` `model` and `effort`; `model` under `[inbox]`, `[market]`, `[skills]`, `[culture]` and `[relocation]` |
+| **Claude** | Which model judges postings and writes drafts, and how hard it thinks. The models for the smaller jobs: reading mail, industry outlooks, skill ages, employer research, local tax research and your state's work search rule | `[claude]` `model` and `effort`; `model` under `[inbox]`, `[market]`, `[skills]`, `[culture]`, `[relocation]` and `[work_search]` |
 | **Mail** | Whether replies are read over IMAP or through the Gmail connector, and how many days back | `[inbox]` `source` and `lookback_days` |
 | **Daily run** | When the pan and the daily run start, on Windows. How many postings are judged and resumes written each morning, how many tries a draft gets, and whether a cover letter is written | Task Scheduler, for when. `[run]` `triage_per_day`, `tailor_per_day`, `fix_attempts` and `cover_letters` |
 | **Dashboard** | When the to-do list reminds you to follow up, calls an application ghosted or a deadline close, whether it reminds you to reach out, and whether it asks GitHub for updates | `[run]` `follow_up_days`, `quiet_days` and `decide_days`; `[dashboard]` `reach_out` and `check_updates` |

@@ -17,7 +17,7 @@ from support import CFG
 
 from assay import factbank
 from assay import numbers as number_checks
-from pyrite import doctor, facts, inbox, options, profile, score, server, settings, store
+from pyrite import claude_code, culture, doctor, facts, inbox, localtax, mail, options, outlook, profile, score, server, settings, skillage, store, worksearch
 
 SETTINGS_TOML = """# Top of the file
 [run]
@@ -255,6 +255,16 @@ class HowPyriteRuns(SettingsBase):
         self.assertEqual(cfg["promote"], tomllib.loads(SETTINGS_TOML)["promote"])
         self.assertEqual(self.kept("config"), [("Changed on the Settings tab", SETTINGS_TOML)])
 
+    def test_each_smaller_job_has_its_model_here_and_a_name_in_the_usage_table(self):
+        self.save(work_search__model="opus")
+        self.assertEqual(store.load_config()["work_search"], {"model": "opus"})
+        # Each reads `model` from its own table, so one without a setting here could only be changed in the file.
+        for table, module in (("inbox", mail), ("market", outlook), ("skills", skillage), ("culture", culture),
+                              ("relocation", localtax), ("work_search", worksearch)):
+            with self.subTest(table=table):
+                self.assertEqual(options.FIELDS[f"{table}.model"]["kind"], "model")
+                self.assertIn(module.KIND, claude_code.KIND_LABELS)
+
     def test_emptying_a_setting_takes_its_line_out_so_the_default_applies(self):
         self.save(claude__model="sonnet", inbox__lookback_days=30, claude__effort="low")
         self.save(claude__model="", inbox__lookback_days=None, claude__effort=None)
@@ -301,7 +311,10 @@ class HowPyriteRuns(SettingsBase):
                 options.save({"version": options.view()["version"], "values": {name: value}})
         self.assertEqual(self.text(), SETTINGS_TOML)
         # The fact check's rules, the filters and the names the dashboard answers to are never in the list.
-        self.assertLessEqual({field["table"] for field in options.FIELDS.values()}, {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation"})
+        self.assertLessEqual({field["table"] for field in options.FIELDS.values()},
+                             {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation", "work_search"})
+        # Of the work search rule, only the model that looks it up: the rule itself is set on the Work search tab.
+        self.assertEqual([name for name in options.FIELDS if name.startswith("work_search.")], ["work_search.model"])
         self.assertNotIn("dashboard.allowed_hosts", options.FIELDS)
         self.assertNotIn("dashboard.port", options.FIELDS)
 

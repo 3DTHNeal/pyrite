@@ -468,7 +468,14 @@ class Lookup(unittest.TestCase):
         worksearch.save_rule(values)
         section = tomllib.loads((self.root / "profile" / "search.toml").read_text(encoding="utf-8"))["work_search"]
         self.assertEqual((section["per_week"], section["employer_contacts"], section["source"], section["checked"]),
-                         (4, 2, PAGE, report["generated_at"][:10]))
+                         (4, 2, PAGE, date.today().isoformat()))
+
+    def test_a_run_uses_the_model_settings_picks_or_else_sonnet(self):
+        for cfg, model in (({**support.CFG, "work_search": {"model": "opus"}}, "opus"), (support.CFG, outlook.DEFAULT_MODEL)):
+            with self.subTest(model=model), mock.patch.object(outlook, "ask_web", return_value=(answer(), {PAGE, HANDBOOK})) as ask, \
+                    contextlib.closing(store.connect(self.root / "t.db")) as conn:
+                report = worksearch.run(conn, cfg, "Wisconsin", claude="claude")
+            self.assertEqual((ask.call_args.args[4], report["model"]), (model, model))
 
     def test_a_run_with_nothing_cited_keeps_the_last_report(self):
         with mock.patch.object(outlook, "ask_web", return_value=(answer(), {PAGE, HANDBOOK})), \
