@@ -43,9 +43,19 @@ JOBS = [
     ("Umbrella Instruments", "Senior Firmware Engineer", "Waunakee, WI", "", "", "new", 1),
     ("Oscorp Robotics", "Staff AI Engineer, Inference", "Remote - US", "", "", "new", 1),
     ("Vandelay Motion", "Staff Motion Control Engineer", "Austin, TX", "", "", "new", 2),
+    ("Wonka Industries", "Senior Firmware Engineer", "Fitchburg, WI", "strong",
+     "Motor control firmware for packaging lines, close to home.", "offer", 34),
+    ("Sirius Cybernetics", "Staff Robotics Engineer", "Remote - US", "good",
+     "Robot fleet software, a close match on test automation.", "applied", 40),
 ]
 # Pay ranges, as boards write them, for the postings that give one. A job elsewhere with one shows Moving for it.
-COMP = {"Vandelay Motion": "$165,000 - $215,000 a year, plus equity"}
+COMP = {"Vandelay Motion": "$165,000 - $215,000 a year, plus equity", "Wonka Industries": "$150,000 - $172,000 a year"}
+# A next step of your own, as (what, days from today), for the jobs past applying, so each stage has a date to go by.
+NEXT_STEPS = {
+    "Contoso Machines": ("Panel interview with the simulation team", 2),
+    "Tyrell Systems": ("Phone screen with the recruiter", 4),
+    "Wonka Industries": ("Answer the offer", 6),
+}
 # Each application's folder under example/applications: its drafts and, once past the assay, its built documents.
 FOLDERS = {
     "Acme Robotics": ACME,
@@ -61,6 +71,7 @@ PATH = {
     "shortlisted": ["shortlisted"],
     "interviewing": ["shortlisted", "ready", "applied", "responded", "interviewing"],
     "responded": ["shortlisted", "ready", "applied", "responded"],
+    "offer": ["shortlisted", "ready", "applied", "responded", "interviewing", "offer"],
     "rejected": ["shortlisted", "ready", "applied", "rejected"],
     "ghosted": ["shortlisted", "ready", "applied", "ghosted"],
     "passed": ["passed"],
@@ -74,7 +85,7 @@ CLOSING_NOTES = {
 # When each step came, as a share of the days since a job was found: one found 10 days ago was shortlisted 9.5 days
 # ago, applied to 8 days ago, and so on. Its timeline then reads in order and agrees with its dates.
 STEP_AT = {"found": 1.0, "shortlisted": 0.95, "passed": 0.9, "needs_fix": 0.9, "ready": 0.9, "applied": 0.8, "sent_copy": 0.8,
-           "responded": 0.4, "interviewing": 0.3, "rejected": 0.25, "ghosted": 0.1}
+           "responded": 0.4, "interviewing": 0.3, "rejected": 0.25, "offer": 0.15, "ghosted": 0.1}
 # How long ago the last pan finished. The field report comes after it, so everything in the demo happened before the
 # report, and it doesn't open out of date.
 PAN_AGO = 0.2
@@ -174,7 +185,7 @@ def _backdate(conn, job_id: int, age: float, steps: list[str], follow_up: int) -
     dates: dict[str, str | None] = {
         "first_seen": stamps["found"], "ready_at": stamps.get("ready"), "applied_at": stamps.get("applied"),
         "response_at": stamps.get("responded") or stamps.get("rejected"), "interview_at": stamps.get("interviewing"),
-        "status_changed_at": last, "closed_out_at": last}
+        "offer_at": stamps.get("offer"), "status_changed_at": last, "closed_out_at": last}
     for column, when in dates.items():
         # Only the dates set_status set: a job that never heard back has no reply date to move.
         if when:
@@ -189,6 +200,9 @@ def load(conn, cfg: dict[str, Any]) -> str:
     """Replace whatever the database holds with the demo. Callers must have checked this is the example."""
     _clear(conn)
     ids = {row[0]: _add_job(conn, cfg, row, index) for index, row in enumerate(JOBS, start=1)}
+    for company, (text, days) in NEXT_STEPS.items():
+        due = (datetime.now().astimezone() + timedelta(days=days)).date().isoformat()
+        conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (text, due, ids[company]))
 
     # The real checker, on the deliberately bad draft and on the good ones.
     for company, folder in FOLDERS.items():

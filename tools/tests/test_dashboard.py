@@ -751,10 +751,51 @@ class OpenedWithoutTheServer(unittest.TestCase):
         self.assertIn(".not-served { display: none; }", (static / "style.css").read_text(encoding="utf-8"))
 
 
+class TailoringLine(Base):
+    """Being tailored shows the line a run takes from the state, so it has to be the run's own order, and say why a job
+    waiting there has no place in it."""
+
+    def test_the_state_has_the_runs_order_and_why_the_rest_wait(self):
+        low = self.add(source_id="1", status="shortlisted", score=CFG["run"]["tailor_min_score"] - 1, fit="good")
+        picked_low = self.add(source_id="2", status="shortlisted", score=CFG["run"]["tailor_min_score"] - 1, priority=1)
+        good = self.add(source_id="3", status="shortlisted", score=90, fit="good")
+        strong = self.add(source_id="4", status="shortlisted", score=70, fit="strong")
+        stuck = self.add(source_id="5", status="needs_fix", score=90, fit="strong")
+        for _ in range(CFG["run"].get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)):
+            store.log_event(self.conn, stuck, "needs_fix", "Failed the assay")
+        jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
+        line = [job["id"] for job in cli.queue(self.conn, CFG, limit=100)["to_tailor"]]
+        self.assertEqual(line, [picked_low, strong, good])
+        self.assertEqual([jobs[i]["queue_place"] for i in line], [1, 2, 3])
+        self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (low, stuck)}, {low: (None, "score"), stuck: (None, "stuck")})
+
+
+class StagePageFiles(unittest.TestCase):
+    """Each column of the Pipeline board is also a page of its own, drawn by a script and a stylesheet in static/stages/
+    that the served page loads without a line of its own in index.html."""
+
+    def test_every_stage_has_a_page_and_the_served_page_loads_it(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        slugs = re.findall(r'\{ slug: "(\w+)", title:', re.search(r"const COLUMNS = \[(.*?)\];", script, re.S).group(1))
+        self.assertEqual(slugs, ["tailoring", "ready", "waiting", "replied", "interviewing", "offer"])
+        served = server.page().decode()
+        for slug in slugs:
+            with self.subTest(slug=slug):
+                self.assertIn(f'stagePage("{slug}"', (server.STATIC / "stages" / f"{slug}.js").read_text(encoding="utf-8"))
+                self.assertIn(f'<script src="/static/stages/{slug}.js"></script>', served)
+                self.assertIn(f'<link rel="stylesheet" href="/static/stages/{slug}.css">', served)
+        # The shell loads before the stages that register with it, and they before app.js, which starts the page.
+        self.assertLess(served.index("/static/stages.js"), served.index("/static/stages/offer.js"))
+        self.assertLess(served.index("/static/stages/offer.js"), served.index("/static/app.js"))
+        self.assertNotIn("<!-- stage", served)
+
+
 class Icons(Base):
     def test_every_icon_the_page_asks_for_is_served(self):
         static = server.STATIC
-        text = "".join((static / name).read_text(encoding="utf-8") for name in ("index.html", "style.css", "app.js"))
+        # The page's own files, and each stage page's script and stylesheet.
+        names = ["index.html", "style.css", "app.js", "stages.js", *(f"stages/{p.name}" for p in sorted((static / "stages").iterdir()))]
+        text = "".join((static / name).read_text(encoding="utf-8") for name in names)
         wanted = set(re.findall(r"/static/icons/[\w.-]+\.(?:png|ico)|/favicon\.ico", text))
         wanted |= {f"/static/icons/{f['icon']}-24.png" for f in server.build_state(self.conn, CFG)["funnel"]}
         self.assertIn("/static/icons/tarnished-24.png", wanted)  # Closed in the rail, named in index.html
@@ -764,9 +805,11 @@ class Icons(Base):
         stages = set(re.findall(r'\w+: "(\w+)"', re.search(r"const STAGE_ICONS = \{(.*?)\};", script, re.S).group(1)))
         self.assertEqual(stages, {"pan", "anvil", "streak", "furnace", "crucible", "balance", "cupel", "tarnished"})
         wanted |= {f"/static/icons/{name}-{size}.png" for name in stages for size in (24, 48)}
-        empties = set(re.findall(r'emptyState\("(\w+)"', script))
+        empties = set(re.findall(r'emptyState\("(\w+)"', text))
         self.assertTrue(empties)
         wanted |= {f"/static/icons/{name}-48.png" for name in empties}
+        # An icon a stage's page names itself, at the size it asks for.
+        wanted |= {f"/static/icons/{name}-{size or 24}.png" for name, size in re.findall(r'stageIcon\("(\w+)"(?:,\s*(\d+))?', text)}
         self.assertEqual(sorted(p for p in wanted if p not in server.STATIC_FILES), [])
         self.assertTrue(all((static / server.STATIC_FILES[p][0]).is_file() for p in wanted))
 
@@ -824,7 +867,11 @@ class Demo(Base):
         demo.load(self.conn, CFG)
         state = server.build_state(self.conn, CFG)
         statuses = {job["status"] for job in state["jobs"]}
-        self.assertLessEqual({"new", "needs_fix", "ready", "applied", "responded", "interviewing", "rejected"}, statuses)
+        self.assertLessEqual({"new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer", "rejected"}, statuses)
+        # Each stage's page has something to show: a gone-quiet application, and a date to go by past applying.
+        jobs = state["jobs"]
+        self.assertTrue(any(j["quiet"] for j in jobs if j["status"] == "applied"))
+        self.assertTrue(all(j["next_action_date"] for j in jobs if j["status"] in ("responded", "interviewing", "offer")))
         self.assertTrue(state["briefing"])
         self.assertTrue(any(order["kind"] == "Possible reply" for order in state["orders"]))
 
@@ -1008,6 +1055,101 @@ class FoldedToDoGroups(Base):
     def test_setup_items_are_counted_not_run_together(self):
         todos = [{"what": f"profile/file-{n}.md is still the fictional example's.", "fix": "Replace it."} for n in range(5)]
         self.assertEqual(self.folded_lines(todos)["Finish setup"], "5 things to do")
+
+
+# What a stage's page shows: the stage the rail marks, the jobs it can open, and whether it runs wider than the window.
+STAGE_SHOWN = """() => ({
+  marked: [...document.querySelectorAll(".rail-stage[aria-current=page], .stage-switcher [aria-current=page]")]
+    .filter((b) => b.getClientRects().length).map((b) => b.textContent),
+  jobs: [...new Set([...document.querySelectorAll("#stage-page .stage-open[data-job]")].map((b) => Number(b.dataset.job)))].sort((a, b) => a - b),
+  wider: document.documentElement.scrollWidth - window.innerWidth,
+})"""
+
+
+class StagePages(Base):
+    """Each stage under Pipeline opens a page of its own, which can open every job at that stage, in a wide window and
+    on a phone, with nothing failing in the page."""
+
+    def browse(self, look):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        demo.load(self.conn, CFG)
+        self.conn.commit()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
+        try:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    return look(browser, f"http://127.0.0.1:{httpd.server_address[1]}")
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_each_stage_opens_its_own_page_with_every_job_at_it(self):
+        statuses = {"tailoring": ("shortlisted", "needs_fix"), "ready": ("ready",), "waiting": ("applied",),
+                    "replied": ("responded",), "interviewing": ("interviewing",), "offer": ("offer",)}
+
+        def look(browser, base):
+            at = {slug: sorted(r[0] for r in self.conn.execute(f"SELECT id FROM jobs WHERE status IN ({','.join('?' * len(s))})", s))
+                  for slug, s in statuses.items()}
+            seen, errors = {}, []
+            for width, height in ((1440, 900), (375, 812)):
+                page = browser.new_page(viewport={"width": width, "height": height})
+                page.on("pageerror", lambda err: errors.append(str(err)))
+                page.goto(f"{base}/")
+                page.wait_for_selector(".rail-stage", state="attached")
+                for slug in statuses:
+                    page.evaluate("(slug) => { location.hash = `#pipeline/${slug}`; }", slug)
+                    page.wait_for_selector("#view-stage:not([hidden]) .stage-head")
+                    seen[width, slug] = page.evaluate(STAGE_SHOWN)
+                page.close()
+            return at, seen, errors
+
+        at, seen, errors = self.browse(look)
+        self.assertEqual(errors, [])
+        titles = {"tailoring": "Being tailored", "ready": "Ready to send", "waiting": "Waiting to hear", "replied": "Replied",
+                  "interviewing": "Interviewing", "offer": "Offer"}
+        # Offer's Still in play lists the interviews and replies too. The applications waiting are folded, so not drawn.
+        shown = {**at, "offer": sorted(at["offer"] + at["interviewing"] + at["replied"])}
+        for (width, slug), found in seen.items():
+            with self.subTest(width=width, slug=slug):
+                self.assertTrue(at[slug], "the demo has a job at every stage")
+                self.assertEqual(found["jobs"], shown[slug])
+                self.assertEqual(len(found["marked"]), 1)
+                self.assertIn(titles[slug], found["marked"][0])
+                self.assertLessEqual(found["wider"], 0)
+
+    def test_a_pass_from_the_pipeline_stays_on_that_job_and_from_prospects_moves_on(self):
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#pipeline")
+            page.click("#board .column[data-column='0'] .card")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            board_job = page.text_content("#drawer .job-number")
+            page.click("#drawer button:text-is('Pass')")
+            page.wait_for_selector("#drawer button:text-is('Undo pass')")
+            after_board = (page.text_content("#drawer .job-number"), page.evaluate("location.hash"))
+            page.keyboard.press("Escape")
+            page.goto(f"{base}/#radar")
+            page.click("#radar tbody tr[data-id] .linkish")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            prospect = page.text_content("#drawer .job-number")
+            page.click("#drawer button:text-is('Pass')")
+            page.wait_for_function("(was) => document.querySelector('#drawer .job-number')?.textContent !== was", arg=prospect)
+            after_prospects = page.text_content("#drawer .job-number")
+            return board_job, after_board, prospect, after_prospects
+
+        board_job, after_board, prospect, after_prospects = self.browse(look)
+        self.assertEqual(after_board, (board_job, f"#job-{board_job.split()[-1]}"))
+        self.assertNotEqual(after_prospects, prospect)
 
 
 class ReopenNeverSkipsTheAssay(Base):

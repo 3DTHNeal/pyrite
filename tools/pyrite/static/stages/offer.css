@@ -1,0 +1,134 @@
+/* The offer stage's page: one offer to decide on beside what's still in play, or several side by side with their parts
+   lined up. Colours only from the variables at the top of style.css. */
+
+/* Two columns where there's room for both, one under the other where there isn't. */
+.offer-split { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 22px 28px; }
+.offer-split-main { flex: 1 1 520px; min-width: 0; }
+.offer-split-side { flex: 1 1 300px; min-width: 0; }
+.offer-split-side > .stage-section + .stage-section { margin-top: 22px; }
+.offer-after { margin-top: 22px; }
+.offer-small { font-size: 12px; }
+
+/* ---- An offer's card ---- */
+
+.offer-card { display: grid; align-content: start; padding: 2px 18px 6px; }
+/* Only one offer's card is a container: a container is laid out on its own, so a card side by side couldn't share
+   its rows with the others. */
+.offer-card.solo { container: offer-card / inline-size; }
+.offer-head { display: grid; gap: 4px; align-content: start; justify-items: start; padding: 12px 0; min-width: 0; }
+.offer-title { margin: 0; font-size: 17px; line-height: 1.25; }
+.offer-name { display: grid; gap: 2px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.offer-name .offer-co { font-weight: 700; overflow-wrap: anywhere; }
+.offer-name .offer-ti { font-size: 14px; font-weight: 500; color: var(--ink-2); overflow-wrap: anywhere; }
+.offer-name:hover .offer-co { color: var(--accent-ink); text-decoration: underline; }
+.offer-where { font-size: 13px; overflow-wrap: anywhere; }
+
+.offer-part { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 11px 0; border-top: 1px solid var(--line); }
+.offer-label { font: 650 11px/1.3 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.offer-body { display: grid; gap: 6px; align-content: start; min-width: 0; font-size: 13px; }
+.offer-body > * { min-width: 0; }
+.offer-body ul { margin: 0; padding-left: 18px; }
+.offer-body li + li { margin-top: 3px; }
+/* One offer has the room to put each part's name beside it, as the job panel's facts do. */
+@container offer-card (min-width: 560px) {
+  .offer-card.solo .offer-part { grid-template-columns: 8.5rem minmax(0, 1fr); column-gap: 16px; }
+  .offer-card.solo .offer-label { padding-top: 3px; }
+  .offer-card.solo .offer-foot { grid-template-columns: minmax(0, 1fr); }
+}
+
+.offer-date { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 17px; font-weight: 650; line-height: 1.3; }
+.offer-figure { font-size: 17px; font-weight: 650; line-height: 1.3; }
+.offer-figure .muted { font-size: 13px; font-weight: 500; }
+.offer-change { justify-self: start; font-size: 13px; font-weight: 500; color: var(--accent-ink); }
+.offer-change:hover { text-decoration: underline; }
+.offer-notes { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.offer-body textarea { min-height: 7.5em; }
+.offer-move { display: grid; gap: 6px; }
+.offer-sub { font-weight: 650; color: var(--ink-2); }
+.offer-research { display: grid; gap: 6px; }
+.offer-research .cite { margin-left: 3px; font-family: var(--mono); font-size: 11px; text-decoration: none; vertical-align: 1px; }
+.offer-research details { display: grid; gap: 6px; }
+.offer-research summary, .offer-wait summary, .offer-decline summary { width: fit-content; cursor: pointer; font-weight: 600; color: var(--ink-2); }
+.offer-research details[open] > summary { margin-bottom: 6px; }
+
+/* From applying to the offer, each step joined to the next by a short rule. */
+.offer-steps { display: flex; flex-wrap: wrap; gap: 6px 0; margin: 0; padding: 0; list-style: none; }
+.offer-body .offer-steps li + li { margin-top: 0; }
+.offer-steps li { position: relative; display: grid; padding-right: 26px; }
+.offer-steps li:last-child { padding-right: 0; }
+.offer-steps li:not(:last-child)::after { content: ""; position: absolute; top: .7em; right: 8px; width: 10px; height: 1px; background: var(--line-strong); }
+.offer-steps span { font-weight: 600; color: var(--ink-2); }
+.offer-steps time { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+
+.offer-foot { padding: 10px 0 8px; }
+.offer-decline[open] > summary { margin-bottom: 8px; }
+.offer-decline-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.offer-decline-form input { flex: 1 1 220px; min-width: 0; }
+
+/* Several offers: a column each, and every card's parts on shared rows, so the same part of each lines up across them.
+   Without subgrid the cards still sit side by side, each with its own heights. */
+.offer-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 14px; }
+@supports (grid-template-rows: subgrid) {
+  .offer-cards { row-gap: 0; }
+  .offer-cards > .offer-card { grid-row: span 8; grid-template-rows: subgrid; row-gap: 0; margin-bottom: 14px; }
+}
+
+/* ---- Pay on one scale ---- */
+
+.offer-scale { container-type: inline-size; display: grid; gap: 8px; }
+/* Each row is a grid of its own, so every column but the bar's has a fixed width: one sized to its content would give
+   each row a bar of another length, and the rows would no longer share a scale. */
+.offer-scale-row { display: grid; grid-template-columns: minmax(6rem, 12rem) minmax(0, 1fr) 9.5rem;
+  grid-template-areas: "name track figure"; gap: 2px 14px; align-items: center; }
+.offer-scale.bare .offer-scale-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "track"; }
+.offer-scale-name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
+.offer-scale-track, .offer-scale-ticks { grid-area: track; position: relative; }
+.offer-scale-track { height: 22px; }
+.offer-scale-figure { grid-area: figure; display: grid; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.offer-scale-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.offer-scale-range { position: absolute; top: 7px; height: 8px; min-width: 8px; border-radius: 4px; background: var(--info); }
+.offer-scale-range.point { margin-left: -4px; }
+.offer-scale-even { position: absolute; top: 1px; bottom: 1px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); box-shadow: 0 0 0 2px var(--surface); }
+.offer-scale-ticks { height: 16px; font: 11px/16px var(--mono); color: var(--ink-3); }
+.offer-scale-tick { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.offer-scale-tick.first { transform: none; }
+.offer-scale-tick.last { transform: translateX(-100%); }
+.offer-scale-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 12px; }
+.offer-scale-key > span { display: inline-flex; align-items: center; gap: 7px; }
+.offer-key-range { flex: none; width: 18px; height: 8px; border-radius: 4px; background: var(--info); }
+.offer-key-even { flex: none; width: 2px; height: 14px; border-radius: 1px; background: var(--ink); }
+.offer-scale-box { display: grid; gap: 8px; }
+/* Narrower: the name and figures over the bar, so the bar keeps the whole width. Narrowest: only the scale's two ends
+   labelled, so the labels never run into each other. */
+@container (max-width: 640px) {
+  .offer-scale-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name figure" "track track"; }
+  .offer-scale-figure { justify-items: end; text-align: right; }
+}
+@container (max-width: 360px) {
+  .offer-scale-tick:not(.first):not(.last) { display: none; }
+}
+
+/* ---- Still in play ---- */
+
+.offer-play-box { padding: 4px 16px; }
+.offer-play { container-type: inline-size; display: grid; margin: 0; padding: 0; list-style: none; }
+.offer-play-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.offer-play-row:first-child { border-top: 0; }
+.offer-play + .offer-wait { border-top: 1px solid var(--line); }
+.offer-play-main { display: grid; gap: 2px; min-width: 0; }
+.offer-play-name { display: grid; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.offer-play-name .offer-co { font-weight: 650; overflow-wrap: anywhere; }
+.offer-play-name .offer-ti { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.offer-play-name:hover .offer-co { color: var(--accent-ink); text-decoration: underline; }
+.offer-play-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 12px; color: var(--ink-3); }
+.offer-play-act { align-self: center; }
+.offer-wait { padding: 10px 0; }
+.offer-wait[open] > summary { margin-bottom: 2px; }
+.offer-wait .offer-play-row:first-child { border-top: 1px solid var(--line); margin-top: 8px; }
+/* Narrow: the button goes under the job rather than squeezing its name. */
+@container (max-width: 380px) {
+  .offer-play-act { grid-column: 2 / -1; justify-self: start; }
+}
+
+.offer-answers { display: grid; gap: 8px; margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); max-width: 70ch; }
+.offer-answers strong { color: var(--ink); }
