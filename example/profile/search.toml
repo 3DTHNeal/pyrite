@@ -93,6 +93,7 @@ metro = "Madison, WI"
 [work_search]
 per_week = 4                  # activities each week
 employer_contacts = 0         # how many of those must be contacts with employers, if your state says
+# other_activities = 0        # how many must be something else, such as a workshop or a skills test, if your state says
 week_starts = "sunday"        # the day the state's benefit week starts
 # claim_start = "2026-11-01"  # the first day of your claim: weeks are counted from it, with a to-do item when one runs short
 # state = "Wisconsin"         # read from home under [location] when left out

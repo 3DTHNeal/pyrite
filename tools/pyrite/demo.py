@@ -100,6 +100,7 @@ LEFT_OUT = {
 WORK_SEARCH = [
     (1, "job_fair", "County tech job fair", "", "In person", "Exhibition hall", "Talked to 4 employers", ""),
     (3, "contact", "Wayne Aerospace", "Senior Embedded Software Engineer", "Phone", "Front desk, (555) 010-0188", "Sent to the hiring manager", ""),
+    (6, "assessment", "Northwind Fabrication", "Controls Engineer", "Online", "", "Sent back", "Take-home: ladder logic for a conveyor"),
     (9, "workshop", "Job center resume workshop", "", "In person", "", "", "Resume review and a session on interviewing"),
     (12, "application", "Northwind Fabrication", "Controls Engineer", "In person", "Plant office", "Waiting to hear", ""),
     (16, "networking", "Embedded systems meetup", "", "In person", "", "", "Met two engineers from local employers"),
