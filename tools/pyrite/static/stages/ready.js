@@ -1,10 +1,12 @@
 "use strict";
 // Ready to send: drafts that passed the assay. Nothing in Pyrite submits an application, so this page is a desk for
-// doing it yourself on each employer's own site, one at a time. The draft to send next sits on the desk with why it
-// leads and everything it needs, in the order you'd use it: what to settle first, the posting, the files in the format
-// that site takes, the checklist, then I applied. The rest wait beside it in the order to send them, with whatever
-// would stop or slow each one. Drafts that can't go as they are, because their files changed after the assay passed
-// them or their posting came down, are kept apart, as the to-do list and the key numbers count them.
+// doing it yourself on each employer's own site, one at a time. A list down the left has every draft at the stage, and
+// clicking one puts it on the desk. The desk starts with the draft to send next, says why it leads, and has everything
+// it needs in the order you'd use it: what to settle first, the posting, the files in the format that site takes, the
+// checklist, then I applied. The list numbers the drafts that can go in the order to send them, with whatever would
+// stop or slow each one. Drafts that can't go as they are, because their files changed after the assay passed them or
+// their posting came down, are listed apart, as the to-do list and the key numbers count them, and on the desk each
+// has what it needs instead: Check again, or Open posting to see whether it's really gone.
 
 // The drafts that can go now, those to check again first, and those whose posting came down.
 function readyGroups(jobs) {
@@ -147,14 +149,44 @@ function readyOverlap(job) {
       shown.map((term) => h("span", { class: "ready-term" }, term)), more ? h("span", { class: "muted" }, ` and ${more} more`) : null) : null);
 }
 
-// A job's company and title, as the button that opens its panel. The hidden colon keeps the two apart when read aloud.
-function readyName(job, cls, title) {
-  return stageOpen(job, { class: cls, title }, h("span", { class: `${cls}-co` }, job.company), h("span", { class: "visually-hidden" }, ": "),
-    h("span", { class: `${cls}-ti` }, job.title));
+// The top of the desk, whatever the draft on it needs: its company and title, the facts that bear on sending it, and
+// Open job panel for the rest of its record. The hidden colon keeps company and title apart when read aloud.
+function readyHead(job) {
+  return h("header", { class: "ready-desk-head" },
+    h("div", { class: "ready-desk-title" },
+      h("h4", {}, h("span", { class: "ready-desk-co" }, job.company), h("span", { class: "visually-hidden" }, ": "),
+        h("span", { class: "ready-desk-ti" }, job.title)),
+      h("button", { class: "btn small", type: "button", title: "The notes, the posting's text and the timeline, at the side",
+        onclick: () => openJob(job.id, stageOrder().length ? stageOrder() : [job.id]) }, "Open job panel")),
+    h("p", { class: "ready-facts" },
+      h("span", {}, job.location_kind === "remote" ? "Remote" : [shortPlace(job.location), milesTag(job)]),
+      job.comp ? h("span", { title: job.comp }, shortPay(job.comp)) : null,
+      job.age_days !== null && job.age_days !== undefined ? h("span", {}, `Posted ${daysAgo(job.age_days)}`) : null,
+      job.ready_at ? h("span", {}, `Ready since ${shortDate(job.ready_at)}`) : null,
+      // At the limit it's under Before you apply. Below it, it's worth knowing, as a card says.
+      job.applied_here && job.applied_here < job.company_limit
+        ? h("span", { title: `Applications already sent to ${job.company}. Your limit is ${job.company_limit} at a time.` }, `${job.applied_here} sent here before`) : null),
+    h("div", { class: "signals" }, deadlinePill(job),
+      job.fit ? pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, "Claude's read of the fit, when it judged the posting") : null),
+    job.fit_reason ? h("p", { class: "ready-fit" }, clip(job.fit_reason, CARD_REASON)) : null);
 }
 
-// The draft to send next, with everything it needs within reach.
-function readyDesk(ctx, job, why) {
+// What should stop or slow sending it, gathered in one box. Red when something on it could stop you, teal when it's
+// only for your information, orange otherwise.
+function readyStops(job) {
+  const holds = readyHolds(job);
+  if (!holds.length) return null;
+  const tone = holds.some((hold) => hold.tone === "bad") ? " bad" : holds.every((hold) => hold.tone === "info") ? " info" : "";
+  return h("div", { class: `callout${tone} ready-holds` },
+    h("strong", {}, "Before you apply"),
+    h("ul", {}, holds.map((hold) => h("li", {}, h("b", {}, hold.label), hold.text ? ` ${hold.text}` : "", hold.extra ? [" ", hold.extra()] : null))),
+    holds.some((hold) => hold.kind === "blocker") ? h("p", { class: "muted" }, "From this job's notes. Its panel has the full reasoning under Fit and interview notes.") : null);
+}
+
+const readyCard = (job, ...children) => h("article", { class: "panel ready-desk", "aria-label": `${job.company}: ${job.title}` }, readyHead(job), ...children);
+
+// A draft to send, with everything it needs within reach.
+function readyDesk(ctx, job) {
   const href = safeHref(job.url);
   const files = readyFiles(job);
   const opened = readyTrack(ctx.memo, "opened", job.id);
@@ -162,7 +194,6 @@ function readyDesk(ctx, job, why) {
   const ticks = readyTrack(ctx.memo, "ticks", job.id);
   // Only a Workday posting needs the whole record, for its fill sheet.
   const detail = files.kind === ".docx" ? stageDetail(job) : null;
-  const holds = readyHolds(job);
 
   // The brass button is always the next thing to do: Open posting until you have, then I applied.
   const postingOpened = opened.has(job.url);
@@ -224,71 +255,18 @@ function readyDesk(ctx, job, why) {
     h("p", {}, "Once you've clicked Submit on their site. I applied keeps a read-only copy of what was sent, freezes the folder and sets a follow-up reminder."),
     h("div", { class: "row" }, applied, stageTriage(job, "pass", "Pass")));
 
-  const head = h("header", { class: "ready-desk-head" },
-    h("h4", {}, readyName(job, "ready-desk-open", "Open its panel: the notes, the posting's text and the timeline")),
-    h("p", { class: "ready-facts" },
-      h("span", {}, job.location_kind === "remote" ? "Remote" : [shortPlace(job.location), milesTag(job)]),
-      job.comp ? h("span", { title: job.comp }, shortPay(job.comp)) : null,
-      job.age_days !== null && job.age_days !== undefined ? h("span", {}, `Posted ${daysAgo(job.age_days)}`) : null,
-      job.ready_at ? h("span", {}, `Ready since ${shortDate(job.ready_at)}`) : null,
-      // At the limit it's under Before you apply. Below it, it's worth knowing, as a card says.
-      job.applied_here && job.applied_here < job.company_limit
-        ? h("span", { title: `Applications already sent to ${job.company}. Your limit is ${job.company_limit} at a time.` }, `${job.applied_here} sent here before`) : null),
-    h("div", { class: "signals" }, deadlinePill(job),
-      job.fit ? pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, "Claude's read of the fit, when it judged the posting") : null),
-    job.fit_reason ? h("p", { class: "ready-fit" }, clip(job.fit_reason, CARD_REASON)) : null);
-
-  // Red when something on it could stop you, teal when it's only for your information, orange otherwise.
-  const tone = holds.some((hold) => hold.tone === "bad") ? " bad" : holds.every((hold) => hold.tone === "info") ? " info" : "";
-  const stops = holds.length ? h("div", { class: `callout${tone} ready-holds` },
-    h("strong", {}, "Before you apply"),
-    h("ul", {}, holds.map((hold) => h("li", {}, h("b", {}, hold.label), hold.text ? ` ${hold.text}` : "", hold.extra ? [" ", hold.extra()] : null))),
-    holds.some((hold) => hold.kind === "blocker") ? h("p", { class: "muted" }, "From this job's notes. Its panel has the full reasoning under Fit and interview notes.") : null) : null;
-
-  return stageSection("Send next", why,
-    h("article", { class: "panel ready-desk", "aria-label": `${job.company}: ${job.title}` }, head, stops,
-      h("ol", { class: "ready-steps" }, postingStep, filesStep, checkStep, recordStep)));
+  return readyCard(job, readyStops(job), h("ol", { class: "ready-steps" }, postingStep, filesStep, checkStep, recordStep));
 }
 
-// Why the draft on the desk is the one to send next.
+// Why the draft on the desk is the one to send next, or where it stands in line if you picked another.
 function readyWhy(ctx, job, send) {
   if (job.id !== send[0].id) {
-    return [`You picked this one. The suggested order puts ${send[0].company} first. `,
-      h("button", { class: "linkish ready-back", type: "button", onclick: () => { ctx.memo.picked = null; ctx.redraw(); } }, "Back to that order")];
+    return [`Number ${send.indexOf(job) + 1} in line, which puts ${send[0].company} first. `,
+      h("button", { class: "linkish ready-back", type: "button", onclick: () => readyChoose(ctx, send[0]) }, `Back to ${send[0].company}`)];
   }
   if (send.length === 1) return job.decide_soon ? `The only draft that can go now, and ${readyDue(job)}.` : "The only draft that can go now.";
   if (job.decide_soon) return `First because ${readyDue(job)}.`;
   return "First on priority: none of the others closes soon.";
-}
-
-// Each draft waiting its turn, numbered by its place in the order to send them.
-function readyRow(ctx, job, position) {
-  const facts = [job.fit && job.fit !== "skip" ? `${capitalized(job.fit)} fit` : "", job.location_kind === "remote" ? "Remote" : shortPlace(job.location),
-    job.age_days !== null && job.age_days !== undefined ? `posted ${daysAgo(job.age_days)}` : ""].filter(Boolean);
-  const pills = readyHoldPills(job);
-  const pick = () => {
-    ctx.memo.picked = job.id;
-    ctx.redraw();
-    // Focus goes to the draft now on the desk, so the keyboard carries on from there, and the desk comes into view.
-    const desk = $("stage-page").querySelector(".ready-desk .stage-open");
-    if (desk) {
-      desk.focus({ preventScroll: true });
-      desk.closest(".stage-section").scrollIntoView({ block: "start" });
-    }
-  };
-  return h("li", { class: "ready-row" },
-    h("span", { class: "ready-pos", title: `Number ${position} in the order to send them` }, String(position)),
-    h("div", { class: "ready-row-main" },
-      readyName(job, "ready-row-open", "Open its panel"),
-      pills.length ? h("div", { class: "signals" }, pills) : null,
-      h("div", { class: "ready-row-foot" }, h("span", { class: "ready-row-facts muted" }, facts.join(" · ")),
-        h("button", { class: "btn small", type: "button", "aria-label": `Send ${job.company} next`, onclick: pick }, "Send this one next"))));
-}
-
-// The buttons in a queue's cards all say the same, so each names its job for a screen reader.
-function readyNamed(button, label) {
-  button.setAttribute("aria-label", label);
-  return button;
 }
 
 // Checking again rebuilds the documents, which takes up to a minute each, so it goes one at a time and says how far
@@ -321,28 +299,50 @@ function readyCheckButton(ctx, ids, label, cls = "btn small") {
     onclick: () => readyRecheck(ctx, ids) }, mine ? progress : label);
 }
 
-// A draft whose files changed after the assay passed it: the pass no longer covers what you'd send.
-function readyRecheckRow(ctx, job) {
-  return h("li", { class: "ready-row ready-row-plain" },
-    h("div", { class: "ready-row-main" },
-      readyName(job, "ready-row-open", "Open its panel"),
-      h("div", { class: "signals" }, pill("bad", "Changed since checked", "Its files changed after the assay passed it"), deadlinePill(job), blockerPill(job)),
-      h("div", { class: "ready-row-foot" }, h("span", { class: "ready-row-facts muted" }, `Changed: ${job.changed_since_check.join(", ")}`),
-        readyNamed(readyCheckButton(ctx, [job.id], "Check again"), `Check ${job.company} again`))));
+// A draft whose files changed after the assay passed it: the pass no longer covers what you'd send, so it goes back
+// in line only once it's checked again.
+function readyRecheckDesk(ctx, job) {
+  return readyCard(job, readyStops(job), h("div", { class: "callout bad ready-held" },
+    h("strong", {}, "Changed since the assay passed it"),
+    h("p", {}, `${job.changed_since_check.join(", ")} changed after the check, so its pass no longer covers what you'd send. Check again rebuilds the documents and runs the assay over them, and once it passes, the draft goes back in line.`),
+    h("div", { class: "row" }, readyCheckButton(ctx, [job.id], "Check again", "btn primary"), stageTriage(job, "pass", "Pass"))));
 }
 
 // A draft whose posting came down. It can't be sent, and it comes back into line if the posting does.
-function readyDownRow(job) {
+function readyDownDesk(job) {
   const href = safeHref(job.url);
-  return h("li", { class: "ready-row ready-row-plain" },
-    h("div", { class: "ready-row-main" },
-      readyName(job, "ready-row-open", "Open its panel"),
-      h("div", { class: "signals" }, pill("bad", "Posting down", "No longer listed on the company's site")),
-      h("div", { class: "ready-row-foot" }, h("span", { class: "ready-row-facts muted" }, `Came down around ${shortDate(job.posting_closed_at)}.`),
-        h("span", { class: "row" },
-          href ? h("a", { class: "btn small", href, target: "_blank", rel: "noopener noreferrer", title: "See whether it's really gone",
-            "aria-label": `Open the ${job.company} posting` }, "Open posting") : null,
-          readyNamed(stageTriage(job, "pass", "Pass", "btn small"), `Pass on ${job.company}`)))));
+  return readyCard(job, h("div", { class: "callout bad ready-held" },
+    h("strong", {}, "The posting came down"),
+    h("p", {}, `It was no longer listed around ${shortDate(job.posting_closed_at)}, so this draft can't be sent. If the posting comes back, the next pan puts the draft back in line. Pass moves it to Closed.`),
+    h("div", { class: "row" },
+      href ? h("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", title: "See whether it's really gone" }, "Open posting") : null,
+      stageTriage(job, "pass", "Pass"))));
+}
+
+// Puts a draft on the desk. Beside the list, the desk starts at its top if you'd scrolled past that. Below it, on a
+// narrow screen, the desk comes into view. Focus stays on the list, so J and K go on from there.
+function readyChoose(ctx, job) {
+  ctx.memo.picked = job.id;
+  ctx.redraw();
+  const desk = $("stage-page").querySelector(".ready-main > .stage-section");
+  if (!desk) return;
+  const top = desk.getBoundingClientRect().top;
+  if (top < 0 || top > window.innerHeight * 0.6) desk.scrollIntoView({ block: "start" });
+}
+
+// A draft in the list, as one button that puts it on the desk. Numbered by its place in line if it can go now, with
+// what would stop or slow it, or why it can't go.
+function readyPick(ctx, job, { position = 0, on = false, pills = [] } = {}) {
+  const facts = [job.fit && job.fit !== "skip" ? `${capitalized(job.fit)} fit` : "", job.location_kind === "remote" ? "Remote" : shortPlace(job.location),
+    job.age_days !== null && job.age_days !== undefined ? `posted ${daysAgo(job.age_days)}` : ""].filter(Boolean);
+  return h("li", {}, h("button", { type: "button", class: `stage-open ready-pick${on ? " on" : ""}${position ? "" : " plain"}`, "data-job": String(job.id),
+    "aria-current": on ? "true" : null, title: on ? "On the desk" : "Put it on the desk", onclick: () => readyChoose(ctx, job) },
+  position ? h("span", { class: "ready-pos", title: `Number ${position} in the order to send them` }, String(position)) : null,
+  h("span", { class: "ready-pick-main" },
+    h("span", { class: "ready-pick-co" }, job.company), h("span", { class: "visually-hidden" }, ": "),
+    h("span", { class: "ready-pick-ti" }, job.title),
+    facts.length ? h("span", { class: "ready-pick-facts" }, facts.join(" · ")) : null,
+    pills.filter(Boolean).length ? h("span", { class: "signals" }, pills) : null)));
 }
 
 stagePage("ready", {
@@ -367,26 +367,29 @@ stagePage("ready", {
 
   empty: "Nothing to send. A draft comes here once it passes the assay.",
 
+  // Every draft at the stage is in the list beside the desk, and clicking one puts it on the desk: those that can go in
+  // the order to send them, then those to check again first, then those whose posting came down. The desk starts with
+  // the first that can go. Its own panel opens from the desk's Open job panel.
   render(ctx) {
     const { send, recheck, down } = readyGroups(ctx.jobs);
+    const all = [...send, ...recheck, ...down];
     // A pick that has been sent or passed is forgotten, so it doesn't jump the line if it ever comes back.
-    if (!send.some((job) => job.id === ctx.memo.picked)) ctx.memo.picked = null;
-    const desk = send.find((job) => job.id === ctx.memo.picked) || send[0];
-    const main = desk ? readyDesk(ctx, desk, readyWhy(ctx, desk, send))
-      : stageSection("Send next", null, h("div", { class: "panel ready-desk ready-desk-none" },
-        emptyState("streak", recheck.length ? "Nothing can go as it is. Check the drafts under Check again first, and each comes back here once it passes."
-          : "Nothing can go now: every posting here has come down.")));
-    const line = send.filter((job) => job !== desk);
-    const aside = [
-      recheck.length ? stageSection("Check again first", "Their files changed after the assay passed them, so the pass no longer covers what you'd send.",
-        h("ul", { class: "ready-list" }, recheck.map((job) => readyRecheckRow(ctx, job)))) : null,
-      line.length ? stageSection("Next in line", "Closing soonest first, then by priority.",
-        h("ol", { class: "ready-list" }, line.map((job) => readyRow(ctx, job, send.indexOf(job) + 1)))) : null,
-      down.length ? stageSection("Posting down", "These can't be sent. If a posting comes back, the next pan puts its draft back in line. Pass moves one to Closed.",
-        h("ul", { class: "ready-list" }, down.map(readyDownRow))) : null,
+    if (!all.some((job) => job.id === ctx.memo.picked)) ctx.memo.picked = null;
+    const desk = all.find((job) => job.id === ctx.memo.picked) || all[0];
+    const main = send.includes(desk) ? stageSection("Send next", readyWhy(ctx, desk, send), readyDesk(ctx, desk))
+      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(ctx, desk))
+        : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(desk));
+    const pick = (job, extra) => readyPick(ctx, job, { on: job === desk, ...extra });
+    const list = all.length < 2 ? [] : [
+      send.length ? stageSection("In line", "Closing soonest first, then by priority. Click one to put it on the desk.",
+        h("ol", { class: "ready-list" }, send.map((job, i) => pick(job, { position: i + 1, pills: readyHoldPills(job) })))) : null,
+      recheck.length ? stageSection("Check again first", "Their files changed after the assay passed them.",
+        h("ul", { class: "ready-list" }, recheck.map((job) => pick(job, { pills: [pill("bad", "Changed since checked", `Changed: ${job.changed_since_check.join(", ")}`), deadlinePill(job)] })))) : null,
+      down.length ? stageSection("Posting down", "These can't be sent.",
+        h("ul", { class: "ready-list" }, down.map((job) => pick(job, { pills: [pill("bad", "Posting down", `No longer listed around ${shortDate(job.posting_closed_at)}`)] })))) : null,
     ].filter(Boolean);
-    return h("div", { class: "ready-wrap" }, h("div", { class: `ready-page${aside.length ? "" : " alone"}` },
-      h("div", { class: "ready-main" }, main),
-      aside.length ? h("div", { class: "ready-aside" }, aside) : null));
+    return h("div", { class: "ready-wrap" }, h("div", { class: `ready-page${list.length ? "" : " alone"}` },
+      list.length ? h("div", { class: "ready-picker", role: "group", "aria-label": "Drafts at this stage" }, list) : null,
+      h("div", { class: "ready-main" }, main)));
   },
 });
