@@ -16,7 +16,7 @@ How to set Pyrite up and use it day to day. The [project README](../README.md) s
 |---|---|
 | [Finding and ranking postings](prospects.md) | Watching companies, going through prospects, miles from home, new listings and ghost jobs, pay and rarity, preferred cities and industries, and the Industries tab |
 | [The assay](assay.md) | What the fact check blocks and warns about, what it can miss, and refreshing a resume |
-| [Applying and after](applying.md) | Deadlines, researching how an employer works, filling a Workday form, what **I applied** does, reaching out, postings that come down, and interview prep |
+| [Applying and after](applying.md) | Deadlines, researching how an employer works, filling a Workday form, what **I applied** does, reaching out, postings that come down, interview prep, and offers |
 | [Work search for unemployment benefits](work-search.md) | The Work search tab: your state's weekly rule and looking it up with Claude, what counts by itself, logging the rest, short weeks on the to-do list, and saving the record as a spreadsheet |
 | [Your profile and facts](profile.md) | The Profile tab's sections, from your name and work history to the roles, places and companies you search for, **Rescore now**, History and **Put back**, the gaps your drafts keep raising, the Facts tab, and the code a loosening change asks for |
 

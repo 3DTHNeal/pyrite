@@ -42,6 +42,7 @@ from . import (
     mail,
     market,
     nearby,
+    offers,
     options,
     outcomes,
     outlook,
@@ -140,7 +141,8 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
 HEARD_BACK = {"reply": "responded", "interview": "interviewing", "offer": "offer", "rejected": "rejected"}
 # What a possible reply looks like, from `mailtext.reply_kind`, as the to-do list says it. A receipt is never listed.
 REPLY_LOOKS = {"rejection": "Looks like a rejection", "response": "Looks like a response"}
-# What the dashboard's own buttons set. Ready and needs_fix come only from the fact checker.
+# What the dashboard's own buttons set. Ready and needs_fix come only from the fact checker, and accepted only from an
+# offer, with the accept action.
 USER_STATUSES = ("applied", "passed", "ghosted", "withdrawn")
 RECHECKABLE = ("ready", "needs_fix")
 # Logged the first time you open a prospect, so the Prospects tab can show what you haven't looked at yet.
@@ -530,6 +532,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                            "detail": f"{job['rework']} Refresh resume or Tailor this one first, or Got it to keep it as it is."})
     if reach and reach_out:
         orders.append(_reach_out_order(reach))
+    orders += offers.orders(jobs)
     return sorted(orders, key=lambda o: o["rank"])
 
 
@@ -540,6 +543,7 @@ INBOX_CAUSES = {
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer one of your applications. Open each to read it and log what it says.",
     "Act now": "Interviews and offers with a next step that's due.",
+    "Wrap up": "What's still open after the offer you took.",
     "Follow up": "Applications due a follow-up note.",
     "Send": "Drafts that passed the assay. Read each through, then send it.",
     "Check again": "Their files changed after the assay passed them, so check each again before you send it.",
@@ -691,6 +695,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "reply_rate": round(100 * len(replied) / len(applied)) if applied else None,
         "median_days_to_reply": statistics.median(days_to_reply) if days_to_reply else None,
         "interviews": sum(bool(j["interview_at"]) for j in jobs),
+        "offers": sum(bool(j["offer_at"]) for j in jobs),
+        "accepted": sum(j["status"] == offers.ACCEPTED for j in jobs),
         "fresh": sum(j["is_new"] for j in radar),
         "possible_ghosts": sum(j["ghost_risk"] for j in radar),
         "to_triage": len(radar),
@@ -707,7 +713,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         {"stage": "Interviewing", "icon": "balance", "count": at("interviewing")},
         {"stage": "Offer", "icon": "cupel", "count": at("offer")},
     ]
-    closed_labels = {"rejected": "rejected", "ghosted": "ghosted", "withdrawn": "withdrawn", "passed": "passed", "closed": "posting closed"}
+    closed_labels = {"accepted": "accepted", "rejected": "rejected", "ghosted": "ghosted", "withdrawn": "withdrawn", "passed": "passed",
+                     "closed": "posting closed"}
     closed = [{"label": label, "count": at(status)} for status, label in closed_labels.items() if at(status)]
     brief = conn.execute("SELECT * FROM briefings ORDER BY id DESC LIMIT 1").fetchone()
     briefing = dict(brief) if brief else None
@@ -736,6 +743,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "stats": stats,
         "funnel": funnel,
         "closed": closed,
+        # The offer you took, while the search it ended stands, for the Offer page to wrap up. None otherwise.
+        "taken": (offers.standing(jobs) or {}).get("id"),
         "orders": orders,
         "inbox": _inbox(orders),
         "places": _places(),
@@ -892,7 +901,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
 
 def _reopen_target(job, cfg: dict[str, Any]) -> str:
     """Where a reopened job goes back to. Ready only if the assay's last verdict was a pass and nothing has changed since:
-    having once been ready says nothing about the draft on disk now."""
+    having once been ready says nothing about the draft on disk now. An offer you took goes back to being an offer."""
+    if job["status"] == offers.ACCEPTED:
+        return "offer"
     if job["applied_at"]:
         return "applied"
     if not job["app_folder"]:
@@ -920,6 +931,12 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         if not job["applied_at"]:
             raise ValueError("This one hasn't been sent, so there's no reply to log. Mark it applied first if you did apply.")
         set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
+    elif action == "accept":
+        offers.accept(conn, job_id, note, follow_up)
+    elif action == "offer_terms":
+        offers.save(conn, job_id, body.get("terms"), cfg)
+    elif action == "wrap_up":
+        offers.wrap_up(conn, job_id, body.get("which"), follow_up)
     elif action == "dismiss_reply":
         log_event(conn, job_id, REPLY_DISMISSED, note)
     elif action == "acknowledge_changes":
@@ -962,6 +979,8 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         prep.start(conn, job_id)
     elif action == "reopen":
         set_status(conn, job_id, _reopen_target(job, cfg), "Reopened", follow_up)
+        # An offer reopened gets its answer-by step back.
+        offers.follow_answer(conn, job_id)
     elif action == "unpass":
         before = _status_before_pass(conn, job_id) if job["status"] == "passed" else None
         if before is None:

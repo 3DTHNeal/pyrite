@@ -183,7 +183,7 @@ div.order:hover { background: transparent; }
 .order-list .order { flex: 1; }
 .order-list .dismiss { flex: none; font-size: 12px; padding: 4px 8px; margin-top: 6px; }
 .kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search { --tone: var(--warn); }
-.kind-send { --tone: var(--good); }
+.kind-send, .kind-wrap-up { --tone: var(--good); }
 .kind-check-again, .kind-closing-soon { --tone: var(--bad); }
 .order-list .order-batch { justify-content: flex-end; }
 /* Several items of one kind sit under one heading that names the kind once and says what they share. */
