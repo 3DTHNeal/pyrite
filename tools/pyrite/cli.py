@@ -158,8 +158,9 @@ def cmd_sources(args):
         print(words.sources(report))
 
 
-def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]:
-    """What a run should work on, best first: the postings to judge and the drafts to write."""
+def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
+    """What a run should work on, best first: the postings to judge and the drafts to write. With `stretch`, the drafts
+    take in the stretch fits you haven't picked too, as Tailor these now does."""
     run_cfg = cfg["run"]
     today = date.today()
     last = discover.last_full_sweep(conn)
@@ -182,7 +183,7 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
         key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]),
     )[:limit or run_cfg["triage_per_day"]]
     waiting = map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL"))
-    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn))
+    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch)
     # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.
     failing = [{key: row[key] for key in ("company", "source_key", "last_error")}
                for row in discover.watched_status(conn, cfg) if row["last_error"]]
@@ -194,13 +195,15 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
 TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
 
 
-def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int]) -> tuple[list[dict[str, Any]], dict[int, str]]:
+def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool = False) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
     own picks first, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
     best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
-    which waits for the sweep to pass on it; or "score", under `tailor_min_score`. A job you picked is never left out
-    for either of the last two. The daily run takes the first `tailor_per_day`, and Tailor these now takes them all."""
+    which waits for the sweep to pass on it; "score", under `tailor_min_score`; or "stretch", a stretch fit, which the
+    daily run writes only once you pick it. A job you picked is never left out for any of the last three. The daily run
+    takes the first `tailor_per_day`, so every place it counts is one it writes. Tailor these now takes them all, and
+    asks for the stretch fits too with `stretch`, in their place by the same order."""
     run_cfg = cfg["run"]
     fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
     line, left = [], {}
@@ -211,6 +214,8 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int]) -> tuple[list[
             left[job["id"]] = "expired"
         elif not job["priority"] and job["score"] < run_cfg["tailor_min_score"]:
             left[job["id"]] = "score"
+        elif not job["priority"] and job["fit"] == "stretch" and not stretch:
+            left[job["id"]] = "stretch"
         else:
             line.append(job)
     line.sort(key=lambda j: (-j["priority"], not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))

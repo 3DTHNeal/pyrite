@@ -769,6 +769,19 @@ class TailoringLine(Base):
         self.assertEqual([jobs[i]["queue_place"] for i in line], [1, 2, 3])
         self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (low, stuck)}, {low: (None, "score"), stuck: (None, "stuck")})
 
+    def test_a_stretch_fit_you_havent_picked_takes_no_place_but_the_batch_still_writes_it(self):
+        stretch = self.add(source_id="1", status="shortlisted", score=95, fit="stretch")
+        picked = self.add(source_id="2", status="shortlisted", score=60, fit="stretch", priority=1)
+        good = self.add(source_id="3", status="shortlisted", score=70, fit="good")
+        # Under the bar too, so Tailor these now leaves it as well, and that's the reason given.
+        low = self.add(source_id="4", status="shortlisted", score=CFG["run"]["tailor_min_score"] - 1, fit="stretch")
+        jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
+        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG, limit=100)["to_tailor"]], [picked, good])
+        self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (picked, good, stretch, low)},
+                         {picked: (1, None), good: (2, None), stretch: (None, "stretch"), low: (None, "score")})
+        # Tailor these now writes it after the fits a run writes first, as the line had it before it was left out.
+        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG, limit=100, stretch=True)["to_tailor"]], [picked, good, stretch])
+
 
 class StagePageFiles(unittest.TestCase):
     """Each column of the Pipeline board is also a page of its own, drawn by a script and a stylesheet in static/stages/
