@@ -12,7 +12,7 @@ let refreshWatch = null;
 // Whatever had focus before the job panel opened, so closing it puts you back where you were.
 let drawerOpener = null;
 // The longest text each box takes, as server.py refuses longer: a note with an update, your notes and the next step.
-const LIMITS = { note: 2000, notes: 5000, nextStep: 300 };
+const LIMITS = { note: 2000, notes: 5000, nextStep: 300, bonus: 120, equity: 160 };
 // The demo starts no runs, so every button that would start one is disabled up front and says why, rather than
 // being pressed and then refused.
 const DEMO_NO_RUNS = "Not in the demo, which starts no runs.";
@@ -66,7 +66,7 @@ const pill = (tone, label, why) => h("span", { class: `pill ${tone}`, title: why
 // Each status's icon from the fire assay, as the funnel names them. Every one is drawn at 24 and 48 px by art/icons/build.py.
 const STAGE_ICONS = {
   new: "pan", shortlisted: "anvil", needs_fix: "anvil", ready: "streak", applied: "furnace", responded: "crucible",
-  interviewing: "balance", offer: "cupel", rejected: "tarnished", ghosted: "tarnished", withdrawn: "tarnished", passed: "tarnished", closed: "tarnished",
+  interviewing: "balance", offer: "cupel", accepted: "cupel", rejected: "tarnished", ghosted: "tarnished", withdrawn: "tarnished", passed: "tarnished", closed: "tarnished",
 };
 // Decoration only: the words beside it always say the same, so it has no alt text.
 const stageIcon = (name, size = 24, extra = "") => (name
@@ -361,7 +361,8 @@ function renderKpis() {
     stat(s.reply_rate === null || s.reply_rate === undefined ? "–" : `${s.reply_rate}%`, "reply rate",
       s.applied ? [`${s.replied} of ${s.applied} replied`, s.rejected ? `${s.rejected} rejected` : "", s.ghosted ? `${s.ghosted} ghosted` : "",
         s.median_days_to_reply !== null ? `median ${s.median_days_to_reply}d` : ""].filter(Boolean).join(", ") : "Nothing sent yet"),
-    stat(s.interviews, s.interviews === 1 ? "interview" : "interviews", "Reached interview stage"));
+    stat(s.interviews, s.interviews === 1 ? "interview" : "interviews", ["Reached interview stage", s.offers ? plural(s.offers, "offer") : "",
+      s.accepted ? `${s.accepted} accepted` : ""].filter(Boolean).join(", ")));
 }
 
 // The report names jobs as they stood when it was written. Once you've applied or passed since, fold it away and say so.
@@ -641,7 +642,35 @@ const blockerLabel = (job, blocker) => (job.blocker_labels || {})[blocker] || bl
 const blockerPill = (job) => ((job.blockers || []).length
   ? pill("bad", "Check first", `From the notes, before you apply:\n- ${job.blockers.map((b) => blockerLabel(job, b)).join("\n- ")}`) : null);
 
-const urgentPills = (job) => [deadlinePill(job), blockerPill(job), ...historyPills(job)].filter(Boolean);
+// Where your dealbreakers are set, as a link for a sentence.
+const toDealbreakers = (cls = "linkish") => h("button", { class: cls, type: "button", onclick: () => showTab("settings/dealbreakers") }, "Settings › Dealbreakers");
+
+// A job panel's word on its dealbreakers: which of yours it has, and what that means for it.
+function dealbreakerBlock(job) {
+  const hits = job.dealbreakers || [];
+  if (!hits.length) return null;
+  return h("div", { class: `callout${job.priority ? "" : " bad"}` },
+    h("strong", {}, job.priority ? "Your pick overrides your dealbreakers" : "Held back by your dealbreakers"),
+    h("ul", {}, hits.map((hit) => h("li", {}, hit.label))),
+    job.priority
+      ? h("p", {}, "You picked it, so the daily run judges and tailors it anyway.")
+      : h("p", {}, `The daily run won't judge or tailor it. ${dealbreakerOverride(job)} overrides them, or change them under `, toDealbreakers(), "."));
+}
+
+// The button that picks a job, which overrides its dealbreakers: a prospect's panel names it differently.
+const dealbreakerOverride = (job) => (job.status === "new" ? "Tailor a resume next" : "Tailor this one first");
+
+// Your dealbreakers, on a job a run could still judge or write. Picking the job overrides them, which the pill says.
+function dealbreakerPill(job) {
+  const hits = job.dealbreakers || [];
+  if (!hits.length) return null;
+  const lines = hits.map((hit) => `- ${hit.label}`).join("\n");
+  return job.priority
+    ? pill("muted", "Dealbreaker overridden", `You picked it, which goes ahead of your dealbreakers:\n${lines}`)
+    : pill("bad", "Dealbreaker", `Your dealbreakers keep the daily run from judging or tailoring it:\n${lines}\n\n${dealbreakerOverride(job)} overrides them.`);
+}
+
+const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPill(job), ...historyPills(job)].filter(Boolean);
 
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
@@ -709,6 +738,9 @@ const RADAR_SHOWS = {
   promoted: (j) => j.promoted.length,
   clean: (j) => !j.reposts && !j.redates,
   "no-ghost": (j) => !j.ghost_risk && !j.unconfirmed && !(j.scam_signs || []).length,
+  // A pick overrides its dealbreakers, so it counts as without one.
+  "no-dealbreaker": (j) => !(j.dealbreakers || []).length || Boolean(j.priority),
+  dealbreaker: (j) => (j.dealbreakers || []).length && !j.priority,
 };
 
 // The Prospects filters that set a bar a posting has to clear. They hide, never drop: Show the filtered out lists
@@ -963,7 +995,7 @@ function shortPlace(location) {
   return `${places.slice(0, 3).join(" | ")} and ${places.length - 3} more`;
 }
 
-const CLOSED_LABELS = { rejected: "Rejected", ghosted: "Ghosted", withdrawn: "Withdrew", passed: "Passed", closed: "Posting closed" };
+const CLOSED_LABELS = { accepted: "Accepted", rejected: "Rejected", ghosted: "Ghosted", withdrawn: "Withdrew", passed: "Passed", closed: "Posting closed" };
 
 // Why a job closed, as noted when it did. A pass with no note of its own falls back to the fit reason, which is often why.
 const closingNote = (job) => job.closing_note || (job.status === "passed" ? job.fit_reason || "" : "");
@@ -1681,6 +1713,130 @@ function rankingSection() {
   ];
 }
 
+// ---- Dealbreakers ----
+// What you'd rather not apply to, whatever else a posting has going for it. A job with one isn't judged or tailored
+// unless you pick it. As you edit, the server works out what the rules on the page would hold back now, with the same
+// code the daily run uses, so no count here is a guess. The whole section saves at once.
+
+const SETTINGS_DEALBREAKERS = { id: "dealbreakers", label: "Dealbreakers" };
+// How long typing pauses before the server is asked what the rules would hold back.
+const DEALBREAKER_WAIT = 400;
+const DEALBREAKER_RULES = ["places", "companies", "words", "ghost_jobs", "older_than_days", "min_pay", "contract", "flags"];
+
+function dealbreakersSection() {
+  const view = settings.dealbreakers;
+  const saved = view.values;
+  // Beside each rule, how many jobs it holds back now, once the server has said.
+  const counts = Object.fromEntries(DEALBREAKER_RULES.map((rule) => [rule, h("span", { class: "muted hint dealbreaker-count" })]));
+  const box = (checked) => h("input", { type: "checkbox", checked: checked === true });
+  const lines = (values) => {
+    const area = h("textarea", { rows: "5", spellcheck: "false" });
+    area.value = values.join("\n");
+    return area;
+  };
+  const ghost = box(saved.ghost_jobs);
+  const contract = box(saved.contract);
+  const older = h("input", { type: "number", min: "1", max: "3650", step: "1", value: saved.older_than_days ?? "", placeholder: "Off" });
+  const pay = h("input", { type: "text", inputmode: "numeric", value: saved.min_pay ? String(saved.min_pay) : "", placeholder: "Off, or a figure such as 120k" });
+  const places = lines(saved.places);
+  const companies = lines(saved.companies);
+  const words = lines(saved.words);
+  const flags = view.flags.map((label) => ({ label, input: box(saved.flags.includes(label)) }));
+  // A flag saved here that [scoring] no longer has can't be ticked, so a save here takes it out.
+  const stale = saved.flags.filter((label) => !view.flags.includes(label));
+
+  const collect = () => {
+    const figure = payFigure(pay.value);
+    if (Number.isNaN(figure)) throw new Error("Pay under takes a figure, such as 120k or 120,000.");
+    return {
+      places: settingsLines(places.value), companies: settingsLines(companies.value), words: settingsLines(words.value),
+      ghost_jobs: ghost.checked, contract: contract.checked, older_than_days: settingsNumber(older),
+      min_pay: figure === null ? null : Math.round(figure), flags: flags.filter((flag) => flag.input.checked).map((flag) => flag.label),
+    };
+  };
+
+  const shown = h("div", { class: "dealbreaker-preview", "aria-live": "polite" }, h("p", { class: "muted" }, "Working out what these hold back…"));
+  const drawPreview = (found, rules) => {
+    for (const rule of DEALBREAKER_RULES) {
+      const n = found.by_rule[rule] || 0;
+      const set = Array.isArray(rules[rule]) ? rules[rule].length > 0 : Boolean(rules[rule]);
+      counts[rule].textContent = set ? (n ? `Holds back ${plural(n, "job")} now.` : "Holds back nothing now.") : "";
+    }
+    const of = [];
+    if (found.of.prospects) of.push(`${found.prospects} of ${plural(found.of.prospects, "prospect")}`);
+    if (found.of.tailoring) of.push(`${found.tailoring} of the ${found.of.tailoring} being tailored`);
+    const lead = !of.length ? "Nothing is waiting to be judged or tailored."
+      : found.total ? `These hold back ${listed(of)}.` : "These hold back nothing that's waiting now.";
+    const picked = found.picked ? ` ${found.picked === 1 ? "One is your pick, which goes" : `${found.picked} are your picks, which go`} ahead anyway.` : "";
+    const ids = found.jobs.map((job) => job.id);
+    fill(shown, h("p", {}, lead + picked),
+      found.jobs.length ? h("ul", { class: "local-list dealbreaker-jobs" }, found.jobs.map((job) => h("li", {},
+        h("button", { class: "linkish", type: "button", onclick: () => openJob(job.id, ids) }, `${job.company}: ${job.title}`),
+        h("span", { class: "muted" }, ` · ${job.status === "new" ? "Prospect" : "Being tailored"}${job.picked ? ", your pick" : ""} · ${job.labels.join(" · ")}`)))) : null,
+      found.total > found.jobs.length ? h("p", { class: "muted hint" }, `And ${found.total - found.jobs.length} more.`) : null);
+  };
+  // Each edit asks again after a pause. An answer to an older edit that arrives late is dropped.
+  let timer = null;
+  let asked = 0;
+  const preview = async () => {
+    const mine = ++asked;
+    let rules;
+    let found;
+    try {
+      rules = collect();
+      found = await api("/api/settings/dealbreakers/preview", { dealbreakers: rules });
+    } catch (err) {
+      if (mine === asked) fill(shown, h("p", { class: "error" }, err.message));
+      return;
+    }
+    if (mine === asked && shown.isConnected) drawPreview(found, rules);
+  };
+
+  const root = h("div", { class: "dealbreakers" });
+  const part = settingsPart(root, () => {
+    if (!settings.dealbreakers.editable) throw new Error("This is the demo, so dealbreakers can't be saved here.");
+    return ["/api/settings/dealbreakers", { version: settings.dealbreakers.version, dealbreakers: collect() }];
+  }, () => preview());
+  root.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(preview, DEALBREAKER_WAIT);
+  });
+
+  const hint = (text) => h("span", { class: "muted hint" }, text);
+  const field = (label, input, text, rule) => h("label", {}, label, input, hint(text), counts[rule]);
+  const check = (input, label, text, rule) => h("label", { class: "check" }, input, h("span", {}, label, hint(text), counts[rule]));
+  fill(root,
+    h("div", { class: "panel" }, h("h2", {}, "Listings"),
+      h("div", { class: "option-fields" },
+        check(ghost, "Possible ghost jobs", "Up a long time, reposted again and again, or saying it stays up for ongoing hiring, by the rules under [freshness] in search.toml.", "ghost_jobs"),
+        check(contract, "Contract, temporary and part-time roles", "By the title, or the posting's own words, such as “contract-to-hire” or “Employment type: Part-time”.", "contract"),
+        field("Posted more than this many days ago", older, "Counted from the first date on record, so a repost doesn't make an old job new. Empty is off.", "older_than_days"),
+        field("Pay under, a year", pay, `Even the top of its range under this, in ${view.currency}. A posting that gives no pay isn't held back. Empty is off.`, "min_pay"))),
+    h("div", { class: "panel" }, h("h2", {}, "Places, employers and words"),
+      h("div", { class: "industry-lists" },
+        field("Places", places, "One per line, such as Springfield, IL. A posting is held back only when every place it lists is one of these.", "places"),
+        field("Employers", companies, "One per line, as whole words of the name: Spacely holds back Spacely Sprockets, Inc.", "companies"),
+        field("Words or phrases", words, "One per line, each whole and in any case, in the title or the posting: on-call, or commission only.", "words"))),
+    h("div", { class: "panel" }, h("h2", {}, "Flags"),
+      h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml cost a job points and leave the choice to you. Tick one to rule a job out instead."),
+      flags.length ? h("div", { class: "option-fields" }, flags.map((flag) => h("label", { class: "check" }, flag.input, h("span", {}, flag.label))))
+        : h("p", { class: "muted" }, "Your search has no flags under [scoring]."),
+      counts.flags,
+      stale.length ? h("p", { class: "muted hint" }, `Saved here, but no longer a flag under [scoring]: ${listed(stale)}. A save takes ${stale.length === 1 ? "it" : "them"} out.`) : null),
+    h("div", { class: "part-actions" }, part.save, part.status), part.error,
+    h("div", { class: "panel" }, h("h2", {}, "What these hold back now"),
+      h("p", { class: "muted hint" }, "As the rules above stand, saved or not, among the prospects the daily run would judge and the drafts it would write."),
+      shown));
+  preview();
+  return [
+    h("p", { class: "muted settings-lead" }, "What you'd rather not apply to. A job with a dealbreaker stays in Prospects, marked Dealbreaker, but the daily run doesn't judge or tailor it and it isn't offered as a new listing. Picking a job, with Tailor on Prospects or Tailor this one first, overrides them all."),
+    h("details", { class: "more" }, h("summary", {}, "How this works"),
+      h("p", { class: "muted" }, "Dealbreakers change no score and drop nothing: Roles you want and Where you'll work still decide what's kept. A draft that's ready to send, or anything you've sent, is past the point they act on, so it's left alone. Prospects can show only the jobs without one, or only the ones held back. They're saved under [dealbreakers] in profile/search.toml a setting at a time, so the rest of the file and its comments stay as they are.")),
+    view.editable ? null : h("p", { class: "callout" }, "This is the demo, so dealbreakers can't be saved here. What they'd hold back still shows as you change them."),
+    root,
+  ];
+}
+
 // Shows the section the address names, or the first when it names none that exists. Returns the one on show.
 function pickSettingsSection() {
   const sections = [...document.querySelectorAll("#settings-form .settings-section")];
@@ -1709,7 +1865,7 @@ function renderSettings() {
   settingsRedraw.length = 0;
   Object.keys(settingsStatusBoxes).forEach((name) => delete settingsStatusBoxes[name]);
   const sections = [...settings.options.sections.map((section) => ({ ...section, body: optionsSection(section) })),
-    { ...SETTINGS_RANKING, body: rankingSection() }];
+    { ...SETTINGS_RANKING, body: rankingSection() }, { ...SETTINGS_DEALBREAKERS, body: dealbreakersSection() }];
   fill($("settings-form"),
     h("div", { class: "subnav-row" },
       h("nav", { class: "subnav", "aria-label": "Settings sections" }, sections.map((section) => h("button", {
@@ -2202,10 +2358,19 @@ function actionButtons(job, noteEl) {
     case "interviewing":
       return [button("Offer", heard("offer"), "btn primary"), button("Rejected", heard("rejected")), button("Withdraw", status("withdrawn"))];
     case "offer":
-      return [button("Withdraw or decline", status("withdrawn"))];
+      return [h("button", { class: "btn primary", type: "button", onclick: () => confirmAccept(job, note()) }, "Accept"),
+        button("Withdraw or decline", status("withdrawn"))];
     default:
       return [job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary")];
   }
+}
+
+// Taking an offer closes it as accepted and changes nothing else, so it asks first and says what's left to do.
+const acceptQuestion = (job) => `Accept the offer from ${job.company}?\n\nIt moves to Closed as accepted. The jobs still in play stay as they are: `
+  + "the Offer page lists them to wrap up once you've told each employer. Pyrite tells no one.";
+
+function confirmAccept(job, note) {
+  if (window.confirm(acceptQuestion(job))) tryAct(job.id, { action: "accept", note }, undefined, ["update"]);
 }
 
 // Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no longer covers the files.
@@ -2312,6 +2477,45 @@ function beforeApplyBlock(job) {
       return h("li", {}, rest ? [h("b", {}, label), " ", rest] : h("b", {}, label));
     })),
     blockers.length ? h("p", { class: "muted" }, "From this job's notes. The full reasoning is under Fit and interview notes.") : null);
+}
+
+// ---- An offer's terms ----
+
+// Hours in a working year, as pay.py counts an hourly rate.
+const HOURS_A_YEAR = 2080;
+// The terms the Offer page writes down, in the order it lines them up.
+const TERM_LABELS = [["base", "Base pay"], ["bonus", "Bonus"], ["equity", "Equity"], ["start", "Start date"], ["answer_by", "Answer by"]];
+
+const moneyText = (amount, currency = "USD") => {
+  const figure = Number(amount).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return currency === "USD" ? `$${figure}` : `${currency} ${figure}`;
+};
+
+// The base pay for a year, an hourly rate counted as pay.py counts one. Null without a base.
+const termsYearly = (terms) => (terms && terms.base ? terms.base * (terms.per === "hour" ? HOURS_A_YEAR : 1) : null);
+
+// One term as the page says it, or "" when it wasn't written down. The base says what an hourly rate comes to a year.
+function termText(terms, key) {
+  if (!terms || !terms[key]) return "";
+  if (key === "start" || key === "answer_by") return shortDate(terms[key]);
+  if (key !== "base") return terms[key];
+  const said = `${moneyText(terms.base, terms.currency)} ${terms.per === "hour" ? "an hour" : "a year"}`;
+  return terms.per === "hour" ? `${said}, about ${moneyText(Math.round(termsYearly(terms) / 1000) * 1000, terms.currency)} a year` : said;
+}
+
+// What an offer came with, as the Offer page wrote it down. That page is where they're changed, and where the offer you
+// took is wrapped up.
+function offerTermsBlock(job) {
+  const terms = job.offer_terms;
+  if (!terms && job.status !== "offer") return null;
+  const rows = TERM_LABELS.map(([key, label]) => [label, termText(terms, key)]).filter(([, text]) => text);
+  const label = job.status === "offer" ? (rows.length ? "Change them on the Offer page" : "Write them down on the Offer page")
+    : job.status === "accepted" && state.taken === job.id ? "Open the Offer page" : "";
+  const go = label ? h("button", { class: "btn", type: "button", onclick: () => { closeDrawer(); showTab("pipeline/offer"); } }, label) : null;
+  return h("div", {}, h("h3", {}, job.status === "accepted" ? "The offer you took" : "The offer"),
+    rows.length ? h("dl", { class: "facts" }, rows.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)]))
+      : h("p", { class: "muted" }, "Its terms aren't written down yet: the base pay, any bonus and equity, the start date and when they need an answer."),
+    go ? h("div", { class: "row" }, go) : null);
 }
 
 // The sentences behind the pay, rarity and skill-age pills, plus the ages of the young skills it asks for, so the
@@ -2696,7 +2900,8 @@ async function openJob(id, list, advance = false) {
     ["Reposted", job.reposts ? `${job.reposts} time${job.reposts > 1 ? "s" : ""}${job.last_reposted_at ? `, last ${shortDate(job.last_reposted_at)}` : ""}` : ""],
     ["Re-dated", job.redates ? `${job.redates} time${job.redates > 1 ? "s" : ""}` : ""],
     ["Applied", job.applied_at ? `${shortDate(job.applied_at)} (${daysAgo(job.days_since_applied)})` : ""],
-    ["Heard back", job.response_at ? shortDate(job.response_at) : ""]].filter(([, value]) => value);
+    ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
+    ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
 
   fill($("drawer"),
     h("div", { class: "drawer-head" },
@@ -2710,6 +2915,7 @@ async function openJob(id, list, advance = false) {
     job.posting_closed_at ? h("div", { class: "callout bad" }, `This posting came down around ${shortDate(job.posting_closed_at)}.`) : null,
     job.ghost_risk ? h("div", { class: "callout bad" }, h("strong", {}, "Possible ghost job"),
       h("p", {}, `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year. Consider asking a recruiter whether it's actively being filled.`)) : null,
+    dealbreakerBlock(job),
     applyRow(job, href),
     h("div", { id: "refresh-error" }),
     autofillBlock(job),
@@ -2719,6 +2925,7 @@ async function openJob(id, list, advance = false) {
     stuckBlock(job),
     beforeSendBlock(job),
     h("div", { class: "stack" }, noteEl, h("div", { class: "row" }, actionButtons(job, noteEl))),
+    offerTermsBlock(job),
     checkBlock(job),
     toolsRow(job),
     refreshBlock(job),

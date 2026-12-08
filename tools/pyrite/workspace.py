@@ -46,6 +46,7 @@ BLANK_EMPTIED = (
     ("location", "local"), ("location", "local_exact"), ("location", "places"), ("promote", "cities"), ("scoring", "keywords"),
     ("guard", "forbidden"), ("guard", "unsupported"), ("guard", "ordinary_words"), ("guard", "expected_on_resume"),
     ("workday", "queries"), ("dashboard", "allowed_hosts"),
+    ("dealbreakers", "places"), ("dealbreakers", "companies"), ("dealbreakers", "words"),
 )
 BLANK_DROPPED = (("market", "state"), ("market", "metro"))
 # Settings a blank search.toml starts with a value of its own for. The example leaves out the titles one engineering

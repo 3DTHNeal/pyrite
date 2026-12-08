@@ -172,6 +172,21 @@ name = "Semiconductors"
 terms = ['\bsemiconductors?\b', '\bwafers?\b', '\blithography\b']
 naics = ["334413", "333242"]
 
+# What you'd rather not apply to. A job with one of these stays in Prospects, marked Dealbreaker with why, but the
+# daily run doesn't judge or tailor it, and it isn't offered as a new listing, unless you pick it with Tailor or Tailor
+# this one first, which overrides them all. Settings › Dealbreakers on the dashboard sets them and shows what each holds
+# back now.
+[dealbreakers]
+# Plain names, matched as places under [location] are. A posting is held back only when every place it lists is one.
+places = ["Shelbyville"]
+companies = ["Spacely Sprockets"]  # whole words in the employer's name, whatever Inc. or LLC follows it
+words = ["commission only"]        # plain words or phrases in the title or the posting, each whole, in any case
+ghost_jobs = false                 # a possible ghost, by the rules under [freshness]
+# older_than_days = 45             # first posted more than this many days ago
+# min_pay = 120000                 # even the top of its pay range under this, a year, in [pay] currency. No range, no hold
+contract = false                   # contract, temporary, part-time and freelance roles
+flags = []                         # [scoring] flags, by label, that rule a job out rather than only cost it points
+
 # Roles to pursue. A title must match a track's `title` pattern and not match `exclude_titles`.
 # `titles` takes plain job-title words instead of patterns, each matched as whole words in any
 # case: titles = ["data engineer", "platform engineer"]. Either or both will do.

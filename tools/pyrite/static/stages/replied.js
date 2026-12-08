@@ -77,7 +77,7 @@ function repliedMail(line) {
 
 // Any status settles the mail matched before it, as the server's possible reply works: it was the reply, or was read.
 const REPLIED_SETTLES = new Set(["new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer",
-  "rejected", "ghosted", "withdrawn", "passed", "closed"]);
+  "accepted", "rejected", "ghosted", "withdrawn", "passed", "closed"]);
 
 // The exchange with the employer, oldest first, from the job's timeline: when you applied, the mail matched to it, the
 // reply you logged and each note you logged sending. Mail you dismissed is left out, and so is mail not dealt with
