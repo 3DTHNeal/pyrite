@@ -80,12 +80,17 @@ function tailoringRunWhen(k, next) {
 // The jobs the run leaves out, your picks first and then by priority, as the line would have them.
 const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.rank - a.rank;
 
-// Why the run leaves a job out, as the server says: its deadline has passed, it scores under tailor_min_score, or it's
-// a stretch fit you haven't picked. A sent job is never rewritten, whatever its status says.
+// Why the run leaves a job out, as the server says: its deadline has passed, one of your dealbreakers holds it back,
+// it scores under tailor_min_score, or it's a stretch fit you haven't picked. A sent job is never rewritten, whatever
+// its status says.
 function tailoringLeftWhy(job, settings) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
     return `Its deadline, ${dayName(job.deadline)}, has passed, so the next pan passes on it. Pick it if the posting is still open.`;
+  }
+  if (job.queue_skip === "dealbreaker") {
+    const said = (job.dealbreakers || []).map((hit) => hit.label).join("; ");
+    return `Your dealbreakers hold it back${said ? `: ${said}` : ""}. Pass on it, or pick it to have it written anyway.`;
   }
   if (job.queue_skip === "score") {
     const bar = settings && settings.minScore !== null && settings.minScore !== undefined ? ` of ${settings.minScore}` : "";
@@ -159,6 +164,7 @@ function tailoringPills(job, risk) {
   const pills = [risk, deadlinePill(job)];
   if (job.priority) pills.push(pill("info", "Your pick", "You asked for this one first, so it goes ahead of every job you didn't pick"));
   if (job.fit) pills.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, 300)));
+  pills.push(dealbreakerPill(job));
   if (job.status === "needs_fix") pills.push(pill("bad", "Failed assay", "The fact check blocked its draft. Failed the fact check says why."));
   if (job.rework) pills.push(pill("warn", "Rework", job.rework));
   if (tailoringRefreshing(job)) pills.push(pill("info", "Refreshing resume"));
@@ -183,8 +189,21 @@ function tailoringRow(job, { at = null, risk = null, why = null } = {}) {
 
 // ---- The line ----
 
-// Where the run's limit and its schedule are set.
+// Where the run's limit and its schedule are set, and where your dealbreakers are.
 const tailoringToSettings = () => h("button", { class: "linkish tailoring-link", type: "button", onclick: () => showTab("settings/run") }, "Settings › Daily run");
+const tailoringToDealbreakers = () => toDealbreakers("linkish tailoring-link");
+
+// What your dealbreakers keep from this page: prospects the run won't judge, so they never come here. Picks don't count,
+// since a pick overrides them. None, when no dealbreaker is set, says where to set some.
+function tailoringHeldNote() {
+  const held = state.jobs.filter((job) => job.status === "new" && (job.dealbreakers || []).length && !job.priority).length;
+  if (held) {
+    return h("p", { class: "muted tailoring-foot" }, `Your dealbreakers keep ${plural(held, "prospect")} from being judged, so ${held === 1 ? "it doesn't" : "they don't"} come here. `,
+      tailoringToDealbreakers(), " says which and why.");
+  }
+  if ((state.dealbreakers_on || []).length) return null;
+  return h("p", { class: "muted tailoring-foot" }, tailoringToDealbreakers(), " keeps places, employers and kinds of posting you'd rather skip, such as possible ghosts or old listings, from being judged or written.");
+}
 
 function tailoringLineSection(line, settings, next, risky) {
   const decide = settings && settings.decideDays !== null ? `within ${plural(settings.decideDays, "day")}` : "soon";
@@ -205,7 +224,8 @@ function tailoringLineSection(line, settings, next, risky) {
   return stageSection("In line", hint,
     groups.length ? groups : h("p", { class: "muted" }, "Nothing here is in line for the daily run: every job waits on you."),
     h("p", { class: "muted tailoring-foot" }, "A run also stops after two hours, leaving the rest for the next. ",
-      tailoringToSettings(), " sets how many a run writes."));
+      tailoringToSettings(), " sets how many a run writes."),
+    tailoringHeldNote());
 }
 
 // ---- Failed drafts ----
@@ -342,11 +362,13 @@ function tailoringFailedSection(ctx, line, settings, next) {
 
 function tailoringLeftSection(line, risky, next) {
   if (!line.left.length) return null;
+  const held = line.left.some(({ job }) => job.queue_skip === "dealbreaker");
   return stageSection("Left to you", "The daily run doesn't write these by itself.",
     h("ul", { class: "tailoring-line" }, line.left.map(({ job, why }) => tailoringRow(job, {
       risk: risky.has(job.id) ? pill("bad", "Closes before it's written", tailoringRiskWhy(job, null, next)) : null,
       why: [why ? h("p", {}, why) : null, job.fit === "stretch" && job.fit_reason ? h("p", { class: "muted" }, clip(job.fit_reason, 240)) : null],
-    }))));
+    }))),
+    held ? h("p", { class: "muted tailoring-foot" }, tailoringToDealbreakers(), " sets what holds a job back.") : null);
 }
 
 // ---- Above the line: what's running, and what stops the line moving ----

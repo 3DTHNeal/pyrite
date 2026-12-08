@@ -98,6 +98,8 @@
         <option value="promoted">Preferred city or industry</option>
         <option value="clean">Never reposted</option>
         <option value="no-ghost">Only listings that look real</option>
+        <option value="no-dealbreaker">Without a dealbreaker</option>
+        <option value="dealbreaker">Held back by a dealbreaker</option>
       </select>
       <select id="radar-sort" aria-label="Sort postings">
         <option value="priority">Sort by priority</option>
@@ -145,6 +147,7 @@
       <input id="archive-search" type="search" placeholder="Search company, title or note" aria-label="Search closed jobs">
       <select id="archive-outcome" aria-label="Filter by outcome">
         <option value="">Any outcome</option>
+        <option value="accepted">Accepted</option>
         <option value="passed">Passed</option>
         <option value="rejected">Rejected</option>
         <option value="ghosted">Ghosted</option>
@@ -226,7 +229,7 @@
 </dialog>
 
 <dialog id="update-dialog" class="dialog">
-  <h2>Update Pyrite</h2>
+  <h2 id="update-title">Update Pyrite</h2>
   <p id="update-summary"></p>
   <ul id="update-changes" class="update-changes"></ul>
   <p id="update-note" class="muted"></p>

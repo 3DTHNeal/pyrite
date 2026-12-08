@@ -118,10 +118,11 @@ NEEDS_SETUP = IS_EXAMPLE and nothing_named()
 DB_PATH = ROOT / "data" / "pyrite.db"
 CONFIG_PATH = ROOT / "profile" / "search.toml"
 
-# Discovery -> tailoring -> your application -> what came back.
+# Discovery -> tailoring -> your application -> what came back. Accepted is the offer you took, the one ending that
+# isn't a loss, so like the rest after it, it closes the job.
 STATUSES = (
     "new", "shortlisted", "needs_fix", "ready",
-    "applied", "responded", "interviewing", "offer",
+    "applied", "responded", "interviewing", "offer", "accepted",
     "rejected", "ghosted", "withdrawn", "passed", "closed",
 )
 ACTIVE = ("new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer")
@@ -395,8 +396,8 @@ def config_problems(cfg: dict[str, Any]) -> list[str]:
         if "titles" in track and not (isinstance(track["titles"], str) or _is_strings(track["titles"])):
             problems.append(_not_a_list(f"titles under the [[track]] named {name}", "titles", track["titles"]))
     # Here, so this module still loads before every other one of Pyrite's, as it always has.
-    from . import nearby, relocate, worksearch
-    problems += relocate.problems(cfg) + nearby.problems(cfg) + worksearch.problems(cfg)
+    from . import dealbreakers, nearby, relocate, worksearch
+    problems += relocate.problems(cfg) + nearby.problems(cfg) + worksearch.problems(cfg) + dealbreakers.problems(cfg)
     return problems
 
 
@@ -526,8 +527,9 @@ def _migrate(conn) -> None:
     source_columns = {row["name"] for row in conn.execute("PRAGMA table_info(source_status)")}
     # The sent copy's fingerprints, and the folder's as they were when you said its changes since were fine. Then a
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
-    # scam warning's text. Then how many of a board's postings the filters leave out, by reason.
-    for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns),
+    # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
+    # as you wrote them down (offers.py).
+    for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns)):
         if column not in have:
@@ -792,14 +794,14 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
         fields["applied_at"] = job["applied_at"] or ts
         fields["next_action"] = "Follow up"
         fields["next_action_date"] = today_plus(follow_up_days)
-    if status in ("responded", "interviewing", "offer"):
+    if status in ("responded", "interviewing", "offer", "accepted"):
         fields["response_at"] = job["response_at"] or ts
         if job["next_action"] == "Follow up":
             fields["next_action"] = ""
             fields["next_action_date"] = None
     if status == "interviewing":
         fields["interview_at"] = job["interview_at"] or ts
-    if status == "offer":
+    if status in ("offer", "accepted"):
         fields["offer_at"] = job["offer_at"] or ts
     if status == "rejected" and job["applied_at"]:
         # A rejection is still hearing back, so it counts toward the response rate.
@@ -892,6 +894,12 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
     for key in ("score_reasons", "flags", "files"):
         data[key] = json.loads(data.get(key) or "[]")
     data["check_result"] = json.loads(data["check_result"]) if data.get("check_result") else None
+    if "offer_terms" in data:
+        try:
+            terms = json.loads(data["offer_terms"]) if data["offer_terms"] else None
+        except ValueError:
+            terms = None
+        data["offer_terms"] = terms if isinstance(terms, dict) and terms else None
     return data
 
 

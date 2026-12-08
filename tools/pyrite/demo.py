@@ -56,6 +56,12 @@ NEXT_STEPS = {
     "Tyrell Systems": ("Phone screen with the recruiter", 4),
     "Wonka Industries": ("Answer the offer", 6),
 }
+# What an offer came with, as written on the Offer page, with its dates as days from today. Its answer-by date is the
+# day of its next step above, as saving the terms would set it.
+OFFER_TERMS: dict[str, dict[str, Any]] = {
+    "Wonka Industries": {"base": 158000, "per": "year", "currency": "USD", "bonus": "10% annual target",
+                         "equity": "None", "start": 34, "answer_by": 6},
+}
 # Each application's folder under example/applications: its drafts and, once past the assay, its built documents.
 FOLDERS = {
     "Acme Robotics": ACME,
@@ -203,6 +209,9 @@ def load(conn, cfg: dict[str, Any]) -> str:
     for company, (text, days) in NEXT_STEPS.items():
         due = (datetime.now().astimezone() + timedelta(days=days)).date().isoformat()
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (text, due, ids[company]))
+    for company, terms in OFFER_TERMS.items():
+        dates = {key: (datetime.now().astimezone() + timedelta(days=terms[key])).date().isoformat() for key in ("start", "answer_by")}
+        conn.execute("UPDATE jobs SET offer_terms = ? WHERE id = ?", (json.dumps({**terms, **dates}), ids[company]))
 
     # The real checker, on the deliberately bad draft and on the good ones.
     for company, folder in FOLDERS.items():

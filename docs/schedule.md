@@ -49,11 +49,11 @@ Both limits count on points for skills. A title that matches a role type is wort
 | **Stretch** | A real shot, with one significant gap | Moves to Being tailored, but the daily run doesn't write it unless you picked it. **Tailor these now** does |
 | **Skip** | Wrong level or field, a hard requirement you can't meet, a location that doesn't work, or scam signs | Passed, with the reason on its timeline. **Undo pass** puts it back |
 
-Your own picks come first, then postings whose deadline is within `decide_days`, then the rest in Priority order. A posting whose firm deadline has gone by, or that's **Too low to bother** on pay, isn't judged unless you picked it.
+Your own picks come first, then postings whose deadline is within `decide_days`, then the rest in Priority order. A posting whose firm deadline has gone by, that's **Too low to bother** on pay, or that has one of your [dealbreakers](prospects.md#dealbreakers), isn't judged unless you picked it.
 
-**Tailoring.** The run then writes up to `tailor_per_day` drafts from Being tailored: your picks first, then the ones closing within `decide_days`, then strong before good, then by Priority. A stretch fit you haven't picked isn't in that line, so it never takes one of the day's drafts. A draft that has failed the assay `fix_attempts` times is left alone until you ask for it again.
+**Tailoring.** The run then writes up to `tailor_per_day` drafts from Being tailored: your picks first, then the ones closing within `decide_days`, then strong before good, then by Priority. A stretch fit you haven't picked isn't in that line, so it never takes one of the day's drafts. A draft that has failed the assay `fix_attempts` times is left alone until you ask for it again, and one with a dealbreaker until you pick it.
 
-**Your pick.** **Tailor this one first** on a job, or **T** in its panel, marks it as yours. It shows **Your pick** on its card. The next run judges and writes it ahead of everything else, whatever its score, pay, verdict or failed tries. `pyrite queue` lists what the next run will work on, in this order.
+**Your pick.** **Tailor this one first** on a job, or **T** in its panel, marks it as yours. It shows **Your pick** on its card. The next run judges and writes it ahead of everything else, whatever its score, pay, verdict, dealbreakers or failed tries. `pyrite queue` lists what the next run will work on, in this order.
 
 ## Locking down the daily run
 

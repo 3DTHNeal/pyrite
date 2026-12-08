@@ -1,16 +1,24 @@
 "use strict";
-// Offer: a decision. One offer is laid out to decide on, beside the jobs still in play elsewhere, since an offer is
-// news worth telling them. Two or more stand side by side, each part of one lined up with the same part of the others,
-// under one scale of their posted pay. Pyrite records the posting, not the offer: what they offered goes in your notes,
-// which this page edits as the job's panel does. The only status for an offer is declining it, and taking one has none,
-// so the page says what to do instead rather than pretending.
+// Offer: a decision, and then the end of the search. One offer is laid out to decide on, beside the jobs still in play
+// elsewhere, since an offer is news worth telling them. Two or more are compared: their terms in one table, their pay
+// on one scale, and their cards side by side, each part of one lined up with the same part of the others. The terms are
+// what you write down from the offer itself, as the job records only the posting's range: the base pay, any bonus and
+// equity, the start date and the day they need your answer by, which becomes the next step.
+//
+// Accept takes one. It moves to Closed as accepted, and this page then wraps up the search it ended: the applications
+// still in play to withdraw from once you've told each employer, the drafts not sent to pass on, and the daily run to
+// turn off. Pyrite sends nothing.
 
 // The stages that could still end in an offer, nearest to one first.
 const OFFER_PLAY = ["interviewing", "responded", "applied"];
+// Drafts that haven't gone out, which taking an offer leaves to pass on.
+const OFFER_UNSENT = ["shortlisted", "needs_fix", "ready"];
 // The milestones the state dates, in the order they come.
 const OFFER_STEPS = [["applied_at", "Applied"], ["response_at", "Replied"], ["interview_at", "Interview"], ["offer_at", "Offer"]];
 // What I told them writes in a job's timeline.
 const OFFER_TOLD = "Told them about an offer.";
+// The drafts the terms' boxes keep what you type in, by term, so a refresh or the job's panel doesn't lose it.
+const OFFER_TERM_DRAFTS = { base: "termBase", per: "termPer", bonus: "termBonus", equity: "termEquity", start: "termStart", answer_by: "termAnswer" };
 
 // Two dates in order, soonest first and none last. An ISO date sorts as text, but by code point: localeCompare puts
 // punctuation before digits, which would bring the jobs with no date to the top.
@@ -25,6 +33,9 @@ const offerFirstDate = (jobs) => jobs.map((j) => j.next_action_date).filter(Bool
 
 // "a", "a and b", "a, b and c".
 const offerList = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+
+// The offer you took, while the search it ended stands. It's no longer at this stage, so it comes from the whole state.
+const offerTaken = (ctx) => (ctx.state.taken ? ctx.state.jobs.find((j) => j.id === ctx.state.taken) || null : null);
 
 // Whole calendar days from one moment to another, in this computer's time zone.
 function offerDaysBetween(from, to) {
@@ -71,6 +82,11 @@ function offerCloseEditor(ctx, job, part, fields) {
   if (button) button.focus();
 }
 
+// Where a job still in play stands, in a few words.
+const offerWhen = (job) => (job.status === "offer" ? `Offer ${shortDate(job.offer_at || job.status_changed_at)}`
+  : job.status === "interviewing" ? `Interviewing since ${shortDate(job.interview_at || job.status_changed_at)}`
+    : job.status === "responded" ? `Replied ${shortDate(job.response_at || job.status_changed_at)}` : `Applied ${shortDate(job.applied_at)}`);
+
 // ---- Pay on one scale ----
 
 // A step for the scale's ticks that gives a few round numbers across it.
@@ -78,22 +94,26 @@ function offerStep(span) {
   return [5e3, 1e4, 2e4, 25e3, 5e4, 1e5, 2e5, 5e5].find((step) => span / step <= 4) || 1e6;
 }
 
-// One offer's row on the scale: its posted range for a year, and the pay a move there would need to break even, from
-// the lead view of Moving for it. Null when the posting gave no pay Pyrite could read.
+// One offer's row on the scale: its posted range for a year, their base for a year where you've written it down, and
+// the pay a move there would need to break even, from the lead view of Moving for it. Null when it has neither a range
+// Pyrite could read nor a base. A base in another currency than the range's is left off the row.
 function offerScaleRow(job) {
-  if (!job.pay_low && !job.pay_high) return null;
-  const currency = job.pay_currency || "USD";
+  const terms = job.offer_terms;
+  const posted = Boolean(job.pay_low || job.pay_high);
+  const currency = posted ? job.pay_currency || "USD" : terms && terms.base ? terms.currency || "USD" : null;
+  const offered = terms && terms.base && (terms.currency || "USD") === currency ? termsYearly(terms) : null;
+  if (!posted && !offered) return null;
   const lead = currency === "USD" && offerMove(stageDetail(job)) ? offerMove(stageDetail(job)).views[0] : null;
-  return { job, currency, low: job.pay_low || job.pay_high, high: job.pay_high || job.pay_low,
-    even: lead ? lead.break_even : null, evenView: lead ? lead.label : "" };
+  return { job, currency, low: posted ? job.pay_low || job.pay_high : null, high: posted ? job.pay_high || job.pay_low : null,
+    offered, even: lead ? lead.break_even : null, evenView: lead ? lead.label : "" };
 }
 
-// Posted pay on one scale, a row for each offer, with the break-even pay marked where a move has one. Each row's
-// figures are written beside it, so the bars only show how the ranges sit against each other and the break-even.
-// `names` leaves out the names and figures, for one offer's card, which says them already.
+// Pay on one scale, a row for each offer: the posted range as a bar, their base as a dot and the break-even pay as a
+// line, where each is known. Each row's figures are written beside it, so the marks only show how they sit against each
+// other. `names` leaves out the names and figures, for one offer's card, which says them already.
 function offerScale(rows, { names = true } = {}) {
   const currency = rows[0].currency;
-  const values = rows.flatMap((r) => [r.low, r.high, r.even]).filter((v) => typeof v === "number");
+  const values = rows.flatMap((r) => [r.low, r.high, r.offered, r.even]).filter((v) => typeof v === "number");
   const most = Math.max(...values);
   const step = offerStep(Math.max(most - Math.min(...values), most * 0.1));
   const lo = Math.floor(Math.min(...values) / step) * step;
@@ -105,20 +125,25 @@ function offerScale(rows, { names = true } = {}) {
   return h("div", { class: `offer-scale${names ? "" : " bare"}` },
     rows.map((r) => h("div", { class: "offer-scale-row" },
       names ? h("span", { class: "offer-scale-name" }, r.job.company) : null,
-      // The bars repeat what the figures say, so a screen reader gets the figures alone.
+      // The marks repeat what the figures say, so a screen reader gets the figures alone.
       h("div", { class: "offer-scale-track", "aria-hidden": "true" }, lines(),
-        h("span", { class: `offer-scale-range${r.low === r.high ? " point" : ""}`, style: `left:${at(r.low)}%;width:${at(r.high) - at(r.low)}%`,
-          title: `${r.job.company}: ${offerSpan(r.low, r.high, currency)} a year, as posted` }),
+        r.low !== null ? h("span", { class: `offer-scale-range${r.low === r.high ? " point" : ""}`, style: `left:${at(r.low)}%;width:${at(r.high) - at(r.low)}%`,
+          title: `${r.job.company}: ${offerSpan(r.low, r.high, currency)} a year, as posted` }) : null,
         r.even ? h("span", { class: "offer-scale-even", style: `left:${at(r.even)}%`,
-          title: `${r.job.company}: break-even pay there ${offerK(r.even)}, ${r.evenView.toLowerCase()}` }) : null),
-      names ? h("span", { class: "offer-scale-figure" }, h("span", {}, offerSpan(r.low, r.high, currency)),
+          title: `${r.job.company}: break-even pay there ${offerK(r.even)}, ${r.evenView.toLowerCase()}` }) : null,
+        r.offered ? h("span", { class: "offer-scale-offer", style: `left:${at(r.offered)}%`,
+          title: `${r.job.company}: their base, ${offerK(r.offered, currency)} a year` }) : null),
+      names ? h("span", { class: "offer-scale-figure" },
+        r.offered ? h("span", {}, `Base ${offerK(r.offered, currency)}`) : null,
+        r.low !== null ? h("span", { class: r.offered ? "muted" : "" }, `${r.offered ? "Posted " : ""}${offerSpan(r.low, r.high, currency)}`) : null,
         r.even ? h("span", { class: "muted" }, `break-even ${offerK(r.even)}`) : null) : null)),
     h("div", { class: "offer-scale-row offer-scale-axis", "aria-hidden": "true" },
       h("div", { class: "offer-scale-ticks" }, ticks.map((t, i) => h("span", {
         class: `offer-scale-tick${i === 0 ? " first" : i === ticks.length - 1 ? " last" : ""}`, style: `left:${at(t)}%` }, offerK(t, currency))))),
     // Each mark beside its words, so a narrow screen never wraps one away from the other.
     h("p", { class: "offer-scale-key muted" },
-      h("span", {}, h("span", { class: "offer-key-range", "aria-hidden": "true" }), "The posting's range, a year"),
+      rows.some((r) => r.low !== null) ? h("span", {}, h("span", { class: "offer-key-range", "aria-hidden": "true" }), "The posting's range, a year") : null,
+      rows.some((r) => r.offered) ? h("span", {}, h("span", { class: "offer-key-offer", "aria-hidden": "true" }), "Their base, a year") : null,
       rows.some((r) => r.even) ? h("span", {}, h("span", { class: "offer-key-even", "aria-hidden": "true" }), "Break-even pay there, after taxes and prices") : null));
 }
 
@@ -129,30 +154,60 @@ function offerPaySection(offers) {
   rows.forEach((r) => { counts[r.currency] = (counts[r.currency] || 0) + 1; });
   const currency = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
   const shown = rows.filter((r) => r.currency === currency);
-  const left = offers.filter((job) => !shown.some((r) => r.job === job))
-    .map((job) => `${job.company} (${job.pay_low || job.pay_high ? `pays in ${job.pay_currency}` : "no range given"})`);
-  const hint = "Each posting's range for a year. What they actually offered is in your notes on each, since Pyrite keeps only the posting.";
-  if (!shown.length) return stageSection("Pay, as posted", null, h("p", { class: "muted" }, "None of the postings gave a range Pyrite could read."));
-  return stageSection("Pay, as posted", hint, h("div", { class: "panel offer-scale-box" }, offerScale(shown),
+  const left = offers.filter((job) => !shown.some((r) => r.job === job)).map((job) => {
+    const paid = job.pay_low || job.pay_high ? job.pay_currency : job.offer_terms && job.offer_terms.base ? job.offer_terms.currency : "";
+    return `${job.company} (${paid ? `pays in ${paid}` : "no range given and no base written down"})`;
+  });
+  const hint = "Each posting's range for a year, their base where you've written it down under Terms, and the break-even pay where a move has one.";
+  if (!shown.length) return stageSection("Pay", null, h("p", { class: "muted" }, "None of the postings gave a range Pyrite could read, and no base is written down."));
+  return stageSection("Pay", hint, h("div", { class: "panel offer-scale-box" }, offerScale(shown),
     left.length ? h("p", { class: "muted offer-small" }, `Not on the scale: ${offerList(left)}.`) : null));
+}
+
+// ---- Terms side by side ----
+
+// What a term's cell says, with how near the answer-by date is.
+function offerTermCell(job, key) {
+  const said = termText(job.offer_terms, key);
+  if (!said) return h("td", { class: "muted" }, "Not written down");
+  return h("td", {}, said, key === "answer_by" ? [" ", offerDuePill(job.offer_terms.answer_by)] : null);
+}
+
+// Their terms in one table, an offer to a column, so each term reads across them all, with the posted range under.
+function offerCompare(offers) {
+  const written = offers.filter((job) => job.offer_terms).length;
+  const hint = written === offers.length ? null : written
+    ? "Each one's terms are written under Terms on its card below. Those with none show as not written down."
+    : "None of them has its terms written down yet. Write each one's under Terms on its card below.";
+  const posted = (job) => (job.pay_low || job.pay_high
+    ? h("td", {}, `${offerSpan(job.pay_low || job.pay_high, job.pay_high || job.pay_low, job.pay_currency || "USD")} a year`)
+    : h("td", { class: "muted" }, "Not given"));
+  return stageSection("Terms", hint, h("div", { class: "table-wrap offer-compare-wrap" },
+    h("table", { class: "grid offer-compare", "aria-label": "The offers' terms side by side" },
+      h("thead", {}, h("tr", {}, h("td", {}), offers.map((job) => h("th", { scope: "col" },
+        stageOpen(job, { class: "offer-play-name", title: "Open its panel" }, h("span", { class: "offer-co" }, job.company), h("span", { class: "offer-ti" }, job.title)))))),
+      h("tbody", {},
+        TERM_LABELS.map(([key, label]) => h("tr", {}, h("th", { scope: "row" }, label), offers.map((job) => offerTermCell(job, key)))),
+        h("tr", {}, h("th", { scope: "row" }, "Posted range"), offers.map(posted))))));
 }
 
 // ---- One offer ----
 
-// One offer as a card: who, the date, your notes on its terms, what the posting paid and what a move does to it, the
-// fit, the employer, how it went, and declining. Every card has the same parts in the same order, so side by side
-// they line up part for part.
+// One offer as a card: who, the date, its terms, your notes, what the posting paid and what a move does to it, the fit,
+// the employer, how it went, and taking or declining it. Every card has the same parts in the same order, so side by
+// side they line up part for part.
 function offerCard(job, ctx, { level = "h3", solo = false } = {}) {
   const detail = stageDetail(job);
   return h("article", { class: `panel offer-card${solo ? " solo" : ""}`, "data-offer": String(job.id) },
     offerHead(job, level),
     offerPart("Next step", "next", offerNext(job, ctx)),
+    offerPart("Terms", "terms", offerTerms(job, ctx)),
     offerPart("Your notes", "notes", offerNotes(job, ctx)),
     offerPart("Pay, as posted", "", offerPay(job, detail, solo)),
     offerPart("Fit", "", offerFit(job)),
     offerPart("Employer", "", offerEmployer(job, detail, ctx)),
     offerPart("How it went", "", offerProcess(job)),
-    h("div", { class: "offer-part offer-foot" }, offerDecline(job, ctx)));
+    h("div", { class: "offer-part offer-foot" }, offerAccept(job, ctx), offerDecline(job, ctx)));
 }
 
 const offerPart = (label, edit, ...body) => h("div", { class: "offer-part", "data-edit": edit || null },
@@ -162,6 +217,7 @@ function offerHead(job, level) {
   const where = job.location_kind === "local" ? (job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local")
     : job.location_kind === "remote" ? "Remote" : job.location_kind === "elsewhere" ? "Outside your area" : "";
   const flags = [
+    job.status === "accepted" ? pill("good", `Accepted ${shortDate(job.closed_out_at || job.status_changed_at)}`, job.closing_note || null) : null,
     job.possible_reply ? pill("warn", "Possible reply", "Mail that may be about this job. Open its panel to read it.") : null,
     job.scam_alert ? pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`) : null,
   ].filter(Boolean);
@@ -183,7 +239,7 @@ function offerNext(job, ctx) {
   const shown = job.next_action_date
     ? [h("p", { class: "offer-date" }, dayName(job.next_action_date), offerDuePill(job.next_action_date)),
       h("p", {}, job.next_action || "No step written down")]
-    : h("p", { class: "callout" }, "No date yet. Set the day they need your answer by, and To do lists it under Act now when it comes.");
+    : h("p", { class: "callout" }, "No date yet. Write the day they need your answer by under Terms, or set a step of your own here, and To do lists it under Act now when it comes.");
   if (!editing) {
     return [shown, h("button", { class: "linkish offer-change", type: "button", "data-open": "next",
       onclick: () => offerOpenEditor(ctx, job, "next", saved) }, "Change")];
@@ -193,8 +249,70 @@ function offerNext(job, ctx) {
       onclick: () => offerCloseEditor(ctx, job, "next", ["nextText", "nextDate"]) }, "Cancel") : null];
 }
 
-// Your notes, the job's own, as its panel has them: the one place the offer's terms can go. What you type here is the
-// panel's unsaved text too, until you save it in either.
+// The offer's terms as you wrote them down, which the job's panel shows too. Without any, the editor shows at once, as
+// the notes' does. While a box holds unsaved text, here or in a redraw, the editor stays open.
+function offerTerms(job, ctx) {
+  const open = ctx.memo.terms || (ctx.memo.terms = {});
+  const terms = job.offer_terms;
+  const saved = JSON.stringify(terms || null);
+  if (open[job.id] !== undefined && open[job.id] !== saved) delete open[job.id];
+  const editing = !terms || open[job.id] !== undefined || offerDrafted(job, ...Object.values(OFFER_TERM_DRAFTS));
+  const shown = terms ? h("dl", { class: "offer-terms" }, TERM_LABELS.flatMap(([key, label]) => [h("dt", {}, label),
+    h("dd", { class: terms[key] ? null : "muted" }, termText(terms, key) || "Not written down")])) : null;
+  if (!editing) {
+    return [shown, h("button", { class: "linkish offer-change", type: "button", "data-open": "terms",
+      onclick: () => offerOpenEditor(ctx, job, "terms", saved) }, "Change")];
+  }
+  return [shown, offerTermsForm(job, ctx)];
+}
+
+// The boxes for an offer's terms. The base is in the currency the posting pays in, or your [pay] currency.
+function offerTermsForm(job, ctx) {
+  const terms = job.offer_terms || {};
+  const currency = terms.currency || job.pay_currency || ctx.state.pay_currency || "USD";
+  const status = h("span", { class: "muted part-status", role: "status" });
+  const els = {
+    base: h("input", { inputmode: "decimal", autocomplete: "off", placeholder: "e.g. 158,000", "aria-label": `Base pay from ${job.company}, in ${currency}` }),
+    per: h("select", { "aria-label": `Base pay from ${job.company}, per` }, h("option", { value: "year" }, "a year"), h("option", { value: "hour" }, "an hour")),
+    bonus: h("input", { maxlength: String(LIMITS.bonus), placeholder: "e.g. 10% annual target, $15,000 to sign", "aria-label": `Bonus from ${job.company}` }),
+    equity: h("input", { maxlength: String(LIMITS.equity), placeholder: "e.g. 4,000 RSUs over 4 years, or none", "aria-label": `Equity from ${job.company}` }),
+    start: h("input", { type: "date", "aria-label": `Start date at ${job.company}` }),
+    answer_by: h("input", { type: "date", "aria-label": `Day ${job.company} needs your answer by` }),
+  };
+  const was = { base: terms.base ? String(terms.base) : "", per: terms.per || "year", bonus: terms.bonus || "", equity: terms.equity || "",
+    start: terms.start || "", answer_by: terms.answer_by || "" };
+  Object.entries(els).forEach(([key, el]) => keepDraft(job.id, OFFER_TERM_DRAFTS[key], el, was[key]));
+  const unsaved = () => { status.textContent = Object.keys(els).some((key) => els[key].value !== was[key]) ? "Not saved yet" : ""; };
+  Object.values(els).forEach((el) => el.addEventListener("input", unsaved));
+  unsaved();
+  const save = h("button", { class: "btn small", type: "button", onclick: async () => {
+    save.disabled = true;
+    const sent = Object.fromEntries(Object.entries(els).map(([key, el]) => [key, el.value.trim()]));
+    try {
+      await api(`/api/job/${job.id}/action`, { action: "offer_terms", terms: { ...sent, currency } });
+    } catch (err) {
+      save.disabled = false;
+      toast(`${job.company}: ${err.message}`);
+      return;
+    }
+    forgetDraft(job.id, Object.values(OFFER_TERM_DRAFTS));
+    delete (ctx.memo.terms || {})[job.id];
+    await refresh();
+  } }, "Save terms");
+  const field = (label, ...controls) => h("div", { class: "offer-field" }, h("span", { class: "offer-field-label" }, label), h("div", { class: "row" }, ...controls));
+  return h("div", { class: "offer-terms-form" },
+    job.offer_terms ? null : h("p", { class: "muted" }, "Write them as they put them. The answer-by date becomes the next step, unless you've set one of your own."),
+    h("div", { class: "offer-fields" },
+      field(`Base pay, ${currency}`, els.base, els.per), field("Bonus", els.bonus), field("Equity", els.equity),
+      field("Start date", els.start), field("Answer by", els.answer_by)),
+    h("div", { class: "row" }, save,
+      job.offer_terms ? h("button", { class: "btn small", type: "button",
+        onclick: () => offerCloseEditor(ctx, job, "terms", Object.values(OFFER_TERM_DRAFTS)) }, "Cancel") : null,
+      status));
+}
+
+// Your notes, the job's own, as its panel has them: what the terms leave out. What you type here is the panel's unsaved
+// text too, until you save it in either.
 function offerNotes(job, ctx) {
   const open = ctx.memo.notes || (ctx.memo.notes = {});
   const editing = !job.notes || open[job.id] || offerDrafted(job, "notes");
@@ -205,7 +323,7 @@ function offerNotes(job, ctx) {
   }
   const status = h("span", { class: "muted part-status", role: "status" });
   const box = h("textarea", { rows: 5, "aria-label": `Your notes on the offer from ${job.company}`, maxlength: String(LIMITS.notes),
-    placeholder: "Base pay, bonus, equity, start date, title, benefits, time off, where you'd work, and when they need an answer" });
+    placeholder: "Title, benefits, time off, where you'd work, and anything else they said" });
   keepDraft(job.id, "notes", box, job.notes || "", status);
   const save = h("button", { class: "btn small", type: "button", onclick: async () => {
     save.disabled = true;
@@ -220,31 +338,48 @@ function offerNotes(job, ctx) {
     delete open[job.id];
     await refresh();
   } }, "Save notes");
-  return [job.notes ? null : h("p", { class: "muted" }, "Pyrite keeps the posting's range, not the offer. Write what they offered here, as they put it."),
+  return [job.notes ? null : h("p", { class: "muted" }, "The figures go under Terms. Anything else they offered goes here."),
     box,
     h("div", { class: "row" }, save,
       job.notes ? h("button", { class: "btn small", type: "button", onclick: () => offerCloseEditor(ctx, job, "notes", ["notes"]) }, "Cancel") : null,
       status)];
 }
 
+// Their base against the posting's range, once both are known in one currency, in whole thousands.
+function offerAgainstPosted(job) {
+  const terms = job.offer_terms;
+  const yearly = termsYearly(terms);
+  const currency = job.pay_currency || "USD";
+  if (!yearly || !(job.pay_low || job.pay_high) || (terms.currency || "USD") !== currency) return null;
+  const [low, high] = [job.pay_low || job.pay_high, job.pay_high || job.pay_low];
+  const [over, under] = [Math.round((yearly - high) / 1000), Math.round((low - yearly) / 1000)];
+  const said = over > 0 ? `${offerK(over * 1000, currency)} above the top of the posted range`
+    : under > 0 ? `${offerK(under * 1000, currency)} below the bottom of the posted range` : "inside the posted range";
+  return h("p", {}, `Their base, ${offerK(yearly, currency)} a year, is ${said}.`);
+}
+
 // The posting's pay as it gave it, and as a year's when it gave it by the hour, week or month, which is how the scale
-// and Moving for it count it.
+// and Moving for it count it. Then their base against it, where you've written one down.
 function offerPay(job, detail, solo) {
   const short = shortPay(job.comp);
   const read = Boolean(job.pay_low || job.pay_high);
   const per = /\/(hr|wk|mo)/.test(short);
   const year = read ? offerSpan(job.pay_low || job.pay_high, job.pay_high || job.pay_low, job.pay_currency || "USD") : "";
+  const row = solo ? offerScaleRow(job) : null;
   return [
     job.comp ? h("p", { class: read ? "offer-figure" : "", title: job.comp }, read ? short : clip(short, 160),
       read ? h("span", { class: "muted" }, per ? ` · about ${year} a year` : " a year") : null)
       : h("p", { class: "muted" }, "The posting gave no pay."),
-    offerMoving(job, detail, solo),
+    offerAgainstPosted(job),
+    offerMoving(job, detail),
+    // One offer's own scale, once there's more on it than the range: their base, or a move's break-even.
+    row && row.low !== null && (row.offered || row.even) ? offerScale([row], { names: false }) : null,
   ];
 }
 
 // Moving for it, cut to what bears on the decision: the break-even and what the range is worth at home. The job's
 // panel has both views of prices and the taxes on each side.
-function offerMoving(job, detail, solo) {
+function offerMoving(job, detail) {
   if (job.location_kind === "local" || job.location_kind === "remote") return null;
   if (!detail) return h("p", { class: "muted" }, "Working out what it's worth there…");
   const r = detail.relocation;
@@ -254,13 +389,11 @@ function offerMoving(job, detail, solo) {
       onclick: () => showTab("settings/relocation") }, "Open Settings › Relocation")] : null);
   }
   const lead = r.views[0];
-  const row = offerScaleRow(job);
   return h("div", { class: "offer-move" },
     h("p", {}, r.summary),
     lead.points.length > 1 ? h("p", { class: "muted" }, `Against your take-home now, in home dollars: ${lead.points
       .map((p) => `${p.label.toLowerCase()} ${signedPercent(p.change)}`).join(", ")}.`) : null,
-    solo && row && row.even ? offerScale([row], { names: false }) : null,
-    h("p", { class: "muted offer-small" }, "Base pay only. Both views of prices, and the taxes, are under Moving for it on its panel."));
+    h("p", { class: "muted offer-small" }, "The posting's range only. Both views of prices, and the taxes, are under Moving for it on its panel."));
 }
 
 function offerFit(job) {
@@ -316,9 +449,10 @@ function offerEmployer(job, detail, ctx) {
       links.flatMap((link, i) => [i ? " · " : "", h("a", { href: safeHref(link.url), target: "_blank", rel: "noopener noreferrer" }, link.name)])) : null);
 }
 
-// The milestones from applying to the offer, and how long it took, which says something about how they decide.
+// The milestones from applying to the offer, and to taking it, and how long it took, which says something about how
+// they decide.
 function offerProcess(job) {
-  const steps = OFFER_STEPS.filter(([key]) => job[key]);
+  const steps = [...OFFER_STEPS, ...(job.status === "accepted" ? [["closed_out_at", "Accepted"]] : [])].filter(([key]) => job[key]);
   const took = job.applied_at && job.offer_at ? offerDaysBetween(job.applied_at, job.offer_at) : null;
   const said = [took !== null ? `${plural(took, "day")} from applying to the offer` : "",
     job.offer_at ? `the offer came ${dueText(job.offer_at)}` : ""].filter(Boolean).join(", ");
@@ -329,8 +463,36 @@ function offerProcess(job) {
   ];
 }
 
-// Declining is the one status an offer has: it moves the job to Closed as withdrawn, with your note as the reason.
-// It's folded away so it can't be pressed in passing, and asks first. The note is the panel's note for an update.
+// Taking it: the job moves to Closed as accepted, with your note in its timeline, and this page turns to wrapping up
+// the search. It's folded away so it can't be pressed in passing, and asks first, as the job's panel does.
+function offerAccept(job, ctx) {
+  const open = ctx.memo.accept || (ctx.memo.accept = {});
+  const note = h("input", { "aria-label": `A note on taking the offer from ${job.company}`, maxlength: String(LIMITS.note),
+    placeholder: "What you agreed, for its timeline (optional)" });
+  keepDraft(job.id, "acceptNote", note, "");
+  const go = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    if (!window.confirm(acceptQuestion(job))) return;
+    go.disabled = true;
+    try {
+      await api(`/api/job/${job.id}/action`, { action: "accept", note: note.value.trim() });
+    } catch (err) {
+      go.disabled = false;
+      toast(`${job.company}: ${err.message}`);
+      return;
+    }
+    forgetDraft(job.id, ["acceptNote"]);
+    toast(`Took the offer from ${job.company}. This page now lists what's left to wrap up.`);
+    await refresh();
+  } }, "Accept");
+  const fold = h("details", { class: "offer-decline offer-accept", open: open[job.id] || offerDrafted(job, "acceptNote") },
+    h("summary", {}, "Accept this offer"),
+    h("div", { class: "offer-decline-form" }, note, go));
+  fold.addEventListener("toggle", () => { open[job.id] = fold.open; });
+  return fold;
+}
+
+// Declining moves the job to Closed as withdrawn, with your note as the reason. It's folded away so it can't be
+// pressed in passing, and asks first. The note is the panel's note for an update.
 function offerDecline(job, ctx) {
   const open = ctx.memo.decline || (ctx.memo.decline = {});
   const note = h("input", { "aria-label": `Why you're declining the offer from ${job.company}`, maxlength: String(LIMITS.note),
@@ -363,8 +525,6 @@ function offerDecline(job, ctx) {
 // One job that could still turn into an offer: where it stands, its next step, and whether you've told it about yours.
 // `look` fetches its record to see whether you've told it since the offer came, which only matters once it's shown.
 function offerPlayRow(job, first, since, look) {
-  const when = job.status === "interviewing" ? `Interviewing since ${shortDate(job.interview_at || job.status_changed_at)}`
-    : job.status === "responded" ? `Replied ${shortDate(job.response_at || job.status_changed_at)}` : `Applied ${shortDate(job.applied_at)}`;
   const late = first && job.next_action_date && job.next_action_date > first;
   // The timeline is newest first, so the first reach-out in it is the latest.
   const detail = look && job.reached_out && since ? stageDetail(job) : null;
@@ -378,33 +538,24 @@ function offerPlayRow(job, first, since, look) {
     stageIcon(STAGE_ICONS[job.status], 24),
     h("div", { class: "offer-play-main" },
       stageOpen(job, { class: "offer-play-name" }, h("span", { class: "offer-co" }, job.company), h("span", { class: "offer-ti" }, job.title)),
-      h("p", { class: "offer-play-meta" }, h("span", {}, when),
+      h("p", { class: "offer-play-meta" }, h("span", {}, offerWhen(job)),
         job.next_action_date ? h("span", {}, `Next: ${job.next_action || "next step"}, ${shortDate(job.next_action_date)}`) : null,
         job.follow_up_due ? pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", "Its date has come") : null,
         late ? pill("warn", `After ${shortDate(first)}`, `This comes after ${dayName(first)}, the first date on your offers. Ask whether they can move sooner.`) : null)),
     act ? h("div", { class: "offer-play-act" }, act) : null);
 }
 
-function offerInPlay(ctx, offers) {
-  const jobs = ctx.state.jobs.filter((j) => OFFER_PLAY.includes(j.status));
+// The jobs still in play as a list, the nearest to an offer shown and the applications waiting folded, since there can
+// be dozens. A folded group's rows are only drawn while it's open: a closed fold's buttons can still take focus in
+// Chromium, and J and K would walk into them unseen. `row` draws each job.
+function offerPlayList(ctx, jobs, row) {
   const soonest = (a, b) => offerByDate(a.next_action_date, b.next_action_date);
-  const interviewing = jobs.filter((j) => j.status === "interviewing").sort(soonest);
-  const replied = jobs.filter((j) => j.status === "responded").sort(soonest);
+  const near = ["offer", "interviewing", "responded"].flatMap((status) => jobs.filter((j) => j.status === status).sort(soonest));
   // Waiting oldest first, as the board has them, since those have waited longest for news.
   const waiting = jobs.filter((j) => j.status === "applied").sort((a, b) => offerByDate(a.applied_at, b.applied_at));
-  if (!jobs.length) {
-    return stageSection("Still in play", null, h("p", { class: "muted" }, "Nothing else is in play: no application is waiting to hear, replied or interviewing."));
-  }
-  const first = offerFirstDate(offers);
-  const since = offers.map((j) => j.offer_at || j.status_changed_at).filter(Boolean).sort()[0] || null;
-  const counts = [[interviewing, "interviewing"], [replied, "replied"], [waiting, "waiting to hear"]]
-    .filter(([list]) => list.length).map(([list, word]) => `${list.length} ${word}`);
-  const near = [...interviewing, ...replied];
-  // The applications still waiting are folded, since there can be dozens. Their rows are only drawn while the fold is
-  // open: a closed fold's buttons can still take focus in Chromium, and J and K would walk into them unseen.
   const fold = waiting.length ? h("details", { class: "offer-wait", open: ctx.memo.waitOpen ? true : null },
     h("summary", {}, `${plural(waiting.length, "application")} waiting to hear`),
-    ctx.memo.waitOpen ? h("ul", { class: "offer-play" }, waiting.map((job) => offerPlayRow(job, first, since, true))) : null) : null;
+    ctx.memo.waitOpen ? h("ul", { class: "offer-play" }, waiting.map(row)) : null) : null;
   if (fold) {
     fold.addEventListener("toggle", () => {
       // A fold drawn open fires this too, so only a change of yours draws the page again.
@@ -415,33 +566,113 @@ function offerInPlay(ctx, offers) {
       if (summary) summary.focus();
     });
   }
-  return stageSection("Still in play",
-    `${capitalized(offerList(counts))}. An offer is news to tell them: ask where they stand and whether they can decide sooner. Pyrite sends nothing: once you've told one, I told them logs it in its timeline.`,
-    h("div", { class: "panel offer-play-box" },
-      near.length ? h("ul", { class: "offer-play" }, near.map((job) => offerPlayRow(job, first, since, true))) : null,
-      fold));
+  return [near.length ? h("ul", { class: "offer-play" }, near.map(row)) : null, fold];
 }
 
-// What Pyrite does with each answer, since it has a status for only one of them.
+// How many are at each stage, as "2 interviewing, 1 replied and 4 waiting to hear".
+const offerCounts = (jobs) => offerList([["offer", "with an offer"], ["interviewing", "interviewing"], ["responded", "replied"], ["applied", "waiting to hear"]]
+  .map(([status, word]) => [jobs.filter((j) => j.status === status).length, word]).filter(([count]) => count).map(([count, word]) => `${count} ${word}`));
+
+function offerInPlay(ctx, offers) {
+  const jobs = ctx.state.jobs.filter((j) => OFFER_PLAY.includes(j.status));
+  if (!jobs.length) {
+    return stageSection("Still in play", null, h("p", { class: "muted" }, "Nothing else is in play: no application is waiting to hear, replied or interviewing."));
+  }
+  const first = offerFirstDate(offers);
+  const since = offers.map((j) => j.offer_at || j.status_changed_at).filter(Boolean).sort()[0] || null;
+  return stageSection("Still in play",
+    `${capitalized(offerCounts(jobs))}. An offer is news to tell them: ask where they stand and whether they can decide sooner. Pyrite sends nothing: once you've told one, I told them logs it in its timeline.`,
+    h("div", { class: "panel offer-play-box" }, offerPlayList(ctx, jobs, (job) => offerPlayRow(job, first, since, true))));
+}
+
+// What Pyrite does with each answer.
 const offerAnswers = () => stageSection("When you answer", null, h("ul", { class: "offer-answers" },
-  h("li", {}, h("strong", {}, "Taking it. "), "Pyrite has no status for an offer you accept, so the job stays here. Write what you agreed in its notes, then withdraw from the jobs still in play, each from its panel."),
+  h("li", {}, h("strong", {}, "Taking it. "), "Accept this offer, at the foot of its card, moves it to Closed as accepted. This page then lists the jobs still in play, to withdraw from once you've told each employer, and the drafts not sent."),
   h("li", {}, h("strong", {}, "Asking for more. "), "Note what you asked for, and make the day they'll answer the next step."),
   h("li", {}, h("strong", {}, "Declining it. "), "Decline this offer, at the foot of its card, moves it to Closed as withdrawn, with your note as the reason.")));
 
+// ---- After you take one ----
+
+// The offer you took, with what you agreed: its terms and your notes, still editable, and how it went. Reopen puts it
+// back to an offer, if it fell through.
+function offerTakenCard(job, ctx) {
+  const reopen = stageAct(job, "Reopen as an offer", { action: "reopen", note: "" }, { cls: "btn small",
+    ask: `Put the offer from ${job.company} back to Offer?\n\nAnything you withdrew from or passed on since stays closed: reopen each from its panel.`,
+    done: `${job.company} is back at Offer.` });
+  return h("article", { class: "panel offer-card solo offer-taken", "data-offer": String(job.id) },
+    offerHead(job, "h3"),
+    offerPart("Terms", "terms", offerTerms(job, ctx)),
+    offerPart("Your notes", "notes", offerNotes(job, ctx)),
+    offerPart("How it went", "", offerProcess(job)),
+    h("div", { class: "offer-part offer-foot" }, h("div", { class: "row" }, reopen,
+      h("span", { class: "muted offer-small" }, "If it fell through, this puts it back among your offers."))));
+}
+
+// One job to close now that you've taken an offer: where it stands, and the button that records closing it.
+function offerWrapRow(job, note) {
+  const offer = job.status === "offer";
+  const close = stageAct(job, offer ? "Decline" : "Withdraw", { action: "status", status: "withdrawn", note }, { cls: "btn small",
+    ask: `Record that you ${offer ? "declined the offer from" : "withdrew from"} ${job.company}?\n\nPyrite tells them nothing, so tell them yourself first. Reopen it from Closed if you change your mind.`,
+    done: `${job.company} is under Closed now, as withdrawn.` });
+  return h("li", { class: "offer-play-row" },
+    stageIcon(STAGE_ICONS[job.status], 24),
+    h("div", { class: "offer-play-main" },
+      stageOpen(job, { class: "offer-play-name" }, h("span", { class: "offer-co" }, job.company), h("span", { class: "offer-ti" }, job.title)),
+      h("p", { class: "offer-play-meta" }, h("span", {}, offerWhen(job)),
+        job.next_action_date ? h("span", {}, `Next: ${job.next_action || "next step"}, ${shortDate(job.next_action_date)}`) : null)),
+    h("div", { class: "offer-play-act" }, close));
+}
+
+// What's still open after taking an offer: the applications still in play, the drafts not sent, and the daily run.
+function offerWrapUp(ctx, taken) {
+  const others = ctx.state.jobs.filter((j) => j.id !== taken.id);
+  const play = others.filter((j) => j.status === "offer" || OFFER_PLAY.includes(j.status));
+  const unsent = others.filter((j) => OFFER_UNSENT.includes(j.status));
+  const note = `Took the offer from ${taken.company}.`;
+  const all = play.length > 1 ? stageAct(taken, `Withdraw from all ${play.length}`, { action: "wrap_up", which: "applications" }, { cls: "btn",
+    ask: `Record that you withdrew from all ${play.length} still in play?\n\nEach moves to Closed as withdrawn, with a note that you took the offer from ${taken.company}. Pyrite tells none of them: tell each employer yourself first.`,
+    done: `Withdrew from ${plural(play.length, "job")}. They're under Closed now.` }) : null;
+  const names = unsent.length <= 4 ? offerList(unsent.map((j) => j.company))
+    : `${unsent.slice(0, 3).map((j) => j.company).join(", ")} and ${unsent.length - 3} more`;
+  return [
+    stageSection("Still in play",
+      play.length ? `${capitalized(offerCounts(play))}. Withdrawing is something you tell each employer. Once you have, record it here, one at a time or all at once. Pyrite sends nothing.` : null,
+      play.length ? h("div", { class: "panel offer-play-box" }, offerPlayList(ctx, play, (job) => offerWrapRow(job, note)), all ? h("div", { class: "row offer-wrap-all" }, all) : null)
+        : h("p", { class: "muted" }, "Nothing else is in play: every application you sent is closed.")),
+    unsent.length ? stageSection("Drafts not sent",
+      `${plural(unsent.length, "draft")} ${unsent.length === 1 ? "hasn't" : "haven't"} gone out: ${names}. Passing on them stops the daily run writing or fixing them, and Undo pass on a job's panel puts it back.`,
+      h("div", { class: "row" }, stageAct(taken, unsent.length === 1 ? "Pass on it" : `Pass on all ${unsent.length}`, { action: "wrap_up", which: "drafts" }, { cls: "btn",
+        ask: `Pass on ${unsent.length === 1 ? "the draft" : `all ${unsent.length} drafts`} not sent?\n\nEach moves to Closed as passed, with a note that you took the offer from ${taken.company}.`,
+        done: `Passed on ${plural(unsent.length, "draft")}.` }))) : null,
+    stageSection("The daily run", null,
+      h("p", { class: "muted" }, "If it's scheduled, it still reads the boards each morning and tailors the best new postings, on your Claude plan. Turn it off once you're done looking."),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => showTab("settings/run") }, "Open Settings › Daily run"))),
+  ];
+}
+
 stagePage("offer", {
   lede(ctx) {
+    const taken = offerTaken(ctx);
+    if (taken) {
+      const start = taken.offer_terms && taken.offer_terms.start;
+      const open = ctx.state.jobs.some((j) => j.id !== taken.id && (j.status === "offer" || OFFER_PLAY.includes(j.status) || OFFER_UNSENT.includes(j.status)));
+      return `You took the offer from ${taken.company}${start ? `, starting ${dayName(start)}` : ""}. ${open ? "Wrap up what's still open." : "Nothing else is open."}`;
+    }
     const offers = offerSorted(ctx.jobs);
     if (!offers.length) return "Where an offer comes to be weighed and answered.";
     const first = offerFirstDate(offers);
     const others = ctx.state.jobs.some((j) => OFFER_PLAY.includes(j.status));
     if (offers.length === 1) {
-      const todo = [first ? "" : "set the day they need an answer by", "write down its terms", "weigh it", others ? "tell the others still in play" : ""];
+      const todo = [first ? "" : "set the day they need an answer by", offers[0].offer_terms ? "" : "write down its terms", "weigh it",
+        others ? "tell the others still in play" : ""];
       return `An offer from ${offers[0].company}${first ? `, with its next step ${dueText(first)}` : ""}. ${capitalized(offerList(todo.filter(Boolean)))}.`;
     }
     return first ? `${offers.length} offers to weigh side by side. The first date is ${dayName(first)}, ${dueText(first)}.`
       : `${offers.length} offers to weigh side by side. Set the day each needs an answer by.`;
   },
   empty(ctx) {
+    // Once you've taken one, the page wraps up the search instead.
+    if (offerTaken(ctx)) return "";
     const count = (status) => ctx.state.jobs.filter((j) => j.status === status).length;
     const [talking, replied] = [count("interviewing"), count("responded")];
     const near = [talking ? `${plural(talking, "job")} ${talking === 1 ? "is" : "are"} interviewing` : "",
@@ -449,6 +680,12 @@ stagePage("offer", {
     return `No offers yet.${near.length ? ` ${capitalized(offerList(near))}.` : ""} When one comes, log it with Offer on the job's panel, and it's weighed here.`;
   },
   render(ctx) {
+    const taken = offerTaken(ctx);
+    if (taken) {
+      return h("div", { class: "offer-split" },
+        h("div", { class: "offer-split-main" }, offerTakenCard(taken, ctx)),
+        h("div", { class: "offer-split-side" }, offerWrapUp(ctx, taken)));
+    }
     const offers = offerSorted(ctx.jobs);
     if (offers.length === 1) {
       return h("div", { class: "offer-split" },
@@ -456,6 +693,7 @@ stagePage("offer", {
         h("div", { class: "offer-split-side" }, offerInPlay(ctx, offers), offerAnswers()));
     }
     return [
+      offerCompare(offers),
       offerPaySection(offers),
       stageSection("Side by side", null, h("div", { class: "offer-cards" }, offers.map((job) => offerCard(job, ctx, { level: "h4" })))),
       h("div", { class: "offer-split offer-after" },

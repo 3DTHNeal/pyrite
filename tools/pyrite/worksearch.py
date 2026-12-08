@@ -67,7 +67,7 @@ MAX_WEEKS = 104
 LIMITS = {"employer": 150, "position": 150, "method": 40, "contact": 300, "result": 200, "note": 1000}
 # A job's status as a result to write down.
 RESULTS = {
-    "applied": "Waiting to hear", "responded": "They replied", "interviewing": "Interviewing", "offer": "Offer",
+    "applied": "Waiting to hear", "responded": "They replied", "interviewing": "Interviewing", "offer": "Offer", "accepted": "Hired",
     "rejected": "Not selected", "ghosted": "No reply", "withdrawn": "Withdrew", "closed": "Posting closed",
 }
 # Days before a week ends that a week still short of the rule goes on the to-do list, and days into the next week that
