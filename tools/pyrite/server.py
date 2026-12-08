@@ -1116,7 +1116,8 @@ class Handler(BaseHTTPRequestHandler):
                 name, mime = STATIC_FILES[path]
                 return self._send(200, page() if name == "index.html" else (STATIC / name).read_bytes(), mime)
             if path == "/api/state":
-                return self._json(STATE.get())
+                # Which dashboard answered, and the code it started on, so a page can tell when it restarted under it.
+                return self._json({**STATE.get(), "server": SERVER_ID, "code": update.started()})
             if path == "/api/settings":
                 return self._json(_settings_page())
             if path == "/api/settings/schedule":
@@ -1408,6 +1409,57 @@ def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
+# Seconds before a dashboard set to install updates automatically first looks for one, and between looks after that.
+# A look reads only the code folder, except that GitHub is asked at most once an hour, as for the button.
+AUTO_FIRST, AUTO_EVERY = 60, 600
+
+
+def auto_updates_on(cfg: dict[str, Any]) -> bool:
+    """Whether the dashboard installs an update it finds without asking: `auto_update = true` under [dashboard]. Never
+    while `check_updates = false`, which promises GitHub isn't asked."""
+    return updates_on(cfg) and cfg.get("dashboard", {}).get("auto_update", False) is True
+
+
+def auto_update(httpd: Any, cfg: dict[str, Any]) -> dict[str, Any] | None:
+    """One look for a dashboard set to install updates automatically: when GitHub's main is ahead and the update could
+    be done from the button, do it, then restart on it. What the update did, or None when nothing changed.
+
+    It holds back wherever the dialog would say why the update can't be done, such as a run going or edits of your own,
+    and when the update would switch the code folder to main, which the dialog asks about first. The demo never does it."""
+    if IS_EXAMPLE or not auto_updates_on(cfg):
+        return None
+    found = update_state(cfg)
+    if not found.get("available") or found.get("why_not") or found.get("switch"):
+        return None
+    try:
+        done = update.apply()
+    except ValueError:
+        return None  # Something changed since the look, such as an update started from the page. The next look sees.
+    print(f"Pyrite updated itself from {done['from']} to {done['to']}. {done['packages'] or ''}".rstrip(), flush=True)
+    restart = getattr(httpd, "restart_soon", None)
+    if restart:
+        restart()
+    return done
+
+
+def _auto_updates(httpd: Any, stop: threading.Event) -> None:
+    """Look for an update now and then while the dashboard runs, for `auto_update = true`, until `stop` is set or one is
+    installed. The setting is read afresh each time, so turning it on or off in Settings needs no restart."""
+    wait = AUTO_FIRST
+    while not stop.wait(wait):
+        wait = AUTO_EVERY
+        try:
+            cfg = load_config()
+        except (OSError, tomllib.TOMLDecodeError, store.ConfigError, SystemExit):
+            continue  # The page says what's wrong with search.toml. Nothing is installed until it reads.
+        try:
+            if auto_update(httpd, cfg):
+                return
+        except Exception:
+            # The next look tries again, and the details go to the window the dashboard runs in.
+            traceback.print_exc()
+
+
 def _settings_page() -> dict[str, Any]:
     """Everything the Settings tab shows: how Pyrite runs, the cities and industries to see first, and your dealbreakers."""
     return {**settings.view(), "options": options.view(), "dealbreakers": dealbreakers.view()}
@@ -1665,12 +1717,16 @@ def serve(port: int = 8787) -> None:
     STATE.warm()
     print(f"Pyrite: http://127.0.0.1:{port}\nOpen that in your browser. The dashboard runs while this window is open, "
           "and Ctrl+C stops it.", flush=True)
+    stop = threading.Event()
+    if not IS_EXAMPLE:
+        threading.Thread(target=_auto_updates, args=(server, stop), name="pyrite-auto-update", daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         # Ctrl+C is how a dashboard started by hand is meant to stop, so it isn't an error worth a traceback.
         print("Stopped.", flush=True)
     finally:
+        stop.set()
         server.server_close()
     # Only an update or setup sets it, and only to True. Anything else standing in for a server must never start a dashboard.
     if server.restarting is True:

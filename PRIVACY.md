@@ -36,7 +36,7 @@ The dashboard listens on localhost only. Nothing on it is reachable from another
 | Local taxes at home, lookup | Anthropic, through Claude Code, with web search and web fetch | The town or county you type, and nothing else about you: not your pay. Claude's searches and the pages it opens go to search providers and those sites. |
 | Skill-age research | Anthropic, through Claude Code, with web search and web fetch | The skill names postings ask years of, as the postings wrote them. Nothing about you. Claude's searches and the pages it opens go to search providers and those sites. |
 | Workday autofill | The employer's Workday site | What your answer sheet and tailored documents say, typed into a browser window you watch. Nothing is submitted. |
-| Update available | GitHub, or wherever Pyrite's code folder was cloned from | A `git fetch` of `main`, once an hour while the dashboard is open, and the code itself when you click **Update and restart**. GitHub sees your IP address. Nothing about you is sent. `check_updates = false` under `[dashboard]` turns it off. |
+| Update available | GitHub, or wherever Pyrite's code folder was cloned from | A `git fetch` of `main`, once an hour while the dashboard is open, and the code itself when you click **Update and restart**. With **Install updates automatically** on, the fetch is once an hour while the dashboard runs, open or not, and the code comes without a click. GitHub sees your IP address. Nothing about you is sent. `check_updates = false` under `[dashboard]` turns it off. |
 | Building `.docx` and `.pdf` | LibreOffice or Word on your computer | Nothing leaves your computer. |
 
 ## Other people's information

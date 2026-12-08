@@ -324,6 +324,15 @@ class Updating(unittest.TestCase):
             update.remember_start(Path(folder))
             self.assertIsNone(update.moved(Path(folder)))
 
+    def test_the_commit_a_dashboard_started_on_stays_what_it_was_when_the_folder_moves(self):
+        self.addCleanup(update._started.clear)
+        self.assertIsNone(update.started(self.copy))
+        before = self.git(self.copy, "rev-parse", "--short", "HEAD")
+        update.remember_start(self.copy)
+        self.push("tools/a.py", "a = 1\n", "Add a")
+        self.git(self.copy, "pull", "-q")
+        self.assertEqual(update.started(self.copy), before)
+
 
 class Going(Base):
     def test_a_run_going_is_named_and_a_finished_one_isnt(self):
@@ -460,6 +469,118 @@ class Endpoints(unittest.TestCase):
     def test_alive_names_this_server(self):
         self.assertEqual(self.call("/api/alive"), (200, {"server": server.SERVER_ID}))
 
+    def test_the_state_names_this_server_and_the_code_it_started_on(self):
+        # So a page can tell the dashboard restarted under it, and whether on other code.
+        with mock.patch.object(server.STATE, "get", return_value={"jobs": []}), \
+                mock.patch.object(update, "started", return_value="aaa1111"):
+            status, found = self.call("/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(found, {"jobs": [], "server": server.SERVER_ID, "code": "aaa1111"})
+
+
+class AutoUpdate(unittest.TestCase):
+    """Install updates automatically: the dashboard doing what Update and restart does, without the click."""
+
+    BEHIND = {"available": True, "behind": 2, "changes": ["Add b", "Add a"], "current": "aaa", "latest": "bbb", "branch": "main",
+              "why_not": None, "switch": False}
+    DONE = {"from": "aaa", "to": "bbb", "behind": 2, "switched": False, "branch": "main", "packages": None}
+
+    def cfg(self, **dashboard):
+        return {**store.load_config(), "dashboard": dashboard}
+
+    def look(self, cfg, found=None, going=None, done=None):
+        """One look with GitHub's main as `found`, the run going as `going`, and what the update did as `done`, or the
+        error it raised. The update and the restart are mocks, to be asked what was called."""
+        self.httpd = mock.Mock()
+        with mock.patch.object(update, "check", return_value=dict(found or self.BEHIND)) as self.checked, \
+                mock.patch.object(update, "moved", return_value=None), \
+                mock.patch.object(tasks, "going", return_value=going), \
+                mock.patch.object(update, "apply", side_effect=done if isinstance(done, Exception) else None,
+                                  return_value=done or dict(self.DONE)) as self.applied, \
+                mock.patch("builtins.print"):
+            return server.auto_update(self.httpd, cfg)
+
+    def test_its_off_unless_turned_on(self):
+        self.assertFalse(server.auto_updates_on(store.load_config()))
+        for cfg in (store.load_config(), self.cfg(), self.cfg(auto_update=False), self.cfg(auto_update="yes")):
+            with self.subTest(cfg=cfg.get("dashboard")):
+                self.assertIsNone(self.look(cfg))
+                self.checked.assert_not_called()
+                self.applied.assert_not_called()
+
+    def test_check_updates_false_turns_it_off_too(self):
+        # That promises GitHub is never asked, whatever else is set.
+        self.assertIsNone(self.look(self.cfg(check_updates=False, auto_update=True)))
+        self.checked.assert_not_called()
+        self.applied.assert_not_called()
+
+    def test_an_update_that_can_be_done_is_installed_and_the_dashboard_restarts_on_it(self):
+        self.assertEqual(self.look(self.cfg(auto_update=True)), self.DONE)
+        # Only ever as the button does it, never switching branch.
+        self.applied.assert_called_once_with()
+        self.httpd.restart_soon.assert_called_once_with()
+
+    def test_it_holds_back_wherever_the_dialog_would_say_why_or_ask_first(self):
+        held = {
+            "nothing to update to": {"found": {"available": False, "behind": 0, "current": "aaa"}},
+            "edits of your own": {"found": {**self.BEHIND, "why_not": "Pyrite's code folder has edits of your own."}},
+            "a run going": {"going": "Claude run"},
+            "a switch to main": {"found": {**self.BEHIND, "branch": "done-work", "switch": True}},
+            "GitHub unreachable": {"found": {"available": False, "error": "Couldn't check GitHub for a newer Pyrite."}},
+        }
+        for why, kw in held.items():
+            with self.subTest(why=why):
+                self.assertIsNone(self.look(self.cfg(auto_update=True), **kw))
+                self.applied.assert_not_called()
+                self.httpd.restart_soon.assert_not_called()
+
+    def test_an_update_refused_after_the_look_waits_for_the_next(self):
+        refused = ValueError("An update or a check is already going. Try again in a moment.")
+        self.assertIsNone(self.look(self.cfg(auto_update=True), done=refused))
+        self.httpd.restart_soon.assert_not_called()
+
+    def test_the_demo_never_updates_itself(self):
+        with mock.patch.object(server, "IS_EXAMPLE", True):
+            self.assertIsNone(self.look(self.cfg(auto_update=True)))
+        self.checked.assert_not_called()
+        self.applied.assert_not_called()
+
+    def loop(self, configs, looks):
+        """Run the loop with no waits, reading search.toml as `configs` and each look doing `looks`, until it ends."""
+        stop = threading.Event()
+        with mock.patch.object(server, "AUTO_FIRST", 0), mock.patch.object(server, "AUTO_EVERY", 0), \
+                mock.patch.object(server, "load_config", side_effect=configs) as read, \
+                mock.patch.object(server, "auto_update", side_effect=looks) as looked, \
+                mock.patch.object(server.traceback, "print_exc") as printed:
+            server._auto_updates("httpd", stop)
+        return read, looked, printed
+
+    def test_the_setting_is_read_afresh_for_each_look_until_an_update_is_installed(self):
+        off, on = self.cfg(), self.cfg(auto_update=True)
+        read, looked, printed = self.loop([off, on, on], [None, None, dict(self.DONE)])
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual([call.args for call in looked.call_args_list], [("httpd", off), ("httpd", on), ("httpd", on)])
+        printed.assert_not_called()
+
+    def test_a_search_toml_that_doesnt_read_is_waited_out(self):
+        on = self.cfg(auto_update=True)
+        broken = [store.ConfigError("profile/search.toml: bad"), SystemExit("There's no search.toml."), OSError("gone"), on]
+        _read, looked, _printed = self.loop(broken, [dict(self.DONE)])
+        looked.assert_called_once_with("httpd", on)
+
+    def test_a_look_that_breaks_is_tried_again_at_the_next(self):
+        on = self.cfg(auto_update=True)
+        _read, looked, printed = self.loop([on, on], [RuntimeError("boom"), dict(self.DONE)])
+        self.assertEqual(looked.call_count, 2)
+        printed.assert_called_once_with()
+
+    def test_the_loop_ends_with_the_dashboard(self):
+        stop = threading.Event()
+        stop.set()
+        with mock.patch.object(server, "auto_update") as looked:
+            server._auto_updates("httpd", stop)
+        looked.assert_not_called()
+
 
 class Restart(unittest.TestCase):
     def test_the_dashboard_stops_serving_and_marks_itself_for_a_restart(self):
@@ -485,6 +606,33 @@ class Restart(unittest.TestCase):
         restart.assert_called_once_with(8790, None)
         # The code it started on, so it can tell when the folder moves under it.
         remember.assert_called_once_with()
+
+    def test_serve_looks_for_updates_to_install_until_it_stops(self):
+        stopped = mock.Mock(restarting=False)
+        seen = []
+        with mock.patch.object(server, "make_server", return_value=stopped), \
+                mock.patch.object(server, "IS_EXAMPLE", False), \
+                mock.patch.object(server, "_auto_updates", side_effect=lambda httpd, stop: seen.append((httpd, stop))) as looks, \
+                mock.patch.object(update, "remember_start"), \
+                mock.patch("builtins.print"):
+            server.serve(8790)
+            for thread in threading.enumerate():
+                if thread.name == "pyrite-auto-update":
+                    thread.join(timeout=5)
+        looks.assert_called_once()
+        httpd, stop = seen[0]
+        self.assertIs(httpd, stopped)
+        self.assertTrue(stop.is_set())
+
+    def test_the_demo_never_looks(self):
+        stopped = mock.Mock(restarting=False)
+        with mock.patch.object(server, "make_server", return_value=stopped), \
+                mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(server, "_auto_updates") as looks, \
+                mock.patch.object(update, "remember_start"), \
+                mock.patch("builtins.print"):
+            server.serve(8790)
+        looks.assert_not_called()
 
     def test_a_port_still_held_is_tried_again(self):
         gone, up = mock.Mock(), mock.Mock()

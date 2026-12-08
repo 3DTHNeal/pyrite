@@ -100,7 +100,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
           )},
      )},
     {"id": "dashboard", "label": "Dashboard", "status": None,
-     "intro": "What the to-do list reminds you of, and whether Pyrite looks for a newer copy of itself.",
+     "intro": "What the to-do list reminds you of, and whether Pyrite looks for a newer copy of itself and installs it.",
      "panels": (
          {"title": "Reminders", "hint": "",
           "fields": (
@@ -117,6 +117,9 @@ SECTIONS: tuple[dict[str, Any], ...] = (
           "fields": (
               _field("dashboard.check_updates", "switch", "Ask GitHub for a newer Pyrite",
                      "Once an hour. Off, GitHub is never asked: update with git pull instead.", default=True),
+              _field("dashboard.auto_update", "switch", "Install updates automatically",
+                     "When GitHub has one, the dashboard updates and restarts itself, once no run is going. Off, "
+                     "Update available waits for you to click it. Only while Pyrite asks GitHub.", default=False),
           )},
      ),
      "notes": ("The port, and the extra names the dashboard answers to, can only be changed under [dashboard] in "
