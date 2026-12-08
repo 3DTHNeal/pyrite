@@ -44,7 +44,7 @@ Prospects, the to-do list and the daily run put the newest listings first, ahead
 - **Possible scam:** the posting asks you to pay a fee, to talk or interview over WhatsApp, Telegram, Signal or WeChat, or says it will send you a check. A posting that says it would never do these things is warning you about scams, so it doesn't count. Postings on a company's own board almost never do this; a posting you added yourself might. It also goes on the to-do list.
 - **May be a repost:** a Workday link ending in `-1` or similar, which often means a requisition has more than one posting. It's a hint only and costs no priority.
 
-**Only listings that look real**, under Show on Prospects, hides possible ghosts, scams and listings not rechecked.
+**Only listings that look real**, under Show on Prospects, hides possible ghosts, scams and listings not rechecked. To keep possible ghosts from being judged and tailored at all, make them a [dealbreaker](#dealbreakers).
 
 Some postings aren't openings at all, and a pan drops them as it drops a title or place you don't want: a "General Application", "Expression of Interest" or "Talent Community", or a posting that says it has no open position right now. So does a posting with a scam's tells. `pyrite rescore` drops ones already on your list that you haven't acted on. These checks were tried against about 9,000 postings from real boards, and ordinary phrases that share a word, such as "evergreen content", "building a talent pipeline" or "applications are reviewed on a rolling basis", don't count.
 
@@ -89,6 +89,25 @@ The section edits only `[promote]` in `search.toml`, which you can also edit by 
 Promotions change the order and nothing else. They raise no filter score, so a posting below `tailor_min_score` still won't be tailored, and they can't bring back a posting the filters dropped, except in an industry kept anywhere. To accept a new city at all, add it under `[location]` too. The daily run works through its limit in Priority order, so promoted postings do get read first.
 
 Changes apply the next time the dashboard refreshes, and need no `rescore`.
+
+## Dealbreakers
+
+Open **Settings** on the dashboard, then **Dealbreakers**, to say what you'd rather not apply to. A job with a dealbreaker stays in Prospects, marked **Dealbreaker** with why, but the daily run doesn't judge or tailor it, **Tailor these now** leaves it out, and the to-do list doesn't offer it as a new listing or one closing soon. Picking the job overrides them all, with **Tailor** on Prospects, **Tailor a resume next** in its panel or **Tailor this one first** once it's being tailored: it's judged and written like any other pick, marked **Dealbreaker overridden**.
+
+| Dealbreaker | Holds a job back when | In `[dealbreakers]` |
+|---|---|---|
+| **Possible ghost jobs** | It's marked **Possible ghost** ([above](#new-listings-reposts-and-possible-ghost-jobs)) | `ghost_jobs = true` |
+| **Contract, temporary and part-time roles** | The title says contract, temporary, part-time, fixed-term, seasonal, freelance or interim, or the posting says so in its own words: "contract-to-hire", "a 6-month contract position", "Employment type: Part-time", "W2 only". A title such as "Contract Manager", and a posting that mentions "government contracts" or "full-time and part-time roles across the company", don't count | `contract = true` |
+| **Posted more than this many days ago** | It's older than this, counted from the earliest date on record, so a repost doesn't make an old job new. A posting with no date isn't held back | `older_than_days` |
+| **Pay under** | Even the top of its pay range is under this, a year, in your `[pay]` currency. A posting that gives no pay, or pays in another currency, isn't held back | `min_pay` |
+| **Places** | Every place it lists is one of these, each matched as **Where you'll work** matches a place: "Springfield, IL" also takes "Springfield, Illinois", and isn't held back when the posting also lists "Remote - US" | `places` |
+| **Employers** | Its employer's name has one of these as whole words, in any case: "Spacely" takes "Spacely Sprockets, Inc." | `companies` |
+| **Words or phrases** | Its title or posting has one of these, whole and in any case, such as "on-call" or "commission only" | `words` |
+| **Flags** | It has one of the flags under `[scoring]`, which otherwise only cost it points | `flags` |
+
+**What these hold back now** under the rules lists the prospects and drafts they'd hold back as you change them, before you save, with each rule's count beside it. Dealbreakers change no score and drop nothing, so **Roles you want** and **Where you'll work** still decide what's kept, and they apply the next time the dashboard refreshes, with no `rescore`. A draft that's ready to send, and anything you've sent, is past them. **Without a dealbreaker** and **Held back by a dealbreaker**, under Show on Prospects, filter by them, the **Being tailored** page lists the drafts they hold back under **Left to you**, and `pyrite queue` names the jobs they hold back.
+
+The section edits only `[dealbreakers]` in `search.toml`, a setting at a time, so the rest of the file and its comments stay as they were, and keeps the earlier file in the Profile tab's History. The demo can't save them, but shows what they'd hold back.
 
 ## Industries
 

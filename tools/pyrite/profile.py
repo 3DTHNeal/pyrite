@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
+from . import backup, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
 
 # What may be written, by key. The paths are fixed here and never come from a request.
 FILES = {
@@ -100,6 +100,12 @@ STEPS: tuple[dict[str, Any], ...] = (
      "meanwhile": "Set on the Settings tab, under Cities and industries, beside the points each one adds to a job's score.",
      "why": "Cities and industries you want to see first. These change the order of what you see, not what's kept.",
      "writes": ("search.toml › [promote]",)},
+    {"id": "avoid", "group": "Your search", "label": "What to avoid", "required": False, "fallback": "settings/dealbreakers",
+     "settings": "Dealbreakers", "files": ("config",),
+     "meanwhile": "Set on the Settings tab, under Dealbreakers, which shows what each one holds back now.",
+     "why": "Places, employers and kinds of posting you'd rather not apply to. A job with one isn't judged or tailored "
+            "unless you pick it.",
+     "writes": ("search.toml › [dealbreakers]",)},
     {"id": "tools", "group": "Automation", "label": "Tools check", "required": False, "fallback": None,
      "files": (),
      "meanwhile": "`pyrite doctor` in a terminal checks the same things.",
@@ -309,6 +315,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
         "companies": (bool(watched or by_hand), f"{watched} watched, {by_hand} by hand"),
         "priorities": (bool(cities or industries), f"{_plural(cities, 'city', 'cities')}, {_plural(industries, 'industry', 'industries')}"),
+        "avoid": dealbreakers.summary(cfg),
         "tools": _tools_summary(),
         "schedule": _schedule_summary(cfg),
         "workspace": _workspace_summary(),

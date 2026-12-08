@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, checks, claude_code, demo, discover, fill, outcomes, score, signals, store, words, worksearch, workspace
+from . import __version__, checks, claude_code, dealbreakers, demo, discover, fill, outcomes, score, signals, store, words, worksearch, workspace
 from .store import CODE_ROOT, ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
 # The tests and anything else that read these from here still find them.
@@ -169,25 +169,29 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
     def ranked(row) -> dict[str, Any]:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
         job = {**job_dict(row), **score.freshness(dict(row), cfg, today, swept_at)}
-        return signals.apply(job, signals.read(dict(row), cfg, context, folder))
+        signals.apply(job, signals.read(dict(row), cfg, context, folder))
+        job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
+        return job
 
     # Your own picks first, then any whose deadline leaves just enough time to tailor, then the best of the rest.
     # One whose firm deadline has passed waits for the sweep to pass on it, and one paying too little for the role to
-    # bother with isn't judged, unless you picked it. Never a job you've sent, whatever its status says: a run would
-    # rewrite the folder that's the record of it.
+    # bother with, or with one of your dealbreakers, isn't judged, unless you picked it. Never a job you've sent,
+    # whatever its status says: a run would rewrite the folder that's the record of it.
     current = lambda job: job["priority"] or not job["deadline_expired"]
-    worth = lambda job: current(job) and (job["priority"] or not job["pay_too_low"])
-    triage = sorted(
-        filter(worth, map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL"))),
-        key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]),
-    )[:limit or run_cfg["triage_per_day"]]
+    worth = lambda job: current(job) and (job["priority"] or not job["pay_too_low"]) and not dealbreakers.holds(job)
+    prospects = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL")))
+    triage = sorted(filter(worth, prospects), key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
+    held = [job["id"] for job in prospects if current(job) and dealbreakers.holds(job)]
     waiting = map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL"))
     line, left = tailor_line(waiting, cfg, store.fix_attempts(conn))
     # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.
     failing = [{key: row[key] for key in ("company", "source_key", "last_error")}
                for row in discover.watched_status(conn, cfg) if row["last_error"]]
     stuck = [job_id for job_id, why in left.items() if why == "stuck"]
-    return {"last": last, "failing": failing, "stuck": stuck, "to_triage": triage, "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
+    # What your dealbreakers keep from this run: prospects it won't judge, and drafts it won't write.
+    held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
+    return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage,
+            "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
 
 
 # The fits a run writes first. Anything else, a stretch or no verdict yet, comes after them.
@@ -199,8 +203,9 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int]) -> tuple[list[
     own picks first, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
     best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
-    which waits for the sweep to pass on it; or "score", under `tailor_min_score`. A job you picked is never left out
-    for either of the last two. The daily run takes the first `tailor_per_day`, and Tailor these now takes them all."""
+    which waits for the sweep to pass on it; "dealbreaker", one of yours under [dealbreakers]; or "score", under
+    `tailor_min_score`. A job you picked is never left out for any of the last three. The daily run takes the first
+    `tailor_per_day`, and Tailor these now takes them all."""
     run_cfg = cfg["run"]
     fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
     line, left = [], {}
@@ -209,6 +214,8 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int]) -> tuple[list[
             left[job["id"]] = "stuck"
         elif not job["priority"] and job["deadline_expired"]:
             left[job["id"]] = "expired"
+        elif dealbreakers.holds(job):
+            left[job["id"]] = "dealbreaker"
         elif not job["priority"] and job["score"] < run_cfg["tailor_min_score"]:
             left[job["id"]] = "score"
         else:
@@ -225,7 +232,7 @@ def cmd_queue(args, conn):
     keep = ("id", "company", "title", "location", "location_kind", "score", "rank", "promoted", "age_days", "reposts", "redates",
             "is_new", "ghost_risk", "ghost_reason", "unconfirmed", "scam_signs", "track", "flags", "fit", "priority", "status", "comp", "url",
             "deadline", "days_to_deadline", "decide_soon", "pay_low", "pay_high", "pay_too_low", "pay_signs", "rare", "rare_reason", "impossible_asks",
-            "turned_down", "turned_down_reason")
+            "turned_down", "turned_down_reason", "dealbreakers")
     trim = lambda job: {k: job[k] for k in keep}
     last = found["last"]
     data = {
@@ -234,6 +241,8 @@ def cmd_queue(args, conn):
         "hours_since_sweep": round((quiet_hours(last["finished_at"])), 1) if last else None,
         "failing_sources": found["failing"],
         "stopped_retrying": found["stuck"],
+        # Left out of this run by your dealbreakers: prospects it won't judge and drafts it won't write, by id.
+        "held_back": found["held"],
         "to_triage": [trim(j) for j in found["to_triage"]],
         "to_tailor": [trim(j) for j in found["to_tailor"]],
         # What came back from earlier applications, with the gaps each one's notes named, for weighing what's in to_triage.

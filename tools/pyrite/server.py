@@ -32,6 +32,7 @@ from . import (
     confirm,
     culture,
     deadline,
+    dealbreakers,
     discover,
     doctor,
     facts,
@@ -297,6 +298,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = nearby.distance(job["location"], cfg.get("location") or {}) if job["location_kind"] != "remote" else None
+    # Your [dealbreakers], for a job a run could still judge or write. Past that they hold nothing back.
+    job["dealbreakers"] = (dealbreakers.check(job, cfg, row["description"])
+                           if job["status"] in dealbreakers.STATUSES and not job["applied_at"] else [])
     if job["status"] not in NOT_SENT:
         job["blockers"], job["decide_soon"] = [], False
     return job
@@ -508,15 +512,17 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "text": f"{job['company']}: {job['title']}", "detail": detail})
     listed = {o["job_id"] for o in orders}
     # Within [run] decide_days, so there's time to tailor before it closes. A prospect not yet judged needs that first.
-    closing = sorted((j for j in jobs if j["status"] in ("new", "shortlisted", "needs_fix") and j.get("decide_soon") and j["id"] not in listed),
+    # One of your dealbreakers has already decided, unless you picked the job anyway.
+    closing = sorted((j for j in jobs if j["status"] in ("new", "shortlisted", "needs_fix") and j.get("decide_soon") and j["id"] not in listed
+                      and not dealbreakers.holds(j)),
                      key=lambda j: (max(j["days_to_deadline"], 0), -j["rank"]))
     for job in closing[:5]:
         decide = "Tailor it now or pass." if job["status"] != "new" else "Decide now: use Tailor this one first, or pass."
         orders.append({"rank": 1 if soon(job) else 2, "kind": "Closing soon", "job_id": job["id"], "text": f"{job['company']}: {job['title']}",
                        "own": joined(_deadline_text(job), _history_text(job)), "detail": joined(_deadline_text(job), _history_text(job), decide)})
         listed.add(job["id"])
-    fresh = sorted((j for j in jobs if j["status"] == "new" and j["is_new"] and not j.get("pay_too_low") and j["id"] not in listed),
-                   key=lambda j: -j["rank"])
+    fresh = sorted((j for j in jobs if j["status"] == "new" and j["is_new"] and not j.get("pay_too_low") and j["id"] not in listed
+                    and not dealbreakers.holds(j)), key=lambda j: -j["rank"])
     for job in fresh[:3]:
         posted = {0: "today", 1: "yesterday"}.get(job["age_days"], f"{job['age_days']} days ago")
         orders.append({"rank": 3, "kind": "New listing", "job_id": job["id"],
@@ -569,7 +575,8 @@ def _places() -> list[dict[str, str]]:
     """Every Profile and Settings section, with the address that opens it, for the page's Go to box."""
     found = [{"label": step["label"], "where": f"Profile, {step['group']}", "tab": f"profile/{step['id']}"} for step in profile.STEPS]
     found += [{"label": section["label"], "where": "Settings", "tab": f"settings/{section['id']}"} for section in options.SECTIONS]
-    return found + [{"label": "Cities and industries", "where": "Settings", "tab": "settings/ranking"}]
+    return found + [{"label": "Cities and industries", "where": "Settings", "tab": "settings/ranking"},
+                    {"label": "Dealbreakers", "where": "Settings", "tab": "settings/dealbreakers"}]
 
 
 def _gaps_order(found: dict[str, Any]) -> list[dict[str, Any]]:
@@ -653,7 +660,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
-    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired" or "score".
+    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "dealbreaker" or
+    # "score".
     line, left = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries)
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
     for job in jobs:
@@ -748,6 +756,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # The [run] settings Being tailored explains the line by: how many drafts a run writes, the score one needs
         # unpicked, how many tries a failed one gets, whether a letter is written and how near a deadline is near.
         "run": _run_settings(cfg),
+        # Which of your dealbreakers are set, by key, so Being tailored can say where to set some when none are.
+        "dealbreakers_on": dealbreakers.on(cfg),
         # The currency [pay] compares ranges in, so the Prospects tab's lowest pay leaves another currency's alone.
         "pay_currency": pay.settings(cfg)["currency"],
         # This week's work search against the rule, for the rail. None until a rule and a claim_start are set.
@@ -1356,8 +1366,19 @@ def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def _settings_page() -> dict[str, Any]:
-    """Everything the Settings tab shows: how Pyrite runs, and the cities and industries to see first."""
-    return {**settings.view(), "options": options.view()}
+    """Everything the Settings tab shows: how Pyrite runs, the cities and industries to see first, and your dealbreakers."""
+    return {**settings.view(), "options": options.view(), "dealbreakers": dealbreakers.view()}
+
+
+def _save_dealbreakers(body: dict[str, Any]) -> dict[str, Any]:
+    dealbreakers.save(body)
+    return _settings_page()
+
+
+def _preview_dealbreakers(body: dict[str, Any]) -> dict[str, Any]:
+    """What the dealbreakers on the page would hold back now, saved or not. It writes nothing."""
+    with closing(connect()) as conn:
+        return dealbreakers.preview(conn, load_config(), body.get("dealbreakers"))
 
 
 def _save_settings(body: dict[str, Any]) -> dict[str, Any]:
@@ -1542,6 +1563,8 @@ PROFILE_WRITES = {
     "/api/settings/schedule": _change_schedule,
     "/api/settings/local-taxes": lambda body: options.save_local_taxes(body),
     "/api/settings/local-taxes/research": lambda body: options.research_local_taxes(body),
+    "/api/settings/dealbreakers": _save_dealbreakers,
+    "/api/settings/dealbreakers/preview": _preview_dealbreakers,
     "/api/facts": _save_facts,
     "/api/profile": _save_profile,
     "/api/profile/put-back": _put_back,
