@@ -1041,12 +1041,12 @@ class MailScan(MailBase):
 
     @staticmethod
     def stream(answer: str, tools: list[str], gmail: str | None, found: list[dict] | None = None,
-               calls: tuple[str, ...] = (), reads: dict[str, str] | None = None) -> str:
+               calls: tuple[str, ...] = (), reads: dict[str, str] | None = None, refused: str | None = None) -> str:
         """stream-json as Claude Code prints it: what the run started with, a Gmail search that found `found`, the text
         Gmail returned for each message read in `reads`, by id, then the result. `found` and `reads` default to the
         messages the answer lists and their bodies, as a run that copied them faithfully gives, and `calls` names any
         other tools the run called. A Gmail status of "" lists no connectors at all, as a start that hadn't loaded them
-        yet does."""
+        yet does. `refused` is an error Claude Code gave the search in place of its results, and then nothing is read."""
         servers = [{"name": "claude.ai Claude Docs", "status": "connected"}] if gmail != "" else []
         if gmail:
             servers.append({"name": "claude.ai Gmail", "status": gmail})
@@ -1064,8 +1064,8 @@ class MailScan(MailBase):
             {"id": entry["id"], "sender": f"{entry.get('from_name', '')} <{entry['from_address']}>", "toRecipients": ["me@example.com"],
              "ccRecipients": entry.get("cc", []), "subject": entry.get("subject", ""), "snippet": entry.get("snippet", "")}]}
             for entry in found]}
-        used = [("s1", mailcheck.GMAIL_TOOLS[0], {}, json.dumps(threads))] if mailcheck.GMAIL_TOOLS[0] in tools else []
-        if mailcheck.GMAIL_TOOLS[1] in tools:
+        used = [("s1", mailcheck.GMAIL_TOOLS[0], {}, refused or json.dumps(threads))] if mailcheck.GMAIL_TOOLS[0] in tools else []
+        if mailcheck.GMAIL_TOOLS[1] in tools and refused is None:
             used += [(f"r{n}", mailcheck.GMAIL_TOOLS[1], {"messageId": key, "messageFormat": "PLAIN_TEXT"},
                       json.dumps({"id": key, "plainTextBody": text})) for n, (key, text) in enumerate(reads.items())]
         used += [(f"x{n}", name, {}, "done") for n, name in enumerate(calls)]
@@ -1074,7 +1074,9 @@ class MailScan(MailBase):
             *({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": key, "name": name, "input": asked}]}}
               for key, name, asked, _ in used),
             *({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": key,
-                                                         "content": [{"type": "text", "text": text}]}]}} for key, _, _, text in used),
+                                                         "content": [{"type": "text", "text": text}],
+                                                         **({"is_error": True} if key == "s1" and refused else {})}]}}
+              for key, _, _, text in used),
             {"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}},
             {"type": "result", "subtype": "success", "result": answer, "num_turns": 1, "total_cost_usd": 0.02},
         ))
@@ -1189,6 +1191,34 @@ class MailScan(MailBase):
             self.assertEqual(run.call_count, 1)
             self.assertEqual(runs[-1], 0)  # Even an empty list read nothing without the tools.
             pause.assert_not_called()
+
+    SIGN_IN_AGAIN = 'MCP server "claude.ai Gmail" needs you to sign in again (run /mcp to re-authenticate)'
+
+    def test_a_gmail_connector_whose_sign_in_ran_out_after_it_started_is_named_and_not_started_again(self):
+        # Claude Code can list the connector as connected, its tools and all, and learn at the first call that its
+        # sign-in has run out. Claude's own account of it then isn't the message: what you need to do is.
+        said = json.dumps({"error": "The Gmail search failed because the connector needs you to sign in again."})
+        for answer in (said, "[]"):  # An empty list after a search that was turned away read nothing, so it's no good run either.
+            result, run, runs, pause = self.run_with_starts((answer, *self.GMAIL_UP, None, (), None, self.SIGN_IN_AGAIN))
+            self.assertEqual(result["state"], "error")
+            self.assertEqual(result["message"], mailcheck.SIGNED_OUT)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(runs[-1], 0)
+            pause.assert_not_called()
+        row = self.conn.execute("SELECT last_ok, last_error FROM source_status WHERE source_key = 'inbox:gmail'").fetchone()
+        self.assertIsNone(row["last_ok"])
+        self.assertIn("Reconnect it under Connectors", row["last_error"])
+
+    def test_only_a_gmail_call_claude_code_marked_failed_counts_as_signed_out(self):
+        # An email can say the same words. In a search's results they're its text, not a refusal, so the check goes on.
+        job = self.applied()
+        result, run, runs, pause = self.run_with_starts((json.dumps([exported(snippet=self.SIGN_IN_AGAIN)]), *self.GMAIL_UP))
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual([hit["job_id"] for hit in result["found"]], [job])
+        # A Gmail call that failed for some other reason is still reported in Claude's words.
+        said = json.dumps({"error": "Gmail returned a server error."})
+        result, run, runs, pause = self.run_with_starts((said, *self.GMAIL_UP, None, (), None, "Internal error"))
+        self.assertIn("in its words: “Gmail returned a server error”", result["message"])
 
     def test_a_run_gets_its_extra_settings_on_top_of_the_environment(self):
         script = "import os; print(os.environ.get('PYRITE_TEST_FLAG'), 'PATH' in os.environ)"

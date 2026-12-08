@@ -660,8 +660,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
-    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "dealbreaker" or
-    # "score".
+    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "dealbreaker",
+    # "score" or "stretch".
     line, left = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries)
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
     for job in jobs:

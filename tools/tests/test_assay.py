@@ -153,6 +153,18 @@ class FactChecker(unittest.TestCase):
         fine = {"warnings": [], "overlap": {"pct": 70, "covered": ["a"] * 7, "missing": ["b"] * 3}}
         self.assertEqual(checks.polish_requests(fine), [])
 
+    def test_skill_terms_are_named_as_the_posting_writes_them(self):
+        cfg = {"scoring": {"keywords": [[r"manag\w+ (a |the )?(team|engineers)", 2], ["robot", 4], [r"\bc\+\+", 4],
+                                        [r"\bv?llm|large language model", 5], ["firmware", 6]]}}
+        posting = "Managing a team of five. Robotics in C++ with LLMs. Firmware a plus."
+        overlap = checks.keyword_overlap("Built robots in C++.", posting, cfg)
+        # Not "managw+ (a " or "v?llm": the posting's own words, whole, with acronyms left as written.
+        self.assertEqual(overlap["missing"], ["managing a team", "LLMs", "firmware"])
+        self.assertEqual(overlap["covered"], ["robotics", "C++"])
+        self.assertEqual(overlap["pct"], 40)
+        # Without the optional group, the label is what's there.
+        self.assertEqual(checks.keyword_overlap("", "You will manage engineers.", cfg)["missing"], ["manage engineers"])
+
     def test_letter_date_can_be_any_day(self):
         errors, _ = checks.check_text(LETTER.replace("November 2, 2026", "December 17, 2026"), "letter", CFG, SOURCES, *LETTER_ROLE)
         self.assertEqual(errors, [])
