@@ -38,7 +38,8 @@ jobs:
           pyrite where
 
   test:
-    # The oldest Python Pyrite supports and the newest, on every system it's run on.
+    # The oldest Python Pyrite supports and the newest, on Linux and Windows. macOS gets only the newest: its hosted
+    # runners are often too busy to take a job, and each cell there is one more that can be cancelled waiting for one.
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     timeout-minutes: 20
     strategy:
@@ -46,6 +47,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.11", "3.14"]
+        exclude:
+          - os: macos-latest
+            python: "3.11"
         # One cell gets a browser, so the autofill tests run against the saved Workday page instead of skipping. It
         # judges coverage too, since it's where every optional test runs.
         include:
