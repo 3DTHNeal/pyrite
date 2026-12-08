@@ -69,6 +69,11 @@ RETRY_NOTE = ("\n\nYour last attempt wrote a tool call out as text instead of ma
 # after a pause, since a connector that was slow a moment ago is usually there on the next start.
 CONNECT_ENV = {"MCP_CONNECTION_NONBLOCKING": "false"}
 CONNECT_WAIT_SECONDS = 30
+CONNECTORS = "Connectors in the Claude desktop app or at claude.ai"
+SIGNED_OUT = f"Claude Code's Gmail connector needs signing in again, so no mail was read. Reconnect it under {CONNECTORS}."
+# How a Gmail call fails when the connector's sign-in has run out, as in `MCP server "claude.ai Gmail" needs you to sign
+# in again (run /mcp to re-authenticate)`, or, put another way, a connection that was invalidated and must be reconnected.
+SIGN_IN_AGAIN = re.compile(r"sign in again|re-?authenticat|re-?authori[sz]|invalidated|reconnect", re.I)
 MAX_LINKS = 50
 # A run reads back this far past the last good one, so a late-arriving message is still seen.
 OVERLAP_DAYS = 2
@@ -845,10 +850,22 @@ def prompt(companies: dict[str, set[str]], since: datetime) -> str:
     )
 
 
+def signed_out(answer: str) -> bool:
+    """Whether Gmail turned the run's calls away because the connector needs signing in again. Claude Code can list it
+    as connected, its tools and all, when the run starts, and learn otherwise only at the first call. Only a call
+    Claude Code marked as failed counts, so an email that says the same words can't stop the check."""
+    output = getattr(answer, "output", None)
+    return output is not None and any(
+        name in GMAIL_TOOLS and SIGN_IN_AGAIN.search(error) for name, error in claude_code.tool_errors(output))
+
+
 def missing_gmail(answer: str) -> tuple[str, bool]:
-    """Why a run started without the Gmail reading tools, and whether starting again could help. ("", False) when it
+    """Why a run had no use of the Gmail reading tools, and whether starting again could help. ("", False) when it
     had them, or when Claude Code didn't say what it started with. No connector, one that needs signing in again, and
     one whose tools go by other names all need you, not another start."""
+    if signed_out(answer):
+        # Whatever Claude made of it, even an empty list: a check that read nothing mustn't pass for one that found nothing.
+        return SIGNED_OUT, False
     init = getattr(answer, "init", None)
     tools = init.get("tools") if isinstance(init, dict) else None
     if not isinstance(tools, list):
@@ -862,11 +879,10 @@ def missing_gmail(answer: str) -> tuple[str, bool]:
         return "Claude Code hadn't loaded its connectors when the check started, so no mail was read.", True
     status = next((str(server.get("status") or "unknown") for server in servers
                    if "gmail" in str(server.get("name") or "").lower()), None)
-    where = "Connectors in the Claude desktop app or at claude.ai"
     if status is None:
-        return f"Claude Code has no Gmail connector, so no mail was read. Connect Gmail under {where}.", False
+        return f"Claude Code has no Gmail connector, so no mail was read. Connect Gmail under {CONNECTORS}.", False
     if status == "needs-auth":
-        return f"Claude Code's Gmail connector needs signing in again, so no mail was read. Reconnect it under {where}.", False
+        return SIGNED_OUT, False
     if status == "connected":
         return (f"Claude Code's Gmail connector is connected but doesn't offer {', '.join(missing)}, so no mail was read. "
                 "Its tools may have been renamed."), False
