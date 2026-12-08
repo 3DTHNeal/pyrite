@@ -1061,6 +1061,27 @@ class SweepRobustness(Discovery):
         stub_feed(None, [one, two])
         self.assertEqual(self.sweep()["new"], 2)
 
+    def test_a_board_taken_down_says_what_that_means_on_the_sources_tab(self):
+        gone = lambda: next(s for s in server.build_state(self.conn, self.cfg)["sources"] if s["source_key"] == "greenhouse:acme")["gone"]
+        missing = urllib.error.HTTPError("https://boards-api.greenhouse.io/v1/boards/acme/jobs", 404, "Not Found", {}, None)  # type: ignore[arg-type]
+        self.addCleanup(missing.close)
+        # A board that has never answered is most likely the wrong address.
+        stub_feed(None, error=missing)
+        self.sweep()
+        self.assertIn("No Greenhouse board answers at that address", gone())
+        # One that answered before and doesn't now was taken down, and the company may have moved its jobs.
+        stub_feed(None, [self.posting()])
+        self.sweep()
+        self.assertIsNone(gone())
+        stub_feed(None, error=missing)
+        self.sweep()
+        self.assertIn("any more, though one did before", gone())
+        self.assertIn("moved its jobs to another board", gone())
+        # Any other failure is only its error.
+        stub_feed(None, error=urllib.error.URLError("timed out"))
+        self.sweep()
+        self.assertIsNone(gone())
+
     def test_a_dropped_connection_is_retried(self):
         calls = []
 
@@ -1071,6 +1092,18 @@ class SweepRobustness(Discovery):
             with self.assertRaises(ConnectionResetError):
                 sources._request("https://x.test", retries=2)
         self.assertEqual(len(calls), 3)
+
+
+class BoardGone(unittest.TestCase):
+    def test_only_a_board_feed_saying_no_board_is_there_gets_the_hint(self):
+        for error in ("HTTPError: HTTP Error 404: Not Found", "HTTP Error 404: Not Found", "HTTPError: HTTP Error 410: Gone"):
+            with self.subTest(error):
+                self.assertIn("No Ashby board answers at that address", discover.gone_hint("ashby", error))
+                self.assertIn("Workday board answers at this address any more", discover.gone_hint("workday", error, True))
+        for kind, error in (("ashby", "HTTPError: HTTP Error 503: Service Unavailable"), ("ashby", "URLError: timed out"),
+                            ("ashby", "ValueError: job 404 has no title"), ("ashby", ""), ("inbox", "HTTP Error 404: Not Found")):
+            with self.subTest(kind=kind, error=error):
+                self.assertEqual(discover.gone_hint(kind, error, True), "")
 
 
 class HiddenTextOnEveryBoard(unittest.TestCase):
