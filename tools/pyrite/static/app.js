@@ -3339,20 +3339,27 @@ function workLogPanel(data) {
 function workRow(item, data) {
   const off = !data.editable;
   const small = (label, onclick, title) => h("button", { class: "btn small", type: "button", disabled: off, title, onclick }, label);
-  const from = item.source === "pyrite"
+  const takeOff = (title) => small("Take off", async () => {
+    try {
+      await api("/api/work-search/remove", { id: item.id });
+      workRemoved = item;
+      await loadWorkSearch();
+    } catch (err) {
+      $("worksearch-error").textContent = err.message;
+    }
+  }, title);
+  const job = item.source === "pyrite"
     ? h("button", { class: "linkish", type: "button", title: "Open the job this comes from", onclick: () => openJob(item.job_id) }, `Job ${item.job_id}`)
+    : null;
+  // One of Pyrite's own comes from its job, and the job is the place to put a status right. Take off is for what
+  // the job can't undo, such as an application marked sent by mistake.
+  const from = job
+    ? (off ? job : h("span", { class: "row-actions-inline" }, job,
+      takeOff("Take it off the record, such as an application marked sent by mistake. The job stays as it is. You can put it back")))
     : off ? h("span", { class: "muted", title: "Logged on this tab" }, "You")
     : h("span", { class: "row-actions-inline" },
       small("Change", () => { workEditing = item.id; renderWorkSearch(); $("work-log-panel").scrollIntoView({ block: "start" }); }),
-      small("Take off", async () => {
-        try {
-          await api("/api/work-search/remove", { id: item.id });
-          workRemoved = item;
-          await loadWorkSearch();
-        } catch (err) {
-          $("worksearch-error").textContent = err.message;
-        }
-      }, "Take it off the record. You can put it back"));
+      takeOff("Take it off the record. You can put it back"));
   const link = safeHref(item.contact);
   return h("tr", {},
     h("td", { class: "nowrap" }, dayName(item.day)),

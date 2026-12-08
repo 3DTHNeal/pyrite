@@ -22,6 +22,7 @@ from .store import (
     get_job,
     get_meta,
     load_config,
+    local_day,
     log_event,
     now,
     possible_replies,
@@ -506,7 +507,7 @@ def settle_gone(conn, cfg: dict[str, Any]) -> list[int]:
     for job in conn.execute("SELECT * FROM jobs WHERE status = 'applied' AND posting_closed_at IS NOT NULL").fetchall():
         if not waiting_on_gone(job) or job["id"] in flagged or (quiet_days_since(job["posting_closed_at"]) or 0) < days:
             continue
-        down = date.fromisoformat(job["posting_closed_at"][:10])
+        down = local_day(job["posting_closed_at"])
         set_status(conn, job["id"], "ghosted",
                    f"{AUTO_GHOSTED} on {down:%b} {down.day} and nothing came back in {days} days. "
                    "Reopen it if they get in touch.", cfg["run"]["follow_up_days"])

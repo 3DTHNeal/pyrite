@@ -79,6 +79,7 @@ from .store import (
     get_job,
     job_dict,
     load_config,
+    local_day,
     log_event,
     now,
     possible_replies,
@@ -387,7 +388,7 @@ def _deadline_text(job: dict[str, Any]) -> str:
 def _history_text(job: dict[str, Any]) -> str:
     same = job.get("same_title_applied")
     if same:
-        sent = date.fromisoformat(same["applied_at"][:10])
+        sent = local_day(same["applied_at"])
         return f"You applied for {same['title']} here on {sent:%b} {sent.day}: this may be another listing of it."
     if job.get("applied_here", 0) >= job.get("company_limit", DEFAULT_MAX_PER_COMPANY):
         return f"You've already applied here {job['applied_here']} times."

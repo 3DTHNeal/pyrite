@@ -30,6 +30,12 @@ from . import claude_code, nearby, outlook, score, store
 from .claude_code import NEW_GROUP, NO_WINDOW, ClaudeFailed, find_claude, sign_in_help
 
 TABLE = "work_search"
+# Pyrite's own activities you took off the record, by name and day.
+TAKEN_OFF_TABLE = "work_search_off"
+# The name of an activity Pyrite counts from a job, as the record shows it: the job's number, or the note's for outreach.
+PYRITE_ACTIVITY = re.compile(r"(?:applied|interview|outreach)-\d{1,9}")
+# The job's timeline event when one of its activities is taken off the record or put back.
+RECORD_EVENT = "work_search"
 # What an activity can be, as (its label, whether it's a contact with an employer). Most states count applications,
 # contacts and interviews as contacts with employers, and some ask for a few of those each week. A few also ask for some
 # of another kind, and count a skills test or take-home assignment among those, so it isn't a contact here.
@@ -205,7 +211,7 @@ def _outreach(detail: str, logged: date) -> tuple[date, str] | None:
 
 def _from_jobs(conn) -> list[dict[str, Any]]:
     """What Pyrite counts by itself: each application sent, each note you logged reaching out about one, and the day
-    each job moved to Interviewing."""
+    each job moved to Interviewing. Ones you took off the record are left out."""
     found: list[dict[str, Any]] = []
     for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at, interview_at FROM jobs "
                             "WHERE applied_at IS NOT NULL OR interview_at IS NOT NULL"):
@@ -228,7 +234,8 @@ def _from_jobs(conn) -> list[dict[str, Any]]:
         found.append({"source": "pyrite", "job_id": event["job_id"], "id": f"outreach-{event['id']}", "kind": "contact",
                       "day": read[0], "employer": event["company"], "position": event["title"], "method": "",
                       "contact": read[1].rstrip("."), "result": "", "note": ""})
-    return found
+    off = {(row["activity"], row["day"]) for row in conn.execute(f"SELECT activity, day FROM {TAKEN_OFF_TABLE}")}
+    return [item for item in found if (item["id"], item["day"].isoformat()) not in off]
 
 
 def _logged(conn) -> list[dict[str, Any]]:
@@ -320,13 +327,52 @@ def update(conn, row: Any, body: dict[str, Any], today: date | None = None) -> N
 
 
 def remove(conn, row: Any, undo: bool = False) -> None:
-    """Take an activity you logged off the record, or with `undo`, put it back. It's kept, so a mistake can be undone."""
+    """Take an activity off the record, or with `undo`, put it back. One you logged keeps its row, so a mistake can be
+    undone. One Pyrite counted from a job, named as the record names it ("applied-12"), is noted as taken off, and the
+    job's timeline says so: the job stays as it is, since an application marked sent can't be unsent."""
+    text = str(row or "").strip()
+    if PYRITE_ACTIVITY.fullmatch(text):
+        if undo:
+            _put_back(conn, text)
+        else:
+            _take_off(conn, text)
+        return
+    if not re.fullmatch(r"(?:logged-)?\d{1,9}", text):
+        raise ValueError(f"There's no activity {text or 'without a number'} on the record. Give the number of one you logged, "
+                         "or the name of one Pyrite counted as the record shows it, such as applied-12.")
     number = _row_id(row)
     changed = conn.execute(
         f"UPDATE {TABLE} SET removed_at = ? WHERE id = ? AND removed_at IS {'NOT ' if undo else ''}NULL",
         (None if undo else store.now(), number))
     if not changed.rowcount:
         raise ValueError(f"There's no activity {number} you logged{' and took off' if undo else ''}.")
+
+
+def _said(item: dict[str, Any]) -> str:
+    day: date = item["day"]
+    return f"“{KINDS[item['kind']][0]}” on {day:%b} {day.day}"
+
+
+def _take_off(conn, name: str) -> None:
+    item = next((i for i in _from_jobs(conn) if i["id"] == name), None)
+    if item is None:
+        raise ValueError(f"There's no activity {name} on the record.")
+    conn.execute(f"INSERT OR IGNORE INTO {TAKEN_OFF_TABLE} (activity, day, removed_at) VALUES (?, ?, ?)",
+                 (name, item["day"].isoformat(), store.now()))
+    store.log_event(conn, item["job_id"], RECORD_EVENT, f"Took {_said(item)} off the work search record. "
+                    f"`pyrite worksearch undo {name}` puts it back.")
+
+
+def _put_back(conn, name: str) -> None:
+    """The latest one taken off under this name, back on the record, if the job still has it."""
+    row = conn.execute(f"SELECT day FROM {TAKEN_OFF_TABLE} WHERE activity = ? ORDER BY removed_at DESC, day DESC LIMIT 1",
+                       (name,)).fetchone()
+    if row is None:
+        raise ValueError(f"There's no activity {name} you took off.")
+    conn.execute(f"DELETE FROM {TAKEN_OFF_TABLE} WHERE activity = ? AND day = ?", (name, row["day"]))
+    item = next((i for i in _from_jobs(conn) if i["id"] == name and i["day"].isoformat() == row["day"]), None)
+    if item is not None:
+        store.log_event(conn, item["job_id"], RECORD_EVENT, f"Put {_said(item)} back on the work search record.")
 
 
 # ---------- Weeks ----------

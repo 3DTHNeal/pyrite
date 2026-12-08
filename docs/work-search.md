@@ -42,7 +42,7 @@ Pyrite counts these from what it already has, so you don't log them twice:
 - **A contact with an employer**: each note you logged with **Reached out**, on the day it names, and to whoever you wrote it to.
 - **An interview**: the day a job moved to **Interviewing**.
 
-Each shows the job it came from, and opens it. To change one, change the job. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off.
+Each shows the job it came from, and opens it. To change one, change the job: moving a job back from **Interviewing**, as when the button was clicked by mistake, takes its interview off the record, and the key numbers stop counting it too. For what the job can't undo, such as an application marked sent by mistake, **Take off** beside it takes it off the record and leaves the job as it is. **Undo** puts it back, and the job's timeline says both. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off.
 
 ## Logging the rest
 
@@ -79,7 +79,7 @@ lists the rule and the last four weeks, with each activity and its number. `--we
 .venv/Scripts/python.exe tools/pyrite.py worksearch log --kind job_fair --employer "County job fair" --how "In person"
 ```
 
-logs an activity, today unless `--day` gives another. `--kind` is one of `application`, `contact` (the default), `interview`, `assessment` (a skills test or take-home), `job_fair`, `workshop`, `networking`, `post` (on a professional site), `resume` (a resume or profile updated), `listings` (job listings searched), `job_center` and `other`. `--position`, `--how`, `--contact`, `--result` and `--note` fill in the rest. `worksearch remove 3` takes activity 3 off, and `worksearch undo 3` puts it back.
+logs an activity, today unless `--day` gives another. `--kind` is one of `application`, `contact` (the default), `interview`, `assessment` (a skills test or take-home), `job_fair`, `workshop`, `networking`, `post` (on a professional site), `resume` (a resume or profile updated), `listings` (job listings searched), `job_center` and `other`. `--position`, `--how`, `--contact`, `--result` and `--note` fill in the rest. `worksearch remove 3` takes activity 3 off, and `worksearch undo 3` puts it back. One Pyrite counted is named in the list with its job, as `[job 12, applied-12]`, and `worksearch remove applied-12` takes it off by that name.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py worksearch export record.csv
