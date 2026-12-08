@@ -3711,10 +3711,13 @@ $("add-form").addEventListener("submit", async (e) => {
 });
 
 // Update available: shown when GitHub's main has code this copy of Pyrite lacks. The server asks GitHub at most once
-// an hour, so asking it often costs nothing.
+// an hour, so asking it often costs nothing. Restart to update: shown instead when Pyrite's code folder has changed
+// since the dashboard started, such as by `git pull`, and there's no update to do from here, which would restart it
+// anyway. A running dashboard keeps the Python it started with, while its pages are read from the folder.
 let updateInfo = null;
 const UPDATED = "pyrite-updated";  // What an update said, kept across the reload onto the new code.
 const commits = (n) => `${n} commit${n === 1 ? "" : "s"}`;
+const restartOnly = (info) => Boolean(info.moved) && !(info.available && !info.why_not);
 
 async function checkUpdate() {
   try {
@@ -3723,15 +3726,52 @@ async function checkUpdate() {
     return false;  // A check that failed shows nothing, and the next one tries again.
   }
   const button = $("update-open");
-  button.hidden = !updateInfo.available;
-  if (updateInfo.available) button.title = `GitHub's main has ${commits(updateInfo.behind)} this copy of Pyrite doesn't.`;
+  const { moved } = updateInfo;
+  button.hidden = !updateInfo.available && !moved;
+  button.textContent = restartOnly(updateInfo) ? "Restart to update" : "Update available";
+  button.title = restartOnly(updateInfo)
+    ? `Pyrite's code folder changed from ${moved.from} to ${moved.to} after the dashboard started, so it still runs ${moved.from}.`
+    : updateInfo.available ? `GitHub's main has ${commits(updateInfo.behind)} this copy of Pyrite doesn't.` : "";
   return true;
 }
 
 let updateSwitches = false;  // Whether the update the dialog is offering switches the code folder to main first.
+let updateRestarts = false;  // Whether the dialog offers only a restart, onto the code already in the folder.
 let updateGoing = false;  // Whether an update has been asked for and the page is still following it.
 
+// The dialog's buttons: `go` names the one that does it, which is hidden when `blocked`, and Check again shows instead.
+function updateButtons(go, blocked) {
+  $("update-go").hidden = blocked;
+  $("update-go").disabled = false;
+  $("update-go").textContent = go;
+  $("update-recheck").hidden = !blocked;
+  $("update-recheck").disabled = false;
+  $("update-cancel").disabled = false;
+  $("update-cancel").textContent = blocked ? "Close" : "Not now";
+  $("update-error").textContent = "";
+}
+
+function showRestart(info) {
+  const { from, to, why_not: whyNot } = info.moved;
+  $("update-title").textContent = "Restart Pyrite";
+  $("update-summary").textContent = `Pyrite's code folder changed from ${from} to ${to} after the dashboard started, so the `
+    + `dashboard still runs ${from}, and some of its pages may not work until it restarts.`;
+  fill($("update-changes"));
+  $("update-changes").hidden = true;
+  // An update that can't be done from here is still worth knowing about, though it isn't this dialog's to do.
+  const further = info.available && info.why_not ? ` GitHub's main is ahead of it too. ${info.why_not}` : "";
+  $("update-note").textContent = (whyNot || "Restarting runs the code in the folder now. Your workspace isn't touched.") + further;
+  $("update-note").classList.toggle("muted", !whyNot && !further);
+  updateButtons("Restart", Boolean(whyNot));
+}
+
 function showUpdate(info) {
+  updateRestarts = restartOnly(info);
+  if (updateRestarts) {
+    showRestart(info);
+    return;
+  }
+  $("update-title").textContent = "Update Pyrite";
   const span = `${info.current} to ${info.latest}`;
   const shown = info.changes.slice(0, 20);
   // Merges aren't listed, so a main that is ahead only by merging what this copy already has lists nothing.
@@ -3751,21 +3791,15 @@ function showUpdate(info) {
   $("update-note").textContent = note;
   // What stops the update is the one thing to read, so it isn't greyed like the description of a working one.
   $("update-note").classList.toggle("muted", !info.why_not);
-  $("update-go").hidden = Boolean(info.why_not);
-  $("update-go").disabled = false;
-  $("update-go").textContent = updateSwitches ? "Switch to main and update" : "Update and restart";
-  $("update-recheck").hidden = !info.why_not;
-  $("update-recheck").disabled = false;
-  $("update-cancel").disabled = false;
-  $("update-cancel").textContent = info.why_not ? "Close" : "Not now";
-  $("update-error").textContent = "";
+  updateButtons(updateSwitches ? "Switch to main and update" : "Update and restart", Boolean(info.why_not));
 }
 
 // Opening the dialog, and Check again in it, read the code folder again, so neither shows a branch or an edit that has
 // since gone. That takes a moment, so the last answer shows at once, with nothing to press until the new one is in.
 async function openUpdate() {
   const dialog = $("update-dialog");
-  if (!dialog.open && updateInfo && updateInfo.available) {
+  const offered = (info) => info && (info.available || info.moved);
+  if (!dialog.open && offered(updateInfo)) {
     showUpdate(updateInfo);
     dialog.showModal();
   }
@@ -3773,10 +3807,15 @@ async function openUpdate() {
   $("update-recheck").disabled = true;
   const answered = await checkUpdate();
   const info = updateInfo;
-  if (info && info.available) {
+  if (offered(info)) {
     showUpdate(info);
     if (!dialog.open) dialog.showModal();
-    if (!answered) $("update-error").textContent = "The dashboard didn't answer, so this is what it said last.";
+    if (!answered) {
+      // Nothing can be done through a dashboard that isn't answering, so the way on is to check again once it is.
+      $("update-error").textContent = "The dashboard didn't answer, so this is what it said last. Check again once it's back.";
+      $("update-go").disabled = true;
+      $("update-recheck").hidden = false;
+    }
     return;
   }
   if (dialog.open) dialog.close();
@@ -3903,7 +3942,8 @@ $("update-go").addEventListener("click", async () => {
   $("update-go").disabled = true;
   $("update-cancel").disabled = true;
   $("update-error").textContent = "";
-  $("update-note").textContent = "Updating. This takes a minute or so if packages need installing.";
+  const restart = updateRestarts;
+  $("update-note").textContent = restart ? "Restarting the dashboard…" : "Updating. This takes a minute or so if packages need installing.";
   // Either way the update on offer is over, so the button for it goes and the dialog can be closed.
   const over = (note, error, recheck) => {
     updateGoing = false;
@@ -3917,25 +3957,30 @@ $("update-go").addEventListener("click", async () => {
   };
   let done;
   try {
-    done = await api("/api/update", { switch: updateSwitches });
+    done = restart ? await api("/api/restart", {}) : await api("/api/update", { switch: updateSwitches });
   } catch (err) {
     // What refused it may have changed what the update would do, so the way on is to check again, not to repeat it.
     over("", err.message, true);
     return;
   }
+  if (restart && !done.restarting) {
+    over("This dashboard can't restart itself, so stop it and start it again to run the new code.", "", false);
+    return;
+  }
   const moved = done.switched ? "Pyrite's code folder was switched to main, and updated" : "Pyrite was updated";
-  const said = `${moved} from ${done.from} to ${done.to}.${done.packages ? ` ${done.packages}` : ""}`;
+  const said = restart ? `The dashboard restarted on ${done.to}, the code in Pyrite's folder.`
+    : `${moved} from ${done.from} to ${done.to}.${done.packages ? ` ${done.packages}` : ""}`;
   if (!done.restarting) {
     over(`${said} Restart the dashboard to run the new code.`, "", false);
     return;
   }
-  $("update-note").textContent = `${said} Restarting the dashboard…`;
+  if (!restart) $("update-note").textContent = `${said} Restarting the dashboard…`;
   try { sessionStorage.setItem(UPDATED, said); } catch (err) { /* The toast after the reload is a nicety. */ }
   try {
-    await waitForRestart(done.server);
+    await waitForRestart(done.server, restart ? "The dashboard stopped to restart" : undefined);
   } catch (err) {
-    // The code has moved and no dashboard is answering, so there is nothing here to check again or repeat.
-    over(said, err.message, false);
+    // The dashboard has stopped and no new one is answering, so there is nothing here to check again or repeat.
+    over(restart ? "" : said, err.message, false);
   }
 });
 
