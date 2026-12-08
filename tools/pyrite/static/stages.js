@@ -12,7 +12,8 @@ const stagePages = {};
 // A stage's page. def.render(ctx) returns its content as a node or a list of nodes, drawn under the page's heading.
 // def.lede(ctx), optional, is the line beside the heading: what this stage is and what to do with it, in a few words.
 // def.actions(ctx), optional, gives buttons for the heading's right, such as a run that covers the whole stage.
-// def.empty, optional, is what the page says when no job is at the stage; without it, render() is called anyway.
+// def.empty, optional, is what the page says when no job is at the stage; without it, render() is called anyway. As a
+// function of ctx it may give "", which has render() draw the page all the same, such as Offer's after you take one.
 //
 // ctx.jobs are the jobs at the stage, in the server's order, and ctx.state the whole state. ctx.memo is the page's
 // own object, kept while the page is open, for what you've folded, sorted or picked. ctx.redraw() draws it again.
@@ -52,6 +53,7 @@ function renderStage(force = false) {
   // Scrolling and focus stay where they were: a redraw is the same page with fresher numbers.
   const at = window.scrollY;
   const focused = stageFocusKey(root);
+  const empty = !ctx.jobs.length && def.empty ? (typeof def.empty === "function" ? def.empty(ctx) : def.empty) : "";
   fill(root,
     h("div", { class: "view-head stage-head" },
       stageIcon(icon, 48, ctx.jobs.length ? "" : "faded"),
@@ -61,7 +63,7 @@ function renderStage(force = false) {
       def.lede ? h("p", { class: "stage-lede" }, def.lede(ctx)) : null,
       def.actions ? h("div", { class: "row stage-actions" }, def.actions(ctx)) : null),
     stageSwitcher(),
-    !ctx.jobs.length && def.empty ? emptyState(icon, typeof def.empty === "function" ? def.empty(ctx) : def.empty) : def.render(ctx));
+    empty ? emptyState(icon, empty) : def.render(ctx));
   window.scrollTo(0, at);
   stageRefocus(root, focused);
 }

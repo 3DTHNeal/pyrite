@@ -1,0 +1,381 @@
+"""Offers: the terms you write down, taking one, and wrapping up the search it ends."""
+import json
+import re
+import sqlite3
+import threading
+import unittest
+import unittest.mock as mock
+from datetime import date
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+from support import CFG, Base
+
+from pyrite import demo, offers, outcomes, server, store, worksearch
+
+TERMS = {"base": "158,000", "per": "year", "bonus": "10% annual target", "equity": "None", "start": "2027-01-05", "answer_by": "2026-12-14"}
+
+
+class Clean(unittest.TestCase):
+    """What the Offer page sends is checked before it's kept: nothing is stored some other way than it was given."""
+
+    def test_terms_are_kept_as_given_without_the_empty_ones(self):
+        self.assertEqual(offers.clean({**TERMS, "bonus": "  10%   annual  target "}, "USD"),
+                         {"base": 158000, "per": "year", "currency": "USD", "bonus": "10% annual target", "equity": "None",
+                          "start": "2027-01-05", "answer_by": "2026-12-14"})
+        self.assertEqual(offers.clean({"base": "$158k", "currency": "cad"}, "USD"), {"base": 158000, "per": "year", "currency": "CAD"})
+        self.assertEqual(offers.clean({"base": 76.5, "per": "hour"}, "EUR"), {"base": 76.5, "per": "hour", "currency": "EUR"})
+        # A period with no base says nothing.
+        self.assertEqual(offers.clean({"equity": "4,000 RSUs", "per": "hour"}, "USD"), {"equity": "4,000 RSUs"})
+        self.assertIsNone(offers.clean({key: "" for key in TERMS}, "USD"))
+        self.assertIsNone(offers.clean({}, "USD"))
+
+    def test_anything_that_cant_be_kept_as_it_is_is_refused(self):
+        for raw, said in (
+            ({"base": "75"}, "looks like an hourly rate"),
+            ({"base": "about 150"}, "isn't a number"),
+            ({"base": -5}, "positive"),
+            ({"base": 0}, "positive"),
+            ({"base": True}, "should be a number"),
+            ({"base": float("inf")}, "positive"),
+            ({"base": 150000, "per": "week"}, "by the year or by the hour"),
+            ({"base": 150000, "currency": "dollars"}, "three-letter code"),
+            ({"start": "2027-02-30"}, "isn't a day on the calendar"),
+            ({"answer_by": "12/14/2026"}, "Give it as YYYY-MM-DD"),
+            ({"answer_by": "20261214"}, "Give it as YYYY-MM-DD"),
+            ({"bonus": "x" * 121}, "at most 120 characters"),
+            ({"equity": 4000}, "should be text"),
+            ({"salary": "150000"}, "no field called 'salary'"),
+        ):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, re.escape(said)):
+                offers.clean(raw, "USD")
+        with self.assertRaisesRegex(ValueError, "set of fields"):
+            offers.clean(["base", 150000], "USD")
+
+    def test_a_year_and_a_line(self):
+        self.assertEqual(offers.yearly({"base": 82, "per": "hour"}), 82 * 2080)
+        self.assertEqual(offers.yearly({"base": 158000, "per": "year"}), 158000)
+        self.assertIsNone(offers.yearly({"bonus": "10%"}))
+        self.assertIsNone(offers.yearly(None))
+        self.assertEqual(offers.summary(offers.clean(TERMS, "USD")),
+                         "Base $158,000 a year; bonus 10% annual target; equity None; starting Jan 5, 2027; answer by Dec 14, 2026.")
+        self.assertEqual(offers.summary({"base": 82.5, "per": "hour", "currency": "CAD"}), "Base CAD 82.50 an hour.")
+        self.assertEqual(offers.summary(None), "Cleared the offer's terms.")
+
+
+class Offered(Base):
+    def offer(self, **kw):
+        job = self.add(**kw)
+        store.set_status(self.conn, job, "applied")
+        store.set_status(self.conn, job, "offer")
+        return job
+
+    def act(self, job, **body):
+        server.apply_action(self.conn, job, body, CFG)
+
+    def shown(self, job):
+        return next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)
+
+
+class Terms(Offered):
+    def test_terms_are_kept_with_the_job_and_logged_in_its_timeline(self):
+        job = self.offer()
+        self.act(job, action="offer_terms", terms=TERMS)
+        self.assertEqual(self.shown(job)["offer_terms"]["base"], 158000)
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["offer_terms"]["answer_by"], "2026-12-14")
+        logged = self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'offer_terms'", (job,)).fetchone()[0]
+        self.assertTrue(logged.startswith("Base $158,000 a year;"))
+        # Saving nothing clears them.
+        self.act(job, action="offer_terms", terms={})
+        self.assertIsNone(self.shown(job)["offer_terms"])
+
+    def test_only_an_offer_or_the_one_you_took_has_terms(self):
+        job = self.add()
+        store.set_status(self.conn, job, "interviewing")
+        with self.assertRaisesRegex(ValueError, "Log the offer first"):
+            self.act(job, action="offer_terms", terms=TERMS)
+        store.set_status(self.conn, job, "offer")
+        store.set_status(self.conn, job, "accepted")
+        self.act(job, action="offer_terms", terms=TERMS)  # What you agreed can still be written down.
+        self.assertEqual(self.shown(job)["offer_terms"]["bonus"], "10% annual target")
+
+    def test_the_answer_by_date_is_the_next_step_unless_you_set_your_own(self):
+        job = self.offer()
+        self.act(job, action="offer_terms", terms=TERMS)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["next_action"], row["next_action_date"]), (offers.ANSWER_STEP, "2026-12-14"))
+        # A later date moves it, and taking the date away takes the step with it.
+        self.act(job, action="offer_terms", terms={**TERMS, "answer_by": "2026-12-18"})
+        self.assertEqual(store.get_job(self.conn, job)["next_action_date"], "2026-12-18")
+        self.act(job, action="offer_terms", terms={**TERMS, "answer_by": ""})
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["next_action"], row["next_action_date"]), ("", None))
+        # A step of your own stays as you set it.
+        self.act(job, action="next_action", text="Ask for a higher base", date="2026-12-10")
+        self.act(job, action="offer_terms", terms=TERMS)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["next_action"], row["next_action_date"]), ("Ask for a higher base", "2026-12-10"))
+
+    def test_terms_that_cant_be_read_count_as_none(self):
+        job = self.offer()
+        self.conn.execute("UPDATE jobs SET offer_terms = 'not json' WHERE id = ?", (job,))
+        self.assertIsNone(self.shown(job)["offer_terms"])
+        self.assertIsNone(offers.read(store.get_job(self.conn, job)))
+        self.act(job, action="offer_terms", terms=TERMS)  # Writing them again replaces them.
+        self.assertEqual(offers.read(store.get_job(self.conn, job))["start"], "2027-01-05")
+
+    def test_an_older_database_gains_the_column(self):
+        path = Path(self.tmp.name) / "old.db"
+        store.connect(path).close()
+        old = sqlite3.connect(path)
+        old.execute("ALTER TABLE jobs DROP COLUMN offer_terms")
+        old.commit()
+        old.close()
+        conn = store.connect(path)
+        try:
+            self.assertIn("offer_terms", {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")})
+        finally:
+            conn.close()
+
+
+class Accepting(Offered):
+    def test_only_an_offer_can_be_accepted(self):
+        job = self.add()
+        store.set_status(self.conn, job, "interviewing")
+        with self.assertRaisesRegex(ValueError, "Only an offer can be accepted"):
+            self.act(job, action="accept")
+        # Nor from the status action, which sets only what the panel's own buttons set.
+        with self.assertRaisesRegex(ValueError, "can't be set from the dashboard"):
+            self.act(job, action="status", status="accepted")
+
+    def test_accepting_closes_the_offer_and_no_other_job(self):
+        job = self.offer()
+        other = self.add(source_id="2")
+        store.set_status(self.conn, other, "applied")
+        self.act(job, action="next_action", text=offers.ANSWER_STEP, date="2026-12-14")
+        self.act(job, action="accept", note="Start Jan 5.")
+        row = store.get_job(self.conn, job)
+        self.assertEqual(row["status"], "accepted")
+        self.assertTrue(row["closed_out_at"] and row["offer_at"])
+        self.assertEqual((row["next_action"], row["next_action_date"]), ("", None))
+        self.assertEqual(store.get_job(self.conn, other)["status"], "applied")
+        state = server.build_state(self.conn, CFG)
+        self.assertEqual(state["taken"], job)
+        self.assertIn({"label": "accepted", "count": 1}, state["closed"])
+        self.assertEqual((state["stats"]["offers"], state["stats"]["accepted"]), (1, 1))
+        self.assertEqual(self.shown(job)["closing_note"], "Start Jan 5.")
+        self.assertIn(job, {j["id"] for j in state["jobs"] if j["status"] in server.CLOSED_STATUSES})
+
+    def test_reopening_puts_it_back_at_offer_with_its_answer_step(self):
+        job = self.offer()
+        self.act(job, action="offer_terms", terms=TERMS)
+        self.act(job, action="accept")
+        self.act(job, action="reopen")
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["closed_out_at"]), ("offer", None))
+        self.assertEqual((row["next_action"], row["next_action_date"]), (offers.ANSWER_STEP, "2026-12-14"))
+        self.assertIsNone(server.build_state(self.conn, CFG)["taken"])
+
+    def test_set_by_hand_it_still_counts_as_an_offer_heard_back(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        store.set_status(self.conn, job, "accepted")  # As `pyrite status <id> accepted` does.
+        row = store.get_job(self.conn, job)
+        self.assertTrue(row["offer_at"] and row["response_at"] and row["closed_out_at"])
+
+    def test_the_rest_of_pyrite_reads_it_as_the_offer_you_took(self):
+        job = self.offer(app_folder="", company="Initech")
+        self.act(job, action="accept")
+        found = [entry for entry in worksearch._from_jobs(self.conn) if entry["job_id"] == job]
+        self.assertEqual({entry["result"] for entry in found}, {"Hired"})
+        heard = outcomes.history(self.conn, Path(self.tmp.name), date.today())
+        self.assertEqual([(entry["company"], entry["answer"]) for entry in heard], [("Initech", "interview")])
+
+
+class WrapUp(Offered):
+    def setUp(self):
+        super().setUp()
+        self.taken = self.offer(company="Wonka")
+        self.jobs = {}
+        for at, status in enumerate(("applied", "responded", "interviewing", "offer", "shortlisted", "needs_fix", "ready", "new", "rejected"), 2):
+            self.jobs[status] = job = self.add(source_id=str(at), company=f"Co {status}")
+            if status in offers.IN_PLAY or status == "rejected":
+                store.set_status(self.conn, job, "applied")
+            store.set_status(self.conn, job, status)
+        self.act(self.taken, action="accept")
+
+    def status(self, job):
+        return store.get_job(self.conn, job)["status"]
+
+    def test_the_applications_in_play_are_withdrawn_with_a_note_naming_the_offer(self):
+        self.act(self.taken, action="wrap_up", which="applications")
+        for status, job in self.jobs.items():
+            with self.subTest(status=status):
+                self.assertEqual(self.status(job), "withdrawn" if status in offers.IN_PLAY else status)
+        notes = {j["id"]: j["closing_note"] for j in server.build_state(self.conn, CFG)["jobs"]}
+        self.assertEqual(notes[self.jobs["interviewing"]], "Took the offer from Wonka.")
+        self.assertEqual(self.status(self.taken), "accepted")
+
+    def test_the_drafts_are_passed_on_and_each_can_be_put_back(self):
+        closed = offers.wrap_up(self.conn, self.taken, "drafts")
+        self.assertEqual(closed, 3)
+        for status in offers.UNSENT:
+            with self.subTest(status=status):
+                self.assertEqual(self.status(self.jobs[status]), "passed")
+                self.assertTrue(server.job_detail(self.conn, self.jobs[status], CFG)["can_unpass"])
+        self.assertEqual((self.status(self.jobs["new"]), self.status(self.jobs["applied"])), ("new", "applied"))
+        self.act(self.jobs["ready"], action="unpass")
+        self.assertEqual(self.status(self.jobs["ready"]), "ready")
+
+    def test_only_after_taking_an_offer(self):
+        with self.assertRaisesRegex(ValueError, "isn't taken"):
+            self.act(self.jobs["offer"], action="wrap_up", which="applications")
+        with self.assertRaisesRegex(ValueError, "still in play, or the drafts"):
+            self.act(self.taken, action="wrap_up", which="everything")
+
+    def test_the_to_do_list_says_whats_left_until_its_done(self):
+        def wrap():
+            return [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Wrap up"]
+
+        [order] = wrap()
+        self.assertEqual((order["tab"], order["job_id"], order["text"]), ("pipeline/offer", None, "You took the offer from Wonka"))
+        self.assertEqual(order["detail"], "4 applications are still in play and 3 drafts haven't been sent. Tell each employer you're "
+                                          "withdrawing, then record it on the Offer page.")
+        self.act(self.taken, action="wrap_up", which="applications")
+        self.assertEqual(wrap()[0]["detail"], "3 drafts haven't been sent. Pass on them on the Offer page.")
+        self.act(self.taken, action="wrap_up", which="drafts")
+        self.assertEqual(wrap(), [])
+        self.assertIn("Wrap up", server.INBOX_CAUSES)
+
+    def test_the_offer_stands_until_you_apply_somewhere_again(self):
+        # The applications from before it was taken don't count, however close: they were part of the search it ended.
+        self.assertEqual(server.build_state(self.conn, CFG)["taken"], self.taken)
+        self.conn.execute("UPDATE jobs SET applied_at = '2999-01-01T00:00:00+00:00' WHERE id = ?", (self.jobs["applied"],))
+        state = server.build_state(self.conn, CFG)
+        self.assertIsNone(state["taken"])
+        self.assertEqual([o for o in state["orders"] if o["kind"] == "Wrap up"], [])
+
+
+class Shown(unittest.TestCase):
+    """The page names the new status everywhere a status is named."""
+
+    def test_every_closed_status_has_a_label_a_filter_and_an_icon(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        labels = set(re.findall(r"(\w+): \"", re.search(r"const CLOSED_LABELS = \{(.*?)\};", script, re.S).group(1)))
+        icons = set(re.findall(r"(\w+): \"", re.search(r"const STAGE_ICONS = \{(.*?)\};", script, re.S).group(1)))
+        page = (server.STATIC / "index.html").read_text(encoding="utf-8")
+        filters = set(re.findall(r'<option value="(\w+)">', re.search(r'<select id="archive-outcome".*?</select>', page, re.S).group(0)))
+        self.assertEqual(labels, set(server.CLOSED_STATUSES))
+        self.assertEqual(filters, set(server.CLOSED_STATUSES))
+        self.assertEqual(icons, set(store.STATUSES))
+
+
+class Demo(Base):
+    def test_the_demo_offer_has_its_terms_written_down(self):
+        demo.load(self.conn, CFG)
+        row = self.conn.execute("SELECT * FROM jobs WHERE company = 'Wonka Industries'").fetchone()
+        terms = offers.read(row)
+        self.assertEqual((row["status"], terms["base"], terms["per"]), ("offer", 158000, "year"))
+        self.assertEqual(terms["answer_by"], row["next_action_date"])
+        self.assertEqual(offers.clean(terms, "USD"), terms)  # The page could have saved them as they are.
+
+
+# What the Offer page shows: its cards, the terms table's columns and rows, and what the lede says.
+OFFER_SHOWN = """() => ({
+  cards: [...document.querySelectorAll("#stage-page .offer-card")].map((c) => c.querySelector(".offer-co").textContent),
+  columns: [...document.querySelectorAll("#stage-page .offer-compare thead th")].map((th) => th.querySelector(".offer-co").textContent),
+  rows: [...document.querySelectorAll("#stage-page .offer-compare tbody th")].map((th) => th.textContent),
+  lede: document.querySelector("#stage-page .stage-lede").textContent,
+  sections: [...document.querySelectorAll("#stage-page .stage-section > h3")].map((h) => h.textContent),
+  wider: document.documentElement.scrollWidth - window.innerWidth,
+})"""
+
+
+class OfferPage(Base):
+    """The Offer page in a browser, on the demo: two offers compared, then one taken and the search wrapped up."""
+
+    def browse(self, look):
+        """`look(browser, base)` against the dashboard serving this test's database, as it stands."""
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        self.conn.commit()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
+        try:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    return look(browser, f"http://127.0.0.1:{httpd.server_address[1]}")
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def id_of(self, company):
+        return self.conn.execute("SELECT id FROM jobs WHERE company = ?", (company,)).fetchone()[0]
+
+    def test_two_offers_are_compared_and_taking_one_wraps_up_the_rest(self):
+        demo.load(self.conn, CFG)
+        second = self.id_of("Contoso Machines")
+        store.set_status(self.conn, second, "offer")
+        self.conn.execute("UPDATE jobs SET offer_terms = ? WHERE id = ?", (json.dumps({"base": 82, "per": "hour", "currency": "USD"}), second))
+        errors: list[str] = []
+
+        def look(browser, base):
+            seen = {}
+            for width, height in ((1440, 900), (375, 812)):
+                page = browser.new_page(viewport={"width": width, "height": height})
+                page.on("pageerror", lambda err: errors.append(str(err)))
+                page.goto(f"{base}/#pipeline/offer")
+                page.wait_for_selector("#stage-page .offer-compare")
+                seen[width] = page.evaluate(OFFER_SHOWN)
+                page.close()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(f"{base}/#pipeline/offer")
+            card = page.locator(".offer-card", has_text="Wonka Industries")
+            card.locator("summary", has_text="Accept this offer").click()
+            card.locator("input[aria-label^='A note on taking']").fill("Start in January.")
+            card.locator("button", has_text="Accept").click()
+            page.wait_for_selector("#stage-page .offer-taken")
+            seen["taken"] = page.evaluate(OFFER_SHOWN)
+            page.click("#stage-page button:text-is('Withdraw from all 4')")
+            page.wait_for_selector("#stage-page :text('every application you sent is closed')")
+            page.click("#stage-page button:text-is('Pass on all 4')")
+            page.wait_for_selector("#stage-page .stage-lede:text('Nothing else is open.')")
+            page.goto(f"{base}/#todo")
+            page.wait_for_selector("#orders li", state="attached")
+            seen["kinds"] = page.evaluate("() => [...document.querySelectorAll('.order .kind, .group-toggle .kind')].map((k) => k.firstChild.textContent)")
+            page.close()
+            return seen
+
+        seen = self.browse(look)
+        self.assertEqual(errors, [])
+        for width in (1440, 375):
+            with self.subTest(width=width):
+                self.assertEqual(sorted(seen[width]["cards"]), ["Contoso Machines", "Wonka Industries"])
+                self.assertEqual(sorted(seen[width]["columns"]), ["Contoso Machines", "Wonka Industries"])
+                self.assertEqual(seen[width]["rows"], ["Base pay", "Bonus", "Equity", "Start date", "Answer by", "Posted range"])
+                self.assertEqual(seen[width]["sections"][:3], ["Terms", "Pay", "Side by side"])
+                self.assertLessEqual(seen[width]["wider"], 0)
+        self.assertEqual(seen["taken"]["cards"], ["Wonka Industries"])
+        self.assertTrue(seen["taken"]["lede"].startswith("You took the offer from Wonka Industries, starting "))
+        self.assertEqual(seen["taken"]["sections"], ["Still in play", "Drafts not sent", "The daily run"])
+        self.assertNotIn("Wrap up", seen["kinds"])
+        statuses = dict(self.conn.execute("SELECT company, status FROM jobs"))
+        self.assertEqual(statuses["Wonka Industries"], "accepted")
+        self.assertEqual({statuses[c] for c in ("Contoso Machines", "Tyrell Systems", "Acme Robotics", "Sirius Cybernetics")}, {"withdrawn"})
+        self.assertEqual({statuses[c] for c in ("Initech Controls", "Stark Dynamics", "Globex Automation", "Wayne Aerospace")}, {"passed"})
+        note = self.conn.execute("SELECT detail FROM events WHERE kind = 'accepted'").fetchone()[0]
+        self.assertEqual(note, "Start in January.")
+
+
+if __name__ == "__main__":
+    unittest.main()
