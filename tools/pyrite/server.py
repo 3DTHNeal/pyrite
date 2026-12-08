@@ -739,6 +739,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
     for source in source_rows:
         out = discover.left_out(source)
         source.update(left_out=sum(out.values()), left_out_why=words.left_out(out))
+        if source["source_key"] == mail.SOURCE_KEY and source["last_error"]:
+            # A Gmail connector that needs you: what to do, and a link to where it's done.
+            source["help"] = mail.connector_help(source["last_error"])
     if last_run:
         out = last_run["stats"].get("left_out") or {}  # A check from before these were counted has none.
         last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out)}

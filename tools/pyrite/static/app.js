@@ -311,6 +311,20 @@ const sourceLabel = (source) => {
 };
 const openSourcesLink = () => h("button", { class: "linkish", type: "button",
   onclick: () => { toggleStatus(false); showTab("sources"); } }, "Open Sources");
+// A link to where a connector is mended, as the server names it. Only an http or https address becomes a link.
+const outsideLink = (link) => (link && safeHref(link.href)
+  ? h("a", { class: "btn small", href: link.href, target: "_blank", rel: "noopener noreferrer" }, link.label) : null);
+// What to do when Gmail's connector needs you, under its error on the Sources tab: the steps, where to take them,
+// and a check to run once they're done. A check reads the boards too, as every mail check does.
+function connectorHelp(help) {
+  const busy = ((state.tasks || {}).sweep || {}).state === "running";
+  const why = notReady("sweep");
+  return h("div", { class: "connector-help" },
+    h("p", {}, help.steps),
+    h("div", { class: "part-actions" }, outsideLink(help.link),
+      h("button", { class: "btn small", type: "button", disabled: busy || Boolean(why), title: why || null,
+        onclick: () => startRun("sweep") }, busy ? "Checking…" : "Check mail and boards")));
+}
 
 function renderSweep() {
   const run = state.last_run;
@@ -1045,7 +1059,7 @@ function renderSources() {
     h("tbody", {}, rows.map((r) => h("tr", {},
       h("td", {}, h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
       h("td", {}, r.company),
-      h("td", {}, r.last_error ? `${r.source_key}: ${r.last_error}` : r.source_key, leftOut(r)),
+      h("td", {}, r.last_error ? `${r.source_key}: ${r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null),
       h("td", { class: "num" }, r.last_count),
       h("td", {}, ago(r.last_ok) || "Never")))));
   renderUsage();
@@ -1238,7 +1252,7 @@ function drawSettingsStatus(status, error) {
       h("p", { class: "what" }, pill(tone, label), h("span", {}, found.what)),
       found.fix ? h("p", { class: "fix muted" }, withCode(found.fix)) : null,
       found.last_ok ? h("p", { class: "muted hint" }, `Mail was last read without trouble ${ago(found.last_ok)}.`) : null,
-      again);
+      outsideLink(found.link), again);
   }
 }
 
