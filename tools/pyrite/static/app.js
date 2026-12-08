@@ -1979,10 +1979,36 @@ function showKept() {
   }
 }
 
+// The dashboard that answered this page's first fresh state, and the commit it started on. One that answers later with
+// another has restarted, such as after it installed an update automatically, and its code may not match this page's
+// scripts, so the page reloads onto it.
+let pageServer = null;
+let pageCode = null;
+
+// Whether the page is reloading onto a restarted dashboard. Not while you have changes you haven't saved or a dialog
+// open, which a reload would lose: the next refresh tries again. Nor while the page follows a restart of its own.
+function followRestart(fresh) {
+  if (!fresh.server) return false;
+  if (pageServer === null) {
+    pageServer = fresh.server;
+    pageCode = fresh.code;
+    return false;
+  }
+  if (fresh.server === pageServer || updateGoing || setupGoing) return false;
+  if (dirtyParts.size || factsOpen || drafts.size || profilePending || document.querySelector("dialog[open]")) return false;
+  if (fresh.code && pageCode && fresh.code !== pageCode) {
+    const said = `The dashboard restarted on newer code, from ${pageCode} to ${fresh.code}, so the page reloaded.`;
+    try { sessionStorage.setItem(UPDATED, said); } catch (err) { /* The toast after the reload is a nicety. */ }
+  }
+  location.reload();
+  return true;
+}
+
 async function refresh() {
   try {
     state = await api("/api/state");
     keptAt = null;
+    if (followRestart(state)) return;
     render();
     keepState();
   } catch (err) {

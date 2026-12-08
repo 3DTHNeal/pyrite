@@ -294,6 +294,9 @@ reach_out = true
 # Whether the dashboard asks GitHub, once an hour, for a newer Pyrite, and shows Update available when there is one.
 # False never asks: update with `git pull` instead.
 check_updates = true
+# Whether the dashboard installs an update it finds without waiting for you, once no run is going, and restarts on
+# it. False leaves it to Update available. It does nothing while check_updates is false.
+auto_update = false
 
 [inbox]
 # How far back `pyrite inbox` reads mail. Only mail since you applied can match.

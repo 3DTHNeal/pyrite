@@ -180,6 +180,12 @@ def remember_start(repo: Path = CODE_ROOT) -> None:
         pass
 
 
+def started(repo: Path = CODE_ROOT) -> str | None:
+    """The short commit remember_start() noted as the code this dashboard runs, or None if it noted none."""
+    noted = _started.get(str(repo))
+    return noted[1] if noted else None
+
+
 def moved(repo: Path = CODE_ROOT) -> dict[str, str] | None:
     """The commit this dashboard started on and the one checked out now, `from` and `to`, when they differ, or None.
 

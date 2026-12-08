@@ -243,6 +243,17 @@ class HowPyriteRuns(SettingsBase):
         self.assertIsNone(self.shown("claude.effort")["value"])
         self.assertNotIn("table", self.shown("claude.model"))
 
+    def test_updates_are_installed_automatically_only_once_you_turn_that_on(self):
+        self.assertIs(self.shown("dashboard.auto_update")["value"], False)
+        self.assertFalse(server.auto_updates_on(store.load_config()))
+        self.save(dashboard__auto_update=True)
+        self.assertIs(store.load_config()["dashboard"]["auto_update"], True)
+        self.assertTrue(server.auto_updates_on(store.load_config()))
+        # Turning off asking GitHub turns this off too, without changing what it says.
+        self.save(dashboard__check_updates=False)
+        self.assertFalse(server.auto_updates_on(store.load_config()))
+        self.assertIs(self.shown("dashboard.auto_update")["value"], True)
+
     def test_a_save_sets_the_keys_it_names_and_leaves_every_other_line_alone(self):
         self.save(claude__model="opus", claude__effort="high", run__tailor_per_day=3, dashboard__reach_out=False, inbox__source="gmail")
         text, cfg = self.text(), store.load_config()
@@ -272,7 +283,8 @@ class HowPyriteRuns(SettingsBase):
         self.assertEqual((cfg["claude"], cfg["inbox"]), ({}, {}))
 
     def test_a_setting_left_at_its_default_is_not_written(self):
-        self.save(dashboard__check_updates=True, inbox__source="imap", run__cover_letters=True, inbox__model=options.mail.DEFAULT_MODEL)
+        self.save(dashboard__check_updates=True, dashboard__auto_update=False, inbox__source="imap", run__cover_letters=True,
+                  inbox__model=options.mail.DEFAULT_MODEL)
         self.assertEqual(self.text(), SETTINGS_TOML)
         self.assertEqual(self.kept("config"), [])
 
