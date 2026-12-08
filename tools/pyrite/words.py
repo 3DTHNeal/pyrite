@@ -114,6 +114,9 @@ def _queue_line(job: dict[str, Any]) -> str:
         said.append("not rechecked by the latest pan")
     if job.get("scam_signs"):
         said.append(f"scam signs: {plain(', '.join(job['scam_signs']))}")
+    if job.get("dealbreakers"):
+        # Only a job you picked is in line with one, since picking it overrides them.
+        said.append(f"dealbreakers your pick overrides ({plain('; '.join(hit['label'] for hit in job['dealbreakers']))})")
     return f"  #{job['id']} {plain(job['company'])}, {plain(job['title'])}{where}. {_sentence('; '.join(said))}"
 
 
@@ -133,6 +136,11 @@ def queue(data: dict[str, Any]) -> str:
     if data["stopped_retrying"]:
         ids = ", ".join(f"#{job_id}" for job_id in data["stopped_retrying"])
         lines.append(f"Stopped retrying after failing the fact check too often: {ids}.")
+    held = data.get("held_back") or []
+    if held:
+        ids = ", ".join(f"#{job_id}" for job_id in held[:NAMED])
+        more = f" and {len(held) - NAMED:,} more" if len(held) > NAMED else ""
+        lines.append(f"Held back by your dealbreakers: {ids}{more}. Settings › Dealbreakers on the dashboard says why.")
     return "\n".join(lines)
 
 

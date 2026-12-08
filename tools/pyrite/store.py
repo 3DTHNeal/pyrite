@@ -387,8 +387,8 @@ def config_problems(cfg: dict[str, Any]) -> list[str]:
         if "titles" in track and not (isinstance(track["titles"], str) or _is_strings(track["titles"])):
             problems.append(_not_a_list(f"titles under the [[track]] named {name}", "titles", track["titles"]))
     # Here, so this module still loads before every other one of Pyrite's, as it always has.
-    from . import nearby, relocate, worksearch
-    problems += relocate.problems(cfg) + nearby.problems(cfg) + worksearch.problems(cfg)
+    from . import dealbreakers, nearby, relocate, worksearch
+    problems += relocate.problems(cfg) + nearby.problems(cfg) + worksearch.problems(cfg) + dealbreakers.problems(cfg)
     return problems
 
 
