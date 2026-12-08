@@ -301,6 +301,29 @@ class Updating(unittest.TestCase):
         self.assertFalse(found["available"])
         self.assertIn("isn't a git clone", found["error"])
 
+    def test_code_moved_under_the_dashboard_is_told_from_the_folder_alone(self):
+        self.addCleanup(update._started.clear)
+        before = self.git(self.copy, "rev-parse", "--short", "HEAD")
+        update.remember_start(self.copy)
+        self.assertIsNone(update.moved(self.copy))
+        # A git pull, as a scheduled update of the folder would run, with the dashboard still up.
+        self.push("tools/a.py", "a = 1\n", "Add a")
+        self.git(self.copy, "pull", "-q")
+        with mock.patch.object(update, "_git", wraps=update._git) as git:
+            found = update.moved(self.copy)
+        self.assertEqual(found, {"from": before, "to": self.git(self.copy, "rev-parse", "--short", "HEAD")})
+        self.assertEqual(self.fetches(git), [])
+        # Back on the commit it started on, nothing has moved.
+        self.git(self.copy, "checkout", "-q", "--detach", before)
+        self.assertIsNone(update.moved(self.copy))
+
+    def test_a_dashboard_whose_start_wasnt_noted_never_says_its_code_moved(self):
+        self.addCleanup(update._started.clear)
+        self.assertIsNone(update.moved(self.copy))
+        with tempfile.TemporaryDirectory() as folder:
+            update.remember_start(Path(folder))
+            self.assertIsNone(update.moved(Path(folder)))
+
 
 class Going(Base):
     def test_a_run_going_is_named_and_a_finished_one_isnt(self):
@@ -344,9 +367,59 @@ class Endpoints(unittest.TestCase):
 
     def test_check_updates_false_never_asks_github(self):
         cfg = {**store.load_config(), "dashboard": {"check_updates": False}}
-        with mock.patch.object(update, "check") as check:
-            self.assertEqual(server.update_state(cfg), {"available": False, "off": True})
+        with mock.patch.object(update, "check") as check, mock.patch.object(update, "moved", return_value=None):
+            self.assertEqual(server.update_state(cfg), {"available": False, "off": True, "moved": None})
         check.assert_not_called()
+
+    UP_TO_DATE = {"available": False, "behind": 0, "current": "bbb"}
+    MOVED = {"from": "aaa", "to": "bbb"}
+
+    def test_code_moved_under_the_dashboard_offers_a_restart(self):
+        with mock.patch.object(update, "check", return_value=dict(self.UP_TO_DATE)), \
+                mock.patch.object(update, "moved", side_effect=lambda: dict(self.MOVED)):
+            status, found = self.call("/api/update")
+        self.assertEqual((status, found["available"]), (200, False))
+        self.assertEqual(found["moved"], {**self.MOVED, "why_not": None})
+
+    def test_check_updates_false_still_offers_the_restart(self):
+        # The restart reads only the code folder, so turning off asking GitHub leaves it.
+        cfg = {**store.load_config(), "dashboard": {"check_updates": False}}
+        with mock.patch.object(update, "check") as check, \
+                mock.patch.object(update, "moved", side_effect=lambda: dict(self.MOVED)):
+            found = server.update_state(cfg)
+        check.assert_not_called()
+        self.assertEqual(found["moved"], {**self.MOVED, "why_not": None})
+
+    def test_the_restart_answers_then_stops_the_dashboard(self):
+        with mock.patch.object(update, "moved", side_effect=lambda: dict(self.MOVED)):
+            # A plain server can't restart itself, so the page is told to restart it.
+            self.assertEqual(self.call("/api/restart", {}),
+                             (200, {**self.MOVED, "restarting": False, "server": server.SERVER_ID}))
+            with mock.patch.object(self.httpd, "restart_soon", create=True) as restart:
+                status, said = self.call("/api/restart", {})
+        self.assertEqual((status, said["to"], said["restarting"]), (200, "bbb", True))
+        restart.assert_called_once_with()
+
+    def test_nothing_moved_is_no_reason_to_restart(self):
+        with mock.patch.object(update, "moved", return_value=None), \
+                mock.patch.object(self.httpd, "restart_soon", create=True) as restart:
+            status, said = self.call("/api/restart", {})
+        restart.assert_not_called()
+        self.assertEqual(status, 400)
+        self.assertIn("nothing to restart for", said["error"])
+
+    def test_the_demo_says_how_to_restart_itself(self):
+        # A restart starts `pyrite serve`, not the demo, so the demo is started again by hand.
+        with mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(update, "check", return_value=dict(self.UP_TO_DATE)), \
+                mock.patch.object(update, "moved", side_effect=lambda: dict(self.MOVED)):
+            _, found = self.call("/api/update")
+            with mock.patch.object(self.httpd, "restart_soon", create=True) as restart:
+                status, said = self.call("/api/restart", {})
+        self.assertIn("This is the demo", found["moved"]["why_not"])
+        restart.assert_not_called()
+        self.assertEqual(status, 400)
+        self.assertIn("start the demo again", said["error"])
 
     def test_check_updates_false_refuses_the_update_too(self):
         cfg = {**store.load_config(), "dashboard": {"check_updates": False}}
@@ -405,10 +478,13 @@ class Restart(unittest.TestCase):
         stopped = mock.Mock(restarting=True)
         with mock.patch.object(server, "make_server", return_value=stopped), \
                 mock.patch.object(launch, "restart", return_value=True) as restart, \
+                mock.patch.object(update, "remember_start") as remember, \
                 mock.patch("builtins.print"):
             server.serve(8790)
         stopped.server_close.assert_called_once()
         restart.assert_called_once_with(8790, None)
+        # The code it started on, so it can tell when the folder moves under it.
+        remember.assert_called_once_with()
 
     def test_a_port_still_held_is_tried_again(self):
         gone, up = mock.Mock(), mock.Mock()
