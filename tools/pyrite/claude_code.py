@@ -672,9 +672,19 @@ def tool_calls(output: str) -> list[tuple[str, str]]:
 def tool_uses(output: str) -> list[tuple[str, dict[str, Any], str]]:
     """Each tool a stream-json run called, in order, as its name, what it was asked ({} when that isn't an object) and
     the text of what came back. What it was asked says which message a mail reader's result is the text of."""
+    return [(name, asked, result) for name, asked, result, _ in _tool_events(output)]
+
+
+def tool_errors(output: str) -> list[tuple[str, str]]:
+    """Each tool call in a stream-json run that Claude Code marked as failed, in order, as its name and the error's text.
+    Only Claude Code sets that mark, so nothing a tool returned, such as an email's text, can pass for one."""
+    return [(name, result) for name, _, result, failed in _tool_events(output) if failed]
+
+
+def _tool_events(output: str) -> list[tuple[str, dict[str, Any], str, bool]]:
     events, _ = _events(output)
     calls: dict[str, int] = {}
-    found: list[tuple[str, dict[str, Any], str]] = []
+    found: list[tuple[str, dict[str, Any], str, bool]] = []
     for event in events:
         message = event.get("message")
         content = message.get("content") if isinstance(message, dict) else None
@@ -684,10 +694,10 @@ def tool_uses(output: str) -> list[tuple[str, dict[str, Any], str]]:
             if part.get("type") == "tool_use":
                 calls[str(part.get("id"))] = len(found)
                 asked = part.get("input")
-                found.append((str(part.get("name") or ""), asked if isinstance(asked, dict) else {}, ""))
+                found.append((str(part.get("name") or ""), asked if isinstance(asked, dict) else {}, "", False))
             elif part.get("type") == "tool_result" and str(part.get("tool_use_id")) in calls:
                 at = calls[str(part.get("tool_use_id"))]
-                found[at] = (found[at][0], found[at][1], _result_text(part.get("content")))
+                found[at] = (found[at][0], found[at][1], _result_text(part.get("content")), part.get("is_error") is True)
     return found
 
 
