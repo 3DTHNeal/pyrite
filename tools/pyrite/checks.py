@@ -586,17 +586,35 @@ def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str 
     return " ".join(reasons)
 
 
+TERM_LABEL_MAX = 40
+
+
+def term_label(found: re.Match[str]) -> str:
+    """A skill term as the posting wrote it: the words its pattern matched there, so `manag\\w+ (a |the )?team` reads
+    "managing a team". A part of a word grows to the whole word ("robot" in "robotics"), and a capitalized word is
+    lowercased so a sentence's first word doesn't stand out in a list, while C++, LLMs and CI/CD keep their capitals."""
+    text, (start, end) = found.string, found.span()
+    if start == end:
+        return found.re.pattern.split("|")[0].replace("\\b", "").replace("\\", "")
+    while start and text[start - 1].isalnum() and text[start].isalnum():
+        start -= 1
+    while end < len(text) and text[end].isalnum() and text[end - 1].isalnum():
+        end += 1
+    label = " ".join(text[start:end].split())
+    label = re.sub(r"[^\W\d_]{2,}", lambda word: word[0].lower() if word[0].istitle() else word[0], label)
+    return label if len(label) <= TERM_LABEL_MAX else label[:TERM_LABEL_MAX - 1].rstrip() + "…"
+
+
 def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[str, Any]:
-    """How many of the skill terms the posting uses also appear on the resume."""
-    wanted, covered = [], []
+    """How many of the skill terms the posting uses also appear on the resume, each named as the posting writes it."""
+    covered: list[str] = []
+    missing: list[str] = []
     for pattern, _weight in cfg["scoring"]["keywords"]:
-        if re.search(pattern, description, re.I):
-            term = pattern.split("|")[0].replace("\\b", "").replace("\\", "")
-            wanted.append(term)
-            if re.search(pattern, resume, re.I):
-                covered.append(term)
-    missing = [term for term in wanted if term not in covered]
-    pct = round(100 * len(covered) / len(wanted)) if wanted else None
+        found = re.search(pattern, description, re.I)
+        if found:
+            (covered if re.search(pattern, resume, re.I) else missing).append(term_label(found))
+    wanted = len(covered) + len(missing)
+    pct = round(100 * len(covered) / wanted) if wanted else None
     return {"pct": pct, "covered": covered, "missing": missing}
 
 
