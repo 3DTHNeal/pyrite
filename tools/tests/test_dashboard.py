@@ -1164,6 +1164,29 @@ class StagePages(Base):
         self.assertEqual(after_board, (board_job, f"#job-{board_job.split()[-1]}"))
         self.assertNotEqual(after_prospects, prospect)
 
+    def test_a_draft_picked_from_ready_to_sends_list_goes_on_the_desk_and_its_panel_opens_from_there(self):
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#pipeline/ready")
+            page.wait_for_selector(".ready-pick.on")
+            first = page.text_content(".ready-desk-co")
+            other = page.locator(".ready-pick:not(.on)").first
+            picked = other.locator(".ready-pick-co").text_content()
+            other.click()
+            page.wait_for_function("(name) => document.querySelector('.ready-desk-co').textContent === name", arg=picked)
+            after_pick = (page.evaluate("document.getElementById('drawer').hidden"), page.text_content(".ready-pick.on .ready-pick-co"),
+                          page.evaluate("document.activeElement.classList.contains('on')"))
+            page.click(".ready-desk button:text-is('Open job panel')")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            return first, picked, after_pick, page.text_content("#drawer .drawer-title p")
+
+        first, picked, (drawer_hidden, marked, focus_stays), panel = self.browse(look)
+        self.assertNotEqual(first, picked)
+        self.assertTrue(drawer_hidden, "picking a draft doesn't open its panel")
+        self.assertEqual(marked, picked)
+        self.assertTrue(focus_stays, "focus stays on the list, so J and K go on from there")
+        self.assertIn(picked, panel)
+
 
 class ReopenNeverSkipsTheAssay(Base):
     """Only the assay makes a draft ready. Reopening a closed job puts back what its last verdict supports, nothing more."""
