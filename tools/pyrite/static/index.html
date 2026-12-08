@@ -8,6 +8,8 @@
 <link rel="icon" type="image/png" href="/static/icons/mark-32.png" sizes="32x32">
 <link rel="icon" type="image/png" href="/static/icons/mark-48.png" sizes="48x48">
 <link rel="stylesheet" href="/static/style.css">
+<!-- Each Pipeline stage's page has a stylesheet of its own in static/stages/, and the server puts a link for each here. -->
+<!-- stage styles -->
 </head>
 <body>
 <!-- Hidden by style.css. Without the server the stylesheet can't load, so only then does this show. -->
@@ -70,6 +72,11 @@
   <section id="view-pipeline" class="view" hidden>
     <div class="view-head"><h2>Pipeline</h2></div>
     <div id="board" class="board"></div>
+  </section>
+
+  <!-- A stage's own page, as #pipeline/ready. stages.js draws its heading, and the stage's file in static/stages/ the rest. -->
+  <section id="view-stage" class="view stage-view" hidden>
+    <div id="stage-page"></div>
   </section>
 
   <section id="view-radar" class="view" hidden>
@@ -254,10 +261,13 @@
   </div>
   </form>
 </dialog>
-<!-- The Profile tab, then one file per section, then app.js, which starts the page. The server puts a script tag
-     for every file in static/profile/ in place of the line below, so adding a section's file adds no line here. -->
+<!-- The Profile tab, then one file per section, then the Pipeline's stage pages, one file per stage, then app.js,
+     which starts the page. The server puts a script tag for every file in static/profile/ and static/stages/ in place
+     of the lines below, so adding a section's or a stage's file adds no line here. -->
 <script src="/static/profile.js"></script>
 <!-- profile sections -->
+<script src="/static/stages.js"></script>
+<!-- stage pages -->
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -181,21 +181,40 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None) -> dict[str, Any]
         filter(worth, map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL"))),
         key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]),
     )[:limit or run_cfg["triage_per_day"]]
-    fit_order = {"strong": 0, "good": 1}
-    # A draft that keeps failing the fact checker stops taking a place in the line until you ask for it again.
-    tries, fix_limit = store.fix_attempts(conn), run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
-    stuck = [r["id"] for r in conn.execute("SELECT id FROM jobs WHERE status = 'needs_fix'") if tries.get(r["id"], 0) >= fix_limit]
-    tailor = sorted(
-        (job for job in map(ranked, conn.execute(
-            "SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL AND (priority > 0 OR score >= ?)",
-            (run_cfg["tailor_min_score"],),
-        )) if job["id"] not in stuck and current(job)),
-        key=lambda j: (-j["priority"], not j["decide_soon"], fit_order.get(j["fit"], 2), -j["rank"]),
-    )[:limit or run_cfg["tailor_per_day"]]
+    waiting = map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL"))
+    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn))
     # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.
     failing = [{key: row[key] for key in ("company", "source_key", "last_error")}
                for row in discover.watched_status(conn, cfg) if row["last_error"]]
-    return {"last": last, "failing": failing, "stuck": stuck, "to_triage": triage, "to_tailor": tailor}
+    stuck = [job_id for job_id, why in left.items() if why == "stuck"]
+    return {"last": last, "failing": failing, "stuck": stuck, "to_triage": triage, "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
+
+
+# The fits a run writes first. Anything else, a stretch or no verdict yet, comes after them.
+TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
+
+
+def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int]) -> tuple[list[dict[str, Any]], dict[int, str]]:
+    """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
+    own picks first, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
+    best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
+    `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
+    which waits for the sweep to pass on it; or "score", under `tailor_min_score`. A job you picked is never left out
+    for either of the last two. The daily run takes the first `tailor_per_day`, and Tailor these now takes them all."""
+    run_cfg = cfg["run"]
+    fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
+    line, left = [], {}
+    for job in jobs:
+        if job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
+            left[job["id"]] = "stuck"
+        elif not job["priority"] and job["deadline_expired"]:
+            left[job["id"]] = "expired"
+        elif not job["priority"] and job["score"] < run_cfg["tailor_min_score"]:
+            left[job["id"]] = "score"
+        else:
+            line.append(job)
+    line.sort(key=lambda j: (-j["priority"], not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
+    return line, left
 
 
 @_with_db

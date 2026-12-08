@@ -1,0 +1,75 @@
+/* Ready to send: the desk for the draft to send next, and the queue beside it. The page measures its own width, not
+   the window's, since the rail takes a share of the window above 820px and none below. */
+.ready-wrap { container-type: inline-size; }
+.ready-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 24px 28px; align-items: start; }
+.ready-page.alone { grid-template-columns: minmax(0, 880px); }
+.ready-main, .ready-aside { min-width: 0; }
+@container (max-width: 920px) {
+  .ready-page, .ready-page.alone { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The desk carries a brass edge along its top, as a key number that wants you does. */
+.ready-desk { border-top: 3px solid var(--brass); padding: 18px 20px 4px; }
+.ready-desk-none { padding: 4px 12px; }
+.ready-desk-head { display: grid; gap: 8px; padding-bottom: 14px; }
+.ready-desk-head h4 { margin: 0; }
+.ready-desk-open, .ready-row-open { display: grid; gap: 2px; padding: 0; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.ready-desk-open-co { font-size: 20px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.ready-desk-open-ti { font-size: 15px; font-weight: 500; color: var(--ink-2); overflow-wrap: anywhere; }
+.ready-desk-open:hover .ready-desk-open-co, .ready-row-open:hover .ready-row-open-co { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+.ready-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--ink-2); }
+.ready-fit { font-size: 13px; color: var(--ink-2); max-width: 75ch; }
+.ready-holds { margin-bottom: 14px; }
+.ready-holds ul { list-style: none; padding: 0; margin-top: 6px; display: grid; gap: 4px; }
+.ready-holds .btn { vertical-align: baseline; }
+.ready-holds p { margin-top: 6px; }
+.ready-back { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+
+/* The steps in the order you'd take them, each numbered on a small square, a pixel of the icons. A step you've been
+   through turns its number into a check and says Done, in grey: it no longer needs you. */
+.ready-steps { list-style: none; margin: 0; padding: 0; }
+.ready-step { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+.ready-step-mark { display: grid; place-items: center; width: 24px; height: 24px; font: 650 12px/1 var(--mono); color: var(--ink-2);
+  background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 2px; box-shadow: 1px 1px 0 var(--line-strong); }
+.ready-step.done .ready-step-mark { font-size: 0; color: var(--ink-3); background: var(--surface); box-shadow: none; }
+.ready-step.done .ready-step-mark::after { content: "✓"; font-size: 14px; }
+.ready-step-body { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.ready-step-body h5 { margin: 2px 0 0; font-size: 14px; font-weight: 650; }
+.ready-step-body > p { font-size: 13px; color: var(--ink-2); max-width: 75ch; }
+.ready-step-body > p.muted { color: var(--ink-3); }
+.ready-step-done { margin-left: 4px; font: 600 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+
+/* The share of the posting's skill terms the resume uses. The two ticks mark the 60 to 80% to aim for. */
+.ready-overlap { display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.ready-meter { position: relative; height: 8px; max-width: 320px; margin: 4px 0 2px; background: var(--surface-2); border: 1px solid var(--line-strong); }
+.ready-meter-bar { position: absolute; top: 0; bottom: 0; left: 0; background: var(--info); }
+.ready-meter.off .ready-meter-bar { background: var(--warn); }
+.ready-meter-aim { position: absolute; top: -4px; bottom: -4px; left: 60%; width: 20%; z-index: 1; border-left: 1px solid var(--ink-3); border-right: 1px solid var(--ink-3); }
+.ready-missing { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
+.ready-term { font: 12px var(--mono); padding: 0 5px; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 3px; overflow-wrap: anywhere; }
+.ready-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ready-checklist label { display: flex; gap: 8px; align-items: baseline; font-size: 13px; cursor: pointer; }
+.ready-checklist input { flex: none; margin: 0; accent-color: var(--accent); }
+
+/* The queue: a card for each draft, numbered by its place in the order to send them. */
+.ready-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ready-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); }
+.ready-row-plain { grid-template-columns: minmax(0, 1fr); }
+.ready-pos { display: grid; place-items: center; width: 22px; height: 22px; font: 650 12px/1 var(--mono); color: var(--ink-2);
+  background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 2px; }
+.ready-row-main { display: grid; gap: 6px; min-width: 0; }
+.ready-row-open-co { font-weight: 700; overflow-wrap: anywhere; }
+.ready-row-open-ti { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.ready-row-foot { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+.ready-row-facts { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+/* Clear of the top bar, and below 820px of the strip of views too, when Send this one next brings the desk into view. */
+.ready-main > .stage-section { scroll-margin-top: 72px; }
+@media (max-width: 820px) { .ready-main > .stage-section { scroll-margin-top: 130px; } }
+.ready-row .signals .pill, .ready-desk .signals .pill { white-space: normal; }
+
+@container (max-width: 480px) {
+  .ready-desk { padding: 14px 14px 2px; }
+  .ready-step { gap: 10px; }
+  .ready-desk-open-co { font-size: 18px; }
+}

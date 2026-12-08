@@ -464,7 +464,7 @@ function renderOrders() {
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
         title: o.tab ? `Opens the ${o.tab[0].toUpperCase()}${o.tab.split("/")[0].slice(1)} tab` : null,
-        onclick: () => (o.job_id ? openJob(o.job_id, sluiceIds) : o.tab ? showTab(o.tab, true) : null) },
+        onclick: () => (o.job_id ? openJob(o.job_id, sluiceIds, true) : o.tab ? showTab(o.tab, true) : null) },
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text.
         h("span", {}, h("span", { class: "what" }, o.text), why ? h("span", { class: "why" }, why) : null)),
@@ -494,7 +494,7 @@ function renderOrders() {
 }
 
 // The rail's counts, and each pipeline stage under Pipeline with how many jobs are at it now, each counted once. A
-// stage opens the board at its column.
+// stage opens its own page.
 function renderRail() {
   const count = (id, value, tone = "", why = null) => {
     const el = $(id);
@@ -517,15 +517,14 @@ function renderRail() {
   // The funnel's first stage is Prospects, which has its own place in the rail. The rest line up with the board's columns.
   const stages = state.funnel.filter((f) => f.stage !== "Prospects");
   fill($("rail-stages"), stages.map((f, index) => h("button", {
-    class: `rail-stage${f.count ? "" : " none"}`, type: "button", title: `${f.stage}: ${f.count}`,
-    onclick: () => { showTab("pipeline"); showColumn(index); } },
+    class: `rail-stage${f.count ? "" : " none"}`, type: "button", title: `${f.stage}: ${f.count}`, "data-stage": COLUMNS[index].slug,
+    "aria-current": stageOnShow() === COLUMNS[index].slug ? "page" : null,
+    onclick: () => showTab(`pipeline/${COLUMNS[index].slug}`) },
   stageIcon(f.icon), h("span", { class: "rail-label" }, f.stage), h("span", { class: "rail-count" }, f.count.toLocaleString()))));
 }
 
-function showColumn(index) {
-  const column = document.querySelector(`#board .column[data-column="${index}"]`);
-  if (column) column.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
+// The stage whose page is on show, or "" on the board or any other view.
+const stageOnShow = () => ($("view-stage").hidden ? "" : stageAt);
 
 // The top bar's one line of status: what's running, else when the boards were last read and how many things are wrong.
 // The paragraphs it sums up, and the run buttons, open from it.
@@ -561,13 +560,14 @@ function closedLine() {
 
 // ---- Pipeline ----
 
+// Each column is also a stage's own page, at #pipeline/ and its slug, which stages.js draws.
 const COLUMNS = [
-  { title: "Being tailored", statuses: ["shortlisted", "needs_fix"], hint: "Claude writes these on the next run, or now with the button", batch: true },
-  { title: "Ready to send", statuses: ["ready"], hint: "Read, then apply on the company's site" },
-  { title: "Waiting to hear", statuses: ["applied"], hint: "Applied, nothing back yet" },
-  { title: "Replied", statuses: ["responded"] },
-  { title: "Interviewing", statuses: ["interviewing"] },
-  { title: "Offer", statuses: ["offer"] },
+  { slug: "tailoring", title: "Being tailored", statuses: ["shortlisted", "needs_fix"], hint: "Claude writes these on the next run, or now with the button", batch: true },
+  { slug: "ready", title: "Ready to send", statuses: ["ready"], hint: "Read, then apply on the company's site" },
+  { slug: "waiting", title: "Waiting to hear", statuses: ["applied"], hint: "Applied, nothing back yet" },
+  { slug: "replied", title: "Replied", statuses: ["responded"] },
+  { slug: "interviewing", title: "Interviewing", statuses: ["interviewing"] },
+  { slug: "offer", title: "Offer", statuses: ["offer"] },
 ];
 
 // `hints` adds the weakest signal, the Workday "-1" link, which only the Prospects table and the job panel have room for.
@@ -903,7 +903,7 @@ function renderRadar() {
     h("tbody", {}, shown.length ? shown.map((j) => {
       const posted = daysAgo(j.age_days);
       const postedOn = shortDate(j.first_posted_at || j.posted_at);
-      return h("tr", { "data-id": j.id, class: j.seen ? "" : "unseen", onclick: () => openJob(j.id, ids) },
+      return h("tr", { "data-id": j.id, class: j.seen ? "" : "unseen", onclick: () => openJob(j.id, ids, true) },
         h("td", { class: "num" }, j.rank),
         h("td", { class: "num muted" }, j.score),
         h("td", {}, clamped(j.company)),
@@ -1948,6 +1948,7 @@ function render() {
   renderOrders();
   renderRail();
   renderBoard();
+  renderStage();
   renderRadar();
   renderArchive();
   renderSources();
@@ -2154,7 +2155,7 @@ function actionButtons(job, noteEl) {
   }, label);
   const status = (s) => ({ action: "status", status: s });
   const heard = (kind) => ({ action: "heard_back", kind });
-  // Tailor and Pass move on to the next job in the list you opened this from, since that's what you'd click next anyway.
+  // Tailor and Pass move on to the next job when it was opened from Prospects or To do, since that's what you'd click next there.
   const triageButton = (label, action, cls = "btn", key = "") => h("button", {
     class: cls, type: "button", title: key ? `Shortcut: ${key}` : null, onclick: () => triage(job, action, true, note()),
   }, label);
@@ -2193,6 +2194,8 @@ function confirmApplied(job, note) {
 // ---- Triage: pass or tailor, then on to the next ----
 
 let nav = [];
+// Whether Tailor and Pass in the panel move on to the next job in `nav`. Only the lists made for triage do.
+let navAdvance = false;
 let toastTimer = null;
 
 function toast(text, undo) {
@@ -2231,7 +2234,7 @@ async function triage(job, action, fromPanel, note = "") {
 
 async function triageNow(job, action, fromPanel, note) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: "tailor_next", note };
-  const next = fromPanel ? nextInList(job.id) : null;
+  const next = fromPanel && navAdvance ? nextInList(job.id) : null;
   try {
     await api(`/api/job/${job.id}/action`, body);
   } catch (err) {
@@ -2244,10 +2247,13 @@ async function triageNow(job, action, fromPanel, note) {
   } else {
     toast(`${job.company}: ${job.title} is queued for tailoring.`);
   }
-  nav = nav.filter((id) => id !== job.id);
+  if (navAdvance) nav = nav.filter((id) => id !== job.id);
   await refresh();
   if (!fromPanel) return;
-  if (next) await openJob(next);
+  // From Prospects or To do it moves on, since triage is what those lists are for. Anywhere else, such as the
+  // Pipeline, the panel stays on this job and shows where it went.
+  if (!navAdvance) await openJob(job.id);
+  else if (next) await openJob(next);
   else closeDrawer();
 }
 
@@ -2609,17 +2615,22 @@ function outreachBlock(job) {
           ["outreachDay", "outreachTo", "outreachNote"]) }, "Reached out"))));
 }
 
-// `list` is the order of the list it was opened from, for Previous, Next and moving on after a pass. Returns whether
-// the job could be opened.
-async function openJob(id, list) {
+// `list` is the order of the list it was opened from, for Previous and Next, and `advance` says whether a pass or a
+// tailor moves on to the next one in it, as Prospects and To do do. Returns whether the job could be opened.
+async function openJob(id, list, advance = false) {
   let job;
   try {
     job = await api(`/api/job/${id}`);
   } catch (err) {
     return false;
   }
-  if (list) nav = list;
-  else if (!nav.includes(id)) nav = [];
+  if (list) {
+    nav = list;
+    navAdvance = advance;
+  } else if (!nav.includes(id)) {
+    nav = [];
+    navAdvance = false;
+  }
   // What had focus is noted before marking the job seen, which redraws the list it was opened from.
   const wasOpen = !$("drawer").hidden;
   if (!wasOpen) {
@@ -2752,6 +2763,7 @@ function drawerKeys(e) {
 const LIST_ITEMS = {
   todo: "#orders button.order",
   pipeline: "#board .card",
+  stage: "#stage-page .stage-open",
   radar: "#view-radar tr[data-id] .linkish",
   archive: "#view-archive tr[data-id] .linkish",
 };
@@ -2762,8 +2774,9 @@ function listKeys(e) {
   const view = document.querySelector(".view:not([hidden])");
   const selector = view && LIST_ITEMS[view.id.replace("view-", "")];
   if (!selector) return false;
-  // Only what can be seen: a folded group's items are skipped.
-  const items = [...document.querySelectorAll(selector)].filter((el) => el.offsetParent !== null);
+  // Only what can be seen: a folded group's items are skipped. Chromium lays out a closed <details> fold's content
+  // without showing it, so offsetParent alone would count it.
+  const items = [...document.querySelectorAll(selector)].filter((el) => (el.checkVisibility ? el.checkVisibility() : el.offsetParent !== null));
   if (!items.length) return false;
   const at = items.indexOf(document.activeElement);
   const to = at < 0 ? (key === "j" ? 0 : items.length - 1) : Math.min(Math.max(at + (key === "j" ? 1 : -1), 0), items.length - 1);
@@ -2793,7 +2806,7 @@ const statusName = (status) => {
 function paletteEntries() {
   const entries = tabs.map((tab) => ({ kind: "View", label: tab.querySelector(".rail-label").textContent, go: () => showTab(tabTarget(tab)) }));
   state.funnel.filter((f) => f.stage !== "Prospects").forEach((f, index) => entries.push({
-    kind: "View", label: f.stage, where: `Pipeline, ${plural(f.count, "job")}`, go: () => { showTab("pipeline"); showColumn(index); } }));
+    kind: "View", label: f.stage, where: `Pipeline, ${plural(f.count, "job")}`, go: () => showTab(`pipeline/${COLUMNS[index].slug}`) }));
   (state.places || []).forEach((p) => entries.push({ kind: "Section", label: p.label, where: p.where, go: () => showTab(p.tab) }));
   const actions = [["add-open"], ["run-sweep", "Reads the job boards and checks mail"], ["run-claude", "Judges new postings and tailors the best"],
     ["update-open"], ["setup-open"]];
@@ -3395,21 +3408,31 @@ function renderWorkSearch() {
 const tabs = [...document.querySelectorAll(".rail-nav button[data-tab]")];
 
 // The tab you're on is in the address, so a reload or a bookmark comes back to it. On the Profile and Settings tabs
-// so is the section, as #profile/achievements or #settings/mail.
+// so is the section, as #profile/achievements or #settings/mail, and a stage's own page is under Pipeline, as
+// #pipeline/ready.
 function showTab(name, focus = false) {
   const [base, ...rest] = String(name || "").split("/");
   const tab = tabs.find((t) => t.dataset.tab === base) || tabs[0];
+  const stage = tab.dataset.tab === "pipeline" && stageColumn(rest.join("/")) ? rest.join("/") : "";
+  const view = stage ? "stage" : tab.dataset.tab;
+  // On a stage's page, the rail marks that stage as the page, and Pipeline as the part of the dashboard it's in, which
+  // is all a narrow screen's strip of views can show.
   tabs.forEach((b) => {
-    if (b === tab) b.setAttribute("aria-current", "page");
+    if (b === tab) b.setAttribute("aria-current", stage ? "true" : "page");
     else b.removeAttribute("aria-current");
   });
-  // A new view starts at its top, as a new page would.
-  const arriving = Boolean(document.querySelector(`#view-${tab.dataset.tab}[hidden]`));
+  document.querySelectorAll(".rail-stage").forEach((b) => {
+    if (stage && b.dataset.stage === stage) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  // A new view starts at its top, as a new page would, and so does another stage's page.
+  const arriving = Boolean(document.querySelector(`#view-${view}[hidden]`)) || (stage && stage !== stageAt);
   if (arriving) window.scrollTo(0, 0);
-  document.querySelectorAll(".view").forEach((view) => { view.hidden = view.id !== `view-${tab.dataset.tab}`; });
+  document.querySelectorAll(".view").forEach((el) => { el.hidden = el.id !== `view-${view}`; });
   if (focus) tab.focus();
   const section = tab.dataset.tab === "profile" ? profileShow(rest.join("/"))
-    : tab.dataset.tab === "settings" ? settingsShow(rest.join("/")) : "";
+    : tab.dataset.tab === "settings" ? settingsShow(rest.join("/"))
+      : tab.dataset.tab === "pipeline" ? stageShow(stage) : "";
   const hash = tab === tabs[0] ? "" : `#${tab.dataset.tab}${section ? `/${section}` : ""}`;
   // While a job's panel is open the address is the job's, and the tab's waits for the panel to close.
   if (openJobId) hashBeforeJob = hash;
@@ -3429,6 +3452,7 @@ const tabTarget = (tab) => {
 
 // The address of the tab on show, as showTab writes it, for when a job's panel closes over it.
 function tabAddress() {
+  if (stageOnShow()) return `#pipeline/${stageOnShow()}`;
   const tab = tabs.find((t) => t.getAttribute("aria-current") === "page") || tabs[0];
   return tab === tabs[0] ? "" : `#${tabTarget(tab)}`;
 }

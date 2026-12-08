@@ -63,7 +63,7 @@ from . import (
     workspace,
 )
 from . import score as scoring
-from .cli import finish_job
+from .cli import finish_job, tailor_line
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
 from .sources import find_comp
 from .store import (
@@ -100,6 +100,7 @@ MIME = {
     ".md": "text/plain; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
 }
+STAGE_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -108,19 +109,32 @@ STATIC_FILES = {
     # Each Profile section's editor is its own file, and page() loads every one of them.
     **{f"/static/profile/{path.name}": (f"profile/{path.name}", "text/javascript; charset=utf-8")
        for path in sorted((STATIC / "profile").glob("*.js"))},
+    "/static/stages.js": ("stages.js", "text/javascript; charset=utf-8"),
+    # Each Pipeline stage's page is a script and a stylesheet of its own, and page() loads every one of them.
+    **{f"/static/stages/{path.name}": (f"stages/{path.name}", STAGE_TYPES[path.suffix])
+       for path in sorted((STATIC / "stages").iterdir()) if path.suffix in STAGE_TYPES},
     # The mark, its two animations and the stage icons, drawn by art/icons/build.py.
     **{f"/static/icons/{path.name}": (f"icons/{path.name}", "image/png") for path in sorted((STATIC / "icons").glob("*.png"))},
 }
-# The line in index.html that page() replaces with a script tag for each section's editor.
+# The lines in index.html that page() replaces: with a script tag for each Profile section's editor, and with a script
+# tag and a stylesheet link for each stage's page.
 SECTIONS_MARK = "<!-- profile sections -->"
+STAGES_MARK = "<!-- stage pages -->"
+STAGE_STYLES_MARK = "<!-- stage styles -->"
+
+
+def _tags(folder: str, suffix: str, tag: str) -> str:
+    return "\n".join(tag.format(src) for src in STATIC_FILES if src.startswith(f"/static/{folder}/") and src.endswith(suffix))
 
 
 def page() -> bytes:
-    """index.html with a script tag for every file in static/profile/, in place of SECTIONS_MARK. No section's script
-    uses another's, so their order doesn't matter, and adding a section adds no line to a list here."""
+    """index.html with a script tag for every file in static/profile/ and static/stages/, and a link for every stage's
+    stylesheet, each in place of its mark. No section's or stage's file uses another's, so their order doesn't matter,
+    and adding one adds no line to a list here."""
     text = (STATIC / "index.html").read_text(encoding="utf-8")
-    tags = "\n".join(f'<script src="{src}"></script>' for src in STATIC_FILES if src.startswith("/static/profile/"))
-    return text.replace(SECTIONS_MARK, tags, 1).encode()
+    script = '<script src="{}"></script>'
+    text = text.replace(SECTIONS_MARK, _tags("profile", ".js", script), 1).replace(STAGES_MARK, _tags("stages", ".js", script), 1)
+    return text.replace(STAGE_STYLES_MARK, _tags("stages", ".css", '<link rel="stylesheet" href="{}">'), 1).encode()
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 HEARD_BACK = {"reply": "responded", "interview": "interviewing", "offer": "offer", "rejected": "rejected"}
@@ -604,6 +618,17 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
              "tab": "profile/where" if most == "location" else "profile/roles"}]
 
 
+def _run_settings(cfg) -> dict[str, Any]:
+    run = cfg["run"]
+    return {
+        "tailor_per_day": run["tailor_per_day"],
+        "tailor_min_score": run["tailor_min_score"],
+        "fix_attempts": run.get("fix_attempts", DEFAULT_FIX_ATTEMPTS),
+        "cover_letters": run.get("cover_letters", True) is not False,
+        "decide_days": signals.decide_days(cfg),
+    }
+
+
 def build_state(conn, cfg) -> dict[str, Any]:
     today = date.today().isoformat()
     rows = conn.execute("SELECT * FROM jobs ORDER BY score DESC, first_seen DESC").fetchall()
@@ -627,6 +652,13 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["reached_out"] = job["id"] in reached
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
+    # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
+    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired" or "score".
+    line, left = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries)
+    place = {job["id"]: index for index, job in enumerate(line, start=1)}
+    for job in jobs:
+        job["queue_place"] = place.get(job["id"])
+        job["queue_skip"] = left.get(job["id"])
 
     applied =[j for j in jobs if j["applied_at"]]
     heard = [j for j in applied if j["response_at"]]
@@ -713,6 +745,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "last_run": last_run,
         "briefing": briefing,
         "before_send": cfg.get("dashboard", {}).get("before_send", []),
+        # The [run] settings Being tailored explains the line by: how many drafts a run writes, the score one needs
+        # unpicked, how many tries a failed one gets, whether a letter is written and how near a deadline is near.
+        "run": _run_settings(cfg),
         # The currency [pay] compares ranges in, so the Prospects tab's lowest pay leaves another currency's alone.
         "pay_currency": pay.settings(cfg)["currency"],
         # This week's work search against the rule, for the rail. None until a rule and a claim_start are set.
