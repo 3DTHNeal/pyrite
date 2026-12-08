@@ -5,7 +5,8 @@ the update only ever moves forward: it fast-forwards main, and switches a copy o
 everything on that branch is already in GitHub's main. It refuses a copy with edits of its own to tracked files, or with
 commits GitHub's main doesn't have, and says why and what to run, rather than merging anything or throwing work away.
 Nothing in the workspace is touched. The dashboard restarts itself afterwards, since a running server keeps the Python
-it started with.
+it started with. For the same reason, it notes the commit it started on, so it can tell when something else, such as
+`git pull`, has moved the code under it, and offer the restart that picks that up.
 """
 import os
 import shutil
@@ -42,6 +43,7 @@ class GitError(Exception):
 
 _lock = threading.Lock()  # One update at a time, and no check halfway through one.
 _fetched: dict[str, Any] = {}  # The last fetch of GitHub's main, by code folder: (when, why it failed or None).
+_started: dict[str, tuple[str, str]] = {}  # The commit checked out when this dashboard started, by code folder: (whole, short).
 
 
 def _run(command: list[str], cwd: Path, seconds: int) -> subprocess.CompletedProcess[str]:
@@ -163,6 +165,36 @@ def forget() -> None:
     """Drop the last fetch, so the next check asks GitHub."""
     with _lock:
         _fetched.clear()
+
+
+def remember_start(repo: Path = CODE_ROOT) -> None:
+    """Note the commit checked out now as the code this dashboard runs, so moved() can tell when the folder changes
+    under it. serve() calls it before anything else. A folder that isn't a clone, or that git can't read, leaves nothing
+    noted."""
+    _started.pop(str(repo), None)
+    if not (repo / ".git").exists():
+        return
+    try:
+        _started[str(repo)] = (_git(repo, "rev-parse", "HEAD"), _git(repo, "rev-parse", "--short", "HEAD"))
+    except GitError:
+        pass
+
+
+def moved(repo: Path = CODE_ROOT) -> dict[str, str] | None:
+    """The commit this dashboard started on and the one checked out now, `from` and `to`, when they differ, or None.
+
+    A running dashboard keeps the Python it started with, so after a `git pull`, a scheduled update or another branch
+    checked out in the code folder, it runs the old code while its pages are read from the new files, until it restarts.
+    Only the folder is read: GitHub isn't asked."""
+    started = _started.get(str(repo))
+    if not started:
+        return None
+    try:
+        if _git(repo, "rev-parse", "HEAD") == started[0]:
+            return None
+        return {"from": started[1], "to": _git(repo, "rev-parse", "--short", "HEAD")}
+    except GitError:
+        return None
 
 
 def apply(repo: Path = CODE_ROOT, demo: bool = False, python: str = sys.executable, switch: bool = False) -> dict[str, Any]:

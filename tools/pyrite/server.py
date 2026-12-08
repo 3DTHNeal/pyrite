@@ -1241,6 +1241,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/update":
                 return self._update(conn, cfg, body.get("switch") is True)
+            if path == "/api/restart":
+                return self._restart()
             if path == "/api/industries/outlook":
                 outlook.start(cfg, str(body.get("name") or ""))
                 return self._json({"ok": True}, 202)
@@ -1301,6 +1303,19 @@ class Handler(BaseHTTPRequestHandler):
         if restart:
             restart()
 
+    def _restart(self) -> None:
+        """Restart the dashboard on the code in Pyrite's folder now, once the page has heard. Only when that has changed
+        since this one started, so a page can't stop the dashboard for nothing."""
+        moved = update.moved()
+        if not moved:
+            raise ValueError("The dashboard already runs the code in Pyrite's folder, so there's nothing to restart for.")
+        if IS_EXAMPLE:
+            raise ValueError(RESTART_DEMO)
+        restart = getattr(self.server, "restart_soon", None)
+        self._json({**moved, "restarting": restart is not None, "server": SERVER_ID})
+        if restart:
+            restart()
+
 
 def setup_info() -> dict[str, Any] | None:
     """What the page's Make your workspace form starts from, or None once a workspace is named."""
@@ -1333,6 +1348,10 @@ def make_workspace(body: dict[str, Any]) -> tuple[Path, list[str]]:
     return folder, [line.strip() for line in told if line.strip()]
 
 
+# A restart starts `pyrite serve`, which isn't the demo, so the demo is started again by hand instead.
+RESTART_DEMO = "This is the demo, so it isn't restarted from here. Stop it and start the demo again to run the new code."
+
+
 def updates_on(cfg: dict[str, Any]) -> bool:
     """Whether the dashboard may ask GitHub for a newer Pyrite: anything but `check_updates = false` under [dashboard]."""
     return cfg.get("dashboard", {}).get("check_updates", True) is not False
@@ -1340,10 +1359,15 @@ def updates_on(cfg: dict[str, Any]) -> bool:
 
 def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
     """What the Update available button needs: whether GitHub's main is ahead of this copy, and anything stopping the
-    update. `check_updates = false` under [dashboard] means GitHub is never asked."""
+    update. `check_updates = false` under [dashboard] means GitHub is never asked.
+
+    `moved` says the code folder has changed since this dashboard started, which only a restart picks up, with why
+    that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too."""
+    since = update.moved()
+    moved = {**since, "why_not": RESTART_DEMO if IS_EXAMPLE else None} if since else None
     if not updates_on(cfg):
-        return {"available": False, "off": True}
-    found = update.check(demo=IS_EXAMPLE)
+        return {"available": False, "off": True, "moved": moved}
+    found = {**update.check(demo=IS_EXAMPLE), "moved": moved}
     if found.get("available") and not found.get("why_not"):
         conn = connect()
         try:
@@ -1592,6 +1616,8 @@ def make_server(port: int) -> DashboardServer:
 
 
 def serve(port: int = 8787) -> None:
+    # First, as the code it notes is what this process has just loaded.
+    update.remember_start()
     connect().close()
     server = make_server(port)
     STATE.warm()
