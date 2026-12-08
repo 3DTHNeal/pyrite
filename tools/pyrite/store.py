@@ -296,6 +296,15 @@ CREATE TABLE IF NOT EXISTS work_search (
     removed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS work_search_day ON work_search (day);
+-- Activities Pyrite counted from a job that you took off the work search record, such as an application marked sent by
+-- mistake, by their name on the record ("applied-12") and day. Putting one back deletes its row. The day is part of the
+-- key, so a later activity under the same name, such as an interview on another day, still counts.
+CREATE TABLE IF NOT EXISTS work_search_off (
+    activity TEXT NOT NULL,
+    day TEXT NOT NULL,
+    removed_at TEXT NOT NULL,
+    PRIMARY KEY (activity, day)
+);
 """
 
 
@@ -757,6 +766,20 @@ def get_job(conn, job_id: int) -> sqlite3.Row:
     return row
 
 
+# What each stamp after applying says happened, and the open stage that stamps it.
+MILESTONES = (("response_at", "responded"), ("interview_at", "interviewing"), ("offer_at", "offer"))
+
+
+def undone_milestones(was: str, status: str) -> list[str]:
+    """The stamps a move from `was` back to an earlier open stage takes away. Such a move puts a status right, so the
+    reply, interview or offer it undoes didn't happen: it leaves the numbers and the work search record. A closed job
+    going back, as Reopen does, keeps what it reached before it closed, and so does moving forward."""
+    if was not in ACTIVE or status not in ACTIVE:
+        return []
+    back_to, back_from = ACTIVE.index(status), ACTIVE.index(was)
+    return [stamp for stamp, stage in MILESTONES if back_to < ACTIVE.index(stage) <= back_from]
+
+
 def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: int = 7) -> None:
     """Move a job to a status, stamping the funnel dates it has now reached."""
     if status not in STATUSES:
@@ -783,6 +806,8 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     if status == "rejected" and job["applied_at"]:
         # A rejection is still hearing back, so it counts toward the response rate.
         fields["response_at"] = job["response_at"] or ts
+    for stamp in undone_milestones(job["status"], status):
+        fields[stamp] = None
     if status not in ACTIVE:
         fields["closed_out_at"] = ts
         fields["next_action"] = ""
@@ -878,8 +903,15 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
     return data
 
 
-def quiet_days_since(iso: str | None) -> int | None:
+def local_day(iso: str) -> date:
+    """The day a stored timestamp falls on in this computer's time zone, the day the page shows for it. Its first ten
+    characters are the day in UTC, which is tomorrow's date for an evening anywhere in the Americas."""
+    return datetime.fromisoformat(iso).astimezone().date()
+
+
+def quiet_days_since(iso: str | None, today: date | None = None) -> int | None:
+    """Days from the day of `iso` to today, both as calendar days here. Whole 24-hour periods would put "9 days" beside
+    an application sent on the 28th when it's the 8th, for one sent late in the day."""
     if not iso:
         return None
-    then = datetime.fromisoformat(iso)
-    return (datetime.now(UTC) - then).days
+    return ((today or datetime.now().astimezone().date()) - local_day(iso)).days

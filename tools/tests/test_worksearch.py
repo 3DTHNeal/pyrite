@@ -143,9 +143,52 @@ class Activities(Base):
 
     def test_pyrite_s_own_activities_are_changed_at_the_job(self):
         job = self.applied("2026-11-03")
-        for row in (f"applied-{job}", "outreach-3", "", None, "1; DROP TABLE"):
+        for row in (f"applied-{job}", "outreach-3"):
             with self.subTest(row), self.assertRaisesRegex(ValueError, "Only an activity you logged"):
+                worksearch.update(self.conn, row, {"day": "2026-11-03", "kind": "contact", "employer": "Acme"}, today=THURSDAY)
+        for row in ("", None, "1; DROP TABLE", "applied-x", "outreach-3", f"interview-{job}"):
+            with self.subTest(row), self.assertRaisesRegex(ValueError, "no activity"):
                 worksearch.remove(self.conn, row)
+
+    def test_a_job_put_back_from_interviewing_leaves_no_interview_on_the_record(self):
+        job = self.add(status="new")
+        for status in ("applied", "interviewing", "applied"):
+            store.set_status(self.conn, job, status)
+        self.assertEqual([item["kind"] for item in worksearch.activities(self.conn)], ["application"])
+        # One that interviewed and then closed keeps its interview, as Reopen leaves it.
+        other = self.add(company="Initech", source_id="2", status="new")
+        for status in ("applied", "interviewing", "rejected", "applied"):
+            store.set_status(self.conn, other, status)
+        self.assertIn(f"interview-{other}", [item["id"] for item in worksearch.activities(self.conn)])
+
+    def test_one_pyrite_counted_can_be_taken_off_and_put_back(self):
+        job = self.applied("2026-11-03")
+        name = f"applied-{job}"
+        worksearch.remove(self.conn, name)
+        self.assertEqual(worksearch.activities(self.conn), [])
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")  # The job stays as it is.
+        said = [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = ?",
+                                                           (job, worksearch.RECORD_EVENT))]
+        self.assertEqual(said, [f"Took “Applied for a job” on Nov 3 off the work search record. "
+                                f"`pyrite worksearch undo {name}` puts it back."])
+        # Taken off, it's no longer the one a logged application would be counted twice with.
+        self.assertIsNone(worksearch._same_as_pyrite(self.conn, {"kind": "application", "day": "2026-11-03", "employer": "Acme"}))
+        with self.assertRaisesRegex(ValueError, f"no activity {name} on the record"):
+            worksearch.remove(self.conn, name)
+        worksearch.remove(self.conn, name, undo=True)
+        self.assertEqual([item["id"] for item in worksearch.activities(self.conn)], [name])
+        self.assertIn("Put “Applied for a job” on Nov 3 back on the work search record.",
+                      [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE kind = ?", (worksearch.RECORD_EVENT,))])
+        with self.assertRaisesRegex(ValueError, "you took off"):
+            worksearch.remove(self.conn, name, undo=True)
+
+    def test_an_interview_taken_off_leaves_one_on_another_day(self):
+        job = self.add(company="Initech", status="interviewing", applied_at=noon("2026-11-04"), interview_at=noon("2026-11-10"))
+        worksearch.remove(self.conn, f"interview-{job}")
+        self.assertEqual([item["kind"] for item in worksearch.activities(self.conn)], ["application"])
+        self.conn.execute("UPDATE jobs SET interview_at = ? WHERE id = ?", (noon("2026-11-17"), job))
+        self.assertEqual([(item["kind"], item["day"]) for item in worksearch.activities(self.conn)],
+                         [("application", date(2026, 11, 4)), ("interview", date(2026, 11, 17))])
 
     def test_what_you_log_is_checked(self):
         good = {"day": "2026-11-10", "kind": "contact", "employer": "Acme"}
@@ -535,6 +578,18 @@ class Command(unittest.TestCase):
         self.run_cli("worksearch", "export", str(record))
         self.assertIn("County tech job fair", record.read_text(encoding="utf-8-sig"))
         self.assertEqual(json.loads(self.run_cli("worksearch", "--json"))["totals"]["activities"], 1)
+
+    def test_one_pyrite_counted_is_listed_by_name_and_taken_off_by_it(self):
+        posting = self.folder / "posting.txt"
+        posting.write_text("Firmware in C++ for motor controllers.", encoding="utf-8")
+        self.run_cli("add", "--company", "Acme", "--title", "Firmware Engineer", "--description-file", str(posting))
+        self.run_cli("status", "1", "applied")
+        self.assertIn("Applied for a job: Acme, Firmware Engineer (Waiting to hear)  [job 1, applied-1]", self.run_cli("worksearch"))
+        self.assertIn("Took applied-1 off. `pyrite worksearch undo applied-1` puts it back.",
+                      self.run_cli("worksearch", "remove", "applied-1"))
+        self.assertNotIn("applied-1", self.run_cli("worksearch"))
+        self.assertIn("Put back applied-1.", self.run_cli("worksearch", "undo", "applied-1"))
+        self.assertIn("[job 1, applied-1]", self.run_cli("worksearch"))
 
     def test_a_bad_activity_is_refused_in_one_line(self):
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as caught:

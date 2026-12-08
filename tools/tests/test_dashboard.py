@@ -58,6 +58,52 @@ class Lifecycle(Base):
         with self.assertRaises(ValueError):
             store.set_status(self.conn, self.add(), "hired?")
 
+    def test_a_status_put_back_takes_off_the_milestones_it_undoes(self):
+        job = self.add()
+        for status in ("applied", "responded", "interviewing", "offer", "interviewing"):
+            store.set_status(self.conn, job, status)
+        row = store.get_job(self.conn, job)
+        self.assertIsNone(row["offer_at"])
+        self.assertTrue(row["interview_at"] and row["response_at"])
+        store.set_status(self.conn, job, "responded")
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["interview_at"], bool(row["response_at"])), (None, True))
+        store.set_status(self.conn, job, "applied")
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["response_at"], row["interview_at"], row["offer_at"]), (None, None, None))
+        self.assertTrue(row["applied_at"])  # Applying can't be undone.
+        self.assertEqual(row["next_action"], "Follow up")
+        # So the key numbers no longer count an interview or a reply that didn't happen.
+        stats = server.build_state(self.conn, CFG)["stats"]
+        self.assertEqual(stats["interviews"], 0)
+
+    def test_only_a_move_back_between_open_stages_undoes_a_milestone(self):
+        self.assertEqual(store.undone_milestones("offer", "applied"), ["response_at", "interview_at", "offer_at"])
+        self.assertEqual(store.undone_milestones("interviewing", "responded"), ["interview_at"])
+        self.assertEqual(store.undone_milestones("responded", "interviewing"), [])
+        self.assertEqual(store.undone_milestones("interviewing", "rejected"), [])  # It closed from there.
+        self.assertEqual(store.undone_milestones("rejected", "applied"), [])  # Reopen keeps what it reached.
+        self.assertEqual(store.undone_milestones("ready", "shortlisted"), [])
+
+    def test_days_since_applying_count_from_the_day_it_was_sent(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        # Late yesterday evening here: under a day ago for most of today, and still yesterday on the page.
+        midnight = datetime.combine(date.today(), datetime.min.time()).astimezone()
+        late = (midnight - timedelta(hours=2)).astimezone(UTC).isoformat(timespec="seconds")
+        self.conn.execute("UPDATE jobs SET applied_at = ?, status_changed_at = ? WHERE id = ?", (late, late, job))
+        found = next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)
+        self.assertEqual((found["days_since_applied"], found["days_in_status"]), (1, 1))
+
+    def test_a_day_is_counted_where_you_are(self):
+        evening = datetime(2026, 11, 28, 21, 30).astimezone()
+        for stamp in (evening, datetime(2026, 11, 28, 6, 0).astimezone(), evening.astimezone(UTC)):
+            with self.subTest(stamp):
+                self.assertEqual(store.local_day(stamp.isoformat()), date(2026, 11, 28))
+                self.assertEqual(store.quiet_days_since(stamp.isoformat(), today=date(2026, 12, 8)), 10)
+        self.assertEqual(store.quiet_days_since(evening.isoformat(), today=date(2026, 11, 28)), 0)
+        self.assertIsNone(store.quiet_days_since(None))
+
 
 class Dashboard(Base):
     def test_ready_to_send_counts_only_what_can_go(self):

@@ -935,7 +935,7 @@ def _week_text(week: dict[str, Any], rule: dict[str, Any]) -> list[str]:
     for item in week["activities"]:
         day = date.fromisoformat(item["day"])
         who = ", ".join(part for part in (item["employer"], item["position"]) if part)
-        by = f"#{item['job_id']}" if item["job_id"] else item["id"].replace("logged-", "logged #")
+        by = f"job {item['job_id']}, {item['id']}" if item["job_id"] else item["id"].replace("logged-", "logged #")
         lines.append(f"  {day:%a %b} {day.day}  {item['label']}" + (f": {words.plain(who)}" if who else "")
                      + (f" ({words.plain(item['result'])})" if item["result"] else "") + f"  [{by}]")
     return lines
@@ -966,7 +966,8 @@ def cmd_worksearch(args, conn):
         except ValueError as err:
             sys.exit(str(err))
         conn.commit()
-        print(f"Put back #{args.item}." if args.action == "undo" else f"Took #{args.item} off. `pyrite worksearch undo {args.item}` puts it back.")
+        named = args.item if worksearch.PYRITE_ACTIVITY.fullmatch(str(args.item or "").strip()) else f"#{args.item}"
+        print(f"Put back {named}." if args.action == "undo" else f"Took {named} off. `pyrite worksearch undo {args.item}` puts it back.")
         return
     if args.action == "export":
         text = worksearch.csv_text(conn, cfg)
@@ -1568,16 +1569,18 @@ def build_parser() -> argparse.ArgumentParser:
                       pyrite worksearch log --kind job_fair --employer "County job fair" --how "In person"
                       pyrite worksearch log --kind application --day 2026-11-30 --employer "Acme" --position "Engineer"
                       pyrite worksearch remove 3
+                      pyrite worksearch remove applied-12
                       pyrite worksearch export record.csv
                       pyrite worksearch rules Wisconsin
                       pyrite worksearch rules --use
 
                     Applications you marked I applied, notes logged with Reached out and jobs moved to Interviewing
-                    count by themselves. The rule is [work_search] in search.toml. Pyrite never files anything with
-                    the state."""))
+                    count by themselves. Moving a job back from Interviewing takes its interview off. The rule is
+                    [work_search] in search.toml. Pyrite never files anything with the state."""))
     p.add_argument("action", nargs="?", choices=("log", "remove", "undo", "export", "rules"),
                    help="log an activity, take one off or put it back, save the record as a spreadsheet, or look up the rule")
-    p.add_argument("item", nargs="?", help="remove and undo: the activity's number. export: the file. rules: the state")
+    p.add_argument("item", nargs="?", help="remove and undo: the number of an activity you logged, or the name of one Pyrite "
+                                           "counted, such as applied-12, as the list shows it. export: the file. rules: the state")
     p.add_argument("--kind", choices=tuple(worksearch.KINDS), default="contact",
                    help="log: what you did (contact)")
     p.add_argument("--day", help="log: when, as YYYY-MM-DD (today)")
