@@ -4,10 +4,9 @@
 // what order, which drafts failed the fact check and why, and whether any posting closes before its turn comes.
 //
 // The order is the run's own: the server sends each job's place in the line cli.tailor_line() makes, your picks, then
-// any closing within decide_days, then strong fits before good, then by priority, or why it has none. A run takes the
-// first tailor_per_day of that line and then leaves out the stretch fits you didn't pick, so one of those near the
-// front holds a place it doesn't use, and the page lays out the runs that way. A run stopping at its time limit is the
-// one thing it can't foresee, and it says so.
+// any closing within decide_days, then strong fits before good, then by priority, or why it has none, such as a stretch
+// fit you haven't picked. A run writes the first tailor_per_day of that line, so the page lays it out a run at a
+// time. A run stopping at its time limit is the one thing it can't foresee, and it says so.
 
 // The daily run's schedule comes from the Settings tab's own endpoint and is kept a while, since it changes only when
 // you change it, and asking Task Scheduler takes a few seconds.
@@ -80,11 +79,9 @@ function tailoringRunWhen(k, next) {
 
 // The jobs the run leaves out, your picks first and then by priority, as the line would have them.
 const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.rank - a.rank;
-// daily.run() writes a stretch fit only once you've picked it.
-const tailoringWrites = (job) => job.fit !== "stretch" || Boolean(job.priority);
 
-// Why the run leaves a job out, as the server says: its deadline has passed, or it scores under tailor_min_score.
-// A sent job is never rewritten, whatever its status says, and a stretch fit waits until you pick it.
+// Why the run leaves a job out, as the server says: its deadline has passed, it scores under tailor_min_score, or it's
+// a stretch fit you haven't picked. A sent job is never rewritten, whatever its status says.
 function tailoringLeftWhy(job, settings) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
@@ -94,49 +91,31 @@ function tailoringLeftWhy(job, settings) {
     const bar = settings && settings.minScore !== null && settings.minScore !== undefined ? ` of ${settings.minScore}` : "";
     return `It scores ${job.score}, under the bar${bar} a job you haven't picked must reach before a run writes it (tailor_min_score in search.toml). Pick it to have it written.`;
   }
-  return "A stretch fit: the daily run writes one only once you pick it. Tailor these now writes it too.";
+  if (job.queue_skip === "stretch") return "A stretch fit: the daily run writes one only once you pick it. Tailor these now writes it too.";
+  return "";
 }
 
 // The line as the daily run would work through it if nothing new came: which run writes each job, and what it leaves.
-// runs: [{ jobs, held, pushed }], where held are the stretch fits that took a place and pushed says whether that put a
-// job back a run. stalled: jobs never reached because stretch fits fill every place. left: jobs the run won't write by
-// itself, with why. stuck: drafts it has stopped retrying. place: each job in line by id, as { position, run }.
+// runs: [{ jobs }], one for each run from the next, or a single { jobs, whole } without the day's limit. left: jobs the
+// run won't write by itself, with why. stuck: drafts it has stopped retrying. place: each job in line by id, as
+// { position, run }.
 function tailoringLine(jobs, settings) {
   const stuck = new Set(jobs.filter((j) => j.queue_skip === "stuck").map((j) => j.id));
-  // The run's own order, by each job's place in it, as the server sends it.
+  // The run's own order, by each job's place in it, as the server sends it. Every place is one a run writes.
   const taken = jobs.filter((j) => j.queue_place).sort((a, b) => a.queue_place - b.queue_place);
   const perDay = settings ? settings.perDay : null;
   const runs = [];
-  let stalled = [];
   if (perDay) {
-    let waiting = taken;
-    while (waiting.some(tailoringWrites)) {
-      const places = waiting.slice(0, perDay);
-      const written = places.filter(tailoringWrites);
-      if (!written.length) {
-        stalled = waiting.filter(tailoringWrites);
-        break;
-      }
-      waiting = waiting.filter((j) => !written.includes(j));
-      runs.push({ jobs: written, held: places.filter((j) => !tailoringWrites(j)), pushed: waiting.some(tailoringWrites) });
-    }
-  } else {
+    for (let start = 0; start < taken.length; start += perDay) runs.push({ jobs: taken.slice(start, start + perDay) });
+  } else if (taken.length) {
     // Without the day's limit, or with none written a day, the line is one list in the run's order.
-    runs.push({ jobs: taken.filter(tailoringWrites), held: [], pushed: false, whole: true });
+    runs.push({ jobs: taken, whole: true });
   }
   const place = new Map();
-  let position = 0;
-  runs.forEach((run, index) => run.jobs.forEach((job) => {
-    position += 1;
-    place.set(job.id, { position, run: run.whole ? null : index + 1 });
-  }));
-  stalled.forEach((job) => {
-    position += 1;
-    place.set(job.id, { position, run: null, stalled: true });
-  });
+  runs.forEach((run, index) => run.jobs.forEach((job) => place.set(job.id, { position: job.queue_place, run: run.whole ? null : index + 1 })));
   const left = jobs.filter((j) => !stuck.has(j.id) && !place.has(j.id)).sort(tailoringBefore)
     .map((job) => ({ job, why: tailoringLeftWhy(job, settings) }));
-  return { runs, stalled, left, stuck, place, perDay };
+  return { runs, left, stuck, place, perDay };
 }
 
 // A date the posting took applications at least until, now past: it's still up, but may close any day.
@@ -148,7 +127,7 @@ const tailoringFloorPassed = (job) => job.days_to_deadline < 0 && job.deadline_f
 function tailoringAtRisk(job, at, next, never) {
   const days = job.days_to_deadline;
   if (days === null || days === undefined || (days < 0 && !tailoringFloorPassed(job))) return false;
-  if (!at || never || at.stalled) return Boolean(job.decide_soon);
+  if (!at || never) return Boolean(job.decide_soon);
   if (!at.run) return false;
   return (next && next.at ? next.offset + at.run - 1 : at.run) > Math.max(days, 0);
 }
@@ -215,29 +194,14 @@ function tailoringLineSection(line, settings, next, risky) {
     const at = line.place.get(job.id);
     return tailoringRow(job, { at, risk: risky.has(job.id) ? pill("bad", "Closes before its turn", tailoringRiskWhy(job, at, next)) : null });
   };
-  // A stretch fit that holds a place keeps it run after run, so it's said once, under the first run it costs a draft.
-  const told = new Set();
-  const groups = line.runs.filter((run) => run.jobs.length).map((run, index) => {
+  const groups = line.runs.map((run, index) => {
     const k = index + 1;
     const when = run.whole ? "" : tailoringRunWhen(k, next);
-    const held = run.pushed ? run.held.filter((job) => !told.has(job.id)) : [];
-    held.forEach((job) => told.add(job.id));
-    const one = held.length === 1;
     return h("div", { class: "tailoring-run" },
       run.whole ? null : h("h4", {}, tailoringRunName(k), when ? h("span", { class: "muted" }, when) : null,
         h("span", { class: "muted" }, plural(run.jobs.length, "draft"))),
-      h("ol", { class: "tailoring-line", start: String(line.place.get(run.jobs[0].id).position) }, run.jobs.map(row)),
-      held.length ? h("p", { class: "muted tailoring-note" },
-        `From this run on, ${one ? "one" : held.length} of each run's ${line.perDay} places ${one ? "goes" : "go"} to `
-        + `${held.map((job) => job.company).join(", ")}, ${one ? "a stretch fit" : "stretch fits"} you haven't picked, which the run then leaves `
-        + `unwritten. Pick or pass on ${one ? "it" : "them"} to give the place back.`) : null);
+      h("ol", { class: "tailoring-line", start: String(line.place.get(run.jobs[0].id).position) }, run.jobs.map(row)));
   });
-  if (line.stalled.length) {
-    groups.push(h("div", { class: "tailoring-run" },
-      h("h4", {}, "Not reached"),
-      h("p", { class: "muted tailoring-note" }, "Stretch fits you haven't picked hold every place a run has, and it leaves them unwritten, so these wait until you pick or pass on those."),
-      h("ol", { class: "tailoring-line", start: String(line.place.get(line.stalled[0].id).position) }, line.stalled.map(row))));
-  }
   return stageSection("In line", hint,
     groups.length ? groups : h("p", { class: "muted" }, "Nothing here is in line for the daily run: every job waits on you."),
     h("p", { class: "muted tailoring-foot" }, "A run also stops after two hours, leaving the rest for the next. ",
@@ -282,7 +246,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     const used = limit ? `Used ${tries} of the ${limit} tries the daily run gives it.` : `Failed the fact check ${plural(tries, "time")}.`;
     const left = line.left.find((entry) => entry.job.id === job.id);
     const then = at ? (at.run ? ` ${capitalized(tailoringRunPhrase(at.run))} tries again, ${tailoringOrdinal(at.position)} in line.`
-      : ` It's ${tailoringOrdinal(at.position)} in line to try again.`) : left ? ` ${left.why}` : "";
+      : ` It's ${tailoringOrdinal(at.position)} in line to try again.`) : left && left.why ? ` ${left.why}` : "";
     said = used + then;
   }
   const refreshFailed = job.refresh && job.refresh.state === "failed"
@@ -381,7 +345,7 @@ function tailoringLeftSection(line, risky, next) {
   return stageSection("Left to you", "The daily run doesn't write these by itself.",
     h("ul", { class: "tailoring-line" }, line.left.map(({ job, why }) => tailoringRow(job, {
       risk: risky.has(job.id) ? pill("bad", "Closes before it's written", tailoringRiskWhy(job, null, next)) : null,
-      why: [h("p", {}, why), job.fit === "stretch" && job.fit_reason ? h("p", { class: "muted" }, clip(job.fit_reason, 240)) : null],
+      why: [why ? h("p", {}, why) : null, job.fit === "stretch" && job.fit_reason ? h("p", { class: "muted" }, clip(job.fit_reason, 240)) : null],
     }))));
 }
 

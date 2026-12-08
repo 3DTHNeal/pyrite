@@ -17,7 +17,6 @@
 .tailoring-page .tailoring-run + .tailoring-run { margin-top: 12px; }
 .tailoring-page .tailoring-run > h4 { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 13px; font-weight: 650; }
 .tailoring-page .tailoring-run > h4 .muted { font-weight: 400; }
-.tailoring-page .tailoring-note { font-size: 12.5px; max-width: 90ch; }
 .tailoring-page .tailoring-foot { margin-top: 12px; font-size: 12.5px; max-width: 90ch; }
 .tailoring-page .tailoring-foot code { font: 12px var(--mono); }
 .tailoring-page .tailoring-link { font-weight: 600; color: var(--accent-ink); }

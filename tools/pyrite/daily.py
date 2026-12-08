@@ -352,9 +352,9 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         else:
             unjudged += 1
 
-    # Asked again, since judging has just shortlisted more. A stretch waits unless you picked it yourself.
+    # Asked again, since judging has just shortlisted more. A stretch isn't in it unless you picked it yourself.
     found = queue(conn, cfg)
-    drafts = [job for job in found["to_tailor"] if job["fit"] != "stretch" or job["priority"]]
+    drafts = found["to_tailor"]
     ready: list[str] = []
     blocked: list[str] = []
     first_reason = ""
@@ -395,7 +395,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     if not claude:
         raise ClaudeFailed("Claude Code wasn't found on this PC.")
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
-    found = queue(conn, cfg, limit=BATCH_LIMIT)
+    found = queue(conn, cfg, limit=BATCH_LIMIT, stretch=True)
     drafts = found["to_tailor"]
     stuck = len(found["stuck"])
     skipped = f" {stuck} stuck draft{'s' if stuck != 1 else ''} left alone: use Tailor this one first to retry one." if stuck else ""
