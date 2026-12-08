@@ -38,13 +38,14 @@ jobs:
           pyrite where
 
   test:
-    # The oldest Python Pyrite supports and the newest, on every system it's run on.
+    # The oldest Python Pyrite supports and the newest, on Linux and Windows. macOS isn't tested, and so isn't officially
+    # supported: GitHub's hosted macOS runners too often couldn't take a job, and cancelled it after 15 minutes.
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.14"]
         # One cell gets a browser, so the autofill tests run against the saved Workday page instead of skipping. It
         # judges coverage too, since it's where every optional test runs.
@@ -94,8 +95,6 @@ jobs:
           key: apt-kept-poppler-${{ runner.arch }}-${{ steps.ubuntu.outputs.release }}
       - if: steps.passed.outputs.cache-hit != 'true' && runner.os == 'Linux'
         run: bash .github/apt-kept.sh poppler poppler-utils
-      - if: steps.passed.outputs.cache-hit != 'true' && runner.os == 'macOS'
-        run: brew install poppler
       - id: playwright
         if: steps.passed.outputs.cache-hit != 'true' && matrix.browser
         run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
