@@ -1586,8 +1586,14 @@ def _source_status() -> dict[str, dict[str, Any]]:
 def _companies_view(cfg: dict[str, Any]) -> dict[str, Any]:
     """The watched boards, the companies checked by hand and the Workday searches, as the section's form reads them."""
     status = _source_status()
+
+    def ran(kind: str, key: str) -> dict[str, Any] | None:
+        """A board's last run, with what it means when its feed said there's no board there, as the Sources tab says it."""
+        last = status.get(f"{kind}:{key}")
+        return last and {**last, "gone": discover.gone_hint(kind, last["error"], bool(last["ok_at"]))}
+
     boards = [{**_board_form(kind, key, spec), "was": f"{kind}:{key}", "problem": discover.watch_problem(kind, key, spec),
-               "status": status.get(f"{kind}:{key}")} for (kind, key), spec in _watching(cfg).items()]
+               "status": ran(kind, key)} for (kind, key), spec in _watching(cfg).items()]
     return {
         "boards": boards,
         "manual": [{**_manual_form(entry), "at": at} for at, entry in enumerate(_manual(cfg))],

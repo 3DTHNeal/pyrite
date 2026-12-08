@@ -184,6 +184,24 @@ def _example_address(kind: str) -> str:
             "workday": "acme.wd1.myworkdayjobs.com/External"}[kind]
 
 
+# A board's feed saying there's no board at its address: 404 Not Found, or 410 Gone, as urllib words them. A run keeps
+# the error's type in front, as "HTTPError: HTTP Error 404: Not Found".
+BOARD_GONE = re.compile(r"\bHTTP Error 4(?:04|10)\b")
+
+
+def gone_hint(kind: str, error: str, answered_before: bool = False) -> str:
+    """What it means when a board's feed says there's no board at its address, or "" for any other failure. A board
+    that has never answered is most likely the wrong address. One that answered before has been taken down: the company
+    closed it, or moved its jobs to another board, and Pyrite can't tell which."""
+    if kind not in BOARD_KINDS or not BOARD_GONE.search(error or ""):
+        return ""
+    if answered_before:
+        return (f"No {BOARD_KINDS[kind]} board answers at this address any more, though one did before. The company may "
+                "have closed it or moved its jobs to another board, so check its careers page.")
+    return (f"No {BOARD_KINDS[kind]} board answers at that address. Check it against the careers page, or the company "
+            "may use another board.")
+
+
 def _name_from(key: str) -> str:
     """A first guess at a company's name from its board's key, as Acme Robotics from acme-robotics."""
     words = [word for word in re.split(r"[-_.\s]+", key) if word]

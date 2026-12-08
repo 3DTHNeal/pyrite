@@ -319,12 +319,18 @@ const outsideLink = (link) => (link && safeHref(link.href)
 function connectorHelp(help) {
   const busy = ((state.tasks || {}).sweep || {}).state === "running";
   const why = notReady("sweep");
-  return h("div", { class: "connector-help" },
+  return h("div", { class: "source-help" },
     h("p", {}, help.steps),
     h("div", { class: "part-actions" }, outsideLink(help.link),
       h("button", { class: "btn small", type: "button", disabled: busy || Boolean(why), title: why || null,
         onclick: () => startRun("sweep") }, busy ? "Checking…" : "Check mail and boards")));
 }
+// What it means when a board's feed says there's no board at its address, under its error on the Sources tab, and the
+// way to Profile › Companies, where it's changed or no longer watched.
+const boardGone = (hint) => h("div", { class: "source-help" },
+  h("p", {}, hint),
+  h("div", { class: "part-actions" },
+    h("button", { class: "btn small", type: "button", onclick: () => profileGo("companies") }, "Open Companies to watch")));
 
 function renderSweep() {
   const run = state.last_run;
@@ -1059,7 +1065,8 @@ function renderSources() {
     h("tbody", {}, rows.map((r) => h("tr", {},
       h("td", {}, h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
       h("td", {}, r.company),
-      h("td", {}, r.last_error ? `${r.source_key}: ${r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null),
+      h("td", {}, r.last_error ? `${r.source_key}: ${r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
+        r.gone ? boardGone(r.gone) : null),
       h("td", { class: "num" }, r.last_count),
       h("td", {}, ago(r.last_ok) || "Never")))));
   renderUsage();

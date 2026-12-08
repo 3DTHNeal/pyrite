@@ -1088,7 +1088,14 @@ class Companies(unittest.TestCase):
                              "VALUES ('greenhouse:anthropic', 'Anthropic', '2026-11-08T06:00', '2026-11-08T06:00', '', 42)")
                 conn.commit()
             board = steps.view()["companies"]["boards"][0]
-        self.assertEqual((board["status"]["count"], board["status"]["error"], board["problem"]), (42, "", ""))
+        self.assertEqual((board["status"]["count"], board["status"]["error"], board["status"]["gone"], board["problem"]), (42, "", "", ""))
+        # A board taken down since says what that means, as the Sources tab does.
+        with mock.patch.object(store, "DB_PATH", self.root / "data" / "pyrite.db"):
+            with closing(store.connect()) as conn:
+                conn.execute("UPDATE source_status SET last_error = 'HTTPError: HTTP Error 404: Not Found'")
+                conn.commit()
+            board = steps.view()["companies"]["boards"][0]
+        self.assertIn("No Greenhouse board answers at this address any more", board["status"]["gone"])
 
     # ---- Test this board ----
 
