@@ -16,7 +16,7 @@ from typing import Any
 
 from assay.factbank import uncommented
 
-from . import discover, factsdoc, inbox, score
+from . import discover, factsdoc, inbox, mail, score
 from .checks import listed_terms, unenforced_claims
 from .claude_code import find_claude, signed_in
 from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE
@@ -502,10 +502,14 @@ def claude_check() -> dict[str, Any]:
 
 def mail_check(cfg: dict[str, Any] | None) -> dict[str, Any]:
     """Where replies are read from and whether the last read worked, as {"ok", "what", "fix"}. None means it's
-    optional and not set up."""
+    optional and not set up. A check that failed on the Gmail connector itself also has a "link" to where it's mended."""
     source = (cfg or {}).get("inbox", {}).get("source", "imap")
     last_ok, trouble = last_mail_check(source)
     if trouble:
+        mend = mail.connector_help(trouble) if source == mail.SOURCE else None
+        if mend:
+            return {"ok": False, "what": "Reply detection's last check failed", "link": mend["link"],
+                    "fix": f"{trouble}\n{mend['steps']}\nThen try again with `pyrite inbox`."}
         return {"ok": False, "what": "Reply detection's last check failed", "fix": f"{trouble}\nTry again with `pyrite inbox`."}
     if IS_EXAMPLE and last_ok:
         # The demo's replies come from a made-up inbox it lists on the Sources tab, which no login stands behind.

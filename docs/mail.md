@@ -38,6 +38,8 @@ Setup: connect Gmail under Connectors in the Claude desktop app, sign in once wi
 .venv/Scripts/python.exe tools/pyrite.py inbox
 ```
 
+**If the Sources tab says the connector needs signing in again**, follow **Open Claude's connectors** there, or in Settings under **Mail**, to <https://claude.ai/settings/connectors>. Gmail can still show as connected after Google has turned its sign-in away, so seeing it connected doesn't mean it works. Disconnect Gmail, connect it again and sign in to Google, then press **Check mail and boards**. A check that failed never counts as a good one, so the next good one reads back to the last that worked, up to the days of mail Settings says to read.
+
 A Claude session that has read Gmail itself can also hand over an export in the same shape as `tools/pyrite/mail_check.md` describes, with `pyrite inbox --from <file.json>`.
 
 **Scam warnings** appear as **Possible scam** at the top of the to-do list, with a **Possible scam** mark on the card of any job whose company the mail names, and the reasons in plain words. Only mail about hiring, or mail that names a company Pyrite has seen, is looked at. Mail about contract work, a rate by the hour, a coding test or a founder introducing themselves counts as hiring mail, and through Gmail its text is read. An order, a return or a sign-in code that names a company is left alone unless it's about hiring.

@@ -1297,7 +1297,9 @@ def cmd_doctor(args):
     print("Programs:")
     tools = doctor.tool_checks(cfg)
     for tool in tools:
-        print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[tool["ok"]], tool["what"], tool["fix"]))
+        link = tool.get("link")  # The dashboard shows it as a link. Here it's the address.
+        fix = f"{tool['fix']}\n{link['label']}: {link['href']}" if link else tool["fix"]
+        print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[tool["ok"]], tool["what"], fix))
     left = len(todos) + sum(tool["ok"] is False for tool in tools)
     if left:
         print(f"\n{_plural(left, 'thing')} to do. Work down the TO DO lines from the top, and run `pyrite doctor` again "

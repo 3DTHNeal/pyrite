@@ -71,6 +71,16 @@ CONNECT_ENV = {"MCP_CONNECTION_NONBLOCKING": "false"}
 CONNECT_WAIT_SECONDS = 30
 CONNECTORS = "Connectors in the Claude desktop app or at claude.ai"
 SIGNED_OUT = f"Claude Code's Gmail connector needs signing in again, so no mail was read. Reconnect it under {CONNECTORS}."
+NO_CONNECTOR = f"Claude Code has no Gmail connector, so no mail was read. Connect Gmail under {CONNECTORS}."
+# Where your claude.ai connectors are, which the desktop app's Connectors share.
+CONNECTORS_URL = "https://claude.ai/settings/connectors"
+# What to do about a check that failed on the connector itself. Seeing Gmail listed as connected doesn't mean its
+# sign-in still works: Claude can go on listing it after Google has turned the sign-in away.
+CONNECTOR_STEPS = {
+    SIGNED_OUT: "Gmail can still show as connected there after its sign-in has run out, so seeing it connected doesn't "
+                "mean it works. Disconnect Gmail, connect it again and sign in to Google, then check mail again.",
+    NO_CONNECTOR: "Connect Gmail there and sign in to Google, then check mail again.",
+}
 # How a Gmail call fails when the connector's sign-in has run out, as in `MCP server "claude.ai Gmail" needs you to sign
 # in again (run /mcp to re-authenticate)`, or, put another way, a connection that was invalidated and must be reconnected.
 SIGN_IN_AGAIN = re.compile(r"sign in again|re-?authenticat|re-?authori[sz]|invalidated|reconnect", re.I)
@@ -880,13 +890,21 @@ def missing_gmail(answer: str) -> tuple[str, bool]:
     status = next((str(server.get("status") or "unknown") for server in servers
                    if "gmail" in str(server.get("name") or "").lower()), None)
     if status is None:
-        return f"Claude Code has no Gmail connector, so no mail was read. Connect Gmail under {CONNECTORS}.", False
+        return NO_CONNECTOR, False
     if status == "needs-auth":
         return SIGNED_OUT, False
     if status == "connected":
         return (f"Claude Code's Gmail connector is connected but doesn't offer {', '.join(missing)}, so no mail was read. "
                 "Its tools may have been renamed."), False
     return f"Claude Code's Gmail connector wasn't connected when the check started (it was {status}), so no mail was read.", True
+
+
+def connector_help(error: str) -> dict[str, Any] | None:
+    """What to do about a mail check that failed on the Gmail connector itself, as {"steps", "link": {"href", "label"}},
+    or None for any other trouble. Only Pyrite's own messages are matched and the link is fixed here, never taken from
+    the error, which can hold Claude's words and so an email's."""
+    steps = next((steps for message, steps in CONNECTOR_STEPS.items() if error.startswith(message)), None)
+    return {"steps": steps, "link": {"href": CONNECTORS_URL, "label": "Open Claude's connectors"}} if steps else None
 
 
 def _fail(conn, message: str) -> dict[str, Any]:
