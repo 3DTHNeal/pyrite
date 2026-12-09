@@ -541,6 +541,9 @@ TOOLS_ABOUT: dict[str, dict[str, Any]] = {
     "mail": {"name": "Reply detection", "required": False, "settings": "settings/mail",
              "for": "Notices replies, interviews and rejections in your mail, and moves each job on.",
              "without": "You mark replies yourself with each job's buttons."},
+    "updates": {"name": "Updates", "required": False,
+                "for": "Brings in each new version of Pyrite from GitHub with a click, under Update available.",
+                "without": "Everything works, but Pyrite stays at this version until you get it again."},
 }
 
 
@@ -575,4 +578,14 @@ def tool_checks(cfg: dict[str, Any] | None, claude: dict[str, Any] | None = None
     of it. None means optional and missing. `claude` is Claude Code's answer if it's been asked already, since asking
     takes a second or two."""
     return [*program_checks(), {"id": "claude", **(claude or claude_check()), **TOOLS_ABOUT["claude"]},
-            {"id": "mail", **mail_check(cfg), **TOOLS_ABOUT["mail"]}]
+            {"id": "mail", **mail_check(cfg), **TOOLS_ABOUT["mail"]}, {"id": "updates", **updates_check(), **TOOLS_ABOUT["updates"]}]
+
+
+def updates_check() -> dict[str, Any]:
+    """Whether this copy can update itself from the dashboard: a git clone, with git installed. Optional."""
+    from . import update
+
+    cant = update.why_cant()
+    if cant:
+        return {"ok": None, "what": "This copy can't update itself", "fix": cant}
+    return {"ok": True, "what": "A git clone, so Update available can bring in each new version", "fix": ""}

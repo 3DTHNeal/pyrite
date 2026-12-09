@@ -6,6 +6,8 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 
 ## The guided way
 
+First, get Pyrite with git and the programs it uses: [What you need first](../README.md#what-you-need-first) and [Get Pyrite](../README.md#get-pyrite) in the README list them in one place. A copy downloaded as a ZIP works, but can never update.
+
 On Windows, with Python 3.11 or newer installed, double-click `Pyrite.cmd`. Nothing else needs a terminal or a text editor.
 
 1. The first time, it makes the venv in this folder and installs what Pyrite needs, which takes a minute or two and needs the internet once. Without a new enough Python, it says where to get one and changes nothing.

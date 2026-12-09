@@ -127,7 +127,7 @@ function mdInline(text, opts = {}) {
     else if (picture !== undefined) nodes.push(picture ? h("span", { class: "muted" }, `[${picture}]`) : "");
     else if (bold || bold2) nodes.push(h("strong", {}, mdInline(bold || bold2, opts)));
     else if (em || em2) nodes.push(h("em", {}, mdInline(em || em2, opts)));
-    else if (local) nodes.push(h("a", { href: local }, mdInline(label, opts)));
+    else if (local) nodes.push(h("a", safeHref(local) ? { href: local, target: "_blank", rel: "noopener noreferrer" } : { href: local }, mdInline(label, opts)));
     else if (label) nodes.push(safeHref(href) ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, mdInline(label, opts)) : whole);
     else if (bare) nodes.push(h("a", { href: bare, target: "_blank", rel: "noopener noreferrer" }, bare));
     at = m.index + whole.length;
@@ -3703,17 +3703,35 @@ let helpIndex = null;  // What /api/help said: the pages, and the version runnin
 let helpOnShow = null;  // The page drawn, as /api/help/<name> sent it.
 let helpAt = "";  // The page and heading on show, for coming back to Help.
 
+// Where the guide's own files are on GitHub, for a link out of docs/ such as the project README.
+const GUIDE_ON_GITHUB = "https://github.com/3DTHNeal/pyrite/blob/main/";
+
 function helpLink(href, from) {
   const [file, heading] = String(href).split("#");
   if (!file) return heading ? `#help/${from}/${heading}` : null;
   const name = (file.match(/^(?:\.\/)?([a-z0-9-]+|README)\.md$/) || [])[1];
-  return name ? `#help/${name}${heading ? `/${heading}` : ""}` : null;
+  if (name) return `#help/${name}${heading ? `/${heading}` : ""}`;
+  // Out of docs/, to a file of the repository: one ../ at most, and no scheme, so it stays on GitHub.
+  const out = file.match(/^\.\.\/([\w./-]+)$/);
+  return out && !out[1].split("/").includes("..") ? `${GUIDE_ON_GITHUB}${out[1]}${heading ? `#${heading}` : ""}` : null;
+}
+
+// Whether this copy can update itself, as the update check last said, and why not.
+function helpUpdates() {
+  const info = updateInfo;
+  if (!info) return null;
+  const said = info.off ? "Checking GitHub for updates is off, under Settings › Dashboard."
+    : info.error ? `Pyrite can't check for updates. ${info.error}`
+      : info.available ? "A newer Pyrite is on GitHub: Update available, at the top, brings it in."
+        : "This is the newest Pyrite on GitHub.";
+  return h("p", { class: `help-updates${info.error ? " fix" : " muted"}` }, withCode(said));
 }
 
 function helpAbout(about) {
   const commit = about.commit ? ` · commit ${about.commit}` : "";
   return [
     h("p", { class: "muted" }, `Pyrite ${about.version}${commit}`),
+    helpUpdates(),
     about.latest ? h("details", { class: "help-latest" }, h("summary", {}, `What came in ${about.latest.heading}`),
       h("div", { class: "prose markdown" }, markdown(about.latest.text, { below: 1 }))) : null,
   ];
@@ -4062,6 +4080,7 @@ async function checkUpdate() {
   button.title = restartOnly(updateInfo)
     ? `Pyrite's code folder changed from ${moved.from} to ${moved.to} after the dashboard started, so it still runs ${moved.from}.`
     : updateInfo.available ? `GitHub's main has ${commits(updateInfo.behind)} this copy of Pyrite doesn't.` : "";
+  if (helpIndex) drawHelpPages();  // Help's foot says whether this copy can update, and why not.
   return true;
 }
 

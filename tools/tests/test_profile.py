@@ -613,7 +613,7 @@ class ToolsAndWorkspace(Profile):
     def test_every_tool_says_what_its_for_and_what_works_without_it(self):
         with mock.patch.object(doctor, "claude_check", return_value={"ok": True, "what": "Claude Code, signed in", "fix": ""}):
             tools = doctor.tool_checks({})
-        self.assertEqual([t["id"] for t in tools], ["docx", "pdf", "pdftotext", "claude", "mail"])
+        self.assertEqual([t["id"] for t in tools], ["docx", "pdf", "pdftotext", "claude", "mail", "updates"])
         self.assertTrue(all(t["name"] and t["for"] and t["without"] for t in tools))
         self.assertEqual({t["id"]: t.get("settings") for t in tools if t.get("settings")},
                          {"claude": "settings/claude", "mail": "settings/mail"})

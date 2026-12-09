@@ -31,6 +31,10 @@ if not exist ".venv\Scripts\python.exe" goto nopython
 if errorlevel 1 goto oldpython
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r tools\requirements.txt
 if errorlevel 1 goto noinstall
+rem Neither stops Pyrite, but without them it can never update itself, so it says so once, here.
+where git >nul 2>nul
+if errorlevel 1 echo Note: git isn't installed, so Pyrite can't update itself. "What you need first" in README.md says where to get it.
+if not exist ".git" echo Note: this copy was downloaded rather than cloned with git, so it can't update itself. "Get Pyrite" in README.md says how to get one that can.
 echo Done. Opening Pyrite, which starts on making your workspace.
 goto open
 

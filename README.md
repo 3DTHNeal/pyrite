@@ -119,6 +119,29 @@ This project runs on my real job search, and it has to be public without showing
 
 ## Running it yourself
 
+### What you need first
+
+| What | For | Where to get it |
+|---|---|---|
+| Python 3.11 or newer | Everything | [python.org](https://www.python.org/downloads/) |
+| Git | Getting Pyrite, and updating it from the dashboard. Git for Windows also brings `pdftotext`, which reads a PDF resume | [git-scm.com](https://git-scm.com/downloads) |
+| Claude Code, signed in | Judging postings and writing the drafts. Without it, finding, scoring and the fact check still work | [Claude Code](https://code.claude.com/docs/en/setup) |
+| Word or LibreOffice | Building each resume and letter as a `.docx` and the PDF you send | [LibreOffice](https://www.libreoffice.org/download/) is free |
+
+Only Python is needed to try the demo. Once you're set up, the Profile tab's **Tools check** says which of these it found.
+
+### Get Pyrite
+
+Clone it with git, into the folder you want it in:
+
+```bash
+git clone https://github.com/3DTHNeal/pyrite.git
+```
+
+Or, in GitHub Desktop, choose **File › Clone repository** and give it `https://github.com/3DTHNeal/pyrite`. Either way, the dashboard's **Update available** brings in each new version with a click. GitHub's **Download ZIP** gives a copy that can never update: the dashboard says so in Help, and getting it again with git is the way out. Your job search isn't in the code folder, so nothing is lost: copy the `.pyrite-home` file across, if there is one, and the new copy opens the same workspace.
+
+### Start it
+
 On Windows, with Python 3.11 or newer installed, double-click `Pyrite.cmd`. The first time, it makes the venv and installs what Pyrite needs, then the dashboard opens on making your workspace and walks you through setting it up, a section at a time, with nothing to type in a terminal or a text editor. [The guided way](docs/setup.md#the-guided-way) says what to expect.
 
 To do it from a terminal instead, make a venv with Python 3.11 or newer, and install what builds the documents. These are the Windows commands. Elsewhere, it's `python3 -m venv .venv` and then `.venv/bin/python` wherever these say `.venv/Scripts/python.exe`:

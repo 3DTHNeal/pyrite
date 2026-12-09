@@ -2,6 +2,7 @@
 
 The pages here are written for each test, so the docs can change without a test noticing.
 """
+import contextlib
 import json
 import tempfile
 import threading
@@ -174,7 +175,7 @@ class InTheBrowser(Folder, Base):
         Base.setUp(self)
         Folder.setUp(self)
 
-    def browse(self, look):
+    def browse(self, look, quiet=True):
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
@@ -183,9 +184,9 @@ class InTheBrowser(Folder, Base):
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
+        off = mock.patch.object(server, "update_state", return_value={"available": False, "off": True}) if quiet else contextlib.nullcontext()
         try:
-            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), off, sync_playwright() as pw:
                 if not Path(pw.chromium.executable_path).exists():
                     self.skipTest("Playwright's Chromium isn't installed")
                 browser = pw.chromium.launch(headless=True)
@@ -223,6 +224,28 @@ class InTheBrowser(Folder, Base):
         self.assertEqual(found["current"], "The dashboard")
         self.assertIn(__version__, found["foot"])
         self.assertIn("0.2.0", found["foot"])
+
+    def test_help_says_when_pyrite_cant_check_for_updates_and_why(self):
+        def look(page):
+            page.evaluate("location.hash = '#help'")
+            page.wait_for_selector("#help-about .help-updates")
+            return page.inner_text("#help-about .help-updates")
+
+        said = "This copy of Pyrite was downloaded rather than cloned with git, so it can't update itself."
+        with mock.patch.object(server, "update_state", return_value={"available": False, "error": said}):
+            self.assertIn(said, self.browse(look, quiet=False))
+        self.assertIn("off", self.browse(look))
+
+    def test_a_link_out_of_the_guide_goes_to_github(self):
+        (self.docs / "setup.md").write_text("# Setting up\n\nSee [Get Pyrite](../README.md#get-pyrite).\n", encoding="utf-8")
+
+        def look(page):
+            page.evaluate("location.hash = '#help/setup'")
+            page.wait_for_selector("#view-help .help-page a")
+            link = page.query_selector("#view-help .help-page a")
+            return link.get_attribute("href"), link.get_attribute("target")
+
+        self.assertEqual(self.browse(look), ("https://github.com/3DTHNeal/pyrite/blob/main/README.md#get-pyrite", "_blank"))
 
     def test_a_link_between_pages_stays_in_help(self):
         def look(page):

@@ -102,18 +102,32 @@ def _own_main(repo: Path) -> bool:
     return bool(_git(repo, "for-each-ref", f"refs/heads/{BRANCH}"))
 
 
-def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
-    """Compare this copy with GitHub's main, fetching that first if `fresh` or the last fetch is an hour old."""
+def why_cant(repo: Path = CODE_ROOT) -> str | None:
+    """Why this copy can never be updated from the dashboard, or None if it can. Only the folder is read: GitHub isn't
+    asked, so this is quick enough for the Tools check."""
     if not shutil.which("git"):
-        return {"available": False, "error": "git isn't installed, so Pyrite can't tell whether it's up to date."}
+        return ("git isn't installed, so Pyrite can't tell whether it's up to date or update itself. Install it from "
+                "git-scm.com, then restart the dashboard.")
     if not (repo / ".git").exists():
-        return {"available": False, "error": f"{repo} isn't a git clone, so Pyrite can't tell whether it's up to date."}
+        return ("This copy of Pyrite was downloaded rather than cloned with git, so it can't tell whether it's up to "
+                "date or update itself. Get it again with git, as Get Pyrite in the README says. Your workspace is a "
+                "folder of its own, so nothing in it is lost: copy .pyrite-home into the new copy, if there is one.")
     try:
         # get-url applies any url.insteadOf rewrite, so this is the address the fetch really uses.
         if _git(repo, "remote", "get-url", REMOTE).lower().startswith(PLAIN):
-            return {"available": False, "error": f"Pyrite's code folder fetches from {REMOTE} over an unencrypted "
-                                                 "connection, so it isn't updated from here. Point it at an https:// "
-                                                 "or SSH address with `git remote set-url`."}
+            return (f"Pyrite's code folder fetches from {REMOTE} over an unencrypted connection, so it isn't updated "
+                    "from here. Point it at an https:// or SSH address with `git remote set-url`.")
+    except GitError as err:
+        return f"Couldn't read where this copy of Pyrite comes from: {err}"
+    return None
+
+
+def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:
+    """Compare this copy with GitHub's main, fetching that first if `fresh` or the last fetch is an hour old."""
+    cant = why_cant(repo)
+    if cant:
+        return {"available": False, "error": cant}
+    try:
         when, failed = _fetched.get(str(repo), (None, None))
         if fresh or when is None or time.monotonic() - when >= CHECK_EVERY:
             try:

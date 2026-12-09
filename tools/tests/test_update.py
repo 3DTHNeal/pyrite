@@ -295,11 +295,42 @@ class Updating(unittest.TestCase):
         self.git(self.copy, "config", "url.http://example.invalid/.insteadOf", "https://example.invalid/")
         self.assertIn("unencrypted", self.check()["error"])
 
-    def test_a_folder_that_isnt_a_clone_says_so(self):
+    def test_a_folder_that_isnt_a_clone_says_so_and_what_to_do(self):
         with tempfile.TemporaryDirectory() as folder:
             found = update.check(Path(folder), fresh=True)
+            said = update.why_cant(Path(folder))
         self.assertFalse(found["available"])
-        self.assertIn("isn't a git clone", found["error"])
+        self.assertEqual(found["error"], said)
+        self.assertIn("downloaded rather than cloned with git", said)
+        self.assertIn("Get Pyrite", said)
+        self.assertIn("Your workspace is a folder of its own", said)
+
+    def test_a_clone_can_update(self):
+        self.assertIsNone(update.why_cant(self.copy))
+
+    def test_without_git_nothing_can_be_told(self):
+        with mock.patch.object(update.shutil, "which", return_value=None):
+            self.assertIn("git isn't installed", update.why_cant(self.copy))
+            self.assertIn("git isn't installed", self.check()["error"])
+
+    def test_why_it_cant_never_asks_github(self):
+        self.git(self.copy, "remote", "set-url", "origin", "http://example.invalid/pyrite.git")
+        with mock.patch.object(update, "_git", wraps=update._git) as git:
+            self.assertIn("unencrypted", update.why_cant(self.copy))
+        self.assertEqual(self.fetches(git), [])
+
+    def test_the_tools_check_says_whether_pyrite_can_update_itself(self):
+        from pyrite import doctor
+        with mock.patch.object(update, "why_cant", return_value=None), \
+                mock.patch.object(doctor, "claude_check", return_value={"ok": True, "what": "Claude Code", "fix": ""}):
+            found = next(t for t in doctor.tool_checks({}) if t["id"] == "updates")
+        self.assertEqual((found["ok"], found["fix"]), (True, ""))
+        with mock.patch.object(update, "why_cant", return_value="This copy was downloaded rather than cloned with git."), \
+                mock.patch.object(doctor, "claude_check", return_value={"ok": True, "what": "Claude Code", "fix": ""}):
+            found = next(t for t in doctor.tool_checks({}) if t["id"] == "updates")
+        self.assertIsNone(found["ok"])
+        self.assertIn("downloaded rather than cloned", found["fix"])
+        self.assertTrue(found["for"] and found["without"])
 
     def test_code_moved_under_the_dashboard_is_told_from_the_folder_alone(self):
         self.addCleanup(update._started.clear)
