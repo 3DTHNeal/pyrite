@@ -61,7 +61,7 @@ A gate you haven't measured is a guess. The Evasion tests show that each way rou
 
 So the assay has a probe, [`test_assay_probe.py`](../tools/tests/test_assay_probe.py): fabricated lines in each class the check promises to block, each added to the example candidate's passing resume and passing cover letter. A line counts as stopped only if the draft is blocked everywhere that class is meant to be blocked.
 
-<p align="center"><img src="images/assay-probe.svg" width="830" alt="One square for each of 94 fabricated lines in eight classes, marked as stopped on the first run, stopped now, or still getting through. The table below gives the same counts."></p>
+<p align="center"><img src="images/assay-probe.svg" width="830" alt="One square for each of 97 fabricated lines in nine classes, marked as stopped on the first run, stopped now, or still getting through. The table below gives the same counts."></p>
 
 | Class | Stopped on the first run | Stopped now | Lines |
 |---|---|---|---|
@@ -72,12 +72,15 @@ So the assay has a probe, [`test_assay_probe.py`](../tools/tests/test_assay_prob
 | Unsupported claims | 10 | 17 | 17 |
 | A real number at another scale | 7 | 11 | 12 |
 | Multiples and fractions | 6 | 15 | 15 |
-| Titles built from real words (resume) | 1 | 1 | 5 |
-| **All eight** | **60** | **88** | **94** |
+| Titles built from real words (resume) | 1 | 5 | 5 |
+| The company applied to, as experience (resume) | 0 | 3 | 3 |
+| **All nine** | **60** | **95** | **97** |
 
-The first run stopped 60 of 94. Every miss became a test, and the assay now stops 88. The 6 left are listed under what it can miss in [the assay's page](assay.md): four titles built from words the record does use, a name respelled with digits, and `212 K` with a space and no currency sign, where a K is as likely a temperature.
+The first run stopped 60 of 94. Every miss became a test, and the assay now stops 95 of 97, counting 3 lines added when the target company stopped approving its own name. The 2 left are listed under what it can miss in [the assay's page](assay.md): a name respelled with digits, and `212 K` with a space and no currency sign, where a K is as likely a temperature.
 
-The probe holds three more groups. 16 lines sit in limits the documentation already lists, such as a real number on the wrong claim, and all 16 get through, as documented. 10 honest restatements of the fact bank all pass. 4 true but derived lines are blocked on purpose, because the gate does no arithmetic: 42 s to 9 s doesn't approve "33 seconds".
+The probe holds three more groups. 16 lines sit in limits the documentation already lists, such as a real number on the wrong claim, and all 16 get through, as documented. 4 true but derived lines are blocked on purpose, because the gate does no arithmetic: 42 s to 9 s doesn't approve "33 seconds".
+
+**False alarms.** A catch rate means little without the cost in honest text. The probe runs 13 honest restatements of the fact bank and the example's 3 passing drafts, each checked whole against its own posting, and counts each one blocked as a false alarm. Today that's 0 of 16. The set is small and written by the same hand as the gate, so 0 says these lines pass, not that no true line is ever blocked; a false alarm found in use becomes a line here.
 
 Run it yourself:
 
@@ -85,7 +88,7 @@ Run it yourself:
 .venv/Scripts/python.exe tools/tests/test_assay_probe.py
 ```
 
-It runs with the tests too, and fails if any count moves in either direction, so a change to the assay can't lower its catch rate, or raise it, without the numbers on this page being corrected. The probe is a hand-built set, written with Claude. It measures this check on these lines, not fabrication in general.
+It runs with the tests too, and fails if any count moves in either direction, false alarms included, so a change to the assay can't lower its catch rate, or raise it, without the numbers on this page being corrected. The probe is a hand-built set, written with Claude. It measures this check on these lines, not fabrication in general.
 
 ## What measuring it taught
 

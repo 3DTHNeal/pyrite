@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 580" role="img" font-family="Segoe UI, system-ui, -apple-system, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 642" role="img" font-family="Segoe UI, system-ui, -apple-system, sans-serif">
 <title>How many fabricated lines the assay stops, by class, on the first run and now</title>
-<rect width="920" height="580" rx="14" fill="#110f0b"/>
+<rect width="920" height="642" rx="14" fill="#110f0b"/>
 <rect x="28.0" y="24" width="20" height="20" rx="4" fill="#d2b04e"/>
 <text x="58.0" y="40" font-size="15" fill="#a39a89">stopped on the first run</text>
 <rect x="256.4" y="24" width="20" height="20" rx="4" fill="#6fc790"/>
@@ -111,10 +111,15 @@
 <rect x="353" y="468" width="20" height="20" rx="4" fill="#6fc790"/>
 <rect x="378" y="468" width="20" height="20" rx="4" fill="#6fc790"/>
 <text x="28" y="518" font-size="16" font-weight="600" fill="#f3eee3">Titles built from real words<tspan dx="10" font-size="12" font-weight="400" fill="#a39a89">resume</tspan></text>
-<text x="892" y="518" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">1<tspan font-weight="400" fill="#a39a89"> of 5</tspan></text>
+<text x="892" y="518" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">1 → 5<tspan font-weight="400" fill="#a39a89"> of 5</tspan></text>
 <rect x="28" y="530" width="20" height="20" rx="4" fill="#d2b04e"/>
-<rect x="54.5" y="531.5" width="17" height="17" rx="4" fill="none" stroke="#f28b7b" stroke-width="3"/>
-<rect x="79.5" y="531.5" width="17" height="17" rx="4" fill="none" stroke="#f28b7b" stroke-width="3"/>
-<rect x="104.5" y="531.5" width="17" height="17" rx="4" fill="none" stroke="#f28b7b" stroke-width="3"/>
-<rect x="129.5" y="531.5" width="17" height="17" rx="4" fill="none" stroke="#f28b7b" stroke-width="3"/>
+<rect x="53" y="530" width="20" height="20" rx="4" fill="#6fc790"/>
+<rect x="78" y="530" width="20" height="20" rx="4" fill="#6fc790"/>
+<rect x="103" y="530" width="20" height="20" rx="4" fill="#6fc790"/>
+<rect x="128" y="530" width="20" height="20" rx="4" fill="#6fc790"/>
+<text x="28" y="580" font-size="16" font-weight="600" fill="#f3eee3">The company applied to, as experience<tspan dx="10" font-size="12" font-weight="400" fill="#a39a89">resume</tspan></text>
+<text x="892" y="580" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">0 → 3<tspan font-weight="400" fill="#a39a89"> of 3</tspan></text>
+<rect x="28" y="592" width="20" height="20" rx="4" fill="#6fc790"/>
+<rect x="53" y="592" width="20" height="20" rx="4" fill="#6fc790"/>
+<rect x="78" y="592" width="20" height="20" rx="4" fill="#6fc790"/>
 </svg>
