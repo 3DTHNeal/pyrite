@@ -332,34 +332,36 @@ def draft(step: str, edits, based_on) -> dict[str, Any]:
     }
 
 
-def fill_from_resume(reason: str) -> list[str]:
-    """Fill the Contact line and the Timeline of facts.md from the master resume, where facts.md has neither yet, and
-    return what to tell the person. For a resume that was just imported, so its contact details and work history
-    aren't typed a second time. Each goes through its section's own drafter, so it's written and checked as a save
-    from the Profile tab is, and nothing already in facts.md is changed."""
-    told = []
-    resume = profile.read("resume")
+def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]:
+    """facts.md with its Contact line and Timeline filled in from texts["resume"], where it has neither yet, worked out
+    without writing anything. Each goes through its section's own drafter, so it's written and checked as a save from
+    the Profile tab is, and nothing already in facts.md is changed. Returns the new text, what was filled in, such as
+    "the Contact line", and why anything that couldn't be wasn't."""
+    texts = dict(texts)
+    filled: list[str] = []
+    failed: list[str] = []
     path = profile.FILES["facts"]
 
-    def save(step: str, edits: dict[str, Any], what: str) -> None:
+    def fill(step: str, edits: dict[str, Any], what: str) -> None:
         try:
-            changes = draft(step, edits, profile.versions())["changes"]
-            # Only facts.md: the resume is the source here, so it stays as it was imported.
-            if "facts" in changes:
-                profile.write({"facts": changes["facts"]}, profile.versions(), reason, step=step)
-                told.append(f"Filled in {what} of {path} from it. Check it on the Profile tab.")
-        except ValueError as err:
-            told.append(f"{what[0].upper()}{what[1:]} of {path} wasn't filled in: {err}")
+            result = DRAFTERS[step](texts, _config(texts["config"]), edits)
+            facts = result.texts.get("facts", texts["facts"])
+            # Only facts.md: the resume is the source here, so it stays as it was read.
+            if facts != texts["facts"]:
+                texts["facts"] = profile._clean("facts", facts)
+                filled.append(what)
+        except (ValueError, factsdoc.FactsError, tomledit.EditError) as err:
+            failed.append(f"{what[0].upper()}{what[1:]} of {path} wasn't filled in: {err}")
 
-    facts = factsdoc.Doc(profile.read("facts"))
+    facts = factsdoc.Doc(texts["facts"])
     if facts.contact() is None:
-        line = next((row[2:].strip() for row in resume.splitlines() if row.startswith("@ ")), "")
+        line = next((row[2:].strip() for row in texts["resume"].splitlines() if row.startswith("@ ")), "")
         parts = [part["text"] for part in contact_parts(line)[0]]
         if parts:
-            save("basics", {"contact": parts}, "the Contact line")
-    if not facts.timeline(profile.known_titles(_config(profile.read("config"))))[0]:
+            fill("basics", {"contact": parts}, "the Contact line")
+    if not factsdoc.Doc(texts["facts"]).timeline(profile.known_titles(_config(texts["config"])))[0]:
         employers: list[dict[str, Any]] = []
-        for head in _heads(factsdoc.Doc(resume)):
+        for head in _heads(factsdoc.Doc(texts["resume"])):
             parts = head["parts"]
             dates = head["dates"]
             span = {"start": dates["start"] if dates else "", "end": dates["end"] if dates else ""}
@@ -373,8 +375,41 @@ def fill_from_resume(reason: str) -> list[str]:
             if len(employer["roles"]) == 1 and not employer["roles"][0]["start"]:
                 employer["roles"][0].update(start=employer["start"], end=employer["end"])
         if employers:
-            save("history", {"employers": employers}, "the Timeline")
-    return told
+            fill("history", {"employers": employers}, "the Timeline")
+    return texts["facts"], filled, failed
+
+
+def fill_from_resume(reason: str) -> list[str]:
+    """Fill the Contact line and the Timeline of facts.md from the master resume, where facts.md has neither yet, and
+    return what to tell the person. For a resume that was just imported, so its contact details and work history
+    aren't typed a second time."""
+    texts = {key: profile.read(key) for key in profile.FILES}
+    facts, filled, failed = facts_from_resume(texts)
+    if filled:
+        profile.write({"facts": facts}, profile.versions(), reason, step="history")
+    path = profile.FILES["facts"]
+    return [f"Filled in {what} of {path} from it. Check it on the Profile tab." for what in filled] + failed
+
+
+def import_review(resume: str, based_on) -> dict[str, Any]:
+    """What importing a resume would write, in the shape draft() returns: the master resume as read, and facts.md's
+    Contact line and Timeline filled in from it where it has neither, as `import-resume --save` does. Nothing is
+    written. It writes no achievements into facts.md: each claim still goes in by hand."""
+    texts = {key: profile.read(key) for key in profile.FILES}
+    profile.refuse_stale({key: texts[key] for key in ("resume", "facts")}, based_on if isinstance(based_on, dict) else {})
+    after = {**texts, "resume": profile._clean("resume", resume)}
+    after["facts"], filled, failed = facts_from_resume(after)
+    path = profile.FILES["facts"]
+    changes = {key: after[key] for key in ("resume", "facts") if after[key] != texts[key]}
+    notes = [f"Fills in {what} of {path} from it, since it has none yet." for what in filled] + failed
+    return {
+        "changes": changes,
+        "count": len(changes),
+        "notes": notes,
+        "code": [] if workspace.setting_up() else
+                [phrase for key, text in changes.items() for phrase in confirm.loosening(key, texts[key], text)],
+        "diffs": [{"key": key, "path": profile.FILES[key], **_diff(texts[key], text)} for key, text in changes.items()],
+    }
 
 
 # ---------- Name and contact ----------

@@ -1,19 +1,24 @@
 """`pyrite import-resume`: a resume someone already has, read into Pyrite's Markdown form for them to correct."""
+import base64
 import contextlib
 import importlib.util
 import io
+import json
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 import unittest.mock as mock
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from support import CODE_ROOT
 
 import build_resume
-from pyrite import cli, profile, resumeimport, steps, store, workspace
+from pyrite import cli, profile, resumeimport, server, steps, store, workspace
 
 EXAMPLE = CODE_ROOT / "example" / "profile" / "resume.md"
 HAVE_DOCX = importlib.util.find_spec("docx") is not None
@@ -508,6 +513,186 @@ class Command(Tmp):
         with mock.patch.object(store, "IS_EXAMPLE", True), self.assertRaises(SystemExit) as caught:
             self.run_cli(str(self.write("r.txt", MESSY)), "--save")
         self.assertIn("fictional example", str(caught.exception.code))
+
+
+class FromTheDashboard(Tmp):
+    """Start from the resume you have: the file travels inside JSON, is read on this computer and not kept, and what it
+    read is shown with the diff of every file it would change before anything is written."""
+
+    def workspace(self, blank=True):
+        root = self.dir / "ws"
+        if blank:
+            workspace._make_blank(root / "profile", "Jordan Lee")
+        else:
+            shutil.copytree(CODE_ROOT / "example" / "profile", root / "profile")
+        for patcher in (mock.patch.object(store, "ROOT", root), mock.patch.object(store, "IS_EXAMPLE", False)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def read(self, text=MESSY, name="My resume.txt", raw=None):
+        data = base64.b64encode(raw if raw is not None else text.encode()).decode()
+        return server._import_resume({"name": name, "data": data, "based_on": profile.versions()})
+
+    def leftovers(self):
+        return sorted(p.name for p in Path(tempfile.gettempdir()).glob(f"{server.IMPORT_PREFIX}*"))
+
+    def test_it_shows_what_it_read_and_writes_nothing(self):
+        self.workspace()
+        before = {key: profile.read(key) for key in ("resume", "facts")}
+        was = self.leftovers()
+        found = self.read()
+        self.assertEqual(found["read"]["text"], MESSY_MARKDOWN)
+        self.assertEqual(found["read"]["file"], "My resume.txt")
+        self.assertTrue(any("The name was in capitals" in note for note in found["read"]["notes"]))
+        self.assertEqual(set(found["changes"]), {"resume", "facts"})
+        self.assertEqual([d["path"] for d in found["diffs"]], ["profile/resume.md", "profile/facts.md"])
+        self.assertIn("Fills in the Contact line of profile/facts.md", " ".join(found["notes"]))
+        self.assertIn("Fills in the Timeline of profile/facts.md", " ".join(found["notes"]))
+        self.assertEqual({key: profile.read(key) for key in ("resume", "facts")}, before)
+        self.assertEqual(self.leftovers(), was)  # The file isn't kept.
+
+    def test_accepting_it_is_one_save_with_history(self):
+        self.workspace()
+        found = self.read()
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters",
+                              "reason": "Imported from My resume.txt"})
+        self.assertEqual(profile.read("resume"), MESSY_MARKDOWN)
+        written = profile.read("facts").replace("\r\n", "\n")
+        self.assertIn("## Contact\nSpringfield, IL · (555) 010-0199 · jordan.lee@example.com · github.com/jlee-example\n", written)
+        self.assertIn("- **Globex Corporation,** Backend Developer, Chicago, IL, Mar 2015 – May 2018\n", written)
+        saved = [entry for entry in profile.history() if entry["reason"] == "Imported from My resume.txt"]
+        self.assertEqual(sorted(entry["key"] for entry in saved), ["facts", "resume"])
+        self.assertEqual(len({entry["stamp"] for entry in saved}), 1)
+
+    def test_it_writes_no_achievements_into_the_fact_bank(self):
+        self.workspace()
+        facts = self.read()["changes"]["facts"]
+        self.assertNotIn("ledger service", facts)
+        self.assertNotIn("Mentored", facts)
+
+    def test_a_fact_bank_with_a_contact_line_and_timeline_is_left_alone(self):
+        self.workspace(blank=False)
+        found = self.read()
+        self.assertEqual(set(found["changes"]), {"resume"})
+        self.assertFalse(any("Fills in" in note for note in found["notes"]))
+
+    def test_a_stale_page_is_refused(self):
+        self.workspace()
+        with self.assertRaises(server.settings.Conflict):
+            server._import_resume({"name": "r.txt", "data": base64.b64encode(MESSY.encode()).decode(),
+                                   "based_on": {**profile.versions(), "resume": "stale"}})
+
+    def test_what_it_cant_read_is_refused_with_why(self):
+        self.workspace()
+        for name, raw, said in (("old.doc", b"x", "save it as .docx"), ("cv.rtf", b"x", "not .rtf"),
+                                ("bin.txt", b"a\0b", "isn't plain text"), ("broken.docx", b"not a zip", "didn't open as a Word document")):
+            with self.subTest(name), self.assertRaises(ValueError) as caught:
+                self.read(name=name, raw=raw)
+            self.assertIn(said, str(caught.exception))
+            self.assertNotIn(tempfile.gettempdir(), str(caught.exception))
+
+    def test_what_arrived_wrong_is_refused(self):
+        self.workspace()
+        for body in ({}, {"name": "r.txt"}, {"name": 3, "data": ""}, {"name": "r.txt", "data": "not base64!"},
+                     {"name": "r.txt", "data": ""}):
+            with self.subTest(body), self.assertRaises(ValueError):
+                server._import_resume({**body, "based_on": profile.versions()})
+
+    def test_a_file_over_the_limit_is_refused(self):
+        self.workspace()
+        with mock.patch.object(server, "MAX_RESUME", 100), self.assertRaises(ValueError) as caught:
+            self.read(text=MESSY)
+        self.assertIn("too big", str(caught.exception))
+
+    def test_a_name_cant_put_the_file_anywhere_else(self):
+        self.workspace()
+        found = self.read(name="../../../etc/x/My resume.txt")
+        self.assertEqual(found["read"]["file"], "My resume.txt")
+        self.assertFalse((self.dir / "etc").exists())
+
+    def test_the_demo_refuses(self):
+        with mock.patch.object(store, "IS_EXAMPLE", True), self.assertRaises(ValueError) as caught:
+            self.read()
+        self.assertIn("demo", str(caught.exception))
+
+    def test_the_server_takes_a_resume_bigger_than_other_posts(self):
+        self.workspace()
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def post(path, body):
+            request = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}{path}", data=json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(request, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read())
+            except urllib.error.HTTPError as err:
+                with err:
+                    return err.code, json.loads(err.read())
+
+        padded = MESSY + "\n" * 600_000  # Blank lines read as nothing, and make the post bigger than others may be.
+        body = {"name": "r.txt", "data": base64.b64encode(padded.encode()).decode(), "based_on": profile.versions()}
+        status, found = post("/api/profile/import-resume", body)
+        self.assertEqual(status, 200, found)
+        self.assertEqual(found["read"]["text"], MESSY_MARKDOWN)
+        self.assertEqual(post("/api/profile/draft", body)[0], 413)
+        status, found = post("/api/profile/import-resume", {**body, "name": "old.doc"})
+        self.assertEqual((status, "save it as .docx" in found["error"]), (400, True))
+
+
+class InTheBrowser(Tmp):
+    """In a new workspace, Work history offers to start from the resume you have, and saving what it read fills the
+    section in."""
+
+    def test_picking_a_resume_shows_what_it_read_then_saves_it(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        root = self.dir / "ws"
+        workspace._make_blank(root / "profile", "Jordan Lee")
+        workspace._start_setup(root)
+        resume = self.write("Jordan Lee resume.txt", MESSY)
+        for patcher in (mock.patch.object(store, "ROOT", root), mock.patch.object(store, "IS_EXAMPLE", False),
+                        mock.patch.object(store, "CONFIG_PATH", root / "profile" / "search.toml"),
+                        mock.patch.object(store, "DB_PATH", root / "data" / "pyrite.db"),
+                        mock.patch.object(server, "update_state", return_value={"available": False, "off": True})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        (root / "data").mkdir(exist_ok=True)
+        store.connect(root / "data" / "pyrite.db").close()
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                errors: list[str] = []
+                page.on("pageerror", lambda err: errors.append(str(err)))
+                page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/#profile/history")
+                page.wait_for_selector(".profile-import")
+                page.set_input_files(".profile-import input[type=file]", str(resume))
+                page.wait_for_selector(".profile-import-read")
+                read = page.inner_text(".profile-import")
+                page.click(".profile-import button:has-text('Save these')")
+                page.wait_for_function("() => !document.querySelector('.profile-import')")
+                shown = page.inner_text(".profile-main")
+            finally:
+                browser.close()
+        self.assertEqual(errors, [])
+        self.assertIn("What Pyrite read from Jordan Lee resume.txt", read)
+        self.assertIn("Senior Software Engineer", read)
+        self.assertIn("Senior Software Engineer\n\nSpringfield, IL · (555) 010-0199", read)  # Headline and contact line, each its own.
+        self.assertIn("What changes in your files: resume.md, facts.md", read)
+        self.assertEqual(profile.read("resume"), MESSY_MARKDOWN)
+        self.assertIn("Initech", profile.read("facts"))
+        self.assertNotIn("Start from the resume you have", shown)
 
 
 if __name__ == "__main__":

@@ -851,3 +851,8 @@ textarea { width: 100%; resize: vertical; }
   .help-body { grid-template-columns: 1fr; }
   .help-pages { position: static; flex-direction: row; flex-wrap: wrap; }
 }
+
+/* Start from the resume you have, above Work history and Master resume while they're empty, and atop setup. */
+.profile-import { display: grid; gap: 10px; margin-bottom: 16px; }
+.profile-import h3 { margin: 0; font-size: 15px; }
+.profile-import-read.prose { max-height: 420px; background: var(--surface); border: 1px solid var(--line); }

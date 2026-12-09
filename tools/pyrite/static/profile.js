@@ -423,6 +423,7 @@ function renderProfileHub(root) {
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
     profileSetupPanel(),
+    profileGuiding() && profileData.steps.some(profileImportOffered) ? profileImporter() : null,
     profileNeeds(),
     h("div", { class: "profile-groups" }, profileCards()),
     profileHistory());
@@ -570,6 +571,93 @@ async function profileSave(step, foot, button, error, then) {
   }
 }
 
+// Start from the resume you have: a .docx, PDF or .txt resume read on this computer, with no AI, into Name and contact,
+// Work history and Master resume. It shows what it read, with the lines it wasn't sure of, and each file's diff, and
+// saves only when you say so, as one save that History keeps. It writes no achievements into facts.md.
+const PROFILE_IMPORT_MAX = 5_000_000;  // As server.py's MAX_RESUME.
+const PROFILE_IMPORTS = ["history", "masters"];  // The sections that offer it while they're empty.
+
+const profileImportOffered = (step) => profileData.editable && PROFILE_IMPORTS.includes(step.id) && step.status !== "set";
+
+function profileImporter() {
+  const box = h("section", { class: "panel profile-import", "aria-label": "Start from the resume you have", "aria-live": "polite" });
+  const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt", hidden: true });
+  const start = () => fill(box,
+    h("h3", {}, "Start from the resume you have"),
+    h("p", { class: "muted" }, "Pick your resume as a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, "
+      + "and shows what it found before anything is saved. The file itself isn't kept."),
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => picker.click() }, "Pick a resume…")),
+    picker);
+  const failed = (message) => {
+    start();
+    box.append(h("p", { class: "error", role: "alert" }, message));
+  };
+  picker.addEventListener("change", () => {
+    const file = picker.files && picker.files[0];
+    picker.value = "";
+    if (!file) return;
+    if (file.size > PROFILE_IMPORT_MAX) {
+      failed(`${file.name} is too big to be a resume: the most Pyrite reads is ${PROFILE_IMPORT_MAX / 1_000_000} MB.`);
+      return;
+    }
+    fill(box, h("p", { class: "muted" }, `Reading ${file.name}…`));
+    const reader = new FileReader();
+    reader.onerror = () => failed(`${file.name} couldn't be read from this computer.`);
+    reader.onload = async () => {
+      const data = String(reader.result).replace(/^data:[^,]*,/, "");
+      try {
+        const found = await api("/api/profile/import-resume", { name: file.name, data, based_on: profileData.versions });
+        show(found);
+      } catch (err) {
+        failed(err.message);
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+  const show = (found) => {
+    const error = h("p", { class: "error", role: "alert" });
+    const save = h("button", { class: "btn primary", type: "button", disabled: !found.count }, "Save these");
+    const actions = h("div", { class: "row" }, save, h("button", { class: "btn", type: "button", onclick: start }, "Not now"));
+    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${found.read.file}` };
+    const saved = (data) => {
+      profileTake(data);
+      profilePending = null;
+      toast("Saved. The files as they were before are in History.");
+      renderProfile();
+    };
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      error.textContent = "";
+      box.querySelectorAll(".code-prompt").forEach((el) => el.remove());
+      try {
+        saved(await api("/api/profile", body));
+      } catch (err) {
+        if (err.status === 428) {
+          const prompt = codePrompt(err.data, async (requestId, code) => saved(await api("/api/profile", { ...body, request_id: requestId, code })),
+            () => { prompt.remove(); save.disabled = false; });
+          box.append(prompt);
+        } else {
+          error.textContent = err.message;
+          save.disabled = false;
+        }
+      }
+    });
+    const read = found.read;
+    fill(box,
+      h("h3", {}, `What Pyrite read from ${read.file}`),
+      h("div", { class: "prose markdown profile-import-read" }, markdown(read.text.replace(/^= (.+)$/m, "*$1*\n").replace(/^@ (.+)$/m, "$1\n"), { below: 2 })),
+      read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
+        h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,
+      found.count ? h("p", {}, "Saving puts it in Master resume, and fills in Name and contact and Work history where "
+        + "they're empty. Every claim still goes into your facts by hand, on Achievements and the Facts tab.")
+        : h("p", { class: "muted" }, "Your files already say all of this, so there's nothing to save."),
+      profileReview(found, null),
+      actions, error);
+  };
+  start();
+  return box;
+}
+
 function renderProfileStep(root, step) {
   const def = profileSteps[step.id];
   // A section that only shows what it finds, such as Tools check, has nothing to save.
@@ -600,7 +688,7 @@ function renderProfileStep(root, step) {
         profileGuiding() ? h("p", { class: "eyebrow" }, `Setup · ${step.group} · ${step.required ? "required" : "optional"}`) : null,
         heading, h("p", { class: "muted" }, step.why)),
       h("div", { class: `profile-work${drawn.aside ? "" : " wide"}` },
-        h("div", { class: "profile-main" }, drawn.main),
+        h("div", { class: "profile-main" }, profileImportOffered(step) ? profileImporter() : null, drawn.main),
         drawn.aside ? h("aside", { class: "profile-aside", "aria-live": "polite" }, drawn.aside) : null),
       step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
