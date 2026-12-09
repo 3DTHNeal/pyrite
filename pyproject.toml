@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 name = "pyrite-jobs"
 # Kept equal to __version__ in tools/pyrite/__init__.py by a test. Not read from there: setuptools would find
 # tools/pyrite.py, the script, before the package beside it.
-version = "0.1.0"
+version = "0.2.0"
 description = "A job-search system where AI does the reading and drafting, and a deterministic fact checker decides whether a draft is allowed to exist."
 readme = "README.md"
 license = "MIT"
