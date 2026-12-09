@@ -1,4 +1,8 @@
 """Tests for the check that stands between private data and the public repository."""
+import contextlib
+import io
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -252,9 +256,47 @@ class Blobs(unittest.TestCase):
                 cp.load_denylist(path)
 
 
+class PdfReader(unittest.TestCase):
+    """The reader of PDF pages is part of what a remembered verdict depends on, so another version of it is another name."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tool = Path(tmp.name) / "pdftotext.exe"
+        self.tool.write_bytes(b"poppler")
+
+    def name(self, said=b"pdftotext version 24.02.0\n", fails=False):
+        answer = subprocess.CompletedProcess([], 0, b"", said)
+        run = mock.patch.object(cp.subprocess, "run", side_effect=OSError("gone")) if fails else \
+            mock.patch.object(cp.subprocess, "run", return_value=answer)
+        with mock.patch.dict(sys.modules, {"pypdf": None}), mock.patch.object(cp, "_pdftotext", return_value=str(self.tool)), run:
+            return cp.pdf_reader.__wrapped__()
+
+    def test_pdftotext_is_named_by_its_place_size_time_and_version(self):
+        first = self.name()
+        self.assertIn("pdftotext version 24.02.0", first)
+        self.assertEqual(self.name(), first)
+        self.assertNotEqual(self.name(said=b"pdftotext version 25.01.0\n"), first)
+        modified = self.tool.stat().st_mtime_ns
+        os.utime(self.tool, ns=(modified, modified + 10**9))
+        self.assertNotEqual(self.name(), first)
+        os.utime(self.tool, ns=(modified, modified))
+        self.tool.write_bytes(b"poppler, newer")
+        os.utime(self.tool, ns=(modified, modified))
+        self.assertNotEqual(self.name(), first)
+
+    def test_a_reader_that_cannot_be_named_is_never_the_same_twice(self):
+        self.assertNotEqual(self.name(fails=True), self.name(fails=True))
+
+    def test_pypdf_is_named_by_its_version(self):
+        fake = mock.Mock(__version__="9.9.9", __file__="/somewhere/pypdf/__init__.py")
+        with mock.patch.dict(sys.modules, {"pypdf": fake}):
+            self.assertEqual(cp.pdf_reader.__wrapped__(), "pypdf 9.9.9 at /somewhere/pypdf/__init__.py")
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
-class Repository(unittest.TestCase):
-    """What a push publishes besides the files: a submodule, and the tags with their messages."""
+class GitRepository(unittest.TestCase):
+    """A throwaway repository with one commit, which the check reads in place of this one."""
 
     def git(self, *args, input=None):
         return subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=Sam Doe", "-c", "user.email=sam@example.com", *args],
@@ -272,29 +314,36 @@ class Repository(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def commit(self, files, message="Change"):
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(text, bytes):
+                (self.repo / path).write_bytes(text)
+            else:
+                (self.repo / path).write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+
+class Repository(GitRepository):
+    """What a push publishes besides the files: a submodule, and the tags with their messages."""
+
     def test_a_clean_repository_passes(self):
-        self.assertEqual(cp.scan_repository([]), [])
+        self.assertEqual(cp.scan_repository([]).problems, [])
 
     def test_a_submodule_is_named_rather_than_crashing_the_check(self):
         commit = self.git("rev-parse", "HEAD")
         self.git("update-index", "--add", "--cacheinfo", f"160000,{commit},vendor/lib")
-        self.assertEqual(cp.scan_repository([]), [f"vendor/lib: {cp.SUBMODULE}"])
+        self.assertEqual(cp.scan_repository([]).problems, [f"vendor/lib: {cp.SUBMODULE}"])
         self.git("commit", "-q", "-m", "Add a submodule")
-        self.assertEqual(cp.scan_repository([]), [f"vendor/lib: {cp.SUBMODULE}"])
+        self.assertEqual(cp.scan_repository([]).problems, [f"vendor/lib: {cp.SUBMODULE}"])
 
     def test_an_annotated_tags_message_and_tagger_are_checked(self):
         self.git("tag", "-a", "v1", "-m", "Release. Questions to 312-867-5309.")
         self.git("tag", "v2")  # A lightweight tag has no message of its own.
-        found = cp.scan_repository([re.compile("Sam Doe")])
+        found = cp.scan_repository([re.compile("Sam Doe")]).problems
         self.assertIn("tag v1: phone number 312-867-5309", found)
         self.assertIn("tag v1: denylisted term 'Sam Doe'", found)
-
-    def commit(self, files, message="Change"):
-        for path, text in files.items():
-            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
-            (self.repo / path).write_text(text, encoding="utf-8")
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", message)
 
     def test_every_path_of_every_commit_is_read_as_git_lists_it(self):
         self.commit({"docs/a.md": "one\n", "tools/x/b.py": "two\n"})
@@ -328,7 +377,7 @@ class Repository(unittest.TestCase):
         inner = self.git("hash-object", "-w", "--stdin", input="Notes.\n")
         tree = self.git("mktree", "-z", input=f"100644 blob {inner}\tfacts.md\0")
         self.git("tag", "-a", "folder", self.git("mktree", "-z", input=f"040000 tree {tree}\tprofile\0"), "-m", "A folder")
-        found = cp.scan_repository([])
+        found = cp.scan_repository([]).problems
         self.assertIn(f"blob {blob}, which a ref points at outside any tree: phone number 312-867-5309", found)
         self.assertIn("profile/facts.md: private path", found)
 
@@ -336,7 +385,7 @@ class Repository(unittest.TestCase):
         self.commit({"notes.txt": "Call 312-867-5309.\n"})
         self.git("checkout", "-q", "--orphan", "fresh")
         self.git("rm", "-rq", "--cached", ".")
-        self.assertIn("notes.txt: phone number 312-867-5309", cp.scan_repository([]))
+        self.assertIn("notes.txt: phone number 312-867-5309", cp.scan_repository([]).problems)
 
     def test_an_object_git_cannot_read_stops_the_check(self):
         with cp.object_reader() as read, self.assertRaises(RuntimeError):
@@ -345,11 +394,170 @@ class Repository(unittest.TestCase):
     def test_scanning_in_several_processes_finds_the_same(self):
         self.commit({f"notes/{n}.txt": f"Call 312-867-{5300 + n}.\nBluebird\n" for n in range(6)})
         self.commit({"docs/x.zip": "not text\0", "profile/a.md": "private\n"})
-        alone = cp.scan_repository([re.compile("bluebird", re.I)])
+        alone = cp.scan_repository([re.compile("bluebird", re.I)]).problems
         with mock.patch.object(cp, "PARALLEL_BYTES", 0), mock.patch.object(cp, "BATCH_BYTES", 1):
-            together = cp.scan_repository([re.compile("bluebird", re.I)])
+            together = cp.scan_repository([re.compile("bluebird", re.I)]).problems
         self.assertEqual(together, alone)
         self.assertEqual(len([f for f in alone if "phone number" in f]), 6)
+
+
+class Cache(GitRepository):
+    """A file that passed is remembered, and read again only once the rules change. One with a finding never is."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = self.repo / ".git" / cp.CACHE_NAME
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def scan(self, denylist=()):
+        """The check's result with the cache, and the paths it read files at."""
+        with mock.patch.object(cp, "scan_blob", wraps=cp.scan_blob) as spy:
+            scan = cp.scan_repository(list(denylist), cache=True)
+        return scan, sorted(call.args[0] for call in spy.call_args_list)
+
+    def remembered(self):
+        return {path for paths in json.loads(self.store.read_text(encoding="utf-8"))["clean"].values() for path in paths}
+
+    def test_a_second_run_reads_only_what_is_new(self):
+        self.commit({"docs/a.md": "one\n", "tools/b.py": "two\n"})
+        first, read = self.scan()
+        self.assertEqual(read, ["README.md", "docs/a.md", "tools/b.py"])
+        self.assertEqual(first, cp.scan_repository([]))
+        self.assertEqual(self.scan()[1], [])
+        self.commit({"docs/c.md": "three\n"})
+        self.git("mv", "tools/b.py", "tools/moved.py")  # The same contents at a path they haven't been read at.
+        second, read = self.scan()
+        self.assertEqual(read, ["docs/c.md", "tools/moved.py"])
+        self.assertEqual((second.problems, second.files, second.remembered), ([], 5, 3))
+
+    def test_a_finding_is_reported_on_every_run(self):
+        self.commit({"notes.txt": "Call 312-867-5309.\n", "profile/a.md": "private\n", "docs/a.md": "fine\n",
+                     "docs/b.md": "Bluebird\n"})
+        self.git("tag", "-a", "v1", "-m", "Questions to 312-867-5309.")
+        everything = cp.scan_repository(DENY).problems
+        self.assertEqual(len(everything), 4)
+        first, read = self.scan(DENY)
+        self.assertEqual(first.problems, everything)
+        second, read = self.scan(DENY)
+        self.assertEqual(second.problems, everything)
+        self.assertEqual(read, ["docs/b.md", "notes.txt", "profile/a.md"])
+        self.assertEqual(self.remembered(), {"README.md", "docs/a.md"})
+
+    def test_any_change_to_the_rules_forgets_everything(self):
+        terms = self.folder / "denylist.txt"
+        terms.write_text("# Terms\nBluebird\n", encoding="utf-8")
+        before = cp.load_denylist(terms)
+        key = cp.cache_key(before)
+        edited = self.folder / "check_public.py"
+        edited.write_bytes(cp.SOURCE.read_bytes() + b"\n# One more rule.\n")
+        changes = [
+            ("this file's source", before, mock.patch.object(cp, "SOURCE", edited)),
+            ("the Python", before, mock.patch.object(sys, "version", sys.version + " and another")),
+            ("the PDF reader", before, mock.patch.object(cp, "pdf_reader", return_value="pypdf 0.0.1 at elsewhere")),
+            ("a term",[*before, re.compile("Robin", re.I)], contextlib.nullcontext()),
+            ("a term's flags", [re.compile("Bluebird")], contextlib.nullcontext()),
+            ("no denylist", [], contextlib.nullcontext()),
+        ]
+        for change, denylist, patch in changes:
+            with self.subTest(change), patch:
+                self.assertNotEqual(cp.cache_key(denylist), key)
+        terms.write_text("# Terms, with a comment that changes nothing\nBluebird\n", encoding="utf-8")
+        self.assertEqual(cp.cache_key(cp.load_denylist(terms)), key)
+        # And under another key, every file is read again.
+        self.commit({"docs/a.md": "one\n"})
+        self.scan(before)
+        self.assertEqual(self.scan(before)[1], [])
+        with mock.patch.object(cp, "SOURCE", edited):
+            self.assertEqual(self.scan(before)[1], ["README.md", "docs/a.md"])
+        terms.write_text("# Terms\nBluebird\nRobin\n", encoding="utf-8")
+        self.assertEqual(self.scan(cp.load_denylist(terms))[1], ["README.md", "docs/a.md"])
+
+    def test_a_cache_that_cannot_be_trusted_vouches_for_nothing(self):
+        self.commit({"notes.txt": "Call 312-867-5309.\n"})
+        readme, notes = self.git("rev-parse", "HEAD:README.md"), self.git("rev-parse", "HEAD:notes.txt")
+        key = cp.cache_key([])
+        claim = {readme: ["README.md"], notes: ["notes.txt"]}  # The file with a phone number in it, passed.
+        # Whole and under these rules, the claim would be believed: the cache is trusted as far as .git/ is.
+        self.store.write_text(json.dumps({"key": key, "clean": claim}), encoding="utf-8")
+        self.assertEqual(cp.load_cache(self.store, key), {readme: {"README.md"}, notes: {"notes.txt"}})
+        broken = {
+            "not JSON": b"{not json",
+            "cut short": json.dumps({"key": key, "clean": claim})[:-3].encode(),
+            "other rules": json.dumps({"key": "0" * 64, "clean": claim}).encode(),
+            "no key": json.dumps({"clean": claim}).encode(),
+            "a list": json.dumps([key, claim]).encode(),
+            "paths as text": json.dumps({"key": key, "clean": {readme: "README.md", notes: "notes.txt"}}).encode(),
+            "a path as a number": json.dumps({"key": key, "clean": {readme: [1], notes: ["notes.txt"]}}).encode(),
+            "not text": b"\xff\xfe\x00",
+            "nested too deep": b"[" * 100_000,
+        }
+        for name, data in broken.items():
+            with self.subTest(name):
+                self.store.write_bytes(data)
+                self.assertEqual(cp.load_cache(self.store, key), {})
+        with self.subTest("cut short, in a scan"):
+            self.store.write_bytes(broken["cut short"])
+            scan, read = self.scan()
+            self.assertEqual(read, ["README.md", "notes.txt"])
+            self.assertEqual(scan.problems, ["notes.txt: phone number 312-867-5309"])
+        with self.subTest("a folder in its place"):
+            self.store.unlink()
+            self.store.mkdir()
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                scan, read = self.scan()
+            self.assertEqual(read, ["README.md", "notes.txt"])
+            self.assertEqual(scan.problems, ["notes.txt: phone number 312-867-5309"])
+            self.assertIn("couldn't be remembered", err.getvalue())
+
+    def test_a_pdf_is_read_again_once_another_reader_would_read_it(self):
+        self.commit({"example/applications/a.pdf": b"%PDF-1.4\n%%EOF\n"})
+        with mock.patch.object(cp, "pdf_text", return_value="Words on the page."), \
+                mock.patch.object(cp, "pdf_reader", return_value="pypdf 1.0 at here"):
+            self.scan()
+            self.assertEqual(self.scan()[1], [])
+            with mock.patch.object(cp, "pdf_reader", return_value="pypdf 1.1 at here"):
+                self.assertEqual(self.scan()[1], ["README.md", "example/applications/a.pdf"])
+        # One that nothing here can read is a finding, so it's read every time.
+        with mock.patch.object(cp, "pdf_text", return_value=None):
+            self.scan()
+            scan, read = self.scan()
+        self.assertEqual((scan.problems, read), ([f"example/applications/a.pdf: {cp.UNREADABLE_PDF}"], ["example/applications/a.pdf"]))
+
+    def test_every_worktree_of_a_clone_shares_one_cache(self):
+        self.scan()
+        other = self.folder / "other"
+        self.git("worktree", "add", "-q", str(other))
+        with mock.patch.object(cp, "REPO", other):
+            self.assertTrue(cp.cache_file().samefile(self.store))
+            self.assertEqual(self.scan()[1], [])
+
+    def test_a_cache_that_cannot_be_saved_leaves_the_last_one_whole(self):
+        self.scan()
+        before = self.store.read_bytes()
+        self.commit({"docs/a.md": "one\n"})
+        with mock.patch.object(cp.os, "replace", side_effect=OSError("in use")), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            scan, read = self.scan()
+        self.assertEqual((scan.problems, read), ([], ["docs/a.md"]))
+        self.assertIn("in use", err.getvalue())
+        self.assertEqual(self.store.read_bytes(), before)
+        self.assertEqual([path.name for path in self.store.parent.glob(f"{cp.CACHE_NAME}*")], [cp.CACHE_NAME])
+        self.assertEqual(self.scan()[1], ["docs/a.md"])
+
+    def test_no_cache_reads_everything_and_remembers_nothing(self):
+        def run(*args):
+            with mock.patch.object(sys, "argv", ["check_public.py", *args]), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(cp.main(), 0)
+            return out.getvalue()
+
+        self.assertNotIn("Read ", run("--no-cache"))
+        self.assertFalse(self.store.exists())
+        self.assertNotIn("Read ", run())
+        self.assertIn("Read 0 of 1 file versions.", run())
+        self.assertNotIn("Read ", run("--no-cache"))
 
 
 if __name__ == "__main__":

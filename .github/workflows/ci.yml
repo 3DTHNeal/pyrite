@@ -186,8 +186,9 @@ jobs:
           path: ~/.cache/apt-kept/poppler
           key: apt-kept-poppler-${{ runner.arch }}-${{ steps.ubuntu.outputs.release }}
       - run: bash .github/apt-kept.sh poppler poppler-utils
-      # The built-in layer only. The denylist stays on the owner's machine, in the pre-push hook.
-      - run: python tools/check_public.py
+      # The built-in layer only. The denylist stays on the owner's machine, in the pre-push hook. Every file is read,
+      # with nothing remembered from an earlier run.
+      - run: python tools/check_public.py --no-cache
       - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

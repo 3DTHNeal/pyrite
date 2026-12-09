@@ -13,6 +13,13 @@ Two layers:
 Usage:
     python tools/check_public.py                       built-in checks only
     python tools/check_public.py --denylist FILE       both layers
+    python tools/check_public.py --no-cache            read every file, even those that passed before
+
+A file that passed is remembered, by its contents and its path, in the clone's git folder,
+so the next run reads only what's new. Any change to this file, to the denylist's terms, to
+the Python running it or to the reader of PDF pages forgets everything. A file with a
+finding is never remembered, so every finding is reported on every run. Commit messages,
+tags and branch names are always read.
 
 Findings print the term, so keep this output out of public CI logs: only the built-in
 layer runs there. Exit status is 1 if anything is found.
@@ -21,9 +28,11 @@ import argparse
 import concurrent.futures
 import contextlib
 import functools
+import hashlib
 import html
 import io
 import itertools
+import json
 import os
 import re
 import shutil
@@ -41,7 +50,10 @@ if sys.version_info < (3, 11):  # noqa: UP036
     sys.exit("This check needs Python 3.11 or newer, and this is {}.{}. On Windows, `py -3 tools/check_public.py` runs the newest "
              "one installed, and elsewhere `python3` may be newer.".format(*sys.version_info[:2]))
 
-REPO = Path(__file__).resolve().parents[1]
+SOURCE = Path(__file__).resolve()
+REPO = SOURCE.parents[1]
+# Where files that passed are remembered: in the clone's git folder, which all its worktrees share and no push sends.
+CACHE_NAME = "pyrite-public-check.json"
 
 # Private files belong in the workspace. Anything under example/ is fictional and allowed. Matched in any case, since
 # Windows and macOS treat Profile/ and profile/ as one folder, and including a database's journal and backups, and any
@@ -239,6 +251,29 @@ def pdf_text(blob: bytes) -> str | None:
         except (OSError, subprocess.SubprocessError):
             return None
     return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+
+
+@functools.lru_cache(maxsize=1)
+def pdf_reader() -> str:
+    """The reader `pdf_text` uses, named closely enough that another version of it gets another name: another one can
+    read a PDF's pages differently. pypdf by its version and place, and pdftotext by its place, size, time and version."""
+    try:
+        import pypdf
+    except ImportError:
+        pypdf = None
+    if pypdf:
+        return f"pypdf {pypdf.__version__} at {pypdf.__file__}"
+    tool = _pdftotext()
+    if not tool:
+        return "nothing, so every PDF is a finding"
+    try:
+        stat = Path(tool).stat()
+        version = subprocess.run([tool, "-v"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.SubprocessError) as err:
+        # Unnamed, it's named differently every time, so nothing read with it is ever taken on trust.
+        return f"pdftotext at {tool}, which can't be told apart from another: {err} {os.urandom(16).hex()}"
+    said = (version.stdout + version.stderr).decode("utf-8", "replace").strip()
+    return f"pdftotext at {tool}, {stat.st_size} bytes, modified {stat.st_mtime_ns}: {said}"
 
 
 def pdf_metadata(blob: bytes) -> str:
@@ -501,11 +536,13 @@ def history(read: ObjectReader) -> History:
     return History(blobs, gitlinks, tags)
 
 
-Batch = list[tuple[bytes, list[str]]]  # blobs, each with every path it has had
+Batch = list[tuple[str, bytes, list[str]]]  # blobs, each with its id and every path it's to be read at
+Finding = tuple[str, str, str]  # the blob's id, the path it was read at, and what was found
 
 
-def scan_batch(batch: Batch, denylist: list[re.Pattern[str]]) -> set[str]:
-    return {f"{path}: {finding}" for blob, paths in batch for path in paths for finding in scan_blob(path, blob, denylist)}
+def scan_batch(batch: Batch, denylist: list[re.Pattern[str]]) -> set[Finding]:
+    return {(blob_id, path, finding) for blob_id, blob, paths in batch for path in paths
+            for finding in scan_blob(path, blob, denylist)}
 
 
 def blob_batches(read: ObjectReader, blobs: dict[str, set[str]]) -> list[Batch]:
@@ -519,20 +556,20 @@ def blob_batches(read: ObjectReader, blobs: dict[str, set[str]]) -> list[Batch]:
         if size >= BATCH_BYTES:
             batches.append([])
             size = 0
-        batches[-1].append((blob, sorted(paths)))
+        batches[-1].append((blob_id, blob, sorted(paths)))
         size += len(blob)
-    return sorted(batches, key=lambda batch: -sum(len(blob) for blob, _ in batch))
+    return sorted(batches, key=lambda batch: -sum(len(blob) for _, blob, _ in batch))
 
 
-def scan_blobs(batches: list[Batch], denylist: list[re.Pattern[str]]) -> set[str]:
+def scan_blobs(batches: list[Batch], denylist: list[re.Pattern[str]]) -> set[Finding]:
     """Findings for every blob at every path it has had.
 
     A history yields tens of megabytes of text, and the patterns read all of it, so the batches are shared among one
     process per core. Each blob is read the same way in any process, so the findings are the same either way.
     """
-    found: set[str] = set()
+    found: set[Finding] = set()
     workers = min(os.cpu_count() or 1, len(batches))
-    if workers < 2 or sum(len(blob) for batch in batches for blob, _ in batch) < PARALLEL_BYTES:
+    if workers < 2 or sum(len(blob) for batch in batches for _, blob, _ in batch) < PARALLEL_BYTES:
         for batch in batches:
             found |= scan_batch(batch, denylist)
         return found
@@ -542,15 +579,81 @@ def scan_blobs(batches: list[Batch], denylist: list[re.Pattern[str]]) -> set[str
     return found
 
 
-def scan_repository(denylist: list[re.Pattern[str]]) -> list[str]:
+def cache_key(denylist: list[re.Pattern[str]]) -> str:
+    """Everything a file's verdict depends on besides its contents and its path: the rules in this file, the denylist's
+    terms, the Python that runs them, whose regular expressions, zip reader and Unicode tables do part of the work, and
+    the reader of a PDF's pages. A file's contents can't change under its blob id, since the id is a hash of them."""
+    rules = [hashlib.sha256(SOURCE.read_bytes()).hexdigest(), [[p.pattern, p.flags] for p in denylist], sys.version, pdf_reader()]
+    return hashlib.sha256(json.dumps(rules).encode("utf-8")).hexdigest()
+
+
+def cache_file() -> Path:
+    """The clone's git folder, which every worktree of it shares, holds what passed. `REPO /` keeps an absolute path."""
+    return REPO / _git("rev-parse", "--git-common-dir").decode("utf-8").strip() / CACHE_NAME
+
+
+def load_cache(file: Path, key: str) -> dict[str, set[str]]:
+    """Each blob, to the paths an earlier run found it clean at, under these same rules.
+
+    A cache that can't be read, holds anything but what `save_cache` writes, or was written under other rules vouches
+    for nothing.
+    """
+    try:
+        data = json.loads(file.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return {}
+    clean = data.get("clean") if isinstance(data, dict) and data.get("key") == key else None
+    if not isinstance(clean, dict) or not all(
+            isinstance(paths, list) and all(isinstance(path, str) for path in paths) for paths in clean.values()):
+        return {}
+    return {blob_id: set(paths) for blob_id, paths in clean.items()}
+
+
+def save_cache(file: Path, key: str, clean: dict[str, list[str]]) -> None:
+    """Written whole beside the cache and then put in its place, so a run reads the old cache or the new one, never part
+    of one. A cache that can't be saved costs the next run time, and nothing else."""
+    text = json.dumps({"key": key, "clean": clean}, separators=(",", ":"))
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=file.parent, prefix=f"{file.name}.", suffix=".tmp",
+                                         delete=False) as out:
+            temporary = Path(out.name)
+            out.write(text)
+        os.replace(temporary, file)
+    except OSError as err:
+        print(f"The files that passed couldn't be remembered for next time, so the next run reads them again: {err}",
+              file=sys.stderr)
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+
+
+class Scan(NamedTuple):
+    problems: list[str]
+    files: int  # each version of each file at each path it has had: every pair of a blob and a path
+    remembered: int  # of those, the ones an earlier run found clean under the same rules, so not read again
+
+
+def scan_repository(denylist: list[re.Pattern[str]], cache: bool = False) -> Scan:
+    """Everything a push publishes. With `cache`, a blob at a path that passed these same rules before isn't read again,
+    and every one that passes now is remembered, but never one with a finding."""
+    key = cache_key(denylist) if cache else ""
+    store = cache_file() if cache else None
+    known = load_cache(store, key) if store else {}
     with object_reader() as read:
         published = history(read)
-        batches = blob_batches(read, published.blobs)
+        unread = {blob_id: paths - known.get(blob_id, set()) for blob_id, paths in published.blobs.items()}
+        batches = blob_batches(read, {blob_id: paths for blob_id, paths in unread.items() if paths})
     found = scan_blobs(batches, denylist)
-    found |= {f"{path}: {SUBMODULE}" for path in published.gitlinks}
-    problems = sorted(found)
+    if store:
+        dirty = {(blob_id, path) for blob_id, path, _ in found}
+        clean = {blob_id: sorted(path for path in paths if (blob_id, path) not in dirty)
+                 for blob_id, paths in published.blobs.items()}
+        save_cache(store, key, {blob_id: paths for blob_id, paths in clean.items() if paths})
+    problems = sorted({f"{path}: {finding}" for _, path, finding in found} | {f"{path}: {SUBMODULE}" for path in published.gitlinks})
     # Commit messages, identities and the names of branches and tags are published too, and so are annotated tags.
-    # All of them, even when HEAD is a branch with no commits yet.
+    # All of them, even when HEAD is a branch with no commits yet. They're a small part of the reading, so they're never
+    # remembered.
     log = _git("log", "--all", "--format=%h %an <%ae> %cn <%ce>%n%B").decode("utf-8", "replace")
     problems += [f"commit log: {finding}" for finding in builtin_findings(log) + denylist_findings(log, denylist)]
     for text in published.tags:
@@ -559,21 +662,29 @@ def scan_repository(denylist: list[re.Pattern[str]]) -> list[str]:
                      for finding in builtin_findings(text) + denylist_findings(text, denylist)]
     refs = _git("for-each-ref", "--format=%(refname)").decode("utf-8", "replace").split()
     problems += ref_findings(refs, denylist)
-    return problems
+    files = sum(len(paths) for paths in published.blobs.values())
+    return Scan(problems, files, files - sum(len(paths) for paths in unread.values()))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--denylist", type=Path, help="your private list of terms that must never be published")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="read every file again, even those that passed these same checks before, and remember nothing")
     args = parser.parse_args()
 
     denylist = load_denylist(args.denylist) if args.denylist else []
-    problems = scan_repository(denylist)
-    for problem in problems:
+    scan = scan_repository(denylist, cache=not args.no_cache)
+    for problem in scan.problems:
         print(problem)
     scope = f"built-in checks and {len(denylist)} denylist terms" if denylist else "built-in checks only"
-    if problems:
-        print(f"\nBLOCKED: {len(problems)} problem(s) found ({scope}).")
+    if scan.problems:
+        print()
+    if scan.remembered:
+        print(f"Read {scan.files - scan.remembered:,} of {scan.files:,} file versions. The rest passed these same checks "
+              "before, and --no-cache reads them too.")
+    if scan.problems:
+        print(f"BLOCKED: {len(scan.problems)} problem(s) found ({scope}).")
         return 1
     print(f"Clean: every commit and the staged files pass ({scope}).")
     return 0
