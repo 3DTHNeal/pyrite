@@ -87,6 +87,24 @@ class Builtin(unittest.TestCase):
             with self.subTest(address):
                 self.assertFound(address, "personal email")
 
+    def test_every_match_holds_what_the_quick_check_looks_for(self):
+        # A text without what MUST_CONTAIN names skips the pattern, so that has to be inside every match the pattern makes.
+        samples = ["call (312) 867-5309 or 312.867.5309", "+44 20 7946 0958, +49 (30) 901820, +1.312.867.5309",
+                   "Phone: 13128675309, mobile | 3128675309", "someone@GMAIL.COM, a.b+c@mail.example.co.uk",
+                   "box.tailabc123.ts.net, HOST.corp.TS.NET", "100.68.1.2, 100.127.255.1", r"C:\Users\somebody, c://USERS//x",
+                   "/home/x, /Users/x", "sk-ant-api03-abcdefgh, sk-proj-" + "a1B2" * 8 + ", sk-" + "a" * 40,
+                   "ghp_" + "a" * 30 + ", github_pat_" + "A1b2" * 10 + ", glpat-" + "x" * 20 + ", xoxb-1234567890",
+                   "https://hooks.slack.com/services/T000/B000/" + "x" * 24 + ", AKIA" + "A" * 16 + ", AIza" + "x" * 35,
+                   "rk_live_" + "a" * 16 + ", -----BEGIN RSA PRIVATE KEY-----",
+                   "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0" + ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+                   "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG, password = 'Hunter2Hunter2!', API.KEY: x1y2z3w4v5",
+                   "\u017fecret_token=abc12345xyz, PassPhrase : \"q1w2e3r4t5\""]
+        for pattern, need in cp.MUST_CONTAIN.items():
+            found = [m.group(0) for text in samples for m in pattern.finditer(text)]
+            with self.subTest(pattern.pattern[:30]):
+                self.assertTrue(found)
+                self.assertEqual([m for m in found if not need.search(m)], [])
+
 
 class Blobs(unittest.TestCase):
     def scan(self, path, blob=b"", deny=DENY):
@@ -238,9 +256,9 @@ class Blobs(unittest.TestCase):
 class Repository(unittest.TestCase):
     """What a push publishes besides the files: a submodule, and the tags with their messages."""
 
-    def git(self, *args):
+    def git(self, *args, input=None):
         return subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=Sam Doe", "-c", "user.email=sam@example.com", *args],
-                              capture_output=True, text=True, check=True, timeout=60).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8", check=True, timeout=60, input=input).stdout.strip()
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -270,6 +288,68 @@ class Repository(unittest.TestCase):
         found = cp.scan_repository([re.compile("Sam Doe")])
         self.assertIn("tag v1: phone number 312-867-5309", found)
         self.assertIn("tag v1: denylisted term 'Sam Doe'", found)
+
+    def commit(self, files, message="Change"):
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def test_every_path_of_every_commit_is_read_as_git_lists_it(self):
+        self.commit({"docs/a.md": "one\n", "tools/x/b.py": "two\n"})
+        self.git("checkout", "-q", "-b", "side")
+        self.commit({"tools/x/c.py": "three\n", "tools/naïve café.md": "four\n"})
+        self.git("checkout", "-q", "-")
+        self.git("mv", "docs", "guide")
+        self.commit({"guide/a.md": "one, changed\n"}, "Rename")
+        self.git("merge", "-q", "--no-ff", "side", "-m", "Merge")
+        # The same tree at the root of one commit and inside another: each place gives its files their own paths.
+        root = self.git("rev-parse", "HEAD^{tree}")
+        outer = self.git("mktree", "-z", input=f"040000 tree {root}\twrap\0")
+        self.git("update-ref", "refs/heads/wrapped", self.git("commit-tree", outer, "-p", "HEAD", "-m", "Wrap"))
+        (self.repo / "staged.txt").write_text("staged\n", encoding="utf-8")
+        self.git("add", "staged.txt")
+        expected: dict[str, set[str]] = {}
+        for commit in self.git("rev-list", "--all").split():
+            for line in self.git("-c", "core.quotePath=false", "ls-tree", "-r", commit).splitlines():
+                meta, path = line.split("\t", 1)
+                expected.setdefault(meta.split()[2], set()).add(path)
+        for line in self.git("-c", "core.quotePath=false", "ls-files", "-s").splitlines():
+            meta, path = line.split("\t", 1)
+            expected.setdefault(meta.split()[1], set()).add(path)
+        with cp.object_reader() as read:
+            self.assertEqual(cp.history(read).blobs, expected)
+        self.assertIn("wrap/tools/naïve café.md", {path for paths in expected.values() for path in paths})
+
+    def test_a_tag_on_a_blob_or_a_tree_is_read(self):
+        blob = self.git("hash-object", "-w", "--stdin", input="Call 312-867-5309.\n")
+        self.git("tag", "loose", blob)
+        inner = self.git("hash-object", "-w", "--stdin", input="Notes.\n")
+        tree = self.git("mktree", "-z", input=f"100644 blob {inner}\tfacts.md\0")
+        self.git("tag", "-a", "folder", self.git("mktree", "-z", input=f"040000 tree {tree}\tprofile\0"), "-m", "A folder")
+        found = cp.scan_repository([])
+        self.assertIn(f"blob {blob}, which a ref points at outside any tree: phone number 312-867-5309", found)
+        self.assertIn("profile/facts.md: private path", found)
+
+    def test_history_is_read_on_a_branch_with_no_commits_yet(self):
+        self.commit({"notes.txt": "Call 312-867-5309.\n"})
+        self.git("checkout", "-q", "--orphan", "fresh")
+        self.git("rm", "-rq", "--cached", ".")
+        self.assertIn("notes.txt: phone number 312-867-5309", cp.scan_repository([]))
+
+    def test_an_object_git_cannot_read_stops_the_check(self):
+        with cp.object_reader() as read, self.assertRaises(RuntimeError):
+            read("0" * 40)
+
+    def test_scanning_in_several_processes_finds_the_same(self):
+        self.commit({f"notes/{n}.txt": f"Call 312-867-{5300 + n}.\nBluebird\n" for n in range(6)})
+        self.commit({"docs/x.zip": "not text\0", "profile/a.md": "private\n"})
+        alone = cp.scan_repository([re.compile("bluebird", re.I)])
+        with mock.patch.object(cp, "PARALLEL_BYTES", 0), mock.patch.object(cp, "BATCH_BYTES", 1):
+            together = cp.scan_repository([re.compile("bluebird", re.I)])
+        self.assertEqual(together, alone)
+        self.assertEqual(len([f for f in alone if "phone number" in f]), 6)
 
 
 if __name__ == "__main__":

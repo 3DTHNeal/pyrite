@@ -18,9 +18,13 @@ Findings print the term, so keep this output out of public CI logs: only the bui
 layer runs there. Exit status is 1 if anything is found.
 """
 import argparse
+import concurrent.futures
+import contextlib
 import functools
 import html
 import io
+import itertools
+import os
 import re
 import shutil
 import subprocess
@@ -28,7 +32,9 @@ import sys
 import tempfile
 import zipfile
 import zlib
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 # Before the definitions below, which an older Python can't read: a privacy check that crashes mustn't look like one that ran.
 if sys.version_info < (3, 11):  # noqa: UP036
@@ -85,23 +91,45 @@ SECRET = re.compile(
 )
 # A secret written as a setting: `password = "..."`, `IMAP_TOKEN: ...`, `aws_secret_access_key=...`. The value has to
 # look like one, with letters and digits, so code that passes a variable along (`token = cfg.token`) isn't one.
+# A match starts only where a name does. Any match from inside a name would match from its start too, so this finds
+# the same, without retrying the pattern from every letter of every word, which took most of a scan's time.
 ASSIGNED_SECRET = re.compile(
-    r"[\w.-]*(?:password|passwd|passphrase|secret|token|api_?key|access_?key)[\w.-]*[\"']?\s*[=:]\s*"
+    r"(?<![\w.-])[\w.-]*(?:password|passwd|passphrase|secret|token|api_?key|access_?key)[\w.-]*[\"']?\s*[=:]\s*"
     r"(?P<quote>[\"']?)(?P<value>[^\s\"'`<>{}()\[\],;]{8,})(?P=quote)", re.I)
 PLACEHOLDER = re.compile(r"(?:your|my|the|some|example|dummy|fake|placeholder|changeme|redacted|x+|\*+)\b|https?:", re.I)
 # A Gmail app password as Google shows it: four groups of four letters. The start of the alphabet is the usual stand-in.
 APP_PASSWORD = re.compile(r"password\w*[\"']?\s*[=:]\s*[\"']?(?!abcd efgh ijkl mnop)[a-z]{4} [a-z]{4} [a-z]{4} [a-z]{4}\b", re.I)
+# Something every match of a pattern contains, which the regular expression engine finds far faster than the pattern,
+# since most of these start with a character it can skip ahead to. A text without it can't hold a match, so the pattern
+# isn't run there. The findings are the same, in under half the time over a history's tens of megabytes of text.
+MUST_CONTAIN = {
+    PHONE: re.compile(r"\d{3}[-. ]\d{4}"),
+    INTERNATIONAL_PHONE: re.compile(r"\+\d"),
+    BARE_PHONE: re.compile(r"\d{10}"),
+    EMAIL: re.compile(r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"),
+    TAILNET: re.compile(r"\.ts\.net", re.I),
+    CGNAT_IP: re.compile(r"100\."),
+    USER_PATH: re.compile(r"[\\/](?:(?i:users)[\\/]|home/)"),
+    SECRET: re.compile(r"sk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|hooks\.slack\.com/services/|AKIA|AIza|k_live_|eyJ|-----BEGIN "),
+    ASSIGNED_SECRET: re.compile(r"password|passwd|passphrase|secret|token|api_?key|access_?key", re.I),
+}
+
+
+def matches(pattern: re.Pattern[str], text: str) -> Iterator[re.Match[str]]:
+    """`pattern.finditer(text)`, skipped where MUST_CONTAIN says there can't be a match."""
+    need = MUST_CONTAIN.get(pattern)
+    return iter(()) if need is not None and not need.search(text) else pattern.finditer(text)
 
 
 def builtin_findings(text: str) -> list[str]:
     """Personal data recognizable without knowing whose it is."""
     found = []
-    for match in PHONE.finditer(text):
+    for match in matches(PHONE, text):
         digits = re.sub(r"\D", "", match.group(0))
         # 555 as the area code or the exchange marks a number as made up. Elsewhere in a number it means nothing.
         if "555" not in (digits[:3], digits[3:6]):
             found.append(f"phone number {match.group(0)}")
-    for match in INTERNATIONAL_PHONE.finditer(text):
+    for match in matches(INTERNATIONAL_PHONE, text):
         digits = re.sub(r"\D", "", match.group(0))
         if len(digits) == 11 and digits.startswith("1"):
             # A North American number with its country code. Written "+1 312-867-5309", it was judged above; written
@@ -110,23 +138,23 @@ def builtin_findings(text: str) -> list[str]:
                 found.append(f"phone number {match.group(0)}")
         elif 9 <= len(digits) <= 15:
             found.append(f"phone number {match.group(0)}")
-    for match in BARE_PHONE.finditer(text):
+    for match in matches(BARE_PHONE, text):
         digits = match.group(1)[-10:]
         if "555" not in (digits[:3], digits[3:6]):
             found.append(f"phone number {match.group(1)}")
-    for match in EMAIL.finditer(text):
+    for match in matches(EMAIL, text):
         domain = match.group(1)
         if PERSONAL_EMAIL_DOMAIN.match(domain):
             found.append(f"personal email address {match.group(0)}")
-    for match in TAILNET.finditer(text):
+    for match in matches(TAILNET, text):
         if not SAFE_TAILNET.search(match.group(0)):
             found.append(f"private network name {match.group(0)}")
-    found += [f"private network address {m.group(0)}" for m in CGNAT_IP.finditer(text)]
-    for match in USER_PATH.finditer(text):
+    found += [f"private network address {m.group(0)}" for m in matches(CGNAT_IP, text)]
+    for match in matches(USER_PATH, text):
         if match.group(1).lower() not in SAFE_USER and not match.group(1).startswith("<"):
             found.append(f"home folder path {match.group(0)}")
-    found += [f"credential {m.group(0)[:12]}..." for m in SECRET.finditer(text)]
-    for match in ASSIGNED_SECRET.finditer(text):
+    found += [f"credential {m.group(0)[:12]}..." for m in matches(SECRET, text)]
+    for match in matches(ASSIGNED_SECRET, text):
         # Judged as it reads, so the digits of an escape such as ä in a test's made-up password don't count.
         value = re.sub(r"\\(?:u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|.)", "", match.group("value"))
         if re.search(r"[A-Za-z]", value) and re.search(r"\d", value) and not PLACEHOLDER.match(value):
@@ -347,62 +375,185 @@ def _git(*args: str, data: bytes | None = None) -> bytes:
 
 GITLINK = "160000"
 SUBMODULE = "submodule, whose files are in another repository this doesn't read, so nothing vouches for them"
+# What a tree entry's mode says it is, as git reads it: the file-type bits alone.
+TYPE_BITS, TREE_BITS, GITLINK_BITS = 0o170000, 0o040000, 0o160000
+
+ObjectReader = Callable[[str], tuple[str, bytes]]
+# Blobs go to the scanning processes in batches of about this many bytes. Below PARALLEL_BYTES in all, starting the
+# processes costs more than it saves, so one process reads everything.
+BATCH_BYTES = 512 * 1024
+PARALLEL_BYTES = 4 * 1024 * 1024
 
 
-def tree_entries(gitlinks: set[str] | None = None) -> dict[str, set[str]]:
-    """Everything ever committed, plus what's staged. Maps each blob id to every path it has had.
+@contextlib.contextmanager
+def object_reader() -> Iterator[ObjectReader]:
+    """Reads objects, each as its type and its bytes, through one `git cat-file --batch` for the whole scan.
+
+    Starting git once per object costs a fifth of a second on Windows, which made a few thousand objects take minutes.
+    An object git can't read stops the check rather than passing unread.
+    """
+    with subprocess.Popen(["git", "-C", str(REPO), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        requests, replies = process.stdin, process.stdout
+        assert requests is not None and replies is not None
+
+        def read(object_id: str) -> tuple[str, bytes]:
+            requests.write(object_id.encode("ascii") + b"\n")
+            requests.flush()
+            header = replies.readline().split()
+            # "<id> missing" or "<id> ambiguous" instead of "<id> <type> <size>".
+            if len(header) != 3:
+                raise RuntimeError(f"git can't read object {object_id}, so nothing vouches for it")
+            size = int(header[2])
+            data = replies.read(size + 1)
+            if len(data) != size + 1:
+                raise RuntimeError(f"git stopped partway through object {object_id}, so nothing vouches for it")
+            return header[1].decode("ascii"), data[:size]
+
+        try:
+            yield read
+        finally:
+            requests.close()
+
+
+def tree_items(data: bytes, id_size: int) -> Iterator[tuple[int, bytes, str]]:
+    """A tree object's entries as git stores them, each `<octal mode> <name>\\0<raw id>`, as mode, name and hex id."""
+    position = 0
+    while position < len(data):
+        space = data.index(b" ", position)
+        end = data.index(b"\0", space)
+        yield int(data[position:space], 8), data[space + 1:end], data[end + 1:end + 1 + id_size].hex()
+        position = end + 1 + id_size
+
+
+class History(NamedTuple):
+    blobs: dict[str, set[str]]  # each blob id, to every path it has had
+    gitlinks: set[str]  # the path of each submodule
+    tags: list[str]  # each annotated tag's text: its tagger's name and address, and its message
+
+
+def history(read: ObjectReader) -> History:
+    """Everything ever committed, plus what's staged: every blob with every path it has had, submodules, and tag text.
 
     Every path, because the same content can sit at an allowed path in one commit and a private one in another.
+    `git rev-list --all --objects` names everything the refs reach, but each object only once, so every commit's tree
+    is read here as `git ls-tree -r` would list it, with each tree read once for each place it sits. Anything else the
+    refs reach is read too: annotated tags, and a tree or blob a tag points at directly.
     A submodule is a commit id, not a blob, so its path goes into `gitlinks` instead.
     """
-    seen: dict[str, set[str]] = {}
-    links = gitlinks if gitlinks is not None else set()
-    has_commits = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--verify", "-q", "HEAD"], capture_output=True).returncode == 0
-    commits = _git("rev-list", "--all").decode().split() if has_commits else []
-    for commit in commits:
-        for line in _git("ls-tree", "-r", "-z", commit).decode("utf-8", "replace").split("\0"):
-            if line:
-                meta, path = line.split("\t", 1)
-                _mode, kind, object_id = meta.split()
-                if kind == "blob":
-                    seen.setdefault(object_id, set()).add(path)
+    blobs: dict[str, set[str]] = {}
+    gitlinks: set[str] = set()
+    tags: list[str] = []
+    entries: dict[str, list[tuple[int, bytes, str]]] = {}
+    walked: set[tuple[str, bytes]] = set()
+
+    def walk(root: str) -> None:
+        pending = [(root, b"")]
+        while pending:
+            tree_id, prefix = pending.pop()
+            if (tree_id, prefix) in walked:
+                continue
+            walked.add((tree_id, prefix))
+            if tree_id not in entries:
+                kind, data = read(tree_id)
+                if kind != "tree":
+                    raise RuntimeError(f"{tree_id} should be a tree and is a {kind}")
+                entries[tree_id] = list(tree_items(data, len(tree_id) // 2))
+            for mode, name, object_id in entries[tree_id]:
+                path = prefix + name
+                if mode & TYPE_BITS == TREE_BITS:
+                    pending.append((object_id, path + b"/"))
+                elif mode & TYPE_BITS == GITLINK_BITS:
+                    gitlinks.add(path.decode("utf-8", "replace"))
                 else:
-                    links.add(path)
+                    blobs.setdefault(object_id, set()).add(path.decode("utf-8", "replace"))
+
+    # A tag can point straight at a blob, which has no path, and rev-list names such a blob before the trees it may
+    # also sit in. So it's held until every tree has been read, and named by its id only if no tree holds it.
+    pathless: list[str] = []
+    for object_id in _git("rev-list", "--all", "--objects", "--no-object-names").decode("ascii").split():
+        if object_id in blobs or object_id in entries:
+            continue
+        kind, data = read(object_id)
+        if kind == "commit":
+            first = data.split(b"\n", 1)[0].decode("ascii")
+            if not first.startswith("tree "):
+                raise RuntimeError(f"commit {object_id} names no tree")
+            walk(first.removeprefix("tree "))
+        elif kind == "tree":
+            walk(object_id)
+        elif kind == "tag":
+            tags.append(data.decode("utf-8", "replace"))
+        elif kind == "blob":
+            pathless.append(object_id)
+        else:
+            raise RuntimeError(f"{object_id} is a {kind}, which this doesn't know how to read")
+    for object_id in pathless:
+        if object_id not in blobs:
+            blobs[object_id] = {f"blob {object_id}, which a ref points at outside any tree"}
     for line in _git("ls-files", "-s", "-z").decode("utf-8", "replace").split("\0"):
         if line:
             meta, path = line.split("\t", 1)
             mode, object_id = meta.split()[:2]
             if mode == GITLINK:
-                links.add(path)
+                gitlinks.add(path)
             else:
-                seen.setdefault(object_id, set()).add(path)
-    return seen
+                blobs.setdefault(object_id, set()).add(path)
+    return History(blobs, gitlinks, tags)
 
 
-def tag_messages() -> list[str]:
-    """Each annotated tag's text: its tagger's name and address, and its message."""
-    found = []
-    for line in _git("for-each-ref", "--format=%(objecttype) %(objectname)", "refs/tags").decode("utf-8", "replace").splitlines():
-        kind, _, object_id = line.partition(" ")
-        if kind == "tag":
-            found.append(_git("cat-file", "tag", object_id).decode("utf-8", "replace"))
+Batch = list[tuple[bytes, list[str]]]  # blobs, each with every path it has had
+
+
+def scan_batch(batch: Batch, denylist: list[re.Pattern[str]]) -> set[str]:
+    return {f"{path}: {finding}" for blob, paths in batch for path in paths for finding in scan_blob(path, blob, denylist)}
+
+
+def blob_batches(read: ObjectReader, blobs: dict[str, set[str]]) -> list[Batch]:
+    """Every blob's bytes, in batches of about BATCH_BYTES, largest first so no process is left with a big one at the end."""
+    batches: list[Batch] = [[]]
+    size = 0
+    for blob_id, paths in blobs.items():
+        kind, blob = read(blob_id)
+        if kind != "blob":
+            raise RuntimeError(f"{blob_id}, at {sorted(paths)[0]}, should be a blob and is a {kind}")
+        if size >= BATCH_BYTES:
+            batches.append([])
+            size = 0
+        batches[-1].append((blob, sorted(paths)))
+        size += len(blob)
+    return sorted(batches, key=lambda batch: -sum(len(blob) for blob, _ in batch))
+
+
+def scan_blobs(batches: list[Batch], denylist: list[re.Pattern[str]]) -> set[str]:
+    """Findings for every blob at every path it has had.
+
+    A history yields tens of megabytes of text, and the patterns read all of it, so the batches are shared among one
+    process per core. Each blob is read the same way in any process, so the findings are the same either way.
+    """
+    found: set[str] = set()
+    workers = min(os.cpu_count() or 1, len(batches))
+    if workers < 2 or sum(len(blob) for batch in batches for blob, _ in batch) < PARALLEL_BYTES:
+        for batch in batches:
+            found |= scan_batch(batch, denylist)
+        return found
+    with concurrent.futures.ProcessPoolExecutor(workers) as pool:
+        for result in pool.map(scan_batch, batches, itertools.repeat(denylist)):
+            found |= result
     return found
 
 
 def scan_repository(denylist: list[re.Pattern[str]]) -> list[str]:
-    found: set[str] = set()
-    gitlinks: set[str] = set()
-    for blob_id, paths in tree_entries(gitlinks).items():
-        blob = _git("cat-file", "blob", blob_id)
-        for path in paths:
-            found |= {f"{path}: {finding}" for finding in scan_blob(path, blob, denylist)}
-    found |= {f"{path}: {SUBMODULE}" for path in gitlinks}
+    with object_reader() as read:
+        published = history(read)
+        batches = blob_batches(read, published.blobs)
+    found = scan_blobs(batches, denylist)
+    found |= {f"{path}: {SUBMODULE}" for path in published.gitlinks}
     problems = sorted(found)
     # Commit messages, identities and the names of branches and tags are published too, and so are annotated tags.
-    if subprocess.run(["git", "-C", str(REPO), "rev-parse", "--verify", "-q", "HEAD"], capture_output=True).returncode == 0:
-        log = _git("log", "--all", "--format=%h %an <%ae> %cn <%ce>%n%B").decode("utf-8", "replace")
-        problems += [f"commit log: {finding}" for finding in builtin_findings(log) + denylist_findings(log, denylist)]
-    for text in tag_messages():
+    # All of them, even when HEAD is a branch with no commits yet.
+    log = _git("log", "--all", "--format=%h %an <%ae> %cn <%ce>%n%B").decode("utf-8", "replace")
+    problems += [f"commit log: {finding}" for finding in builtin_findings(log) + denylist_findings(log, denylist)]
+    for text in published.tags:
         name = re.search(r"^tag (.*)$", text, re.M)
         problems += [f"tag {name.group(1) if name else '?'}: {finding}"
                      for finding in builtin_findings(text) + denylist_findings(text, denylist)]
