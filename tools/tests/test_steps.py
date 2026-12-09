@@ -1114,6 +1114,12 @@ class Companies(unittest.TestCase):
         self.assertEqual(asked, ["https://boards-api.greenhouse.io/v1/boards/initech/jobs",
                                  "https://umbrella.wd5.myworkdayjobs.com/wday/cxs/umbrella/Careers/jobs"])
 
+    def test_testing_a_board_that_cant_be_reached_says_so_in_words(self):
+        with mock.patch.object(sources, "_request", side_effect=urllib.error.URLError("[Errno 11001] getaddrinfo failed")):
+            found = server._test_board({"kind": "greenhouse", "key": "initech", "name": "Initech"})
+        self.assertFalse(found["ok"])
+        self.assertIn("couldn't reach", found["hint"])
+
     def test_testing_refuses_anything_but_a_board_on_the_four_hosts(self):
         with mock.patch.object(sources, "_request") as fetch:
             for body in (

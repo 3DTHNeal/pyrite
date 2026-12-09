@@ -8,7 +8,7 @@
 
 **Setup done** offers **Check the boards now**, and the status line at the top has the same button as **Check boards now**. It reads the job board of every company under **Companies to watch**, keeps the postings whose title, place and score fit what you set up, and drops the rest. It uses no AI, and takes a minute or so.
 
-The status line then says how many postings it read, how many were new, and how many your filters left out and why, such as *1,100 by title and 60 by location*. When it keeps none, To do says so, and **Roles you want** and **Where you'll work** show what a change would let in. [Finding and ranking postings](prospects.md) has the details.
+The status line then says how many postings it read, how many were new, and how many your filters left out and why, such as *1,100 by title and 60 by location*. When it keeps none, To do says so, and **Roles you want** and **Where you'll work** show what a change would let in. When no board could be read at all, as with no connection or a board's address mistyped, To do says that instead, with **Open Sources** for what went wrong with each. [Finding and ranking postings](prospects.md) has the details.
 
 ## What Prospects shows
 

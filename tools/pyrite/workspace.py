@@ -16,6 +16,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # A real folder rather than <folder>, which a shell reads as redirection when it's copied as it is.
 INIT_EXAMPLE = 'pyrite init ../my-job-search --name "Your Name"'
+# How a message offers it: `init` refuses the placeholder, so a hint copied as it stands would fail without this.
+INIT_YOURS = f"`{INIT_EXAMPLE}`, with your own name in the quotes,"
 # Copied from the example by `pyrite init`, and changed on the way. Each line is checked to be in the example's
 # search.toml, so a change there that would leave one behind fails the tests rather than a new user's setup.
 INIT_EXAMPLE_NAME = 'name = "Alex Rivera"'

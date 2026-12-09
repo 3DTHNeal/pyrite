@@ -59,7 +59,8 @@ def _not_a_workspace(workspace: Path, origin: str) -> str:
         # Its applications and database would sit where `git add` picks them up, in a repository meant to be public.
         return (f"The Pyrite workspace {workspace} is inside the code repository, where your applications and database "
                 f"could be committed and published.\n{said} Move the workspace outside {CODE_ROOT} and point that at it, "
-                "or make a new one beside the repository with `pyrite init ../my-job-search --name \"Your Name\"`.")
+                "or make a new one beside the repository with `pyrite init ../my-job-search --name \"Your Name\"`, "
+                "with your own name.")
     if not (workspace / "profile" / "search.toml").is_file() and not (workspace / "data" / "pyrite.db").is_file():
         # Used as it is, the first command would start an empty database there, and that looks exactly like a lost one.
         fix = ("Copy example/profile/search.toml into its profile/ to start." if (workspace / "profile").is_dir()
@@ -453,7 +454,8 @@ def parse_config(text: str, name: str) -> dict[str, Any]:
 def load_config() -> dict[str, Any]:
     if not CONFIG_PATH.exists():
         raise SystemExit(f"There's no {CONFIG_PATH}. Copy example/profile/search.toml there, or make a new workspace with "
-                         "`pyrite init ../my-job-search --name \"Your Name\"`, then run `pyrite doctor`.")
+                         "`pyrite init ../my-job-search --name \"Your Name\"`, with your own name in the quotes, then run "
+                         "`pyrite doctor`.")
     cfg = read_config(CONFIG_PATH)
     problems = config_problems(cfg)
     if problems:

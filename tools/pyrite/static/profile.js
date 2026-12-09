@@ -27,24 +27,50 @@ let profileMemo = { step: "" };
 
 // Sends a section's form to the server, which works out the files as a save would leave them. Returns send(edits),
 // which waits for typing to pause; `show(result, error)` gets each answer, and only the latest one counts.
+// What a save sends is the latest answer, so profileSettled() waits for the answer to the latest edits first: an edit
+// typed just before Save would otherwise be left out, and its answer would come after the save, out of date.
+let profileSettling = null; // Sends the waiting edits at once, and resolves when their answer is in; null when none wait.
+const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve());
+
 function profileDrafter(ctx, show) {
   let timer = null;
   let sent = 0;
+  let waiting = false; // Whether there are edits not sent yet, while the pause after typing runs.
+  let latest;
+  let done = null; // Resolves the promise profileSettled() hands out, once the latest edits have their answer.
+  let settled = null;
+  const draft = async () => {
+    const edits = latest;
+    waiting = false;
+    const mine = ++sent;
+    try {
+      const result = await api("/api/profile/draft", { step: ctx.step.id, edits, based_on: ctx.data.versions });
+      if (mine !== sent) return;
+      ctx.change(result.changes, result.count);
+      show(result, null);
+    } catch (err) {
+      if (mine !== sent) return;
+      ctx.change({}, 0);
+      show(null, err);
+    } finally {
+      if (mine === sent && !waiting && done) {
+        done();
+        done = settled = null;
+        if (profileSettling === settle) profileSettling = null;
+      }
+    }
+  };
+  const settle = () => {
+    if (waiting) { clearTimeout(timer); draft(); }
+    return settled || Promise.resolve();
+  };
   return (edits, now) => {
     clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const mine = ++sent;
-      try {
-        const result = await api("/api/profile/draft", { step: ctx.step.id, edits, based_on: ctx.data.versions });
-        if (mine !== sent) return;
-        ctx.change(result.changes, result.count);
-        show(result, null);
-      } catch (err) {
-        if (mine !== sent) return;
-        ctx.change({}, 0);
-        show(null, err);
-      }
-    }, now ? 0 : 250);
+    latest = edits;
+    waiting = true;
+    if (!settled) settled = new Promise((resolve) => { done = resolve; });
+    profileSettling = settle;
+    timer = setTimeout(draft, now ? 0 : 250);
   };
 }
 
@@ -541,7 +567,13 @@ function profileSetupFoot(step, built) {
     go.classList.toggle("primary", Boolean(count) || !skip);
     go.disabled = Boolean(count) && !profileData.editable;
   };
-  go.addEventListener("click", () => (profilePending ? profileSave(step, foot, go, error, onward) : onward()));
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    await profileSettled();
+    go.disabled = false;
+    if (profilePending) profileSave(step, foot, go, error, onward);
+    else onward();
+  });
   foot.update = update;
   update();
   fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, go), error);
@@ -550,6 +582,7 @@ function profileSetupFoot(step, built) {
 
 // `then` runs after a save instead of drawing the section again, as Save and continue moves on to the next one.
 async function profileSave(step, foot, button, error, then) {
+  await profileSettled();
   if (!profilePending) return;
   error.textContent = "";
   foot.querySelectorAll(".code-prompt, .profile-conflict").forEach((el) => el.remove());

@@ -22,7 +22,7 @@ from . import __version__, checks, claude_code, dealbreakers, demo, discover, fi
 from .store import CODE_ROOT, ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
 # The tests and anything else that read these from here still find them.
-from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT_SKIP  # noqa: F401
+from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT_SKIP, INIT_YOURS  # noqa: F401
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -790,7 +790,21 @@ def cmd_check(args):
         posting = {"description": job["description"], "source_key": job["source_key"], "source_id": job["source_id"]}
     else:
         folder = _application_folder(args.folder)
+        if not store.IS_EXAMPLE and store.EXAMPLE_ROOT in folder.parents:
+            # A draft of the fictional example's, as the README's worked example checks: against your own facts it would
+            # fail for being someone else's, which says nothing about the assay.
+            print("That folder is the fictional example's, so it's checked against the example's fact bank and "
+                  "settings, not your workspace's.", file=sys.stderr)
+            with checks.judged_in(store.EXAMPLE_ROOT):
+                report = checks.check_application(folder, store.read_config(store.EXAMPLE_ROOT / "profile" / "search.toml"),
+                                                  company, title)
+            return _check_said(args, report)
     report = checks.check_application(folder, cfg, company, title, **posting)
+    _check_said(args, report)
+
+
+def _check_said(args, report: dict[str, Any]) -> None:
+    """`check`'s verdict: in words on a terminal and JSON elsewhere, with the note on copied wording, and exit 1 if blocked."""
     if _as_json(args):
         _print_json(report)
     else:
@@ -1144,7 +1158,7 @@ def cmd_where(args):
     _for_the_console(sys.stdout)
     print(ROOT)
     if store.IS_EXAMPLE:
-        print(f"No workspace is set, so this is the fictional example. `{INIT_EXAMPLE}` makes yours.", file=sys.stderr)
+        print(f"No workspace is set, so this is the fictional example. {INIT_YOURS} makes yours.", file=sys.stderr)
 
 
 def cmd_init(args):
@@ -1162,7 +1176,7 @@ def cmd_import_resume(args):
     from . import doctor, profile, resumeimport, steps
 
     if args.save and store.IS_EXAMPLE:
-        sys.exit(f"No workspace is set, so --save would write into the fictional example. `{INIT_EXAMPLE}` makes yours. "
+        sys.exit(f"No workspace is set, so --save would write into the fictional example. {INIT_YOURS} makes yours. "
                  "Without --save, the draft is printed and nothing is written.")
     cfg = load_config() if store.CONFIG_PATH.exists() else {}
     name = str(cfg.get("candidate", {}).get("name", "")).strip()
@@ -1317,7 +1331,8 @@ JOB_ID = "a job's number, as the dashboard's job panel, `pyrite add` and `pyrite
 START_HERE = f"""new here:
   pyrite demo                   look around the fictional example
   {INIT_EXAMPLE}
-                                make your own workspace from it, beside this folder
+                                make your own workspace from it, beside this folder,
+                                with your own name in the quotes
   pyrite doctor                 list what's left to set up
 
 Until `pip install -e .` adds the pyrite command, type `python tools/pyrite.py`
@@ -1492,7 +1507,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("check", "run the assay, the fact checker, on a job's folder or any folder",
                 description="Check the resume, cover letter, and notes in an application folder against your "
-                            "workspace's facts and settings. Report the result without changing a job's status. "
+                            "workspace's facts and settings, or a folder of the fictional example's against the example's own. Report "
+                            "the result without changing a job's status. "
                             "Exits 1 when the assay blocks the draft, and 2 when there's no folder to check.",
                 epilog="See README.md under See the assay stop a bad draft for a worked example.")
     p.add_argument("folder", metavar="job",
@@ -1685,7 +1701,7 @@ def main(argv=None):
     if store.IS_EXAMPLE and args.command in NEEDS_WORKSPACE and not (store.NEEDS_SETUP and args.command in SETUP_COMMANDS):
         sys.exit(
             f"No workspace is set, so `pyrite {args.command}` would write into the fictional example inside this repository.\n"
-            f"`{INIT_EXAMPLE}` makes your own workspace outside it and points Pyrite there. `pyrite demo` looks around without one."
+            f"{INIT_YOURS} makes your own workspace outside it and points Pyrite there. `pyrite demo` looks around without one."
         )
     try:
         args.func(args)

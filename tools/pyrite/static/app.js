@@ -616,15 +616,22 @@ function firstSteps() {
     return button && !button.disabled ? h("button", { class: "btn small", type: "button", onclick: () => button.click() }, label) : null;
   };
   const kept = state.jobs.filter((j) => j.status === "new").length;
+  // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
+  const unread = state.last_run && !state.last_run.stats.postings
+    ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
   const said = !state.last_run
     ? ["Nothing needs you yet. The boards haven't been checked, so there are no postings to look at. Check the boards "
       + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
     press("run-sweep", "Check the boards now")]
     : kept
-      ? [`Prospects has ${plural(kept, "posting")} from the board checks. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
+      ? [`Prospects has ${plural(kept, "posting")}. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
         + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
         + "send, and here when it needs you.",
       h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects"), press("run-claude", "Run Claude now")]
+      : unread
+        ? [`The last board check couldn't read ${unread === 1 ? "the board" : `${unread} of the boards`} you watch, so it `
+          + "found no postings. Sources says what went wrong with each, and the next check tries again.",
+        h("button", { class: "btn small", type: "button", onclick: () => showTab("sources") }, "Open Sources")]
       : ["The last board check kept no postings. The status line says what your filters left out and why, and Roles "
         + "you want and Where you'll work show what a change would let in.",
       h("button", { class: "btn small", type: "button", onclick: () => showTab("profile/roles") }, "Open Roles you want")];
@@ -1186,7 +1193,7 @@ function renderSources() {
       h("td", {}, h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
       h("td", {}, r.company),
       h("td", {}, r.last_error ? `${r.source_key}: ${r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
-        r.gone ? boardGone(r.gone) : null),
+        r.gone ? boardGone(r.gone) : null, r.unreachable ? h("p", { class: "source-help" }, r.unreachable) : null),
       h("td", { class: "num" }, r.last_count),
       h("td", {}, ago(r.last_ok) || "Never")))));
   renderUsage();
@@ -2243,6 +2250,8 @@ async function startRun(kind) {
     runError = err.message;
   }
   await refresh();
+  // A run pressed from To do or Profile that couldn't start says why there, not only behind the status line.
+  if (runError) toggleStatus(true);
 }
 
 function render() {

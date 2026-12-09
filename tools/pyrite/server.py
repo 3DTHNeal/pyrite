@@ -754,8 +754,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
             # A Gmail connector that needs you: what to do, and a link to where it's done.
             source["help"] = mail.connector_help(source["last_error"])
         # A board whose feed says it isn't there any more: what that means, for the Sources tab to say beside the error.
-        source["gone"] = discover.gone_hint(source["source_key"].split(":", 1)[0], source["last_error"],
-                                            bool(source["last_ok"])) or None
+        kind = source["source_key"].split(":", 1)[0]
+        source["gone"] = discover.gone_hint(kind, source["last_error"], bool(source["last_ok"])) or None
+        # A board that couldn't be reached at all: what to check, beside urllib's own words for it.
+        source["unreachable"] = discover.unreachable_hint(kind, source["last_error"]) or None
     if last_run:
         out = last_run["stats"].get("left_out") or {}  # A check from before these were counted has none.
         last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out)}
@@ -1654,7 +1656,7 @@ def _test_board(body: dict[str, Any]) -> dict[str, Any]:
     if kind == "lever" and board.get("eu") is True:
         spec = {"name": name, "eu": True}
     found = discover.check_source(kind, key, spec)
-    hint = "" if found["ok"] else discover.gone_hint(kind, found["error"])
+    hint = "" if found["ok"] else discover.gone_hint(kind, found["error"]) or discover.unreachable_hint(kind, found["error"])
     if hint:
         found["hint"] = hint
     return {**found, "board": {**board, "kind": kind, "key": key}}

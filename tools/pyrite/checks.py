@@ -11,7 +11,8 @@ date and requisition number, page limits, and which drafter built a document.
 import json
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -133,6 +134,18 @@ def unenforced_claims(cfg: dict[str, Any], read: Callable[[str], str] | None = N
             if not any(pattern.search(text) for pattern in patterns for text in (line, f"50% {line} 50%")):
                 loose.append((line, rel))
     return loose
+
+
+@contextmanager
+def judged_in(root: Path) -> Iterator[None]:
+    """Checks made inside this read their sources from `root` rather than the workspace in use, as a draft of the
+    example's is judged against the example's own fact bank whichever workspace is set."""
+    global ROOT
+    was, ROOT = ROOT, root
+    try:
+        yield
+    finally:
+        ROOT = was
 
 
 def _source_text(rel: str) -> str:

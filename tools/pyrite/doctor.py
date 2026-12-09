@@ -59,11 +59,18 @@ BLANK_FILES = {"profile/facts.md": "basics", "profile/run-notes.md": None, "prof
 FILE_TITLES = {"profile/facts.md": "your facts", "profile/run-notes.md": "your run notes", "profile/resume.md": "your master resume",
                "profile/cover-letter.md": "your master cover letter", "profile/approved-terms.txt": "your approved terms",
                "profile/search.toml": "your search settings"}
+# The titles above that are plural on their own, so one of them still takes "are".
+PLURAL_TITLES = {"your run notes", "your approved terms", "your search settings"}
 # The Profile section that edits the patterns in each table of search.toml. [promote] is set on the Settings tab, which
 # What comes first opens.
 PATTERN_STEPS = {"location": "where", "track": "roles", "scoring": "roles", "promote": "priorities"}
 # A line that holds nothing yet: a bullet that's only its bold label, such as "- **Who:**", or a bare = or @ marker.
 EMPTY_LINE = re.compile(r"[-*][ \t]+\*\*[^*]+\*\*:?|[=@]")
+
+
+def _are(titles: list[str]) -> str:
+    """The verb for a list of FILE_TITLES: "are" for more than one, or for one that's plural, as "your run notes"."""
+    return "are" if len(titles) > 1 or titles[0] in PLURAL_TITLES else "is"
 
 
 def _and(items: list[str]) -> str:
@@ -205,7 +212,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in same]
         todos.append({"what": f"{_and(names)} {'is' if len(same) == 1 else 'are'} still the fictional example's.", "fix": fix,
                       "step": "achievements",
-                      "title": _first_up(f"{_and(titles)} {'is' if len(same) == 1 else 'are'} still the fictional example's."),
+                      "title": _first_up(f"{_and(titles)} {_are(titles)} still the fictional example's."),
                       "detail": "Replace them with your own, starting with Achievements. Claude writes from them, and the "
                                 "assay checks every draft against them.",
                       **({"tab": "facts"} if {"profile/facts.md", "profile/approved-terms.txt"} & set(same) else {})})
@@ -216,7 +223,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         step = next((BLANK_FILES[rel] for rel in blank if BLANK_FILES[rel]), None)
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in blank]
         todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.",
-                      "title": _first_up(f"{_and(titles)} {'is' if len(blank) == 1 else 'are'} still empty."),
+                      "title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
                       "detail": "Claude writes from them, and the assay checks every draft against them. Setup fills them in "
                                 "a section at a time" + (", and Start from the resume you have reads the one you have into "
                                                           "Name and contact, Work history and Master resume." if

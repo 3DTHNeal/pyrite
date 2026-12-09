@@ -114,6 +114,79 @@ class FirstRun(unittest.TestCase):
         for said in ("Runs every morning by itself", "Notices replies in your mail", "A backup of what it tracks", "Set it up"):
             self.assertIn(said, shown)
 
+    def first_steps(self, page, base, last_run, sources, jobs=()):
+        """To do's first steps for a search with these boards and postings, as the page would draw them."""
+        page.goto(f"{base}/")
+        page.wait_for_selector("#orders li")
+        page.evaluate("""([run, sources, jobs]) => {
+            state.orders = []; state.last_run = run; state.sources = sources; state.jobs = jobs; renderOrders();
+        }""", [last_run, sources, list(jobs)])
+        return page.inner_text("#orders")
+
+    def test_to_do_says_when_no_board_could_be_read_rather_than_blaming_the_filters(self):
+        run = {"finished_at": "2026-12-09T12:00:00+00:00", "stats": {"postings": 0, "sources": 1, "new": 0}, "left_out": 0}
+        failing = [{"source_key": "greenhouse:acme", "company": "Acme", "last_error": "URLError: <urlopen error timed out>"}]
+        mail = {"source_key": "inbox:imap", "company": "Mail", "last_error": ""}
+
+        def look(page, base):
+            unread = self.first_steps(page, base, run, [failing[0], mail])
+            page.click("#orders button:has-text('Open Sources')")
+            page.wait_for_function("() => location.hash === '#sources'")
+            # Postings read and all left out is the filters' doing, as before.
+            read = {**run, "stats": {**run["stats"], "postings": 40}, "left_out": 40}
+            filtered = self.first_steps(page, base, read, [{**failing[0], "last_error": ""}])
+            return unread, filtered
+
+        unread, filtered = self.browse(look)
+        self.assertIn("couldn't read", unread)
+        self.assertNotIn("filters", unread)
+        self.assertIn("kept no postings", filtered)
+        self.assertIn("Open Roles you want", filtered)
+
+    def test_to_do_counts_prospects_without_saying_where_they_came_from(self):
+        run = {"finished_at": "2026-12-09T12:00:00+00:00", "stats": {"postings": 0, "sources": 0, "new": 0}, "left_out": 0}
+        added = {"id": 1, "status": "new", "company": "Acme", "title": "Data Engineer", "source_key": "manual"}
+
+        def look(page, base):
+            return self.first_steps(page, base, run, [], [added])
+
+        shown = self.browse(look)
+        self.assertIn("Prospects has 1 posting.", shown)
+        self.assertNotIn("board checks", shown)
+
+    def test_a_run_that_cant_start_shows_why_where_you_pressed_it(self):
+        def look(page, base):
+            page.route("**/api/run", lambda route: route.fulfill(
+                status=400, content_type="application/json",
+                body='{"error": "Claude Code isn\'t signed in for background use."}'))
+            page.on("dialog", lambda dialog: dialog.accept())
+            self.first_steps(page, base, {"finished_at": "2026-12-09T12:00:00+00:00",
+                                          "stats": {"postings": 0, "sources": 0, "new": 0}, "left_out": 0}, [],
+                             [{"id": 1, "status": "new", "company": "Acme", "title": "Data Engineer", "source_key": "manual"}])
+            page.click("#orders button:has-text('Run Claude now')")
+            page.wait_for_selector("#status-pop:not([hidden])")
+            return page.inner_text("#status-pop")
+
+        self.assertIn("isn't signed in", self.browse(look))
+
+    def test_a_save_takes_the_edit_typed_just_before_it(self):
+        def look(page, base):
+            # A slow preview, so the save comes while the last edit's is still on its way.
+            def slow(route):
+                page.wait_for_timeout(600)
+                route.continue_()
+            page.route("**/api/profile/draft", slow)
+            page.goto(f"{base}/#profile/achievements")
+            page.wait_for_selector("button:has-text('+ Add a fact')")
+            page.click("button:has-text('+ Add a fact')")
+            page.keyboard.type("Cut nightly batch time from 6 hours to 2 hours.")
+            page.click(".profile-foot .btn.primary")
+            page.wait_for_function("() => !location.hash.endsWith('achievements')", timeout=15000)
+            page.unroute_all(behavior="ignoreErrors")
+
+        self.browse(look)
+        self.assertIn("Cut nightly batch time from 6 hours to 2 hours.", profile.read("facts"))
+
 
 if __name__ == "__main__":
     unittest.main()
