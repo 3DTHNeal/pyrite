@@ -559,7 +559,7 @@ function firstSteps() {
       + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
     press("run-sweep", "Check the boards now")]
     : kept
-      ? [`The last board check kept ${plural(kept, "posting")}, in Prospects. Run Claude now judges them and writes `
+      ? [`Prospects has ${plural(kept, "posting")} from the board checks. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
         + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
         + "send, and here when it needs you.",
       h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects"), press("run-claude", "Run Claude now")]
@@ -3750,7 +3750,8 @@ function helpUpdates() {
   if (!info) return null;
   const said = info.off ? "Checking GitHub for updates is off, under Settings › Dashboard."
     : info.error ? `Pyrite can't check for updates. ${info.error}`
-      : info.available ? "A newer Pyrite is on GitHub: Update available, at the top, brings it in."
+      : info.available && info.why_not ? `A newer Pyrite is on GitHub, but it can't be brought in from here yet. ${info.why_not}`
+        : info.available ? "A newer Pyrite is on GitHub: Update available, at the top, brings it in."
         : "This is the newest Pyrite on GitHub.";
   return h("p", { class: `help-updates${info.error ? " fix" : " muted"}` }, withCode(said));
 }
@@ -3778,21 +3779,28 @@ function helpScroll(heading) {
   else window.scrollTo(0, 0);
 }
 
+let helpAsked = 0;  // Which page was asked for last, so a slower answer for an earlier one isn't drawn over it.
+
 async function helpShow(at) {
-  const [name = "README", heading = ""] = String(at || "").split("/");
+  const [asked, heading = ""] = String(at || "").split("/");
+  const name = asked || "README";
   helpAt = heading ? `${name}/${heading}` : name;
+  const mine = ++helpAsked;
   try {
     if (!helpIndex) {
       helpIndex = await api("/api/help");
       drawHelpPages();
     }
     if (!helpOnShow || helpOnShow.name !== name) {
-      helpOnShow = await api(`/api/help/${encodeURIComponent(name)}`);
+      const page = await api(`/api/help/${encodeURIComponent(name)}`);
+      if (mine !== helpAsked) return helpAt;
+      helpOnShow = page;
       fill($("help-page"), markdown(helpOnShow.text, { below: 0, link: (href) => helpLink(href, name) }));
       drawHelpPages();
     }
     helpScroll(heading);
   } catch (err) {
+    if (mine !== helpAsked) return helpAt;
     helpOnShow = null;
     fill($("help-page"), h("p", { class: "muted" }, helpIndex && helpIndex.pages.length
       ? `The guide has no page called ${name}.` : "This copy of Pyrite has no docs folder, so the guide can't be shown. "

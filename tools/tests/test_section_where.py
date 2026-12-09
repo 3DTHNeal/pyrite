@@ -63,6 +63,13 @@ class Where(unittest.TestCase):
         self.save(self.where(places=[*self.view["where"]["places"], "Springfield, IL"]))
         self.assertIsNone(self.view["where"]["contact_place"])
 
+    def test_settings_that_cant_be_used_offer_nothing_and_still_load(self):
+        for cfg in ({}, {"location": {"local": ["(unclosed"]}}, {"location": "nonsense"}):
+            with self.subTest(cfg=cfg):
+                self.assertIsNone(steps._contact_place(profile.read("facts").replace("Madison, WI ·", "Springfield, IL ·", 1), cfg))
+        (self.root / "profile" / "search.toml").write_text("this isn't [ toml", encoding="utf-8")
+        steps.view()  # A search.toml that can't be read must not stop the Profile tab from loading.
+
     def test_a_contact_line_with_no_town_offers_nothing(self):
         facts = profile.read("facts").replace("Madison, WI · ", "", 1)
         profile.write({"facts": facts}, self.view["versions"], "test")

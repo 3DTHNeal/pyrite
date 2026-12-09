@@ -438,7 +438,7 @@ function renderProfileHub(root) {
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
     profileSetupPanel(),
-    profileGuiding() && profileData.steps.some(profileImportOffered) ? profileImporter() : null,
+    profileGuiding() && profileData.editable && profileData.import_offered ? profileImporter() : null,
     profileNeeds(),
     h("div", { class: "profile-groups" }, profileCards()),
     profileHistory());
@@ -592,7 +592,9 @@ async function profileSave(step, foot, button, error, then) {
 const PROFILE_IMPORT_MAX = 5_000_000;  // As server.py's MAX_RESUME.
 const PROFILE_IMPORTS = ["history", "masters"];  // The sections that offer it while they're empty.
 
-const profileImportOffered = (step) => profileData.editable && PROFILE_IMPORTS.includes(step.id) && step.status !== "set";
+// Only while there's nothing to start from: Work history with no employer, or a master resume with nothing written.
+const profileImportOffered = (step) => profileData.editable && PROFILE_IMPORTS.includes(step.id)
+  && (step.id === "history" ? !profileData.timeline.employers.length : Boolean(profileData.resume_unwritten));
 
 function profileImporter() {
   const box = h("section", { class: "panel profile-import", "aria-label": "Start from the resume you have", "aria-live": "polite" });
@@ -641,6 +643,8 @@ function profileImporter() {
       renderProfile();
     };
     save.addEventListener("click", async () => {
+      // Saving draws the section again, as any save does, so edits not yet saved there would go.
+      if (profilePending && !window.confirm(`Save the import? ${profileCount(profilePending.count, "unsaved change")} to this section will be lost.`)) return;
       save.disabled = true;
       error.textContent = "";
       box.querySelectorAll(".code-prompt").forEach((el) => el.remove());

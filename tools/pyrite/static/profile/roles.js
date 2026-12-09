@@ -234,8 +234,15 @@ profileStep("roles", {
       fill(skillsBox, shown.length ? shown : h("span", { class: "muted" }, "None yet."));
     };
     const skillAdder = adder("A skill, such as Python or data pipelines", "Add skill", (value) => {
-      const known = [...data.skills.map((s) => s.name), ...form.skills].map((n) => n.toLowerCase());
-      if (!known.includes(value.toLowerCase())) form.skills.push(value);
+      const kept = data.skills.filter((s) => form.keywords.some((row) => row[0] === s.pattern));
+      const taken = data.skills.find((s) => s.name.toLowerCase() === value.toLowerCase() && !kept.includes(s));
+      if (taken) {
+        // One taken off and added again before saving is put back as it was.
+        form.keywords.push([...(data.keywords.find((row) => row[0] === taken.pattern) || [taken.pattern, data.skill_points])]);
+        drawRows();
+      } else if (![...kept.map((s) => s.name), ...form.skills].some((n) => n.toLowerCase() === value.toLowerCase())) {
+        form.skills.push(value);
+      }
       drawSkills();
       changed(true);
     });

@@ -544,8 +544,8 @@ class FromTheDashboard(Tmp):
         self.assertEqual(found["read"]["text"], MESSY_MARKDOWN)
         self.assertEqual(found["read"]["file"], "My resume.txt")
         self.assertTrue(any("The name was in capitals" in note for note in found["read"]["notes"]))
-        self.assertEqual(set(found["changes"]), {"resume", "facts"})
-        self.assertEqual([d["path"] for d in found["diffs"]], ["profile/resume.md", "profile/facts.md"])
+        self.assertEqual(set(found["changes"]), {"resume", "facts", "letter"})
+        self.assertEqual([d["path"] for d in found["diffs"]], ["profile/resume.md", "profile/facts.md", "profile/cover-letter.md"])
         self.assertIn("Fills in the Contact line of profile/facts.md", " ".join(found["notes"]))
         self.assertIn("Fills in the Timeline of profile/facts.md", " ".join(found["notes"]))
         self.assertEqual({key: profile.read(key) for key in ("resume", "facts")}, before)
@@ -561,7 +561,7 @@ class FromTheDashboard(Tmp):
         self.assertIn("## Contact\nSpringfield, IL · (555) 010-0199 · jordan.lee@example.com · github.com/jlee-example\n", written)
         self.assertIn("- **Globex Corporation,** Backend Developer, Chicago, IL, Mar 2015 – May 2018\n", written)
         saved = [entry for entry in profile.history() if entry["reason"] == "Imported from My resume.txt"]
-        self.assertEqual(sorted(entry["key"] for entry in saved), ["facts", "resume"])
+        self.assertEqual(sorted(entry["key"] for entry in saved), ["facts", "letter", "resume"])
         self.assertEqual(len({entry["stamp"] for entry in saved}), 1)
 
     def test_it_writes_no_achievements_into_the_fact_bank(self):
@@ -569,6 +569,39 @@ class FromTheDashboard(Tmp):
         facts = self.read()["changes"]["facts"]
         self.assertNotIn("ledger service", facts)
         self.assertNotIn("Mentored", facts)
+
+    def test_the_letter_gets_the_contact_line_too(self):
+        self.workspace()
+        found = self.read()
+        self.assertIn("@ Springfield, IL · (555) 010-0199", found["changes"]["letter"])
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x"})
+        # So Name and contact has nothing left to propose after it.
+        view = {**profile.view(), **steps.view()}
+        self.assertEqual(steps.draft("basics", {}, view["versions"])["changes"], {})
+
+    def test_a_long_or_odd_name_is_only_for_show(self):
+        self.workspace()
+        for name in ("履歴書" * 45 + ".txt", "con.txt", "nul"):
+            with self.subTest(name=name[:20]):
+                if name == "nul":
+                    with self.assertRaises(ValueError) as caught:
+                        self.read(name=name)
+                    self.assertIn("not a file with no extension", str(caught.exception))
+                else:
+                    self.assertEqual(self.read(name=name)["read"]["text"], MESSY_MARKDOWN)
+
+    def test_an_empty_file_says_so(self):
+        self.workspace()
+        with self.assertRaises(ValueError) as caught:
+            self.read(raw=b"")
+        self.assertIn("is empty", str(caught.exception))
+
+    def test_the_offer_goes_once_there_is_a_resume(self):
+        self.workspace()
+        self.assertTrue(steps.view()["import_offered"])
+        found = self.read()
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x"})
+        self.assertFalse(steps.view()["import_offered"])
 
     def test_a_fact_bank_with_a_contact_line_and_timeline_is_left_alone(self):
         self.workspace(blank=False)
@@ -593,8 +626,7 @@ class FromTheDashboard(Tmp):
 
     def test_what_arrived_wrong_is_refused(self):
         self.workspace()
-        for body in ({}, {"name": "r.txt"}, {"name": 3, "data": ""}, {"name": "r.txt", "data": "not base64!"},
-                     {"name": "r.txt", "data": ""}):
+        for body in ({}, {"name": "r.txt"}, {"name": 3, "data": ""}, {"name": "r.txt", "data": "not base64!"}):
             with self.subTest(body), self.assertRaises(ValueError):
                 server._import_resume({**body, "based_on": profile.versions()})
 
@@ -689,7 +721,7 @@ class InTheBrowser(Tmp):
         self.assertIn("What Pyrite read from Jordan Lee resume.txt", read)
         self.assertIn("Senior Software Engineer", read)
         self.assertIn("Senior Software Engineer\n\nSpringfield, IL · (555) 010-0199", read)  # Headline and contact line, each its own.
-        self.assertIn("What changes in your files: resume.md, facts.md", read)
+        self.assertIn("What changes in your files: resume.md, facts.md, cover-letter.md", read)
         self.assertEqual(profile.read("resume"), MESSY_MARKDOWN)
         self.assertIn("Initech", profile.read("facts"))
         self.assertNotIn("Start from the resume you have", shown)

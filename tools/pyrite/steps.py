@@ -288,6 +288,11 @@ def view() -> dict[str, Any]:
         "gaps": _gaps_view(),
         "companies": _companies_view(cfg),
         "where": {**_where_view(cfg), "contact_place": _contact_place(texts["facts"], cfg)},
+        # Start from the resume you have, offered while there's no resume to start from: no employer in the Timeline,
+        # or a master resume with nothing written in it.
+        "import_offered": not factsdoc.Doc(texts["facts"]).timeline(profile.known_titles(cfg))[0]
+                          or doctor.unwritten(texts["resume"]),
+        "resume_unwritten": doctor.unwritten(texts["resume"]),
         "roles": _roles_view(cfg, texts),
     }
 
@@ -396,11 +401,19 @@ def import_review(resume: str, based_on) -> dict[str, Any]:
     Contact line and Timeline filled in from it where it has neither, as `import-resume --save` does. Nothing is
     written. It writes no achievements into facts.md: each claim still goes in by hand."""
     texts = {key: profile.read(key) for key in profile.FILES}
-    profile.refuse_stale({key: texts[key] for key in ("resume", "facts")}, based_on if isinstance(based_on, dict) else {})
+    profile.refuse_stale({key: texts[key] for key in ("resume", "facts", "letter")}, based_on if isinstance(based_on, dict) else {})
     after = {**texts, "resume": profile._clean("resume", resume)}
     after["facts"], filled, failed = facts_from_resume(after)
     path = profile.FILES["facts"]
-    changes = {key: after[key] for key in ("resume", "facts") if after[key] != texts[key]}
+    # The cover letter takes the contact line the resume has, as Name and contact would put it there, so that section
+    # has nothing left to propose after the import.
+    try:
+        letter = DRAFTERS["basics"](after, _config(after["config"]), {}).texts.get("letter", after["letter"])
+        if letter != after["letter"]:
+            after["letter"] = profile._clean("letter", letter)
+    except (ValueError, factsdoc.FactsError, tomledit.EditError):
+        pass
+    changes = {key: after[key] for key in ("resume", "facts", "letter") if after[key] != texts[key]}
     notes = [f"Fills in {what} of {path} from it, since it has none yet." for what in filled] + failed
     return {
         "changes": changes,
@@ -1953,9 +1966,13 @@ def _contact_place(facts: str, cfg: dict[str, Any]) -> str | None:
     found = factsdoc.Doc(facts).contact()
     parts = contact_parts(found[1])[0] if found else []
     town = next((part["text"] for part in parts if part["kind"] == "place"), "")
-    if not town or len(town) > 100 or _place_kind(town, "", cfg) == "local":
+    if not town or len(town) > 100 or not isinstance(cfg.get("location"), dict):
         return None
-    return town
+    try:
+        counted = _place_kind(town, "", cfg) == "local"
+    except (KeyError, TypeError, ValueError, re.error):
+        return None  # Settings the filters can't use are named on Needs you, and this waits for them.
+    return None if counted else town
 
 
 def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:

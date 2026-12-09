@@ -1592,8 +1592,10 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
     name, data = body.get("name"), body.get("data")
-    if not isinstance(name, str) or not isinstance(data, str) or not data:
+    if not isinstance(name, str) or not isinstance(data, str):
         raise ValueError("Pick the resume to start from.")
+    if not data:
+        raise ValueError("That file is empty, so there's nothing to read. Pick the resume itself.")
     if len(data) > MAX_RESUME * 4 // 3 + 4:
         raise ValueError(f"That file is too big to be a resume: the most it reads is {MAX_RESUME // 1_000_000} MB.")
     try:
@@ -1602,16 +1604,19 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("The file didn't arrive whole. Pick it again.") from None
     if len(raw) > MAX_RESUME:
         raise ValueError(f"That file is too big to be a resume: the most it reads is {MAX_RESUME // 1_000_000} MB.")
-    # Only the name's last part, in letters, digits and a few marks, so it names a file in that folder and nothing else.
-    file = re.sub(r"[^\w .()-]+", "_", re.split(r"[\\/]", name)[-1]).strip(" .")[-120:] or "resume"
+    # The name is only for show: its last part, shortened. The file is written under a fixed name with only the
+    # extension kept, so no name can be too long for the system, a device such as CON, or anywhere else.
+    file = re.split(r"[\\/]", name)[-1].strip()[-120:] or "resume"
+    suffix = Path(file).suffix.lower()
+    stored = f"resume{suffix}" if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix) else "resume"
     cfg = load_config()
     with tempfile.TemporaryDirectory(prefix=IMPORT_PREFIX, ignore_cleanup_errors=True) as folder:
-        path = Path(folder) / file
+        path = Path(folder) / stored
         path.write_bytes(raw)
         try:
             found = resumeimport.draft(path, str(cfg.get("candidate", {}).get("name", "")).strip())
         except resumeimport.Refused as err:
-            raise ValueError(str(err).replace(str(path), file)) from None
+            raise ValueError(str(err).replace(str(path), file).replace(stored, file)) from None
     review = steps.import_review(found.text, body.get("based_on"))
     if found.problems:
         review["notes"].append(f"It still has {doctor._and(found.problems)}, which the assay needs. Add "

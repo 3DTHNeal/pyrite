@@ -97,6 +97,11 @@ class Pages(Folder):
             with self.subTest(name=name), self.assertRaises(KeyError):
                 guide.page(name)
 
+    def test_only_a_listed_page_is_opened(self):
+        for name in ("con", "nul", "aux", "com1"):
+            with self.subTest(name), self.assertRaises(KeyError):
+                guide.page(name)
+
     def test_with_no_docs_folder_there_are_no_pages(self):
         with mock.patch.object(guide, "DOCS", self.docs / "missing"):
             self.assertEqual(guide.pages(), [])
@@ -246,6 +251,14 @@ class InTheBrowser(Folder, Base):
             return link.get_attribute("href"), link.get_attribute("target")
 
         self.assertEqual(self.browse(look), ("https://github.com/3DTHNeal/pyrite/blob/main/README.md#get-pyrite", "_blank"))
+
+    def test_help_on_its_own_opens_the_index(self):
+        def look(page):
+            page.click(".rail-nav button[data-tab='help']")
+            page.wait_for_selector("#view-help .help-page h1")
+            return page.inner_text("#view-help .help-page h1"), page.evaluate("location.hash")
+
+        self.assertEqual(self.browse(look), ("Running Pyrite", "#help/README"))
 
     def test_a_link_between_pages_stays_in_help(self):
         def look(page):

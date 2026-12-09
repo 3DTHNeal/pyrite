@@ -24,7 +24,8 @@ def _title(text: str, name: str) -> str:
 
 
 def _read(name: str) -> str:
-    if not NAME.fullmatch(name) or name in LEFT_OUT:
+    # Only a name the folder lists, so nothing else, such as a device Windows names CON or NUL, is ever opened.
+    if not NAME.fullmatch(name) or name in LEFT_OUT or not DOCS.is_dir() or name not in {p.stem for p in DOCS.glob("*.md")}:
         raise KeyError(f"No page of the guide is called {name!r}")
     path = DOCS / f"{name}.md"
     try:
