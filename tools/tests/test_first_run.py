@@ -30,7 +30,10 @@ class FirstRun(unittest.TestCase):
         store.connect(self.root / "data" / "pyrite.db").close()
 
     def facts(self, old, new):
+        # A Windows checkout writes the blank files with \r\n, so the lines are matched in the file's own endings.
         text = profile.read("facts")
+        eol = "\r\n" if "\r\n" in text else "\n"
+        old, new = old.replace("\n", eol), new.replace("\n", eol)
         self.assertIn(old, text)
         profile.write({"facts": text.replace(old, new, 1)}, profile.versions(), "test")
 
