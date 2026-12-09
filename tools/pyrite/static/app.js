@@ -194,6 +194,13 @@ function shortPay(comp) {
   return `${shown}${per}${symbol === "$" && !prefix && code && code !== "USD" ? ` ${code}` : ""}`;
 }
 
+// A state takes the server seconds to work out, and longer while it works out another, so one asked for before a change
+// can come back after it. Drawn, it would put a job you just moved back where it was. These count the changes the
+// server has made for this page and the states asked for and drawn, so refresh() can leave such an answer out.
+let changesMade = 0;
+let stateAsked = 0;
+let stateDrawn = 0;
+
 async function api(path, body) {
   const res = await fetch(path, body ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -211,7 +218,62 @@ async function api(path, body) {
     err.data = data;
     throw err;
   }
+  if (body) changesMade += 1;
   return data;
+}
+
+// The status each kind of reply moves a job to, as HEARD_BACK in server.py has it.
+const HEARD_BACK = { reply: "responded", interview: "interviewing", offer: "offer", rejected: "rejected" };
+
+// Where an action moves a job, when the page can tell before the server's next state: "" when it can't or it stays.
+function movesTo(job, body) {
+  if (body.action === "status") return body.status;
+  if (body.action === "heard_back") return HEARD_BACK[body.kind] || "";
+  if (body.action === "accept") return "accepted";
+  if (body.action === "tailor_next") return ["new", "passed", "closed"].includes(job.status) ? "shortlisted" : "";
+  return "";
+}
+
+// Sends one action for a job. One that moves it to another stage moves it on the page as soon as the server has done
+// it, since the state that says so takes seconds to come: until then the job stayed where it was, and I applied or
+// Got a reply looked as if it had done nothing.
+async function jobAction(id, body) {
+  const job = state && state.jobs.find((j) => j.id === id);
+  const status = job ? movesTo(job, body) : "";
+  const answer = await api(`/api/job/${id}/action`, body);
+  if (status) moveNow(id, status);
+  return answer;
+}
+
+// The statuses a job is still in play at, as ACTIVE in store.py has them. The rest are under Closed.
+const ACTIVE = ["new", "shortlisted", "needs_fix", "ready", "applied", "responded", "interviewing", "offer"];
+
+// A job at a new status on the page, with what store.set_status changes with it: the dates it stamps and the follow-up
+// it sets or clears. It leaves the to-do list, whose items were for where it was, and is counted at its new stage. An
+// offer you take is the one the Offer page wraps up after. The next state brings the rest.
+function moveNow(id, status) {
+  const job = state && state.jobs.find((j) => j.id === id);
+  if (!job || job.status === status) return;
+  const now = new Date().toISOString();
+  const heard = ["responded", "interviewing", "offer", "accepted"].includes(status);
+  const open = ACTIVE.includes(status);
+  if (status === "applied") {
+    Object.assign(job, { applied_at: job.applied_at || now, next_action: "Follow up", next_action_date: localToday((state.run && state.run.follow_up_days) || 7) });
+    if (job.days_since_applied === null || job.days_since_applied === undefined) job.days_since_applied = 0;
+  }
+  if (heard || (status === "rejected" && job.applied_at)) job.response_at = job.response_at || now;
+  if ((heard && job.next_action === "Follow up") || !open) Object.assign(job, { next_action: "", next_action_date: null });
+  if (status === "interviewing") job.interview_at = job.interview_at || now;
+  if (status === "offer" || status === "accepted") job.offer_at = job.offer_at || now;
+  Object.assign(job, { status, status_changed_at: now, closed_out_at: open ? null : now,
+    follow_up_due: Boolean(job.next_action_date && job.next_action_date <= localToday()) });
+  if (status === "accepted") state.taken = id;
+  state.orders = state.orders.filter((item) => item.job_id !== id);
+  for (const stage of state.funnel) {
+    const statuses = stage.stage === "Prospects" ? ["new"] : (COLUMNS.find((c) => c.title === stage.stage) || {}).statuses;
+    if (statuses) stage.count = state.jobs.filter((j) => statuses.includes(j.status)).length;
+  }
+  render();
 }
 
 // A change that loosens the fact check needs a code Pyrite sends to this computer's notifications. `send` sends the
@@ -722,6 +784,7 @@ const columnOrder = (col, jobs) => (col.statuses.includes("applied")
   ? [...jobs].sort((a, b) => (a.applied_at || "").localeCompare(b.applied_at || "")) : jobs);
 
 function renderBoard() {
+  const batchWhy = tailorWhy();
   fill($("board"), COLUMNS.map((col) => {
     const jobs = columnOrder(col, state.jobs.filter((j) => col.statuses.includes(j.status)));
     const task = (state.tasks || {}).tailor;
@@ -731,9 +794,8 @@ function renderBoard() {
       h("h3", {}, stageIcon(STAGE_ICONS[col.statuses[0]]), h("span", { class: "column-title" }, col.title), h("span", { class: "column-count" }, jobs.length)),
       col.hint ? h("div", { class: "column-hint" }, col.hint) : null,
       col.batch && (jobs.length || busy) ? h("div", { class: "row" }, h("button", {
-        id: "run-tailor", class: "btn primary", type: "button", disabled: busy || state.demo || Boolean(notReady("tailor")),
-        title: state.demo ? DEMO_NO_RUNS
-          : notReady("tailor") || "Have Claude write every draft in this column now, stretch jobs included. Uses your Claude plan.",
+        id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
+        title: batchWhy || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
         onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle)) : null,
       h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
         h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title), h("span", { class: "meta" }, cardMeta(job))))));
@@ -2031,6 +2093,19 @@ function notReady(kind) {
   return (state.not_ready || {})[kind] || "";
 }
 
+// Why Tailor these now can't start, or "". It writes the jobs in line under Being tailored and the stretch fits. One
+// under the score bar, held back by a dealbreaker, past its deadline or stuck waits until you pick it, so with only
+// those there it would write nothing, after asking to use your Claude plan. A Claude run writes drafts too, so it waits.
+function tailorWhy() {
+  if (state.demo) return DEMO_NO_RUNS;
+  const tasks = state.tasks || {};
+  const why = notReady("tailor") || (tasks.claude && tasks.claude.state === "running" ? `${RUNS.claude.name} is going, and both write drafts, so this waits for it.` : "");
+  if (why) return why;
+  const waiting = state.jobs.filter((j) => ["shortlisted", "needs_fix"].includes(j.status));
+  const writes = waiting.some((j) => j.queue_place || (j.queue_skip === "stretch" && !j.applied_at));
+  return writes || !waiting.length ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
+}
+
 function renderRuns() {
   const tasks = state.tasks || {};
   const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
@@ -2182,13 +2257,22 @@ function followRestart(fresh) {
 }
 
 async function refresh() {
+  const asked = ++stateAsked;
+  const changes = changesMade;
   try {
-    state = await api("/api/state");
+    const fresh = await api("/api/state");
+    // Left out: an answer older than the one drawn, and one asked for before a change went through while a later one
+    // is on its way. Either says what was there before.
+    if (asked < stateDrawn || (changes < changesMade && asked < stateAsked)) return;
+    stateDrawn = asked;
+    state = fresh;
     keptAt = null;
     if (followRestart(state)) return;
     render();
     keepState();
   } catch (err) {
+    // One older than the answer drawn failed before that answer came, so it says nothing about now.
+    if (asked < stateDrawn) return;
     // fetch throws a TypeError when nothing answered. Anything else is the server saying what's wrong.
     const said = err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message;
     $("sweep").textContent = said;
@@ -2238,7 +2322,7 @@ function forgetDraft(id, fields) {
 // `saves` names the draft fields this action stores, which are dropped once it succeeds.
 async function act(id, body, saves = []) {
   await holdButtons($("drawer"), async () => {
-    await api(`/api/job/${id}/action`, body);
+    await jobAction(id, body);
     forgetDraft(id, saves);
     await refresh();
     await openJob(id);
@@ -2447,15 +2531,20 @@ async function triage(job, action, fromPanel, note = "") {
 async function triageNow(job, action, fromPanel, note) {
   const body = action === "pass" ? { action: "status", status: "passed", note } : { action: "tailor_next", note };
   const next = fromPanel && navAdvance ? nextInList(job.id) : null;
+  // Where Undo puts it back to at once, as the server does.
+  const before = (state.jobs.find((j) => j.id === job.id) || job).status;
   try {
-    await api(`/api/job/${job.id}/action`, body);
+    await jobAction(job.id, body);
   } catch (err) {
     toast(`${job.company}: ${err.message}`);
     return;
   }
   forgetDraft(job.id, ["update"]);
   if (action === "pass") {
-    toast(`Passed on ${job.company}: ${job.title}`, () => api(`/api/job/${job.id}/action`, { action: "unpass" }));
+    toast(`Passed on ${job.company}: ${job.title}`, async () => {
+      await api(`/api/job/${job.id}/action`, { action: "unpass" });
+      moveNow(job.id, before);
+    });
   } else {
     toast(`${job.company}: ${job.title} is queued for tailoring.`);
   }
@@ -2840,9 +2929,10 @@ async function watchRefresh(id) {
   refreshWatch = setTimeout(() => watchRefresh(id), 5000);
 }
 
-// Today in this computer's time zone, as a date input wants it.
-function localToday() {
+// Today in this computer's time zone, as a date input wants it, or the day `plus` days on from it.
+function localToday(plus = 0) {
   const now = new Date();
+  now.setDate(now.getDate() + plus);
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 

@@ -222,9 +222,9 @@ function tailoringLineSection(line, settings, next, risky) {
       h("ol", { class: "tailoring-line", start: String(line.place.get(run.jobs[0].id).position) }, run.jobs.map(row)));
   });
   return stageSection("In line", hint,
-    groups.length ? groups : h("p", { class: "muted" }, "Nothing here is in line for the daily run: every job waits on you."),
-    h("p", { class: "muted tailoring-foot" }, "A run also stops after two hours, leaving the rest for the next. ",
-      tailoringToSettings(), " sets how many a run writes."),
+    groups.length ? groups : h("p", { class: "muted" }, "Nothing here is in line for the daily run: every job waits on you. Tailor this one first puts one in line."),
+    groups.length ? h("p", { class: "muted tailoring-foot" }, "A run also stops after two hours, leaving the rest for the next. ",
+      tailoringToSettings(), " sets how many a run writes.") : null,
     tailoringHeldNote());
 }
 
@@ -407,9 +407,7 @@ function tailoringNotices(ctx, line, settings, next, risky) {
 function tailoringBatchButton() {
   const tasks = state.tasks || {};
   const busy = Boolean(tasks.tailor && tasks.tailor.state === "running");
-  const claude = Boolean(tasks.claude && tasks.claude.state === "running");
-  const why = state.demo ? DEMO_NO_RUNS : notReady("tailor")
-    || (claude ? `${RUNS.claude.name} is going, and both write drafts, so this waits for it.` : "");
+  const why = tailorWhy();
   return h("button", { class: "btn primary", type: "button", disabled: busy || Boolean(why),
     title: why || "Have Claude write everything in line now, and the stretch fits, without waiting for the daily run or its limit. Drafts it has stopped retrying are left alone. Uses your Claude plan.",
     onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle);

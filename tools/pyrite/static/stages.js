@@ -118,7 +118,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
     if (ask && !window.confirm(ask)) return;
     button.disabled = true;
     try {
-      await api(`/api/job/${job.id}/action`, body);
+      await jobAction(job.id, body);
     } catch (err) {
       button.disabled = false;
       toast(`${job.company}: ${err.message}`);

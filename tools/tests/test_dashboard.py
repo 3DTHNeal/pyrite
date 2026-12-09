@@ -8,6 +8,7 @@ import shutil
 import struct
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -1232,6 +1233,47 @@ class StagePages(Base):
         self.assertEqual(marked, picked)
         self.assertTrue(focus_stays, "focus stays on the list, so J and K go on from there")
         self.assertIn(picked, panel)
+
+    def test_i_applied_moves_the_draft_at_once_and_a_state_asked_for_before_never_puts_it_back(self):
+        # A real workspace's state takes seconds to work out. Here each one is held back once it's worked out, so the one
+        # the page asks for before the click, as it does when you come back from the employer's site, answers after it.
+        held = threading.Event()
+        build = server.STATE._build
+
+        def slow():
+            state = build()
+            if held.is_set():
+                time.sleep(3)
+            return state
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#pipeline/ready")
+            page.wait_for_selector(".ready-pick.on")
+            sent, job = page.text_content(".ready-desk-co"), int(page.get_attribute(".ready-pick.on", "data-job"))
+            page.evaluate("""() => {
+              window.confirm = () => true;
+              window.desks = [];
+              const desk = () => window.desks.push(document.querySelector(".ready-desk-co")?.textContent || "");
+              new MutationObserver(desk).observe(document.getElementById("stage-page"), { childList: true, subtree: true });
+            }""")
+            held.set()
+            page.evaluate("() => { refresh(); }")
+            page.click(".ready-desk button:text-is('I applied')")
+            # Sooner than any state can come back.
+            page.wait_for_function("(name) => document.querySelector('.ready-desk-co')?.textContent !== name", arg=sent, timeout=2500)
+            # The state asked for after the click is drawn, so the one asked for before it has come back too.
+            page.wait_for_function("() => stateDrawn === stateAsked", timeout=30000)
+            desks = page.evaluate("window.desks")
+            page.evaluate("() => { location.hash = '#pipeline/waiting'; }")
+            page.wait_for_selector(f"#stage-page .stage-open[data-job='{job}']", state="attached")
+            return sent, job, desks
+
+        with mock.patch.object(server.STATE, "_build", slow):
+            sent, job, desks = self.browse(look)
+        left = next(i for i, name in enumerate(desks) if name != sent)
+        self.assertNotIn(sent, desks[left:], "the state asked for before the click put the draft back on the desk")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
 
 class ReopenNeverSkipsTheAssay(Base):

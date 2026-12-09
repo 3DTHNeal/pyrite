@@ -638,6 +638,8 @@ def _run_settings(cfg) -> dict[str, Any]:
         "fix_attempts": run.get("fix_attempts", DEFAULT_FIX_ATTEMPTS),
         "cover_letters": run.get("cover_letters", True) is not False,
         "decide_days": signals.decide_days(cfg),
+        # So the page can show the follow-up I applied sets before the next state says so.
+        "follow_up_days": run["follow_up_days"],
     }
 
 

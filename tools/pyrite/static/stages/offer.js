@@ -474,7 +474,7 @@ function offerAccept(job, ctx) {
     if (!window.confirm(acceptQuestion(job))) return;
     go.disabled = true;
     try {
-      await api(`/api/job/${job.id}/action`, { action: "accept", note: note.value.trim() });
+      await jobAction(job.id, { action: "accept", note: note.value.trim() });
     } catch (err) {
       go.disabled = false;
       toast(`${job.company}: ${err.message}`);
@@ -503,7 +503,7 @@ function offerDecline(job, ctx) {
     if (!window.confirm(`Decline the offer from ${job.company}?\n\nThe job moves to Closed as withdrawn${why ? ", with your note" : ""}.`)) return;
     go.disabled = true;
     try {
-      await api(`/api/job/${job.id}/action`, { action: "status", status: "withdrawn", note: why });
+      await jobAction(job.id, { action: "status", status: "withdrawn", note: why });
     } catch (err) {
       go.disabled = false;
       toast(`${job.company}: ${err.message}`);

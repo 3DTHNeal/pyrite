@@ -319,8 +319,8 @@ function readyDownDesk(job) {
       stageTriage(job, "pass", "Pass"))));
 }
 
-// Puts a draft on the desk. Beside the list, the desk starts at its top if you'd scrolled past that. Below it, on a
-// narrow screen, the desk comes into view. Focus stays on the list, so J and K go on from there.
+// Puts a draft on the desk. Beside the list, the desk starts at its top if you'd scrolled past that. Above it, on a
+// narrow screen, the desk comes back into view. Focus stays on the list, so J and K go on from there.
 function readyChoose(ctx, job) {
   ctx.memo.picked = job.id;
   ctx.redraw();
@@ -388,8 +388,9 @@ stagePage("ready", {
       down.length ? stageSection("Posting down", "These can't be sent.",
         h("ul", { class: "ready-list" }, down.map((job) => pick(job, { pills: [pill("bad", "Posting down", `No longer listed around ${shortDate(job.posting_closed_at)}`)] })))) : null,
     ].filter(Boolean);
+    // The desk first, as the narrow layout shows it. Beside the list, the stylesheet puts it on the right.
     return h("div", { class: "ready-wrap" }, h("div", { class: `ready-page${list.length ? "" : " alone"}` },
-      list.length ? h("div", { class: "ready-picker", role: "group", "aria-label": "Drafts at this stage" }, list) : null,
-      h("div", { class: "ready-main" }, main)));
+      h("div", { class: "ready-main" }, main),
+      list.length ? h("div", { class: "ready-picker", role: "group", "aria-label": "Drafts at this stage" }, list) : null));
   },
 });
