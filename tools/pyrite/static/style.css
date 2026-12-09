@@ -856,3 +856,9 @@ textarea { width: 100%; resize: vertical; }
 .profile-import { display: grid; gap: 10px; margin-bottom: 16px; }
 .profile-import h3 { margin: 0; font-size: 15px; }
 .profile-import-read.prose { max-height: 420px; background: var(--surface); border: 1px solid var(--line); }
+
+/* Setup done's list of what makes Pyrite run by itself, and To do's first steps while nothing has a draft yet. */
+.profile-by-itself ul { margin: 0; }
+.profile-by-itself li { gap: 8px; align-items: center; }
+.first-steps { align-items: flex-start; text-align: left; }
+.first-steps .row { gap: 8px; }

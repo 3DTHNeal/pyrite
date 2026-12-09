@@ -18,7 +18,7 @@ profileStep("roles", {
         roles_so_far: data.roles_so_far.text,
         level_top: [...data.level_top], level_mid: [...data.level_mid], exclude_titles: [...data.exclude_titles],
         keywords: data.keywords.map((row) => [...row]), flags: data.flags.map((row) => [...row]),
-        test: "",
+        skills: [], test: "",
       };
     }
     const form = memo.form;
@@ -40,7 +40,7 @@ profileStep("roles", {
         patterns: t.patterns, needs_level: t.needs_level, industries: t.industries, emphasis: t.emphasis })),
       roles_so_far: form.roles_so_far,
       level_top: form.level_top, level_mid: form.level_mid, exclude_titles: form.exclude_titles,
-      keywords: form.keywords, flags: form.flags, test: form.test,
+      keywords: form.keywords, flags: form.flags, skills: form.skills, test: form.test,
     }, now);
 
     // A list of words or patterns as chips: what's there, what you've added, and what you've taken off, which can be
@@ -205,10 +205,40 @@ profileStep("roles", {
     const drop = (rows, row, draw, label) => h("button", { class: "btn small danger", type: "button", "aria-label": label, title: label, disabled: off,
       onclick: () => { rows.splice(rows.indexOf(row), 1); draw(); changed(true); } }, "✕");
     const drawRows = () => fill(rowsBox, form.keywords.map((row) => h("div", { style: grid("minmax(0, 1fr) 72px auto") },
-      cell(row, 0, "Pattern", {}), cell(row, 1, "Points", points), drop(form.keywords, row, drawRows, `Remove ${row[0] || "this row"}`))));
+      cell(row, 0, "Pattern", {}), cell(row, 1, "Points", points), drop(form.keywords, row, () => { drawRows(); drawSkills(); }, `Remove ${row[0] || "this row"}`))));
     const drawFlags = () => fill(flagsBox, form.flags.map((row) => h("div", { style: grid("minmax(0, 1fr) minmax(0, 1.5fr) 64px auto") },
       cell(row, 0, "Label", {}), cell(row, 1, "Pattern", {}), cell(row, 2, "Points off", points),
       drop(form.flags, row, drawFlags, `Remove ${row[0] || "this flag"}`))));
+
+    // ---- Skills, in plain words ----
+    // Each is worth data.skill_points to a posting that names it, as a row of Skill points under Advanced. Those
+    // written in plain words show here by name, to take off; the rest are patterns, and only Advanced shows them.
+    const skillsBox = h("div", { class: "profile-chips" });
+    const drawSkills = () => {
+      const named = data.skills.filter((s) => form.keywords.some((row) => row[0] === s.pattern));
+      const chip = (text, cls, label, onRemove) => h("span", { class: cls }, h("span", {}, text),
+        h("button", { type: "button", "aria-label": label, title: label, disabled: off, onclick: onRemove }, "✕"));
+      const shown = [
+        ...named.map((s) => chip(s.name, "profile-chip", `Take off ${s.name}`, () => {
+          form.keywords.splice(form.keywords.findIndex((row) => row[0] === s.pattern), 1);
+          drawSkills();
+          drawRows();
+          changed(true);
+        })),
+        ...form.skills.map((name) => chip(name, "profile-chip new", `Don't add ${name}`, () => {
+          form.skills.splice(form.skills.indexOf(name), 1);
+          drawSkills();
+          changed(true);
+        })),
+      ];
+      fill(skillsBox, shown.length ? shown : h("span", { class: "muted" }, "None yet."));
+    };
+    const skillAdder = adder("A skill, such as Python or data pipelines", "Add skill", (value) => {
+      const known = [...data.skills.map((s) => s.name), ...form.skills].map((n) => n.toLowerCase());
+      if (!known.includes(value.toLowerCase())) form.skills.push(value);
+      drawSkills();
+      changed(true);
+    });
 
     // ---- What the prospects would do ----
     function showProspects() {
@@ -271,6 +301,10 @@ profileStep("roles", {
         h("small", { class: "muted" }, "A posting's title goes to the first role type that matches it, from the top. A title none of them match is dropped."),
         list, h("div", {}, addTrack),
         profileField("Roles so far", sofar, `Saved as Roles so far in run-notes.md: the kinds of role you've gone for, in your words, which the daily run reads.${more ? ` The ${more === 1 ? "line" : `${more} lines`} under it there stay as they are.` : ""}`)),
+      h("section", { class: "panel stack", "aria-label": "Skills you'd like to use" },
+        h("h3", { class: "profile-sub" }, "Skills you'd like to use"),
+        h("small", { class: "muted" }, `A posting that names one scores ${data.skill_points} more, up to 40 for skills in all, so the jobs that use what you know come first and reach the score a draft is written for. Write each as a posting would, such as Python, Kubernetes or data pipelines.`),
+        skillsBox, skillAdder),
       h("div", { class: "profile-pair" },
         h("section", { class: "panel stack", "aria-label": "Senior titles" },
           h("h3", { class: "profile-sub" }, "Senior titles"),
@@ -294,6 +328,7 @@ profileStep("roles", {
       review);
     drawTracks();
     drawRows();
+    drawSkills();
     drawFlags();
     showTest();
     changed(true);

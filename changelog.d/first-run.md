@@ -7,3 +7,8 @@
 ### Changed
 
 - The README says what Pyrite needs first, in one table, and how to get it with git. A copy downloaded as a ZIP can't update, and now the dashboard says so, with what to do: at the foot of Help, which also says when the update check is off or this is the newest Pyrite, and in the Profile tab's Tools check, under Updates.
+- **Needs you** and the To do list speak to someone using the dashboard: each finding names the section that fixes it, such as Roles you want or Companies to watch, rather than a table in `search.toml` or a command. `pyrite doctor` still names the files.
+- **Where you'll work** offers the town in your contact line, as a place or as home with the towns around it, while onsite jobs there aren't kept.
+- **Skills you'd like to use**, in Roles you want, takes skills in plain words, as titles and places are. Each is worth 8 points to a posting that names it. Being tailored says so when a job is under the score a draft needs.
+- **Setup done** lists what makes Pyrite run by itself, the morning runs, reply detection and a backup, each with whether it's done and a button to where it's set. An empty To do in a new search says what happens next rather than "Nothing needs you right now".
+- A new page of the guide, [Your first week](docs/first-week.md), goes from the first board check to the first application you send.

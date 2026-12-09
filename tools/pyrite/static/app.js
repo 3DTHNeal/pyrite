@@ -541,7 +541,35 @@ function renderOrders() {
         recheck.length ? checkButton(recheck, `Check all ${recheck.length} again`) : null),
       h("ol", { class: "group-items", id, hidden: folded }, group.orders.map((o) => item(o, true))));
   });
-  fill($("orders"), items.length ? items : emptyState("mark", "Nothing needs you right now.", "li"));
+  fill($("orders"), items.length ? items : firstSteps() || emptyState("mark", "Nothing needs you right now.", "li"));
+}
+
+// To do with nothing on it, in a search that hasn't got a job past Prospects yet: what happens next, rather than
+// "Nothing needs you", which reads as if nothing will.
+function firstSteps() {
+  if (inDemo() || state.jobs.some((j) => j.status !== "new" && j.status !== "passed")) return null;
+  const guide = h("a", { href: "#help/first-week" }, "Your first week");
+  const press = (id, label) => {
+    const button = $(id);
+    return button && !button.disabled ? h("button", { class: "btn small", type: "button", onclick: () => button.click() }, label) : null;
+  };
+  const kept = state.jobs.filter((j) => j.status === "new").length;
+  const said = !state.last_run
+    ? ["Nothing needs you yet. The boards haven't been checked, so there are no postings to look at. Check the boards "
+      + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
+    press("run-sweep", "Check the boards now")]
+    : kept
+      ? [`The last board check kept ${plural(kept, "posting")}, in Prospects. Run Claude now judges them and writes `
+        + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
+        + "send, and here when it needs you.",
+      h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects"), press("run-claude", "Run Claude now")]
+      : ["The last board check kept no postings. The status line says what your filters left out and why, and Roles "
+        + "you want and Where you'll work show what a change would let in.",
+      h("button", { class: "btn small", type: "button", onclick: () => showTab("profile/roles") }, "Open Roles you want")];
+  const [text, ...buttons] = said;
+  return h("li", { class: "empty-state first-steps" }, stageIcon("pan", 48),
+    h("div", { class: "stack" }, h("span", {}, text), h("div", { class: "row" }, ...buttons.filter(Boolean)),
+      h("small", { class: "muted" }, guide, " in Help says what comes after.")));
 }
 
 // The rail's counts, and each pipeline stage under Pipeline with how many jobs are at it now, each counted once. A

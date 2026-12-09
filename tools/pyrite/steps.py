@@ -287,7 +287,7 @@ def view() -> dict[str, Any]:
         "wording": _wording(texts["run_notes"]),
         "gaps": _gaps_view(),
         "companies": _companies_view(cfg),
-        "where": _where_view(cfg),
+        "where": {**_where_view(cfg), "contact_place": _contact_place(texts["facts"], cfg)},
         "roles": _roles_view(cfg, texts),
     }
 
@@ -1947,6 +1947,17 @@ def _where_view(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _contact_place(facts: str, cfg: dict[str, Any]) -> str | None:
+    """The town in your contact line, when an onsite job there wouldn't count as local yet, so Where you'll work can
+    offer it. Setup asks for it in Name and contact first, and a job in your own town is the last one to drop."""
+    found = factsdoc.Doc(facts).contact()
+    parts = contact_parts(found[1])[0] if found else []
+    town = next((part["text"] for part in parts if part["kind"] == "place"), "")
+    if not town or len(town) > 100 or _place_kind(town, "", cfg) == "local":
+        return None
+    return town
+
+
 def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
     """Where home is and the towns within the radius, as Where you'll work shows them, from the Census list if it's
     here. Nothing is downloaded for a view."""
@@ -2681,12 +2692,29 @@ def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
         "tracks": tracks,
         **{key: _strings(scoring.get(key)) for key in TITLE_LISTS},
         "keywords": [list(row) for row in scoring.get("keywords", []) if isinstance(row, list)],
+        "skills": [{"name": skill, "pattern": str(row[0])} for row in scoring.get("keywords", [])
+                   if isinstance(row, list) and row and (skill := _skill_name(str(row[0])))],
+        "skill_points": SKILL_POINTS,
         "flags": [list(row) for row in scoring.get("flags", []) if isinstance(row, list)],
         "min_score": (cfg.get("run") or {}).get("min_score", 0),
         "emphasis_found": found["line"] is not None,
         "industry_names": _track_industry_names(cfg),
         "roles_so_far": _roles_so_far(texts["run_notes"]),
     }
+
+
+# The points a skill added in plain words is worth. Five or six of them reach score.KEYWORD_CAP.
+SKILL_POINTS = 8
+
+
+def _skill_name(pattern: str) -> str | None:
+    """The plain words a skill's pattern was made from, as score.plain_pattern makes it, or None for one written by hand."""
+    inner = re.fullmatch(r"\(\?<!\\w\)(.*)\(\?!\\w\)", pattern)
+    if not inner:
+        return None
+    words = [re.sub(r"\\(.)", r"\1", word) for word in inner.group(1).split(score._BETWEEN)]
+    name = " ".join(words)
+    return name if score.plain_pattern(name) == pattern else None
 
 
 def _rows(raws, what: str, labeled: bool, old: list[Any]) -> list[list[Any]]:
@@ -2756,6 +2784,22 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             config = tomledit.edit_list(config, "scoring", key, remove=[v for v in was if v not in want],
                                         add=[v for v in want if v not in was], literal=True)
             count += len(set(was) ^ set(want))
+    if "skills" in edits:
+        # Skills in plain words, each a row of SKILL_POINTS, added to the rows the form has or, without them, the file's.
+        base = edits["keywords"] if "keywords" in edits else [list(r) for r in scoring.get("keywords", []) if isinstance(r, list)]
+        have = {str(row[0]).lower() for row in _list(base, "Skill points") if isinstance(row, list) and row}
+        extra = []
+        for raw in _list(edits["skills"], "Skills"):
+            phrase = _one_line(raw, "A skill")
+            if not phrase:
+                continue
+            if not re.findall(r"[^\s,\-–.()]+", phrase):
+                raise ValueError(f"“{phrase}” has no words in it to match.")
+            pattern = score.plain_pattern(phrase)
+            if pattern.lower() not in have:  # Matched in any case, so Kubernetes and kubernetes are one skill.
+                have.add(pattern.lower())
+                extra.append([pattern, SKILL_POINTS])
+        edits = {**edits, "keywords": [*base, *extra]}
     for key, label, labeled in (("keywords", "Skill points", False), ("flags", "Flags", True)):
         if key not in edits:
             continue

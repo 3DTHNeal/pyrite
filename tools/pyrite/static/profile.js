@@ -386,6 +386,20 @@ function profileProgress(guide) {
 
 const profileProgressLine = (guide) => `${guide.set} of ${profileCount(guide.required, "required section")} set`;
 
+// What makes Pyrite run by itself, none of which setup requires: the morning runs, reply detection and a backup, each
+// with whether it's done and a button to where it's set.
+function profileByItself() {
+  const items = profileData.by_itself || [];
+  if (!items.length) return null;
+  const left = items.filter((item) => !item.done).length;
+  return h("div", { class: "stack profile-by-itself" },
+    h("b", {}, left ? `To have Pyrite run by itself, ${left === items.length ? "set up these three" : `${profileCount(left, "thing")} left`}:` : "Pyrite runs by itself:"),
+    h("ul", { class: "profile-rules" }, items.map((item) => h("li", { class: "row" },
+      pill(item.done ? "good" : "warn", item.done ? "Done" : "Not yet"),
+      h("span", {}, h("b", {}, item.title), h("span", { class: "muted" }, ` · ${item.said}`)),
+      item.done ? null : h("button", { class: "btn small", type: "button", onclick: () => { profileDone = false; location.hash = `#${item.open}`; } }, "Set it up")))));
+}
+
 // While a new workspace is set up, the hub opens on where setup has got to and the section to do next. Once it's
 // done, it says so once, with the first board check a button away.
 function profileSetupPanel() {
@@ -397,6 +411,7 @@ function profileSetupPanel() {
       h("p", {}, "Pyrite can find, rank and draft for you now. Everything you set up stays here on Profile, which is also where "
         + "Pyrite asks when it needs a decision. From here on, a change that lets drafts say more asks for a code sent to "
         + "this computer's notifications."),
+      profileByItself(),
       h("div", { class: "row" },
         h("button", { class: "btn primary", type: "button", disabled: Boolean(blocked), title: blocked || null,
           onclick: () => { profileDone = false; startRun("sweep"); showTab("todo"); } }, "Check the boards now"),

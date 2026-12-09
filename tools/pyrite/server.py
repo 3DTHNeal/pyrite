@@ -612,7 +612,8 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     if IS_EXAMPLE:
         return []
     # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does.
-    return [{"rank": 0, "kind": "Finish setup", "job_id": None, "text": todo["what"], "detail": todo["fix"],
+    return [{"rank": 0, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
+             "detail": todo.get("detail", todo["fix"]),
              "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
             for todo in doctor.workspace_todos(ROOT, cfg)]
 

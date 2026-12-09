@@ -159,6 +159,34 @@ profileStep("where", {
     const milesInput = h("input", { type: "number", min: "1", max: "250", step: "1", inputmode: "numeric", value: form.radius_miles,
       placeholder: "25", disabled: off, "aria-label": "Miles from home" });
     milesInput.addEventListener("input", () => { form.radius_miles = milesInput.value.trim(); changed(); });
+    // The town in Name and contact, offered while an onsite job there wouldn't count as local, so the jobs nearest you
+    // aren't the ones dropped. It's taken as a place, or as home with the miles around it.
+    const townOffer = h("div", { "aria-live": "polite" });
+    const town = data.contact_place;
+    const drawTownOffer = () => {
+      const taken = !town || form.places.some((p) => p.toLowerCase() === town.toLowerCase()) || form.home.trim();
+      fill(townOffer, taken ? null : h("div", { class: "callout info stack profile-town" },
+        h("b", {}, `Onsite jobs in ${town}, where Name and contact says you live, aren't kept yet.`),
+        h("div", { class: "row" },
+          h("button", { class: "btn primary small", type: "button", disabled: off, onclick: () => {
+            form.places.push(town);
+            draw();
+            drawTownOffer();
+            changed(true);
+          } }, `Add ${town} as a place`),
+          h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {
+            form.home = town;
+            homeInput.value = town;
+            if (form.radius_miles === "") {
+              form.radius_miles = "25";
+              milesInput.value = "25";
+            }
+            drawTownOffer();
+            changed(true);
+          } }, "Make it home, with the towns around it"))));
+    };
+    homeInput.addEventListener("input", drawTownOffer);
+
     function showAround() {
       const near = last && last.where ? last.where.nearby : data.nearby;
       const reach = last && last.where ? last.where.radius_miles : data.radius_miles;
@@ -187,6 +215,7 @@ profileStep("where", {
     };
 
     const main = h("div", { class: "stack profile-form" },
+      townOffer,
       h("section", { class: "panel stack", "aria-label": "Home and distance" },
         h("h3", { class: "profile-sub" }, "Home and distance"),
         h("small", { class: "muted" }, "A posting counts as local when a town it names is within this many miles of home, in a straight line. Home is a town and its state, or a ZIP code. It stays on this computer: the Census Bureau's list of places is downloaded once, and the miles are worked out here."),
@@ -240,6 +269,7 @@ profileStep("where", {
           adder("A pattern, such as united states", "Add pattern", form.remote_elsewhere))),
       review);
     draw();
+    drawTownOffer();
     showTest();
     showProspects();
     showAround();

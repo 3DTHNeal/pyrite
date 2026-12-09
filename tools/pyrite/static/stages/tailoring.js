@@ -94,7 +94,7 @@ function tailoringLeftWhy(job, settings) {
   }
   if (job.queue_skip === "score") {
     const bar = settings && settings.minScore !== null && settings.minScore !== undefined ? ` of ${settings.minScore}` : "";
-    return `It scores ${job.score}, under the bar${bar} a job you haven't picked must reach before a run writes it (tailor_min_score in search.toml). Pick it to have it written.`;
+    return `It scores ${job.score}, under the bar${bar} a job you haven't picked must reach before the morning run writes it. Pick it to have it written, or add the skills you'd like to use in Roles you want, so jobs like it score higher.`;
   }
   if (job.queue_skip === "stretch") return "A stretch fit: the daily run writes one only once you pick it. Tailor these now writes it too.";
   return "";
