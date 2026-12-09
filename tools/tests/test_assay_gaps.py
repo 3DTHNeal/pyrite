@@ -1,0 +1,217 @@
+"""Two gaps the probe found, closed by decision (#78): a job title put together from words the sources use, and the
+company being applied to approving its own name as a skill. docs/assay.md records the decisions."""
+import unittest
+
+from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
+
+from pyrite import checks
+
+
+def resume_check(line, company="Acme", title="Principal Engineer", cfg=CFG, sources=SOURCES, record=None):
+    return checks.check_text(RESUME + f"\n{line}\n", "resume", cfg, sources, company, title, record=record)
+
+
+def letter_check(text, company=LETTER_ROLE[0], title=LETTER_ROLE[1]):
+    return checks.check_text(text, "letter", CFG, SOURCES, company, title)
+
+
+OPENING = "I am applying for the Principal Robotics Software Engineer role at Acme Robotics."
+MIDDLE = "At Northbridge Robotics I wrote motor-control firmware"
+CLOSING = "I would welcome a conversation about the role."
+
+
+class Titles(unittest.TestCase):
+    """A title is a claim of its own. Each word of "Senior Principal Firmware Engineer" is in the sources, but the
+    candidate never held it. A title-shaped phrase has to be one the record holds, or that one with words left out."""
+
+    INVENTED = (
+        "= Senior Principal Firmware Engineer | Motor Control",
+        "- Promoted to Senior Principal Firmware Engineer.",
+        "- promoted to senior principal firmware engineer.",
+        "- Certified Firmware Engineer.",
+        "- Senior Firmware Engineering Manager for the robot fleet.",
+        "- Director of Firmware for the robot fleet.",
+        "- As Staff Firmware Engineers, we shipped 3 robot launches.",
+        "**Senior Principal Firmware Engineer** | Madison, WI | Present",
+        # Found by an adversarial pass over the first version of the check.
+        "- Senior principal firmware engineer with motor-control experience.",
+        "- Served as senior principal firmware engineer.",
+        "- Promoted from senior firmware engineer to staff firmware engineer.",
+        "- Served as Senior Principal Firmware Engineer's lead.",
+        "- Served as Senior Principal Firmware Engineer’s lead.",
+        "- Sr. Principal Firmware Engineer for the robot fleet.",
+        "- Senior/Principal Firmware Engineer for the robot fleet.",
+        "- Senior Principal-Firmware-Engineer for the robot fleet.",
+        "- Founder of the motor-control practice, as Firmware Founder.",
+    )
+
+    def test_a_title_the_record_never_held_blocks_a_resume(self):
+        for line in self.INVENTED:
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("title" in error.lower() for error in errors), errors)
+
+    def test_the_target_role_is_no_title_held_on_a_resume_body(self):
+        # The job's own title may head a resume, as what it's applying for. In a bullet it's a claim of having held it.
+        title = "Principal Robotics Software Engineer"
+        for line in ("- As Principal Robotics Software Engineer at Northbridge Robotics, built a simulation.",
+                     "- Senior Principal Robotics Software Engineer at Northbridge Robotics."):
+            with self.subTest(line):
+                self.assertTrue(resume_check(line, title=title)[0])
+        self.assertTrue(resume_check("- Served as Senior Principal Engineer.")[0])
+
+    def test_a_title_others_hold_in_the_sources_is_not_yours(self):
+        sources = SOURCES + "\n- Reported to the VP of Engineering and the Director of Robotics.\n"
+        for line in ("- VP of Engineering at Northbridge Robotics.", "= Director of Robotics | Motor Control"):
+            with self.subTest(line):
+                self.assertTrue(resume_check(line, sources=sources)[0])
+
+    def test_a_target_title_with_a_comma_may_head_a_resume(self):
+        title = "Staff Engineer, Robotics"
+        self.assertEqual(resume_check("= Staff Engineer, Robotics | Motor Control", title=title)[0], [])
+        self.assertEqual(resume_check("= Staff Engineer | Motor Control", title=title)[0], [])
+
+    def test_a_headline_title_that_is_not_text_is_ignored(self):
+        cfg = {**CFG, "guard": {**CFG["guard"], "headline_titles": 5}}
+        self.assertTrue(resume_check("= Robotics Software Engineer | Motor Control", cfg=cfg)[0])
+
+    def test_a_headline_title_given_as_one_string_still_counts(self):
+        cfg = {**CFG, "guard": {**CFG["guard"], "headline_titles": "Robotics Software Engineer"}}
+        self.assertEqual(resume_check("= Robotics Software Engineer | Motor Control", cfg=cfg)[0], [])
+
+    def test_the_error_names_the_title(self):
+        errors, _ = resume_check("- Promoted to Senior Principal Firmware Engineer.")
+        self.assertTrue(any("Senior Principal Firmware Engineer" in error for error in errors), errors)
+
+    def test_the_error_quotes_the_title_as_written(self):
+        for line, written in (("- Staff-level firmware engineer for the fleet.", "Staff-level firmware engineer"),
+                              ("- Sr. Principal Firmware Engineer for the fleet.", "Sr. Principal Firmware Engineer")):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any(repr(written) in error for error in errors), errors)
+
+    def test_a_title_on_record_or_shortened_passes(self):
+        for line in (
+            "= Firmware Engineering Manager | Motor Control and Launches",
+            "= Principal Engineer | AI-Assisted Development",
+            "= Senior Engineer | Motor Control",
+            "- As Principal Firmware Engineer, built a simulation of drive, battery and wheel slip.",
+            "- Principal firmware engineer and former engineering manager.",
+            "- Firmware Engineering Manager for a team of 7.",
+            "- Principal Firmware Engineer and Firmware Engineering Manager at Northbridge Robotics.",
+            "= Firmware Engineering Manager and Principal Firmware Engineer | Motor Control",
+            "- Hired 4 Test Engineers.",
+            "- Led a team of 7 Firmware and Test Engineers.",
+            "- Mentored 4 Senior Engineers.",
+            "- Hired senior engineers and staff engineers.",
+            "- Cut Lead Time on the test rig.",
+            "- Built the Battery Manager module for the drive simulation.",
+            "- Promoted to lead the firmware team.",
+            "- Software Lead on 3 robot launches.",
+        ):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+
+    def test_a_title_the_facts_state_in_prose_is_on_record(self):
+        line = "- Acting Firmware Director during the reorganization."
+        self.assertTrue(resume_check(line)[0])
+        sources = SOURCES + "\n- Served as Acting Firmware Director during the reorganization.\n"
+        self.assertEqual(resume_check(line, sources=sources)[0], [])
+
+    def test_the_heading_source_counts_when_it_is_not_an_approved_source(self):
+        line = "- As Lead Firmware Engineer, ran the bench."
+        record = "### Northbridge Robotics | Jun 2017 – Oct 2026\n#### Lead Firmware Engineer | Madison, WI | 2017 – 2018\n"
+        self.assertTrue(resume_check(line)[0])
+        self.assertEqual(resume_check(line, record=record)[0], [])
+
+    def test_a_headline_title_you_approve_passes_only_on_the_headline(self):
+        cfg = {**CFG, "guard": {**CFG["guard"], "headline_titles": ["Robotics Software Engineer"]}}
+        headline = "= Robotics Software Engineer | Motor Control"
+        self.assertTrue(resume_check(headline)[0])
+        self.assertEqual(resume_check(headline, cfg=cfg)[0], [])
+        self.assertTrue(resume_check("- Robotics Software Engineer for the fleet.", cfg=cfg)[0],
+                        "approving a headline title doesn't make it a role held")
+
+    def test_the_target_role_stays_set_aside(self):
+        # The job's own title from the board is the one title a draft may name without a source, as before.
+        self.assertEqual(resume_check("= Principal Robotics Software Engineer | Motor Control",
+                                      title="Principal Robotics Software Engineer")[0], [])
+        self.assertEqual(letter_check(LETTER)[0], [])
+
+    def test_a_letter_claiming_an_invented_title_is_blocked(self):
+        letter = LETTER.replace(OPENING, f"{OPENING} I was promoted to Senior Principal Firmware Engineer.")
+        self.assertNotEqual(letter, LETTER)
+        errors, _ = letter_check(letter)
+        self.assertTrue(any("Senior Principal Firmware Engineer" in error for error in errors), errors)
+
+    def test_a_letter_may_name_the_reader_or_their_people(self):
+        for extra in ("Your Staff Engineers would gain a bench like this.", "Their Firmware Directors asked for it."):
+            with self.subTest(extra):
+                letter = LETTER.replace(CLOSING, f"{extra} {CLOSING}")
+                self.assertEqual(letter_check(letter)[0], [])
+        self.assertIn("Dear Hiring Manager,", LETTER)
+
+    def test_a_letter_may_greet_a_reader_by_title(self):
+        for greeting in ("Dear Head of Engineering,", "To the Director of Robotics Software,", "Dear Engineering Hiring Manager,"):
+            with self.subTest(greeting):
+                self.assertEqual(letter_check(LETTER.replace("Dear Hiring Manager,", greeting))[0], [])
+
+
+class TargetCompany(unittest.TestCase):
+    """The company being applied to was set aside wherever it was named, so "Built data pipelines on Acme" passed.
+    A resume now names it only as the sources do. A letter names it freely in its greeting, opening and closing, and
+    gets a warning for naming it anywhere else."""
+
+    def test_a_resume_naming_the_company_as_experience_is_blocked(self):
+        errors, _ = resume_check("- Built data pipelines on Acme.")
+        self.assertTrue(any("Acme" in error for error in errors), errors)
+
+    def test_a_resume_may_name_it_as_the_sources_do(self):
+        sources = SOURCES + "\n- Contributed a driver to the Acme SDK.\n"
+        self.assertEqual(resume_check("- Contributed a driver to the Acme SDK.", sources=sources)[0], [])
+
+    def test_a_letter_names_it_in_greeting_opening_and_closing(self):
+        letter = (LETTER.replace("Dear Hiring Manager,", "Dear Acme Robotics team,")
+                  .replace(CLOSING, "I would welcome a conversation about the role at Acme Robotics."))
+        errors, warnings = letter_check(letter)
+        self.assertEqual(errors, [])
+        self.assertFalse(any("Acme" in warning for warning in warnings), warnings)
+
+    def test_a_letter_naming_it_in_the_body_warns(self):
+        letter = LETTER.replace(MIDDLE, f"I built data pipelines on Acme Robotics. {MIDDLE}")
+        self.assertNotEqual(letter, LETTER)
+        errors, warnings = letter_check(letter)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("Acme Robotics" in warning and "opening" in warning for warning in warnings), warnings)
+
+    def test_a_letter_naming_it_short_or_split_warns(self):
+        for named in ("Acme", "Acme\nRobotics"):
+            with self.subTest(named):
+                letter = LETTER.replace(MIDDLE, f"I built data pipelines on {named}. {MIDDLE}")
+                errors, warnings = letter_check(letter)
+                self.assertEqual(errors, [])
+                self.assertTrue(any("Acme Robotics" in warning and "opening" in warning for warning in warnings), warnings)
+
+    def test_a_resume_says_why_the_company_is_blocked(self):
+        errors, _ = resume_check("- Built data pipelines on Acme.", company="Acme Robotics")
+        self.assertTrue(any("the company you're applying to" in error for error in errors), errors)
+
+    def test_an_ordinary_word_that_starts_the_name_is_not_the_company(self):
+        letter = LETTER.replace(MIDDLE, f"In general, I write firmware. {MIDDLE}")
+        _, warnings = letter_check(letter, company="General Atomics")
+        self.assertFalse(any("General Atomics" in warning for warning in warnings), warnings)
+
+    def test_a_former_employer_the_sources_name_is_not_warned(self):
+        _, warnings = letter_check(LETTER, company="Northbridge Robotics")
+        self.assertFalse(any("outside its opening" in warning for warning in warnings), warnings)
+
+    def test_a_company_with_a_number_in_its_name_is_no_number_in_a_letter(self):
+        letter = (LETTER.replace(OPENING, "I am applying for the Principal Robotics Software Engineer role at 3M.")
+                  .replace(MIDDLE, f"I would bring the same to 3M. {MIDDLE}"))
+        errors, warnings = letter_check(letter, company="3M")
+        self.assertEqual(errors, [])
+        self.assertTrue(any("3M" in warning for warning in warnings), warnings)
+
+
+if __name__ == "__main__":
+    unittest.main()

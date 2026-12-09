@@ -111,6 +111,11 @@ def loosening(key: str, old: str, new: str) -> list[str]:
         added = set(guard_after.get("ordinary_words", [])) - set(guard_before.get("ordinary_words", []))
         if added:
             found.append(f"stop questioning the word{'s' if len(added) > 1 else ''} {_quoted(added)}")
+        titles = [guard.get("headline_titles", []) for guard in (guard_before, guard_after)]
+        before_titles, after_titles = ([t] if isinstance(t, str) else t for t in titles)
+        added = set(after_titles) - set(before_titles)
+        if added:
+            found.append(f"let a resume's headline call you {_quoted(added)}")
         for name, what in (("max_resume_pages", "resume"), ("max_letter_pages", "letter")):
             if (guard_after.get(name) or 0) > (guard_before.get(name) or 0):
                 found.append(f"allow a {what} of {guard_after[name]} pages")

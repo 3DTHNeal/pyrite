@@ -129,7 +129,7 @@ class WordsOrJson(Base):
 
     def test_check_says_its_verdict_in_words_with_the_dashes_as_they_are(self):
         said = self.command(*CHECK, terminal=True)
-        self.assertTrue(said.startswith("The assay blocked this draft: 10 problems to fix.\n  - Resume uses a confidential term"), said)
+        self.assertTrue(said.startswith("The assay blocked this draft: 11 problems to fix.\n  - Resume uses a confidential term"), said)
         self.assertIn("Jan 2015 – Oct 2026", said)
         self.assertIn("5 warnings, which don't block it:", said)
         piped = self.command(*CHECK)

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from support import BAD_DRAFT, BRIEF, CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, MODEL, RESUME, SOURCES, resume_errors
 
+import assay
 from assay import factbank, links, names, terms
 from assay import numbers as number_checks
 from assay import text as reading
@@ -883,6 +884,30 @@ class PassRecord(unittest.TestCase):
         self.assertEqual(checks.sources_changed(CFG, {**recorded, "profile/facts.md": "0" * 64}), ["profile/facts.md"])
         stricter = {**CFG, "guard": {**CFG["guard"], "forbidden": [*CFG["guard"]["forbidden"], "Nightjar"]}}
         self.assertEqual(checks.sources_changed(stricter, recorded), [checks.GUARD_KEY])
+
+    def test_a_pass_records_the_checker_that_gave_it(self):
+        # A stricter assay after an update may block what an older one passed, so a pass names the checker: the
+        # assay package's version and Pyrite's own rules' version.
+        recorded = checks.source_fingerprints(CFG)
+        self.assertEqual(recorded[checks.CHECKER_KEY], checks.CHECKER_VERSION)
+        self.assertIn(assay.__version__, checks.CHECKER_VERSION)
+        self.assertIn(checks.CHECKS_VERSION, checks.CHECKER_VERSION)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            folder = Path(tmp)
+            shutil.copy(MODEL / "resume.md", folder / "resume.md")
+            report = checks.check_application(folder, CFG, "Acme Robotics", "Principal Robotics Software Engineer")
+            self.assertTrue(report["ok"], report["errors"])
+            self.assertEqual(report["checked_sources"][checks.CHECKER_KEY], checks.CHECKER_VERSION)
+            self.assertEqual(checks.not_covered(folder, CFG, report), "")
+            older = {**report, "checked_sources": {**report["checked_sources"], checks.CHECKER_KEY: "1.2.0 + pyrite 0"}}
+            self.assertEqual(checks.sources_changed(CFG, older["checked_sources"]), [checks.CHECKER_KEY])
+            reason = checks.not_covered(folder, CFG, older)
+            self.assertIn("assay was updated", reason)
+            self.assertNotIn(checks.CHECKER_KEY, reason)
+            # A pass recorded before the checker was kept was given by an older one.
+            before = {k: v for k, v in report["checked_sources"].items() if k != checks.CHECKER_KEY}
+            self.assertEqual(checks.sources_changed(CFG, before), [checks.CHECKER_KEY])
+            self.assertIn("assay was updated", checks.not_covered(folder, CFG, {**report, "checked_sources": before}))
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from assay import __version__ as ASSAY_VERSION
 from assay import claims, seal
 from assay.factbank import source_body, unsupported_claims, without_contact
 from assay.links import link, own_links
@@ -42,6 +43,14 @@ DATE_LINE = re.compile(
 # that shows in the documents, and say what changed under "Drafter versions" in docs/resume-playbook.md.
 # Every .docx and .pdf carries its drafter version, so a folder's files can be told apart from older ones.
 DRAFTER_VERSION = "3"
+# Pyrite's own rules on top of the assay package: titles, roles, a letter's company and requisition. Bump this whenever
+# a change here could turn a pass into a block or back. A pass records it with the package's version, so a ready draft
+# passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to.
+CHECKS_VERSION = "2"
+CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
+# The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
+# lists what changed: "the assay changed after it passed".
+CHECKER_KEY = "the assay"
 # Wording that recruiters and screening tools now read as machine-written or empty. Warned, never blocked.
 CLICHE = re.compile(
     r"\b(?:spearhead(?:ed|ing|s)?|leverag(?:ed|ing|es)?|orchestrat(?:ed|ing|es)?|honed|streamlin(?:ed|ing|es)?|"
@@ -55,6 +64,39 @@ LETTER_WORDS_MAX = 350  # a letter longer than this is the one readers say they 
 # Titles that open a line as a claim: "Head of firmware for the company." The first word of a sentence is otherwise
 # taken as capitalized only because it comes first.
 TITLE_WORDS = {"director", "head", "chief", "president", "vice"}
+# A job title is a claim of its own: each word of "Senior Principal Firmware Engineer" can be in the sources while the
+# title never was. A phrase reads as a title when a role noun heads it: the last of a run of capitalized words ("Staff
+# Firmware Engineer"), the first of one before "of" or "for" ("Director of Firmware"), or the first role noun after a
+# rank in any case ("senior principal firmware engineer") or after "promoted to". It has to be a title the candidate
+# held, or that one with words left out: "Principal Engineer" from "Principal Firmware Engineer". Decided in #78;
+# docs/assay.md has the reasoning.
+ROLE_NOUNS = {
+    "engineer", "developer", "programmer", "manager", "director", "lead", "head", "architect", "scientist", "researcher",
+    "officer", "president", "vp", "chief", "analyst", "designer", "administrator", "consultant", "specialist",
+    "technician", "fellow", "supervisor", "coordinator", "intern", "founder",
+}
+# Ranks that open a title written in lowercase as readily as in capitals.
+RANKS = ("senior", "staff", "principal", "distinguished", "chief", "junior", "associate", "executive", "sr", "jr")
+# Short forms read as the words they stand for, so "Sr. Principal" is "Senior Principal".
+TITLE_ABBREVIATIONS = {"sr": "senior", "jr": "junior", "mgr": "manager"}
+_WORD = r"[\w'’+]+"
+TITLE_RUN = re.compile(r"[A-Z][\w'’+]*(?:[ \t]+(?:(?:of|for)[ \t]+)?[A-Z][\w'’+]*)*")
+RANKED = re.compile(rf"\b(?:{'|'.join(RANKS)})\b(?:[ \t]+{_WORD}){{1,5}}", re.I)
+PROMOTED_TO = re.compile(rf"\bpromoted[ \t]+(?:from[ \t]+.*?[ \t]+)?to[ \t]+(?:an?[ \t]+|the[ \t]+)?((?:{_WORD}[ \t]+){{0,5}}{_WORD})",
+                         re.I)
+# Words that can open a run of capitals without being part of the title in it: "As Principal ...", "Served as ...".
+TITLE_LEADS = {
+    "dear", "as", "a", "an", "the", "my", "our", "former", "formerly", "now", "then", "while", "when", "also",
+    "previously", "currently", "most", "recently", "i", "at", "in", "on", "with", "by", "from", "promoted", "served",
+    "worked", "became", "named", "was", "joined", "to", "hi", "hello",
+}
+# A title right after one of these is someone else's: "your Staff Engineers", "their Director of Firmware".
+OTHERS = {"your", "their", "its", "his", "her"}
+# After "the" or "a", a title is someone else's or a thing ("reported to the VP", "built the Battery Manager"), unless
+# the word before says it's the candidate's: "served as the Staff Engineer".
+CLAIM_CUES = {"as", "was", "became", "named", "is", "been"}
+# Titles a resume or letter names without claiming them.
+ORDINARY_TITLES = (("hiring", "manager"), ("hiring", "team"), ("recruiting", "manager"))
 # A line shaped like a role heading, "Title | place | dates", printed as plain or bold text instead of as a heading.
 ROLE_LINE = re.compile(r"^[^#@|][^|]*\|[^|]*\|.*\b(?:19|20)\d\d\b")
 # Capitalized words a resume or letter uses anyway, which name no skill.
@@ -171,6 +213,7 @@ def _sealed_sources(cfg: dict[str, Any]) -> tuple[str, str | None, dict[str, str
     heading = raw[guard["heading_source"]]
     prints = {rel: seal.digest(data) if data is not None else "missing" for rel, data in raw.items()}
     prints[GUARD_KEY] = seal.value_digest(guard)
+    prints[CHECKER_KEY] = CHECKER_VERSION
     return "\n".join(parts), _decode(heading) if heading is not None else None, prints
 
 
@@ -281,10 +324,12 @@ def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
 def check_text(
     text: str, kind: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", contact_line: str | None = None,
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
+    record: str | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume' or 'letter'. posting is the job's text, when there is one.
     blocked is what blocked_patterns() gives, for sources that aren't saved yet; by default it's read from the files.
-    requisition is the job's own requisition numbers, from requisitions(), which a letter may cite."""
+    requisition is the job's own requisition numbers, from requisitions(), which a letter may cite. record is the
+    heading source's text, whose titles count as held even when it isn't an approved source."""
     errors, warnings = [], []
     guard = cfg["guard"]
     blocked = blocked_patterns(cfg) if blocked is None else blocked
@@ -319,8 +364,20 @@ def check_text(
 
     # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
     body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
-    # The company and role are the one thing that's meant to change.
-    body = set_aside(set_aside(body, company), title)
+    # The role is the one thing that's meant to change. The company is too, but only where a letter greets and closes:
+    # named anywhere else it can read as experience ("Built data pipelines on Acme"), so a resume names it only as the
+    # sources do, and a letter is warned.
+    titled = body
+    body = set_aside(body, title)
+    if kind == "letter":
+        warnings += _company_in_body(body, company, label, vocabulary(sources), sources)
+    elif company.strip() and not _company_named(company, vocabulary(sources)).search(sources):
+        named = _company_named(company, vocabulary(sources)).search(body)
+        if named:
+            errors.append(f"{label} names {named.group(0)!r}, the company you're applying to. A resume names it only "
+                          "where your sources do, since anywhere else it reads as your own experience there.")
+    # Judged above, so its words aren't named again as terms, and a company called 3M isn't a number.
+    body = set_aside(body, company)
     if kind == "letter":
         # Only a letter is dated. A date alone on a line of a resume is a claim, and its numbers are checked.
         body = DATE_LINE.sub(" ", body)
@@ -343,6 +400,8 @@ def check_text(
         if placeholder:
             errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
 
+    errors += title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", guard, label, kind, title)
+
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
     errors += number_errors(label, body, without_contact(sources), "not in the fact bank")
@@ -354,7 +413,7 @@ def check_text(
     # bracket left open on one line and closed on a later one can't hide the words between from this check.
     # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own.
     plain = "\n".join(_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in body.splitlines())
-    allowed = vocabulary(company if kind == "resume" else f"{company} {title}")
+    allowed = vocabulary("" if kind == "resume" else f"{company} {title}")
     allowed |= {w.lower() for w in guard.get("ordinary_words", [])}
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
     novel = _novel_terms(plain, vocab, allowed)
@@ -373,6 +432,186 @@ def check_text(
             warnings.append(message)
     warnings += wording_warnings(body, kind, label)
     return errors, warnings
+
+
+def _title_word(word: str) -> str:
+    """One word of a title as compared: lowercase, without a possessive, a short form spelled out, a plural as its
+    singular. "Engineers'", "Engineer's" and "engineer" are all "engineer"; "Sr" is "senior"."""
+    word = re.sub(r"^\W+|[^\w']+$", "", word.lower().replace("’", "'"))
+    word = re.sub(r"'s$|'$", "", word)
+    word = TITLE_ABBREVIATIONS.get(word, word)
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
+def _title_key(words: list[str]) -> tuple[str, ...]:
+    return tuple(_title_word(word) for word in words)
+
+
+def _plural(word: str) -> bool:
+    """Whether a role noun names several people, as "Engineers" does and "Engineer's" doesn't."""
+    word = word.lower().replace("’", "'").rstrip("'")
+    return word.endswith("s") and not word.endswith(("ss", "'s")) and _title_word(word) in ROLE_NOUNS
+
+
+def _title_line(line: str) -> str:
+    """A line as the title check reads it: without markup, with "Sr." kept whole, and a slash or hyphen between words
+    read as a space, so "Senior/Principal" and "Principal-Firmware-Engineer" are words like any others."""
+    line = _clean_markup(line.strip()).replace("*", "").replace("`", "").replace("_", " ")
+    line = re.sub(r"\b(Sr|Jr|sr|jr|Mgr|mgr)\.", r"\1", line)
+    return re.sub(r"(?<=\w)[/\-‐‑](?=\w)", " ", line)
+
+
+def _others(before: list[str]) -> bool:
+    """Whether a title after these words is someone else's, or a thing: "your Staff Engineers", "reported to the VP",
+    "built the Battery Manager". "Served as the Staff Engineer" is still a claim."""
+    last = before[-1].lower() if before else ""
+    if last in OTHERS:
+        return True
+    return last in ("the", "a", "an") and (before[-2].lower() if len(before) > 1 else "") not in CLAIM_CUES
+
+
+# Words that end a lowercase title: "principal firmware engineer and former ..." is "principal firmware engineer".
+_TITLE_BREAKS = {"the", "a", "an", "and", "or", "to", "with", "on", "in", "at", "by", "from", "as", "that", "who",
+                 "which", "is", "was", "of", "for"}
+
+
+def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
+    """The title-shaped phrases in one line, each as written and as compared. A phrase naming someone else's people
+    or a thing, such as "your Staff Engineers" or "Hired 4 Test Engineers", is left out."""
+    line = _title_line(line)
+    found = []
+    for run in TITLE_RUN.finditer(line):
+        before, words = line[:run.start()].split(), run.group(0).split()
+        while words and _title_word(words[0]) in TITLE_LEADS | OTHERS:
+            before.append(words.pop(0))
+        key = _title_key(words)
+        headed = bool(key) and (key[-1] in ROLE_NOUNS or any(
+            word in ROLE_NOUNS and following in ("of", "for") for word, following in zip(key, key[1:], strict=False)))
+        if len(key) < 2 or not headed or _others(before):
+            continue
+        if _plural(words[-1]) and not (before and before[-1].lower() == "as"):
+            continue
+        found.append((" ".join(words), key))
+    for ranked in RANKED.finditer(line):
+        before = line[:ranked.start()].split()
+        words = ranked.group(0).split()
+        cut = next((i for i, word in enumerate(words) if i and word.lower() in _TITLE_BREAKS), len(words))
+        words = words[:cut]
+        key = _title_key(words)
+        head = next((i for i, word in enumerate(key) if i and word in ROLE_NOUNS), None)
+        if head is None or _others(before) or (_plural(words[head]) and not (before and before[-1].lower() == "as")):
+            continue
+        found.append((" ".join(words[:head + 1]), key[:head + 1]))
+    for promoted in PROMOTED_TO.finditer(line):
+        words = promoted.group(1).split()
+        cut = next((i for i, word in enumerate(words) if i and word.lower() in _TITLE_BREAKS), len(words))
+        key = _title_key(words[:cut])
+        head = max((i for i, word in enumerate(key) if word in ROLE_NOUNS), default=-1)
+        if head >= 1:
+            found.append((" ".join(words[:head + 1]), key[:head + 1]))
+    return found
+
+
+def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
+    """Whether a title is one of the known ones, or one with words left out, in order."""
+    def within(title: tuple[str, ...]) -> bool:
+        rest = iter(title)
+        return all(word in rest for word in key)
+    return any(within(title) for title in known)
+
+
+def _stated(phrase: str, sources: str) -> bool:
+    """Whether the sources write this title word for word, in any case, as the candidate's: "Software lead on 3 robot
+    launches" states "Software Lead". Where they give it to someone else ("reported to the VP of Engineering"), no."""
+    pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"(?!\w)"
+    return any(not _others(sources[:found.start()].split()[-2:]) for found in re.finditer(pattern, sources, re.I))
+
+
+def known_titles(sources: str) -> set[tuple[str, ...]]:
+    """The titles the sources hold as the candidate's: each role heading's and headline's title, and any title-shaped
+    phrase they state that isn't someone else's."""
+    known: set[tuple[str, ...]] = set(ORDINARY_TITLES)
+    for row in sources.splitlines():
+        row = row.strip()
+        if row.startswith(("#### ", "= ")):
+            known.add(_title_key(_title_line(row.removeprefix("= ")).split("|")[0].split()))
+        known.update(key for _phrase, key in _titles_in(row))
+    return known
+
+
+def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kind: str = "resume", target: str = "") -> list[str]:
+    """Titles the draft gives that the record doesn't hold. Role headings are checked against the heading source on
+    their own, and a letter's greeting names its reader, so neither is read here. The job's own title may head a
+    resume, as what it's applying for, and a letter may name it anywhere; in a resume's body it's a claim like any
+    other. A title under headline_titles in [guard] passes on the headline alone: approving what a resume calls you
+    isn't approving a role you held."""
+    known = known_titles(sources)
+    approved = guard.get("headline_titles", [])
+    approved = [approved] if isinstance(approved, str) else approved if isinstance(approved, list) else []
+    headline = {_title_key(_title_line(str(title)).split()) for title in approved}
+    role = _title_key(_title_line(target).split()) if target.strip() else None
+    errors: list[str] = []
+    for row in body.splitlines():
+        row = row.strip()
+        if row.startswith("#") or GREETING.match(row):
+            continue
+        on_headline = row.startswith("= ")
+        allowed = known | headline if on_headline else set(known)
+        if role and (on_headline or kind == "letter"):
+            allowed.add(role)
+        for phrase, key in _titles_in(row):
+            if _held(key, allowed) or _stated(phrase, sources):
+                continue
+            # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it.
+            written = re.search(r"[\s/.\-‐‑*_`]+".join(re.escape(word) for word in phrase.split()), row, re.I)
+            phrase = written.group(0) if written else phrase
+            hint = ", or add it to headline_titles under [guard] in profile/search.toml" if on_headline else ""
+            message = (f"{label} gives a title your record doesn't hold: {phrase!r}. Use a title from your role headings, "
+                       f"or one with words left out{hint}.")
+            if message not in errors:
+                errors.append(message)
+    return errors
+
+
+# A letter's sign-off, which ends its prose: everything from it on is the closing.
+SIGN_OFF = re.compile(r"^(?:sincerely|best|regards|kind regards|warm regards|warmly|thank you|thanks|respectfully|"
+                      r"yours|cheers|with thanks|with gratitude|all the best)\b[^.!?]*$", re.I)
+GREETING = re.compile(r"^(?:dear|to|hello|hi|greetings)\b", re.I)
+
+
+def _company_named(company: str, vocab: set[str]) -> re.Pattern[str]:
+    """The company's name in a draft: whole in any case, split across lines or not, or its first word alone, written
+    as the name writes it, when the sources never use that word. "General" alone isn't General Atomics."""
+    words = company.split()
+    short = re.escape(words[0]) if len(words) > 1 and len(words[0]) >= 3 and words[0].lower() not in vocab else ""
+    whole = r"\s+".join(re.escape(word) for word in words)
+    return re.compile(rf"(?<!\w)(?:(?i:{whole}){'|' + short if short else ''})(?!\w)")
+
+
+def _company_in_body(body: str, company: str, label: str, vocab: set[str], sources: str) -> list[str]:
+    """A warning for each sentence of a letter's body that names the company it's sent to. Its greeting, first
+    paragraph and last paragraph may name it; between them it can read as a claim of work there or on its products.
+    The name counts split across lines, or cut to its first word when the sources never use that word."""
+    if not company.strip():
+        return []
+    blocks = [block.strip() for block in re.split(r"\n[ \t]*\n", body) if block.strip()]
+    prose = []
+    for block in blocks:
+        if SIGN_OFF.match(block):
+            break
+        if block.startswith(("#", "@", "= ")) or GREETING.match(block) or DATE_LINE.fullmatch(block):
+            continue
+        prose.append(block)
+    named = _company_named(company, vocab)
+    if named.search(sources):
+        return []  # The candidate's own history names it: a former employer, or a product they used.
+    warnings = []
+    for block in prose[1:-1]:
+        for sentence in re.split(r"(?<=[.!?])\s+", block):
+            if named.search(sentence):
+                warnings.append(f"{label} names {company.strip()} outside its opening and closing paragraphs, where it can "
+                                f"read as your own experience: {' '.join(sentence.split())[:120]!r}")
+    return warnings
 
 
 def wording_warnings(body: str, kind: str, label: str) -> list[str]:
@@ -539,11 +778,13 @@ def source_fingerprints(cfg: dict[str, Any]) -> dict[str, str]:
     for rel in dict.fromkeys([*guard["approved_sources"], guard["heading_source"]]):
         prints[rel] = seal.file_digest(ROOT / rel) or "missing"
     prints[GUARD_KEY] = seal.value_digest(guard)
+    prints[CHECKER_KEY] = CHECKER_VERSION
     return prints
 
 
 def sources_changed(cfg: dict[str, Any], recorded: dict[str, Any] | None) -> list[str]:
-    """Which sources or rules changed after a pass. A pass from before these were recorded has nothing to compare."""
+    """Which sources or rules changed after a pass, with CHECKER_KEY when an older checker gave it, or one from before
+    the checker was recorded. A pass from before any of these were recorded has nothing to compare."""
     if not recorded:
         return []
     now = source_fingerprints(cfg)
@@ -581,6 +822,9 @@ def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str 
     if files:
         reasons.append(f"{', '.join(files)} changed after the assay passed the draft.")
     sources = sources_changed(cfg, result.get("checked_sources"))
+    if CHECKER_KEY in sources:
+        sources.remove(CHECKER_KEY)
+        reasons.append("The assay was updated after it passed the draft, and may judge it differently now.")
     if sources:
         reasons.append(f"{', '.join(sources)} changed after the assay passed the draft, so the pass no longer vouches for it.")
     return " ".join(reasons)
@@ -650,7 +894,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         except OSError as exc:
             return {"ok": False, "errors": [f"Couldn't read {name}: {exc.strerror or exc}."], "warnings": [], "overlap": None}
     resume = drafts["resume.md"]
-    new_errors, new_warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting)
+    new_errors, new_warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting,
+                                          record=heading_source)
     errors += new_errors
     warnings += new_warnings
     new_errors, new_warnings = check_resume_structure(resume, cfg, heading_source)
@@ -659,7 +904,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
 
     if "cover-letter.md" in drafts:
         new_errors, new_warnings = check_text(drafts["cover-letter.md"], "letter", cfg, sources, company, title, posting=posting,
-                                              requisition=requisitions(posting, source_key, source_id))
+                                              requisition=requisitions(posting, source_key, source_id), record=heading_source)
         errors += new_errors
         warnings += new_warnings
 

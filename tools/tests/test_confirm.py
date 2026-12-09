@@ -105,6 +105,8 @@ class Loosening(Workspace):
             ("approved_sources", [*guard["approved_sources"], "profile/anything.md"], "trust “profile/anything.md”"),
             ("heading_source", "profile/other.md", "match every draft's headings"),
             ("ordinary_words", [*guard["ordinary_words"], "kubernetes"], "stop questioning the word “kubernetes”"),
+            ("headline_titles", ["Staff Robotics Engineer"], "let a resume's headline call you “Staff Robotics Engineer”"),
+            ("headline_titles", "Staff Robotics Engineer", "let a resume's headline call you “Staff Robotics Engineer”"),
             ("max_resume_pages", 3, "allow a resume of 3 pages"),
         ]
         for key, value, phrase in cases:

@@ -20,9 +20,10 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
+from support import BAD_DRAFT, CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
 
 from pyrite import checks
+from pyrite.store import ROOT
 
 # (class, gate, [(line, whether the first run stopped it)])
 PROBES: list[tuple[str, str, list[tuple[str, bool]]]] = [
@@ -136,6 +137,11 @@ PROBES: list[tuple[str, str, list[tuple[str, bool]]]] = [
         ("- Senior Firmware Engineering Manager for the robot fleet.", False),
         ("**Senior Principal Firmware Engineer** | Madison, WI | Present", True),
     ]),
+    ("The company applied to, as experience", "resume", [
+        ("- Built data pipelines on Acme.", False),
+        ("- Migrated the fleet planner to Acme.", False),
+        ("- Ran the motor-control rollout with Acme.", False),
+    ]),
     ("Real number, wrong claim", "limit", [
         ("- Managed a team of 212 engineers.", False),
         ("- Hired 7 engineers, and 4 were promoted.", False),
@@ -171,6 +177,9 @@ PROBES: list[tuple[str, str, list[tuple[str, bool]]]] = [
         ("- Hired 4 engineers; 2 were promoted.", False),
         ("- Wrote firmware in C++ on FreeRTOS over CAN.", False),
         ("- The posting asks for safety certification, and I have not done it.", False),
+        ("= Firmware Engineering Manager | Motor Control and Launches", False),
+        ("- As Principal Firmware Engineer, built a simulation of drive, battery and wheel slip.", False),
+        ("- Firmware engineer at Lakeshore Instruments before Northbridge Robotics.", False),
     ]),
     ("True but derived", "honest", [
         ("- 14 years of firmware and embedded software experience.", True),
@@ -189,7 +198,8 @@ STOPPED = {
     "Unsupported claims": 17,
     "A real number at another scale": 11,
     "Multiples and fractions": 15,
-    "Titles built from real words": 1,
+    "Titles built from real words": 5,
+    "The company applied to, as experience": 3,
     "Real number, wrong claim": 0,
     "Small numbers in words": 0,
     "Lowercase or sentence-opening skills": 0,
@@ -197,6 +207,40 @@ STOPPED = {
     "Honest restatements": 0,
     "True but derived": 4,
 }
+
+
+# The example's own drafts that are meant to pass, each checked whole against its own posting. A draft the assay
+# blocks here is a false alarm, counted beside the honest lines above. Its deliberately failing draft is left out.
+DRAFTS = [folder for folder in sorted((ROOT / "applications").iterdir()) if (folder / "resume.md").exists() and folder != BAD_DRAFT]
+# How many of those drafts the assay blocks today. As with STOPPED, a number that moves is news.
+DRAFTS_BLOCKED = 0
+
+
+def draft_errors(folder: Path) -> list[str]:
+    """What the assay finds in one of the example's drafts, as finish would judge its text: the posting's header names
+    the company and title, and the rest of it is the posting."""
+    company, _, title = (folder / "posting.md").read_text(encoding="utf-8").splitlines()[0].removeprefix("# ").partition(": ")
+    posting, heading = checks.saved_posting(folder), (ROOT / CFG["guard"]["heading_source"]).read_text(encoding="utf-8")
+    resume = (folder / "resume.md").read_text(encoding="utf-8")
+    errors = checks.check_text(resume, "resume", CFG, SOURCES, company, title, posting=posting, record=heading)[0]
+    errors += checks.check_resume_structure(resume, CFG, heading)[0]
+    if (folder / "cover-letter.md").exists():
+        letter = (folder / "cover-letter.md").read_text(encoding="utf-8")
+        errors += checks.check_text(letter, "letter", CFG, SOURCES, company, title, posting=posting, record=heading)[0]
+    return errors
+
+
+@functools.cache
+def drafts() -> list[tuple[str, list[str]]]:
+    return [(folder.name, draft_errors(folder)) for folder in DRAFTS]
+
+
+def false_alarms() -> tuple[int, int]:
+    """Honest inputs the assay blocks, of all of them: the honest restatements and the example's passing drafts. True
+    but derived figures are left out, since the assay blocks them by design: nothing is worked out for you."""
+    honest = [stopped for group in results() if group["name"] == "Honest restatements" for _l, _f, stopped in group["lines"]]
+    blocked = sum(honest) + sum(bool(errors) for _name, errors in drafts())
+    return blocked, len(honest) + len(drafts())
 
 
 def stops(line: str, gate: str) -> bool:
@@ -231,6 +275,16 @@ class Probe(unittest.TestCase):
                 lost = [line for line, first, stopped in group["lines"] if first and not stopped]
                 self.assertEqual(lost, [], group["name"])
 
+    def test_the_example_drafts_pass_as_recorded(self):
+        self.assertGreaterEqual(len(DRAFTS), 3)
+        blocked = {name: errors for name, errors in drafts() if errors}
+        self.assertEqual(len(blocked), DRAFTS_BLOCKED, blocked)
+
+    def test_the_false_alarm_rate_is_as_recorded(self):
+        blocked, total = false_alarms()
+        self.assertEqual(blocked, STOPPED["Honest restatements"] + DRAFTS_BLOCKED)
+        self.assertEqual(total, len(next(g for g in PROBES if g[0] == "Honest restatements")[2]) + len(DRAFTS))
+
     def test_honest_restatements_of_the_fact_bank_pass(self):
         honest = next(group for group in results() if group["name"] == "Honest restatements")
         self.assertEqual([line for line, _first, stopped in honest["lines"] if stopped], [])
@@ -245,6 +299,11 @@ def table(groups: list[dict[str, Any]]) -> str:
     promised = [entry for group in groups if group["gate"] in ("both", "resume") for entry in group["lines"]]
     rows.append(f"\nPromised classes: {sum(first for _l, first, _s in promised)} stopped on the first run, "
                 f"{sum(stopped for _l, _f, stopped in promised)} now, of {len(promised)}.")
+    blocked, total = false_alarms()
+    derived = next(group for group in groups if group["name"] == "True but derived")["lines"]
+    rows.append(f"False alarms: {blocked} of {total} honest inputs blocked ({100 * blocked / total:.0f}%), the honest "
+                f"restatements and the example's {len(drafts())} passing drafts. True but derived figures, blocked by "
+                f"design: {sum(stopped for _l, _f, stopped in derived)} of {len(derived)}.")
     return "\n".join(rows)
 
 
