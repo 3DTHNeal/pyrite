@@ -26,7 +26,9 @@ The example's [resume](../example/profile/resume.md) and [letter](../example/pro
 
 ### Starting from the resume you have
 
-`pyrite import-resume <file>` reads a `.docx`, a PDF or a `.txt` resume and prints it in this form, for you to correct. It reads the structure the way a parser would, with no AI: the name and contact line at the top, the section headings, each employer and its roles with their dates, and the bullets. Where a line could be read two ways, such as two names with no job-title word in either, it picks one and says which under "Check:", and a line it couldn't place is kept as it was, never dropped. Dates come out as `Jan 2020 – Present` whatever form they were in, and a role with no place of its own takes its employer's.
+In the dashboard, **Start from the resume you have** sits at the top of setup, and on **Work history** and **Master resume** while they're empty. Pick the resume, and it shows what it read, the lines it wasn't sure of under "Check these lines", and the change to each file. **Save these** saves it all as one save, kept in History like any other, so **Put back** undoes it. The file is read on this computer and not kept, up to 5 MB. It reads the same way as the command below, and writes the same files as its `--save`, adding the contact line to the cover letter too. It's offered until Work history has an employer and Master resume has something written in it.
+
+From a terminal, `pyrite import-resume <file>` reads a `.docx`, a PDF or a `.txt` resume and prints it in this form, for you to correct. It reads the structure the way a parser would, with no AI: the name and contact line at the top, the section headings, each employer and its roles with their dates, and the bullets. Where a line could be read two ways, such as two names with no job-title word in either, it picks one and says which under "Check:", and a line it couldn't place is kept as it was, never dropped. Dates come out as `Jan 2020 – Present` whatever form they were in, and a role with no place of its own takes its employer's.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py import-resume "My Resume.docx"

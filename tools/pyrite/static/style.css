@@ -831,3 +831,34 @@ textarea { width: 100%; resize: vertical; }
   .profile-other { grid-template-columns: minmax(0, 1fr) auto; }
   .profile-other > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* Help: the guide's pages down the side, the page beside them, and the version under both. A page reads at full
+   height, unlike notes in the job panel. */
+.help-body { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.help-pages { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
+.help-pages a { padding: 5px 8px; border-radius: 4px; color: var(--ink-2); text-decoration: none; }
+.help-pages a:hover { background: var(--surface-2); color: var(--ink); }
+.help-pages a[aria-current="page"] { background: var(--surface-2); color: var(--ink); font-weight: 600; }
+.help-page.prose { max-height: none; overflow: visible; font-size: 14px; line-height: 1.55; background: var(--surface); padding: 16px 22px; max-width: 860px; }
+.help-page h1 { display: block; font: 700 22px/1.25 var(--sans); letter-spacing: normal; text-transform: none; margin: 0 0 10px; }
+.help-page h2 { font-size: 17px; margin: 22px 0 8px; }
+.help-page h3 { font-size: 15px; margin: 16px 0 6px; }
+.help-page [data-heading] { scroll-margin-top: 72px; }
+.help-about { margin-top: 20px; font-size: 13px; }
+.help-latest .prose { max-height: 260px; }
+.keys-list.prose { max-height: 60vh; }
+@media (max-width: 760px) {
+  .help-body { grid-template-columns: 1fr; }
+  .help-pages { position: static; flex-direction: row; flex-wrap: wrap; }
+}
+
+/* Start from the resume you have, above Work history and Master resume while they're empty, and atop setup. */
+.profile-import { display: grid; gap: 10px; margin-bottom: 16px; }
+.profile-import h3 { margin: 0; font-size: 15px; }
+.profile-import-read.prose { max-height: 420px; background: var(--surface); border: 1px solid var(--line); }
+
+/* Setup done's list of what makes Pyrite run by itself, and To do's first steps while nothing has a draft yet. */
+.profile-by-itself ul { margin: 0; }
+.profile-by-itself li { gap: 8px; align-items: center; }
+.first-steps { align-items: flex-start; text-align: left; }
+.first-steps .row { gap: 8px; }

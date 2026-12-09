@@ -17,7 +17,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import backup, doctor, factsdoc, profile, server, settings, store, tomledit
+from pyrite import backup, doctor, factsdoc, profile, server, settings, store, tomledit, workspace
 
 EXAMPLE_PROFILE = store.EXAMPLE_ROOT / "profile"
 
@@ -613,7 +613,7 @@ class ToolsAndWorkspace(Profile):
     def test_every_tool_says_what_its_for_and_what_works_without_it(self):
         with mock.patch.object(doctor, "claude_check", return_value={"ok": True, "what": "Claude Code, signed in", "fix": ""}):
             tools = doctor.tool_checks({})
-        self.assertEqual([t["id"] for t in tools], ["docx", "pdf", "pdftotext", "claude", "mail"])
+        self.assertEqual([t["id"] for t in tools], ["docx", "pdf", "pdftotext", "claude", "mail", "updates"])
         self.assertTrue(all(t["name"] and t["for"] and t["without"] for t in tools))
         self.assertEqual({t["id"]: t.get("settings") for t in tools if t.get("settings")},
                          {"claude": "settings/claude", "mail": "settings/mail"})
@@ -736,6 +736,84 @@ class PageScripts(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+
+class RunningByItself(Profile):
+    """Setup done names the three things that make Pyrite run by itself, each with whether it's done and where it's set."""
+
+    def by_id(self):
+        return {item["id"]: item for item in profile.view()["by_itself"]}
+
+    def test_the_schedule_reply_detection_and_a_backup_are_named(self):
+        with mock.patch.object(profile.schedule, "own_tasks", return_value={"pan": None, "run": None}), \
+                mock.patch.object(doctor, "mail_check", return_value={"ok": None, "what": "Reply detection isn't set up", "fix": ""}):
+            found = self.by_id()
+        self.assertEqual(list(found), ["schedule", "mail", "backup"])
+        self.assertEqual({key: item["done"] for key, item in found.items()}, {"schedule": False, "mail": False, "backup": False})
+        self.assertEqual([item["open"] for item in found.values()], ["settings/run", "settings/mail", "profile/workspace"])
+        self.assertTrue(all(item["title"] and item["said"] for item in found.values()))
+
+    def test_each_is_done_once_it_is(self):
+        task = {"time": "06:30", "disabled": False}
+        self.database()
+        backup.make(self.root)
+        with mock.patch.object(profile.schedule, "own_tasks", return_value={"pan": task, "run": task}), \
+                mock.patch.object(doctor, "mail_check", return_value={"ok": True, "what": "Reply detection reads Gmail", "fix": ""}):
+            found = self.by_id()
+        self.assertEqual({key: item["done"] for key, item in found.items()}, {"schedule": True, "mail": True, "backup": True})
+
+    def database(self):
+        (self.root / "data").mkdir(exist_ok=True)
+        with closing(store.connect(self.root / "data" / "pyrite.db")) as conn:
+            conn.commit()
+
+
+class SpokenToTheDashboard(unittest.TestCase):
+    """Needs you and To do speak to someone using the dashboard: each health-check finding has a line of its own there,
+    naming the section that fixes it rather than a file, a table or a command. `pyrite doctor` keeps the file's words."""
+
+    FILE_TALK = re.compile(r"search\.toml|\[\[|\[watch|\[run\]|\[guard\]|`pyrite|import-resume|profile/|\.md\b|min_score")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        workspace._make_blank(self.root / "profile", "Jordan Lee")
+        # support.py quiets the health check for every other test, so this one puts it back.
+        for patcher in (mock.patch.object(store, "ROOT", self.root), mock.patch.object(store, "IS_EXAMPLE", False),
+                        mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
+                        mock.patch.object(doctor, "workspace_todos", support.WORKSPACE_TODOS)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def check(self, items, keys):
+        # Only what opens a section: a file no section edits, such as seed.toml, is named as a file.
+        items = [item for item in items if item.get("step") or item.get("tab")]
+        self.assertTrue(items)
+        for item in items:
+            for key in keys:
+                with self.subTest(item=item[keys[0]], key=key):
+                    self.assertNotRegex(item[key], self.FILE_TALK)
+
+    def test_a_blank_workspaces_needs_name_sections_not_files(self):
+        cfg = store.load_config()
+        self.check(profile.needs(cfg, []), ("title", "detail"))
+
+    def test_so_does_the_to_do_list(self):
+        with mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.root):
+            self.check(server._setup_orders(store.load_config()), ("text", "detail"))
+
+    def test_the_example_still_left_in_a_copy_is_named_in_plain_words(self):
+        shutil.rmtree(self.root / "profile")
+        shutil.copytree(EXAMPLE_PROFILE, self.root / "profile")
+        (self.root / "profile" / "search.toml").write_text(
+            (EXAMPLE_PROFILE / "search.toml").read_text(encoding="utf-8").replace("Alex Rivera", "Jordan Lee"), encoding="utf-8")
+        self.check(profile.needs(store.load_config(), []), ("title", "detail"))
+
+    def test_doctor_keeps_the_files_words(self):
+        todos = doctor.workspace_todos(self.root, store.load_config())
+        self.assertTrue(any("[[track]]" in todo["what"] for todo in todos))
+        self.assertTrue(any("import-resume" in todo["fix"] for todo in todos))
 
 
 class NoNameDefinedTwice(unittest.TestCase):

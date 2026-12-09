@@ -381,7 +381,9 @@ def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusabl
         todos = [] if unusable and cfg is None else doctor.workspace_todos(store.ROOT, cfg)
         for todo in [*todos, *doctor.program_todos()]:
             step = todo.get("step") if todo.get("step") in STEP_IDS else None
-            found.append({"severity": todo.get("severity", "warn"), "title": todo["what"], "detail": todo["fix"], "step": step})
+            # A finding's own words for the dashboard where it has them, naming sections rather than files.
+            found.append({"severity": todo.get("severity", "warn"), "title": todo.get("title", todo["what"]),
+                          "detail": todo.get("detail", todo["fix"]), "step": step})
     if unread:
         found.append({"severity": "info", "title": f"{_plural(len(unread), 'line')} in the Timeline in facts.md "
                                                    f"{'reads' if len(unread) == 1 else 'read'} as neither an employer nor a labeled line.",
@@ -418,7 +420,25 @@ def hub(texts: dict[str, str], cfg: dict[str, Any] | None, employers, sections: 
                         "detail": "Once every required section is set, a change that lets drafts say more, such as "
                                   "approving a term, asks for a code sent to this computer's notifications.", "step": None})
     return {"steps": steps, "needs": waiting, "setting_up": setting_up,
-            "guide": guide(steps, setting_up, finished=was_setting_up and not setting_up)}
+            "guide": guide(steps, setting_up, finished=was_setting_up and not setting_up),
+            "by_itself": by_itself(cfg, summaries)}
+
+
+def by_itself(cfg: dict[str, Any] | None, summaries: dict[str, tuple[bool, str]]) -> list[dict[str, Any]]:
+    """The three things that make Pyrite run by itself once setup is done, none of which setup requires: the morning
+    runs scheduled, reply detection, and a backup of the database. Each says whether it's done, what's so, and the
+    place in the dashboard that sets it."""
+    scheduled, said = summaries["schedule"]
+    mail = doctor.mail_check(cfg or {})
+    backed_up, backup_said = summaries["workspace"]
+    return [
+        {"id": "schedule", "done": scheduled, "open": "settings/run", "title": "Runs every morning by itself",
+         "said": said.split(", replies")[0].split(", reply detection")[0]},
+        {"id": "mail", "done": mail["ok"] is True, "open": "settings/mail", "title": "Notices replies in your mail",
+         "said": mail["what"]},
+        {"id": "backup", "done": backed_up, "open": "profile/workspace", "title": "A backup of what it tracks",
+         "said": backup_said},
+    ]
 
 
 def guide(steps: list[dict[str, Any]], setting_up: bool, finished: bool = False) -> dict[str, Any]:

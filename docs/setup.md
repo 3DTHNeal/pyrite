@@ -6,6 +6,8 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 
 ## The guided way
 
+First, get Pyrite with git and the programs it uses: [What you need first](../README.md#what-you-need-first) and [Get Pyrite](../README.md#get-pyrite) in the README list them in one place. A copy downloaded as a ZIP works, but can never update.
+
 On Windows, with Python 3.11 or newer installed, double-click `Pyrite.cmd`. Nothing else needs a terminal or a text editor.
 
 1. The first time, it makes the venv in this folder and installs what Pyrite needs, which takes a minute or two and needs the internet once. Without a new enough Python, it says where to get one and changes nothing.
@@ -16,7 +18,7 @@ On Windows, with Python 3.11 or newer installed, double-click `Pyrite.cmd`. Noth
 
 You can stop at any point and come back. What's done is read from your files each time, not kept as a record of its own, so a change made in a text editor counts too. A section showing **needs you** isn't done yet, and **Needs you** on the Profile tab says why.
 
-The required sections are what a first draft needs: **Name and contact**, **Work history**, **Achievements** and **Master resume** about you, and **Roles you want** and **Companies to watch** in your search, with **Where you'll work** set from the start to take remote roles. The Master resume section runs the fact check on your master as you write it, so a master that passes there passes for every draft. Once every required section is set, the Profile tab says **Setup done**, with **Check the boards now** for the first board check. From then on, a change that lets drafts say more, such as approving a term, asks for a code sent to this computer's notifications ([Confirming with a code](profile.md#confirming-with-a-code)).
+The required sections are what a first draft needs: **Name and contact**, **Work history**, **Achievements** and **Master resume** about you, and **Roles you want** and **Companies to watch** in your search, with **Where you'll work** set from the start to take remote roles. The Master resume section runs the fact check on your master as you write it, so a master that passes there passes for every draft. Once every required section is set, the Profile tab says **Setup done**, with **Check the boards now** for the first board check, and lists the three things that make Pyrite run by itself, each with a button to where it's set: the morning runs, reply detection and a backup. [Your first week](first-week.md) goes on from there. From then on, a change that lets drafts say more, such as approving a term, asks for a code sent to this computer's notifications ([Confirming with a code](profile.md#confirming-with-a-code)).
 
 On Linux, make the venv as below and run `.venv/bin/python tools/pyrite.py open`, which opens the same setup. The same works on macOS, though it isn't officially supported: nothing tests Pyrite there, as [the README's limits](../README.md#limits) say. The rest of this page is the same setup by hand, for people who'd rather edit the files.
 

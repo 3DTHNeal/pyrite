@@ -3,6 +3,7 @@
 Posting text comes from the internet, so the page never treats it as HTML, and
 requests from other websites can neither read this data nor change it.
 """
+import base64
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import socket
 import sqlite3
 import statistics
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -38,6 +40,7 @@ from . import (
     facts,
     fill,
     gaps,
+    guide,
     launch,
     link,
     mail,
@@ -52,6 +55,7 @@ from . import (
     profile,
     refresh,
     relocate,
+    resumeimport,
     schedule,
     settings,
     signals,
@@ -168,6 +172,9 @@ MAX_NOTES = 5000  # Your notes on a job.
 MAX_NEXT_STEP = 300
 MAX_NAME = 200  # A company, title or location you add by hand.
 MAX_LINK = 2000  # A posting's web address. Anything longer was pasted into the wrong box.
+MAX_RESUME = 5_000_000  # A resume to import, in bytes. A PDF with a photo in it still fits.
+IMPORT_BODY = MAX_RESUME * 4 // 3 + 100_000  # The post that carries one, base64 in JSON.
+IMPORT_PREFIX = "pyrite-import-"  # The folder a resume is read in, gone once it has been read.
 # A job's or an alert's number. Longer ones can't be one, and SQLite can't even look them up.
 JOB_ID = r"(\d{1,18})"
 # Tells this server from the one that replaces it after an update, so the page knows when to reload.
@@ -605,7 +612,8 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     if IS_EXAMPLE:
         return []
     # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does.
-    return [{"rank": 0, "kind": "Finish setup", "job_id": None, "text": todo["what"], "detail": todo["fix"],
+    return [{"rank": 0, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
+             "detail": todo.get("detail", todo["fix"]),
              "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
             for todo in doctor.workspace_todos(ROOT, cfg)]
 
@@ -1155,6 +1163,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": str(err)}, 404)
             if path == "/api/update":
                 return self._json(update_state(load_config()))
+            if path == "/api/help":
+                return self._json(guide.view())
+            match = re.fullmatch(r"/api/help/([^/]+)", path)
+            if match:
+                return self._json(guide.page(match.group(1)))
             if path == "/api/alive":
                 return self._json({"server": SERVER_ID})
             if path == "/api/industries":
@@ -1207,7 +1220,8 @@ class Handler(BaseHTTPRequestHandler):
             if length < 0:
                 # read(-1) would wait for a close that never comes, holding a thread.
                 return self._json({"error": "bad request"}, 400)
-            if length > 500_000:
+            # A resume to import travels inside the JSON, so that one post may be bigger.
+            if length > (IMPORT_BODY if urlparse(self.path).path == "/api/profile/import-resume" else 500_000):
                 return self._json({"error": "too large"}, 413)
             body = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, RecursionError):
@@ -1572,6 +1586,46 @@ def _profile_page() -> dict[str, Any]:
     return {**profile.view(), **steps.view(), "history": profile.history()}
 
 
+def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
+    """Start from the resume you have: read a .docx, PDF or .txt resume, as `pyrite import-resume` does, with no AI,
+    and say what it read and what a save would change. The file's bytes arrive base64 inside the JSON, since the server
+    takes nothing else, and are written to a folder of their own only while they're read. Nothing is kept or saved:
+    accepting it is an ordinary save of the changes it returns."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
+    name, data = body.get("name"), body.get("data")
+    if not isinstance(name, str) or not isinstance(data, str):
+        raise ValueError("Pick the resume to start from.")
+    if not data:
+        raise ValueError("That file is empty, so there's nothing to read. Pick the resume itself.")
+    if len(data) > MAX_RESUME * 4 // 3 + 4:
+        raise ValueError(f"That file is too big to be a resume: the most it reads is {MAX_RESUME // 1_000_000} MB.")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise ValueError("The file didn't arrive whole. Pick it again.") from None
+    if len(raw) > MAX_RESUME:
+        raise ValueError(f"That file is too big to be a resume: the most it reads is {MAX_RESUME // 1_000_000} MB.")
+    # The name is only for show: its last part, shortened. The file is written under a fixed name with only the
+    # extension kept, so no name can be too long for the system, a device such as CON, or anywhere else.
+    file = re.split(r"[\\/]", name)[-1].strip()[-120:] or "resume"
+    suffix = Path(file).suffix.lower()
+    stored = f"resume{suffix}" if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix) else "resume"
+    cfg = load_config()
+    with tempfile.TemporaryDirectory(prefix=IMPORT_PREFIX, ignore_cleanup_errors=True) as folder:
+        path = Path(folder) / stored
+        path.write_bytes(raw)
+        try:
+            found = resumeimport.draft(path, str(cfg.get("candidate", {}).get("name", "")).strip())
+        except resumeimport.Refused as err:
+            raise ValueError(str(err).replace(str(path), file).replace(stored, file)) from None
+    review = steps.import_review(found.text, body.get("based_on"))
+    if found.problems:
+        review["notes"].append(f"It still has {doctor._and(found.problems)}, which the assay needs. Add "
+                               f"{'them' if len(found.problems) > 1 else 'it'} in Master resume after saving.")
+    return {"read": {"file": file, "text": found.text, "notes": found.notes, "problems": found.problems}, **review}
+
+
 def _draft_profile(body: dict[str, Any]) -> dict[str, Any]:
     """What a section's form would write, worked out by the same code a save uses. Nothing is written."""
     return steps.draft(str(body.get("step") or ""), body.get("edits"), body.get("based_on"))
@@ -1662,6 +1716,7 @@ def _profile_code(body: dict[str, Any]) -> dict[str, Any]:
 # that loosens a check asks for a code first.
 PROFILE_WRITES = {
     "/api/profile/draft": _draft_profile,
+    "/api/profile/import-resume": _import_resume,
     "/api/settings": _save_settings,
     "/api/settings/options": _save_options,
     "/api/settings/schedule": _change_schedule,

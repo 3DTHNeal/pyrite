@@ -287,7 +287,12 @@ def view() -> dict[str, Any]:
         "wording": _wording(texts["run_notes"]),
         "gaps": _gaps_view(),
         "companies": _companies_view(cfg),
-        "where": _where_view(cfg),
+        "where": {**_where_view(cfg), "contact_place": _contact_place(texts["facts"], cfg)},
+        # Start from the resume you have, offered while there's no resume to start from: no employer in the Timeline,
+        # or a master resume with nothing written in it.
+        "import_offered": not factsdoc.Doc(texts["facts"]).timeline(profile.known_titles(cfg))[0]
+                          or doctor.unwritten(texts["resume"]),
+        "resume_unwritten": doctor.unwritten(texts["resume"]),
         "roles": _roles_view(cfg, texts),
     }
 
@@ -332,34 +337,36 @@ def draft(step: str, edits, based_on) -> dict[str, Any]:
     }
 
 
-def fill_from_resume(reason: str) -> list[str]:
-    """Fill the Contact line and the Timeline of facts.md from the master resume, where facts.md has neither yet, and
-    return what to tell the person. For a resume that was just imported, so its contact details and work history
-    aren't typed a second time. Each goes through its section's own drafter, so it's written and checked as a save
-    from the Profile tab is, and nothing already in facts.md is changed."""
-    told = []
-    resume = profile.read("resume")
+def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]:
+    """facts.md with its Contact line and Timeline filled in from texts["resume"], where it has neither yet, worked out
+    without writing anything. Each goes through its section's own drafter, so it's written and checked as a save from
+    the Profile tab is, and nothing already in facts.md is changed. Returns the new text, what was filled in, such as
+    "the Contact line", and why anything that couldn't be wasn't."""
+    texts = dict(texts)
+    filled: list[str] = []
+    failed: list[str] = []
     path = profile.FILES["facts"]
 
-    def save(step: str, edits: dict[str, Any], what: str) -> None:
+    def fill(step: str, edits: dict[str, Any], what: str) -> None:
         try:
-            changes = draft(step, edits, profile.versions())["changes"]
-            # Only facts.md: the resume is the source here, so it stays as it was imported.
-            if "facts" in changes:
-                profile.write({"facts": changes["facts"]}, profile.versions(), reason, step=step)
-                told.append(f"Filled in {what} of {path} from it. Check it on the Profile tab.")
-        except ValueError as err:
-            told.append(f"{what[0].upper()}{what[1:]} of {path} wasn't filled in: {err}")
+            result = DRAFTERS[step](texts, _config(texts["config"]), edits)
+            facts = result.texts.get("facts", texts["facts"])
+            # Only facts.md: the resume is the source here, so it stays as it was read.
+            if facts != texts["facts"]:
+                texts["facts"] = profile._clean("facts", facts)
+                filled.append(what)
+        except (ValueError, factsdoc.FactsError, tomledit.EditError) as err:
+            failed.append(f"{what[0].upper()}{what[1:]} of {path} wasn't filled in: {err}")
 
-    facts = factsdoc.Doc(profile.read("facts"))
+    facts = factsdoc.Doc(texts["facts"])
     if facts.contact() is None:
-        line = next((row[2:].strip() for row in resume.splitlines() if row.startswith("@ ")), "")
+        line = next((row[2:].strip() for row in texts["resume"].splitlines() if row.startswith("@ ")), "")
         parts = [part["text"] for part in contact_parts(line)[0]]
         if parts:
-            save("basics", {"contact": parts}, "the Contact line")
-    if not facts.timeline(profile.known_titles(_config(profile.read("config"))))[0]:
+            fill("basics", {"contact": parts}, "the Contact line")
+    if not factsdoc.Doc(texts["facts"]).timeline(profile.known_titles(_config(texts["config"])))[0]:
         employers: list[dict[str, Any]] = []
-        for head in _heads(factsdoc.Doc(resume)):
+        for head in _heads(factsdoc.Doc(texts["resume"])):
             parts = head["parts"]
             dates = head["dates"]
             span = {"start": dates["start"] if dates else "", "end": dates["end"] if dates else ""}
@@ -373,8 +380,49 @@ def fill_from_resume(reason: str) -> list[str]:
             if len(employer["roles"]) == 1 and not employer["roles"][0]["start"]:
                 employer["roles"][0].update(start=employer["start"], end=employer["end"])
         if employers:
-            save("history", {"employers": employers}, "the Timeline")
-    return told
+            fill("history", {"employers": employers}, "the Timeline")
+    return texts["facts"], filled, failed
+
+
+def fill_from_resume(reason: str) -> list[str]:
+    """Fill the Contact line and the Timeline of facts.md from the master resume, where facts.md has neither yet, and
+    return what to tell the person. For a resume that was just imported, so its contact details and work history
+    aren't typed a second time."""
+    texts = {key: profile.read(key) for key in profile.FILES}
+    facts, filled, failed = facts_from_resume(texts)
+    if filled:
+        profile.write({"facts": facts}, profile.versions(), reason, step="history")
+    path = profile.FILES["facts"]
+    return [f"Filled in {what} of {path} from it. Check it on the Profile tab." for what in filled] + failed
+
+
+def import_review(resume: str, based_on) -> dict[str, Any]:
+    """What importing a resume would write, in the shape draft() returns: the master resume as read, and facts.md's
+    Contact line and Timeline filled in from it where it has neither, as `import-resume --save` does. Nothing is
+    written. It writes no achievements into facts.md: each claim still goes in by hand."""
+    texts = {key: profile.read(key) for key in profile.FILES}
+    profile.refuse_stale({key: texts[key] for key in ("resume", "facts", "letter")}, based_on if isinstance(based_on, dict) else {})
+    after = {**texts, "resume": profile._clean("resume", resume)}
+    after["facts"], filled, failed = facts_from_resume(after)
+    path = profile.FILES["facts"]
+    # The cover letter takes the contact line the resume has, as Name and contact would put it there, so that section
+    # has nothing left to propose after the import.
+    try:
+        letter = DRAFTERS["basics"](after, _config(after["config"]), {}).texts.get("letter", after["letter"])
+        if letter != after["letter"]:
+            after["letter"] = profile._clean("letter", letter)
+    except (ValueError, factsdoc.FactsError, tomledit.EditError):
+        pass
+    changes = {key: after[key] for key in ("resume", "facts", "letter") if after[key] != texts[key]}
+    notes = [f"Fills in {what} of {path} from it, since it has none yet." for what in filled] + failed
+    return {
+        "changes": changes,
+        "count": len(changes),
+        "notes": notes,
+        "code": [] if workspace.setting_up() else
+                [phrase for key, text in changes.items() for phrase in confirm.loosening(key, texts[key], text)],
+        "diffs": [{"key": key, "path": profile.FILES[key], **_diff(texts[key], text)} for key, text in changes.items()],
+    }
 
 
 # ---------- Name and contact ----------
@@ -1912,6 +1960,21 @@ def _where_view(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _contact_place(facts: str, cfg: dict[str, Any]) -> str | None:
+    """The town in your contact line, when an onsite job there wouldn't count as local yet, so Where you'll work can
+    offer it. Setup asks for it in Name and contact first, and a job in your own town is the last one to drop."""
+    found = factsdoc.Doc(facts).contact()
+    parts = contact_parts(found[1])[0] if found else []
+    town = next((part["text"] for part in parts if part["kind"] == "place"), "")
+    if not town or len(town) > 100 or not isinstance(cfg.get("location"), dict):
+        return None
+    try:
+        counted = _place_kind(town, "", cfg) == "local"
+    except (KeyError, TypeError, ValueError, re.error):
+        return None  # Settings the filters can't use are named on Needs you, and this waits for them.
+    return None if counted else town
+
+
 def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
     """Where home is and the towns within the radius, as Where you'll work shows them, from the Census list if it's
     here. Nothing is downloaded for a view."""
@@ -2646,12 +2709,29 @@ def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
         "tracks": tracks,
         **{key: _strings(scoring.get(key)) for key in TITLE_LISTS},
         "keywords": [list(row) for row in scoring.get("keywords", []) if isinstance(row, list)],
+        "skills": [{"name": skill, "pattern": str(row[0])} for row in scoring.get("keywords", [])
+                   if isinstance(row, list) and row and (skill := _skill_name(str(row[0])))],
+        "skill_points": SKILL_POINTS,
         "flags": [list(row) for row in scoring.get("flags", []) if isinstance(row, list)],
         "min_score": (cfg.get("run") or {}).get("min_score", 0),
         "emphasis_found": found["line"] is not None,
         "industry_names": _track_industry_names(cfg),
         "roles_so_far": _roles_so_far(texts["run_notes"]),
     }
+
+
+# The points a skill added in plain words is worth. Five or six of them reach score.KEYWORD_CAP.
+SKILL_POINTS = 8
+
+
+def _skill_name(pattern: str) -> str | None:
+    """The plain words a skill's pattern was made from, as score.plain_pattern makes it, or None for one written by hand."""
+    inner = re.fullmatch(r"\(\?<!\\w\)(.*)\(\?!\\w\)", pattern)
+    if not inner:
+        return None
+    words = [re.sub(r"\\(.)", r"\1", word) for word in inner.group(1).split(score._BETWEEN)]
+    name = " ".join(words)
+    return name if score.plain_pattern(name) == pattern else None
 
 
 def _rows(raws, what: str, labeled: bool, old: list[Any]) -> list[list[Any]]:
@@ -2721,6 +2801,22 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             config = tomledit.edit_list(config, "scoring", key, remove=[v for v in was if v not in want],
                                         add=[v for v in want if v not in was], literal=True)
             count += len(set(was) ^ set(want))
+    if "skills" in edits:
+        # Skills in plain words, each a row of SKILL_POINTS, added to the rows the form has or, without them, the file's.
+        base = edits["keywords"] if "keywords" in edits else [list(r) for r in scoring.get("keywords", []) if isinstance(r, list)]
+        have = {str(row[0]).lower() for row in _list(base, "Skill points") if isinstance(row, list) and row}
+        extra = []
+        for raw in _list(edits["skills"], "Skills"):
+            phrase = _one_line(raw, "A skill")
+            if not phrase:
+                continue
+            if not re.findall(r"[^\s,\-–.()]+", phrase):
+                raise ValueError(f"“{phrase}” has no words in it to match.")
+            pattern = score.plain_pattern(phrase)
+            if pattern.lower() not in have:  # Matched in any case, so Kubernetes and kubernetes are one skill.
+                have.add(pattern.lower())
+                extra.append([pattern, SKILL_POINTS])
+        edits = {**edits, "keywords": [*base, *extra]}
     for key, label, labeled in (("keywords", "Skill points", False), ("flags", "Flags", True)):
         if key not in edits:
             continue

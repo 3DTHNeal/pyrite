@@ -1,5 +1,6 @@
 """Roles you want on the Profile tab: a role type's industries, picked from the ones under [[promote.industry]], and
 the Roles so far line in run-notes.md. The rest of the section is tested in test_steps.py."""
+import re
 import shutil
 import tempfile
 import tomllib
@@ -248,6 +249,40 @@ class Roles(unittest.TestCase):
         self.assertNotIn("*Engineering leadership:*", notes)
         self.assertEqual(result["count"], 3)  # the role type, its emphasis line, and Roles so far
 
+
+class Skills(Roles):
+    """Skills you'd like to use, in plain words as titles and places are: each adds points to a posting that names it."""
+
+    def test_a_skill_in_plain_words_is_a_row_of_points(self):
+        result = self.draft({"skills": ["Kubernetes", "C++", "data pipelines"]})
+        rows = tomllib.loads(result["changes"]["config"])["scoring"]["keywords"]
+        added = rows[len(self.view["roles"]["keywords"]):]
+        self.assertEqual(added, [[score.plain_pattern("Kubernetes"), steps.SKILL_POINTS], [score.plain_pattern("C++"), steps.SKILL_POINTS],
+                                 [score.plain_pattern("data pipelines"), steps.SKILL_POINTS]])
+        self.assertEqual(result["count"], 3)
+
+    def test_each_skill_is_named_back_in_plain_words(self):
+        self.save(self.draft({"skills": ["Kubernetes", "data pipelines"]}))
+        named = {skill["name"] for skill in self.view["roles"]["skills"]}
+        self.assertLessEqual({"Kubernetes", "data pipelines"}, named)
+        # A pattern written by hand has no plain name, and stays under Advanced.
+        self.assertTrue(all(skill["pattern"] for skill in self.view["roles"]["skills"]))
+        hand = [row[0] for row in self.view["roles"]["keywords"] if row[0] not in {s["pattern"] for s in self.view["roles"]["skills"]}]
+        self.assertTrue(hand)
+
+    def test_a_skill_already_there_isnt_added_twice(self):
+        self.save(self.draft({"skills": ["Kubernetes"]}))
+        self.assertEqual(self.draft({"skills": ["kubernetes", "Kubernetes"]})["changes"], {})
+
+    def test_a_skill_with_no_words_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.draft({"skills": ["--"]})
+
+    def test_a_posting_that_names_a_skill_scores_its_points(self):
+        self.save(self.draft({"skills": ["Kubernetes"]}))
+        row = next(r for r in tomllib.loads(self.text("config"))["scoring"]["keywords"] if r[0] == score.plain_pattern("Kubernetes"))
+        self.assertTrue(re.search(row[0], "We run kubernetes everywhere.", re.I))
+        self.assertIsNone(re.search(row[0], "We run Kubernetesish servers.", re.I))
 
 if __name__ == "__main__":
     unittest.main()

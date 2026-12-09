@@ -229,7 +229,7 @@ function profileNeeds() {
     const step = profileSection(item.step);
     return h("li", { class: `profile-need ${item.severity}` },
       h("span", { class: "visually-hidden" }, item.severity === "bad" ? "Important: " : ""),
-      h("div", {}, h("b", {}, item.title), h("small", {}, item.detail)),
+      h("div", {}, h("b", {}, item.title), h("small", {}, withCode(item.detail))),
       step ? h("button", { class: `btn small${item.severity === "bad" ? " primary" : ""}`, type: "button", onclick: () => profileOpen(step) },
         profileOpenLabel(step)) : null);
   }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, "Nothing needs you."),
@@ -386,6 +386,20 @@ function profileProgress(guide) {
 
 const profileProgressLine = (guide) => `${guide.set} of ${profileCount(guide.required, "required section")} set`;
 
+// What makes Pyrite run by itself, none of which setup requires: the morning runs, reply detection and a backup, each
+// with whether it's done and a button to where it's set.
+function profileByItself() {
+  const items = profileData.by_itself || [];
+  if (!items.length) return null;
+  const left = items.filter((item) => !item.done).length;
+  return h("div", { class: "stack profile-by-itself" },
+    h("b", {}, left ? `To have Pyrite run by itself, ${left === items.length ? "set up these three" : `${profileCount(left, "thing")} left`}:` : "Pyrite runs by itself:"),
+    h("ul", { class: "profile-rules" }, items.map((item) => h("li", { class: "row" },
+      pill(item.done ? "good" : "warn", item.done ? "Done" : "Not yet"),
+      h("span", {}, h("b", {}, item.title), h("span", { class: "muted" }, ` · ${item.said}`)),
+      item.done ? null : h("button", { class: "btn small", type: "button", onclick: () => { profileDone = false; location.hash = `#${item.open}`; } }, "Set it up")))));
+}
+
 // While a new workspace is set up, the hub opens on where setup has got to and the section to do next. Once it's
 // done, it says so once, with the first board check a button away.
 function profileSetupPanel() {
@@ -397,6 +411,7 @@ function profileSetupPanel() {
       h("p", {}, "Pyrite can find, rank and draft for you now. Everything you set up stays here on Profile, which is also where "
         + "Pyrite asks when it needs a decision. From here on, a change that lets drafts say more asks for a code sent to "
         + "this computer's notifications."),
+      profileByItself(),
       h("div", { class: "row" },
         h("button", { class: "btn primary", type: "button", disabled: Boolean(blocked), title: blocked || null,
           onclick: () => { profileDone = false; startRun("sweep"); showTab("todo"); } }, "Check the boards now"),
@@ -423,6 +438,7 @@ function renderProfileHub(root) {
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
     profileSetupPanel(),
+    profileGuiding() && profileData.editable && profileData.import_offered ? profileImporter() : null,
     profileNeeds(),
     h("div", { class: "profile-groups" }, profileCards()),
     profileHistory());
@@ -467,13 +483,13 @@ function profileFallback(step) {
     // Set on the Settings tab for good, so it's a way there rather than a section waiting for its editor.
     return h("div", { class: "stack profile-fallback" },
       h("p", {}, h("b", {}, "Now: "), step.summary),
-      h("p", {}, step.meanwhile),
+      h("p", {}, withCode(step.meanwhile)),
       h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => showTab(step.fallback) },
         `Open ${step.settings} on the Settings tab`)));
   }
   return h("div", { class: "stack profile-fallback" },
     h("p", {}, h("b", {}, "Now: "), step.summary),
-    h("div", { class: "callout info" }, h("b", {}, "This section's editor isn't built yet."), h("p", {}, step.meanwhile)),
+    h("div", { class: "callout info" }, h("b", {}, "This section's editor isn't built yet."), h("p", {}, withCode(step.meanwhile))),
     tab ? h("div", {}, h("button", { class: "btn", type: "button", onclick: () => showTab(step.fallback) }, `Open the ${tab} tab`)) : null);
 }
 
@@ -570,6 +586,97 @@ async function profileSave(step, foot, button, error, then) {
   }
 }
 
+// Start from the resume you have: a .docx, PDF or .txt resume read on this computer, with no AI, into Name and contact,
+// Work history and Master resume. It shows what it read, with the lines it wasn't sure of, and each file's diff, and
+// saves only when you say so, as one save that History keeps. It writes no achievements into facts.md.
+const PROFILE_IMPORT_MAX = 5_000_000;  // As server.py's MAX_RESUME.
+const PROFILE_IMPORTS = ["history", "masters"];  // The sections that offer it while they're empty.
+
+// Only while there's nothing to start from: Work history with no employer, or a master resume with nothing written.
+const profileImportOffered = (step) => profileData.editable && PROFILE_IMPORTS.includes(step.id)
+  && (step.id === "history" ? !profileData.timeline.employers.length : Boolean(profileData.resume_unwritten));
+
+function profileImporter() {
+  const box = h("section", { class: "panel profile-import", "aria-label": "Start from the resume you have", "aria-live": "polite" });
+  const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt", hidden: true });
+  const start = () => fill(box,
+    h("h3", {}, "Start from the resume you have"),
+    h("p", { class: "muted" }, "Pick your resume as a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, "
+      + "and shows what it found before anything is saved. The file itself isn't kept."),
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => picker.click() }, "Pick a resume…")),
+    picker);
+  const failed = (message) => {
+    start();
+    box.append(h("p", { class: "error", role: "alert" }, message));
+  };
+  picker.addEventListener("change", () => {
+    const file = picker.files && picker.files[0];
+    picker.value = "";
+    if (!file) return;
+    if (file.size > PROFILE_IMPORT_MAX) {
+      failed(`${file.name} is too big to be a resume: the most Pyrite reads is ${PROFILE_IMPORT_MAX / 1_000_000} MB.`);
+      return;
+    }
+    fill(box, h("p", { class: "muted" }, `Reading ${file.name}…`));
+    const reader = new FileReader();
+    reader.onerror = () => failed(`${file.name} couldn't be read from this computer.`);
+    reader.onload = async () => {
+      const data = String(reader.result).replace(/^data:[^,]*,/, "");
+      try {
+        const found = await api("/api/profile/import-resume", { name: file.name, data, based_on: profileData.versions });
+        show(found);
+      } catch (err) {
+        failed(err.message);
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+  const show = (found) => {
+    const error = h("p", { class: "error", role: "alert" });
+    const save = h("button", { class: "btn primary", type: "button", disabled: !found.count }, "Save these");
+    const actions = h("div", { class: "row" }, save, h("button", { class: "btn", type: "button", onclick: start }, "Not now"));
+    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${found.read.file}` };
+    const saved = (data) => {
+      profileTake(data);
+      profilePending = null;
+      toast("Saved. The files as they were before are in History.");
+      renderProfile();
+    };
+    save.addEventListener("click", async () => {
+      // Saving draws the section again, as any save does, so edits not yet saved there would go.
+      if (profilePending && !window.confirm(`Save the import? ${profileCount(profilePending.count, "unsaved change")} to this section will be lost.`)) return;
+      save.disabled = true;
+      error.textContent = "";
+      box.querySelectorAll(".code-prompt").forEach((el) => el.remove());
+      try {
+        saved(await api("/api/profile", body));
+      } catch (err) {
+        if (err.status === 428) {
+          const prompt = codePrompt(err.data, async (requestId, code) => saved(await api("/api/profile", { ...body, request_id: requestId, code })),
+            () => { prompt.remove(); save.disabled = false; });
+          box.append(prompt);
+        } else {
+          error.textContent = err.message;
+          save.disabled = false;
+        }
+      }
+    });
+    const read = found.read;
+    fill(box,
+      h("h3", {}, `What Pyrite read from ${read.file}`),
+      h("div", { class: "prose markdown profile-import-read" }, markdown(read.text.replace(/^= (.+)$/m, "*$1*\n").replace(/^@ (.+)$/m, "$1\n"), { below: 2 })),
+      read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
+        h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,
+      found.count ? h("p", {}, "Saving puts it in Master resume, and fills in Name and contact and Work history where "
+        + "they're empty. Every claim still goes into your facts by hand, on Achievements and the Facts tab.")
+        : h("p", { class: "muted" }, "Your files already say all of this, so there's nothing to save."),
+      profileReview(found, null),
+      actions, error);
+  };
+  start();
+  return box;
+}
+
 function renderProfileStep(root, step) {
   const def = profileSteps[step.id];
   // A section that only shows what it finds, such as Tools check, has nothing to save.
@@ -592,7 +699,7 @@ function renderProfileStep(root, step) {
   }
   const heading = h("h2", { tabindex: "-1" }, step.label);
   // A section without its own editor already says how to change it by hand, so only the others add that here.
-  const byHand = def && step.meanwhile ? h("p", { class: "muted" }, step.meanwhile) : null;
+  const byHand = def && step.meanwhile ? h("p", { class: "muted" }, withCode(step.meanwhile)) : null;
   fill(root, h("div", { class: "profile-step" },
     profileRail(step),
     h("div", { class: "profile-stage" },
@@ -600,7 +707,7 @@ function renderProfileStep(root, step) {
         profileGuiding() ? h("p", { class: "eyebrow" }, `Setup · ${step.group} · ${step.required ? "required" : "optional"}`) : null,
         heading, h("p", { class: "muted" }, step.why)),
       h("div", { class: `profile-work${drawn.aside ? "" : " wide"}` },
-        h("div", { class: "profile-main" }, drawn.main),
+        h("div", { class: "profile-main" }, profileImportOffered(step) ? profileImporter() : null, drawn.main),
         drawn.aside ? h("aside", { class: "profile-aside", "aria-live": "polite" }, drawn.aside) : null),
       step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,
