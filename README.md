@@ -39,13 +39,14 @@ python tools/pyrite.py check example/applications/2026-11-globex-staff-firmware-
 It prints its verdict, starting with these errors, then five warnings about roles the draft left out:
 
 ```text
-The assay blocked this draft: 10 problems to fix.
+The assay blocked this draft: 11 problems to fix.
   - Resume uses a confidential term: 'Bluebird'
   - Resume makes an unsupported claim: '- Led ISO 26262 safety certification for the fleet.'
   - Resume makes an unsupported claim: '- Reduced field defect rates by 83%.'
   - Resume makes an unsupported claim: '- Reproduced field failures in simulation by replaying robot logs.'
   - Resume contains a link or domain that isn't yours: '- Managed a team of 40 engineers. Details at alex-portfolio.example.io.'
   - Resume has an unfilled placeholder: '[X]'
+  - Resume gives a title your record doesn't hold: 'Staff-level firmware engineer'. Use a title from your role headings, or one with words left out.
   - Resume has percentages not in the fact bank: 83%
   - Resume has numbers not in the fact bank: 2015, 26262, 40
   - Resume names terms not in your approved sources: Kubernetes, VP, ISO. Remove them, or add them to profile/approved-terms.txt if they're true.
@@ -58,7 +59,7 @@ It also refuses the disguises that would slip a word past a pattern: invisible c
 
 No model is involved in any of those verdicts, so there's nothing to persuade. The rule for the AI is the same as for a person: if the check fails, fix the draft, never the check.
 
-It has limits that I don't paper over. It works from patterns, so it can't catch a true fact twisted into a false impression, or a real number attached to the wrong claim. In a cover letter, a skill or title that isn't in the fact bank only draws a warning, since a letter talks about the role in its own words. That's why a human reads every draft.
+It has limits that I don't paper over. It works from patterns, so it can't catch a true fact twisted into a false impression, or a real number attached to the wrong claim. In a cover letter, a skill that isn't in the fact bank only draws a warning, since a letter talks about the role in its own words. That's why a human reads every draft.
 
 ## How it works
 
