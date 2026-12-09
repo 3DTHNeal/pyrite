@@ -8,7 +8,7 @@ How to set Pyrite up and use it day to day. The [project README](../README.md) s
 |---|---|
 | [Setting up](setup.md) | The guided way from `Pyrite.cmd`, making your workspace from the dashboard or with `init`, its files, `doctor`, and the pre-push check for a public fork |
 | [Writing the documents](documents.md) | The form a master resume and letter are written in, importing the resume you have, and building an application by hand |
-| [The dashboard](dashboard.md) | Starting it, what its parts are called, the stage icons, what each colour means, the to-do list, the job panel, keyboard keys, the buttons that start a run, Settings and updating Pyrite |
+| [The dashboard](dashboard.md) | Starting it, what its parts are called, the stage icons, what each colour means, the to-do list, the job panel, keyboard keys, the buttons that start a run, Help, Settings and updating Pyrite |
 
 ## Day to day
 

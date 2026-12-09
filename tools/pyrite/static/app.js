@@ -84,24 +84,51 @@ function clip(text, limit) {
 // Text with `backticked` words, such as a command to run, shown with those words as code. The rest stays plain text.
 function withCode(text) {
   return String(text || "").split(/(`[^`\n]+`)/).filter(Boolean)
-    .map((part) => (/^`[^`]+`$/.test(part) ? h("code", {}, part.slice(1, -1)) : part));
+    .flatMap((part) => (/^`[^`]+`$/.test(part) ? [h("code", {}, part.slice(1, -1))] : withDocs(part)));
+}
+
+// A heading's address as GitHub writes it, so a link the guide makes to one of its own headings finds it here too:
+// "Adding companies" is adding-companies.
+const headingSlug = (text) => String(text).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").trim().toLowerCase()
+  .replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s/g, "-");
+
+// Each page of the guide the dashboard names, "docs/mail.md" or 'See "Adding companies" in docs/prospects.md', is a
+// link to that page of Help, and to the heading when one is named.
+const DOC_REF = /(?:(?:"([^"\n]{1,80})"|“([^”\n]{1,80})”) in )?docs\/([a-z0-9-]+)\.md/g;
+
+function withDocs(text) {
+  const nodes = [];
+  let at = 0;
+  for (const m of String(text).matchAll(DOC_REF)) {
+    if (m.index > at) nodes.push(text.slice(at, m.index));
+    const heading = m[1] || m[2];
+    nodes.push(h("a", { href: `#help/${m[3]}${heading ? `/${headingSlug(heading)}` : ""}` }, m[0]));
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) nodes.push(text.slice(at));
+  return nodes;
 }
 
 // Markdown as Claude writes it in notes.md: headings, lists, tables, quotes and paragraphs, with bold, italic, code and
 // links inside them. It's built from elements and text, never parsed as HTML, so nothing in the file can add markup or
 // script, and a link goes only to an http or https address.
-const MD_INLINE = /(`[^`\n]+`)|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*_])/g;
+const MD_INLINE = /(`[^`\n]+`)|!\[([^\]\n]*)\]\([^)\s]+\)|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*_])/g;
 
-function mdInline(text) {
+// `opts.link` turns a link that isn't to a website into an address on this page, or null to leave it as text, as Help
+// does for one page of the guide linking another. A picture is shown as its description, in brackets.
+function mdInline(text, opts = {}) {
   const nodes = [];
   let at = 0;
   for (const m of String(text).matchAll(MD_INLINE)) {
     if (m.index > at) nodes.push(text.slice(at, m.index));
-    const [whole, code, bold, bold2, em, em2, label, href, bare] = m;
+    const [whole, code, picture, bold, bold2, em, em2, label, href, bare] = m;
+    const local = label && !safeHref(href) && opts.link ? opts.link(href) : null;
     if (code) nodes.push(h("code", {}, code.slice(1, -1)));
-    else if (bold || bold2) nodes.push(h("strong", {}, mdInline(bold || bold2)));
-    else if (em || em2) nodes.push(h("em", {}, mdInline(em || em2)));
-    else if (label) nodes.push(safeHref(href) ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, mdInline(label)) : whole);
+    else if (picture !== undefined) nodes.push(picture ? h("span", { class: "muted" }, `[${picture}]`) : "");
+    else if (bold || bold2) nodes.push(h("strong", {}, mdInline(bold || bold2, opts)));
+    else if (em || em2) nodes.push(h("em", {}, mdInline(em || em2, opts)));
+    else if (local) nodes.push(h("a", { href: local }, mdInline(label, opts)));
+    else if (label) nodes.push(safeHref(href) ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, mdInline(label, opts)) : whole);
     else if (bare) nodes.push(h("a", { href: bare, target: "_blank", rel: "noopener noreferrer" }, bare));
     at = m.index + whole.length;
   }
@@ -113,7 +140,11 @@ const mdCells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").spli
 const MD_LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const MD_TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
-function markdown(text) {
+// `opts.below` is how many levels the file's headings start under, 3 by default, as the job panel has an h3 over the
+// notes, and `opts.link` is as mdInline's. Each heading carries its address in data-heading.
+function markdown(text, opts = {}) {
+  const below = opts.below ?? 3;
+  const inline = (part) => mdInline(part, opts);
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
   let i = 0;
@@ -124,8 +155,7 @@ function markdown(text) {
     if (!line.trim()) { i += 1; continue; }
     const heading = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (heading) {
-      // The panel already has an h3 over the notes, so the file's levels start one below it.
-      blocks.push(h(`h${Math.min(6, heading[1].length + 3)}`, {}, mdInline(heading[2])));
+      blocks.push(h(`h${Math.min(6, heading[1].length + below)}`, { "data-heading": headingSlug(heading[2]) }, inline(heading[2])));
       i += 1;
     } else if (/^```/.test(line)) {
       const code = [];
@@ -140,12 +170,12 @@ function markdown(text) {
       const rows = [];
       for (i += 2; i < lines.length && lines[i].includes("|") && lines[i].trim(); i += 1) rows.push(mdCells(lines[i]));
       blocks.push(h("div", { class: "md-table" }, h("table", {},
-        h("thead", {}, h("tr", {}, head.map((cell) => h("th", {}, mdInline(cell))))),
-        h("tbody", {}, rows.map((row) => h("tr", {}, head.map((_, n) => h("td", {}, mdInline(row[n] || "")))))))));
+        h("thead", {}, h("tr", {}, head.map((cell) => h("th", {}, inline(cell))))),
+        h("tbody", {}, rows.map((row) => h("tr", {}, head.map((_, n) => h("td", {}, inline(row[n] || "")))))))));
     } else if (/^>/.test(line)) {
       const quote = [];
       for (; i < lines.length && /^>/.test(lines[i]); i += 1) quote.push(lines[i].replace(/^>\s?/, ""));
-      blocks.push(h("blockquote", {}, markdown(quote.join("\n"))));
+      blocks.push(h("blockquote", {}, markdown(quote.join("\n"), opts)));
     } else if (MD_LIST.test(line)) {
       const ordered = /^\s*\d/.test(line);
       const items = [];
@@ -156,11 +186,11 @@ function markdown(text) {
         else if (lines[i].trim() && /^\s+/.test(lines[i]) && items.length) items[items.length - 1] += ` ${lines[i].trim()}`;
         else break;
       }
-      blocks.push(h(ordered ? "ol" : "ul", {}, items.map((item) => h("li", {}, mdInline(item)))));
+      blocks.push(h(ordered ? "ol" : "ul", {}, items.map((item) => h("li", {}, inline(item)))));
     } else {
       const para = [line.trim()];
       for (i += 1; i < lines.length && !startsBlock(i); i += 1) para.push(lines[i].trim());
-      blocks.push(h("p", {}, mdInline(para.join(" "))));
+      blocks.push(h("p", {}, inline(para.join(" "))));
     }
   }
   return blocks;
@@ -1207,7 +1237,7 @@ const savedOption = (id) => settings.options.sections.flatMap((section) => secti
 
 // One setting's control, and read(), which gives its value as the server takes it: null means left to the default.
 function optionControl(field) {
-  const hint = field.hint ? h("span", { class: "muted hint" }, field.hint) : null;
+  const hint = field.hint ? h("span", { class: "muted hint" }, withCode(field.hint)) : null;
   if (field.kind === "switch") {
     const box = h("input", { type: "checkbox", checked: field.value === true });
     return { node: h("label", { class: "check" }, box, h("span", {}, field.label, hint)), read: () => box.checked };
@@ -1240,7 +1270,7 @@ function optionsPanel(panel) {
   }, () => loadSettingsStatus());  // What was saved may be what a connection hangs on, such as where mail is read from.
   // fill, since append would write a missing hint out as the word "null".
   return fill(root, h("h2", {}, panel.title),
-    panel.hint ? h("p", { class: "muted hint" }, panel.hint) : null,
+    panel.hint ? h("p", { class: "muted hint" }, withCode(panel.hint)) : null,
     h("div", { class: "option-fields" }, controls.map((control) => control.node)),
     h("div", { class: "part-actions" }, part.save, part.status), part.error);
 }
@@ -1330,11 +1360,11 @@ function schedulePanel() {
   const again = () => h("button", { class: "btn small", type: "button", onclick: () => load() }, "Check again");
   const draw = (found) => {
     fill(box,
-      found.why_not ? h("p", { class: found.error ? "error" : "fix muted" }, found.why_not) : null,
+      found.why_not ? h("p", { class: found.error ? "error" : "fix muted" }, withCode(found.why_not)) : null,
       found.available ? found.runs.map((run) => scheduleRun(run, draw)) : null,
-      found.available ? h("p", { class: "muted hint" }, "Each runs as you, while you're signed in to Windows, with no "
-        + "window. A run missed while the computer was off or asleep starts once it's back. Pyrite changes only these "
-        + "two tasks. On another system, docs/schedule.md says how to schedule them.") : null,
+      found.available ? h("p", { class: "muted hint" }, withDocs("Each runs as you, while you're signed in to Windows, "
+        + "with no window. A run missed while the computer was off or asleep starts once it's back. Pyrite changes only "
+        + "these two tasks. On another system, docs/schedule.md says how to schedule them.")) : null,
       again());
   };
   const load = async () => {
@@ -1502,7 +1532,7 @@ function optionsSection(section) {
     section.id === "run" ? schedulePanel() : null,
     section.panels.map(optionsPanel),
     section.id === "relocation" ? localTaxPanel() : null,
-    (section.notes || []).map((note) => h("p", { class: "muted hint settings-note" }, note)),
+    (section.notes || []).map((note) => h("p", { class: "muted hint settings-note" }, withCode(note))),
   ];
 }
 
@@ -3068,6 +3098,7 @@ function paletteEntries() {
     const button = $(id);
     if (button && !button.hidden && !button.disabled) entries.push({ kind: "Action", label: button.textContent.trim(), where, go: () => button.click() });
   }
+  entries.push({ kind: "Action", label: "Keys", where: "Or press ?", go: openKeys });
   entries.push({ kind: "Action", label: "Search prospects", where: "Or press /", go: () => { showTab("radar"); $("radar-search").focus(); } });
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
@@ -3663,6 +3694,89 @@ function renderWorkSearch() {
     data.weeks.map((week) => workWeek(week, data)));
 }
 
+// ---- Help ----
+// The guide in docs/, served by the dashboard from the code it runs, so it matches that code and works offline. The
+// address names the page and a heading on it, as #help/prospects/adding-companies. A link from one page to another, or
+// to a heading, stays in Help. One to a file outside docs/, such as the project README, is left as text.
+
+let helpIndex = null;  // What /api/help said: the pages, and the version running.
+let helpOnShow = null;  // The page drawn, as /api/help/<name> sent it.
+let helpAt = "";  // The page and heading on show, for coming back to Help.
+
+function helpLink(href, from) {
+  const [file, heading] = String(href).split("#");
+  if (!file) return heading ? `#help/${from}/${heading}` : null;
+  const name = (file.match(/^(?:\.\/)?([a-z0-9-]+|README)\.md$/) || [])[1];
+  return name ? `#help/${name}${heading ? `/${heading}` : ""}` : null;
+}
+
+function helpAbout(about) {
+  const commit = about.commit ? ` · commit ${about.commit}` : "";
+  return [
+    h("p", { class: "muted" }, `Pyrite ${about.version}${commit}`),
+    about.latest ? h("details", { class: "help-latest" }, h("summary", {}, `What came in ${about.latest.heading}`),
+      h("div", { class: "prose markdown" }, markdown(about.latest.text, { below: 1 }))) : null,
+  ];
+}
+
+function drawHelpPages() {
+  const pages = helpIndex ? helpIndex.pages : [];
+  fill($("help-pages"), pages.map((p) => h("a", { href: `#help/${p.name}`,
+    ...(helpOnShow && helpOnShow.name === p.name ? { "aria-current": "page" } : {}) }, p.title)));
+  fill($("help-about"), helpIndex ? helpAbout(helpIndex) : []);
+}
+
+function helpScroll(heading) {
+  const target = heading && $("help-page").querySelector(`[data-heading="${CSS.escape(heading)}"]`);
+  if (target) target.scrollIntoView({ block: "start" });
+  else window.scrollTo(0, 0);
+}
+
+async function helpShow(at) {
+  const [name = "README", heading = ""] = String(at || "").split("/");
+  helpAt = heading ? `${name}/${heading}` : name;
+  try {
+    if (!helpIndex) {
+      helpIndex = await api("/api/help");
+      drawHelpPages();
+    }
+    if (!helpOnShow || helpOnShow.name !== name) {
+      helpOnShow = await api(`/api/help/${encodeURIComponent(name)}`);
+      fill($("help-page"), markdown(helpOnShow.text, { below: 0, link: (href) => helpLink(href, name) }));
+      drawHelpPages();
+    }
+    helpScroll(heading);
+  } catch (err) {
+    helpOnShow = null;
+    fill($("help-page"), h("p", { class: "muted" }, helpIndex && helpIndex.pages.length
+      ? `The guide has no page called ${name}.` : "This copy of Pyrite has no docs folder, so the guide can't be shown. "
+        + "It's on GitHub too, in the docs folder of github.com/3DTHNeal/pyrite."));
+    drawHelpPages();
+  }
+  return helpAt;
+}
+
+// ? lists the keys, from the guide's own table of them, so the two can't disagree.
+async function openKeys() {
+  if (document.querySelector("dialog[open]")) return;
+  fill($("keys-list"), h("p", { class: "muted" }, "Loading…"));
+  $("keys-dialog").showModal();
+  try {
+    const page = await api("/api/help/dashboard");
+    const part = (page.text.match(/^## Keys\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m) || [])[1];
+    fill($("keys-list"), part ? markdown(part, { below: 1, link: (href) => helpLink(href, "dashboard") })
+      : h("p", { class: "muted" }, "The guide's list of keys isn't in this copy of Pyrite."));
+  } catch (err) {
+    fill($("keys-list"), h("p", { class: "muted" }, "The guide's list of keys isn't in this copy of Pyrite."));
+  }
+}
+
+// The address Help's page will have, at once, while it loads.
+function helpSection(at) {
+  helpShow(at);
+  return helpAt;
+}
+
 // ---- Wiring ----
 
 // The views are named in the rail. Each is still called a tab in the code and the address, as it was.
@@ -3693,7 +3807,8 @@ function showTab(name, focus = false) {
   if (focus) tab.focus();
   const section = tab.dataset.tab === "profile" ? profileShow(rest.join("/"))
     : tab.dataset.tab === "settings" ? settingsShow(rest.join("/"))
-      : tab.dataset.tab === "pipeline" ? stageShow(stage) : "";
+      : tab.dataset.tab === "pipeline" ? stageShow(stage)
+        : tab.dataset.tab === "help" ? helpSection(rest.join("/")) : "";
   const hash = tab === tabs[0] ? "" : `#${tab.dataset.tab}${section ? `/${section}` : ""}`;
   // While a job's panel is open the address is the job's, and the tab's waits for the panel to close.
   if (openJobId) hashBeforeJob = hash;
@@ -3707,7 +3822,7 @@ function showTab(name, focus = false) {
 
 // Coming back to the Profile or Settings tab returns to the section you left it on.
 const tabTarget = (tab) => {
-  const at = { profile: profileAt, settings: settingsAt }[tab.dataset.tab];
+  const at = { profile: profileAt, settings: settingsAt, help: helpAt }[tab.dataset.tab];
   return at ? `${tab.dataset.tab}/${at}` : tab.dataset.tab;
 };
 
@@ -3773,6 +3888,9 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape" && !$("status-pop").hidden) {
     toggleStatus(false);
     $("status").focus();
+  } else if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+    e.preventDefault();
+    openKeys();
   } else if (e.key === "/" && !openJobId && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     e.preventDefault();
     showTab("radar");
@@ -3782,6 +3900,8 @@ document.addEventListener("keydown", (e) => {
 });
 
 $("palette-open").addEventListener("click", openPalette);
+$("keys-close").addEventListener("click", () => $("keys-dialog").close());
+$("help-keys").addEventListener("click", openKeys);
 $("palette-keys").textContent = ON_MAC ? "⌘K" : "Ctrl K";
 $("palette-open").title = `Find a job, a view or an action by name. ${ON_MAC ? "⌘K" : "Ctrl+K"} from anywhere`;
 $("palette-open").setAttribute("aria-keyshortcuts", ON_MAC ? "Meta+K" : "Control+K");

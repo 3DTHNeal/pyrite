@@ -229,7 +229,7 @@ function profileNeeds() {
     const step = profileSection(item.step);
     return h("li", { class: `profile-need ${item.severity}` },
       h("span", { class: "visually-hidden" }, item.severity === "bad" ? "Important: " : ""),
-      h("div", {}, h("b", {}, item.title), h("small", {}, item.detail)),
+      h("div", {}, h("b", {}, item.title), h("small", {}, withCode(item.detail))),
       step ? h("button", { class: `btn small${item.severity === "bad" ? " primary" : ""}`, type: "button", onclick: () => profileOpen(step) },
         profileOpenLabel(step)) : null);
   }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, "Nothing needs you."),
@@ -467,13 +467,13 @@ function profileFallback(step) {
     // Set on the Settings tab for good, so it's a way there rather than a section waiting for its editor.
     return h("div", { class: "stack profile-fallback" },
       h("p", {}, h("b", {}, "Now: "), step.summary),
-      h("p", {}, step.meanwhile),
+      h("p", {}, withCode(step.meanwhile)),
       h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => showTab(step.fallback) },
         `Open ${step.settings} on the Settings tab`)));
   }
   return h("div", { class: "stack profile-fallback" },
     h("p", {}, h("b", {}, "Now: "), step.summary),
-    h("div", { class: "callout info" }, h("b", {}, "This section's editor isn't built yet."), h("p", {}, step.meanwhile)),
+    h("div", { class: "callout info" }, h("b", {}, "This section's editor isn't built yet."), h("p", {}, withCode(step.meanwhile))),
     tab ? h("div", {}, h("button", { class: "btn", type: "button", onclick: () => showTab(step.fallback) }, `Open the ${tab} tab`)) : null);
 }
 
@@ -592,7 +592,7 @@ function renderProfileStep(root, step) {
   }
   const heading = h("h2", { tabindex: "-1" }, step.label);
   // A section without its own editor already says how to change it by hand, so only the others add that here.
-  const byHand = def && step.meanwhile ? h("p", { class: "muted" }, step.meanwhile) : null;
+  const byHand = def && step.meanwhile ? h("p", { class: "muted" }, withCode(step.meanwhile)) : null;
   fill(root, h("div", { class: "profile-step" },
     profileRail(step),
     h("div", { class: "profile-stage" },

@@ -38,6 +38,7 @@ from . import (
     facts,
     fill,
     gaps,
+    guide,
     launch,
     link,
     mail,
@@ -1153,6 +1154,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": str(err)}, 404)
             if path == "/api/update":
                 return self._json(update_state(load_config()))
+            if path == "/api/help":
+                return self._json(guide.view())
+            match = re.fullmatch(r"/api/help/([^/]+)", path)
+            if match:
+                return self._json(guide.page(match.group(1)))
             if path == "/api/alive":
                 return self._json({"server": SERVER_ID})
             if path == "/api/industries":

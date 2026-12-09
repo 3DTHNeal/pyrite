@@ -11,7 +11,7 @@ To use another port, such as for a second copy of Pyrite with its own workspace,
 port = 8790
 ```
 
-A rail down the left names every view: **To do** first, then **Pipeline** with each of its stages under it, **Prospects**, **Closed**, **Industries** and **Work search**, then the **Setup** views, **Profile**, **Facts**, **Sources** and **Settings**. Each shows a count where one helps, such as how many things need you beside To do, **Pipeline** opens the board with every stage side by side, and a stage under it opens that stage's own page ([The stage pages](#the-stage-pages)). To do also has the key numbers on one line beside its name, each with its detail in a tooltip. On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Track, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them.
+A rail down the left names every view: **To do** first, then **Pipeline** with each of its stages under it, **Prospects**, **Closed**, **Industries** and **Work search**, then the **Setup** views, **Profile**, **Facts**, **Sources** and **Settings**, and last **Help** ([Help](#help)). Each shows a count where one helps, such as how many things need you beside To do, **Pipeline** opens the board with every stage side by side, and a stage under it opens that stage's own page ([The stage pages](#the-stage-pages)). To do also has the key numbers on one line beside its name, each with its detail in a tooltip. On a narrow screen the rail becomes a strip of views across the top. When a window is too narrow for every column, Prospects moves Track, then Signals, then Posted under each title, as many as it takes to fit, so the Tailor and Pass buttons at the right never cover them.
 
 The bar along the top holds one line of status, **Go to**, **Add a posting**, and **Update available** when there is one, or **Restart to update** when the code has changed since the dashboard started ([Updating Pyrite](#updating-pyrite)). The status line says what's running, or when the boards were last read and how many problems there are, such as a failing source or a run that failed. When the page loads, it shows at once what it showed last time in this browser, and the status line says **Loading the latest** and how old that copy is, until the dashboard has worked out the page anew. That takes a few seconds after a restart. The copy is kept in the browser's storage for the dashboard's address, and clearing that site's data removes it. Click it for the whole story and the two run buttons. It names each failing source, up to three, with what went wrong, and **Open Sources** goes to the rest. It also says how many of the postings the boards list your filters leave out, and why, such as *1,100 by title, 60 by location and 20 below the score floor*, since "0 new" alone reads the same on a quiet day as when every title misses your role types. The Sources tab says the same for each board, in plain text rather than grey when a board's postings are all left out.
 
@@ -191,11 +191,16 @@ From a terminal, `pyrite relocate --taxes` lists Pyrite's table, `pyrite relocat
 
 The price levels don't ship with Pyrite. The first comparison downloads them from BEA, and each metro area's principal cities from the Census Bureau, about 200 KB in all, and keeps them in the workspace's `data/prices/rpp.json`. Without a network the first time, the panel says it couldn't get them, and Pyrite tries again within the hour. BEA publishes a new year each December, so a copy over 60 days old is looked for anew, and kept if the download fails. `pyrite relocate --refresh-prices` downloads them again now.
 
+## Help
+
+**Help**, at the foot of the rail, shows this guide: every page of `docs/`, read from the code the dashboard is running, so it matches that code and needs no network. The address names the page and a heading on it, as `#help/prospects/adding-companies`, and a link between pages stays in Help. Wherever the dashboard names a page, such as "See docs/mail.md", that's a link to it. Under the pages is the version running, the commit it started on, and what came in the latest release.
+
 ## Keys
 
 | Key | Where | Does |
 |---|---|---|
 | **Ctrl+K**, or **⌘K** on a Mac | Anywhere | Opens **Go to**, or closes it. In it, **↑** and **↓** choose and **Enter** goes |
+| **?** | Anywhere but a text box | Lists these keys. **Go to** offers them too, as **Keys** |
 | **/** | Anywhere but a text box | Opens Prospects with its search box ready to type in |
 | **J** and **K** | To do, the Pipeline board, a stage's page, Prospects or Closed, with no panel open | Moves down and up the list. **Enter** opens the one you're on. A folded group's items are skipped |
 | **J** and **K** | A job's panel | The next and previous job in the list you opened it from |
