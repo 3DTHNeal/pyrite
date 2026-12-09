@@ -1,15 +1,19 @@
-/* Ready to send: the list of drafts down the left, and the desk for the one picked beside it. The page measures its
-   own width, not the window's, since the rail takes a share of the window above 820px and none below. */
+/* Ready to send: the list of drafts down the left, and the desk for the one picked beside it. In one column the desk
+   comes first, so the draft to send next isn't below every other draft, and it's first in the page's order too, for
+   Tab and a screen reader. The page measures its own width, not the window's, since the rail takes a share of the
+   window above 820px and none below. */
 .ready-wrap { container-type: inline-size; }
-.ready-page { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 24px 28px; align-items: start; }
-.ready-page.alone { grid-template-columns: minmax(0, 880px); }
+.ready-page { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); grid-template-areas: "picker main"; gap: 24px 28px; align-items: start; }
+.ready-page.alone { grid-template-columns: minmax(0, 880px); grid-template-areas: "main"; }
 .ready-picker, .ready-main { min-width: 0; }
+.ready-picker { grid-area: picker; }
+.ready-main { grid-area: main; }
 /* The list stays in view below the top bar while the desk scrolls, so another draft is a click away from anywhere on
    the desk. It's kept short enough to clear the page's foot too, or at the bottom of the page its top would slide
    under the bar. Room is left for the focus ring. */
 .ready-picker { position: sticky; top: 68px; max-height: calc(100vh - 136px); overflow-y: auto; padding: 0 4px 4px 2px; }
 @container (max-width: 860px) {
-  .ready-page, .ready-page.alone { grid-template-columns: minmax(0, 1fr); }
+  .ready-page, .ready-page.alone { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "picker"; }
   .ready-picker { position: static; max-height: none; overflow: visible; }
 }
 
