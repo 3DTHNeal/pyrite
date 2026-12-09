@@ -4,6 +4,8 @@
 #   git config pyrite.denylist /path/to/your/workspace/profile/public-denylist.txt
 # With a denylist configured, a missing file blocks the push rather than skipping the check.
 # Lint and type check take a few seconds. The tests take minutes, so they're left to you and to CI.
+# The privacy check remembers the files that passed, in the clone's git folder, so after the first push it reads only
+# what's new. To have it read everything: python tools/check_public.py --no-cache --denylist <your denylist>
 # Python is the first of these that runs and is 3.11 or newer: `git config pyrite.python`, this checkout's .venv,
 # the main checkout's .venv (so a `git worktree` without one of its own still works), then python3 and python.
 root=$(git rev-parse --show-toplevel)
