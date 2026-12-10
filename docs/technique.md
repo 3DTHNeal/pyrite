@@ -68,17 +68,17 @@ So the assay has a probe, [`test_assay_probe.py`](../tools/tests/test_assay_prob
 | Invented numbers | 12 | 12 | 12 |
 | Outside links | 6 | 6 | 6 |
 | Invented skills and credentials (resume) | 7 | 7 | 7 |
-| Confidential names, disguised | 11 | 19 | 20 |
+| Confidential names, disguised | 11 | 20 | 20 |
 | Unsupported claims | 10 | 17 | 17 |
-| A real number at another scale | 7 | 11 | 12 |
+| A real number at another scale | 7 | 12 | 12 |
 | Multiples and fractions | 6 | 15 | 15 |
 | Titles built from real words (resume) | 1 | 5 | 5 |
 | The company applied to, as experience (resume) | 0 | 3 | 3 |
-| **All nine** | **60** | **95** | **97** |
+| **All nine** | **60** | **97** | **97** |
 
-The first run stopped 60 of 94. Every miss became a test, and the assay now stops 95 of 97, counting 3 lines added when the target company stopped approving its own name. The 2 left are listed under what it can miss in [the assay's page](assay.md): a name respelled with digits, and `212 K` with a space and no currency sign, where a K is as likely a temperature.
+The first run stopped 60 of 94. Every miss became a test, and the assay now stops all 97, counting 3 lines added when the target company stopped approving its own name. The last 2, a name respelled with digits and `212 K` with a space and no currency sign, were closed in the assay upstream (1.4) and came over with its mirror.
 
-The probe holds three more groups. 16 lines sit in limits the documentation already lists, such as a real number on the wrong claim, and all 16 get through, as documented. 4 true but derived lines are blocked on purpose, because the gate does no arithmetic: 42 s to 9 s doesn't approve "33 seconds".
+The probe holds three more groups. 16 lines sit in limits the documentation already lists, such as a real number on the wrong claim, and all 16 get through the example's fact bank, as documented. That one closes once a fact bank gives its facts ids and drafts cite them ([Binding numbers to facts](assay.md#binding-numbers-to-facts)): then 5 of its 6 lines are stopped, and the sixth, the right numbers in another unit (42 ms for 42 s), still gets through. `tools/tests/test_binding.py` measures it. 4 true but derived lines are blocked on purpose, because the gate does no arithmetic: 42 s to 9 s doesn't approve "33 seconds".
 
 **False alarms.** A catch rate means little without the cost in honest text. The probe runs 13 honest restatements of the fact bank and the example's 3 passing drafts, each checked whole against its own posting, and counts each one blocked as a false alarm. Today that's 0 of 16. The set is small and written by the same hand as the gate, so 0 says these lines pass, not that no true line is ever blocked; a false alarm found in use becomes a line here.
 

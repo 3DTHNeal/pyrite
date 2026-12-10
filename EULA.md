@@ -20,7 +20,7 @@ Pyrite never submits an application. You decide what to send, and you send it.
 
 Pyrite connects to services it doesn't control. Each has its own terms, and you're responsible for following them.
 
-- **Job boards.** Pyrite reads public feeds from Greenhouse, Lever and Ashby, and the JSON behind Workday's public careers pages. Read each site's terms and keep your request volume reasonable. Don't point Pyrite at a site whose terms forbid automated access.
+- **Job boards.** Pyrite reads the public listings Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor and Workable publish, and the JSON behind Workday's public careers pages. Read each site's terms and keep your request volume reasonable. Don't point Pyrite at a site whose terms forbid automated access.
 - **Workday autofill.** It's experimental and off by default. Some employers and sites don't allow automated form filling. Check before you turn it on, and don't use it to get around a CAPTCHA, a rate limit or any other control.
 - **Claude Code.** Drafting, triage, refreshes, interview prep and the Gmail connector run through Claude Code, under your own Anthropic account and Anthropic's terms. You pay for that usage. The cost estimates on the dashboard are estimates, not a bill.
 - **Mail.** Reply detection signs in to your mailbox with credentials you provide, read-only. You're responsible for keeping those credentials safe and for having the right to read that mailbox.
@@ -55,7 +55,7 @@ To the fullest extent the law allows, the authors and copyright holders aren't l
 
 ## 9. Trademarks
 
-Greenhouse, Lever, Ashby, Workday, LinkedIn, Gmail, Google, Claude, Claude Code, Anthropic, Microsoft Word and LibreOffice are trademarks of their owners. Pyrite names them only to say what it works with. It isn't affiliated with, endorsed by or sponsored by any of them. The companies and people in `example/` are fictional.
+Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable, Workday, LinkedIn, Gmail, Google, Claude, Claude Code, Anthropic, Microsoft Word and LibreOffice are trademarks of their owners. Pyrite names them only to say what it works with. It isn't affiliated with, endorsed by or sponsored by any of them. The companies and people in `example/` are fictional.
 
 ## 10. Contributions
 

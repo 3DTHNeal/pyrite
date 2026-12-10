@@ -909,3 +909,12 @@ textarea { width: 100%; resize: vertical; }
 /* The job the panel shows, beside a pinned panel. */
 #board .card.open-job { outline: 2px solid var(--accent); outline-offset: 1px; }
 #radar tr.open-job td, #archive tr.open-job td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+/* A draft's own text on its panel, and the boxes that edit it. */
+.draft-text summary { cursor: pointer; padding: 4px 0; }
+.draft-pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono); background: var(--surface-2); padding: 8px 12px; border-radius: 4px; max-height: 420px; overflow: auto; }
+.draft-edit { width: 100%; font: 12.5px/1.5 var(--mono); }
+.draft-lines > li { margin-bottom: 6px; }
+.rewrite-row { flex-wrap: wrap; }
+.rewrite-ask { flex: 1 1 100%; min-width: 0; }
+.answer-text { white-space: pre-wrap; }
