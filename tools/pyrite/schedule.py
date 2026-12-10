@@ -380,6 +380,11 @@ def _systemctl(*args: str) -> str:
     return _tool(["systemctl", "--user", *args])
 
 
+def _gui() -> str:
+    """This user's launchd domain. Only a Mac reaches it, where os.getuid exists."""
+    return f"gui/{os.getuid()}"  # type: ignore[attr-defined,unused-ignore]
+
+
 def _launchctl(*args: str) -> str:
     return _tool(["launchctl", *args])
 
@@ -440,7 +445,7 @@ def _launchd_view(run: dict[str, Any]) -> dict[str, Any]:
     loaded = True
     if ours is not None:
         try:
-            _launchctl("print", f"gui/{os.getuid()}/{LAUNCHD_PREFIX}{run['id']}")
+            _launchctl("print", f"{_gui()}/{LAUNCHD_PREFIX}{run['id']}")
         except ScheduleError:
             loaded = False
     elsewhere = []
@@ -476,7 +481,7 @@ def _launchd_set(run: dict[str, Any], at: str) -> None:
     }
     path = _agent(run)
     _refuse_hand_made_agent(path)
-    domain = f"gui/{os.getuid()}"
+    domain = _gui()
     _launchd_unload(f"{domain}/{label}")
     (Path.home() / "Library" / "Logs" / "Pyrite").mkdir(parents=True, exist_ok=True)
     _write(path, plistlib.dumps(agent))
@@ -514,7 +519,7 @@ def _launchd_unload(target: str) -> None:
 def _launchd_remove(run: dict[str, Any]) -> None:
     _refuse_hand_made_agent(_agent(run))
     # A failure here stops before the file goes, so an agent launchd still holds is never left without one.
-    _launchd_unload(f"gui/{os.getuid()}/{LAUNCHD_PREFIX}{run['id']}")
+    _launchd_unload(f"{_gui()}/{LAUNCHD_PREFIX}{run['id']}")
     _agent(run).unlink(missing_ok=True)
 
 

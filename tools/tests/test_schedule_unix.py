@@ -26,6 +26,7 @@ class Unix(unittest.TestCase):
                         mock.patch.object(schedule, "WINDOWS", False),
                         mock.patch.object(schedule, "_system", return_value=self.system),
                         mock.patch.object(schedule, "_unit_dir", return_value=self.dir),
+                        mock.patch.object(schedule, "_gui", return_value="gui/501"),
                         mock.patch.object(store, "IS_EXAMPLE", False),
                         mock.patch.object(schedule.subprocess, "run", side_effect=self.fake)):
             patcher.start()
@@ -64,7 +65,7 @@ class Launchd(Unix):
         self.assertEqual(agent["EnvironmentVariables"]["PYRITE_HOME"], str(store.ROOT))
         self.assertEqual(agent["WorkingDirectory"], str(store.CODE_ROOT))
         self.assertTrue(agent["StandardErrorPath"].endswith("Library/Logs/Pyrite/pan.log"))
-        self.assertIn(["launchctl", "bootstrap", f"gui/{schedule.os.getuid()}", str(path)], self.calls)
+        self.assertIn(["launchctl", "bootstrap", "gui/501", str(path)], self.calls)
         pan = {run["id"]: run for run in found["runs"]}["pan"]
         self.assertTrue(pan["set"])
         self.assertEqual(pan["time"], "05:15")
@@ -77,7 +78,7 @@ class Launchd(Unix):
         schedule.change({"run": "run", "action": "remove"})
         self.assertFalse((self.dir / "local.pyrite.run.plist").exists())
         self.assertTrue(other.exists())
-        self.assertIn(["launchctl", "bootout", f"gui/{schedule.os.getuid()}/local.pyrite.run"], self.calls)
+        self.assertIn(["launchctl", "bootout", "gui/501/local.pyrite.run"], self.calls)
         self.assertFalse(self.runs()["run"]["set"])
 
     def test_one_made_by_hand_is_named_and_left_alone(self):
@@ -130,8 +131,8 @@ class Systemd(Unix):
         self.assertTrue(timer.startswith(schedule.SYSTEMD_MARK))
         self.assertIn("OnCalendar=*-*-* 07:00:00", timer)
         self.assertIn("Persistent=true", timer)
-        self.assertIn(f'"PYRITE_HOME={store.ROOT}"', service)
-        self.assertIn(f'"{store.CODE_ROOT / "tools" / "pyrite.py"}" run', service)
+        self.assertIn(schedule._quote(f"PYRITE_HOME={store.ROOT}", command=False), service)
+        self.assertIn(f'{schedule._quote(str(store.CODE_ROOT / "tools" / "pyrite.py"))} run', service)
         self.assertIn(["systemctl", "--user", "daemon-reload"], self.calls)
         self.assertIn(["systemctl", "--user", "enable", "--now", "pyrite-daily-run.timer"], self.calls)
         run = {r["id"]: r for r in found["runs"]}["run"]

@@ -110,7 +110,7 @@ class PutBack(Workspace):
             backup.restore(self.root, old["name"])
 
     def test_the_demo_has_nothing_to_put_back(self):
-        with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root):
+        with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root.resolve()):
             with self.assertRaisesRegex(ValueError, "demo"):
                 backup.restore(self.root, "pyrite-20260101-000000-000000.db")
 
