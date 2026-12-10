@@ -64,7 +64,7 @@ class Launchd(Unix):
         self.assertEqual(agent["StartCalendarInterval"], {"Hour": 5, "Minute": 15})
         self.assertEqual(agent["EnvironmentVariables"]["PYRITE_HOME"], str(store.ROOT))
         self.assertEqual(agent["WorkingDirectory"], str(store.CODE_ROOT))
-        self.assertTrue(agent["StandardErrorPath"].endswith("Library/Logs/Pyrite/pan.log"))
+        self.assertEqual(Path(agent["StandardErrorPath"]), self.dir / "Library" / "Logs" / "Pyrite" / "pan.log")
         self.assertIn(["launchctl", "bootstrap", "gui/501", str(path)], self.calls)
         pan = {run["id"]: run for run in found["runs"]}["pan"]
         self.assertTrue(pan["set"])
