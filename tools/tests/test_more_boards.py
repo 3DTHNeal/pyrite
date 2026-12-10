@@ -141,7 +141,7 @@ class Readers(unittest.TestCase):
     def test_teamtailor_reads_its_rss_feed(self):
         with mock.patch.object(sources, "_request_bytes", return_value=TEAMTAILOR) as fetch:
             jobs = sources.fetch_teamtailor("acme", "Acme")
-        self.assertEqual(fetch.call_args.args[0], "https://acme.teamtailor.com/jobs.rss?per_page=100&offset=0")
+        self.assertEqual(fetch.call_args_list[0].args[0], "https://acme.teamtailor.com/jobs.rss?per_page=100&offset=0")
         [job] = jobs
         self.assertEqual((job.source_id, job.title, job.location, job.workplace),
                          ("5550001", "Robotics Software Engineer", "Stockholm, Sweden", "remote"))
@@ -376,3 +376,50 @@ class DemoWatchlist(Base):
         self.assertIsNotNone(row["last_ok"])
         self.assertLessEqual(found, row["last_ok"])
         self.assertLess(row["last_ok"], row["last_run"])
+
+
+class Hardening(unittest.TestCase):
+    """What the adversarial review found: keys written into search.toml by hand, short reads, and quoted declarations."""
+
+    def test_a_key_written_by_hand_cant_name_another_host_at_a_run(self):
+        for kind, key in (("recruitee", "169.254.169.254/latest/meta-data#"), ("teamtailor", "localhost:8080/admin?"),
+                          ("personio", "evil.test"), ("workday", "evil.test/x")):
+            spec = {"name": "X", "wd": "wd1", "site": "External"} if kind == "workday" else "X"
+            with self.subTest(kind):
+                self.assertNotEqual(discover.watch_problem(kind, key, spec), "")
+                with mock.patch.object(sources, "_request") as fetch, mock.patch.object(sources, "_request_bytes") as raw:
+                    self.assertFalse(discover.check_source(kind, key, spec)["ok"])
+                    result = discover._fetch_one((kind, key, spec), CFG, set(), set(), float("inf"))
+                fetch.assert_not_called()
+                raw.assert_not_called()
+                self.assertTrue(result["error"])
+        self.assertNotEqual(discover.watch_problem("workday", "acme", {"name": "X", "wd": "evil.test/", "site": "External"}), "")
+
+    def test_smartrecruiters_short_of_its_total_or_without_one_isnt_complete(self):
+        full = {"totalFound": 250, "content": [{"id": str(n), "name": "E"} for n in range(100)]}
+        with mock.patch.object(sources, "_request", side_effect=[full, {"totalFound": 250, "content": []}]):
+            self.assertFalse(sources.fetch_smartrecruiters("acme", "Acme").complete)
+        no_total = {"content": [{"id": str(n), "name": "E"} for n in range(100)]}
+        with mock.patch.object(sources, "_request", side_effect=[no_total, {"content": [{"id": "x", "name": "E"}]}]):
+            listing = sources.fetch_smartrecruiters("acme", "Acme")
+        self.assertEqual((len(listing), listing.complete), (101, True))
+
+    def test_teamtailor_reads_on_until_a_page_brings_nothing_new(self):
+        def page(ids):
+            items = "".join(f"<item><title>E</title><guid>{n}</guid><link>https://acme.teamtailor.com/jobs/{n}</link></item>" for n in ids)
+            return f"<rss><channel>{items}</channel></rss>".encode()
+        # Pages of 10, smaller than asked for, keep going; a feed that ignores the offset stops when nothing is new.
+        with mock.patch.object(sources, "_request_bytes", side_effect=[page(range(10)), page(range(10, 20)), page([])]) as fetch:
+            listing = sources.fetch_teamtailor("acme", "Acme")
+        self.assertEqual((len(listing), listing.complete), (20, True))
+        self.assertTrue(fetch.call_args_list[1].args[0].endswith("offset=10"))
+        with mock.patch.object(sources, "_request_bytes", return_value=page(range(5))):
+            self.assertEqual(len(sources.fetch_teamtailor("acme", "Acme")), 5)
+        nameless = b"<rss><channel><item><title>E</title></item></channel></rss>"
+        with mock.patch.object(sources, "_request_bytes", return_value=nameless):
+            self.assertEqual(len(sources.fetch_teamtailor("acme", "Acme")), 0)
+
+    def test_a_posting_that_quotes_a_doctype_doesnt_fail_its_board(self):
+        quoted = PERSONIO.replace(b"<p>C and Rust.</p>", b"<p>Write <!DOCTYPE html> pages.</p>")
+        with mock.patch.object(sources, "_request_bytes", return_value=quoted):
+            self.assertEqual(len(sources.fetch_personio("acme", "Acme")), 1)

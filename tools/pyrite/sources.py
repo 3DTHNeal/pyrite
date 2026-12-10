@@ -24,6 +24,7 @@ from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any, cast
+from xml.parsers import expat
 
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) job-search-pyrite/1.0"
 TIMEOUT = 60  # Per socket read, so slow but steady downloads still finish.
@@ -260,9 +261,23 @@ def _xml(url: str) -> ET.Element:
         text = _request_bytes(url, accept="application/xml, application/rss+xml, text/xml").decode("utf-8-sig")
     except UnicodeDecodeError as err:
         raise ValueError(f"The feed at {url} isn't UTF-8, which Pyrite reads.") from err
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", text, re.I):
-        raise ValueError(f"The feed at {url} declares its own entities, which Pyrite doesn't read.")
+    _refuse_declarations(text, url)
     return ET.fromstring(text)  # noqa: S314  Refused above: what defusedxml refuses, entities and a DTD.
+
+
+def _refuse_declarations(text: str, url: str) -> None:
+    """Raise ValueError if a feed declares a document type or entities. Expat reports a real declaration, never one
+    quoted inside a posting's text, so one posting that mentions <!DOCTYPE html> can't fail its whole board."""
+    def refuse(*_: Any) -> None:
+        raise ValueError(f"The feed at {url} declares its own entities, which Pyrite doesn't read.")
+
+    check = expat.ParserCreate()
+    check.StartDoctypeDeclHandler = refuse
+    check.EntityDeclHandler = refuse
+    try:
+        check.Parse(text, True)
+    except expat.ExpatError as err:
+        raise ValueError(f"The feed at {url} isn't well-formed XML: {err}") from err
 
 
 def _local(tag: str) -> str:
@@ -478,6 +493,7 @@ def fetch_smartrecruiters(company_id: str, company: str) -> Listing:
     for _ in range(MAX_PAGES):
         data = cast(dict[str, Any], _request(f"{base}?limit=100&offset={offset}"))
         content = data.get("content") or []
+        total = data.get("totalFound")
         for job in content:
             location = job.get("location") or {}
             postings.append(Posting(
@@ -486,7 +502,13 @@ def fetch_smartrecruiters(company_id: str, company: str) -> Listing:
                 "", "", job.get("releasedDate"),
             ))
         offset += len(content)
-        if not content or offset >= int(data.get("totalFound") or 0):
+        if isinstance(total, int) and not isinstance(total, bool):
+            if offset >= total:
+                return Listing(postings)
+            if not content:
+                # An empty page short of the total: the rest weren't read, so they aren't taken as closed.
+                return Listing(postings, complete=False)
+        elif len(content) < 100:
             return Listing(postings)
     return Listing(postings, complete=False)
 
@@ -562,15 +584,20 @@ def _rss_date(text: str) -> str | None:
 
 
 def fetch_teamtailor(subdomain: str, company: str) -> Listing:
-    """A Teamtailor careers site's jobs, from the RSS feed it publishes for them, 100 at a time."""
+    """A Teamtailor careers site's jobs, from the RSS feed it publishes for them, a page at a time until a page brings
+    nothing new. That holds whatever size of page the feed sends, and stops if it ignores the offset."""
     key = f"teamtailor:{subdomain}"
     postings: list[Posting] = []
-    for page in range(MAX_PAGES):
-        root = _xml(f"https://{subdomain}.teamtailor.com/jobs.rss?per_page=100&offset={page * 100}")
-        items = list(root.iter("item"))
-        for item in items:
+    seen: set[str] = set()
+    for _ in range(MAX_PAGES):
+        root = _xml(f"https://{subdomain}.teamtailor.com/jobs.rss?per_page=100&offset={len(seen)}")
+        before = len(seen)
+        for item in root.iter("item"):
             link = _child_text(item, "link")
             ident = _child_text(item, "guid") or link
+            if not ident or ident in seen:
+                continue
+            seen.add(ident)
             places = [_place(_child_text(place, "city"), _child_text(place, "country"))
                       for place in item.iter() if _local(place.tag) == "location"]
             remote = _child_text(item, "remoteStatus").lower()
@@ -582,7 +609,7 @@ def fetch_teamtailor(subdomain: str, company: str) -> Listing:
                 key, ident, company, title, " | ".join(dict.fromkeys(filter(None, places))), workplace, link,
                 description, find_comp(description, title), _rss_date(_child_text(item, "pubDate")),
             ))
-        if len(items) < 100:
+        if len(seen) == before:
             return Listing(postings)
     return Listing(postings, complete=False)
 

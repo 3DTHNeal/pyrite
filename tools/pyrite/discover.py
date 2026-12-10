@@ -87,8 +87,13 @@ def watched_status(conn, cfg: dict[str, Any], demo: bool | None = None) -> list[
 def watch_problem(kind: str, ident: str, spec) -> str:
     """What's wrong with how one watched company is written in search.toml, or "" if nothing is. Workday needs a
     table of three settings, and the other boards a name, so the one written the other's way says which it needs."""
+    # A key that would put another host into its feed's address is refused at every run, not only on the Profile tab.
+    if kind in SUBDOMAIN_KINDS and not WORKDAY_TENANT.fullmatch(ident):
+        return board_problem(kind, ident)
     if kind == "workday":
         if isinstance(spec, dict) and all(isinstance(spec.get(key), str) and spec[key].strip() for key in ("name", "wd", "site")):
+            if not WORKDAY_TENANT.fullmatch(ident) or not WORKDAY_WD.fullmatch(spec["wd"]):
+                return board_problem(kind, ident, spec["wd"], spec["site"])
             return ""
         return (f"[watch.workday] {ident} in profile/search.toml needs a name, wd and site, written as "
                 f'{ident} = {{ name = "Company", wd = "wd1", site = "External" }}, with the wd and site from its careers page address.')
