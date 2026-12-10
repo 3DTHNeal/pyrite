@@ -901,10 +901,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
     # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
     job["draft_text"] = drafts.texts(job)
+    job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # The application's own questions and the answers that passed the assay, read-only once sent.
-    job["answers"] = answers.panel(job)
+    job["answers"] = answers.panel(job, cfg)
     job["answers_run"] = answers.states(conn).get(job_id)
     job["can_answer"] = answers.refusal(conn, job) is None
     # Offered even without an application folder, so the button can say what's missing.

@@ -46,6 +46,17 @@ class CheckAnswer(unittest.TestCase):
         errors, _ = self.check("I managed a team of 7 firmware and test engineers, and hired 4 of them.")
         self.assertEqual(errors, [])
 
+    def test_a_skill_only_the_posting_names_blocks(self):
+        errors, _ = checks.check_text("I have built AUTOSAR stacks in Rust.", "answer", CFG, support.SOURCES, "Acme",
+                                      "Staff Firmware Engineer", posting="Kubernetes, Rust and AUTOSAR")
+        self.assertTrue(errors)
+
+    def test_an_answer_is_bound_to_the_facts_it_cites(self):
+        from test_binding import FACTS
+        errors, _ = checks.check_text("I managed a team of 212 engineers. [#team]", "answer", CFG, support.SOURCES, "Acme",
+                                      "Staff Firmware Engineer", facts=FACTS)
+        self.assertTrue(errors)
+
     def test_an_invented_number_or_term_or_confidential_name_blocks(self):
         for text in ("I managed a team of 40 engineers.", f"I led the {CONFIDENTIAL} program.", "I ran our Kubernetes clusters."):
             with self.subTest(text):
@@ -119,7 +130,7 @@ class DraftAnswers(ClaudeRun):
             answers.save_questions(self.conn, self.job, WHY)
         with self.assertRaisesRegex(ValueError, "sent"):
             answers.begin(self.conn, self.job)
-        self.assertEqual(server.job_detail(self.conn, self.job, CFG)["answers"]["questions"][0]["answer"], "I like robots.")
+        self.assertEqual(answers.load(self.folder)["questions"][0]["answer"], "I like robots.")
 
     def test_changing_the_questions_keeps_the_answers_to_those_unchanged(self):
         self.fake(answered("I like robots.", "A team of 7."))
@@ -127,6 +138,24 @@ class DraftAnswers(ClaudeRun):
         answers.save_questions(self.conn, self.job, f"{TEAM}\nDescribe a release you owned.")
         items = answers.load(self.folder)["questions"]
         self.assertEqual([item["answer"] for item in items], ["A team of 7.", ""])
+
+    def test_citations_are_dropped_from_a_saved_answer(self):
+        self.fake(answered("I like robots.", "A team of 7 firmware and test engineers. [#team]"))
+        with mock.patch.object(checks, "fact_bank", return_value=""):
+            self.assertTrue(self.run_answers())
+        self.assertEqual(answers.load(self.folder)["questions"][1]["answer"], "A team of 7 firmware and test engineers.")
+
+    def test_answers_checked_against_older_sources_stop_counting(self):
+        self.fake(answered("I like robots.", "A team of 7."))
+        self.assertTrue(self.run_answers())
+        self.assertTrue(answers.passing(self.folder, CFG))
+        facts = self.root / "profile" / "facts.md"
+        facts.write_text(facts.read_text(encoding="utf-8") + "\n- A new fact\n", encoding="utf-8")
+        with mock.patch.object(checks, "ROOT", self.root):
+            self.assertEqual(answers.passing(self.folder, CFG), {})
+            shown = answers.panel(store.get_job(self.conn, self.job), CFG)
+        self.assertTrue(shown["stale"])
+        self.assertFalse(shown["questions"][0]["ok"])
 
     def test_the_button_starts_a_worker_and_the_command_line_parses(self):
         signed_in = subprocess.CompletedProcess([], 0, stdout='{"loggedIn": true}', stderr="")
@@ -143,7 +172,7 @@ class DraftAnswers(ClaudeRun):
         self.fake(answered("I like robots.", "A team of 7."))
         self.assertTrue(self.run_answers())
         self.assertIn("A team of 7.", "\n".join(answers.sheet_lines(self.folder)))
-        own = answers.passing(self.folder)
+        own = answers.passing(self.folder, CFG)
         self.assertEqual(workday.own_answer("What’s the largest team you’ve managed?*", own), "A team of 7.")
         self.assertIsNone(workday.own_answer("What's the largest budget you've managed?", own))
         self.assertIn("own_answers", fill.structure([], self.folder, "Acme", "Engineer", ""))

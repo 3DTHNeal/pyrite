@@ -73,6 +73,13 @@ class EditDraft(ClaudeRun):
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), bad)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
 
+    def test_an_edit_begun_on_an_older_draft_is_refused(self):
+        base = self.detail()["draft_hash"]["resume"]
+        (self.folder / "resume.md").write_text(self.draft + "\n- Claude rewrote this.\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            drafts.save(self.conn, CFG, self.job, {"resume": self.draft, "base": {"resume": base}})
+        self.assertIn("Claude rewrote this", (self.folder / "resume.md").read_text(encoding="utf-8"))
+
     def test_refused_while_a_refresh_runs(self):
         refresh.begin(self.conn, self.job)
         self.assertFalse(self.detail()["can_edit"])
@@ -193,6 +200,30 @@ class RefreshKinds(ClaudeRun):
         self.assertIn("not all of", self.prompts[1])
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft)
         self.assertEqual((self.folder / "notes.md").read_text(encoding="utf-8"), "old notes")
+
+    def test_draft_again_sends_its_own_blocked_draft_back_with_the_findings(self):
+        bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        answer = (f'<document name="resume.md">\n{bad}</document>\n<document name="cover-letter.md">\n{LETTER}</document>\n'
+                  '<document name="notes.md">\nNotes.\n</document>\nDone.')
+        good = answer.replace(f"- Built {CONFIDENTIAL} tooling.\n", "")
+        self.claude(subprocess.CompletedProcess([], 0, stdout=answer, stderr=""), subprocess.CompletedProcess([], 0, stdout=good, stderr=""))
+        self.assertTrue(self.start(refresh.AGAIN_KIND))
+        self.assertNotIn("### `applications/acme/resume.md`", self.prompts[0])
+        self.assertIn("### `applications/acme/resume.md`", self.prompts[1])
+
+    def test_a_failed_run_leaves_a_sent_folder_as_it_is(self):
+        self.writes = "cover-letter.md"
+        bad = LETTER + f"\nI built {CONFIDENTIAL}.\n"
+
+        def fake(cmd, input=None, **kw):
+            self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.job))
+            self.conn.commit()
+            return subprocess.CompletedProcess(cmd, 0, stdout=f'<document name="cover-letter.md">\n{bad}</document>\nDone.', stderr="")
+        (self.folder / "cover-letter.md").write_text(LETTER + "\nSent as this.\n", encoding="utf-8")
+        with mock.patch.object(claude_code, "run_process", side_effect=fake), \
+                mock.patch.object(refresh, "_put_back", side_effect=AssertionError("put back after sending")):
+            refresh.begin(self.conn, self.job, refresh.LETTER_KIND)
+            self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
 
     def test_the_tool_sentences_draft_again_drops_are_in_tailor_md(self):
         text = (refresh.HERE / "tailor.md").read_text(encoding="utf-8")

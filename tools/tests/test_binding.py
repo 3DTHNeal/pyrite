@@ -113,6 +113,29 @@ class Binding(unittest.TestCase):
         self.assertTrue(any("team" in e and "more than one" in e for e in errors), errors)
 
 
+    def test_a_headline_or_a_line_like_contact_isnt_exempt(self):
+        for line in ("= Managed 212 engineers", "@ Managed a team of 212 engineers", "### Managed a team of 212 engineers"):
+            with self.subTest(line):
+                self.assertTrue(resume_errors(cite_all(RESUME) + line + "\n"), line)
+
+    def test_abbreviations_dont_end_a_sentence(self):
+        for line in ("- Wrote firmware for 1,400 warehouse robots, e.g. motor control. [#fleet]",
+                     "- Ran 212 automated tests, i.e. one per requirement, on every merge. [#hil-bench]",
+                     "- Cut boot time from 42 s to 9 s vs. the old loader. [#boot]"):
+            with self.subTest(line):
+                self.assertEqual(resume_errors(cite_all(RESUME) + line + "\n"), [])
+
+    def test_each_sentence_of_a_bullet_cites_its_own(self):
+        line = "- Ran 212 automated tests. Cut boot time from 42 s to 9 s. [#hil-bench] [#boot]"
+        self.assertTrue(resume_errors(cite_all(RESUME) + line + "\n"))
+
+    def test_locate_points_at_a_wrong_citation(self):
+        text = cite_all(RESUME) + "- Managed a team of 212 engineers. [#team]\n"
+        errors = resume_errors(text)
+        marks = checks.locate(text, errors)
+        self.assertEqual([m["line"] for m in marks], [len(text.splitlines())])
+
+
 class CitationsArentPrinted(unittest.TestCase):
     def test_the_builder_and_the_assay_drop_the_same_citations(self):
         self.assertEqual(build_resume.CITATION.pattern, checks.CITATION.pattern)

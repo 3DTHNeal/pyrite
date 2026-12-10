@@ -96,9 +96,18 @@ def load(folder: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) and isinstance(data.get("questions"), list) else {"questions": []}
 
 
-def passing(folder: Path) -> dict[str, str]:
-    """Each answer that passed, by its question."""
-    return {item["question"]: item["answer"] for item in load(folder)["questions"] if item.get("ok") and item.get("answer")}
+def stale(data: dict[str, Any], cfg: dict[str, Any] | None = None) -> list[str]:
+    """The sources or rules that changed since the answers were checked, so a pass no longer vouches for them."""
+    from .store import load_config
+    return checks.sources_changed(cfg or load_config(), data.get("checked_sources"))
+
+
+def passing(folder: Path, cfg: dict[str, Any] | None = None) -> dict[str, str]:
+    """Each answer that passed, by its question, and none if your sources changed since they were checked."""
+    data = load(folder)
+    if stale(data, cfg):
+        return {}
+    return {item["question"]: item["answer"] for item in data["questions"] if item.get("ok") and item.get("answer")}
 
 
 def _write(folder: Path, data: dict[str, Any], job) -> None:
@@ -132,14 +141,15 @@ def save_questions(conn, job_id: int, text: Any) -> list[dict[str, Any]]:
         raise ValueError(problem)
     asked = parse_questions(text)
     folder = ROOT / job["app_folder"]
-    before = {_key(item["question"]): item for item in load(folder)["questions"]}
+    data = load(folder)
+    before = {} if stale(data) else {_key(item["question"]): item for item in data["questions"]}
     items = []
     for question in asked:
         old = before.get(_key(question["question"])) or {}
         keep = bool(old.get("ok")) and old.get("limit") == question["limit"]
         items.append({**question, "answer": old.get("answer", "") if keep else "", "ok": keep,
                       "errors": [], "warnings": old.get("warnings", []) if keep else []})
-    _write(folder, {"questions": items}, job)
+    _write(folder, {"questions": items, "checked_sources": data.get("checked_sources")}, job)
     return items
 
 
@@ -201,7 +211,8 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
         claude = claude or find_claude()
         if not claude:
             raise ClaudeFailed("Claude Code wasn't found on this PC.")
-        sources, record, _ = checks._sealed_sources(cfg)
+        sources, record, prints = checks._sealed_sources(cfg)
+        data["checked_sources"] = prints
         posting = job["description"] or checks.saved_posting(folder)
         deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
         for _ in range(ATTEMPTS):
@@ -225,7 +236,9 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                     continue
                 errors, warnings = _check(answer, item, job, cfg, sources, record, posting)
                 feedback[number] = errors
-                item.update(ok=not errors, errors=errors, warnings=warnings, answer="" if errors else answer)
+                # Citations of facts are for the check: the answer is pasted into a form as it's saved.
+                item.update(ok=not errors, errors=errors, warnings=warnings,
+                            answer="" if errors else checks.without_citations(answer).strip())
             _write(folder, data, job)
     except Exception as err:  # Anything uncaught would leave the panel saying "drafting" until the run counts as dead.
         conn.rollback()
@@ -245,19 +258,23 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
 FENCE_TAGS = re.compile(r"</?answer\b[^>]*>", re.I)
 
 
-def panel(job) -> dict[str, Any] | None:
-    """What the job's panel shows: each question, with its answer only if that answer passed."""
+def panel(job, cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """What the job's panel shows: each question, with its answer only if that answer passed against your sources as
+    they are now. Once sent, the answers are the record of what went, so they're shown as they were."""
     if not job["app_folder"]:
         return None
     folder = ROOT / job["app_folder"]
-    items = load(folder)["questions"]
+    data = load(folder)
+    changed = [] if job["applied_at"] else stale(data, cfg)
+    items = [{**item, "ok": False, "errors": [f"Checked before {', '.join(changed)} changed. Draft it again."]}
+             if changed and item.get("ok") else item for item in data["questions"]]
     def pasted(item: dict[str, Any]) -> str:
         limit = item.get("limit") or {}
         return item["question"] + (f" ({limit['words']} words)" if "words" in limit else f" ({limit['chars']} characters)" if "chars" in limit else "")
     return {"questions": [{"question": item["question"], "limit": limit_text(item.get("limit")), "pasted": pasted(item),
                            "answer": item["answer"] if item.get("ok") else "", "ok": bool(item.get("ok")),
                            "errors": item.get("errors") or [], "warnings": item.get("warnings") or []} for item in items],
-            "file": f"{job['app_folder']}/{RECORD}" if (folder / RECORD).exists() else ""}
+            "file": f"{job['app_folder']}/{RECORD}" if (folder / RECORD).exists() else "", "stale": bool(changed)}
 
 
 def sheet_lines(folder: Path) -> list[str]:

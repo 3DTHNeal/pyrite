@@ -44,7 +44,7 @@ def uncommented(text: str) -> str:
 
 # A fact's id, at the end of its line, so a text can cite the fact behind a figure: `- Bench with 212 tests {#hil-bench}`.
 # An id names a fact and states nothing, so it approves no word or number.
-FACT_ID = re.compile(r"[ \t]*\{#([a-z0-9][a-z0-9-]{0,40})\}[ \t]*$", re.M)
+FACT_ID = re.compile(r"[ \t]*\{#([a-z0-9][a-z0-9-]{0,40})\}[ \t]*(?=\r?$)", re.M)
 
 
 def without_ids(text: str) -> str:

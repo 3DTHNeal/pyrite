@@ -341,6 +341,9 @@ def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
 CITATION = re.compile(r"[ \t]*\[#([a-z0-9][a-z0-9-]{0,40})\]")
 FACTS_FILE = "profile/facts.md"
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# A full stop that ends a word like these doesn't end the sentence: "the U.S. and Canada", "i.e. one per requirement".
+ABBREVIATION = re.compile(r"(?:\b(?:[A-Za-z]\.){1,3}|\b(?:vs|etc|approx|incl|req|no|nos|inc|co|corp|ltd|jr|sr|dr|mr|mrs|ms|st|dept"
+                          r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|fig|est|cf|al)\.)$", re.I)
 LEADING_CITATIONS = re.compile(r"(?:[ \t]*\[#[a-z0-9][a-z0-9-]{0,40}\])+[ \t]*")
 # What a sentence may hold without citing a fact: dates and years measure nothing.
 UNCITED_KINDS = ("date", "day", "year")
@@ -357,8 +360,15 @@ def fact_bank(cfg: dict[str, Any]) -> str:
 
 def _sentences(line: str) -> list[str]:
     """A line's sentences, each with the citations written after it, as in "Ran 212 tests. [#hil-bench]"."""
+    pieces: list[str] = []
+    start = 0
+    for match in SENTENCE_END.finditer(line):
+        if not ABBREVIATION.search(line[start:match.start()]):
+            pieces.append(line[start:match.start()])
+            start = match.end()
+    pieces.append(line[start:])
     parts: list[str] = []
-    for part in SENTENCE_END.split(line):
+    for part in pieces:
         # Citations that open a part came after the full stop before them, so they belong to the sentence before.
         leading = LEADING_CITATIONS.match(part)
         if parts and leading and leading.end():
@@ -381,7 +391,7 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
               for name in binding.duplicate_ids(facts)]
     for row in text.splitlines():
         line = row.strip()
-        if not line or line.startswith(("#", "@ ", "= ")) or (contact_line and without_citations(line) == contact_line):
+        if not line or (contact_line and without_citations(line).strip() == contact_line):
             continue
         for sentence in _sentences(line):
             cited = list(dict.fromkeys(CITATION.findall(sentence)))
@@ -491,15 +501,14 @@ def check_text(
 
     errors += title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", guard, label, kind, title)
 
-    if kind != "answer":
-        def set_aside_text(sentence: str) -> str:
-            sentence = set_aside(set_aside(sentence, title), company)
-            if kind == "letter":
-                sentence = _set_aside_requisitions(DATE_LINE.sub(" ", sentence), requisition or [])
-            for span in disclaimed:
-                sentence = sentence.replace(span, " ")
-            return sentence
-        errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text)
+    def set_aside_text(sentence: str) -> str:
+        sentence = set_aside(set_aside(sentence, title), company)
+        if kind == "letter":
+            sentence = _set_aside_requisitions(DATE_LINE.sub(" ", sentence), requisition or [])
+        for span in disclaimed:
+            sentence = sentence.replace(span, " ")
+        return sentence
+    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text)
 
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
@@ -516,9 +525,6 @@ def check_text(
     allowed |= {w.lower() for w in guard.get("ordinary_words", [])}
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
     novel = _novel_terms(plain, vocab, allowed)
-    if kind == "answer":
-        # A question's answer may speak to the posting in its words, but a term from nowhere is a claim with no source.
-        novel = [term for term in novel if not posting or term.lower() not in posting.lower()]
     if novel:
         message = f"{label} names terms not in your approved sources: {', '.join(novel[:15])}"
         if kind in ("resume", "answer"):
@@ -528,7 +534,8 @@ def check_text(
     borrowed = _borrowed_terms(plain, posting, vocab, allowed, novel) if posting else []
     if borrowed:
         message = f"{label} repeats terms from the posting that aren't in your approved sources: {', '.join(borrowed[:15])}"
-        if kind == "resume":
+        # An answer is typed into the form as it is, so a term only the posting uses is a claim, as on a resume.
+        if kind in ("resume", "answer"):
             errors.append(message + fix)
         else:
             warnings.append(message)
@@ -982,7 +989,8 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
 
 # What a finding quotes: a repr in quotes, or the list after its last colon. Words this short or this common would
 # mark lines that only happen to hold them.
-QUOTED = re.compile(r"'([^'\n]{2,})'|\"([^\"\n]{2,})\"")
+# A quote opens away from a word and closes before a non-word, so the apostrophe of "doesn't" opens nothing.
+QUOTED = re.compile(r"(?<!\w)'([^\n]{2,}?)'(?!\w)|(?<!\w)\"([^\n]{2,}?)\"(?!\w)")
 LISTED = re.compile(r":\s+([^:]+?)(?:\.\s|\.$|$)")
 LOCATE_MIN = 2
 LOCATE_WHOLE = 40

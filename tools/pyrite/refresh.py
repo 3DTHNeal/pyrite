@@ -12,7 +12,7 @@ goes back. State lives in the job's events, so no schema change was needed.
 """
 import time
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -208,15 +208,17 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", unusable: boo
     kind = KINDS[which]
     if which == AGAIN_KIND:
         text = _again_text(folder, cfg)
-        # The draft on file is what missed, so it isn't given: only the masters, the posting and the profile.
-        text += claude_code.files_section(ROOT, folder, ())
+        # The draft on file is what missed, so the first try isn't given it: only the masters, the posting and the
+        # profile. A retry or a polish works on what the last try wrote, so it's given that.
+        text += claude_code.files_section(ROOT, folder, (DRAFT, LETTER, NOTES) if feedback or polish else ())
         today = date.today()
         text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
     else:
         text = (HERE / kind.instructions).read_text(encoding="utf-8").replace("{folder}", folder)
         given = (DRAFT, LETTER, NOTES) if which == LETTER_KIND else (DRAFT, NOTES)
         text += claude_code.files_section(ROOT, folder, given)
-        text += claude_code.job_line(job) + f"Today is {datetime.now().date().isoformat()}.\n"
+        today = date.today()
+        text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
     if ask:
         text += _your_line(ask)
     if feedback:
@@ -337,12 +339,17 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
     except Exception as err:  # Anything uncaught here would leave the dashboard saying "refreshing" for 25 minutes.
         rewritten = any(not path.exists() or path.read_bytes() != kept[path] for path in kept) or any(
             path.exists() for path in files if path not in kept)
-        _put_back(files, kept)
         conn.rollback()
+        job = get_job(conn, job_id)
+        if job["applied_at"]:
+            # Sent meanwhile: the folder is now the record of what went, whatever it holds, so nothing is put back.
+            log_event(conn, job_id, FAILED, f"{err} You sent this application during the run, so its folder was left as it was."[:1500])
+            conn.commit()
+            return False
+        _put_back(files, kept)
         detail = f"{err} The earlier draft is still in place."
         try:
-            job = get_job(conn, job_id)
-            if rewritten and job["status"] in REFRESHABLE and not job["applied_at"]:
+            if rewritten and job["status"] in REFRESHABLE:
                 finish_job(conn, cfg, job_id)
         except Exception as rebuild:
             detail += f" Its documents couldn't be rebuilt: {rebuild}"

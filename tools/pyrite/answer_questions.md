@@ -16,7 +16,8 @@ Every file you need is included in full under "The files": the fact bank, the ru
 
 - Answer the question asked, in the first sentence. Then give one or two concrete pieces of evidence from the record, with the numbers as the fact bank has them.
 - A question about why this employer may name the company and what the posting says about it, and nothing the posting doesn't say.
-- Use only titles the candidate held, as their role headings write them, and no skill, tool or product the fact bank, the approved terms, the model documents or the posting doesn't name.
+- Use only titles the candidate held, as their role headings write them, and no skill, tool or product that the fact bank, the approved terms or the model documents don't name. The posting naming one doesn't make it the candidate's: the checker blocks it.
+- **Cite the fact behind each number** when the facts in `profile/facts.md` end with ids such as `{#hil-bench}`: put `[#hil-bench]` right after each sentence that uses a number, for the fact that states that very number. Pyrite checks them and takes them out before the answer is shown. With no ids, cite nothing.
 - **Voice:** first person, plain verbs, no em dashes, none of "spearheaded, leveraged, orchestrated, honed, streamlined, results-driven", no "I am excited".
 
 ## When you're done

@@ -5,6 +5,7 @@ the boxes, and points at the lines each finding quotes. Saving writes the files 
 only if what's on disk passes, as with every other way a draft changes. A sent job's documents are a record, so they
 can't be edited at all.
 """
+import hashlib
 from typing import Any
 
 from . import checks, refresh, tasks
@@ -31,6 +32,11 @@ def texts(job) -> dict[str, str | None]:
         if path.exists():
             found[kind] = path.read_bytes().decode("utf-8", errors="replace")
     return found
+
+
+def hashes(found: dict[str, str | None]) -> dict[str, str]:
+    """A digest of each document as the page was given it, so a save can tell that the file changed under the edit."""
+    return {kind: hashlib.sha256(text.encode("utf-8")).hexdigest() for kind, text in found.items() if text is not None}
 
 
 def refusal(conn, job) -> str | None:
@@ -91,13 +97,37 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
     """Write your edit and check the draft again, as `pyrite finish` does. The edit stays on file whatever the verdict,
     since it's your own: a blocked one shows as blocked, with what to fix. The file from before is kept beside it."""
-    job = get_job(conn, job_id)
-    problem = refusal(conn, job)
-    if problem:
-        raise ValueError(problem)
-    given = _given(job, body)
-    if not given:
-        raise ValueError("Nothing to save: send the resume, the cover letter or both.")
+    # Claimed as a refresh is, so a rewrite started from another tab waits until the edit is on disk and then sees it.
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        job = get_job(conn, job_id)
+        problem = refusal(conn, job)
+        if problem:
+            raise ValueError(problem)
+        given = _given(job, body)
+        if not given:
+            raise ValueError("Nothing to save: send the resume, the cover letter or both.")
+        base = body.get("base")
+        if isinstance(base, dict):
+            now = hashes(texts(job))
+            moved = [FILES[kind] for kind in given if isinstance(base.get(kind), str) and base[kind] != now.get(kind)]
+            if moved:
+                raise ValueError(f"{' and '.join(moved)} changed since you opened the editor, for instance by a refresh, so "
+                                 "your edit wasn't saved over it. Copy what you need from the box, then Cancel and edit again.")
+        changed = _write(job, given)
+        if changed:
+            log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
+    except Exception:
+        conn.rollback()
+        raise
+    conn.commit()
+    report = finish_job(conn, cfg, job_id)
+    conn.commit()
+    return report
+
+
+def _write(job, given: dict[str, str]) -> list[str]:
     folder = ROOT / job["app_folder"]
     changed = []
     for kind, text in given.items():
@@ -108,8 +138,4 @@ def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[s
         (folder / PREVIOUS[kind]).write_bytes(before)
         path.write_text(text, encoding="utf-8", newline="\n")
         changed.append(FILES[kind])
-    if changed:
-        log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
-    report = finish_job(conn, cfg, job_id)
-    conn.commit()
-    return report
+    return changed

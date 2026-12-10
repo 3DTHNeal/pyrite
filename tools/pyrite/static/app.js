@@ -2965,7 +2965,8 @@ function answersBlock(job) {
 
 // The draft's own text, so it can be read against the posting without opening the PDF, and edited while it's a draft.
 // Which panels are open for editing. It outlives a redraw of the panel, and the boxes' text is kept as drafts are.
-const editingDrafts = new Set();
+// The documents' digests when the editor opened, so a save can't land on a draft a refresh rewrote meanwhile.
+const editingDrafts = new Map();
 let draftCheckTimer = null;
 const DRAFT_FILES = { resume: "resume.md", letter: "cover-letter.md" };
 
@@ -2976,7 +2977,7 @@ function draftBlock(job) {
   const doc = (label, body) => (body ? h("details", { class: "draft-text" }, h("summary", {}, label), h("pre", { class: "draft-pre" }, body)) : null);
   const edit = job.can_edit ? h("div", { class: "row" }, h("button", { class: "btn", type: "button",
     title: "Change the resume or letter here. Saving rebuilds the documents and checks them again.",
-    onclick: () => { editingDrafts.add(job.id); openJob(job.id); } }, "Edit")) : null;
+    onclick: () => { editingDrafts.set(job.id, job.draft_hash || {}); openJob(job.id); } }, "Edit")) : null;
   return h("div", {}, h("h3", {}, "The draft"), doc("Resume", text.resume), doc("Cover letter", text.letter), edit,
     job.frozen ? h("p", { class: "muted" }, "Sent, so it can't be edited: these files are the record of what went out.") : null);
 }
@@ -3028,11 +3029,12 @@ function draftEditor(job) {
   }
   const saves = Object.keys(boxes).map((kind) => `${kind}Edit`);
   const save = async () => {
+    const base = editingDrafts.get(job.id) || {};
     editingDrafts.delete(job.id);
     try {
-      await act(job.id, { action: "edit_draft", ...edits() }, saves);
+      await act(job.id, { action: "edit_draft", base, ...edits() }, saves);
     } catch (err) {
-      editingDrafts.add(job.id);
+      editingDrafts.set(job.id, base);
       fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't save the draft"), h("p", {}, err.message)));
       $("refresh-error").scrollIntoView({ block: "nearest" });
     }
