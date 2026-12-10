@@ -1329,6 +1329,8 @@ class FakeProvider(FakeImap):
         return "OK", [f'({self.flags.get(name, "")} \\HasNoChildren) "/" "{name}"'.encode() for name in self.folders]
 
     def uid(self, command, *args):
+        if self.current is None:
+            raise AssertionError("UID illegal in state AUTH: no folder was opened.")
         if any("X-GM" in str(arg).upper() for arg in args):
             raise AssertionError("A Gmail extension was used on a server that isn't Gmail.")
         return super().uid(command, *args)
@@ -1377,6 +1379,26 @@ class OtherProviders(InboxBase):
         result = self.scan(fake=FakeProvider({"INBOX": []}))
         self.assertEqual(result["state"], "error")
         self.assertIn("Nope", result["message"])
+
+    def test_naming_gmails_all_mail_still_opens_it(self):
+        self.use("IMAP_FOLDER=[Gmail]/All Mail\n")
+        job = self.applied("Contoso")
+        fake = FakeProvider({"[Gmail]/All Mail": [mail("sam@contoso.com", "Hello")]})
+        result = self.scan(fake=fake)
+        self.assertEqual(result["state"], "ok", result)
+        self.assertEqual(len(self.replies(job)), 1)
+
+    def test_folders_read_at_another_server_arent_shown_for_this_one(self):
+        self.use("IMAP_HOST=imap.example.test\n")
+        self.applied("Contoso")
+        self.scan(fake=FakeProvider({"INBOX": [], "Archive": []}, flags={"Archive": "\\Archive"}))
+        self.use("")  # Moved back to Gmail.
+        from pyrite import doctor
+        with mock.patch.object(inbox, "CREDENTIALS_PATH", self.creds), \
+                mock.patch.object(doctor, "DB_PATH", Path(self.tmp.name) / "t.db"):
+            found = doctor.mail_check(CFG)
+        self.assertIn("imap.gmail.com", found["what"])
+        self.assertNotIn("Archive", found["what"])
 
     def test_a_space_in_the_password_is_kept_off_gmail(self):
         self.use("IMAP_HOST=imap.example.test\n")

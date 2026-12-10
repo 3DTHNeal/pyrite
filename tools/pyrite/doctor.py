@@ -5,6 +5,7 @@ are cheap file reads, so the dashboard lists them on every refresh. The tools (t
 Claude Code, the mail login) take longer to look for, so only `pyrite doctor` checks them.
 """
 import importlib.util
+import json
 import re
 import shutil
 import sqlite3
@@ -580,8 +581,11 @@ def imap_place() -> str:
         try:
             with closing(sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True)) as conn:
                 row = conn.execute("SELECT value FROM meta WHERE key = ?", (inbox.FOLDER_META,)).fetchone()
-            folders = (row[0] or "").strip() if row else ""
-        except sqlite3.Error:
+            last = json.loads(row[0]) if row and row[0] else {}
+            # Only what was read at this server: after a move to another provider, the old one's folders mean nothing.
+            if isinstance(last, dict) and last.get("host") == creds.host:
+                folders = str(last.get("folders") or "").strip()
+        except (sqlite3.Error, ValueError):
             pass
     if creds.folder:
         folders = ", ".join(inbox.named_folders(creds.folder))

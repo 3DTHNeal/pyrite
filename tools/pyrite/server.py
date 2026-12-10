@@ -1257,6 +1257,7 @@ class Handler(BaseHTTPRequestHandler):
             restart = getattr(self.server, "restart_soon", None)
             self._json({**done, **backup.about(store.ROOT), "restarting": restart is not None, "server": SERVER_ID})
             if restart:
+                setattr(self.server, "restart_reason", f"{done['restored']} was put back")  # noqa: B010  For the console line.
                 restart()
             return None
         if path == "/api/quit":
@@ -1766,6 +1767,8 @@ class DashboardServer(ThreadingHTTPServer):
     # Set once an update has moved the code, or setup has made a workspace, so serve() starts a new dashboard after
     # this one stops.
     restarting = False
+    # Why, when it isn't an update or setup, as "pyrite-….db was put back".
+    restart_reason = ""
     # The workspace setup just made, which the new dashboard opens. None to open the one this one has.
     restart_home: Path | None = None
 
@@ -1819,7 +1822,9 @@ def serve(port: int = 8787) -> None:
     # Only an update or setup sets it, and only to True. Anything else standing in for a server must never start a dashboard.
     if server.restarting is True:
         home = server.restart_home if isinstance(server.restart_home, Path) else None
+        reason = server.restart_reason if isinstance(server.restart_reason, str) else ""
         print(f"Your workspace is made at {home}, so the dashboard is starting again on it." if home else
+              f"{reason}, so the dashboard is starting again." if reason else
               "Pyrite was updated, so the dashboard is starting again on the new code.", flush=True)
         if launch.restart(port, home):
             print(f"It's running in the background at {launch.url(port)}, and keeps going after this window closes.", flush=True)

@@ -14,6 +14,7 @@ import email
 import email.policy
 import getpass
 import imaplib
+import json
 import os
 import re
 import sqlite3
@@ -341,19 +342,19 @@ def named_folders(folder: str) -> list[str]:
     return [name.strip() for name in folder.split(",") if name.strip()]
 
 
-def _choose_folders(client, creds: Credentials) -> list[str]:
-    """The folders to read. The ones IMAP_FOLDER names; else Gmail's All Mail, so a reply read and archived before the
-    morning check still counts; else the folder flagged as all mail under another name; else the inbox and, where
-    the server flags one, the archive, since there's no one folder that holds both."""
+def _choose_folders(client, creds: Credentials) -> tuple[list[str], str | None]:
+    """The folders to read, and the one already open, if any. The ones IMAP_FOLDER names; else Gmail's All Mail, so a
+    reply read and archived before the morning check still counts; else the folder flagged as all mail under another
+    name; else the inbox and, where the server flags one, the archive, since there's no one folder that holds both."""
     if creds.folder:
-        return named_folders(creds.folder)
+        return named_folders(creds.folder), None
     if _select(client, DEFAULT_FOLDER):
-        return [DEFAULT_FOLDER]
+        return [DEFAULT_FOLDER], DEFAULT_FOLDER
     special = _special_folders(client)
-    if special.get("\\All"):
-        return [special["\\All"]]
+    if special.get("\\All") and _select(client, special["\\All"]):
+        return [special["\\All"]], special["\\All"]
     archive = special.get("\\Archive")
-    return [FALLBACK_FOLDER] + ([archive] if archive and archive != FALLBACK_FOLDER else [])
+    return [FALLBACK_FOLDER] + ([archive] if archive and archive != FALLBACK_FOLDER else []), None
 
 
 def read_messages(client, since: datetime, own_address: str) -> list[Message]:
@@ -416,7 +417,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
         typ, _ = client.login(creds.user, creds.password)
         if typ != "OK":
             raise imaplib.IMAP4.error("Login refused.")
-        folders = _choose_folders(client, creds)
+        folders, selected = _choose_folders(client, creds)
         shown = ", ".join(folders)
         messages: list[Message] = []
         since = None
@@ -425,7 +426,6 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
             oldest_allowed = datetime.now(UTC) - timedelta(days=days)
             # SINCE ignores time zones, so start a day early and let _cutoff decide.
             since = max(oldest_allowed, min(_cutoff(job) for job in jobs)) - timedelta(days=1)
-        selected = DEFAULT_FOLDER if folders == [DEFAULT_FOLDER] else None
         for folder in folders:
             if folder != selected and not _select(client, folder):
                 raise imaplib.IMAP4.error(f"Couldn't open the folder {folder}.")
@@ -557,6 +557,6 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
 
     found = record_matches(conn, jobs, messages, cfg)
     _record_status(conn, count=len(messages))
-    set_meta(conn, FOLDER_META, folder)
+    set_meta(conn, FOLDER_META, json.dumps({"host": creds.host, "folders": folder}))
     conn.commit()
     return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": len(messages), "found": found}

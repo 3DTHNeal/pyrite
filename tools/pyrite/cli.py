@@ -1139,6 +1139,10 @@ def cmd_restore(args):
         done = backup.restore(store.ROOT, args.name)
     except ValueError as err:
         sys.exit(str(err))
+    if done["set_aside"]:
+        print(f"Put {done['restored']} back as data/pyrite.db. The database there wouldn't open, so it was moved aside as "
+              f"data/{done['set_aside']}. Restart the dashboard with `pyrite stop` and `pyrite open`.")
+        return
     print(f"Put {done['restored']} back as data/pyrite.db. The database as it was is saved first, as "
           f"{done['saved_first']['name']}, so `pyrite restore {done['saved_first']['name']}` undoes this. "
           "Reload the dashboard's page to see it.")
@@ -1424,7 +1428,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_discover)
 
     p = command("inbox", "flag possible replies and scams in your mail, read-only")
-    p.add_argument("--from", dest="export", help="judge a JSON export written by hand instead of reading Gmail")
+    p.add_argument("--from", dest="export", help="judge a JSON export written by hand instead of reading the mailbox")
     p.set_defaults(func=cmd_inbox)
     p = command("sources", "test every watched source")
     p.add_argument("--json", action="store_true", help="print JSON instead of the table")

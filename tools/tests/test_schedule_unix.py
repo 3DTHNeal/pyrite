@@ -91,6 +91,16 @@ class Launchd(Unix):
         schedule.change({"run": "run", "action": "set", "time": "07:00"})
         self.assertTrue(hand.exists())
 
+    def test_a_hand_made_agent_at_its_name_is_never_overwritten_or_removed(self):
+        mine = plistlib.dumps({"Label": "local.pyrite.pan", "ProgramArguments": ["/x/pyrite.py", "sweep"]})
+        (self.dir / "local.pyrite.pan.plist").write_bytes(mine)
+        self.assertEqual(self.runs()["pan"]["elsewhere"][0]["name"], "local.pyrite.pan.plist")
+        self.assertFalse(self.runs()["pan"]["set"])
+        for action in ({"action": "set", "time": "05:15"}, {"action": "remove"}):
+            with self.assertRaisesRegex(ValueError, "wasn't set up by Pyrite"):
+                schedule.change({"run": "pan", **action})
+        self.assertEqual((self.dir / "local.pyrite.pan.plist").read_bytes(), mine)
+
     def test_one_that_isnt_loaded_shows_as_turned_off(self):
         schedule.change({"run": "pan", "action": "set", "time": "05:15"})
         self.refuse = {"print"}
@@ -129,6 +139,7 @@ class Systemd(Unix):
 
     def test_paths_are_quoted_so_systemd_reads_them_as_written(self):
         self.assertEqual(schedule._quote('/a b/100%/$HOME/"x"\\'), '"/a b/100%%/$$HOME/\\"x\\"\\\\"')
+        self.assertEqual(schedule._quote("/a/$b", command=False), '"/a/$b"')
         with self.assertRaises(schedule.ScheduleError):
             schedule._quote("/a\nb")
 

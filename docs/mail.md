@@ -90,13 +90,13 @@ An app password opens the whole mailbox as far as Google is concerned. The read-
 
 ## Mail that isn't Gmail
 
-IMAP works with any provider that lets a program sign in with a password of its own, which most call an app password. Add three lines to `~/.config/pyrite/imap.env`:
+IMAP works with any provider that lets a program sign in with a password of its own, which most call an app password. Beside `IMAP_USER` and `IMAP_PASSWORD`, `~/.config/pyrite/imap.env` takes three optional lines:
 
 - `IMAP_HOST`: the provider's IMAP server. It's `imap.gmail.com` when unset.
 - `IMAP_PORT`: 993 when unset, which is right almost everywhere. Pyrite only connects over TLS and checks the certificate.
-- `IMAP_FOLDER`: the folders to read, separated by commas, such as `INBOX, Archive`. Leave it out and Pyrite chooses: Gmail's All Mail where there is one, or the folder the server marks as all mail under another name; otherwise the inbox and the folder the server marks as the archive, so a reply you read and archived before the morning check still counts. Spam, Sent and Trash are never read.
+- `IMAP_FOLDER`: the folders to read, separated by commas, such as `INBOX, Archive`. Leave it out and Pyrite chooses: Gmail's All Mail where there is one, or the folder the server marks as all mail under another name; otherwise the inbox and the folder the server marks as the archive, so a reply you read and archived before the morning check still counts. Unless you name them, Spam, Sent and Trash are never read. Mail from your own address is skipped wherever it's found.
 
-**Settings** shows the server and folders in use under **Mail**, from the last check that worked. It never shows the login.
+**Settings** shows the server and folders in use under **Mail**: the ones `IMAP_FOLDER` names, or else the ones the last check that worked read at that server. It never shows the login.
 
 | Provider | `IMAP_HOST` | Password | Folders |
 |---|---|---|---|

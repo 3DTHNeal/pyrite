@@ -208,10 +208,6 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         result = mail.failed(conn, cfg, f"The mail check stopped with {type(err).__name__}: {err}")
     notices.mail_found(cfg, result)
     notices.closing(conn, cfg)
-    try:
-        backup.daily(store.ROOT)  # A copy a day, so there's one even if you never click Back up now.
-    except (OSError, ValueError, sqlite3.Error):
-        pass  # It never fails a pan. The Workspace section says when the newest copy was made.
     return f"{said} {mail.summary(result)}"
 
 
@@ -234,6 +230,13 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         return False
     _finish(conn, task_id, True, said)
     notices.after_task(conn, cfg, kind, ok=True)
+    if kind == SWEEP:
+        try:
+            # A copy a day, so there's one even if you never click Back up now. After the pan is marked finished, so
+            # putting the copy back doesn't show a pan that never ended.
+            backup.daily(store.ROOT)
+        except (OSError, ValueError, sqlite3.Error):
+            pass  # It never fails a pan. The Workspace section says when the newest copy was made.
     return True
 
 

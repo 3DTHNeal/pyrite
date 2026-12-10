@@ -83,7 +83,8 @@ Unregister-ScheduledTask -TaskName $env:PYRITE_TASK_NAME -TaskPath '\' -Confirm:
 
 
 class ScheduleError(ValueError):
-    """Task Scheduler couldn't be asked, or refused. Nothing was changed by Pyrite."""
+    """The scheduler couldn't be asked, or refused. With Task Scheduler nothing was changed; with launchd or systemd a
+    file may be written but not loaded, which the section then shows as turned off."""
 
 
 def _powershell(script: str, env: dict[str, str] | None = None) -> str:
@@ -321,6 +322,8 @@ def own_tasks() -> dict[str, dict[str, Any] | None] | None:
     are scheduled each time it opens. An answer is kept for a minute, and forgotten when `change` changes a task."""
     system = _system()
     if system in ("launchd", "systemd"):
+        if system == "systemd" and why_not():
+            return None  # systemd doesn't answer for this user, so the runs are scheduled some other way, if at all.
         # Reading two files is quick, so the files are read each time; whether each is loaded isn't asked here.
         return {run["id"]: _unix_own(system, run) for run in RUNS}
     if not WINDOWS:
@@ -338,6 +341,10 @@ def own_tasks() -> dict[str, dict[str, Any] | None] | None:
 # ---- launchd and systemd ----
 
 LAUNCHD_PREFIX = "local.pyrite."
+# A key launchd ignores, in each agent Pyrite writes. A file at one of its names without it was put there by hand.
+LAUNCHD_MARK = "SetUpByPyrite"
+# How long launchd gets to let go of an agent before the new one is loaded in its place.
+BOOTOUT_SECONDS = 5
 # The first line of each systemd file Pyrite writes. A file at one of its names without it was put there by hand.
 SYSTEMD_MARK = "# Set up from Pyrite's Settings › Daily run, which changes or removes this file. Edit it there."
 # A user service's PATH leaves out ~/.local/bin, where Claude Code's installer puts it, and Homebrew's folders.
@@ -428,7 +435,8 @@ def _plist_time(agent: dict[str, Any]) -> str | None:
 
 
 def _launchd_view(run: dict[str, Any]) -> dict[str, Any]:
-    ours = _read_plist(_agent(run))
+    found = _read_plist(_agent(run))
+    ours = found if found and found.get(LAUNCHD_MARK) is True else None
     loaded = True
     if ours is not None:
         try:
@@ -438,9 +446,9 @@ def _launchd_view(run: dict[str, Any]) -> dict[str, Any]:
     elsewhere = []
     folder = _unit_dir()
     for path in sorted(folder.glob("*.plist")) if folder.is_dir() else []:
-        if path == _agent(run) or path.name.startswith(LAUNCHD_PREFIX):
-            continue
         agent = _read_plist(path)
+        if path == _agent(run) and agent and agent.get(LAUNCHD_MARK) is True:
+            continue  # Pyrite's own for this run. The other run's has another command, so it never matches.
         program = " ".join(str(arg) for arg in (agent or {}).get("ProgramArguments") or [])
         if agent and run["same"].search(program):
             elsewhere.append({"name": path.name, "time": _plist_time(agent)})
@@ -464,34 +472,61 @@ def _launchd_set(run: dict[str, Any], at: str) -> None:
         "StandardErrorPath": str(Path.home() / "Library" / "Logs" / "Pyrite" / f"{run['id']}.log"),
         "ProcessType": "Background",
         "LowPriorityIO": True,
+        LAUNCHD_MARK: True,
     }
     path = _agent(run)
+    _refuse_hand_made_agent(path)
     domain = f"gui/{os.getuid()}"
-    try:
-        _launchctl("bootout", f"{domain}/{label}")
-    except ScheduleError:
-        pass  # Not loaded, which is fine.
+    _launchd_unload(f"{domain}/{label}")
     (Path.home() / "Library" / "Logs" / "Pyrite").mkdir(parents=True, exist_ok=True)
     _write(path, plistlib.dumps(agent))
-    _launchctl("bootstrap", domain, str(path))
+    try:
+        _launchctl("bootstrap", domain, str(path))
+    except ScheduleError:
+        # launchd can still be letting go of the old one. Once more, after a moment, before saying it failed.
+        time.sleep(1)
+        _launchctl("bootstrap", domain, str(path))
+
+
+def _refuse_hand_made_agent(path: Path) -> None:
+    found = _read_plist(path) if path.exists() else None
+    if path.exists() and not (found and found.get(LAUNCHD_MARK) is True):
+        raise ValueError(f"{path} is already there and wasn't set up by Pyrite, so it's left alone. Remove or rename it, "
+                         "then set the run up here.")
+
+
+def _launchd_unload(target: str) -> None:
+    """Unload an agent if it's loaded, and wait until launchd has let it go, which it does after bootout returns."""
+    try:
+        _launchctl("print", target)
+    except ScheduleError:
+        return  # Not loaded.
+    _launchctl("bootout", target)
+    deadline = time.monotonic() + BOOTOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            _launchctl("print", target)
+        except ScheduleError:
+            return
+        time.sleep(0.25)
 
 
 def _launchd_remove(run: dict[str, Any]) -> None:
-    try:
-        _launchctl("bootout", f"gui/{os.getuid()}/{LAUNCHD_PREFIX}{run['id']}")
-    except ScheduleError:
-        pass  # Not loaded, so there's only the file to take away.
+    _refuse_hand_made_agent(_agent(run))
+    # A failure here stops before the file goes, so an agent launchd still holds is never left without one.
+    _launchd_unload(f"gui/{os.getuid()}/{LAUNCHD_PREFIX}{run['id']}")
     _agent(run).unlink(missing_ok=True)
 
 
 # systemd
 
-def _quote(text: str) -> str:
-    """A value as systemd reads it back exactly: in double quotes, with its own specifiers and variables escaped."""
+def _quote(text: str, command: bool = True) -> str:
+    """A value as systemd reads it back exactly: in double quotes, with its specifiers escaped, and in ExecStart its
+    variables too. Environment= expands no variables, so a $ there stays as it is."""
     if any(char in text for char in "\n\r\0"):
         raise ScheduleError("A path Pyrite would write into the timer has a line break in it, so it can't be set up.")
-    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
-    return f'"{escaped}"'
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped.replace("$", "$$") if command else escaped}"'
 
 
 def _unit_files(run: dict[str, Any]) -> tuple[Path, Path]:
@@ -563,8 +598,8 @@ def _systemd_set(run: dict[str, Any], at: str) -> None:
         "[Service]",
         "Type=oneshot",
         f"WorkingDirectory={str(store.CODE_ROOT).replace('%', '%%')}",
-        f"Environment={_quote('PYRITE_HOME=' + str(store.ROOT))}",
-        f"Environment={_quote('PATH=' + UNIX_PATH)}",
+        f"Environment={_quote('PYRITE_HOME=' + str(store.ROOT), command=False)}",
+        f"Environment={_quote('PATH=' + UNIX_PATH, command=False)}",
         f"ExecStart={command} {run['command']}",
         "Nice=10",
         "",
@@ -596,9 +631,13 @@ def _systemd_remove(run: dict[str, Any]) -> None:
     if _ours(timer) is False or _ours(service) is False:
         raise ValueError(f"{timer.name} wasn't set up by Pyrite, so it's left alone.")
     try:
-        _systemctl("disable", "--now", timer.name)
+        _systemctl("is-enabled", timer.name)
+        enabled = True
     except ScheduleError:
-        pass  # Not enabled, so there are only the files to take away.
+        enabled = False  # Not enabled, so there are only the files to take away.
+    if enabled:
+        # A failure here stops before the files go, so a timer systemd still runs is never left without them.
+        _systemctl("disable", "--now", timer.name)
     timer.unlink(missing_ok=True)
     service.unlink(missing_ok=True)
     _systemctl("daemon-reload")
@@ -612,6 +651,6 @@ def _unix_view(system: str) -> dict[str, dict[str, Any]]:
 def _unix_own(system: str, run: dict[str, Any]) -> dict[str, Any] | None:
     if system == "launchd":
         agent = _read_plist(_agent(run))
-        return {"time": _plist_time(agent), "disabled": False} if agent else None
+        return {"time": _plist_time(agent), "disabled": False} if agent and agent.get(LAUNCHD_MARK) is True else None
     _service, timer = _unit_files(run)
     return {"time": _timer_time(timer), "disabled": False} if _ours(timer) else None

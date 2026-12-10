@@ -64,6 +64,30 @@ class PutBack(Workspace):
             backup.restore(self.root, old["name"])
             self.assertEqual([row[0] for row in held.execute("SELECT source_id FROM jobs")], ["1"])
 
+    def test_the_oldest_of_a_full_folder_can_be_put_back(self):
+        oldest = backup.make(self.root)
+        for _ in range(backup.KEEP - 1):
+            backup.make(self.root)
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        backup.restore(self.root, oldest["name"])
+        self.assertEqual(self.ids(), ["1"])
+
+    def test_reading_copies_leaves_nothing_beside_them(self):
+        old = backup.make(self.root)
+        backup.restore(self.root, old["name"])
+        extras = [path.name for path in (self.root / backup.FOLDER).iterdir() if path.name.endswith(("-wal", "-shm"))]
+        self.assertEqual(extras, [])
+
+    def test_a_database_that_wont_open_is_set_aside_and_the_copy_takes_its_place(self):
+        old = backup.make(self.root)
+        self.db.write_bytes(b"SQLite format 3\x00" + b"\xff" * 4000)
+        done = backup.restore(self.root, old["name"])
+        self.assertIsNone(done["saved_first"])
+        self.assertTrue((self.root / "data" / done["set_aside"]).exists())
+        self.assertEqual(self.ids(), ["1"])
+
     def test_only_a_copy_in_the_backups_folder_by_its_own_name(self):
         backup.make(self.root)
         for name in ("../pyrite.db", "pyrite.db", "/etc/passwd", "pyrite-20990101-000000-000000.db"):
@@ -206,11 +230,12 @@ class ADayOfBackups(Workspace):
         self.assertTrue(backup.daily(self.root, now=later))
 
     def test_a_daily_copy_never_crowds_out_ones_you_made(self):
-        self.assertEqual(backup.KEEP, 10)
-        for _ in range(3):
-            backup.make(self.root)
-        backup.daily(self.root, now=datetime.now() + timedelta(days=2))
-        self.assertEqual(len(backup.copies(self.root)), 4)
+        mine = [backup.make(self.root)["name"] for _ in range(3)]
+        for day in range(1, 15):
+            backup.daily(self.root, now=datetime.now() + timedelta(days=day))
+        names = [copy["name"] for copy in backup.copies(self.root)]
+        self.assertTrue(set(mine) <= set(names))
+        self.assertEqual(sum(copy["daily"] for copy in backup.copies(self.root)), backup.KEEP_DAILY)
 
     def test_the_pan_calls_it_and_a_failure_never_fails_the_pan(self):
         with closing(store.connect()) as conn:
