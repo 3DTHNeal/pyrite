@@ -15,8 +15,9 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import backup, checks, cli, demo, discover, doctor, launch, profile, server, steps, store, tasks, words, worksearch, workspace
+from pyrite import backup, checks, cli, demo, discover, doctor, launch, profile, server, store, tasks, words, worksearch, workspace
 from pyrite import score as scoring
+from pyrite.sections import history as history_section
 
 
 class Terminal(io.StringIO):
@@ -532,15 +533,15 @@ class Dates156(unittest.TestCase):
         for typed, value in (("3/2020", "2020-03"), ("03/2020", "2020-03"), ("March 2020", "2020-03"), ("mar 2020", "2020-03"),
                              ("Mar 2020", "2020-03"), ("2020-03", "2020-03"), ("2020", "2020")):
             with self.subTest(typed=typed):
-                self.assertEqual(steps._date(typed, "From", False)[0], value)
+                self.assertEqual(history_section._date(typed, "From", False)[0], value)
         with self.assertRaises(ValueError):
-            steps._date("13/2020", "From", False)
+            history_section._date("13/2020", "From", False)
         # Words for the present are the present, and only where a date may be left open.
         for word in ("current", "today", "Present."):
             with self.subTest(word=word):
-                self.assertEqual(steps._date(word, "To", True), ("", "Present"))
+                self.assertEqual(history_section._date(word, "To", True), ("", "Present"))
                 with self.assertRaises(ValueError):
-                    steps._date(word, "From", False)
+                    history_section._date(word, "From", False)
 
 
 class CommandLine156(Command):

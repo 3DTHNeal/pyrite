@@ -1,4 +1,4 @@
-"""The candidate's own record, shown and edited on the dashboard's Facts tab.
+"""The candidate's own record as text, shown and edited under Advanced on the Profile tab's Achievements and Skills and terms.
 
 These two files are what a resume may claim, so being able to change them from a page with no
 login is a real trade: it was asked for, and it's fenced in. Only these two files can be written,
@@ -51,7 +51,7 @@ def _clean(key, text) -> tuple[str, str]:
     """Refuse what a save would refuse about the text itself, or give back the key and text. The dashboard checks this
     before it asks for a code."""
     if key not in FILES:
-        raise ValueError("That isn't a file the Facts tab can change.")
+        raise ValueError("That isn't a file that can be changed as text here.")
     if not isinstance(text, str):
         raise ValueError("Nothing to save.")
     if any(ord(char) < 32 and char not in ALLOWED_CONTROL for char in text) or "\x7f" in text:
@@ -70,12 +70,12 @@ def save(body: dict[str, Any]) -> dict[str, Any]:
     with settings._lock:
         current = _read(key)
         if body.get("version") != _version(current):
-            raise settings.Conflict("This file changed after you opened it, so nothing was saved. Reload the Facts tab to see the latest.")
+            raise settings.Conflict("This file changed after you opened it, so nothing was saved. Reload the Profile tab to see the latest.")
         eol = "\r\n" if "\r\n" in current else "\n"
         text = (text.replace("\r\n", "\n").rstrip("\n") + "\n").replace("\n", eol)
         path = _path(key)
         # The file as it was goes into History on the Profile tab, as every save's does, where it can be put back.
         if path.exists() and text != current:
-            profile.keep({key: current}, "Changed on the Facts tab")
+            profile.keep({key: current}, "Changed as text on the Profile tab")
         settings._write(path, text)
     return view()

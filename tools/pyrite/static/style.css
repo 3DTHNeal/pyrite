@@ -604,8 +604,6 @@ textarea { width: 100%; resize: vertical; }
 .outlook-sources li { margin: 3px 0; overflow-wrap: anywhere; }
 
 /* Facts */
-.facts-tab .panel { margin-bottom: 12px; }
-.facts-tab > div > p { margin: 0 0 12px; max-width: 80ch; }
 .facts-section { border-top: 1px solid var(--line); padding: 10px 0; }
 .facts-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
 .facts-head h3 { font-size: 14px; margin: 0; }

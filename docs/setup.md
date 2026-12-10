@@ -36,7 +36,7 @@ Elsewhere, `python3 -m venv .venv`. Then:
 .venv/Scripts/python.exe -m pip install -r tools/requirements.txt
 ```
 
-PDFs come from LibreOffice if `soffice` is on `PATH`, and otherwise from Word. Page counts come from poppler's `pdfinfo` if it's on `PATH`, and otherwise from reading the PDF directly. `pyrite doctor`, below, says which of these it found.
+PDFs come from LibreOffice if `soffice` is on `PATH`, or in the LibreOffice app on a Mac, and otherwise from Word, which only Windows can use. So on a Mac or Linux, install LibreOffice before your first draft: from <https://www.libreoffice.org/download/>, with `brew install --cask libreoffice` on a Mac, or `sudo apt install libreoffice-writer` on Debian or Ubuntu. The Mac and Linux launchers say so before setting up. Page counts come from poppler's `pdfinfo` if it's on `PATH`, and otherwise from reading the PDF directly. `pyrite doctor`, below, says which of these it found.
 
 ## Your workspace
 

@@ -18,6 +18,7 @@ import unittest.mock as mock
 import warnings
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 # A file, socket or database left open fails the run. Python reports one only as a warning, often from the garbage
 # collector after the test that leaked it has passed, so they're gathered here and judged once every test has run.
@@ -122,7 +123,7 @@ ZIPS = """\
 
 sys.path.insert(0, str(CODE_ROOT / "tools"))
 
-from pyrite import answers, checks, claude_code, cli, daily, doctor, drafts, nearby, prep, refresh, schedule, server, sources, store, tasks  # noqa: E402
+from pyrite import answers, checks, claude_code, cli, daily, doctor, drafts, nearby, prep, profile, refresh, schedule, server, sources, steps, store, tasks  # noqa: E402
 
 # No test reaches the Census Bureau: a list that isn't here can't be downloaded, as when it's out of reach. The tests of
 # the download call the original kept here, with urlopen stood in for.
@@ -186,6 +187,49 @@ class Base(unittest.TestCase):
         marks = ", ".join("?" * len(fields))
         return self.conn.execute(f"INSERT INTO jobs ({cols}) VALUES ({marks})", tuple(fields.values())).lastrowid
 
+
+
+def lf(result: dict[str, Any], key: str) -> str:
+    """A drafted file with Unix line endings. A checkout may have either, and a draft keeps whichever the file has."""
+    return result["changes"][key].replace("\r\n", "\n")
+
+
+class ProfileSection(unittest.TestCase):
+    """A Profile section's editor, drafting against a copy of the example's profile as the page would. Each section's
+    tests are in test_section_<id>.py, built on this."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        shutil.copytree(store.EXAMPLE_ROOT / "profile", self.root / "profile")
+        for patcher in (mock.patch.object(store, "ROOT", self.root), mock.patch.object(store, "IS_EXAMPLE", False)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.load()
+
+    def load(self):
+        self.view = {**profile.view(), **steps.view()}
+
+    def draft(self, step, edits):
+        return steps.draft(step, edits, self.view["versions"])
+
+    def save(self, result):
+        profile.write(result["changes"], self.view["versions"], "test")
+        self.load()
+
+    def employers(self):
+        """Work history's form as the page first fills it in."""
+        return [{"line": e["line"], "name": e["name"], "roles": [dict(r) for r in e["roles"]]}
+                for e in self.view["timeline"]["employers"]]
+
+    def roles_form(self) -> dict[str, Any]:
+        """Roles you want's form as the page first fills it in: everything as it is."""
+        roles = self.view["roles"]
+        return {"tracks": [{key: track[key] for key in ("index", "name", "titles", "patterns", "needs_level", "emphasis")}
+                           for track in roles["tracks"]],
+                **{key: list(roles[key]) for key in ("level_top", "level_mid", "exclude_titles")},
+                "keywords": [list(row) for row in roles["keywords"]], "flags": [list(row) for row in roles["flags"]]}
 
 class Clock:
     """Moves store.now() forward on demand. Timestamps are to the second, and a sweep tells its own sightings from the

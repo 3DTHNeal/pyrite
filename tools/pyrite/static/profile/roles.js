@@ -18,6 +18,7 @@ profileStep("roles", {
         roles_so_far: data.roles_so_far.text,
         level_top: [...data.level_top], level_mid: [...data.level_mid], exclude_titles: [...data.exclude_titles],
         keywords: data.keywords.map((row) => [...row]), flags: data.flags.map((row) => [...row]),
+        min_score: data.min_score, tailor_min_score: data.tailor_min_score,
         skills: [], test: "",
       };
     }
@@ -26,6 +27,7 @@ profileStep("roles", {
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
     const prospects = h("div", { class: "stack", "aria-live": "polite" });
     const tested = h("div", { "aria-live": "polite" });
+    const leftOut = h("div", { class: "stack", "aria-live": "polite" });
     let last = null;
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
@@ -33,6 +35,8 @@ profileStep("roles", {
         last = result.preview;
         showProspects();
         showTest();
+        showBlocked();
+        profileLeftOut(leftOut, last.left_out, "title");
       }
     });
     const changed = (now) => send({
@@ -41,6 +45,7 @@ profileStep("roles", {
       roles_so_far: form.roles_so_far,
       level_top: form.level_top, level_mid: form.level_mid, exclude_titles: form.exclude_titles,
       keywords: form.keywords, flags: form.flags, skills: form.skills, test: form.test,
+      min_score: form.min_score, tailor_min_score: form.tailor_min_score,
     }, now);
 
     // A list of words or patterns as chips: what's there, what you've added, and what you've taken off, which can be
@@ -82,9 +87,11 @@ profileStep("roles", {
     // A chip list with its adder underneath.
     const editable = (current, before, opts) => {
       const [box, draw] = chips(current, before, opts);
+      if (opts.redraw) opts.redraw.push(draw);
       return h("div", { class: "stack" }, box, adder(opts.placeholder, opts.button || "Add", (value) => {
         if (!current.includes(value)) current.push(value);
         draw();
+        if (opts.redraw) opts.redraw.forEach((again) => again());
         changed(true);
       }));
     };
@@ -282,6 +289,56 @@ profileStep("roles", {
           : h("p", { class: "muted" }, "No score that's kept would change."));
     }
 
+    // ---- Never these titles: groups to tick, and taking off a pattern that drops a title you want ----
+    const excludeDraws = [];
+    const groupsBox = h("div", { class: "stack" });
+    // The words ticking each group added, so clearing it takes off only those and leaves the ones you had before.
+    const tickedIn = {};
+    const drawGroups = () => fill(groupsBox, data.title_groups.map((group) => {
+      const box = h("input", { type: "checkbox", disabled: off,
+        checked: group.patterns.every((p) => form.exclude_titles.includes(p)) });
+      box.addEventListener("change", () => {
+        if (box.checked) {
+          tickedIn[group.id] = group.patterns.filter((p) => !form.exclude_titles.includes(p));
+          form.exclude_titles.push(...tickedIn[group.id]);
+        } else {
+          (tickedIn[group.id] || group.patterns).forEach((p) => { const at = form.exclude_titles.indexOf(p); if (at >= 0) form.exclude_titles.splice(at, 1); });
+          delete tickedIn[group.id];
+        }
+        excludeDraws.forEach((again) => again());
+        changed(true);
+      });
+      return h("label", { class: "check", title: group.patterns.join(", ") }, box, h("span", {}, group.label));
+    }));
+    excludeDraws.push(drawGroups);
+    const takeOff = (pattern) => {
+      const at = form.exclude_titles.indexOf(pattern);
+      if (at >= 0) form.exclude_titles.splice(at, 1);
+      excludeDraws.forEach((again) => again());
+      changed(true);
+    };
+    const takeOffButton = (pattern) => h("button", { class: "btn small", type: "button", disabled: off, onclick: () => takeOff(pattern) },
+      `Take ${pattern} off Never these titles`);
+    const blockedBox = h("div", { class: "stack", "aria-live": "polite" });
+    function showBlocked() {
+      const blocked = (last && last.blocked) || [];
+      fill(blockedBox, blocked.map((b) => h("div", { class: "callout stack" },
+        h("p", {}, `“${b.title}” has ${b.pattern} in it, which is under Never these titles, so ${b.track} will never take it.`),
+        h("div", {}, takeOffButton(b.pattern)))));
+    }
+
+    // ---- Score limits: min_score and tailor_min_score under [run] ----
+    const limit = (key, label) => {
+      const input = h("input", { type: "number", min: "0", max: "100", step: "1", value: String(form[key]), disabled: off, "aria-label": label });
+      input.addEventListener("input", () => {
+        // Sent as typed, so a value that isn't a whole number from 0 to 100 is refused by the draft, saying so.
+        const value = input.value.trim() === "" ? null : Number(input.value);
+        form[key] = Number.isFinite(value) ? value : input.value;
+        changed();
+      });
+      return input;
+    };
+
     // ---- Try a title ----
     const title = h("input", { type: "text", value: form.test, "aria-label": "A job title to try", placeholder: "A job title, such as Staff Data Engineer" });
     title.addEventListener("input", () => { form.test = title.value; changed(); });
@@ -293,7 +350,8 @@ profileStep("roles", {
       }
       const level = { top: "a top-level title", mid: "a senior title", "": "neither top-level nor senior" }[t.level];
       fill(tested,
-        t.excluded ? h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`)
+        t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`),
+          h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)
             : h("p", { class: "error" }, "No role type takes it, so a posting with this title is dropped."),
         h("ul", { class: "muted profile-rules" },
@@ -321,22 +379,32 @@ profileStep("roles", {
         h("section", { class: "panel stack", "aria-label": "Never these titles" },
           h("h3", { class: "profile-sub" }, "Never these titles"),
           h("small", { class: "muted" }, "A title with any of these is dropped, whatever else it says. Each is whole words in any case, so intern doesn't catch Internal. Add \\w* to catch endings."),
-          editable(form.exclude_titles, data.exclude_titles, { placeholder: "Such as sales", empty: "None." }))),
+          editable(form.exclude_titles, data.exclude_titles, { placeholder: "Such as sales", empty: "None.", redraw: excludeDraws, onChange: () => drawGroups() }),
+          h("b", {}, "Common ones to leave out"),
+          h("small", { class: "muted" }, "Ticking one adds its words to the list above, and clearing it takes them off."),
+          groupsBox)),
+      h("section", { class: "panel stack", "aria-label": "Score limits" },
+        h("h3", { class: "profile-sub" }, "Score limits"),
+        h("small", { class: "muted" }, "A posting is scored from 0 to 100. Under the first limit a board check doesn't keep it, and under the second the morning run writes no draft for it, unless you pick the job yourself. Saved as min_score and tailor_min_score under [run] in search.toml."),
+        h("div", { class: "profile-pair" },
+          profileField("The least a board check keeps", limit("min_score", "The least a board check keeps")),
+          profileField("The least a draft is written for", limit("tailor_min_score", "The least a draft is written for")))),
       h("section", { class: "panel stack", "aria-label": "Try a title" },
         h("h3", { class: "profile-sub" }, "Try a title"), title, tested),
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
-        h("h3", { class: "profile-sub" }, "Your prospects with these changes"), prospects, profileRescore()),
+        h("h3", { class: "profile-sub" }, "Your prospects with these changes"), prospects, leftOut, profileRescore()),
       h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced: points for skills, and flags"),
-        h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card. Below ${data.min_score} it isn't kept.`),
+        h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card. Below the least a board check keeps, under Score limits, it isn't kept.`),
         h("b", {}, "Skill points"), rowsBox,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.keywords.push(["", ""]); drawRows(); } }, "+ Add a skill")),
         h("b", {}, "Flags"), flagsBox,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.flags.push(["", "", ""]); drawFlags(); } }, "+ Add a flag"))),
-      review);
+      blockedBox, review);
     drawTracks();
     drawRows();
     drawSkills();
     drawFlags();
+    drawGroups();
     showTest();
     changed(true);
     return {

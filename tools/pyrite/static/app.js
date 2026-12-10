@@ -1402,18 +1402,18 @@ async function loadSettingsStatus(fresh = false) {
 }
 
 // ---- When the daily runs start ----
-// Asked of Task Scheduler when Daily run is drawn, since asking takes a second or two. Each change is confirmed here
+// Asked of Task Scheduler, launchd or systemd when Daily run is drawn, since asking takes a second or two. Each change is confirmed here
 // first: it adds or takes away a task on this computer, though it changes no file and lets no draft say more.
 
-function scheduleRun(run, redraw) {
+function scheduleRun(run, redraw, where) {
   const time = h("input", { type: "time", value: run.time || run.default, "aria-label": `Time for ${run.label.toLowerCase()}` });
   const error = h("p", { class: "error", role: "alert" });
   const send = async (action, button) => {
     const at = time.value;
     const asked = action === "remove"
-      ? `Remove “${run.name}” from Windows Task Scheduler? ${run.label} stops starting by itself until you set it up again.`
-      : run.set ? `Move “${run.name}” in Windows Task Scheduler to ${at} every day?`
-        : `Set up “${run.name}” in Windows Task Scheduler, to start every day at ${at}?`;
+      ? `Remove “${run.name}” from ${where}? ${run.label} stops starting by itself until you set it up again.`
+      : run.set ? `Move “${run.name}” in ${where} to ${at} every day?`
+        : `Set up “${run.name}” in ${where}, to start every day at ${at}?`;
     if (!window.confirm(asked)) return;
     error.textContent = "";
     button.disabled = true;
@@ -1440,16 +1440,16 @@ function scheduleRun(run, redraw) {
   if (remove) remove.addEventListener("click", () => send("remove", remove));
   const state = run.set ? (run.disabled ? pill("bad", "Turned off") : pill("good", "Set up")) : pill("", "Not set up");
   const said = run.set
-    ? (run.disabled ? "Turned off in Task Scheduler, so it doesn't start." : `Starts every day at ${run.time || "the time Task Scheduler has"}.`)
+    ? (run.disabled ? `Turned off in ${where}, so it doesn't start.` : `Starts every day at ${run.time || `the time ${where} has`}.`)
     : "Doesn't start by itself.";
   return h("div", { class: "schedule-run" },
     h("p", { class: "what" }, state, h("span", {}, run.label), h("span", { class: "muted" }, said)),
     h("p", { class: "muted hint" }, run.does),
     run.other_copy ? h("p", { class: "muted hint" }, "It runs another copy of Pyrite. Change time sets it up for this one.") : null,
     run.elsewhere.map((task) => h("p", { class: "fix muted" },
-      `Task Scheduler also has “${task.name}”${task.time ? ` at ${task.time}` : ""}, which does the same and wasn't set up `
+      `${task.name === "crontab" ? "Your crontab also has a line" : `${where} also has “${task.name}”`}${task.time ? ` at ${task.time}` : ""}, which does the same and wasn't set up `
       + `here, so Pyrite leaves it alone. ${run.set ? "With both, it runs twice" : "If you set it up here too, it runs "
-      + "twice"}: keep one, and delete the other in Task Scheduler itself.`)),
+      + "twice"}: keep one, and take the other away yourself.`)),
     h("div", { class: "part-actions" }, time, setUp, remove),
     error);
 }
@@ -1460,14 +1460,12 @@ function schedulePanel() {
   const draw = (found) => {
     fill(box,
       found.why_not ? h("p", { class: found.error ? "error" : "fix muted" }, withCode(found.why_not)) : null,
-      found.available ? found.runs.map((run) => scheduleRun(run, draw)) : null,
-      found.available ? h("p", { class: "muted hint" }, withDocs("Each runs as you, while you're signed in to Windows, "
-        + "with no window. A run missed while the computer was off or asleep starts once it's back. Pyrite changes only "
-        + "these two tasks. On another system, docs/schedule.md says how to schedule them.")) : null,
+      found.available ? found.runs.map((run) => scheduleRun(run, draw, found.scheduler || "the scheduler")) : null,
+      found.available ? h("p", { class: "muted hint" }, withDocs(`${found.note} docs/schedule.md says more.`)) : null,
       again());
   };
   const load = async () => {
-    fill(box, h("p", { class: "muted" }, "Asking Task Scheduler…"));
+    fill(box, h("p", { class: "muted" }, "Asking this computer's scheduler…"));
     try {
       draw(await api("/api/settings/schedule"));
     } catch (err) {
@@ -1761,7 +1759,7 @@ function skillsSummary(match) {
     h("p", {}, h("strong", {}, `Your fact bank has ${match.have.length} of ${match.have.length + match.gaps.length}`),
       h("span", { class: "muted" }, " of the skills it wants, by word match.")),
     h("div", { class: "signals" }, match.have.map((name) => pill("good", name, "Found in your fact bank")),
-      match.gaps.map((name) => pill("muted", name, "Not in your fact bank. If it's true of you, add it on the Facts tab."))));
+      match.gaps.map((name) => pill("muted", name, "Not in your fact bank. If it's true of you, add it under Achievements on the Profile tab."))));
 }
 
 // An industry is a card that opens to edit. Closed, it shows what's saved in one line.
@@ -2052,105 +2050,6 @@ function reloadSettings() {
   loadSettings();
 }
 
-// ---- Facts ----
-// What a resume may claim. One section is edited at a time, and the server keeps the file from before each save.
-
-let facts = null;
-let factsOpen = false;
-const APPROVES_NOTHING = /^## (do not use|unsupported)/i;
-
-// The top of the file, then one piece per "## " heading. Joined back together they are the file.
-const factsPieces = (file) => (file.key === "facts" ? file.text.split(/^(?=## )/m) : [file.text]);
-
-function factsEditor(file, initial, rebuild) {
-  factsOpen = true;
-  document.querySelectorAll(".facts-edit").forEach((button) => { button.disabled = true; });
-  const area = h("textarea", { class: "facts-area", rows: String(Math.min(28, Math.max(5, initial.split("\n").length + 2))) });
-  area.value = initial;
-  const error = h("p", { class: "error", role: "alert" });
-  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
-    error.textContent = "";
-    const body = { file: file.key, version: file.version, text: rebuild(area.value) };
-    const saved = (data) => { facts = data; renderFacts(); };
-    try {
-      saved(await api("/api/facts", body));
-    } catch (err) {
-      if (err.status !== 428) {
-        error.textContent = err.message;
-        return;
-      }
-      // Approving a term or unlisting a "Do not use" item: confirm with the code before it's saved.
-      save.disabled = true;
-      area.readOnly = true;
-      const prompt = codePrompt(err.data,
-        async (requestId, code) => saved(await api("/api/facts", { ...body, request_id: requestId, code })),
-        () => { prompt.remove(); save.disabled = false; area.readOnly = false; area.focus(); });
-      box.append(prompt);
-    }
-  } }, "Save");
-  const cancel = h("button", { class: "btn", type: "button", onclick: renderFacts }, "Cancel");
-  const box = h("div", { class: "facts-editing" }, area, h("div", { class: "part-actions" }, save, cancel), error);
-  setTimeout(() => area.focus(), 0);
-  return box;
-}
-
-function factsSection(file, pieces, index) {
-  const piece = pieces[index];
-  const heading = (piece.match(/^## (.*)$/m) || [])[1];
-  const text = (heading ? piece.replace(/^## .*\n?/, "") : piece).trim();
-  const body = h("div", { class: "prose facts-text" }, text || "Nothing here yet.");
-  const box = h("div", { class: "facts-section" });
-  const edit = h("button", { class: "btn facts-edit", type: "button", onclick: () => {
-    body.replaceWith(factsEditor(file, piece.trimEnd(), (changed) => {
-      const next = [...pieces];
-      next[index] = changed.trim() ? `${changed.trimEnd()}\n\n` : "";
-      return next.join("");
-    }));
-  } }, "Edit");
-  box.append(
-    h("div", { class: "facts-head" },
-      file.key === "facts" ? h("h3", {}, heading || "Top of the file") : null,
-      APPROVES_NOTHING.test(piece) ? pill("warn", "Approves nothing", "The assay never treats this section as a source. To block one of these by name, it also has to be listed under [guard] in profile/search.toml.") : null,
-      facts.editable ? edit : null),
-    body);
-  return box;
-}
-
-function factsPanel(file) {
-  const pieces = factsPieces(file);
-  const hint = file.key === "facts"
-    ? "The source of truth for every draft. Numbers and terms a resume uses have to appear here."
-    : "One per line: specialist terms that are true of you but aren't named in the fact bank. A line starting with # is a comment, which approves nothing.";
-  const panel = h("div", { class: "panel facts-file" }, h("h2", {}, file.title), h("p", { class: "muted hint" }, `${file.path}. ${hint}`));
-  pieces.forEach((piece, index) => { if (piece.trim() || pieces.length === 1) panel.append(factsSection(file, pieces, index)); });
-  if (file.key === "facts" && facts.editable) {
-    const add = h("button", { class: "btn facts-edit", type: "button", onclick: () => {
-      add.replaceWith(factsEditor(file, "## New section\n- ", (changed) => `${file.text.trimEnd()}\n\n${changed.trimEnd()}\n`));
-    } }, "Add a section");
-    panel.append(add);
-  }
-  return panel;
-}
-
-function renderFacts() {
-  factsOpen = false;
-  fill($("facts-view"),
-    h("p", { class: "muted" }, facts.editable
-      ? "What a resume may claim. The assay reads these files as they stand each time it checks a draft, and History on the Profile tab keeps the version before each save, so it can be put back."
-      : "What a resume may claim. This is the demo's fictional candidate, so it can't be changed here."),
-    facts.files.map(factsPanel));
-}
-
-async function loadFacts() {
-  try {
-    facts = await api("/api/facts");
-    renderFacts();
-    $("facts-error").textContent = "";
-  } catch (err) {
-    $("facts-error").textContent = err.message;
-  }
-}
-
 // ---- Runs you start yourself ----
 
 const RUNS = {
@@ -2324,7 +2223,7 @@ function followRestart(fresh) {
     return false;
   }
   if (fresh.server === pageServer || updateGoing || setupGoing) return false;
-  if (dirtyParts.size || factsOpen || drafts.size || profilePending || document.querySelector("dialog[open]")) return false;
+  if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending || document.querySelector("dialog[open]")) return false;
   if (fresh.code && pageCode && fresh.code !== pageCode) {
     const said = `The dashboard restarted on newer code, from ${pageCode} to ${fresh.code}, so the page reloaded.`;
     try { sessionStorage.setItem(UPDATED, said); } catch (err) { /* The toast after the reload is a nicety. */ }
@@ -4184,6 +4083,8 @@ const tabs = [...document.querySelectorAll(".rail-nav button[data-tab]")];
 // so is the section, as #profile/achievements or #settings/mail, and a stage's own page is under Pipeline, as
 // #pipeline/ready.
 function showTab(name, focus = false) {
+  // The Facts tab is now Advanced: edit as text, under Achievements, so an old link or bookmark opens it there.
+  if (String(name || "").split("/")[0] === "facts") name = "profile/achievements";
   const [base, ...rest] = String(name || "").split("/");
   const named = tabs.find((t) => t.dataset.tab === base) || addressMatch(base, tabs.map((t) => ({ id: t.dataset.tab,
     label: t.querySelector(".rail-label").textContent, tab: t })))?.tab;
@@ -4216,7 +4117,6 @@ function showTab(name, focus = false) {
   else if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
   // Settings loads when you come to it, not on each move between its sections, and never over edits you haven't saved.
   if (tab.dataset.tab === "settings" && !dirtyParts.size && (arriving || !settings)) loadSettings();
-  if (tab.dataset.tab === "facts" && !factsOpen) loadFacts();
   if (tab.dataset.tab === "industries") loadIndustries();
   if (tab.dataset.tab === "worksearch") loadWorkSearch();
 }
@@ -4270,7 +4170,7 @@ async function followAddress() {
 }
 
 window.addEventListener("hashchange", followAddress);
-window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || factsOpen || drafts.size || profilePending) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending) e.preventDefault(); });
 $("radar-search").addEventListener("input", renderRadar);
 ["archive-search", "archive-outcome"].forEach((id) => $(id).addEventListener("input", renderArchive));
 RADAR_FILTERS.forEach((id) => $(id).addEventListener("input", () => { saveRadarFilters(); renderRadar(); }));

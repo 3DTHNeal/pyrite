@@ -1,4 +1,4 @@
-"""The dashboard's Settings and Facts tabs, and opening a database made by an older version."""
+"""The dashboard's Settings tab, facts.md and approved-terms.txt edited as text, and opening a database made by an older version."""
 import json
 import re
 import tempfile
@@ -17,7 +17,25 @@ from support import CFG
 
 from assay import factbank
 from assay import numbers as number_checks
-from pyrite import claude_code, culture, doctor, facts, inbox, localtax, mail, options, outlook, profile, score, server, settings, skillage, store, worksearch
+from pyrite import (
+    claude_code,
+    culture,
+    discover,
+    doctor,
+    facts,
+    inbox,
+    localtax,
+    mail,
+    options,
+    outlook,
+    profile,
+    score,
+    server,
+    settings,
+    skillage,
+    store,
+    worksearch,
+)
 
 SETTINGS_TOML = """# Top of the file
 [run]
@@ -243,6 +261,14 @@ class HowPyriteRuns(SettingsBase):
         self.assertIsNone(self.shown("claude.effort")["value"])
         self.assertNotIn("table", self.shown("claude.model"))
 
+    def test_ghosting_by_a_down_posting_and_skill_research_are_set_here_too(self):
+        # Two of the settings that could be changed only in search.toml (#181).
+        self.assertEqual(self.shown("run.ghost_after_down_days")["unset"], str(discover.DEFAULT_GHOST_AFTER_DOWN_DAYS))
+        self.assertIs(self.shown("skills.research")["value"], False)
+        self.save(run__ghost_after_down_days=0, skills__research=True)
+        cfg = store.load_config()
+        self.assertEqual((cfg["run"]["ghost_after_down_days"], cfg["skills"]["research"]), (0, True))
+
     def test_updates_are_installed_automatically_only_once_you_turn_that_on(self):
         self.assertIs(self.shown("dashboard.auto_update")["value"], False)
         self.assertFalse(server.auto_updates_on(store.load_config()))
@@ -367,7 +393,7 @@ class HowPyriteRuns(SettingsBase):
 
 
 class FactsTab(SettingsBase):
-    """The Facts tab reads and writes two named files in the workspace's profile folder, and nothing else."""
+    """Advanced: edit as text, on the Profile tab, reads and writes two named files in the workspace's profile folder, and nothing else."""
 
     def facts_path(self):
         return self.path.with_name("facts.md")
@@ -395,7 +421,7 @@ class FactsTab(SettingsBase):
         self.save(changed + "- One more\n")  # Nothing changed, so nothing to keep.
         kept = [(reason, text.replace("\r\n", "\n")) for reason, text in self.kept("facts")]
         # Two saves keep two copies, so the file from before the first can still be put back.
-        self.assertEqual(kept, [("Changed on the Facts tab", changed), ("Changed on the Facts tab", SETTINGS_FACTS)])
+        self.assertEqual(kept, [("Changed as text on the Profile tab", changed), ("Changed as text on the Profile tab", SETTINGS_FACTS)])
         self.assertFalse(self.path.with_name("facts.previous.md").exists())
 
     def test_the_checker_uses_what_was_saved(self):
@@ -428,7 +454,7 @@ class FactsTab(SettingsBase):
         self.save("", key="terms")
         self.assertEqual(terms.read_text(encoding="utf-8"), "\n")
         # The first save made the file, so there was nothing before it to keep.
-        self.assertEqual(self.kept("terms"), [("Changed on the Facts tab", "RTOS\nFreeRTOS\n")])
+        self.assertEqual(self.kept("terms"), [("Changed as text on the Profile tab", "RTOS\nFreeRTOS\n")])
 
     def test_windows_line_endings_are_kept(self):
         self.facts_path().write_bytes(SETTINGS_FACTS.replace("\n", "\r\n").encode())
@@ -444,6 +470,20 @@ class FactsTab(SettingsBase):
             with self.assertRaisesRegex(ValueError, "demo"):
                 self.save("# Changed\n")
         self.assertEqual(self.facts_path().read_text(encoding="utf-8"), SETTINGS_FACTS)
+
+
+class FactsAsText(unittest.TestCase):
+    """The Facts tab is retired (#73): its editor is Advanced under Achievements and Skills and terms."""
+
+    def test_the_tab_is_gone_and_its_editor_is_under_the_two_sections(self):
+        static = Path(server.__file__).parent / "static"
+        page = (static / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn('data-tab="facts"', page)
+        self.assertNotIn('id="view-facts"', page)
+        self.assertIn('profileTextEditor("facts")', (static / "profile" / "achievements.js").read_text(encoding="utf-8"))
+        self.assertIn('profileTextEditor("terms")', (static / "profile" / "skills.js").read_text(encoding="utf-8"))
+        # An old link to the tab opens Achievements.
+        self.assertIn('name = "profile/achievements"', (static / "app.js").read_text(encoding="utf-8"))
 
 
 class FactsOverHttp(SettingsBase):

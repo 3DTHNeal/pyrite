@@ -209,14 +209,15 @@ class OwnTasks(unittest.TestCase):
         with mock.patch.object(schedule.subprocess, "run", side_effect=subprocess.TimeoutExpired("schtasks.exe", 15)):
             self.assertIsNone(support.OWN_TASKS())
         schedule._own.clear()
-        with mock.patch.object(schedule, "WINDOWS", False):
+        with mock.patch.object(schedule, "WINDOWS", False), mock.patch.object(schedule, "_system", return_value=""):
             self.assertIsNone(support.OWN_TASKS())
         self.assertEqual(self.asked, [])
 
 
 class ElsewhereThanWindows(unittest.TestCase):
     def test_another_system_is_pointed_at_the_docs_and_nothing_is_run(self):
-        with mock.patch.object(schedule, "WINDOWS", False), mock.patch.object(schedule.subprocess, "run") as ran:
+        with mock.patch.object(schedule, "WINDOWS", False), mock.patch.object(schedule, "_system", return_value=""), \
+                mock.patch.object(schedule.subprocess, "run") as ran:
             found = schedule.view()
             self.assertFalse(found["available"])
             self.assertIn("docs/schedule.md", found["why_not"])

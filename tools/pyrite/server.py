@@ -1275,6 +1275,24 @@ class Handler(BaseHTTPRequestHandler):
             if restart:
                 restart(folder)
             return None
+        if path == "/api/profile/restore":
+            try:
+                done = backup.restore(store.ROOT, str(body.get("name") or ""))
+            except ValueError as err:
+                return self._json({"error": str(err)}, 400)
+            # Started again, so nothing the dashboard worked out from the database before stays on the page.
+            restart = getattr(self.server, "restart_soon", None)
+            self._json({**done, **backup.about(store.ROOT), "restarting": restart is not None, "server": SERVER_ID})
+            if restart:
+                setattr(self.server, "restart_reason", f"{done['restored']} was put back")  # noqa: B010  For the console line.
+                restart()
+            return None
+        if path == "/api/quit":
+            stop = getattr(self.server, "stop_soon", None)
+            self._json({"stopping": stop is not None})
+            if stop:
+                stop()
+            return None
         if path in PROFILE_WRITES:
             try:
                 return self._json(PROFILE_WRITES[path](body))
@@ -1549,14 +1567,15 @@ def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_facts(body: dict[str, Any]) -> dict[str, Any]:
-    """The Facts tab's save. Approving a term or unlisting a "Do not use" item needs a code, as on the Profile tab."""
+    """A save of facts.md or approved-terms.txt as text, from Advanced on the Profile tab. Approving a term or unlisting
+    a "Do not use" item needs a code, as the section forms' saves do."""
     # The demo refuses every save, so it shouldn't send a code first.
     if not store.IS_EXAMPLE:
         # A save that would be refused is refused before any code is sent, so it never costs a code or a notification.
         key, text = facts._clean(body.get("file"), body.get("text"))
         current = facts._read(key)
         if body.get("version") != facts._version(current):
-            raise settings.Conflict("This file changed after you opened it, so nothing was saved. Reload the Facts tab to see the latest.")
+            raise settings.Conflict("This file changed after you opened it, so nothing was saved. Reload the Profile tab to see the latest.")
         confirm.require({key: text}, {key: current}, {key: body.get("version")}, body.get("request_id"), body.get("code"))
     return facts.save(body)
 
@@ -1780,6 +1799,8 @@ class DashboardServer(ThreadingHTTPServer):
     # Set once an update has moved the code, or setup has made a workspace, so serve() starts a new dashboard after
     # this one stops.
     restarting = False
+    # Why, when it isn't an update or setup, as "pyrite-….db was put back".
+    restart_reason = ""
     # The workspace setup just made, which the new dashboard opens. None to open the one this one has.
     restart_home: Path | None = None
 
@@ -1788,6 +1809,11 @@ class DashboardServer(ThreadingHTTPServer):
         code, or on the workspace `home` that setup just made."""
         self.restarting = True
         self.restart_home = home
+        threading.Thread(target=self.shutdown, daemon=True).start()
+
+    def stop_soon(self) -> None:
+        """Stop serving, from another thread, and don't come back: the page's Stop the dashboard."""
+        self.restarting = False
         threading.Thread(target=self.shutdown, daemon=True).start()
 
     def server_bind(self) -> None:
@@ -1828,7 +1854,9 @@ def serve(port: int = 8787) -> None:
     # Only an update or setup sets it, and only to True. Anything else standing in for a server must never start a dashboard.
     if server.restarting is True:
         home = server.restart_home if isinstance(server.restart_home, Path) else None
+        reason = server.restart_reason if isinstance(server.restart_reason, str) else ""
         print(f"Your workspace is made at {home}, so the dashboard is starting again on it." if home else
+              f"{reason}, so the dashboard is starting again." if reason else
               "Pyrite was updated, so the dashboard is starting again on the new code.", flush=True)
         if launch.restart(port, home):
             print(f"It's running in the background at {launch.url(port)}, and keeps going after this window closes.", flush=True)

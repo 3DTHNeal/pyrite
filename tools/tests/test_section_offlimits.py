@@ -1,0 +1,73 @@
+"""Off limits: what's never to be named and what's not true, and the patterns that block them."""
+import re
+import tomllib
+
+import support  # Points Pyrite at a throwaway workspace before it loads.
+
+from assay.names import term_pattern
+from pyrite import profile, steps
+
+lf = support.lf
+
+
+class OffLimits(support.ProfileSection):
+    """Off limits, drafted from the example's profile as the page sends it."""
+
+    def test_blocking_a_term_writes_the_line_and_the_pattern(self):
+        result = self.draft("offlimits", {"never": {"add": ["Project Osprey"]}, "test": "Shipped Project-Ospreys."})
+        self.assertIn("- Customer names\n- Project Osprey\n", lf(result, "facts"))
+        forbidden = tomllib.loads(lf(result, "config"))["guard"]["forbidden"]
+        self.assertEqual(forbidden[-1], "\\bProject[\\s-]?Ospreys?\\b")
+        self.assertTrue(result["preview"]["test"]["blocked"])
+        self.assertEqual(result["code"], [])
+
+    def test_a_term_already_blocked_is_only_noted(self):
+        result = self.draft("offlimits", {"never": {"add": ["Falconer"]}})
+        self.assertEqual(result["changes"], {})
+        self.assertIn("“Falconer” is blocked already.", result["notes"])
+
+    def test_a_listed_but_unblocked_term_gets_only_a_pattern(self):
+        facts = profile.read("facts").replace("- Customer names", "- Customer names, such as Globex")
+        (self.root / "profile" / "facts.md").write_bytes(facts.encode())
+        self.view = {**profile.view(), **steps.view()}
+        # Blocked by name already: the test box shows it, as a draft's check would.
+        self.assertEqual(self.view["off_limits_lists"]["by_name"], {"blocked": ["Globex"], "shared": []})
+        tested = self.draft("offlimits", {"test": "Shipped it for Globex."})["preview"]["test"]
+        self.assertTrue(tested["blocked"])
+        result = self.draft("offlimits", {"never": {"add": ["Globex"]}})
+        self.assertEqual(set(result["changes"]), {"config"})
+        self.assertEqual(result["preview"]["by_name"], {"blocked": [], "shared": []})
+
+    def test_a_listed_name_your_sources_also_state_is_shown_as_not_blocked(self):
+        facts = profile.read("facts").replace("- Customer names", "- Customer names, such as Globex").replace(
+            "- Hired 4 engineers", "- Ran the Globex pilot\n- Hired 4 engineers")
+        (self.root / "profile" / "facts.md").write_bytes(facts.encode())
+        self.view = {**profile.view(), **steps.view()}
+        self.assertEqual(self.view["off_limits_lists"]["by_name"], {"blocked": [], "shared": ["Globex"]})
+        self.assertFalse(self.draft("offlimits", {"test": "Shipped it for Globex."})["preview"]["test"]["blocked"])
+
+    def test_taking_something_off_needs_a_code(self):
+        line = self.view["off_limits_lists"]["nottrue"]["items"][0]["line"]
+        result = self.draft("offlimits", {"nottrue": {"drop_items": [line], "drop_patterns": ["ISO 26262"]}})
+        self.assertNotIn("Safety certification, including ISO 26262", lf(result, "facts"))
+        self.assertEqual(len(result["code"]), 2, result["code"])
+
+    def test_a_term_for_the_unsupported_list_goes_there(self):
+        result = self.draft("offlimits", {"nottrue": {"add": ["Kubernetes"]}})
+        self.assertIn("- Percentages for fleet uptime or field defect rates\n- Kubernetes\n", lf(result, "facts"))
+        self.assertIn("  '\\bKubernetes\\b',\n]", lf(result, "config"))
+
+    def test_patterns_that_would_block_everything_or_your_name_are_refused(self):
+        for edits, message in (({"never": {"add_patterns": ["x?"]}}, "every draft"),
+                               ({"never": {"add_patterns": ["(unclosed"]}}, "isn't a pattern"),
+                               ({"never": {"add": ["Rivera"]}}, "your own name")):
+            with self.assertRaises(ValueError) as caught:
+                self.draft("offlimits", edits)
+            self.assertIn(message, str(caught.exception))
+
+    def test_term_patterns_catch_how_people_write_the_term(self):
+        pattern = term_pattern("SkyLift 900")
+        for text in ("SkyLift 900", "skylift-900", "SkyLift900"):
+            self.assertTrue(re.search(pattern, text, re.I), text)
+        self.assertFalse(re.search(term_pattern("the Hive"), "archive", re.I))
+        self.assertTrue(re.search(term_pattern("C++"), "Wrote C++ daily", re.I))
