@@ -35,6 +35,13 @@ class Logged(ClaudeRun):
         report = checks.check_application(self.folder, CFG, "Acme", "Staff Firmware Engineer", "A posting.")
         self.assertNotIn("Kubernetes", report.get("blocked_terms", []))
 
+    def test_checking_the_same_draft_again_logs_nothing_new(self):
+        self.write(INVENTED)
+        cli.finish_job(self.conn, CFG, self.job)
+        cli.finish_job(self.conn, CFG, self.job)
+        count = self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = ?", (blocked.EVENT,)).fetchone()[0]
+        self.assertEqual(count, 1)
+
     def test_each_finish_logs_an_event_even_when_the_next_check_overwrites_the_result(self):
         self.write(INVENTED)
         cli.finish_job(self.conn, CFG, self.job)

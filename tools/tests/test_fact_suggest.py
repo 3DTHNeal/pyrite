@@ -71,12 +71,24 @@ class Vet(Base):
         self.assertEqual(found["suggestions"], [])
         self.assertEqual(found["dropped"], 4)
 
+    def test_a_line_that_says_more_than_its_quote_is_dropped(self):
+        source = "I maintained the build scripts for a small team."
+        found = self.vet(answer([
+            {"text": "Led a 500-person org at Secret Corp", "quote": "a"},
+            {"text": "Owned Kubernetes for the build scripts", "quote": "maintained the build scripts"},
+            {"text": "Maintained the build scripts for a team of 12", "quote": "maintained the build scripts for a small team"},
+            {"text": "Ran payroll, hiring and budgeting for the company", "quote": "maintained the build scripts for a small team"},
+            {"text": "Maintained the build scripts for a small team", "quote": "maintained the build scripts for a small team"},
+        ]), source=source)
+        self.assertEqual([s["text"] for s in found["suggestions"]], ["Maintained the build scripts for a small team"])
+        self.assertEqual(found["dropped"], 4)
+
     def test_a_section_that_would_approve_nothing_is_left_for_the_person_to_choose(self):
         found = self.vet(answer([{"text": "Mentored 3 interns", "section": "Do not use", "quote": "Mentored 3 interns."}]))
         self.assertEqual(found["suggestions"][0]["section"], "")
 
     def test_too_many_lines_are_cut_to_the_limit(self):
-        many = answer([{"text": f"Mentored 3 interns ({n})", "quote": "Mentored 3 interns."} for n in range(60)])
+        many = answer([{"text": "Mentored 3 interns" + " again" * n, "quote": "Mentored 3 interns."} for n in range(60)])
         self.assertEqual(len(self.vet(many)["suggestions"]), factsuggest.MAX_SUGGESTIONS)
 
 
@@ -153,9 +165,10 @@ class Sections(support.ProfileSection):
                 self.assertIn("## Speaking\n- Gave 2 talks\n", facts)
                 self.assertEqual(result["count"], 2)
 
-    def test_a_line_into_an_excluded_section_is_refused(self):
-        with self.assertRaises(ValueError):
-            self.draft("import_facts", {"accept": [{"text": "Mentored 3 interns", "section": "Do not use"}]})
+    def test_a_line_into_an_excluded_section_or_as_a_heading_is_refused(self):
+        for line in ({"text": "Mentored 3 interns", "section": "Do not use"}, {"text": "## Do not use", "section": "Leadership"}):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                self.draft("import_facts", {"accept": [line]})
 
     def test_the_view_offers_the_questions_and_the_roles_to_ask_about(self):
         self.assertEqual(self.view["interview"]["questions"], list(factsuggest.QUESTIONS))

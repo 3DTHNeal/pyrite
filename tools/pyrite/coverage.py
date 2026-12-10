@@ -14,10 +14,16 @@ from .checks import term_label
 
 # Postings first seen within this many days count, so the picture follows what the boards ask for now.
 RECENT_DAYS = 90
-# A term backed by this many fact lines or fewer is thin.
+# A term backed by this many fact lines or fewer is thin, and doesn't count toward the share backed.
 THIN = 1
 # Thin terms named for each track, the most asked first.
 THIN_NAMED = 8
+# The most recent postings read for each track. Each is searched with every skill pattern, so this bounds the work.
+MAX_POSTINGS = 300
+
+# The last answer, kept until the postings, the fact bank, the patterns or the day change: the Profile tab asks for it
+# twice a page, once for the section's summary and once for the section.
+_last: tuple[tuple[Any, ...], list[dict[str, Any]]] | None = None
 
 
 def fact_lines(facts: str) -> list[tuple[str, str]]:
@@ -27,30 +33,42 @@ def fact_lines(facts: str) -> list[tuple[str, str]]:
 
 
 def _patterns(cfg: dict[str, Any]) -> list[re.Pattern[str]]:
-    found = []
+    """The skill patterns, each once. One that won't compile, or that matches empty text and so would count as asked
+    by every posting and backed by every fact, counts nothing."""
+    found: dict[str, re.Pattern[str]] = {}
     for row in cfg.get("scoring", {}).get("keywords", []):
         try:
-            found.append(re.compile(str(row[0]), re.I))
+            pattern = re.compile(str(row[0]), re.I)
         except (re.error, IndexError, TypeError):
-            continue  # doctor names a pattern that won't compile; here it just counts nothing.
-    return found
+            continue  # doctor names a pattern that won't compile.
+        if pattern.search("") is None:
+            found.setdefault(pattern.pattern, pattern)
+    return list(found.values())
 
 
 def by_track(conn, cfg: dict[str, Any], facts: str, now: datetime | None = None) -> list[dict[str, Any]]:
     """A row a track, in search.toml's order: how many recent postings it has, what they ask for (each skill term with
     how many postings ask and how many fact lines back it, and the sections those lines are in), the share of asks
-    the fact bank backs, weighted by how many postings ask, and the thin terms."""
+    backed by more than THIN fact lines, weighted by how many postings ask, and the thin terms."""
+    global _last
     since = ((now or datetime.now(UTC)) - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%dT%H:%M:%S")
     patterns = _patterns(cfg)
+    tracks = [str(track.get("name", "")) for track in cfg.get("track", []) if isinstance(track, dict)]
+    stamp = (*conn.execute("SELECT COUNT(*), MAX(id), MAX(last_seen) FROM jobs").fetchone(),
+             *(row[2] for row in conn.execute("PRAGMA database_list")))
+    key = (stamp, since[:10], facts, tuple(p.pattern for p in patterns), tuple(tracks))
+    if _last is not None and _last[0] == key:
+        return _last[1]
     lines = fact_lines(facts)
     backing = {pattern.pattern: [title for title, text in lines if pattern.search(text)] for pattern in patterns}
     postings: dict[str, list[str]] = {}
     for row in conn.execute("SELECT track, description FROM jobs WHERE track IS NOT NULL AND track != '' "
-                            "AND description IS NOT NULL AND description != '' AND first_seen >= ?", (since,)):
-        postings.setdefault(row["track"], []).append(row["description"])
+                            "AND description IS NOT NULL AND description != '' AND first_seen >= ? ORDER BY id DESC", (since,)):
+        texts = postings.setdefault(row["track"], [])
+        if len(texts) < MAX_POSTINGS:
+            texts.append(row["description"])
     out = []
-    for track in cfg.get("track", []):
-        name = str(track.get("name", "")) if isinstance(track, dict) else ""
+    for name in tracks:
         if not name:
             continue
         texts = postings.get(name, [])
@@ -64,8 +82,9 @@ def by_track(conn, cfg: dict[str, Any], facts: str, now: datetime | None = None)
                          "sections": list(dict.fromkeys(titles))})
         asks.sort(key=lambda ask: (-ask["postings"], ask["facts"], ask["term"].lower()))
         asked = sum(ask["postings"] for ask in asks)
-        covered = sum(ask["postings"] for ask in asks if ask["facts"])
+        covered = sum(ask["postings"] for ask in asks if ask["facts"] > THIN)
         out.append({"track": name, "postings": len(texts), "asks": asks,
                     "pct": round(100 * covered / asked) if asked else None,
                     "thin": [ask for ask in asks if ask["facts"] <= THIN][:THIN_NAMED]})
+    _last = (key, out)
     return out

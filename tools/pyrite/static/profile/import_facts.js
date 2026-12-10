@@ -7,18 +7,19 @@ profileStep("import_facts", {
   render(ctx) {
     const memo = ctx.memo;
     if (!memo.kept) memo.kept = {};
+    memo.hold = profileHoldsFacts(memo);
     const off = !ctx.editable;
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
     const list = profileSuggestions(ctx, memo, send, off);
-    const status = h("p", { class: "muted", role: "status" });
+    const status = h("p", { class: memo.said ? "error" : "muted", role: "status" }, memo.asking ? "Claude is reading it. This takes a minute or two…" : memo.said || "");
     const pasted = h("textarea", { rows: 8, disabled: off, placeholder: "Paste a resume or cover letter here", "aria-label": "A resume or letter to import" });
     if (memo.pasted) pasted.value = memo.pasted;
     pasted.addEventListener("input", () => { memo.pasted = pasted.value; });
-    const ask = (body, button) => profileAskForFacts(memo, { kind: "import", ...body }, button, status, list.draw);
-    const go = h("button", { class: "btn primary", type: "button", disabled: off, onclick: (e) => ask({ text: pasted.value }, e.currentTarget) }, "Draft facts from this");
+    const ask = (body) => profileAskForFacts(memo, { kind: "import", ...body }, [go, pick], status);
+    const go = h("button", { class: "btn primary", type: "button", disabled: off || memo.asking, onclick: () => ask({ text: pasted.value }) }, "Draft facts from this");
     const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt,.md", hidden: true });
-    const pick = h("button", { class: "btn", type: "button", disabled: off, onclick: () => picker.click() }, "Pick a file…");
+    const pick = h("button", { class: "btn", type: "button", disabled: off || memo.asking, onclick: () => picker.click() }, "Pick a file…");
     picker.addEventListener("change", () => {
       const file = picker.files && picker.files[0];
       picker.value = "";
@@ -30,7 +31,7 @@ profileStep("import_facts", {
       }
       const reader = new FileReader();
       reader.onerror = () => { status.className = "error"; status.textContent = `${file.name} couldn't be read from this computer.`; };
-      reader.onload = () => ask({ name: file.name, data: String(reader.result).replace(/^data:[^,]*,/, "") }, pick);
+      reader.onload = () => ask({ name: file.name, data: String(reader.result).replace(/^data:[^,]*,/, "") });
       reader.readAsDataURL(file);
     });
     return {

@@ -17,10 +17,16 @@ MAX_TERM = 80
 
 
 def record(conn, job_id: int, report: dict[str, Any]) -> None:
-    """Log the terms a check blocked, if it blocked any. The caller commits."""
+    """Log the terms a check blocked, if it blocked any and they aren't what this job's last block named, so checking
+    the same draft again doesn't count twice. The caller commits."""
     terms = report.get("blocked_terms") or []
-    if terms:
-        store.log_event(conn, job_id, EVENT, ", ".join(terms))
+    if not terms:
+        return
+    detail = ", ".join(terms)
+    last = conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = ? ORDER BY id DESC LIMIT 1",
+                        (job_id, EVENT)).fetchone()
+    if last is None or last["detail"] != detail:
+        store.log_event(conn, job_id, EVENT, detail)
 
 
 def _key(term: str) -> str:

@@ -4,8 +4,9 @@ Import reads a resume or letter the person already has. Interview me reads their
 role or kind of work. Either way Claude runs with no tools at all, from an empty folder outside the workspace, and the
 only thing it's given is that text, fenced as data. It must hand back one JSON object in a fixed shape. An answer of
 any other shape is refused whole and nothing is shown. Each line it proposes must quote, word for word, the passage of
-the text it rests on: a line whose quote isn't there is dropped, so a run can't put a claim in the person's mouth that
-their own words don't make. Nothing is written here. Keeping lines is an ordinary save of facts.md on the Profile tab,
+the text it rests on, and the line may say no more than its quote: a number, name or specialist term the quote
+doesn't have, or a quote too short to tie the line to anything, and the line is dropped. So a run can't put a claim
+in the person's mouth that their own words don't make. Nothing is written here. Keeping lines is an ordinary save of facts.md on the Profile tab,
 with its diff and History, and the assay still judges every draft against what was saved.
 """
 import json
@@ -15,7 +16,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, factsdoc, forms
+from assay.numbers import number_errors
+from assay.terms import vocabulary
+
+from . import checks, claude_code, factsdoc, forms
 
 KINDS = {"import": "fact_import", "interview": "fact_interview"}
 TIME_LIMIT_MINUTES = 5
@@ -34,6 +38,11 @@ QUESTIONS = (
     "What would a colleague there say you were the one to go to for?",
 )
 ITEM_KEYS = {"text", "quote", "section"}
+# A quote this short could be found in any text, so it ties a line to nothing.
+MIN_QUOTE_WORDS = 3
+# Of a line's longer words, at least this share must be the quote's, so the line says what the quote says.
+SHARED_WORDS = 0.5
+CONTENT_WORD = re.compile(r"[a-z][a-z'+#-]{3,}")
 FENCE = re.compile(r"\A\s*(`{3,}|~{3,})[\w-]*[ \t]*\n(?P<body>.*?)\n?\1\s*\Z", re.S)
 SPACE = re.compile(r"\s+")
 REFUSED = "Claude's answer wasn't in the agreed form, so nothing was shown. Try again"
@@ -77,6 +86,21 @@ def _line(raw: str) -> str | None:
     return text
 
 
+def _rests_on(text: str, quote: str) -> bool:
+    """Whether a line says no more than its quote: every number and every name or specialist term in it is the quote's,
+    and most of its longer words are too. A line that adds a team size, a result or a tool the quote doesn't have
+    isn't shown, whatever the quote is."""
+    if len(quote.split()) < MIN_QUOTE_WORDS:
+        return False
+    if number_errors("line", text, quote, "not in the quote"):
+        return False
+    known = vocabulary(quote)
+    if checks._novel_terms(text, known, set()):
+        return False
+    words = set(CONTENT_WORD.findall(text.lower()))
+    return not words or len(words & known) >= SHARED_WORDS * len(words)
+
+
 def _section(raw: str | None) -> str:
     """The suggested section's title, or "" for the person to choose, when it's unusable or approves nothing."""
     try:
@@ -100,7 +124,8 @@ def vet(answer: str, source: str, facts: str) -> dict[str, Any]:
     dropped = 0
     for item in items:
         text, quote = _line(item["text"]), _plain(item["quote"])
-        if text is None or not quote or quote not in haystack or _plain(text) in have or len(kept) >= MAX_SUGGESTIONS:
+        if text is None or not quote or quote not in haystack or not _rests_on(text, item["quote"]) \
+                or _plain(text) in have or len(kept) >= MAX_SUGGESTIONS:
             dropped += 1
             continue
         have.add(_plain(text))
@@ -240,6 +265,8 @@ def add(facts: str, accepted) -> tuple[str, list[str]]:
         text = forms.one_line(raw.get("text"), "A fact", bullet=True)
         if not text:
             continue
+        if text.startswith("#"):
+            raise ValueError(f"“{text[:40]}” would read as a heading in facts.md, not a fact.")
         if len(text) > MAX_LINE:
             raise ValueError(f"“{text[:40]}…” is too long for one fact: keep it under {MAX_LINE} characters.")
         title = forms.one_line(raw.get("section"), "The section").lstrip("#").strip()

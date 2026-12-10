@@ -176,6 +176,8 @@ MAX_NAME = 200  # A company, title or location you add by hand.
 MAX_LINK = 2000  # A posting's web address. Anything longer was pasted into the wrong box.
 MAX_RESUME = 5_000_000  # A resume to import, in bytes. A PDF with a photo in it still fits.
 IMPORT_BODY = MAX_RESUME * 4 // 3 + 100_000  # The post that carries one, base64 in JSON.
+# The posts that carry a file inside their JSON, so may be bigger than the rest.
+UPLOADS = ("/api/profile/import-resume", "/api/profile/suggest-facts")
 IMPORT_PREFIX = "pyrite-import-"  # The folder a resume is read in, gone once it has been read.
 # A job's or an alert's number. Longer ones can't be one, and SQLite can't even look them up.
 JOB_ID = r"(\d{1,18})"
@@ -1232,8 +1234,8 @@ class Handler(BaseHTTPRequestHandler):
             if length < 0:
                 # read(-1) would wait for a close that never comes, holding a thread.
                 return self._json({"error": "bad request"}, 400)
-            # A resume to import travels inside the JSON, so that one post may be bigger.
-            if length > (IMPORT_BODY if urlparse(self.path).path == "/api/profile/import-resume" else 500_000):
+            # A resume or letter to import travels inside the JSON, so those posts may be bigger.
+            if length > (IMPORT_BODY if urlparse(self.path).path in UPLOADS else 500_000):
                 return self._json({"error": "too large"}, 413)
             body = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, RecursionError):

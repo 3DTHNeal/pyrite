@@ -9,21 +9,22 @@ profileStep("interview", {
     const memo = ctx.memo;
     if (!memo.kept) memo.kept = {};
     if (!memo.answers) memo.answers = {};
+    memo.hold = profileHoldsFacts(memo);
     const off = !ctx.editable;
     const on = (el, type, handler) => { el.addEventListener(type, handler); return el; };
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
     const list = profileSuggestions(ctx, memo, send, off);
-    const status = h("p", { class: "muted", role: "status" });
+    const status = h("p", { class: memo.said ? "error" : "muted", role: "status" }, memo.asking ? "Claude is reading it. This takes a minute or two…" : memo.said || "");
     const about = on(h("input", { type: "text", value: memo.about || found.about[0] || "", list: "profile-interview-about", disabled: off,
       placeholder: "A role, or a kind of work such as hiring", "aria-label": "What the interview is about" }), "input", (e) => { memo.about = e.target.value; });
     if (!memo.about) memo.about = about.value;
     const questions = found.questions.map((q) => profileField(q,
       on(h("textarea", { rows: 3, disabled: off, "aria-label": q }, memo.answers[q] || ""), "input", (e) => { memo.answers[q] = e.target.value; })));
-    const go = h("button", { class: "btn primary", type: "button", disabled: off, onclick: (e) => profileAskForFacts(memo, {
+    const go = h("button", { class: "btn primary", type: "button", disabled: off || memo.asking, onclick: () => profileAskForFacts(memo, {
       kind: "interview", about: about.value,
       answers: found.questions.filter((q) => (memo.answers[q] || "").trim()).map((q) => ({ question: q, answer: memo.answers[q] })),
-    }, e.currentTarget, status, list.draw) }, "Draft facts from my answers");
+    }, [go], status) }, "Draft facts from my answers");
     return {
       main: h("div", { class: "stack profile-form" },
         h("section", { class: "panel stack", "aria-label": "The interview" },

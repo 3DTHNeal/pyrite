@@ -298,22 +298,30 @@ function profileSuggestions(ctx, memo, send, off) {
 }
 
 // Asks Claude for fact lines, for Import facts and Interview me. The run takes a minute or two, and nothing is saved.
-async function profileAskForFacts(memo, body, button, status, done) {
-  button.disabled = true;
+// The section is drawn again with the answer, so the preview starts from no lines kept, unless you've left it.
+async function profileAskForFacts(memo, body, buttons, status) {
+  buttons.forEach((b) => { b.disabled = true; });
   status.className = "muted";
   status.textContent = "Claude is reading it. This takes a minute or two…";
+  memo.asking = true;
   try {
     memo.suggested = await api("/api/profile/suggest-facts", body);
     memo.kept = {};
-    status.textContent = "";
-    done();
+    memo.said = "";
   } catch (err) {
-    status.className = "error";
-    status.textContent = err.message;
+    memo.said = err.message;
   } finally {
-    button.disabled = false;
+    memo.asking = false;
+  }
+  if (profileMemo === memo) {
+    renderProfile();
   }
 }
+
+// Whether Import facts or Interview me should keep its memo with nothing to save: a run going, suggestions not yet
+// looked through, or text typed for a run.
+const profileHoldsFacts = (memo) => () => !Object.keys(memo.kept || {}).length
+  && Boolean(memo.asking || memo.suggested || (memo.pasted || "").trim() || Object.values(memo.answers || {}).some((a) => a.trim()));
 
 // Rescore now, for Roles you want and Where you'll work: once a save leaves prospects scored by settings that have
 // changed since, it says how many would move and offers to score them again as `pyrite rescore` does, backing up the
@@ -960,7 +968,9 @@ function renderProfileStep(root, step) {
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
   if (def) {
-    if (!profilePending || profileMemo.step !== step.id) profileMemo = { step: step.id };
+    // A section may hold its memo with nothing to save yet, as Import facts does with suggestions not yet kept.
+    const holding = profileMemo.step === step.id && typeof profileMemo.hold === "function" && profileMemo.hold();
+    if ((!profilePending && !holding) || profileMemo.step !== step.id) profileMemo = { step: step.id };
     const ctx = {
       data: profileData, step, editable: profileData.editable, memo: profileMemo,
       change(changes, count, extra) {

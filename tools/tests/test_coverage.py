@@ -58,13 +58,13 @@ class ByTrack(Base):
         counts = [ask["postings"] for ask in embedded["asks"]]
         self.assertEqual(counts, sorted(counts, reverse=True))
         asked = sum(counts)
-        covered = sum(ask["postings"] for ask in embedded["asks"] if ask["facts"])
+        covered = sum(ask["postings"] for ask in embedded["asks"] if ask["facts"] > coverage.THIN)
         self.assertEqual(embedded["pct"], round(100 * covered / asked))
 
     def test_thin_names_what_is_asked_and_backed_by_one_fact_or_none(self):
         thin = [ask["term"].lower() for ask in self.report()["Embedded, controls and simulation"]["thin"]]
         self.assertIn("calibration", thin)
-        self.assertIn("hardware-in-the-loop", thin)
+        self.assertTrue({"hardware-in-the-loop", "hil"} & set(thin), thin)
         self.assertIn("c++", thin, "one fact line is thin")
         self.assertNotIn("firmware", thin)
 
@@ -73,6 +73,22 @@ class ByTrack(Base):
         self.assertEqual(found["Engineering leadership"]["postings"], 0)
         self.assertIsNone(found["Engineering leadership"]["pct"])
         self.assertEqual(list(found), [track["name"] for track in CFG["track"]])
+
+    def test_a_thin_term_never_counts_as_backed_and_odd_patterns_count_nothing(self):
+        cfg = {**CFG, "scoring": {**CFG["scoring"], "keywords": [["firmware", 1], ["firmware", 2], ["x?", 1], ["c\\+\\+", 1], ["(", 1]]}}
+        rows = {row["track"]: row for row in coverage.by_track(self.conn, cfg, FACTS)}
+        embedded = rows["Embedded, controls and simulation"]
+        self.assertEqual(sorted(ask["term"].lower() for ask in embedded["asks"]), ["c++", "firmware"])
+        # firmware (2 postings, 2 facts) is backed; C++ (2 postings, 1 fact) is thin, so not.
+        self.assertEqual(embedded["pct"], 50)
+        self.assertEqual([ask["term"] for ask in embedded["thin"]], ["C++"])
+
+    def test_the_answer_is_reused_until_a_posting_or_the_facts_change(self):
+        first = coverage.by_track(self.conn, CFG, FACTS)
+        self.assertIs(coverage.by_track(self.conn, CFG, FACTS), first)
+        self.assertIsNot(coverage.by_track(self.conn, CFG, FACTS + "- Calibration of 40 sensors\n"), first)
+        self.add(source_id="later", track="AI systems", description="Python.")
+        self.assertIsNot(coverage.by_track(self.conn, CFG, FACTS), first)
 
     def test_only_recent_postings_count(self):
         self.conn.execute("UPDATE jobs SET first_seen = '2000-01-01T00:00:00Z' WHERE source_id LIKE 'AI systems%'")
