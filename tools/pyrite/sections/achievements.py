@@ -92,6 +92,19 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
     plan = Plan()
     added: list[tuple[str, list[str]]] = []
     touched: list[str] = []
+    # Ids a draft cites facts by (#210). Once the bank uses any, a new fact gets one, so it can be cited too.
+    taken = factsdoc.ids_in(texts["facts"])
+    using = bool(taken)
+
+    def with_id(text: str) -> str:
+        wording, typed = factsdoc.split_id(text)
+        if typed:
+            taken.add(typed)
+            return text
+        return f"{wording} {{#{factsdoc.new_id(wording, taken)}}}" if using else text
+
+    # Give every fact an id, which turns binding on: each number in a draft must then cite the fact it's from.
+    using = using or bool(edits.get("ids"))
     if "sections" in edits:
         seen: set[int] = set()
         for raw in _list(edits["sections"], "Sections"):
@@ -121,8 +134,8 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
                 if title.lower() in titles:
                     raise ValueError(f"There's a section called “{title}” already.")
                 titles.add(title.lower())
-                added.append((title, [text for _, text in facts]))
-                touched += [text for _, text in facts]
+                added.append((title, [with_id(text) for _, text in facts]))
+                touched += [factsdoc.split_id(text)[0] for _, text in facts]
                 count += 1 + len(facts)
                 continue
             section = sections.get(line)
@@ -144,16 +157,19 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
                     bullet = factsdoc.BULLET.fullmatch(doc.bare(at)) if at in items else None
                     if bullet is None:
                         raise ValueError("A fact has moved in facts.md since the page read it. Reload and try again.")
-                    if text != items[at].text:
-                        plan.set(at, doc.bare(at)[:bullet.start("text")] + text)
-                        touched.append(text)
+                    shown, kept = factsdoc.split_id(items[at].text)
+                    if text != shown:
+                        # The page shows a fact without its id, so an edit keeps the id unless it types another.
+                        typed = factsdoc.split_id(text)[1]
+                        plan.set(at, doc.bare(at)[:bullet.start("text")] + (text if typed or not kept else f"{text} {{#{kept}}}"))
+                        touched.append(factsdoc.split_id(text)[0])
                         count += 1
                     continue
                 following = next((x for x, _ in facts[index + 1:] if x is not None), None)
                 where = items[following].line if following is not None else \
                     max((item.end for item in every), default=_section_end(doc, section))
-                plan.insert(where, [f"- {text}"])
-                touched.append(text)
+                plan.insert(where, [f"- {with_id(text)}"])
+                touched.append(factsdoc.split_id(text)[0])
                 count += 1
         for start, section in sections.items():
             if start not in seen:
@@ -162,6 +178,14 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
     plan.apply(doc)
     for title, new_facts in added:
         doc.add_section(title, new_facts)
+    if edits.get("ids"):
+        for section in doc.sections():
+            if section.kind != "facts":
+                continue
+            for item in doc.items(section):
+                if item.level == 0 and not factsdoc.split_id(item.text)[1]:
+                    doc.set_line(item.line, f"{doc.bare(item.line).rstrip()} {{#{factsdoc.new_id(item.text, taken)}}}")
+                    count += 1
     out["facts"] = doc.render()
 
     rules = []
@@ -185,4 +209,6 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
 
 @view_part("achievements")
 def _achievements_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any]:
-    return {"wording": _wording(texts["run_notes"])}
+    # Whether drafts must cite facts by id, and how many facts couldn't be cited yet.
+    return {"wording": _wording(texts["run_notes"]),
+            "fact_ids": {"used": bool(factsdoc.ids_in(texts["facts"])), "missing": factsdoc.without_id_count(texts["facts"])}}
