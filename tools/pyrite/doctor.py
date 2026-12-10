@@ -186,6 +186,20 @@ def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _blank_fix(blank: list[str]) -> str:
+    """What to do about the profile files still blank, said of one file as one."""
+    one = len(blank) == 1
+    fix = ("Fill it in: its comments say what goes where." if one
+           else "Fill in each, starting with facts.md, whose comments say what goes where." if "profile/facts.md" in blank
+           else "Fill in each: their comments say what goes where.")
+    fix += f" Claude writes from {'it' if one else 'these files'}, and the assay checks against {'it' if one else 'them'}."
+    if {"profile/resume.md", "profile/cover-letter.md"} & set(blank):
+        fix += f" For the resume and letter, {FORMAT_DOCS[0].lower()}{FORMAT_DOCS[1:]}"
+    if "profile/resume.md" in blank:
+        fix += " `pyrite import-resume <file>` drafts the master resume from the .docx, PDF or .txt one you have."
+    return fix
+
+
 def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
     """What a workspace still needs before Pyrite can do its job, each as {"what", "fix"}. Empty once it's set up.
 
@@ -228,10 +242,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                                 "a section at a time" + (", and Start from the resume you have reads the one you have into "
                                                           "Name and contact, Work history and Master resume." if
                                                           "profile/resume.md" in blank else "."),
-                      "fix": "Fill in each, starting with facts.md, whose comments say what goes where. Claude writes from these "
-                             f"files, and the assay checks against them. For the resume and letter, {FORMAT_DOCS[0].lower()}{FORMAT_DOCS[1:]}"
-                             + (" `pyrite import-resume <file>` drafts the master resume from the .docx, PDF or .txt one you have."
-                                if "profile/resume.md" in blank else ""),
+                      "fix": _blank_fix(blank),
                       **({"step": step} if step else {}), **({"tab": "facts"} if "profile/facts.md" in blank else {})})
     for rel, fix in OPTIONAL_FILES.items():
         mine = _text(root / rel)
@@ -561,7 +572,8 @@ def claude_check() -> dict[str, Any]:
     claude = find_claude()
     if not claude:
         return {"ok": False, "what": "Claude Code, which the daily run, Refresh resume and Interview prep use",
-                "fix": "Install Claude Code and sign in. Everything else works without it."}
+                "fix": "Install Claude Code as https://code.claude.com/docs/en/setup says, then run `claude` once in a terminal "
+                       "and sign in with your Claude account. Everything else works without it."}
     if not signed_in(claude):
         return {"ok": False, "what": f"Claude Code is at {claude} but isn't signed in", "fix": f"Run once: {claude} auth login"}
     return {"ok": True, "what": f"Claude Code, signed in, at {claude}", "fix": ""}

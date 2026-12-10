@@ -192,7 +192,7 @@ def start(conn, kind: str) -> None:
 def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     progress(conn, task_id, "Reading the job boards")
     stats = discover.run(conn=conn, cfg=cfg)
-    said = (f"{stats['postings']:,} postings read across {stats['sources']} sources, {stats['new']} new"
+    said = (f"{stats['postings']:,} postings read across {words.plural(stats['sources'], 'source')}, {stats['new']} new"
             + (f", {stats['failed']} failing" if stats["failed"] else "") + ".")
     out = stats.get("left_out") or {}
     if out:

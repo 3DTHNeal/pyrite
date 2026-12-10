@@ -16,7 +16,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import store
 from .store import CODE_ROOT, NEEDS_SETUP, ROOT
+
+SET_BY_LAUNCH = store.HOME_SET_BY_LAUNCH
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -118,9 +121,14 @@ def start(port: int, home: Path | None = None) -> subprocess.Popen[bytes]:
     # The workspace this found, by its whole path. The dashboard starts in the code folder, where a relative path from
     # PYRITE_HOME or a .pyrite-home edited since would name some other folder, and it must open this one. With none
     # set yet it's left unnamed, since naming the example would open the demo rather than setup.
+    yours = store.home_from_env()
     env = {**os.environ, "PYRITE_HOME": str(home or ROOT)}
+    env.pop(SET_BY_LAUNCH, None)
     if home is None and NEEDS_SETUP:
         env.pop("PYRITE_HOME")
+    elif not yours:
+        # Marked as this restart's own, so the new dashboard doesn't say a PYRITE_HOME you never set names the workspace.
+        env[SET_BY_LAUNCH] = env["PYRITE_HOME"]
     if sys.platform == "win32":
         # pythonw has no console of its own, and a detached process doesn't share this one, so closing it stops nothing.
         windowless = python.with_name("pythonw.exe")

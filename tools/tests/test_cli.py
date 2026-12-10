@@ -174,18 +174,15 @@ class WordsOrJson(Base):
         self.assertNotIn("\x07", said)
         self.assertEqual(json.loads(self.command("queue", "--json", terminal=True)), data)
 
-    def test_job_keeps_the_boards_text_fenced_on_a_terminal_too(self):
+    def test_job_reads_as_words_on_a_terminal_and_stays_fenced_through_a_pipe(self):
         job = self.add(source_id="one", title=ESCAPES, description="Real text.\x1b[2J", score=60, fit="good", fit_reason="Close to the posting.")
         self.conn.commit()
         said = self.command("job", str(job), terminal=True)
-        header, _, block = said.partition("<untrusted_posting>")
-        # The company's name came from the board too, so it's in the fence, not the header.
-        self.assertEqual(header.strip(), f"Job {job}: new, score 60.\nFit good: Close to the posting.")
-        self.assertIn('"company": "Acme"', block)
-        # The title is in the board's JSON, which escapes control codes itself. The description is printed as it came.
-        self.assertIn("Staff Firmware Engineer", block)
-        self.assertIn("Real text.[2J", block)
+        # For a person: the board's text as words, with the control codes taken out.
+        self.assertTrue(said.startswith(f"Job {job}: Staff Firmware Engineer[2J]0;owned at Acme\nProspect, score 60.\nFit good: Close to the posting."), said)
+        self.assertIn("Real text.[2J", said)
         self.assertNotIn("\x1b", said)
+        self.assertNotIn("\x07", said)
         # Piped, stdout is one JSON document, with the fenced block whole inside it.
         piped = json.loads(self.command("job", str(job)))
         self.assertEqual(piped["id"], job)

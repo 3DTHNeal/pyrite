@@ -251,6 +251,14 @@ def _questions(found: dict[str, Any]) -> str:
     return "Nothing keeps coming up" if found["applications"] else "No applications yet"
 
 
+def roles_summary(tracks: list[str]) -> str:
+    """The role types, the first three by name. A name can hold commas, as "Embedded, controls and simulation" does,
+    so they're kept apart with " · ", as the job panel does."""
+    if not tracks:
+        return "No role types yet"
+    return f"{_plural(len(tracks), 'role type')}: {' · '.join(tracks[:3])}{'…' if len(tracks) > 3 else ''}"
+
+
 def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: list[dict[str, Any]],
                found: dict[str, Any] | None = None) -> dict[str, tuple[bool, str]]:
     """Each section's one-line summary, and whether it's set at all."""
@@ -310,8 +318,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "skills": (terms > 0, f"{_plural(terms, 'approved term')}" if terms else "No approved terms"),
         "gaps": (True, _questions(found or gaps.view())),
         "masters": (has_master, master),
-        "roles": (bool(tracks), f"{_plural(len(tracks), 'role type')}: {', '.join(tracks[:3])}{'…' if len(tracks) > 3 else ''}"
-                  if tracks else "No role types yet"),
+        "roles": (bool(tracks), roles_summary(tracks)),
         "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
         "companies": (bool(watched or by_hand), f"{watched} watched, {by_hand} by hand"),
         "priorities": (bool(cities or industries), f"{_plural(cities, 'city', 'cities')}, {_plural(industries, 'industry', 'industries')}"),

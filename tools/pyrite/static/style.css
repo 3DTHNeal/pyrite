@@ -241,9 +241,9 @@ td.empty-state .stage-icon { display: block; margin: 0 auto 8px; }
 .stage-switcher .stage-icon { width: 20px; height: 20px; }
 @media (max-width: 820px) { .stage-switcher { display: flex; } }
 
-.board { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; align-items: flex-start; }
-.column { background: var(--surface-2); border: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: var(--radius); padding: 8px; flex: 1 1 220px; min-width: 220px; }
-.column.empty { flex: 0 0 150px; min-width: 150px; }
+.board { display: flex; flex-wrap: wrap; gap: 12px; padding-bottom: 8px; align-items: flex-start; }
+.column { background: var(--surface-2); border: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: var(--radius); padding: 8px; flex: 1 1 150px; min-width: 150px; }
+.column.empty { flex: 0 0 140px; min-width: 140px; }
 .column.empty .column-hint { display: none; }
 .column.empty h3 .stage-icon { opacity: .45; filter: grayscale(.8); }
 .column.empty h3 { color: var(--ink-3); padding-bottom: 4px; }
@@ -252,6 +252,10 @@ td.empty-state .stage-icon { display: block; margin: 0 auto 8px; }
 .checklist ul { list-style: none; padding-left: 0; }
 .checklist label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; }
 .column h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 2px 4px 8px; }
+/* Six columns fit a laptop's window, as narrow as 1280 pixels, and wrap in a narrower one rather than run off the
+   right edge. Where a column is that narrow, its stage's icon makes room for a long name such as Interviewing. */
+.column { container-type: inline-size; }
+@container (max-width: 180px) { .column h3 .stage-icon { display: none; } .column h3 { gap: 6px; } }
 .column-title { flex: 1; min-width: 0; }
 .column-count { font: 650 12px/1.5 var(--mono); color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; min-width: 26px; text-align: center; }
 .column-hint { color: var(--ink-3); font-size: 12px; padding: 0 6px 8px; }

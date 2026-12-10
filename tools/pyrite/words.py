@@ -8,6 +8,8 @@ Text from a job board can carry terminal control codes, so every string that cam
 import re
 from typing import Any
 
+from . import checks
+
 # Everything below a space except tab and newline, and DEL with the C1 codes after it. That covers ESC and CSI,
 # which start the sequences that move the cursor, clear the screen or retitle the window.
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -101,13 +103,15 @@ def _queue_line(job: dict[str, Any]) -> str:
     where = f", {plain(job['location'])}" if job.get("location") else ""
     said = [f"score {job['score']}"]
     if job.get("age_days") is not None:
-        said.append(f"posted {plural(job['age_days'], 'day')} ago")
+        age = job["age_days"]
+        said.append("posted today" if age == 0 else "posted yesterday" if age == 1 else f"posted {plural(age, 'day')} ago")
     if job.get("priority"):
         said.append("your pick")
     if job.get("fit"):
         said.append(f"fit {job['fit']}")
-    if job.get("is_new"):
-        said.append("new")
+    if job.get("is_new") and job.get("age_days") is None:
+        # A new listing, which the age says already when there is one. "new" alone would read as the status.
+        said.append("posted recently")
     if job.get("ghost_risk"):
         said.append(f"possible ghost: {plain(job['ghost_reason'])}")
     if job.get("unconfirmed"):
@@ -144,15 +148,51 @@ def queue(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def job(data: dict[str, Any]) -> str:
-    """What you and the filters know about a job. What its board supplied is printed after this, fenced off as data."""
-    said = [data["status"].replace("_", " "), f"score {data['score']}"]
+# Each status as the dashboard's rail and board name it.
+STATUS_NAMES = {"new": "Prospect", "shortlisted": "Being tailored", "needs_fix": "Being tailored", "ready": "Ready to send",
+                "applied": "Waiting to hear", "responded": "Replied"}
+# Each kind of event in a job's timeline, in words. A move to a status says it by the name the rail and the board use.
+# The dashboard's panel is sent these with each event. A kind not here reads as its own name, without the underscores.
+EVENT_NAMES = {
+    "new": "Back among prospects", "found": "Found", "shortlisted": "Picked to tailor", "needs_fix": "Needs a fix",
+    "ready": "Ready to send", "applied": "Applied", "responded": "Replied", "interviewing": "Interviewing", "offer": "Offer",
+    "accepted": "Accepted", "rejected": "Rejected", "ghosted": "Ghosted", "withdrawn": "Withdrew", "passed": "Passed",
+    "closed": "Closed", "sent_copy": "Sent copy", "sent_changes_acknowledged": "Said the changed files are fine",
+    "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
+    "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
+    "posting_down": "Posting came down", "offer_terms": "Offer terms", "next_action": "Next step", "fill_sheet": "Wrote the fill sheet",
+    "polished": "Polished", "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
+    "refresh_started": "Rewrite started", "refresh_done": "Rewrote the resume", "refresh_failed": "Rewrite failed",
+    "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
+    "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
+    "gap_answered": "Answered a gap", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",
+}
+
+
+def status_name(status: str) -> str:
+    return STATUS_NAMES.get(status) or status.replace("_", " ").capitalize()
+
+
+def event_name(kind: str) -> str:
+    return EVENT_NAMES.get(kind) or kind.replace("_", " ").capitalize()
+
+
+def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]] | None = None) -> str:
+    """A job for a person at a terminal: what it is and where, its link, what you and the filters know about it, the
+    posting's text, and its timeline, oldest first. Whatever came from a board goes through `plain`, so it can't send
+    the terminal control codes. Piped, `pyrite job` prints JSON with the board's part fenced off as data instead."""
+    lines = [f"Job {data['id']}: {plain(data.get('title'))}" + (f" at {plain(data['company'])}" if data.get("company") else "")]
+    where = [plain(part) for part in (data.get("location"), data.get("workplace"), data.get("comp")) if part]
+    if where:
+        lines.append(" · ".join(where))
+    if data.get("url"):
+        lines.append(plain(data["url"]))
+    said = [status_name(data["status"]), f"score {data['score']}"]
     if data.get("track"):
         said.append(f"track {plain(data['track'])}")
     if data.get("priority"):
         said.append("your pick")
-    at = f" at {plain(data['company'])}" if data.get("company") else ""
-    lines = [f"Job {data['id']}{at}: {', '.join(said)}."]
+    lines.append(f"{', '.join(said)}.")
     if data.get("fit"):
         reason = f": {plain(data['fit_reason'])}" if data.get("fit_reason") else "."
         lines.append(f"Fit {data['fit']}{reason}")
@@ -163,6 +203,14 @@ def job(data: dict[str, Any]) -> str:
     if data.get("next_action"):
         when = f" on {data['next_action_date']}" if data.get("next_action_date") else ""
         lines.append(f"Next: {plain(data['next_action'])}{when}.")
+    if data.get("notes"):
+        lines.append(f"Notes: {plain(data['notes'])}")
+    if description.strip():
+        lines += ["", plain(description.strip())]
+    if events:
+        lines += ["", "Timeline:"]
+        lines += [f"  {event['day']}  {event_name(event['kind'])}" + (f": {plain(event['detail'])}" if event.get("detail") else "")
+                  for event in events]
     return "\n".join(lines)
 
 
@@ -178,13 +226,13 @@ def check(report: dict[str, Any]) -> str:
     if overlap.get("pct") is not None:
         wanted = len(overlap["covered"]) + len(overlap["missing"])
         lines.append(f"The resume uses {len(overlap['covered'])} of the posting's {wanted} skill terms ({overlap['pct']}%).")
+    # The drafter is worth naming only when it's an older one. Before sending, the warning to rebuild already says so.
+    older = checks.older_drafters(report)
     if "sent_drafter" in report:
-        versions = sorted(set(report["sent_drafter"].values()))
-        lines.append(f"Sent with drafter {' and '.join(versions)}. What was sent is the record, so it isn't rebuilt."
-                     if versions else "A copy of what was sent is kept in its sent folder, so it isn't rebuilt.")
-    elif report.get("drafter"):
-        versions = sorted(set(report["drafter"].values()))
-        lines.append(f"Documents built by drafter {' and '.join(versions)}.")
+        if older:
+            lines.append(f"Sent with drafter {' and '.join(older)}. What was sent is the record, so it isn't rebuilt.")
+        elif not report["sent_drafter"]:
+            lines.append("A copy of what was sent is kept in its sent folder, so it isn't rebuilt.")
     return "\n".join(lines)
 
 
@@ -205,9 +253,11 @@ def usage(data: dict[str, Any]) -> str:
 
 def sources(report: list[dict[str, Any]]) -> str:
     """One line a source, the failing ones first, then how many answered."""
+    from .discover import error_words  # Here, since this module has a discover() of its own.
+
     lines = []
     for row in sorted(report, key=lambda r: (r["ok"], r["source"])):
-        state = f"{row['count']:>5} jobs" if row["ok"] else f"FAILED {plain(row['error'])}"
+        state = f"{row['count']:>5} jobs" if row["ok"] else f"FAILED {plain(error_words(row['error']))}"
         lines.append(f"{plain(row['source']):<40} {plain(row['company']):<24} {state}")
     lines.append(f"{sum(r['ok'] for r in report)}/{len(report)} sources responding")
     return "\n".join(lines)

@@ -273,14 +273,14 @@ class Weeks(Base):
         # Five, all with employers: enough of them, but none of another kind.
         self.assertEqual((week["count"], week["contacts"], week["others"], week["short"], week["others_short"], week["met"]),
                          (5, 5, 0, 0, 1, False))
-        self.assertEqual(worksearch.week_line(week), "5 of 5 activities, 5 of 2 with employers, 0 of 1 not with employers")
+        self.assertEqual(worksearch.week_line(week), "5 of 5 activities, 5 with employers (2 needed), 0 of 1 not with employers")
         self.assertEqual(worksearch.still_needed(week), "1 more activity not with an employer")
         # A take-home test is done for an employer, and counts as another kind, as the states asking for one count it.
         self.log("2026-11-19", "assessment", "Acme")
         week = worksearch.weeks(self.conn, rule, THURSDAY)[0]
         self.assertEqual((week["count"], week["others"], week["met"]), (6, 1, True))
         self.assertEqual(worksearch.this_week(self.conn, rule, THURSDAY)["line"],
-                         "6 of 5 activities, 5 of 2 with employers, 1 of 1 not with employers")
+                         "6 activities (5 needed), 5 with employers (2 needed), 1 of 1 not with employers")
 
     def test_every_kind_beyond_applications_contacts_and_interviews_is_not_with_an_employer(self):
         self.assertEqual([kind for kind, (_, employer) in worksearch.KINDS.items() if employer], ["application", "contact", "interview"])
