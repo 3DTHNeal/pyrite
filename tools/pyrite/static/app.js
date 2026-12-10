@@ -1180,9 +1180,14 @@ async function manyAtOnce(action, ids, button, company = "") {
 const fromEmployer = (job) => state.jobs.filter((j) => j.company.trim().toLowerCase() === job.company.trim().toLowerCase()
   && ["new", "shortlisted", "needs_fix"].includes(j.status) && !j.applied_at);
 
+// A box you type in, where Escape belongs to the box and not to the panel around it.
+const editsText = (el) => Boolean(el && el.matches && (el.isContentEditable
+  || el.matches("textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset])")));
+
 function passEmployerButton(job) {
+  // Only with another of theirs to pass on: for the employer's only posting, Pass does the same.
   const count = fromEmployer(job).length;
-  if (count < 1 || job.applied_at) return null;
+  if (!fromEmployer(job).some((j) => j.id !== job.id) || job.applied_at) return null;
   return h("button", { class: "btn", type: "button", title: "For an employer you've ruled out",
     onclick: () => {
       const question = `Pass on ${count === 1 ? "the 1 posting" : `all ${count} postings`} from ${job.company} that you haven't sent or got ready?\n\n`
@@ -1587,7 +1592,7 @@ function pausePanel() {
     };
     fill(box,
       paused ? h("p", {}, h("strong", {}, "Paused"), paused.until ? ` until ${dayName(paused.until)}, when they start again.` : " until you start them again.")
-        : h("p", { class: "muted" }, "Hold the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Run now on the dashboard still works."),
+        : h("p", { class: "muted" }, "Hold the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Check boards now and Run Claude now on the dashboard still work."),
       h("div", { class: "row" },
         paused ? h("button", { class: "btn primary", type: "button", onclick: () => send({ resume: true }) }, "Start them again") : null,
         h("label", {}, paused ? "Or pause until " : "Pause until ", day),
@@ -2683,7 +2688,7 @@ function showAppliedForm(job, noteEl) {
   } }, "Record it");
   fill(box, h("strong", {}, "I applied without a draft"),
     h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
-      + "It counts as sent from that day, with a follow-up reminder, but no copy of what you sent is on record, and the folder's draft isn't frozen."),
+      + "It counts as sent from that day, with a follow-up reminder, but no copy of what you sent is on record. Any draft in its folder stays as it is, and like a sent one's, can't be refreshed or edited from here."),
     h("div", { class: "row" }, h("label", {}, "Applied on ", day), save,
       h("button", { class: "btn", type: "button", onclick: () => { box.hidden = true; } }, "Cancel")),
     error);
@@ -4619,7 +4624,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && menu) {
     menu.open = false;
     menu.querySelector("summary").focus();
-  } else if (e.key === "Escape" && openJobId) closeDrawer();
+  } else if (e.key === "Escape" && openJobId && !editsText(e.target)) closeDrawer();
   else if (e.key === "Escape" && !$("status-pop").hidden) {
     toggleStatus(false);
     $("status").focus();
@@ -4778,8 +4783,8 @@ $("add-form").addEventListener("submit", async (e) => {
     await refresh();
     await openJob(id);
     // A link already tracked opens that job rather than adding it again, which would tailor it a second time.
-    if (existing) toast(applied ? `Already tracked at that link (${status}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
-      : `Already tracked at that link (${status}), so it wasn't added again. Here it is.`);
+    if (existing) toast(applied ? `Already tracked at that link (${statusName(status)}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
+      : `Already tracked at that link (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {
     $("add-error").textContent = err.message;
   } finally {

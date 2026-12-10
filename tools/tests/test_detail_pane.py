@@ -427,3 +427,32 @@ class PausedRuns(Browsing):
         self.assertRegex(till, r"Daily runs paused until \w+, \w+ \d+$")
         self.assertTrue(open_ended.endswith("Daily runs paused"), open_ended)
         self.assertNotIn("paused", running)
+
+
+class IntegrationFindings(Browsing):
+    def test_escape_in_a_text_box_leaves_the_panel_open(self):
+        job = self.job_at("applied")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page.goto(f"{base}/#job-{job}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.locator("#drawer textarea").first.focus()
+            page.keyboard.press("Escape")
+            return page.evaluate("!document.getElementById('drawer').hidden")
+
+        self.assertTrue(self.browse(look))
+
+    def test_pass_on_an_employer_is_offered_only_when_it_has_more_than_this_one(self):
+        self.conn.execute("UPDATE jobs SET company = 'Solo Works' WHERE id = ?", (self.job_at("new"),))
+        self.conn.commit()
+        solo = self.conn.execute("SELECT id FROM jobs WHERE company = 'Solo Works'").fetchone()[0]
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page.goto(f"{base}/#job-{solo}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.click("#drawer .job-actions summary:text-is('More')")
+            return page.locator("#drawer .more-menu button", has_text="Pass on").count()
+
+        self.assertEqual(self.browse(look), 0)

@@ -784,6 +784,24 @@ def record_listing(conn, job_id: int, source_key: str, source_id: str, location:
     )
 
 
+# The highest number a removed job had. jobs.id isn't AUTOINCREMENT, so without this the next job would take the number
+# of one removed from the top, and whatever still names it, such as the work search record or a link, would point at it.
+REMOVED_HIGH = "removed_job_high"
+
+
+# The number for a job being added, past every job there is and every one removed, as an expression an INSERT into jobs
+# gives for its id. Worked out inside the INSERT, so a pan and the dashboard adding at once can't pick the same one.
+NEW_JOB_ID = (f"(SELECT MAX(COALESCE(MAX(id), 0), COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = '{REMOVED_HIGH}'), 0)) + 1 "
+              "FROM jobs)")
+
+
+def forget_job(conn, job_id: int) -> None:
+    """Delete a job's row, and keep its number from going to the next one added."""
+    conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    if job_id > int(get_meta(conn, REMOVED_HIGH) or 0):
+        set_meta(conn, REMOVED_HIGH, str(job_id))
+
+
 def log_event(conn, job_id: int, kind: str, detail: str = "") -> None:
     conn.execute(
         "INSERT INTO events (job_id, ts, kind, detail) VALUES (?, ?, ?, ?)",

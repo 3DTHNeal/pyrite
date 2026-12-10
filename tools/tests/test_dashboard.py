@@ -234,7 +234,7 @@ class Dashboard(Base):
         with self.assertRaises(server.SameRole) as asked:
             server.add_manual_job(self.conn, CFG, *copy)
         self.assertEqual((asked.exception.job["id"], asked.exception.job["status"]), (ready, "ready"))
-        self.assertIn(f"as job {ready} (ready)", str(asked.exception))
+        self.assertIn(f"as job {ready} (Ready to send)", str(asked.exception))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
         # Another place or team can be another opening, so it goes in when you say so, and its timeline names the other.
         added = server.add_manual_job(self.conn, CFG, *copy, anyway=True)
