@@ -394,7 +394,7 @@ class NewWorkspace(unittest.TestCase):
         self.assertIn("profile/facts.md", doctor.still_example(self.root))
         finding = next(todo for todo in WORKSPACE_TODOS(self.root, self.cfg()) if "still the fictional example's" in todo["what"])
         self.assertIn("profile/facts.md has been edited but still has the example's lines, such as: ", finding["fix"])
-        self.assertEqual(finding["tab"], "facts")  # The dashboard's Facts tab can fix it, so the to-do item opens it.
+        self.assertEqual(finding["tab"], "profile/achievements")  # Achievements edits facts.md, so the to-do item opens it.
         # Two of the example's sentences could be coincidence or a deliberate keep. Three or more is the example's.
         own = self.OWN_TEXT["profile/facts.md"]
         kept = doctor.example_lines_left(self.root, "profile/facts.md")
@@ -948,7 +948,7 @@ class Init(unittest.TestCase):
         whats = [todo["what"] for todo in todos]
         self.assertIn("profile/facts.md, run-notes.md, resume.md and cover-letter.md are still blank.", whats)
         blank = next(todo for todo in todos if "still blank" in todo["what"])
-        self.assertEqual((blank["step"], blank["tab"]), ("basics", "facts"))
+        self.assertEqual((blank["step"], blank["tab"]), ("basics", "profile/basics"))
         self.assertIn("profile/search.toml lists no roles under [[track]], so a pan keeps no postings.", whats)
         self.assertIn("profile/search.toml watches no companies, so a pan reads no job boards.", whats)
         # Named as blank, so not again as masters the assay can't read, or as the example's.

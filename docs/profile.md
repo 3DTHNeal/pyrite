@@ -9,7 +9,7 @@ The **Profile** tab brings together everything Pyrite knows about you and your s
 - **Setting up** shows while a new workspace is being set up: how many required sections are set, and a button to the next. Each section then has **Save and continue**, **Skip for now** for an optional one, and a way back, and the rail beside it shows the progress. [The guided way](setup.md#the-guided-way) covers it. It ends for good once every required section is set, with **Setup done** shown once.
 - **Needs you** is the workspace's health check: what setup still needs, the same findings as `pyrite doctor`, each with a button to the section that fixes it. It's made again each time the tab opens. A finding about Cities and industries opens that part of the Settings tab. If `search.toml` can't be read, or holds a setting of the wrong kind, that comes first, naming the line, and the rest of the tab still opens.
 - Each section shows what it holds now and when the Profile tab last changed it. **Where this goes** names the files and settings it writes, and how to make the same change by hand.
-- **History** lists every save made on the Profile, Facts and Settings tabs, newest first. Pick a file to see what putting back its earlier copy would change, then **Put back**. A save that changed several files, such as your name in `search.toml` and the master resume, offers **Put back this whole save** too, so the files don't end up disagreeing. Putting back is a save like any other: the files as they are now are kept too, and a copy that would let drafts say more asks for a code. The latest 50 copies of each file are kept in `data/history/`.
+- **History** lists every save made on the Profile and Settings tabs, newest first. Pick a file to see what putting back its earlier copy would change, then **Put back**. A save that changed several files, such as your name in `search.toml` and the master resume, offers **Put back this whole save** too, so the files don't end up disagreeing. Putting back is a save like any other: the files as they are now are kept too, and a copy that would let drafts say more asks for a code. The latest 50 copies of each file are kept in `data/history/`.
 - A section with edits you haven't saved shows how many, with **Discard** and **Save changes**. Leaving it asks first. If a file changed on disk after the tab loaded it, the save is refused and nothing is written.
 - The address names the section, as `#profile/achievements`, so a bookmark or reload comes back to it.
 - In a section with an editor, every change is worked out by the code a save uses, before you save. **What changes in your files** shows each file's lines as they'd change, **Before you save** says anything worth knowing first, and a change that needs a code says so and why.
@@ -102,19 +102,19 @@ Three sections show what they find and save nothing:
 
 ## Your facts
 
-The **Facts** tab shows `profile/facts.md` and `profile/approved-terms.txt`, the two files that say what a resume may claim. The fact bank is shown a section at a time. Click **Edit** on a section, change it and **Save**, or use **Add a section**. Sections named "Do not use" and "Unsupported" are marked **Approves nothing**, because the assay never treats them as a source.
+`profile/facts.md` and `profile/approved-terms.txt` are the two files that say what a resume may claim. The sections under About you edit them a field at a time. For what those forms don't edit, such as the lines at the top of `facts.md`, **Advanced: edit facts.md as text** at the foot of Achievements, and **Advanced: edit approved-terms.txt as text** at the foot of Skills and terms, show the file itself. The fact bank is shown a section at a time. Click **Edit** on a section, change it and **Save**, or use **Add a section**. A save reloads the Profile tab, so the forms show the file as it now is. This was the Facts tab, and an old link to it opens Achievements. Sections named "Do not use" and "Unsupported" are marked **Approves nothing**, because the assay never treats them as a source.
 
 - A save takes effect the next time a draft is checked. Drafts that already passed aren't checked again by themselves.
 - The file from before each save is kept in the Profile tab's History, where **Put back** restores it.
 - In `approved-terms.txt`, a line starting with `#` is a comment. It approves nothing, so adding one needs no code.
-- If the file changed on disk after the tab loaded it, the save is refused and nothing is written.
+- If the file changed on disk after it was opened, the save is refused and nothing is written.
 - To block a term by name, it also has to be listed under `[guard]` in `search.toml`. That can't be done from the dashboard.
 
 The dashboard has no login, so anyone who can open it can change these two files. It only listens on this machine unless you add names under `allowed_hosts`, written as a list such as `['workstation']`. Anything else there is ignored, and `pyrite doctor` says so. The demo's facts can't be changed.
 
 ### Confirming with a code
 
-A save that would let drafts say more than before asks for a code first. On the Facts tab that's adding a line to `approved-terms.txt`, or taking an item off "Do not use" or "Unsupported". Saves that only add a block, or change facts, go straight through.
+A save that would let drafts say more than before asks for a code first. As text, that's adding a line to `approved-terms.txt`, or taking an item off "Do not use" or "Unsupported". Saves that only add a block, or change facts, go straight through.
 
 1. Save as usual. Instead of saving, the tab shows a box saying what the change would let drafts do, with a space for **Code from the notification**.
 2. A notification titled **Pyrite code: 123 456** appears in the corner of the screen. It says to type the code into the dashboard and names what it confirms. On Windows it's labelled Windows PowerShell, the app Pyrite uses to show it, and it stays up until you close it. If it's gone, Windows key + N shows it again.

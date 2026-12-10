@@ -208,14 +208,14 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         edited = next((rel for rel in same if _text(root / rel) != _text(EXAMPLE_ROOT / rel)), None)
         if edited:
             fix += f' {edited} has been edited but still has the example\'s lines, such as: {example_lines_left(root, edited)[0]}'
-        # The dashboard's Facts tab edits facts.md and approved-terms.txt, so the to-do item can open it.
+        # Achievements on the Profile tab edits facts.md, as a form and as text, so the to-do item opens it.
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in same]
         todos.append({"what": f"{_and(names)} {'is' if len(same) == 1 else 'are'} still the fictional example's.", "fix": fix,
                       "step": "achievements",
                       "title": _first_up(f"{_and(titles)} {_are(titles)} still the fictional example's."),
                       "detail": "Replace them with your own, starting with Achievements. Claude writes from them, and the "
                                 "assay checks every draft against them.",
-                      **({"tab": "facts"} if {"profile/facts.md", "profile/approved-terms.txt"} & set(same) else {})})
+                      **({"tab": "profile/achievements"} if {"profile/facts.md", "profile/approved-terms.txt"} & set(same) else {})})
     blank = still_blank(root)
     if blank:
         names = [blank[0], *(Path(rel).name for rel in blank[1:])]
@@ -232,7 +232,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                              f"files, and the assay checks against them. For the resume and letter, {FORMAT_DOCS[0].lower()}{FORMAT_DOCS[1:]}"
                              + (" `pyrite import-resume <file>` drafts the master resume from the .docx, PDF or .txt one you have."
                                 if "profile/resume.md" in blank else ""),
-                      **({"step": step} if step else {}), **({"tab": "facts"} if "profile/facts.md" in blank else {})})
+                      **({"step": step} if step else {}), **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
     for rel, fix in OPTIONAL_FILES.items():
         mine = _text(root / rel)
         if mine is not None and mine == _text(EXAMPLE_ROOT / rel):
