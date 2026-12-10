@@ -426,8 +426,11 @@ class RolesForm(support.ProfileSection):
     def test_what_the_filters_would_never_take_is_pointed_out(self):
         form = self.roles_form()
         self.track(form, "Technical program and product")["titles"] += ["sales engineer", "software program manager"]
-        notes = self.draft("roles", form)["notes"]
-        self.assertTrue(any("“sales engineer” has 'sales' in it" in note for note in notes), notes)
+        result = self.draft("roles", form)
+        notes = result["notes"]
+        # A title Never these titles drops comes with the pattern, which the page offers to take off there and then.
+        self.assertEqual(result["preview"]["blocked"],
+                         [{"title": "sales engineer", "pattern": "sales", "track": "Technical program and product"}])
         self.assertTrue(any(note.startswith("Engineering leadership takes “software program manager” first") for note in notes), notes)
         self.assertTrue(any("pyrite rescore" in note for note in notes))
 
@@ -546,3 +549,50 @@ class RolesForm(support.ProfileSection):
             prospects = self.draft("roles", form)["preview"]["prospects"]
         self.assertEqual((prospects["total"], prospects["changed"]), (0, True))
         self.assertFalse((self.root / "data" / "none.db").exists())
+
+
+class TitleGroups(support.ProfileSection):
+    """Never these titles, offered in groups to tick, and a title the filters would drop offered with the pattern to
+    take off (#214)."""
+
+    UNRELATED = ("Senior Software Engineer", "Data Engineer", "Internal Tools Engineer", "Product Manager",
+                 "Staff Firmware Engineer", "Linux Driver Engineer", "Server Platform Engineer", "Clinical Data Engineer",
+                 "Hosting Engineer", "Director of Engineering", "Site Reliability Engineer")
+
+    def test_each_group_is_offered_with_whether_its_all_there(self):
+        groups = self.view["roles"]["title_groups"]
+        labels = [group["label"] for group in groups]
+        self.assertIn("Not sales or marketing", labels)
+        self.assertIn("Not healthcare", labels)
+        for group in groups:
+            self.assertEqual(group["on"], all(p in self.view["roles"]["exclude_titles"] for p in group["patterns"]), group)
+        # A blank workspace starts with the internships group, so it shows as ticked.
+        interns = next(group for group in groups if group["id"] == "interns")
+        self.assertEqual(interns["patterns"], workspace.BLANK_SET[0][2])
+
+    def test_each_groups_patterns_catch_its_titles_and_nothing_unrelated(self):
+        for group in roles_section.TITLE_GROUPS:
+            for title in group["examples"]:
+                self.assertTrue(roles_section.try_title(title, {"scoring": {"exclude_titles": group["patterns"]}})["excluded"],
+                                (group["id"], title))
+            for title in self.UNRELATED:
+                self.assertIsNone(roles_section.try_title(title, {"scoring": {"exclude_titles": group["patterns"]}})["excluded"],
+                                  (group["id"], title))
+
+    def test_ticking_a_group_writes_its_patterns_and_they_save(self):
+        group = next(g for g in self.view["roles"]["title_groups"] if g["id"] == "healthcare")
+        self.assertFalse(group["on"])
+        form = self.roles_form()
+        form["exclude_titles"] += [p for p in group["patterns"] if p not in form["exclude_titles"]]
+        self.save(self.draft("roles", form))
+        group = next(g for g in self.view["roles"]["title_groups"] if g["id"] == "healthcare")
+        self.assertTrue(group["on"])
+
+    def test_a_new_title_the_filters_drop_names_the_pattern_to_take_off(self):
+        form = self.roles_form()
+        form["exclude_titles"].append("barista")
+        form["tracks"][0]["titles"].append("robot barista")
+        preview = self.draft("roles", form)["preview"]
+        self.assertEqual(preview["blocked"], [{"title": "robot barista", "pattern": "barista", "track": form["tracks"][0]["name"]}])
+        form["exclude_titles"].remove("barista")
+        self.assertEqual(self.draft("roles", form)["preview"]["blocked"], [])

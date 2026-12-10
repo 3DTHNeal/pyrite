@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .. import discover, factsdoc, score, store, tomledit
+from .. import discover, factsdoc, score, store, tomledit, workspace
 from ..steps import MAX_PATTERN, Draft, Plan, _config, _list, _one_line, drafter, view_part
 
 # The "**Emphasis by track:**" bullet in run-notes.md, and one track's line under it: "  - *AI systems:* the agents lead."
@@ -13,6 +13,33 @@ EMPHASIS_LINE = re.compile(r"(?P<lead>[ \t]+[-*][ \t]+)\*(?P<name>[^*\r\n]+?):?\
 # The "**Roles so far:**" bullet in run-notes.md, prose about the kinds of role you've gone for.
 ROLES_SO_FAR = re.compile(r"(?P<head>(?P<indent>[ \t]*)[-*][ \t]+\*\*Roles so far:?\*\*:?)(?P<text>.*)")
 # What [scoring] lists the section edits, as it names them. Each is matched as whole words, in any case.
+# The titles most searches leave out, offered on Never these titles as groups to tick. Each pattern is read as whole
+# words in any case, as that list's are, and none catches an engineering title: "driver" alone or "server" alone would
+# drop a driver developer or a server engineer, so they're named in full. Internships are the ones a blank workspace
+# starts with. `examples` are titles each group must catch, for the tests.
+TITLE_GROUPS: tuple[dict[str, Any], ...] = (
+    {"id": "interns", "label": "Not internships or apprenticeships", "patterns": list(workspace.BLANK_SET[0][2]),
+     "examples": ["Software Engineering Intern", "Summer Internship", "Co-op, Firmware", "Electrical Apprentice"]},
+    {"id": "sales", "label": "Not sales or marketing",
+     "patterns": ["sales", "account executive", "business development", "marketing", "account manager"],
+     "examples": ["Sales Representative", "Enterprise Account Executive", "Marketing Manager", "Business Development Rep"]},
+    {"id": "healthcare", "label": "Not healthcare",
+     "patterns": ["nurse", "nursing", "physician", "pharmacist", "pharmacy", "medical assistant", "therapist",
+                  "dental", "caregiver"],
+     "examples": ["Registered Nurse", "Physician Assistant", "Pharmacy Technician", "Physical Therapist"]},
+    {"id": "support", "label": "Not customer support",
+     "patterns": [r"customer (?:service|support|success)", "call cent(?:er|re)", "receptionist"],
+     "examples": ["Customer Service Representative", "Customer Success Manager", "Call Center Agent"]},
+    {"id": "retail", "label": "Not retail or food service",
+     "patterns": ["cashier", "retail", "barista", "store manager", "line cook", "dishwasher"],
+     "examples": ["Retail Associate", "Cashier", "Barista", "Store Manager"]},
+    {"id": "driving", "label": "Not driving or warehouse",
+     "patterns": ["truck driver", "delivery driver", "cdl", "warehouse", "forklift", "courier"],
+     "examples": ["CDL Truck Driver", "Warehouse Associate", "Forklift Operator", "Delivery Driver"]},
+    {"id": "teaching", "label": "Not teaching",
+     "patterns": ["teacher", "tutor", "professor", "teaching assistant"],
+     "examples": ["High School Teacher", "Math Tutor", "Assistant Professor"]},
+)
 TITLE_LISTS = {"level_top": "Top-level words", "level_mid": "Senior words", "exclude_titles": "Never these titles"}
 MAX_POINTS = 100
 # How many prospects the preview names under each heading. Its counts cover every one.
@@ -439,6 +466,9 @@ def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
     return {
         "tracks": tracks,
         **{key: _strings(scoring.get(key)) for key in TITLE_LISTS},
+        "title_groups": [{"id": group["id"], "label": group["label"], "patterns": group["patterns"],
+                          "on": all(p in _strings(scoring.get("exclude_titles")) for p in group["patterns"])}
+                         for group in TITLE_GROUPS],
         "keywords": [list(row) for row in scoring.get("keywords", []) if isinstance(row, list)],
         "skills": [{"name": skill, "pattern": str(row[0])} for row in scoring.get("keywords", [])
                    if isinstance(row, list) and row and (skill := _skill_name(str(row[0])))],
@@ -562,6 +592,7 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
 
     # Worth knowing before saving: a new title the filters will never let through, or one an earlier role type takes.
     excludes = _strings(_with_scoring(new_cfg)["scoring"]["exclude_titles"])
+    blocked_titles = []
     for at, w in enumerate(wanted):
         old = _tracks(cfg)[w["index"]] if w["index"] is not None else {}
         for title in (t for t in w["titles"] if t not in _strings(old.get("titles"))):
@@ -569,7 +600,8 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             earlier = next((e["name"] for e in wanted[:at] if (not e["needs_level"] or w["needs_level"])
                             and any(re.search(p, title, re.I) for p in score.title_patterns(e))), None)
             if blocked:
-                notes.append(f"“{title}” has {blocked!r} in it, which is under Never these titles, so {w['name']} will never take it.")
+                # The page shows these beside a button that takes the pattern off, rather than as a note.
+                blocked_titles.append({"title": title, "pattern": blocked, "track": w["name"]})
             elif earlier:
                 notes.append(f"{earlier} takes “{title}” first, since a title goes to the first role type that matches it.")
     for track, name, same in score.unknown_industries(new_cfg):
@@ -587,6 +619,7 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     return Draft(out, count, notes, {
         "test": try_title(test, new_cfg) if test else None,
         "prospects": _prospects(cfg, new_cfg, changed),
+        "blocked": blocked_titles,
     })
 
 

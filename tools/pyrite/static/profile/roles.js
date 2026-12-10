@@ -33,6 +33,7 @@ profileStep("roles", {
         last = result.preview;
         showProspects();
         showTest();
+        showBlocked();
       }
     });
     const changed = (now) => send({
@@ -82,9 +83,11 @@ profileStep("roles", {
     // A chip list with its adder underneath.
     const editable = (current, before, opts) => {
       const [box, draw] = chips(current, before, opts);
+      if (opts.redraw) opts.redraw.push(draw);
       return h("div", { class: "stack" }, box, adder(opts.placeholder, opts.button || "Add", (value) => {
         if (!current.includes(value)) current.push(value);
         draw();
+        if (opts.redraw) opts.redraw.forEach((again) => again());
         changed(true);
       }));
     };
@@ -282,6 +285,37 @@ profileStep("roles", {
           : h("p", { class: "muted" }, "No score that's kept would change."));
     }
 
+    // ---- Never these titles: groups to tick, and taking off a pattern that drops a title you want ----
+    const excludeDraws = [];
+    const groupsBox = h("div", { class: "stack" });
+    const drawGroups = () => fill(groupsBox, data.title_groups.map((group) => {
+      const box = h("input", { type: "checkbox", disabled: off,
+        checked: group.patterns.every((p) => form.exclude_titles.includes(p)) });
+      box.addEventListener("change", () => {
+        if (box.checked) group.patterns.forEach((p) => { if (!form.exclude_titles.includes(p)) form.exclude_titles.push(p); });
+        else group.patterns.forEach((p) => { const at = form.exclude_titles.indexOf(p); if (at >= 0) form.exclude_titles.splice(at, 1); });
+        excludeDraws.forEach((again) => again());
+        changed(true);
+      });
+      return h("label", { class: "check", title: group.patterns.join(", ") }, box, h("span", {}, group.label));
+    }));
+    excludeDraws.push(drawGroups);
+    const takeOff = (pattern) => {
+      const at = form.exclude_titles.indexOf(pattern);
+      if (at >= 0) form.exclude_titles.splice(at, 1);
+      excludeDraws.forEach((again) => again());
+      changed(true);
+    };
+    const takeOffButton = (pattern) => h("button", { class: "btn small", type: "button", disabled: off, onclick: () => takeOff(pattern) },
+      `Take ${pattern} off Never these titles`);
+    const blockedBox = h("div", { class: "stack", "aria-live": "polite" });
+    function showBlocked() {
+      const blocked = (last && last.blocked) || [];
+      fill(blockedBox, blocked.map((b) => h("div", { class: "callout stack" },
+        h("p", {}, `“${b.title}” has ${b.pattern} in it, which is under Never these titles, so ${b.track} will never take it.`),
+        h("div", {}, takeOffButton(b.pattern)))));
+    }
+
     // ---- Try a title ----
     const title = h("input", { type: "text", value: form.test, "aria-label": "A job title to try", placeholder: "A job title, such as Staff Data Engineer" });
     title.addEventListener("input", () => { form.test = title.value; changed(); });
@@ -293,7 +327,8 @@ profileStep("roles", {
       }
       const level = { top: "a top-level title", mid: "a senior title", "": "neither top-level nor senior" }[t.level];
       fill(tested,
-        t.excluded ? h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`)
+        t.excluded ? h("div", { class: "stack" }, h("p", { class: "error" }, `Never kept: it has ${t.excluded}, which is under Never these titles.`),
+          h("div", {}, takeOffButton(t.excluded)))
           : t.track ? h("p", { class: "profile-ok" }, `Kept as ${t.track}.`)
             : h("p", { class: "error" }, "No role type takes it, so a posting with this title is dropped."),
         h("ul", { class: "muted profile-rules" },
@@ -321,7 +356,10 @@ profileStep("roles", {
         h("section", { class: "panel stack", "aria-label": "Never these titles" },
           h("h3", { class: "profile-sub" }, "Never these titles"),
           h("small", { class: "muted" }, "A title with any of these is dropped, whatever else it says. Each is whole words in any case, so intern doesn't catch Internal. Add \\w* to catch endings."),
-          editable(form.exclude_titles, data.exclude_titles, { placeholder: "Such as sales", empty: "None." }))),
+          editable(form.exclude_titles, data.exclude_titles, { placeholder: "Such as sales", empty: "None.", redraw: excludeDraws, onChange: () => drawGroups() }),
+          h("b", {}, "Common ones to leave out"),
+          h("small", { class: "muted" }, "Ticking one adds its words to the list above, and clearing it takes them off."),
+          groupsBox)),
       h("section", { class: "panel stack", "aria-label": "Try a title" },
         h("h3", { class: "profile-sub" }, "Try a title"), title, tested),
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
@@ -332,11 +370,12 @@ profileStep("roles", {
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.keywords.push(["", ""]); drawRows(); } }, "+ Add a skill")),
         h("b", {}, "Flags"), flagsBox,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.flags.push(["", "", ""]); drawFlags(); } }, "+ Add a flag"))),
-      review);
+      blockedBox, review);
     drawTracks();
     drawRows();
     drawSkills();
     drawFlags();
+    drawGroups();
     showTest();
     changed(true);
     return {
