@@ -277,13 +277,13 @@ def employer_domains(job, cfg: dict[str, Any], contacts: dict[str, set[str]] | N
 
 
 def is_match(job, message: Message, domains: set[str]) -> bool:
+    if message.bulk and not HIRING_SUBJECT.search(message.subject):
+        return False
     # Someone you put on the job, such as an outside recruiter or a hiring manager writing from a personal address.
-    if "@" in message.address and message.address.lower() in domains:
+    if message.address.lower() in domains and not _within(message.domain, JOB_BOARDS + ATS_DOMAINS):
         return True
     core = _core_name(job["company"])
     if not core or _within(message.domain, JOB_BOARDS):
-        return False
-    if message.bulk and not HIRING_SUBJECT.search(message.subject):
         return False
     compact = _compact(core)
     if _within(message.domain, ATS_DOMAINS):

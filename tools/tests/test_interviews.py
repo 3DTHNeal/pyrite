@@ -183,3 +183,31 @@ class Pausing(Base):
         with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"):
             self.assertEqual(server._pause({"until": LATER}), {"paused": {"until": LATER}})
             self.assertEqual(server._pause({"resume": True}), {"paused": None})
+
+
+class ReviewFindings(Base):
+    def setUp(self):
+        super().setUp()
+        self.job = self.add(applied_at=store.now(), status="interviewing")
+
+    def test_a_shared_sender_cant_be_a_person(self):
+        for email in ("no-reply@greenhouse.io", "jobs-noreply@linkedin.com"):
+            with self.subTest(email), self.assertRaisesRegex(ValueError, "applicant tracker"):
+                interviews.add_person(self.conn, self.job, {"name": "Bot", "email": email})
+
+    def test_a_kind_or_role_that_isnt_text_is_refused_as_such(self):
+        with self.assertRaisesRegex(ValueError, "kind"):
+            interviews.add_round(self.conn, self.job, {"at": SOON, "kind": ["onsite"]})
+        with self.assertRaisesRegex(ValueError, "role"):
+            interviews.add_person(self.conn, self.job, {"name": "D", "role": {"x": 1}})
+
+    def test_a_carriage_return_cant_start_a_line_in_a_calendar_file(self):
+        rid = interviews.add_round(self.conn, self.job, {"at": "2026-12-14", "kind": "other", "with_whom": "Ann\rEND:VEVENT\rBEGIN:VEVENT"})
+        text = interviews.calendar(self.conn, self.job, rid)
+        self.assertEqual(text.split("\r\n").count("BEGIN:VEVENT"), 1)
+        self.assertNotIn("\r", text.replace("\r\n", ""))
+
+    def test_a_round_on_a_closed_job_sets_no_next_step(self):
+        closed = self.add(source_id="c", applied_at=store.now(), status="rejected")
+        interviews.add_round(self.conn, closed, {"at": SOON, "kind": "onsite"})
+        self.assertEqual(store.get_job(self.conn, closed)["next_action"], "")

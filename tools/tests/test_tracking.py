@@ -330,3 +330,68 @@ class StatusForManyFromTheCommandLine(Base):
         self.conn.rollback()
         self.assertEqual([store.get_job(self.conn, j)["status"] for j in jobs], ["passed", "passed", "new"])
         self.assertIn(f"{jobs[1]} -> passed", out.getvalue())
+
+
+class ReviewFindings(Base):
+    """What an adversarial read of the first version found."""
+
+    def test_an_earlier_applications_outcome_is_dated_the_day_it_was_sent(self):
+        made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead", "applied_on": "2026-03-02", "outcome": "interviewing"})
+        row = store.get_job(self.conn, made["id"])
+        self.assertEqual((row["response_at"], row["interview_at"], row["status_changed_at"]), ("2026-03-02T12:00:00+00:00",) * 3)
+
+    def test_already_applied_on_a_link_already_tracked_changes_nothing(self):
+        job = self.add(status="ready", url="https://x.test/r")
+        made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": "https://x.test/r",
+                                                   "applied_on": YESTERDAY, "outcome": "rejected"})
+        self.assertEqual((made["id"], made["existing"]), (job, True))
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["applied_at"]), ("ready", None))
+
+    def test_undo_of_i_applied_keeps_a_sent_copy_made_by_hand(self):
+        job = self.add(status="ready", app_folder="applications/hand")
+        folder = store.ROOT / "applications" / "hand"
+        (folder / store.SENT_FOLDER).mkdir(parents=True, exist_ok=True)
+        try:
+            (folder / "resume.md").write_text("# Resume\n", encoding="utf-8")
+            (folder / store.SENT_FOLDER / "as-sent.pdf").write_bytes(b"%PDF-1.4")
+            with mock.patch.object(store, "IS_EXAMPLE", False):
+                server.apply_action(self.conn, job, {"action": "status", "status": "applied"}, CFG)
+                self.assertTrue((folder / store.SENT_FOLDER / "resume.md").exists())
+                server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+            self.assertEqual(sorted(p.name for p in (folder / store.SENT_FOLDER).iterdir()), ["as-sent.pdf"])
+        finally:
+            import shutil
+            store._remove_folder(folder / store.SENT_FOLDER)
+            shutil.rmtree(folder)
+
+    def test_undo_pass_can_itself_be_undone(self):
+        job = self.add()
+        server.apply_action(self.conn, job, {"action": "status", "status": "passed"}, CFG)
+        server.apply_action(self.conn, job, {"action": "unpass"}, CFG)
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "passed")
+
+    def test_a_button_that_changed_nothing_clears_an_older_undo(self):
+        job = self.add(status="shortlisted", priority=0)
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        with self.assertRaisesRegex(ValueError, "Nothing to undo"):
+            server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+
+    def test_back_a_stage_keeps_a_next_step_you_wrote(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        store.set_status(self.conn, job, "responded")
+        self.conn.execute("UPDATE jobs SET next_action = 'Send portfolio', next_action_date = '2026-12-30' WHERE id = ?", (job,))
+        tracking.back_a_stage(self.conn, job)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["next_action"], row["next_action_date"]), ("applied", "Send portfolio", "2026-12-30"))
+
+    def test_an_application_with_rounds_cant_be_unsent(self):
+        from pyrite import interviews
+        job = self.add(status="ready")
+        server.apply_action(self.conn, job, {"action": "status", "status": "applied"}, CFG)
+        interviews.add_person(self.conn, job, {"name": "Ana", "email": "ana@example.com"})
+        with self.assertRaisesRegex(ValueError, "rounds or people"):
+            server.apply_action(self.conn, job, {"action": "undo"}, CFG)

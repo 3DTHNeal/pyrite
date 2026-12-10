@@ -16,7 +16,7 @@ import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .store import get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, get_job, get_meta, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -63,7 +63,7 @@ def _round_fields(fields: dict[str, Any], partial: bool) -> dict[str, Any]:
         out["at"] = _when(fields.get("at"))
     if "kind" in fields or not partial:
         kind = fields.get("kind") or "other"
-        if kind not in KINDS:
+        if not isinstance(kind, str) or kind not in KINDS:
             raise ValueError("Pick the kind of round from the list.")
         out["kind"] = kind
     if "with_whom" in fields or not partial:
@@ -136,6 +136,8 @@ def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
     """Make the next round to come the job's next step, unless you wrote one of your own. A step a round set, or the
     follow-up reminder, gives way to it; once no round is to come, a step a round set is cleared."""
     job = get_job(conn, job_id)
+    if job["status"] not in ACTIVE:
+        return  # A closed job has no next step.
     today = datetime.now().astimezone().date().isoformat()
     all_rounds = rounds(conn, job_id)
     # The step a round last set is remembered, since editing that round changes the words it would set now.
@@ -173,11 +175,19 @@ def add_person(conn, job_id: int, fields: dict[str, Any]) -> int:
     if not name:
         raise ValueError("Give the person's name.")
     role = fields.get("role") or "other"
-    if role not in ROLES:
+    if not isinstance(role, str) or role not in ROLES:
         raise ValueError("Pick their role from the list.")
     email = _text(fields.get("email"), "The address", 254).lower()
     if email and not EMAIL.fullmatch(email):
         raise ValueError(f"{email} isn't an email address.")
+    if email:
+        from . import inbox
+
+        domain = email.rpartition("@")[2]
+        # A shared sender, such as an applicant tracker's no-reply, would make every message from it look like a reply.
+        if inbox._within(domain, inbox.ATS_DOMAINS + inbox.JOB_BOARDS):
+            raise ValueError(f"{email} is a job board's or an applicant tracker's address, which sends for many employers. "
+                             "Give the person's own address, or leave it empty.")
     cursor = conn.execute("INSERT INTO people (job_id, name, role, email, created_at) VALUES (?, ?, ?, ?, ?)",
                           (job_id, name, role, email, now()))
     log_event(conn, job_id, "person_added", f"{name}, {ROLES[role].lower()}")
@@ -206,6 +216,8 @@ def addresses(conn) -> dict[str, set[str]]:
 # ---- A calendar file ----
 
 def _escape(text: str) -> str:
+    # Any line break becomes one escaped \n, and other control characters go, so no text can start a line of its own.
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text.replace("\r\n", "\n").replace("\r", "\n"))
     return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 

@@ -51,12 +51,25 @@ def record_applied(conn, job_id: int, on: str, note: str, follow_up_days: int = 
     conn.execute("UPDATE jobs SET status_changed_at = ?, next_action_date = ? WHERE id = ?", (applied_at, remind, job_id))
 
 
+# The stamps an outcome sets, which for an earlier application go on the day it was sent, the only day on record: today
+# would put an interview that happened months ago on this week's work search record.
+OUTCOME_STAMPS = ("status_changed_at", "response_at", "interview_at", "offer_at", "closed_out_at")
+
+
 def record_outcome(conn, job_id: int, outcome: str, follow_up_days: int = 7) -> None:
-    """What an earlier application came to, set after `record_applied`."""
+    """What an earlier application came to, set after `record_applied`, dated the day it was sent."""
     if outcome not in OUTCOMES:
         raise ValueError(f"Unknown outcome {outcome!r}. Pick one of the outcomes listed.")
-    if outcome != "applied":
-        set_status(conn, job_id, outcome, "An earlier application, added by you", follow_up_days)
+    if outcome == "applied":
+        return
+    before = get_job(conn, job_id)
+    set_status(conn, job_id, outcome, "An earlier application, added by you", follow_up_days)
+    after = get_job(conn, job_id)
+    moved = [key for key in OUTCOME_STAMPS if after[key] and after[key] != before[key]]
+    if moved:
+        conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in moved)} WHERE id = ?",
+                     (*[before["applied_at"]] * len(moved), job_id))
+    conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ?)", (before["applied_at"], job_id))
 
 
 
@@ -169,6 +182,7 @@ def remove(conn, job_id: int) -> None:
     for table in ("events", "listings", "rounds", "people"):
         conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
     conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    conn.execute("DELETE FROM meta WHERE key = ?", (f"round_step:{job_id}",))
 
 
 # ---- Undo and back a stage (#158) ----
@@ -188,13 +202,18 @@ def before_change(conn, job_id: int) -> dict[str, Any]:
     """The job as a status button found it, to keep for Undo once the button has changed it."""
     job = get_job(conn, job_id)
     last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
-    return {"fields": {key: job[key] for key in UNDO_FIELDS}, "event": last, "at": now()}
+    # The files already in sent/, such as a copy made by hand, which Undo of I applied must leave where they are.
+    sent = store.ROOT / job["app_folder"] / SENT_FOLDER if job["app_folder"] else None
+    had = sorted(path.name for path in sent.iterdir()) if sent and sent.is_dir() else None
+    return {"fields": {key: job[key] for key in UNDO_FIELDS}, "event": last, "at": now(), "sent_had": had}
 
 
 def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
     """Keep what `before_change` saw, if the button changed the job, along with the status it left it at."""
     job = get_job(conn, job_id)
     if all(job[key] == value for key, value in before["fields"].items()):
+        # Nothing moved, so an older change is no longer the last one, and Undo mustn't take that back instead.
+        conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
         return
     after = {key: job[key] for key in UNDO_FIELDS}
     conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps({**before, "after": after, "to": job["status"]}), job_id))
@@ -218,18 +237,35 @@ def undo(conn, job_id: int) -> str:
         conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
         raise ValueError("That was too long ago to undo. Use Back a stage or Reopen to move it.")
     fields = {key: kept["fields"].get(key) for key in UNDO_FIELDS}
-    if not fields["sent_files"] and job["sent_files"] and job["app_folder"]:
-        # The copy of what was sent that I applied made. Nothing went, so it isn't a record of anything.
-        sent = store.ROOT / job["app_folder"] / SENT_FOLDER
-        if sent.is_dir():
-            _remove_folder(sent)
+    if job["applied_at"] and not fields["applied_at"] and conn.execute(
+            "SELECT 1 FROM rounds WHERE job_id = ? UNION SELECT 1 FROM people WHERE job_id = ?", (job_id, job_id)).fetchone():
+        raise ValueError("This application has interview rounds or people on it now, so it can't be unsent. Take those off first.")
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in UNDO_FIELDS)}, undo = NULL WHERE id = ?",
                  (*fields.values(), job_id))
     marks = ",".join("?" * len(UNDONE_KINDS))
     conn.execute(f"DELETE FROM events WHERE job_id = ? AND id > ? AND kind IN ({marks})", (job_id, kept["event"], *UNDONE_KINDS))
+    if not fields["sent_files"] and job["sent_files"] and job["app_folder"]:
+        # The copies I applied made. Nothing went, so they aren't a record of anything. Whatever sent/ held before,
+        # such as a copy made by hand, stays, and so does sent/ itself if it was there.
+        _take_back_copies(store.ROOT / job["app_folder"] / SENT_FOLDER, kept.get("sent_had"))
     was, to = str(fields["status"]).replace("_", " "), kept["to"].replace("_", " ")
     log_event(conn, job_id, UNDONE, f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change")
     return str(fields["status"])
+
+
+def _take_back_copies(sent, had: list[str] | None) -> None:
+    import os
+    import stat
+
+    if not sent.is_dir():
+        return
+    if had is None:
+        _remove_folder(sent)
+        return
+    for path in sent.iterdir():
+        if path.is_file() and path.name not in had:
+            os.chmod(path, stat.S_IWRITE)
+            path.unlink()
 
 
 # The stages after hearing back, each with the one before it, for a job moved forward by mistake.
@@ -250,6 +286,9 @@ def back_a_stage(conn, job_id: int, follow_up_days: int = 7) -> str:
             to = kind
             break
     set_status(conn, job_id, to, "Moved back a stage", follow_up_days)
+    if job["next_action"]:
+        # Applied sets the follow-up reminder, which mustn't replace a step you wrote or one a round set.
+        conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (job["next_action"], job["next_action_date"], job_id))
     return to
 
 

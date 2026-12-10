@@ -293,6 +293,7 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
     if applied_on:
         tracking.past_day(applied_on, "The day you applied")
     known = tracked_by_url(conn, str(body.get("url", "")))
+    newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
     conn.execute("SAVEPOINT add_posting")
     try:
         job_id = add_manual_job(
@@ -300,7 +301,8 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
             str(body.get("url", "")), str(body.get("location", "")), str(body.get("description", "")),
             anyway=body.get("anyway") is True,
         )
-        if applied_on and not store.get_job(conn, job_id)["applied_at"]:
+        # Only a job this added: one already tracked is yours to mark on its own panel, where Undo can take it back.
+        if applied_on and job_id > newest:
             follow_up = cfg["run"]["follow_up_days"]
             tracking.record_applied(conn, job_id, applied_on, "", follow_up)
             tracking.record_outcome(conn, job_id, outcome or "applied", follow_up)
@@ -995,7 +997,7 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
 
 
 # The buttons that move a job, whose change Undo can take back for a few minutes after (tracking.py).
-UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "applied_without_draft", "back_a_stage")
+UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage")
 
 
 def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:

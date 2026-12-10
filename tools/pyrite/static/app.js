@@ -2836,7 +2836,9 @@ async function triageNow(job, action, fromPanel, note) {
       moveNow(job.id, before);
     });
   } else {
-    toast(`${job.company}: ${job.title} is queued for tailoring.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
+    // Tailor on a draft already in line only moves it up, which isn't worth an Undo.
+    toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before)
+      ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : null);
   }
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
   await refresh();
@@ -3413,9 +3415,10 @@ function roundsBlock(job) {
   const who = h("input", { placeholder: "With whom (optional)", "aria-label": "Who it's with", maxlength: "300" });
   const add = () => tryAct(job.id, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } }, "Couldn't add the round");
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
-    list.length ? h("ol", { class: "rounds" }, list) : h("p", { class: "muted" }, "No rounds yet. The next one you add becomes the next step, unless you've written one of your own."),
+    list.length ? h("ol", { class: "rounds" }, list) : null,
     h("details", { class: "add-round" }, h("summary", {}, "Add a round"),
-      h("div", { class: "stack" }, h("div", { class: "row" }, day, time, kind), who,
+      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
+        h("div", { class: "row" }, day, time, kind), who,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")))));
 }
 
@@ -3430,9 +3433,9 @@ function peopleBlock(job) {
   const email = h("input", { type: "email", placeholder: "Email (optional)", "aria-label": "Their email" });
   return h("div", { class: "people-block" }, h("h3", {}, "People"),
     list.length ? h("ul", { class: "people" }, list) : null,
-    h("p", { class: "muted" }, "Mail from an address here counts as about this employer's applications when Pyrite looks for replies, so add outside recruiters and personal addresses."),
     h("details", { class: "add-person" }, h("summary", {}, "Add a person"),
-      h("div", { class: "stack" }, h("div", { class: "row" }, name, role), email,
+      h("div", { class: "stack" }, h("p", { class: "muted" }, "Mail from an address here counts as about this employer's applications when Pyrite looks for replies, so add outside recruiters and personal addresses."),
+        h("div", { class: "row" }, name, role), email,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button",
           onclick: () => tryAct(job.id, { action: "add_person", fields: { name: name.value, role: role.value, email: email.value } }, "Couldn't add them") }, "Add person")))));
 }
@@ -3516,7 +3519,7 @@ function markSeen(id) {
 
 // J and K step through the list, T tailors and P passes, as long as you aren't typing in a box.
 function drawerKeys(e) {
-  if (!openJobId || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (!openJobId || keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
   const key = e.key.toLowerCase();
   const at = nav.indexOf(openJobId);
   if ((key === "j" || key === "k") && at >= 0) {
@@ -3543,9 +3546,12 @@ const LIST_ITEMS = {
   archive: "#view-archive tr[data-id] .linkish",
 };
 
+// With the panel pinned beside the list, a key pressed outside the panel is the list's, not the panel's.
+const keysForList = (e) => !openJobId || (PINNED.matches && !$("drawer").contains(e.target));
+
 function listKeys(e) {
   const key = e.key.toLowerCase();
-  if ((key !== "j" && key !== "k") || openJobId || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
+  if ((key !== "j" && key !== "k") || !keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
   const view = document.querySelector(".view:not([hidden])");
   const selector = view && LIST_ITEMS[view.id.replace("view-", "")];
   if (!selector) return false;
@@ -4400,7 +4406,7 @@ document.addEventListener("keydown", (e) => {
   // A dialog on top handles its own keys, Escape included.
   if (document.querySelector("dialog[open]")) return;
   if (listKeys(e)) return;
-  if (e.key === "Escape" && openJobId) closeDrawer();
+  if (e.key === "Escape" && openJobId && (!keysForList(e) || e.target === document.body)) closeDrawer();
   else if (e.key === "Escape" && !$("status-pop").hidden) {
     toggleStatus(false);
     $("status").focus();
@@ -4559,7 +4565,8 @@ $("add-form").addEventListener("submit", async (e) => {
     await refresh();
     await openJob(id);
     // A link already tracked opens that job rather than adding it again, which would tailor it a second time.
-    if (existing) toast(`Already tracked at that link (${status}), so it wasn't added again. Here it is.`);
+    if (existing) toast(applied ? `Already tracked at that link (${status}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
+      : `Already tracked at that link (${status}), so it wasn't added again. Here it is.`);
   } catch (err) {
     $("add-error").textContent = err.message;
   } finally {
