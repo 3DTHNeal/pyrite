@@ -216,8 +216,10 @@ class OverHttp(Workspace):
         request = urllib.request.Request(url, method="POST", data=b"{}",
                                          headers={"Content-Type": "application/json", "Origin": "https://evil.example"})
         with mock.patch.object(self.httpd, "stop_soon", create=True) as stop:
-            with self.assertRaises(urllib.error.HTTPError):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
                 urllib.request.urlopen(request, timeout=10)
+        caught.exception.close()
+        self.assertEqual(caught.exception.code, 403)
         stop.assert_not_called()
 
 
