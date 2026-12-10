@@ -5,9 +5,8 @@
 
 profileStep("import_facts", {
   render(ctx) {
-    const memo = ctx.memo;
-    if (!memo.kept) memo.kept = {};
-    memo.hold = profileHoldsFacts(memo);
+    const memo = profileFactMemo(ctx);
+    memo.step = ctx.step.id;
     const off = !ctx.editable;
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
     const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));

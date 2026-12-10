@@ -6,10 +6,8 @@
 profileStep("interview", {
   render(ctx) {
     const found = ctx.data.interview || { questions: [], about: [] };
-    const memo = ctx.memo;
-    if (!memo.kept) memo.kept = {};
-    if (!memo.answers) memo.answers = {};
-    memo.hold = profileHoldsFacts(memo);
+    const memo = profileFactMemo(ctx);
+    memo.step = ctx.step.id;
     const off = !ctx.editable;
     const on = (el, type, handler) => { el.addEventListener(type, handler); return el; };
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));

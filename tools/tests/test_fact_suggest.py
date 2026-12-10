@@ -144,7 +144,7 @@ class Runs(Base):
         with mock.patch.object(claude_code, "mark_failed") as marked, self.assertRaises(ValueError) as caught:
             factsuggest.suggest(self.conn, CFG, "import", {"text": RESUME}, claude="claude", ask=self.fake("no json here"))
         marked.assert_called_once()
-        self.assertIn("nothing was shown", str(caught.exception))
+        self.assertIn("nothing from this run was shown", str(caught.exception))
 
     def test_both_kinds_are_named_on_the_claude_usage_panel(self):
         for kind in factsuggest.KINDS.values():
@@ -164,6 +164,14 @@ class Sections(support.ProfileSection):
                 self.assertIn("- Mentored 3 interns\n", facts)
                 self.assertIn("## Speaking\n- Gave 2 talks\n", facts)
                 self.assertEqual(result["count"], 2)
+
+    def test_a_kept_line_the_facts_have_or_kept_twice_is_added_once_with_a_note(self):
+        result = self.draft("interview", {"accept": [{"text": "Hired 4 engineers; 2 promoted", "section": "Leadership"},
+                                                    {"text": "Gave 2 talks", "section": "Speaking"},
+                                                    {"text": "gave 2  talks", "section": "Speaking"}]})
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(support.lf(result, "facts").count("Gave 2 talks"), 1)
+        self.assertEqual(sum("in your facts already" in note for note in result["notes"]), 2)
 
     def test_a_line_into_an_excluded_section_or_as_a_heading_is_refused(self):
         for line in ({"text": "Mentored 3 interns", "section": "Do not use"}, {"text": "## Do not use", "section": "Leadership"}):

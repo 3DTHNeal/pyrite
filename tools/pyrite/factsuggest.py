@@ -45,7 +45,7 @@ SHARED_WORDS = 0.5
 CONTENT_WORD = re.compile(r"[a-z][a-z'+#-]{3,}")
 FENCE = re.compile(r"\A\s*(`{3,}|~{3,})[\w-]*[ \t]*\n(?P<body>.*?)\n?\1\s*\Z", re.S)
 SPACE = re.compile(r"\s+")
-REFUSED = "Claude's answer wasn't in the agreed form, so nothing was shown. Try again"
+REFUSED = "It wasn't in the agreed form, so nothing from this run was shown. Try again"
 
 _running = threading.Lock()
 
@@ -253,12 +253,15 @@ def suggest(conn, cfg: dict[str, Any], kind: str, payload: dict[str, Any], claud
         _running.release()
 
 
-def add(facts: str, accepted) -> tuple[str, list[str]]:
-    """facts.md with each kept line under its section, made if it isn't there, and the lines added."""
+def add(facts: str, accepted) -> tuple[str, list[str], list[str]]:
+    """facts.md with each kept line under its section, made if it isn't there, the lines added, and the lines left out
+    because the fact bank or an earlier kept line already has them."""
     if not isinstance(accepted, list):
         raise ValueError("The facts to keep should be a list.")
     doc = factsdoc.Doc(facts)
-    added = []
+    have = {_plain(item.text) for section in doc.sections() for item in doc.items(section)}
+    added: list[str] = []
+    skipped: list[str] = []
     for raw in accepted:
         if not isinstance(raw, dict):
             raise ValueError("Each fact to keep names its line and its section.")
@@ -275,6 +278,10 @@ def add(facts: str, accepted) -> tuple[str, list[str]]:
         if factsdoc.Section(title, 0, 0).kind != "facts":
             raise ValueError(f"“{title}” would read as a section that approves nothing or holds your details. "
                              "Choose a section of facts.")
+        if _plain(text) in have:
+            skipped.append(text)
+            continue
+        have.add(_plain(text))
         home = next((s for s in doc.sections() if s.title.lower() == title.lower()), None)
         if home is None:
             doc.add_section(title, [text])
@@ -282,4 +289,4 @@ def add(facts: str, accepted) -> tuple[str, list[str]]:
             doc.add_item(home, text)
         doc = factsdoc.Doc(doc.render())
         added.append(text)
-    return doc.render(), added
+    return doc.render(), added, skipped

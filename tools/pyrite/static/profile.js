@@ -253,7 +253,7 @@ function profileSuggestions(ctx, memo, send, off) {
     const found = memo.suggested;
     if (!found) { fill(box); return; }
     const dropped = found.dropped ? h("small", { class: "muted" },
-      `${profileCount(found.dropped, "line")} Claude offered ${found.dropped === 1 ? "was" : "were"} left out: ${found.dropped === 1 ? "it" : "each"} didn't quote your text word for word, or your fact bank has it already.`) : null;
+      `${profileCount(found.dropped, "line")} Claude offered ${found.dropped === 1 ? "was" : "were"} left out: one that doesn't quote your text word for word, says more than its quote (a number, name or term it doesn't have), or that your fact bank has already isn't shown.`) : null;
     if (!found.suggestions.length) {
       fill(box, h("p", { class: "muted" }, "No lines to suggest from that."), dropped);
       return;
@@ -297,31 +297,41 @@ function profileSuggestions(ctx, memo, send, off) {
   return { box, draw, changed };
 }
 
+// What Import facts and Interview me hold between drawings, by section: the suggestions, which are kept, the text or
+// answers typed, a run going and its error. It outlives leaving the section, since each run costs, and lasts until
+// the page reloads. After a save or Discard nothing is pending: lines now in facts.md leave the list, and the rest go
+// back to unkept.
+const profileFactMemos = {};
+function profileFactMemo(ctx) {
+  const memo = profileFactMemos[ctx.step.id] || (profileFactMemos[ctx.step.id] = { kept: {}, answers: {} });
+  if (!profilePending && Object.keys(memo.kept).length && memo.suggested) {
+    const have = new Set(ctx.data.sections.flatMap((s) => s.items.map((i) => i.text.trim().toLowerCase())));
+    const saved = new Set(Object.entries(memo.kept).filter(([, k]) => have.has(k.text.trim().toLowerCase())).map(([i]) => Number(i)));
+    memo.suggested.suggestions = memo.suggested.suggestions.filter((_, i) => !saved.has(i));
+    memo.kept = {};
+  }
+  return memo;
+}
+
 // Asks Claude for fact lines, for Import facts and Interview me. The run takes a minute or two, and nothing is saved.
-// The section is drawn again with the answer, so the preview starts from no lines kept, unless you've left it.
+// The section is drawn again with the answer, if it's still open, so the preview starts from no lines kept.
 async function profileAskForFacts(memo, body, buttons, status) {
   buttons.forEach((b) => { b.disabled = true; });
   status.className = "muted";
   status.textContent = "Claude is reading it. This takes a minute or two…";
   memo.asking = true;
+  memo.said = "";
   try {
     memo.suggested = await api("/api/profile/suggest-facts", body);
     memo.kept = {};
-    memo.said = "";
+    if (profilePending && profileMemo.step === memo.step) profilePending = null;
   } catch (err) {
-    memo.said = err.message;
+    memo.said = memo.suggested ? `${err.message} The suggestions below are from the run before.` : err.message;
   } finally {
     memo.asking = false;
   }
-  if (profileMemo === memo) {
-    renderProfile();
-  }
+  if (profileMemo.step === memo.step) renderProfile();
 }
-
-// Whether Import facts or Interview me should keep its memo with nothing to save: a run going, suggestions not yet
-// looked through, or text typed for a run.
-const profileHoldsFacts = (memo) => () => !Object.keys(memo.kept || {}).length
-  && Boolean(memo.asking || memo.suggested || (memo.pasted || "").trim() || Object.values(memo.answers || {}).some((a) => a.trim()));
 
 // Rescore now, for Roles you want and Where you'll work: once a save leaves prospects scored by settings that have
 // changed since, it says how many would move and offers to score them again as `pyrite rescore` does, backing up the
@@ -968,9 +978,7 @@ function renderProfileStep(root, step) {
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
   if (def) {
-    // A section may hold its memo with nothing to save yet, as Import facts does with suggestions not yet kept.
-    const holding = profileMemo.step === step.id && typeof profileMemo.hold === "function" && profileMemo.hold();
-    if ((!profilePending && !holding) || profileMemo.step !== step.id) profileMemo = { step: step.id };
+    if (!profilePending || profileMemo.step !== step.id) profileMemo = { step: step.id };
     const ctx = {
       data: profileData, step, editable: profileData.editable, memo: profileMemo,
       change(changes, count, extra) {

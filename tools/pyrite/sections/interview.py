@@ -8,8 +8,9 @@ from ..steps import Draft, _fact_notes, drafter, view_part
 @drafter("interview")
 def _keep_interview(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -> Draft:
     """The suggested lines you kept, as you left them, each under the section you chose."""
-    facts, added = factsuggest.add(texts["facts"], edits.get("accept", []))
-    return Draft({**texts, "facts": facts}, len(added), _fact_notes(texts, cfg, added), {})
+    facts, added, skipped = factsuggest.add(texts["facts"], edits.get("accept", []))
+    notes = [f"“{line}” is in your facts already, so it isn't added again." for line in skipped]
+    return Draft({**texts, "facts": facts}, len(added), notes + _fact_notes(texts, cfg, added), {})
 
 
 @view_part("interview")

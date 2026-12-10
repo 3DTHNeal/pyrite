@@ -54,7 +54,9 @@ def by_track(conn, cfg: dict[str, Any], facts: str, now: datetime | None = None)
     since = ((now or datetime.now(UTC)) - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%dT%H:%M:%S")
     patterns = _patterns(cfg)
     tracks = [str(track.get("name", "")) for track in cfg.get("track", []) if isinstance(track, dict)]
+    # Cheap to read, and changed by a new posting, a rescore that moves postings between tracks, or another database.
     stamp = (*conn.execute("SELECT COUNT(*), MAX(id), MAX(last_seen) FROM jobs").fetchone(),
+             *(tuple(row) for row in conn.execute("SELECT track, COUNT(*) FROM jobs GROUP BY track")),
              *(row[2] for row in conn.execute("PRAGMA database_list")))
     key = (stamp, since[:10], facts, tuple(p.pattern for p in patterns), tuple(tracks))
     if _last is not None and _last[0] == key:

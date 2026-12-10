@@ -88,7 +88,10 @@ class ByTrack(Base):
         self.assertIs(coverage.by_track(self.conn, CFG, FACTS), first)
         self.assertIsNot(coverage.by_track(self.conn, CFG, FACTS + "- Calibration of 40 sensors\n"), first)
         self.add(source_id="later", track="AI systems", description="Python.")
-        self.assertIsNot(coverage.by_track(self.conn, CFG, FACTS), first)
+        second = coverage.by_track(self.conn, CFG, FACTS)
+        self.assertIsNot(second, first)
+        self.conn.execute("UPDATE jobs SET track = 'AI systems' WHERE source_id = 'Embedded, controls and simulation0'")
+        self.assertIsNot(coverage.by_track(self.conn, CFG, FACTS), second, "a rescore that moves a posting counts")
 
     def test_only_recent_postings_count(self):
         self.conn.execute("UPDATE jobs SET first_seen = '2000-01-01T00:00:00Z' WHERE source_id LIKE 'AI systems%'")
