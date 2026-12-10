@@ -229,6 +229,8 @@ class CommandLine204(Command):
         self.assertEqual(store.get_job(self.conn, job)["status"], "responded")
         code, out, err = self.command("status", str(job), "Waiting")
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+        self.command("status", str(job), "Waiting to hear")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
 
     def test_status_help_lists_both_names(self):
         _, out, _ = self.command("status", "--help")
@@ -366,6 +368,13 @@ class Init185(unittest.TestCase):
         self.assertIn("--use", str(refused.exception))
         self.assertFalse(self.pointer.exists())
 
+    def test_use_never_makes_a_workspace(self):
+        with self.assertRaises(workspace.Refused) as refused:
+            workspace.create(str(self.folder.parent / "typo"), "Sam Doe", use=True)
+        self.assertIn("isn't a workspace", str(refused.exception))
+        self.assertFalse((self.folder.parent / "typo").exists())
+        self.assertFalse(self.pointer.exists())
+
     def test_use_points_pyrite_at_a_folder_that_has_a_profile(self):
         told = workspace.create(str(self.folder), "", use=True)
         self.assertEqual(self.pointer.read_text(encoding="utf-8").strip(), str(self.folder.resolve()))
@@ -406,6 +415,8 @@ class Addresses156(Dashboard):
     def test_the_names_people_would_guess_go_where_they_mean(self):
         self.assertEqual(self.go("#prospects"), ["#radar", ""])
         self.assertEqual(self.go("#work-search"), ["#worksearch", ""])
+        # As typed in the address bar, where a space arrives as %20.
+        self.assertEqual(self.go("#Work%20search"), ["#worksearch", ""])
         self.assertEqual(self.go("#closed"), ["#archive", ""])
         self.page.wait_for_function("() => document.querySelector('#profile-view .profile-step, #profile-view .profile-hub') !== null || true")
         self.assertEqual(self.go("#profile/name")[0], "#profile/basics")
@@ -496,6 +507,12 @@ class Dates156(unittest.TestCase):
                 self.assertEqual(steps._date(typed, "From", False)[0], value)
         with self.assertRaises(ValueError):
             steps._date("13/2020", "From", False)
+        # Words for the present are the present, and only where a date may be left open.
+        for word in ("current", "today", "Present."):
+            with self.subTest(word=word):
+                self.assertEqual(steps._date(word, "To", True), ("", "Present"))
+                with self.assertRaises(ValueError):
+                    steps._date(word, "From", False)
 
 
 class CommandLine156(Command):

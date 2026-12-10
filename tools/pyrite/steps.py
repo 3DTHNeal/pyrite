@@ -576,6 +576,10 @@ def _date(raw, what: str, present: bool) -> tuple[str, str]:
             return text, factsdoc.month_text(text)
         # The forms import-resume takes, such as 3/2020 or March 2020, written as Mar 2020 first.
         when = _when(text)
+        if when == "Present":  # "current" or "today", which it reads as the present too.
+            if not present:
+                raise ValueError(f"{what} needs a date, such as Jan 2023.")
+            return "", "Present"
         value = factsdoc.month_value(when[:1].upper() + when[1:])
     except factsdoc.FactsError:
         raise ValueError(f"“{text}” isn't a date. Write it as Jan 2023, 1/2023 or 2023, and leave To empty for Present.") from None

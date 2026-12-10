@@ -322,6 +322,9 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
     if folder.exists() and not folder.is_dir():
         raise Refused(f"{folder} is a file, not a folder. Name a folder for your workspace, such as `{INIT_EXAMPLE}` with your own name in the quotes. "
                       "Nothing was made.")
+    if use and not (folder / "profile").exists():
+        raise Refused(f"{folder} has no profile/ folder, so it isn't a workspace and nothing was changed. To make one there, "
+                      f'leave out --use: `pyrite init "{folder}" --name "Your Name"` with your own name in the quotes.')
     if (folder / "profile").exists():
         if folder == store.ROOT:
             # Asking again for what's already true isn't an error, so a setup script can run this twice.

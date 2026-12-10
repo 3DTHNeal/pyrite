@@ -1994,7 +1994,10 @@ function pickSettingsSection() {
   const named = sections.find((section) => section.dataset.section === settingsAt) || addressMatch(settingsAt, sections.map((section) => ({
     id: section.dataset.section, label: document.querySelector(`#settings-form .subnav button[data-section="${section.dataset.section}"]`)?.textContent || "",
     section })))?.section;
-  if (settingsAt && !named) addressMissed(settingsAt, "the first section of Settings");
+  // Only while Settings is on show: its data can come back after you've moved on.
+  if (settingsAt && !named && tabs.some((t) => t.dataset.tab === "settings" && t.getAttribute("aria-current") === "page")) {
+    addressMissed(settingsAt, "the first section of Settings");
+  }
   const shown = named || sections[0];
   sections.forEach((section) => { section.hidden = section !== shown; });
   document.querySelectorAll("#settings-form .subnav button").forEach((button) => {
@@ -2575,7 +2578,7 @@ function toastClear() {
   const box = $("toast");
   const bar = [...document.querySelectorAll(".profile-foot")].find((el) => el.getClientRects().length);
   const top = bar ? bar.getBoundingClientRect().top : window.innerHeight;
-  box.style.bottom = top < window.innerHeight ? `${window.innerHeight - top + 12}px` : "";
+  box.style.bottom = top > 0 && top < window.innerHeight ? `${window.innerHeight - top + 12}px` : "";
 }
 
 function toast(text, undo) {
@@ -4079,7 +4082,14 @@ async function followAddress() {
   const id = jobInAddress();
   if (!id) {
     if (openJobId) closeDrawer();
-    showTab(location.hash.slice(1));
+    // Typed in the address bar, "#Work search" arrives as "#Work%20search".
+    let named = location.hash.slice(1);
+    try {
+      named = decodeURIComponent(named);
+    } catch {
+      // A stray % that isn't an escape: taken as it is.
+    }
+    showTab(named);
   } else if (id !== openJobId && !await openJob(id)) {
     showTab("");  // No such job, so the address goes back to the first tab rather than naming it.
   }

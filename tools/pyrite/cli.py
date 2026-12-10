@@ -1380,8 +1380,8 @@ SETTABLE = [status for status in STATUSES if status not in store.CHECKER_ONLY]
 # The dashboard's names for the stages whose own names differ, as its board and its addresses write them.
 # What `pyrite status` says it moved a job to, where the dashboard's word reads better than Pyrite's own.
 STATUS_SAID = {"responded": "replied", "new": "back among prospects"}
-STATUS_NAMES = {"prospect": "new", "tailoring": "shortlisted", "being-tailored": "shortlisted", "waiting": "applied",
-                "replied": "responded"}
+STATUS_NAMES = {"prospect": "new", "prospects": "new", "tailoring": "shortlisted", "being-tailored": "shortlisted",
+                "waiting": "applied", "waiting-to-hear": "applied", "replied": "responded"}
 
 
 def _status_name(text: str) -> str:

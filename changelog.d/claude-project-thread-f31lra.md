@@ -35,4 +35,4 @@
 - **Workspace and backup** no longer says "PYRITE_HOME names it" right after the dashboard made a workspace: the dashboard set that only for its own restart, and `.pyrite-home` is what names it.
 - `pyrite doctor` with one blank profile file speaks of it as one.
 - A job marked applied without a folder says Pyrite has no copy of what was sent, rather than that its folder's files may not match.
-- A `pyrite` option is no longer taken for a longer one it starts: `--description` was read as `--description-file`.
+- A `pyrite` option is no longer taken for a longer one it starts: `--description` was read as `--description-file`. A file named after `--description` is now taken as the posting's text, so name it with `--description-file`.
