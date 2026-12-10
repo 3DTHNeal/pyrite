@@ -567,6 +567,27 @@ def claude_check() -> dict[str, Any]:
     return {"ok": True, "what": f"Claude Code, signed in, at {claude}", "fix": ""}
 
 
+def imap_place() -> str:
+    """The server and folders IMAP reads, never the login: the folders the last good check read, else the ones the
+    login file names, else what each check looks for."""
+    try:
+        creds = inbox.load_credentials(inbox.CREDENTIALS_PATH)
+    except (inbox.NotConfigured, inbox.UnsafeCredentials):
+        return "mail over IMAP"
+    folders = ""
+    if DB_PATH.exists():
+        try:
+            with closing(sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True)) as conn:
+                row = conn.execute("SELECT value FROM meta WHERE key = ?", (inbox.FOLDER_META,)).fetchone()
+            folders = (row[0] or "").strip() if row else ""
+        except sqlite3.Error:
+            pass
+    if creds.folder:
+        folders = ", ".join(inbox.named_folders(creds.folder))
+    where = f"the folder{'s' if ',' in folders else ''} {folders}" if folders else "All Mail, or the inbox and archive"
+    return f"{where} at {creds.host}"
+
+
 def mail_check(cfg: dict[str, Any] | None) -> dict[str, Any]:
     """Where replies are read from and whether the last read worked, as {"ok", "what", "fix"}. None means it's
     optional and not set up. A check that failed on the Gmail connector itself also has a "link" to where it's mended."""
@@ -585,7 +606,8 @@ def mail_check(cfg: dict[str, Any] | None) -> dict[str, Any]:
     if source == "gmail":
         return {"ok": True, "what": "Reply detection reads Gmail through Claude Code", "fix": "Test it with `pyrite inbox`."}
     if inbox.CREDENTIALS_PATH.exists():
-        return {"ok": True, "what": f"Reply detection reads mail with the login in {inbox.CREDENTIALS_PATH}", "fix": "Test it with `pyrite inbox`."}
+        return {"ok": True, "what": f"Reply detection reads {imap_place()}, with the login in {inbox.CREDENTIALS_PATH}",
+                "fix": "Test it with `pyrite inbox`."}
     return {"ok": None, "what": "Reply detection isn't set up", "fix": 'Optional. See docs/mail.md.'}
 
 

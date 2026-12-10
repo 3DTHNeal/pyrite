@@ -30,7 +30,7 @@ from urllib.parse import urlparse
 
 from . import mailtext
 from .sources import strip_invisible
-from .store import ACTIVE, REPLY_DETECTED, log_event, now
+from .store import ACTIVE, REPLY_DETECTED, log_event, now, set_meta
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -42,6 +42,8 @@ DEFAULT_HOST = "imap.gmail.com"
 # All Mail, so a reply you read and archived before the morning scan still counts.
 DEFAULT_FOLDER = "[Gmail]/All Mail"
 FALLBACK_FOLDER = "INBOX"
+# The folders the last good check read, for Settings › Mail to show.
+FOLDER_META = "inbox_folders"
 TIMEOUT_SECONDS = 60
 DEFAULT_LOOKBACK_DAYS = 14
 BATCH_SIZE = 200
@@ -314,20 +316,44 @@ def _select(client, folder: str) -> bool:
     return typ == "OK"
 
 
-def _all_mail_folder(client) -> str | None:
-    """The folder the server flags \\All, whatever it's called. Listing folders reads nothing and changes nothing."""
+def _special_folders(client) -> dict[str, str]:
+    """The folders the server flags for a use (RFC 6154), such as \\All or \\Archive, by flag. Gmail flags its All Mail
+    \\All in any language; Fastmail, Outlook.com and others flag an Archive. Listing folders reads nothing and changes
+    nothing."""
     try:
         typ, rows = client.list()
     except (imaplib.IMAP4.error, OSError):
-        return None
+        return {}
     if typ != "OK":
-        return None
+        return {}
+    found: dict[str, str] = {}
     for row in rows or []:
         line = row.decode("utf-8", "replace") if isinstance(row, bytes) else str(row)
         match = re.match(r'\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$', line)
-        if match and "\\All" in match.group("flags").split():
-            return match.group("name").strip().strip('"')
-    return None
+        if match:
+            for flag in match.group("flags").split():
+                found.setdefault(flag, match.group("name").strip().strip('"'))
+    return found
+
+
+def named_folders(folder: str) -> list[str]:
+    """The folders IMAP_FOLDER names, which may be several, separated by commas."""
+    return [name.strip() for name in folder.split(",") if name.strip()]
+
+
+def _choose_folders(client, creds: Credentials) -> list[str]:
+    """The folders to read. The ones IMAP_FOLDER names; else Gmail's All Mail, so a reply read and archived before the
+    morning check still counts; else the folder flagged as all mail under another name; else the inbox and, where
+    the server flags one, the archive, since there's no one folder that holds both."""
+    if creds.folder:
+        return named_folders(creds.folder)
+    if _select(client, DEFAULT_FOLDER):
+        return [DEFAULT_FOLDER]
+    special = _special_folders(client)
+    if special.get("\\All"):
+        return [special["\\All"]]
+    archive = special.get("\\Archive")
+    return [FALLBACK_FOLDER] + ([archive] if archive and archive != FALLBACK_FOLDER else [])
 
 
 def read_messages(client, since: datetime, own_address: str) -> list[Message]:
@@ -390,27 +416,26 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
         typ, _ = client.login(creds.user, creds.password)
         if typ != "OK":
             raise imaplib.IMAP4.error("Login refused.")
-        folder = creds.folder or DEFAULT_FOLDER
-        if not _select(client, folder):
-            if creds.folder:
+        folders = _choose_folders(client, creds)
+        shown = ", ".join(folders)
+        messages: list[Message] = []
+        since = None
+        if jobs:
+            days = cfg.get("inbox", {}).get("lookback_days", DEFAULT_LOOKBACK_DAYS)
+            oldest_allowed = datetime.now(UTC) - timedelta(days=days)
+            # SINCE ignores time zones, so start a day early and let _cutoff decide.
+            since = max(oldest_allowed, min(_cutoff(job) for job in jobs)) - timedelta(days=1)
+        selected = DEFAULT_FOLDER if folders == [DEFAULT_FOLDER] else None
+        for folder in folders:
+            if folder != selected and not _select(client, folder):
                 raise imaplib.IMAP4.error(f"Couldn't open the folder {folder}.")
-            # Gmail names All Mail in the account's language, so look for the folder flagged as it.
-            named = _all_mail_folder(client)
-            if named and _select(client, named):
-                folder = named
-            elif _select(client, FALLBACK_FOLDER):
-                folder = FALLBACK_FOLDER
-            else:
-                raise imaplib.IMAP4.error(f"Couldn't open the folder {folder}.")
-        if not jobs:
-            return [], folder  # Still logged in above, so setup can be tested before the first application.
-        days = cfg.get("inbox", {}).get("lookback_days", DEFAULT_LOOKBACK_DAYS)
-        oldest_allowed = datetime.now(UTC) - timedelta(days=days)
-        # SINCE ignores time zones, so start a day early and let _cutoff decide.
-        since = max(oldest_allowed, min(_cutoff(job) for job in jobs)) - timedelta(days=1)
-        messages = read_messages(client, since, creds.user.lower())
-        read_bodies(client, [message for message in messages if may_answer(message, jobs, cfg)])
-        return messages, folder
+            if since is None:
+                continue  # Still logged in and opened each folder, so setup can be tested before the first application.
+            # A UID means something only in its own folder, so each folder's matches are read while it's open.
+            found = read_messages(client, since, creds.user.lower())
+            read_bodies(client, [message for message in found if may_answer(message, jobs, cfg)])
+            messages += found
+        return messages, shown
     finally:
         try:
             client.logout()
@@ -532,5 +557,6 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
 
     found = record_matches(conn, jobs, messages, cfg)
     _record_status(conn, count=len(messages))
+    set_meta(conn, FOLDER_META, folder)
     conn.commit()
     return {"state": "ok", "folder": folder, "jobs": len(jobs), "messages": len(messages), "found": found}

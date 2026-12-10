@@ -1383,7 +1383,7 @@ def build_parser() -> argparse.ArgumentParser:
     _json_flag(p)
     p.set_defaults(func=cmd_discover)
 
-    p = command("inbox", "flag possible replies and scams in Gmail, read-only")
+    p = command("inbox", "flag possible replies and scams in your mail, read-only")
     p.add_argument("--from", dest="export", help="judge a JSON export written by hand instead of reading Gmail")
     p.set_defaults(func=cmd_inbox)
     p = command("sources", "test every watched source")
