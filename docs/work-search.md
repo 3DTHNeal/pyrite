@@ -54,7 +54,7 @@ An application, a contact and an interview count as contacts with employers. Eve
 
 ## Weeks
 
-Each week shows how many activities it has against the rule, and how many with employers and not when the rule asks for some, such as *4 of 5 activities, 3 of 2 with employers, 1 of 1 not with employers*. A week that meets the rule is marked met, and one that ended without meeting it is marked short. The rail shows this week's count beside **Work search** once a rule and a claim are set.
+Each week shows how many activities it has against the rule, and how many with employers and not when the rule asks for some, such as *4 of 5 activities, 3 with employers (2 needed), 1 of 1 not with employers*. Past what the rule asks, it gives the count and what was needed. A week that meets the rule is marked met, and one that ended without meeting it is marked short. The rail shows this week's count beside **Work search** once a rule and a claim are set.
 
 Two to-do items keep a short week from slipping by:
 

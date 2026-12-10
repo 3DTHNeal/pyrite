@@ -262,7 +262,8 @@ function repliedPrepRun(job, detail) {
     { action: "interview_prep" }, { cls: "btn small", title: demoTitle(),
       ask: `Have Claude write an interview prep brief from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}`,
       done: `Claude is writing the interview prep for ${job.company}.` });
-  button.disabled = running || inDemo();
+  button.disabled = running || inDemo() || Boolean(detail.prep_blocked);
+  if (detail.prep_blocked) button.title = detail.prep_blocked;
   const failed = job.prep && job.prep.state === "failed" ? h("p", { class: "muted" }, `The last try failed ${ago(job.prep.at)}. The job's panel says why.`) : null;
   return h("div", { class: "replied-prep-run" },
     detail.prep_file ? null : h("p", { class: "muted" }, "A prep brief for the call, written by Claude from the posting, your resume and your fact bank."),

@@ -89,7 +89,7 @@ def _chosen_by() -> str:
     """What named the workspace in use: PYRITE_HOME, .pyrite-home, or nothing, for the demo."""
     if store.IS_EXAMPLE:
         return ""
-    if os.environ.get("PYRITE_HOME", "").strip():
+    if store.home_from_env():
         return "PYRITE_HOME"
     return store.HOME_POINTER.name
 

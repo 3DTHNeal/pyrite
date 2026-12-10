@@ -335,7 +335,7 @@ class StatusForManyFromTheCommandLine(Base):
             cli.main(["status", *map(str, jobs[:2]), "passed"])
         self.conn.rollback()
         self.assertEqual([store.get_job(self.conn, j)["status"] for j in jobs], ["passed", "passed", "new"])
-        self.assertIn(f"{jobs[1]} -> passed", out.getvalue())
+        self.assertIn(f"{jobs[1]} Acme - Staff Firmware Engineer: passed.", out.getvalue())
 
 
 class ReviewFindings(Base):

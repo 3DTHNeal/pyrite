@@ -107,6 +107,17 @@ ROOT = find_workspace()
 IS_EXAMPLE = ROOT == EXAMPLE_ROOT
 
 
+# Set beside PYRITE_HOME, to the same path, when the dashboard restarts itself on a workspace: the restart names the
+# folder that way for its own process, and it isn't a PYRITE_HOME you set.
+HOME_SET_BY_LAUNCH = "PYRITE_HOME_SET_BY_LAUNCH"
+
+
+def home_from_env() -> str:
+    """The PYRITE_HOME you set, or "" when there's none or it's only the one a dashboard's restart set for itself."""
+    value = os.environ.get("PYRITE_HOME", "").strip()
+    return "" if value and os.environ.get(HOME_SET_BY_LAUNCH, "").strip() == value else value
+
+
 def nothing_named() -> bool:
     """Whether nothing names a workspace at all: no PYRITE_HOME, and no .pyrite-home naming one."""
     return not os.environ.get("PYRITE_HOME", "").strip() and pointer_target() is None

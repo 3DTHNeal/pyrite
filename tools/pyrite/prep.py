@@ -31,14 +31,22 @@ def states(conn) -> dict[int, dict[str, Any]]:
     return claude_code.latest(conn, STATE_NAMES, STALE_MINUTES, "The run stopped without finishing, so no new brief was kept.")
 
 
+def no_resume(job) -> str:
+    """Why a brief can't be written from this job's folder, or "" when it has a resume to write from."""
+    if not job["app_folder"] or not (ROOT / job["app_folder"] / "resume.md").exists():
+        return "This job has no application folder with a resume, so there's nothing to prepare from."
+    return ""
+
+
 def refusal(conn, job) -> str | None:
     """Why this job can't have a brief written right now, if there's a reason."""
     if IS_EXAMPLE:
         return "The demo doesn't run Claude. In your own workspace, this writes a brief and runs the assay over it."
     if job["status"] not in PREPPABLE:
         return "Interview prep is for a job you've heard back from. Use Got a reply or Interview first."
-    if not job["app_folder"] or not (ROOT / job["app_folder"] / "resume.md").exists():
-        return "This job has no application folder with a resume, so there's nothing to prepare from."
+    missing = no_resume(job)
+    if missing:
+        return missing
     if states(conn).get(job["id"], {}).get("state") == "running":
         return "This brief is already being written."
     return None

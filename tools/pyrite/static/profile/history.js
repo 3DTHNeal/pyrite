@@ -108,7 +108,7 @@ profileStep("history", {
     return {
       main: h("div", { class: "stack profile-form" },
         source,
-        h("p", { class: "muted" }, "Newest first. Dates as Jan 2023 or 2023; leave To empty for a role you're in now. A note after the dates in facts.md stays as it is."),
+        h("p", { class: "muted" }, "Newest first. Dates as Jan 2023, 1/2023 or 2023; leave To empty for a role you're in now. A note after the dates in facts.md stays as it is."),
         h("div", {}, addEmployer), list, unread,
         h("h3", { class: "profile-sub" }, "Education, certifications and other lines"),
         others,

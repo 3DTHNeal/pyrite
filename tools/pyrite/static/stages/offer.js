@@ -454,12 +454,12 @@ function offerEmployer(job, detail, ctx) {
 function offerProcess(job) {
   const steps = [...OFFER_STEPS, ...(job.status === "accepted" ? [["closed_out_at", "Accepted"]] : [])].filter(([key]) => job[key]);
   const took = job.applied_at && job.offer_at ? offerDaysBetween(job.applied_at, job.offer_at) : null;
-  const said = [took !== null ? `${plural(took, "day")} from applying to the offer` : "",
-    job.offer_at ? `the offer came ${dueText(job.offer_at)}` : ""].filter(Boolean).join(", ");
+  const said = [took !== null ? `It took ${plural(took, "day")} from applying.` : "",
+    job.offer_at ? `The offer came ${dueText(job.offer_at)}.` : ""].filter(Boolean).join(" ");
   return [
     steps.length ? h("ol", { class: "offer-steps" }, steps.map(([key, label]) => h("li", {},
       h("span", {}, label), h("time", { datetime: job[key] }, shortDate(job[key]))))) : null,
-    said ? h("p", { class: "muted" }, `${capitalized(said)}.`) : null,
+    said ? h("p", { class: "muted" }, said) : null,
   ];
 }
 

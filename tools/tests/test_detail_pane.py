@@ -181,7 +181,7 @@ class AppliedWithoutADraftInThePanel(Browsing):
         text = self.browse(look)
         row = store.get_job(self.conn, job)
         self.assertEqual((row["status"], row["applied_at"]), ("applied", "2026-11-02T12:00:00+00:00"))
-        self.assertIn("No copy of the sent documents is on record", text)
+        self.assertIn("Pyrite has no copy of what was sent", text)
 
     def test_add_a_posting_can_record_an_earlier_application_and_what_came_of_it(self):
         def look(browser, base):
