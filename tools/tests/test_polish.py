@@ -1,7 +1,9 @@
 """Small things from walks of the tools, end to end: the words the dashboard and the commands use, and where they lead.
 Each class names the issue its checklist came from."""
 import argparse
+import ast
 import contextlib
+import importlib
 import io
 import json
 import tempfile
@@ -15,7 +17,7 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import backup, checks, cli, demo, discover, doctor, launch, profile, server, store, tasks, words, worksearch, workspace
+from pyrite import backup, checks, cli, demo, discover, doctor, launch, profile, refresh, server, store, tasks, words, worksearch, workspace
 from pyrite import score as scoring
 from pyrite.sections import history as history_section
 
@@ -175,6 +177,44 @@ class EventNames204(unittest.TestCase):
                                  "Sent copy", "Rewrite failed", "Something new"])
         for status in store.STATUSES:
             self.assertIn(status, words.EVENT_NAMES)
+
+    @staticmethod
+    def constant(node, module):
+        """A string literal, or a module's constant such as DONE or workday.DONE, as the module sees it."""
+        if isinstance(node, ast.Constant):
+            return node.value
+        names = []
+        while isinstance(node, ast.Attribute):
+            names.insert(0, node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name) or not hasattr(module, node.id):
+            return None
+        found = getattr(module, node.id)
+        for name in names:
+            found = getattr(found, name, None)
+        return found if isinstance(found, str) else None
+
+    def test_every_kind_written_anywhere_has_words(self):
+        """Each kind passed to log_event, read from the source, and each run's started, done and failed kinds."""
+        root = Path(words.__file__).parent
+        kinds = {kind.started for kind in refresh.KINDS.values()} | set(store.STATUSES)
+        for path in sorted(root.rglob("*.py")):
+            module = importlib.import_module(".".join(("pyrite", *path.relative_to(root).with_suffix("").parts)).removesuffix(".__init__"))
+            for name in ("STARTED", "DONE", "FAILED"):
+                if isinstance(getattr(module, name, None), str):
+                    kinds.add(getattr(module, name))
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) == "log_event":
+                    kind = self.constant(node.args[2], module)
+                    if kind is not None:  # Otherwise a parameter, such as a run's own started kind, counted above.
+                        kinds.add(kind)
+        self.assertGreater(len(kinds), 40)
+        # A job's timeline leaves out its "seen" marks, so they need no words.
+        self.assertEqual(sorted(kinds - set(words.EVENT_NAMES) - {server.SEEN}), [])
+
+    def test_a_rewrite_is_named_for_what_it_rewrote(self):
+        self.assertEqual(words.event_name("refresh_letter_started"), "Cover letter rewrite started")
+        self.assertNotIn("resume", words.event_name(refresh.DONE))
 
 class Drafter204(unittest.TestCase):
     def test_older_drafters_are_those_not_current(self):
