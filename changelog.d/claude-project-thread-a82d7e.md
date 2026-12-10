@@ -1,3 +1,4 @@
 ### Added
 
 - Reply detection reads mail that isn't Gmail. With no folder named, IMAP reads the inbox and the folder the server marks as the archive, `IMAP_FOLDER` can name several folders, and Settings › Mail shows the server and folders in use. `docs/mail.md` has the settings for iCloud, Fastmail and Yahoo, and says Outlook.com can't be read.
+- Notifications for when the dashboard is closed, each off until turned on under Settings › Dashboard: when a run finishes or fails, with how many drafts are ready and blocked; when mail looks like a reply or a scam; and when a job you're working on closes within two days. Each says how many, never which employer.

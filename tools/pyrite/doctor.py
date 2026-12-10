@@ -624,8 +624,9 @@ TOOLS_ABOUT: dict[str, dict[str, Any]] = {
                   "for": "Reads each PDF back as an applicant tracking system would, to catch text that comes out garbled.",
                   "without": "That one check is skipped. Everything else works."},
     "notify": {"name": "Notifications", "required": False,
-               "for": "Shows the confirmation code a change that lets drafts say more asks for.",
-               "without": "Run `pyrite code` in a terminal to see each code instead."},
+               "for": "Shows the confirmation code a change that lets drafts say more asks for, and the notifications "
+                      "turned on under Settings › Dashboard.",
+               "without": "Run `pyrite code` in a terminal to see each code instead, and open the dashboard to see what runs found."},
     "claude": {"name": "Claude Code", "required": False, "settings": "settings/claude",
                "for": "Writes the drafts in the daily run, and runs Refresh resume, Interview prep and reading Gmail.",
                "without": "Everything else: finding and scoring jobs, the fact check, building drafts you write, and "

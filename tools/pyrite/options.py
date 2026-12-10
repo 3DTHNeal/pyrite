@@ -113,6 +113,17 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _field("dashboard.reach_out", "switch", "Remind me to reach out after applying",
                      "One to-do item, a day to three after you apply, to write to the hiring manager.", default=True),
           )},
+         {"title": "Notifications", "hint": "For when the dashboard is closed. Each says how many, never which "
+                                             "employer, so nothing about your search shows on a lock screen.",
+          "fields": (
+              _field("dashboard.notify_run", "switch", "When a run finishes or fails",
+                     "After the daily run, how many drafts are ready to send and how many are blocked. After any run "
+                     "that failed or stopped, that it did.", default=False),
+              _field("dashboard.notify_mail", "switch", "When mail looks like a reply or a scam",
+                     "After each mail check that finds one.", default=False),
+              _field("dashboard.notify_closing", "switch", "When a job closes within two days",
+                     "Jobs you've shortlisted, drafted or are fixing, once a day after the pan.", default=False),
+          )},
          {"title": "Updates", "hint": "",
           "fields": (
               _field("dashboard.check_updates", "switch", "Ask GitHub for a newer Pyrite",

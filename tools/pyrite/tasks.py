@@ -8,7 +8,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from . import claude_code, discover, doctor, mail, words
+from . import claude_code, discover, doctor, mail, notices, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
@@ -205,6 +205,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     except Exception as err:  # Trouble reading mail never fails a sweep. It shows on the Sources tab instead.
         conn.rollback()
         result = mail.failed(conn, cfg, f"The mail check stopped with {type(err).__name__}: {err}")
+    notices.mail_found(cfg, result)
+    notices.closing(conn, cfg)
     return f"{said} {mail.summary(result)}"
 
 
@@ -223,8 +225,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         conn.rollback()
         problem = getattr(err, "problem", None)  # one the dashboard offers a way past, such as daily.ProfileChanged
         _finish(conn, task_id, False, f"{err}" if str(err) else type(err).__name__, problem if isinstance(problem, dict) else None)
+        notices.after_task(conn, cfg, kind, ok=False)
         return False
     _finish(conn, task_id, True, said)
+    notices.after_task(conn, cfg, kind, ok=True)
     return True
 
 
