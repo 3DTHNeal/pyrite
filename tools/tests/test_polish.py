@@ -1,0 +1,581 @@
+"""Small things from walks of the tools, end to end: the words the dashboard and the commands use, and where they lead.
+Each class names the issue its checklist came from."""
+import argparse
+import contextlib
+import io
+import json
+import tempfile
+import threading
+import unittest
+import unittest.mock as mock
+from datetime import date
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import support
+from support import CFG, Base
+
+from pyrite import backup, checks, cli, demo, discover, doctor, launch, profile, server, store, tasks, words, worksearch, workspace
+from pyrite import score as scoring
+from pyrite.sections import history as history_section
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class Command(Base):
+    """Runs a command the way a person types it, on a terminal or through a pipe."""
+
+    def command(self, *argv, terminal=False):
+        out, err = (Terminal() if terminal else io.StringIO()), io.StringIO()
+        code: object = 0
+        with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            try:
+                cli.main(list(argv))
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue(), err.getvalue()
+
+
+class Dashboard(unittest.TestCase):
+    """The demo's dashboard in a browser, opened once for the class, so each test can ask the page's own functions."""
+
+    page: object = None
+    timezone = "America/Chicago"
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            raise unittest.SkipTest("Playwright isn't installed") from None
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.db = Path(cls.tmp.name) / "t.db"
+        cls.conn = store.connect(cls.db)
+        demo.load(cls.conn, CFG)
+        cls.conn.commit()
+        cls.patches = [mock.patch.object(store, "DB_PATH", cls.db),
+                       mock.patch.object(server, "update_state", return_value={"available": False, "off": True})]
+        for patch in cls.patches:
+            patch.start()
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
+        cls.pw = sync_playwright().start()
+        if not Path(cls.pw.chromium.executable_path).exists():
+            cls.tearDownClass()
+            raise unittest.SkipTest("Playwright's Chromium isn't installed")
+        cls.browser = cls.pw.chromium.launch(headless=True)
+        cls.context = cls.browser.new_context(timezone_id=cls.timezone, locale="en-US", viewport={"width": 1440, "height": 900})
+        cls.page = cls.context.new_page()
+        cls.errors = []
+        cls.page.on("pageerror", lambda err: cls.errors.append(str(err)))
+        cls.page.goto(f"{cls.base}/")
+        cls.page.wait_for_selector(".rail-stage", state="attached")
+
+    @classmethod
+    def tearDownClass(cls):
+        for name in ("browser",):
+            if getattr(cls, name, None):
+                getattr(cls, name).close()
+        if getattr(cls, "pw", None):
+            cls.pw.stop()
+        if getattr(cls, "httpd", None):
+            cls.httpd.shutdown()
+            cls.httpd.server_close()
+        for patch in getattr(cls, "patches", []):
+            patch.stop()
+        if getattr(cls, "conn", None):
+            cls.conn.close()
+        cls.tmp.cleanup()
+
+    def js(self, expression, arg=None):
+        return self.page.evaluate(expression, arg)
+
+    def job_at(self, status):
+        return self.conn.execute("SELECT id FROM jobs WHERE status = ? ORDER BY id LIMIT 1", (status,)).fetchone()[0]
+
+    def open_panel(self, job_id):
+        self.page.evaluate("(id) => { location.hash = `#job-${id}`; }", job_id)
+        self.page.wait_for_function("(id) => document.querySelector('#drawer .job-number')?.textContent === `Job ${id}`", arg=job_id)
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+
+# ---- #204, from a third walk of the tools ----
+
+class PanelWords204(Dashboard):
+    def test_the_status_row_uses_the_names_the_rail_and_board_use(self):
+        self.open_panel(self.job_at("responded"))
+        status = self.js("""() => { const dt = [...document.querySelectorAll('#drawer .facts dt')].find((d) => d.textContent === 'Status');
+                                    return dt.nextElementSibling.textContent; }""")
+        self.assertEqual(status, "Replied")
+        self.assertEqual(self.js("() => ['shortlisted', 'needs_fix', 'ready', 'applied', 'new', 'ghosted'].map(statusName)"),
+                         ["Being tailored", "Being tailored", "Ready to send", "Waiting to hear", "Prospect", "Ghosted"])
+
+    def test_the_timeline_says_each_event_in_words(self):
+        self.open_panel(self.job_at("responded"))
+        kinds = self.js("() => [...document.querySelectorAll('#drawer .timeline li')].map((li) => li.childNodes[1].textContent)")
+        self.assertTrue(kinds)
+        for said in kinds:
+            with self.subTest(said=said):
+                self.assertNotIn("_", said)
+                self.assertNotIn(said, ("responded", "shortlisted", "ready", "reply detected", "sent copy", "needs fix"))
+        self.assertIn("Replied", kinds)
+        # One the page has no label for still reads as words.
+        self.assertEqual(self.js("() => eventName({ kind: 'something_new' })"), "Something new")
+
+
+    def test_a_possible_replys_date_is_local_and_the_rest_stays_as_stored(self):
+        # This year's, so the date is written without one, as every other date this year is.
+        stored = f"From Pat <pat@example.com> | Subject: Next steps | Date: {date.today().year}-12-08 10:18 UTC"
+        self.assertEqual(self.js("(line) => replyDetailShown(line)", stored),
+                         "From Pat <pat@example.com> | Subject: Next steps | Date: Dec 8, 4:18 AM")
+        # Anything else is shown as it came.
+        self.assertEqual(self.js("(line) => replyDetailShown(line)", "Something else"), "Something else")
+
+    def test_the_offer_page_says_how_long_it_took_in_two_sentences(self):
+        said = self.js("""() => {
+          const day = (n) => new Date(Date.now() - n * 86400000).toISOString();
+          const parts = offerProcess({ status: 'offer', applied_at: day(27), offer_at: day(5) });
+          return parts.filter(Boolean).map((el) => el.textContent).pop(); }""")
+        self.assertEqual(said, "It took 22 days from applying. The offer came 5 days ago.")
+        alone = self.js("""() => offerProcess({ status: 'offer', offer_at: new Date().toISOString() })
+                               .filter(Boolean).map((el) => el.textContent).pop()""")
+        self.assertEqual(alone, "The offer came today.")
+
+    def test_a_week_past_its_rule_says_how_many_and_how_many_were_needed(self):
+        line = self.js("""() => [weekLine({ count: 5, needed: 4, contacts: 5, contacts_needed: 2, others: 0, others_needed: 1 }),
+                                 weekLine({ count: 3, needed: 4, contacts: 1, contacts_needed: 2, others: 0, others_needed: 0 })]""")
+        self.assertEqual(line, ["5 activities (4 needed), 5 with employers (2 needed), 0 of 1 not with employers",
+                                "3 of 4 activities, 1 of 2 with employers"])
+
+    def test_the_drafter_is_named_only_when_its_older(self):
+        current = checks.DRAFTER_VERSION
+        said = self.js("""(now) => {
+          const say = (job, result) => checkBlock({ status: 'ready', frozen: false, older_drafter: [], ...job, check_result: result })
+            .map((el) => el.textContent).join(' ');
+          return [say({}, { ok: true, errors: [], warnings: [], drafter: { 'resume.docx': now } }),
+                  say({ frozen: true, older_drafter: ['1'] }, { ok: true, errors: [], warnings: [], sent_drafter: { 'resume.docx': '1' } }),
+                  say({ frozen: true }, { ok: true, errors: [], warnings: [], sent_drafter: { 'resume.docx': now } })]; }""", current)
+        self.assertNotIn("drafter", said[0])
+        self.assertIn("Sent with drafter 1. What was sent is the record, so it isn't rebuilt.", said[1])
+        self.assertNotIn("drafter", said[2])
+
+
+class EventNames204(unittest.TestCase):
+    def test_each_event_kind_pyrite_writes_has_words(self):
+        names = [words.event_name(kind) for kind in ("responded", "shortlisted", "needs_fix", "ready", "reply_detected",
+                                                     "sent_copy", "refresh_failed", "something_new")]
+        self.assertEqual(names, ["Replied", "Picked to tailor", "Needs a fix", "Ready to send", "Possible reply in your mail",
+                                 "Sent copy", "Rewrite failed", "Something new"])
+        for status in store.STATUSES:
+            self.assertIn(status, words.EVENT_NAMES)
+
+class Drafter204(unittest.TestCase):
+    def test_older_drafters_are_those_not_current(self):
+        now = checks.DRAFTER_VERSION
+        self.assertEqual(checks.older_drafters({"drafter": {"a.docx": now}}), [])
+        self.assertEqual(checks.older_drafters({"drafter": {"a.docx": "1", "b.docx": "2", "c.docx": now}}), ["1", "2"])
+        # Once sent, what was sent is the one that counts.
+        self.assertEqual(checks.older_drafters({"drafter": {"a.docx": "1"}, "sent_drafter": {"a.docx": now}}), [])
+        self.assertEqual(checks.older_drafters(None), [])
+
+    def test_the_verdict_on_a_terminal_names_the_drafter_only_when_its_older(self):
+        now = checks.DRAFTER_VERSION
+        base = {"ok": True, "errors": [], "warnings": []}
+        self.assertNotIn("drafter", words.check({**base, "drafter": {"resume.docx": now}}))
+        self.assertNotIn("drafter", words.check({**base, "drafter": {"resume.docx": now}, "sent_drafter": {"resume.docx": now}}))
+        self.assertIn("Sent with drafter 1.", words.check({**base, "drafter": {"resume.docx": "1"}, "sent_drafter": {"resume.docx": "1"}}))
+
+
+class Words204(unittest.TestCase):
+    def test_a_week_past_its_rule_on_a_terminal(self):
+        week = {"count": 5, "needed": 4, "contacts": 5, "contacts_needed": 2, "others": 0, "others_needed": 1}
+        self.assertEqual(worksearch.week_line(week), "5 activities (4 needed), 5 with employers (2 needed), 0 of 1 not with employers")
+        self.assertEqual(worksearch.week_line({**week, "count": 4, "contacts": 2}), "4 of 4 activities, 2 of 2 with employers, 0 of 1 not with employers")
+
+    def test_role_types_are_listed_apart_from_commas_in_their_names(self):
+        said = profile.roles_summary(["AI systems", "Embedded, controls and simulation", "Engineering leadership", "Other"])
+        self.assertEqual(said, "4 role types: AI systems · Embedded, controls and simulation · Engineering leadership…")
+        self.assertEqual(profile.roles_summary([]), "No role types yet")
+
+
+class CommandLine204(Command):
+    def test_an_option_is_never_taken_for_a_longer_one_it_starts(self):
+        code, out, err = self.command("add", "--company", "Acme", "--title", "Firmware", "--descr", "x")
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments: --descr", err)
+
+    def test_add_takes_the_postings_text_in_description(self):
+        code, out, err = self.command("add", "--company", "Acme", "--title", "Firmware Engineer", "--description", "Firmware in C++ for robots.")
+        self.assertIn(code, (0, None), err)
+        row = self.conn.execute("SELECT description FROM jobs WHERE title = 'Firmware Engineer'").fetchone()
+        self.assertEqual(row[0], "Firmware in C++ for robots.")
+
+    def test_add_takes_one_description_not_both(self):
+        code, _, err = self.command("add", "--company", "Acme", "--title", "Firmware", "--description", "x", "--description-file", "y")
+        self.assertEqual(code, 2)
+        self.assertIn("not allowed with argument", err)
+
+    def test_status_takes_the_dashboards_names_too(self):
+        job = self.add(status="applied", applied_at=store.now())
+        self.conn.commit()
+        code, out, err = self.command("status", str(job), "replied")
+        self.assertIn(code, (0, None), err)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "responded")
+        code, out, err = self.command("status", str(job), "Waiting")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+        self.command("status", str(job), "Waiting to hear")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
+    def test_status_help_lists_both_names(self):
+        _, out, _ = self.command("status", "--help")
+        for name in ("responded", "replied", "shortlisted", "tailoring", "waiting", "prospect"):
+            self.assertIn(name, out)
+
+
+# ---- #185, from a second walk of the tools ----
+
+class Ages185(unittest.TestCase):
+    def test_a_postings_age_says_today_and_yesterday(self):
+        today = date(2026, 12, 10)
+        said = {}
+        for days in (0, 1, 2, 30):
+            posted = date.fromordinal(today.toordinal() - days).isoformat()
+            reasons = scoring.freshness({"posted_at": posted, "source_key": "manual"}, CFG, today)["freshness_reasons"]
+            said[days] = reasons[0].rsplit(" ", 1)[0]
+        self.assertEqual(said, {0: "Posted today", 1: "Posted yesterday", 2: "Posted 2 days ago", 30: "Posted 30 days ago"})
+
+
+class Panel185(Dashboard):
+    def test_a_job_applied_without_a_folder_says_pyrite_has_no_copy(self):
+        said = self.js("""() => frozenBlock({ frozen: true, applied_at: new Date().toISOString(), app_folder: '',
+                                              changed_after_sending: [], sent_files: [], acknowledged_changes: [] }).textContent""")
+        self.assertIn("Pyrite has no copy of what was sent", said)
+        self.assertNotIn("folder's files", said)
+        with_folder = self.js("""() => frozenBlock({ frozen: true, applied_at: new Date().toISOString(), app_folder: 'applications/x',
+                                                    changed_after_sending: [], sent_files: [], acknowledged_changes: [] }).textContent""")
+        self.assertIn("the folder's files may not match", with_folder)
+
+    def test_interview_prep_is_greyed_with_its_reason_for_a_job_with_no_folder(self):
+        button = self.js("""() => { const b = prepButton({ can_prep: true, prep_blocked: 'No folder here.', prep: null });
+                                    return [b.disabled, b.title]; }""")
+        self.assertEqual(button, [True, "No folder here."])
+        self.assertEqual(self.js("() => prepButton({ can_prep: true, prep_blocked: '', prep: null }).title"), self.js("() => demoTitle() || ''"))
+
+    def test_industries_name_each_place_as_its_own(self):
+        said = self.js("""() => [industriesPlace({ metro: 'Springfield, IL', state: 'Illinois', us: true }),
+                                 industriesPlace({ metro: '', state: 'Illinois', us: true }),
+                                 industriesPlace({ metro: '', state: '', us: true }),
+                                 industriesPlace({ metro: '', state: '', us: false })]""")
+        self.assertEqual(said, [" in Springfield, IL, in Illinois and in the United States", " in Illinois and in the United States",
+                                " in the United States", ""])
+
+    def test_the_pipeline_fits_a_laptops_window(self):
+        for width in (1280, 1366, 1440, 1536):
+            with self.subTest(width=width):
+                page = self.context.new_page()
+                try:
+                    page.set_viewport_size({"width": width, "height": 800})
+                    page.goto(f"{self.base}/#pipeline")
+                    page.wait_for_selector("#board .column")
+                    found = page.evaluate("""() => { const b = document.getElementById('board');
+                      const right = b.getBoundingClientRect().right;
+                      return { over: b.scrollWidth - b.clientWidth,
+                               rows: new Set([...b.querySelectorAll('.column')].map((c) => Math.round(c.getBoundingClientRect().top))).size,
+                               clipped: [...b.querySelectorAll('.column h3')].filter((h) => h.scrollWidth > h.clientWidth + 1).length,
+                               beyond: [...b.querySelectorAll('.column')].filter((c) => c.getBoundingClientRect().right > right + 1).length }; }""")
+                finally:
+                    page.close()
+                self.assertEqual(found, {"over": 0, "rows": 1, "clipped": 0, "beyond": 0})
+
+
+class Prep185(Base):
+    def test_prep_says_why_it_cant_run_on_a_job_with_no_folder(self):
+        job = self.add(status="responded", applied_at=store.now())
+        detail = server.job_detail(self.conn, job, CFG)
+        self.assertTrue(detail["can_prep"])
+        self.assertIn("no application folder", detail["prep_blocked"])
+        rel = support.MODEL.relative_to(store.ROOT).as_posix()
+        other = self.add(source_id="2", status="responded", applied_at=store.now(), app_folder=rel)
+        self.assertEqual(server.job_detail(self.conn, other, CFG)["prep_blocked"], "")
+
+
+class CommandLine185(Command):
+    def test_every_option_of_every_command_says_what_it_is(self):
+        parser = cli.build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        missing = [f"{name} {action.dest}" for name, command in sub.choices.items() if name not in cli.HIDDEN_COMMANDS
+                   for action in command._actions if not isinstance(action, argparse._HelpAction) and not action.help]
+        self.assertEqual(missing, [])
+
+    def test_the_first_applied_says_what_it_kept_and_when_to_follow_up(self):
+        job = self.add(status="ready", title="Firmware Lead")
+        self.conn.commit()
+        code, out, err = self.command("status", str(job), "applied")
+        self.assertIn(code, (0, None), err)
+        follow = store.get_job(self.conn, job)["next_action_date"]
+        self.assertEqual(out.strip(), f"{job} Acme - Firmware Lead: applied. It has no application folder, so Pyrite has no copy of "
+                                      f"what was sent. Follow up on {follow}.")
+        code, out, err = self.command("status", str(job), "replied")
+        self.assertEqual(out.strip(), f"{job} Acme - Firmware Lead: replied.")
+
+    def test_queue_on_a_terminal_doesnt_call_a_posting_new_beside_its_age(self):
+        said = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": 2, "is_new": True, "fit": "good"})
+        self.assertEqual(said, "  #4 Acme, Lead. Score 60; posted 2 days ago; fit good.")
+        today = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": 0})
+        self.assertEqual(today, "  #4 Acme, Lead. Score 60; posted today.")
+        undated = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": None, "is_new": True})
+        self.assertEqual(undated, "  #4 Acme, Lead. Score 60; posted recently.")
+
+    def test_job_on_a_terminal_reads_as_words_with_its_timeline(self):
+        job = self.add(source_id="one", title="Lead\x1b[2J", location="Madison, WI", url="https://example.com/1",
+                       description="Real text.\x1b[2J", score=60, fit="good", fit_reason="Close.", notes="Ask about travel.",
+                       next_action="Call back", next_action_date="2026-12-20")
+        store.set_status(self.conn, job, "shortlisted", "Triage good: Close.")
+        self.conn.commit()
+        code, said, err = self.command("job", str(job), terminal=True)
+        self.assertNotIn("untrusted_posting", said)
+        self.assertNotIn("\x1b", said)
+        self.assertTrue(said.startswith(f"Job {job}: Lead[2J at Acme\nMadison, WI\nhttps://example.com/1\n"), said)
+        self.assertIn("Being tailored, score 60.", said)
+        self.assertIn("Fit good: Close.", said)
+        self.assertIn("Next: Call back on 2026-12-20.", said)
+        self.assertIn("Notes: Ask about travel.", said)
+        self.assertIn("\nReal text.[2J\n", said)
+        self.assertRegex(said, r"Timeline:\n  \d{4}-\d{2}-\d{2}  Picked to tailor: Triage good: Close\.")
+        # Piped, it's the fenced JSON as before.
+        self.assertIn("untrusted_posting", json.loads(self.command("job", str(job))[1]))
+
+
+class Init185(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "search"
+        (self.folder / "profile").mkdir(parents=True)
+        (self.folder / "profile" / "search.toml").write_text("", encoding="utf-8")
+        self.pointer = Path(tmp.name) / ".pyrite-home"
+        for patch in (mock.patch.object(store, "HOME_POINTER", self.pointer), mock.patch.dict("os.environ", {"PYRITE_HOME": ""})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_folder_with_a_profile_offers_use(self):
+        with self.assertRaises(workspace.Refused) as refused:
+            workspace.create(str(self.folder), "Sam Doe")
+        self.assertIn("--use", str(refused.exception))
+        self.assertFalse(self.pointer.exists())
+
+    def test_use_never_makes_a_workspace(self):
+        with self.assertRaises(workspace.Refused) as refused:
+            workspace.create(str(self.folder.parent / "typo"), "Sam Doe", use=True)
+        self.assertIn("isn't a workspace", str(refused.exception))
+        self.assertFalse((self.folder.parent / "typo").exists())
+        self.assertFalse(self.pointer.exists())
+
+    def test_use_points_pyrite_at_a_folder_that_has_a_profile(self):
+        told = workspace.create(str(self.folder), "", use=True)
+        self.assertEqual(self.pointer.read_text(encoding="utf-8").strip(), str(self.folder.resolve()))
+        self.assertIn(f"Pointed Pyrite at it in {self.pointer}.", told)
+
+
+# ---- #156, from the first walk of the tools ----
+
+class Sources156(Base):
+    def test_a_sweep_counts_one_source_as_one(self):
+        stats = {"postings": 0, "sources": 1, "new": 0, "failed": 0}
+        with mock.patch.object(tasks.discover, "run", return_value=stats), mock.patch.object(tasks, "progress"), \
+                mock.patch.object(tasks.mail, "check", return_value={}), mock.patch.object(tasks.mail, "summary", return_value=""):
+            said = tasks._sweep(self.conn, CFG, 1)
+        self.assertIn("0 postings read across 1 source, 0 new.", said)
+
+    def test_a_boards_failure_is_said_in_plain_words(self):
+        said = {code: discover.error_words(f"HTTPError: HTTP Error {code}: Whatever") for code in (404, 410, 403, 429)}
+        self.assertIn("address wasn't found", said[404])
+        self.assertIn("Companies to watch", said[404])
+        self.assertEqual(said[410], said[404])
+        self.assertIn("refused", said[403])
+        self.assertIn("slow down", said[429])
+        self.assertIn("took too long", discover.error_words("TimeoutError: The read operation timed out"))
+        self.assertIn("took too long", discover.error_words("URLError: <urlopen error timed out>"))
+        self.assertIn("own site had a problem", discover.error_words("HTTPError: HTTP Error 503: Service Unavailable"))
+        mend = {error: discover.mended_in_companies("greenhouse", error) for error in (
+            "HTTPError: HTTP Error 404: Not Found", "HTTPError: HTTP Error 403: Forbidden", "ValueError: odd feed",
+            "HTTPError: HTTP Error 429: Too Many", "HTTPError: HTTP Error 503: Down", "TimeoutError: timed out",
+            "URLError: <urlopen error [Errno -2] Name or service not known>")}
+        self.assertEqual(list(mend.values()), [True, True, True, False, False, False, False])
+        self.assertFalse(discover.mended_in_companies("inbox", "anything"))
+        for raw in ("ValueError: something odd", ""):
+            self.assertEqual(discover.error_words(raw), raw)
+        self.assertNotIn("HTTPError", words.sources([{"ok": False, "source": "greenhouse:acme", "company": "Acme",
+                                                       "error": "HTTPError: HTTP Error 404: Not Found", "count": 0}]))
+
+
+class Addresses156(Dashboard):
+    def go(self, address):
+        self.page.evaluate("(a) => { document.getElementById('toast').hidden = true; location.hash = a; }", address)
+        self.page.wait_for_timeout(400)
+        return self.js("() => [location.hash, document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent]")
+
+    def test_the_names_people_would_guess_go_where_they_mean(self):
+        self.assertEqual(self.go("#prospects"), ["#radar", ""])
+        self.assertEqual(self.go("#work-search"), ["#worksearch", ""])
+        # As typed in the address bar, where a space arrives as %20.
+        self.assertEqual(self.go("#Work%20search"), ["#worksearch", ""])
+        self.assertEqual(self.go("#closed"), ["#archive", ""])
+        self.page.wait_for_function("() => document.querySelector('#profile-view .profile-step, #profile-view .profile-hub') !== null || true")
+        self.assertEqual(self.go("#profile/name")[0], "#profile/basics")
+        self.go("#settings")
+        self.page.wait_for_selector("#settings-form .settings-section", state="attached")
+        self.assertEqual(self.go("#settings/daily"), ["#settings/run", ""])
+
+    def test_an_address_typed_with_a_space_works_on_opening_the_page_too(self):
+        page = self.context.new_page()
+        try:
+            page.goto(f"{self.base}/#Work%20search")
+            page.wait_for_function("() => location.hash === '#worksearch'")
+            self.assertTrue(page.evaluate("() => document.getElementById('toast').hidden"))
+        finally:
+            page.close()
+
+    def test_an_address_naming_nothing_here_says_so(self):
+        found = self.go("#nowhere")
+        self.assertEqual(found[0], "")
+        self.assertIn("nowhere", found[1])
+        self.go("#settings")
+        self.page.wait_for_selector("#settings-form .settings-section", state="attached")
+        found = self.go("#settings/nothing-like-it")
+        self.assertEqual(found[0], "#settings")
+        self.assertIn("nothing-like-it", found[1])
+
+    def test_a_failing_board_on_sources_links_to_companies_to_watch(self):
+        rows = self.js("""() => { state.sources = [
+            { source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: HTTP Error 403: Forbidden', said: 'Refused.', last_count: 0, last_ok: null, mend_in_companies: true },
+            { source_key: 'lever:busy', company: 'Busy', last_error: 'HTTPError: HTTP Error 503: Unavailable', said: 'Down.', last_count: 0, last_ok: null, mend_in_companies: false },
+            { source_key: 'lever:globex', company: 'Globex', last_error: '', last_count: 3, last_ok: new Date().toISOString() }];
+          renderSources();
+          return [...document.querySelectorAll('#sources tbody tr')].map((tr) => [tr.children[2].textContent,
+            [...tr.querySelectorAll('button')].map((b) => b.textContent)]); }""")
+        self.assertEqual(rows[0], ["greenhouse:acme: Refused.Open Companies to watch", ["Open Companies to watch"]])
+        # A board that's down mends itself, so it isn't sent to Companies to watch.
+        self.assertEqual(rows[1], ["lever:busy: Down.", []])
+        self.assertEqual(rows[2][1], [])
+        self.assertEqual(self.js("() => sourceLabel({ source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: x', said: 'Refused.' })"),
+                         "Acme (Greenhouse): Refused.")
+
+    def test_a_saved_message_never_covers_setups_buttons(self):
+        page = self.context.new_page()
+        try:
+            page.set_viewport_size({"width": 1024, "height": 700})
+            page.goto(f"{self.base}/#profile/basics")
+            page.wait_for_selector(".profile-foot button", state="visible")
+            covered = """() => { const t = document.getElementById('toast').getBoundingClientRect();
+              return [...document.querySelectorAll('.profile-foot button')].filter((b) => b.getClientRects().length).filter((b) => {
+                const r = b.getBoundingClientRect();
+                return r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom; }).map((b) => b.textContent); }"""
+            page.evaluate("() => toast('Saved. The files as they were before are in History.')")
+            page.wait_for_timeout(200)
+            hits = page.evaluate(covered)
+            # As Save and continue does: the message, then the next section, whose bar can wrap differently.
+            page.evaluate("() => { toast('Saved. The files as they were before are in History.'); location.hash = '#profile/history'; }")
+            page.wait_for_function("() => location.hash === '#profile/history' && document.querySelector('.profile-foot button') !== null")
+            page.wait_for_timeout(300)
+            after = page.evaluate(covered)
+        finally:
+            page.close()
+        self.assertEqual(hits, [])
+        self.assertEqual(after, [])
+
+
+class Server156(Base):
+    def test_sources_carry_their_failure_in_words(self):
+        state = mock.patch.object(discover, "watched_status", return_value=[
+            {"source_key": "greenhouse:acme", "company": "Acme", "last_error": "HTTPError: HTTP Error 429: Too Many", "last_ok": None,
+             "last_count": 0, "left_out_json": ""}])
+        with state, mock.patch.object(discover, "left_out", return_value={}):
+            rows = server.build_state(self.conn, CFG)["sources"]
+        self.assertIn("slow down", rows[0]["said"])
+
+
+class Home156(unittest.TestCase):
+    def test_a_dashboard_restarted_on_a_workspace_names_its_pointer_not_its_own_variable(self):
+        env = {"PYRITE_HOME": "/somewhere", launch.SET_BY_LAUNCH: "/somewhere"}
+        with mock.patch.dict("os.environ", env), mock.patch.object(store, "IS_EXAMPLE", False):
+            self.assertEqual(store.home_from_env(), "")
+            self.assertEqual(backup._chosen_by(), store.HOME_POINTER.name)
+        # One you set yourself is still yours, even in a dashboard that restarted.
+        with mock.patch.dict("os.environ", {"PYRITE_HOME": "/mine", launch.SET_BY_LAUNCH: "/somewhere"}), \
+                mock.patch.object(store, "IS_EXAMPLE", False):
+            self.assertEqual(store.home_from_env(), "/mine")
+            self.assertEqual(backup._chosen_by(), "PYRITE_HOME")
+
+    def test_a_restart_marks_the_variable_it_sets_and_keeps_yours(self):
+        captured = {}
+        with mock.patch.object(launch.subprocess, "Popen", side_effect=lambda *a, **kw: captured.update(kw["env"])), \
+                mock.patch.dict("os.environ", {"PYRITE_HOME": ""}), mock.patch.object(launch, "NEEDS_SETUP", False):
+            launch.start(8787, Path("/new/workspace"))
+        self.assertEqual(captured["PYRITE_HOME"], str(Path("/new/workspace")))
+        self.assertEqual(captured[launch.SET_BY_LAUNCH], captured["PYRITE_HOME"])
+        captured.clear()
+        with mock.patch.object(launch.subprocess, "Popen", side_effect=lambda *a, **kw: captured.update(kw["env"])), \
+                mock.patch.dict("os.environ", {"PYRITE_HOME": "/mine"}), mock.patch.object(launch, "NEEDS_SETUP", False):
+            launch.start(8787)
+        self.assertNotIn(launch.SET_BY_LAUNCH, captured)
+
+
+class Dates156(unittest.TestCase):
+    def test_work_history_takes_the_dates_import_resume_does(self):
+        for typed, value in (("3/2020", "2020-03"), ("03/2020", "2020-03"), ("March 2020", "2020-03"), ("mar 2020", "2020-03"),
+                             ("Mar 2020", "2020-03"), ("2020-03", "2020-03"), ("2020", "2020")):
+            with self.subTest(typed=typed):
+                self.assertEqual(history_section._date(typed, "From", False)[0], value)
+        with self.assertRaises(ValueError):
+            history_section._date("13/2020", "From", False)
+        # Words for the present are the present, and only where a date may be left open.
+        for word in ("current", "today", "Present."):
+            with self.subTest(word=word):
+                self.assertEqual(history_section._date(word, "To", True), ("", "Present"))
+                with self.assertRaises(ValueError):
+                    history_section._date(word, "From", False)
+
+
+class CommandLine156(Command):
+    def test_doctor_speaks_of_one_blank_file_as_one(self):
+        fix = doctor._blank_fix(["profile/run-notes.md"])
+        self.assertTrue(fix.startswith("Fill it in: its comments say what goes where. Claude writes from it,"), fix)
+        self.assertNotIn("facts.md", fix)
+        self.assertNotIn("For the resume and letter", fix)
+        fix = doctor._blank_fix(["profile/facts.md", "profile/resume.md"])
+        self.assertIn("Fill in each, starting with facts.md", fix)
+        self.assertIn("For the resume and letter", fix)
+        self.assertIn("import-resume", fix)
+
+    def test_doctor_says_where_claude_code_comes_from(self):
+        with mock.patch.object(doctor, "find_claude", return_value=None):
+            fix = doctor.claude_check()["fix"]
+        self.assertIn("https://code.claude.com/docs/en/setup", fix)
+        self.assertIn("sign in", fix)
+
+    def test_seed_with_no_file_says_what_goes_in_it(self):
+        with mock.patch.object(cli, "ROOT", Path(self.tmp.name)):
+            code, out, err = self.command("seed")
+        self.assertIn("example/profile/seed.toml", str(code))
+
+    def test_init_points_at_the_dashboards_setup_too(self):
+        told = "\n".join(workspace_told())
+        self.assertIn("pyrite open", told)
+
+
+def workspace_told():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+            mock.patch.object(store, "HOME_POINTER", Path(tmp) / ".pyrite-home"), mock.patch.dict("os.environ", {"PYRITE_HOME": ""}):
+        return workspace.create(str(Path(tmp) / "search"), "Sam Doe")
+
+
+if __name__ == "__main__":
+    unittest.main()

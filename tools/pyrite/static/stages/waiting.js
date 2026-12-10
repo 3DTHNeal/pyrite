@@ -271,7 +271,7 @@ function waitingReply(ctx, job) {
   if (text) text.addEventListener("toggle", () => (text.open ? shut.delete(job.id) : shut.add(job.id)));
   return [h("p", { class: "waiting-says" }, h("strong", {}, looks ? `${capitalized(looks)}.` : "A possible reply."),
     ` An automatic match on the sender and company, which changes nothing by itself.${more}`),
-  h("p", { class: "reply-detail" }, reply.detail), text];
+  h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)), text];
 }
 
 // What one group asks of a job: its own words, and the buttons for the step it needs. Returns the words, the buttons,

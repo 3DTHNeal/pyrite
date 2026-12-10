@@ -813,7 +813,7 @@ class Init(unittest.TestCase):
         with self.assertRaises(SystemExit) as caught:
             self.init()
         self.assertIn("nothing was changed", str(caught.exception.code))
-        self.assertIn(f"put its path in {self.pointer}", str(caught.exception.code))
+        self.assertIn(f"--use` puts its path in {self.pointer}", str(caught.exception.code))
         self.assertIn("no profile/search.toml", str(caught.exception.code))
         self.assertEqual((self.folder / "profile" / "facts.md").read_text(encoding="utf-8"), "Mine.")
         self.assertFalse(self.pointer.exists())
