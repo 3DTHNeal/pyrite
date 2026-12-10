@@ -188,6 +188,9 @@ def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+NO_COMPANIES_FIX = f'Add each company under {discover.watch_tables()}. See "Adding companies" in docs/prospects.md.'
+
+
 def _blank_fix(blank: list[str]) -> str:
     """What to do about the profile files still blank, said of one file as one."""
     one = len(blank) == 1
@@ -323,8 +326,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "detail": "Pick its industries again in Roles you want, which offers the ones Pyrite knows."})
     if not any(isinstance(board, dict) and board for board in cfg.get("watch", {}).values()):
         todos.append({"what": "profile/search.toml watches no companies, so a pan reads no job boards.",
-                      "fix": 'Add each company under [watch.greenhouse], [watch.lever], [watch.ashby] or [watch.workday]. See '
-                             '"Adding companies" in docs/prospects.md.', "step": "companies",
+                      "fix": NO_COMPANIES_FIX, "step": "companies",
                       "title": "You aren't watching any companies yet, so a board check reads no job boards.",
                       "detail": "Add each company in Companies to watch. Paste its careers page, and Pyrite finds its job board."})
     for problem in discover.watch_problems(cfg):
