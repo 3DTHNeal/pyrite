@@ -40,7 +40,7 @@ Some gaps changed what a draft may say, so each was decided before it was fixed.
 
 ## Binding numbers to facts
 
-A number in your fact bank approves that number anywhere, so "Managed a team of 212 engineers" passes when 212 is your test count. To close that, give each fact that holds a number an id, written at the end of its line in `profile/facts.md`:
+A number in your fact bank approves that number anywhere, so "Managed a team of 212 engineers" passes when 212 is your test count. To close that, give each fact an id, written at the end of its line in `profile/facts.md`, or press **Give every fact an id** in Achievements on the Profile tab:
 
 ```markdown
 - Hardware-in-the-loop bench with 212 automated tests, run on every merge {#hil-bench}

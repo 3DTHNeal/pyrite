@@ -1,5 +1,8 @@
 """Achievements: facts a line at a time, the builder that words one, and the wording rules."""
 
+import re
+import tomllib
+
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from pyrite.sections import achievements as achievements_section
@@ -70,3 +73,90 @@ class Achievements(support.ProfileSection):
     def test_wording_rules_start_run_notes_when_there_are_none(self):
         self.assertEqual(achievements_section._add_wording("", ["Keep “x” with “y”."]), "# Run notes\n\n- **Wording:**\n  - Keep “x” with “y”.\n")
         self.assertIn("\n- **Wording:**\n  - r\n", achievements_section._add_wording("# Run notes\n\n- **Who:** me\n", ["r"]))
+
+
+class FactIds(support.ProfileSection):
+    """A fact's id ({#id} at the end of its line) is what a draft cites it by (#210): the editor keeps it out of the
+    wording, keeps it through an edit, and can give every fact one."""
+
+    def with_ids(self, pairs):
+        path = self.root / "profile" / "facts.md"
+        text = path.read_text(encoding="utf-8")
+        for start, fact_id in pairs:
+            line = next(line for line in text.split("\n") if line.startswith("- " + start))
+            text = text.replace(line, f"{line} {{#{fact_id}}}")
+        path.write_text(text, encoding="utf-8")
+        self.load()
+
+    def fact_sections(self):
+        return [{"line": s["line"], "title": s["title"],
+                 "items": [{"line": i["line"], "text": i["text"]} for i in s["items"] if i["level"] == 0]}
+                for s in self.view["sections"] if s["kind"] == "facts"]
+
+    def item(self, start):
+        return next(i for s in self.view["sections"] for i in s["items"] if i["text"].startswith(start))
+
+    def facts(self):
+        return (self.root / "profile" / "facts.md").read_text(encoding="utf-8")
+
+    def test_the_id_is_shown_apart_from_the_wording_and_kept_through_an_edit(self):
+        self.with_ids([("Cut motion-controller", "boot-time")])
+        item = self.item("Cut motion-controller")
+        self.assertEqual(item["text"], "Cut motion-controller boot time from 42 s to 9 s")
+        self.assertEqual(item["id"], "boot-time")
+        self.assertEqual(self.view["fact_ids"], {"used": True, "missing": 10})
+        sections = self.fact_sections()
+        self.assertEqual(self.draft("achievements", {"sections": sections})["count"], 0)
+        sections[0]["items"][1]["text"] = "Cut motion-controller boot time from 42 s to 9 s on every robot"
+        self.save(self.draft("achievements", {"sections": sections}))
+        self.assertIn("- Cut motion-controller boot time from 42 s to 9 s on every robot {#boot-time}\n", self.facts())
+
+    def test_a_new_fact_gets_an_id_only_when_the_bank_already_uses_them(self):
+        sections = self.fact_sections()
+        sections[1]["items"].append({"line": None, "text": "Mentored 3 interns"})
+        self.save(self.draft("achievements", {"sections": sections}))
+        self.assertIn("- Mentored 3 interns\n", self.facts())
+        self.assertEqual(self.view["fact_ids"], {"used": False, "missing": 12})
+
+        self.with_ids([("Hired 4", "mentored-3-interns")])
+        sections = self.fact_sections()
+        sections[1]["items"].append({"line": None, "text": "Mentored 3 more interns"})
+        sections.append({"line": None, "title": "Patents", "items": [{"line": None, "text": "US 1,234,567"}]})
+        self.save(self.draft("achievements", {"sections": sections}))
+        self.assertIn("- Mentored 3 more interns {#mentored-3-more}\n", self.facts())
+        self.assertRegex(self.facts(), r"- US 1,234,567 \{#us-1-234\}\n")
+
+    def test_one_step_gives_every_fact_an_id_and_keeps_the_ones_it_has(self):
+        self.with_ids([("Hired 4", "hiring")])
+        result = self.draft("achievements", {"ids": True})
+        self.assertEqual(result["count"], 10)
+        self.save(result)
+        facts = self.facts()
+        self.assertIn("- Hired 4 engineers; 2 promoted {#hiring}\n", facts)
+        self.assertIn("- Cut motion-controller boot time from 42 s to 9 s {#cut-motion-controller}\n", facts)
+        self.assertIn("- Managed a team of 7 firmware and test engineers (as manager, not as principal) {#managed-team-7}\n",
+                      facts)
+        self.assertIn("- Customer names\n", facts)  # Nothing under Do not use: it can't be cited.
+        self.assertIn("**Lakeshore Instruments,**", facts)
+        self.assertNotIn("Lakeshore Instruments,** Embedded Software Engineer, Milwaukee, WI, Aug 2012 – Jun 2017 {#", facts)
+        ids = re.findall(r"\{#([a-z0-9-]+)\}", facts)
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(self.view["fact_ids"], {"used": True, "missing": 0})
+        self.assertEqual(self.draft("achievements", {"ids": True})["count"], 0)
+
+    def test_a_typed_id_is_the_one_kept(self):
+        self.with_ids([("Hired 4", "hiring")])
+        sections = self.fact_sections()
+        sections[1]["items"].append({"line": None, "text": "Mentored 3 interns {#interns}"})
+        self.save(self.draft("achievements", {"sections": sections}))
+        self.assertIn("- Mentored 3 interns {#interns}\n", self.facts())
+
+    def test_the_health_check_names_facts_that_cant_be_cited(self):
+        cfg = tomllib.loads((self.root / "profile" / "search.toml").read_text(encoding="utf-8"))
+        uncitable = [t for t in support.WORKSPACE_TODOS(self.root, cfg) if "cited" in t.get("title", "")]
+        self.assertEqual(uncitable, [])  # No ids, no binding, nothing to cite.
+        self.with_ids([("Hired 4", "hiring")])
+        uncitable = [t for t in support.WORKSPACE_TODOS(self.root, cfg) if "cited" in t.get("title", "")]
+        self.assertEqual([(t["title"], t["step"]) for t in uncitable], [("10 facts can't be cited yet.", "achievements")])
+        self.save(self.draft("achievements", {"ids": True}))
+        self.assertEqual([t for t in support.WORKSPACE_TODOS(self.root, cfg) if "cited" in t.get("title", "")], [])

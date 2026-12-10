@@ -11,12 +11,14 @@ profileStep("achievements", {
       memo.form = {
         sections: data.sections.filter((s) => s.kind === "facts").map((s) => ({
           line: s.line, title: s.title,
-          items: s.items.filter((i) => i.level === 0).map((i) => ({ line: i.line, text: i.text })),
+          // A fact's id, which a draft cites it by, is kept by the server through an edit and only shown here.
+          items: s.items.filter((i) => i.level === 0).map((i) => ({ line: i.line, text: i.text, id: i.id || "" })),
           // Lines under a fact stay with it. They're shown, not edited here.
           under: Object.fromEntries(s.items.filter((i) => i.level === 0).map((i) => [i.line,
             s.items.filter((c) => c.level > 0 && c.line > i.line && !s.items.some((p) => p.level === 0 && p.line > i.line && p.line < c.line)).map((c) => c.text)])),
         })),
         wording: [],
+        giveIds: false,
         builder: { role: "", did: "", before: "", after: "", where: "", section: 0 },
       };
     }
@@ -39,6 +41,7 @@ profileStep("achievements", {
       sections: form.sections.map((s) => ({ line: s.line, title: s.title, items: s.items.map((i) => ({ line: i.line, text: i.text })) })),
       wording: form.wording.map((w) => ({ keep: w.keep, fact: w.item.text })),
       builder: form.builder,
+      ids: form.giveIds,
     }, now);
 
     const list = h("div", { class: "stack" });
@@ -69,6 +72,7 @@ profileStep("achievements", {
             const under = item.line !== null ? section.under[item.line] || [] : [];
             return h("div", { class: "profile-fact" },
               h("div", { class: "profile-add" }, input,
+                item.id ? h("code", { class: "profile-fact-id", title: "Drafts cite this fact by this id" }, `#${item.id}`) : null,
                 h("button", { class: "btn small danger", type: "button", disabled: off, title: "Remove this fact", "aria-label": `Remove ${item.text}`, onclick: () => {
                   section.items.splice(ii, 1);
                   form.wording = form.wording.filter((w) => w.item !== item);
@@ -135,12 +139,32 @@ profileStep("achievements", {
         builderFields[0], h("div", { class: "profile-grid" }, builderFields[1], builderFields[2]), builderFields[3],
         built));
 
+    // Fact ids bind each number in a draft to the fact it comes from. Once facts.md uses any, every fact needs one.
+    const ids = data.fact_ids || { used: false, missing: 0 };
+    const idsBox = h("div");
+    const drawIds = () => {
+      if (!ids.missing) return fill(idsBox);
+      const toggle = h("button", { class: `btn small${ids.used ? " primary" : ""}`, type: "button", disabled: off, onclick: () => {
+        form.giveIds = !form.giveIds;
+        drawIds();
+        changed(true);
+      } }, form.giveIds ? "Undo" : "Give every fact an id");
+      const say = form.giveIds
+        ? `${ids.missing === 1 ? "1 fact gets" : `${ids.missing} facts get`} an id when you save.`
+        : ids.used
+          ? `${ids.missing === 1 ? "1 fact has" : `${ids.missing} facts have`} no id, so a draft can't cite ${ids.missing === 1 ? "it" : "them"}, and a number taken from ${ids.missing === 1 ? "it" : "them"} blocks.`
+          : "Give your facts ids, and each number in a draft must cite the fact it comes from, so a number can't drift to the wrong claim.";
+      fill(idsBox, h("div", { class: `callout${ids.used ? "" : " info"} row` }, h("span", {}, say), h("span", { class: "spacer" }), toggle));
+    };
+
     draw();
+    drawIds();
     showBuilt();
     changed(true);
     return {
       main: h("div", { class: "stack profile-form" },
         h("p", { class: "muted" }, "Numbers stay as measured. One fact to a line, grouped however suits you. Do not use and Unsupported are under Off limits."),
+        idsBox,
         builder,
         list,
         h("div", {}, h("button", { class: "btn", type: "button", disabled: off, onclick: () => {

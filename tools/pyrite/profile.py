@@ -199,7 +199,9 @@ def view() -> dict[str, Any]:
             continue
         sections.append({
             "title": section.title, "kind": section.kind, "line": section.start,
-            "items": [{"line": item.line, "level": item.level, "text": item.text} for item in doc.items(section)],
+            # A fact's id, which drafts cite it by, is shown apart from its wording.
+            "items": [{"line": item.line, "level": item.level, "text": factsdoc.split_id(item.text)[0],
+                       "id": factsdoc.split_id(item.text)[1]} for item in doc.items(section)],
         })
     guard = cfg.get("guard", {})
     return {

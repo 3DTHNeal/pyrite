@@ -205,6 +205,10 @@ def _blank_fix(blank: list[str]) -> str:
     return fix
 
 
+def _plural_facts(count: int) -> str:
+    return f"{count} fact" if count == 1 else f"{count} facts"
+
+
 def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
     """What a workspace still needs before Pyrite can do its job, each as {"what", "fix"}. Empty once it's set up.
 
@@ -263,6 +267,17 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "step": "achievements", "title": "Your facts are missing.",
                       "detail": "They're what every resume is checked against. Restore them from Workspace and backup, or "
                                 "start again with Name and contact."})
+    facts = _text(root / "profile" / "facts.md") or ""
+    uncitable = factsdoc.without_id_count(facts) if factsdoc.ids_in(facts) else 0
+    if uncitable:
+        # Ids turn binding on: a number in a draft must cite the fact it's from, and these facts can't be cited.
+        todos.append({"what": f"{_plural_facts(uncitable)} in profile/facts.md {'has' if uncitable == 1 else 'have'} no {{#id}}, "
+                              "so a draft can't cite them, and a number taken from them blocks.",
+                      "fix": "Give every fact an id in Achievements on the Profile tab, or add {#id} at the end of each line.",
+                      "step": "achievements",
+                      "title": f"{_plural_facts(uncitable)} can't be cited yet.",
+                      "detail": "Your facts use ids, so each number in a draft must cite the fact it's from. Give every "
+                                "fact an id in Achievements."})
     example = _example_config()
     name = str(cfg.get("candidate", {}).get("name", "")).strip()
     if name == example["candidate"]["name"]:
