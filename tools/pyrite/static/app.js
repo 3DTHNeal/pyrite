@@ -862,7 +862,7 @@ function renderBoard() {
         id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
         title: batchWhy || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
         onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle)) : null,
-      h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
+      h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
         h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title), h("span", { class: "meta" }, cardMeta(job))))));
   }));
 }
@@ -3081,6 +3081,60 @@ async function openJob(id, list, advance = false) {
     ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
     ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
 
+  const blocks = {
+    // What's happening with it now and what you'd do next. In the order you apply: what could stop you, then the posting
+    // and the files to upload, then where it stands.
+    overview: [
+      beforeApplyBlock(job),
+      job.posting_closed_at ? h("div", { class: "callout bad" }, `This posting came down around ${shortDate(job.posting_closed_at)}.`) : null,
+      job.ghost_risk ? h("div", { class: "callout bad" }, h("strong", {}, "Possible ghost job"),
+        h("p", {}, `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year. Consider asking a recruiter whether it's actively being filled.`)) : null,
+      dealbreakerBlock(job),
+      replyBlock(job),
+      applyRow(job, href),
+      changedBlock(job),
+      stuckBlock(job),
+      beforeSendBlock(job),
+      offerTermsBlock(job),
+      h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
+      h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
+        h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
+          onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value }, undefined, ["nextText", "nextDate"]) }, "Save"),
+        nextStatus))),
+      outreachBlock(job),
+      h("div", {}, h("h3", {}, "Your notes"), h("div", { class: "stack" }, notesEl, h("div", { class: "row" },
+        h("button", { class: "btn", type: "button", onclick: () => tryAct(job.id, { action: "note", notes: notesEl.value }, undefined, ["notes"]) }, "Save notes"),
+        notesStatus))),
+    ],
+    // The draft, the check that covers it, and the runs that rewrite or prepare.
+    documents: [
+      h("div", { id: "refresh-error" }),
+      autofillBlock(job),
+      frozenBlock(job),
+      checkBlock(job),
+      toolsRow(job),
+      refreshBlock(job),
+      prepBlock(job),
+      job.notes_md ? h("div", {}, h("h3", {}, "Fit and interview notes"), h("div", { class: "prose markdown" }, markdown(job.notes_md))) : null,
+    ],
+    // What the posting says, and what Pyrite made of it.
+    posting: [
+      job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
+      freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,
+      (job.flags.length ? h("div", { class: "callout" }, `Flagged: ${job.flags.join(", ")}`) : null),
+      readBlock(job),
+      relocationBlock(job),
+      culturePart(job),
+      job.score_reasons.length ? h("div", {}, h("h3", {}, `Why it scored ${job.score}`), h("p", { class: "muted" }, job.score_reasons.join(" · "))) : null,
+      job.freshness_reasons.length ? h("div", {}, h("h3", {}, `Why its priority is ${job.rank}`), h("p", { class: "muted" }, [`Score ${job.score}`, ...job.freshness_reasons].join(" · "))) : null,
+      job.description ? h("div", {}, h("h3", {}, "Posting"), h("div", { class: "prose" }, job.description)) : null,
+    ],
+    activity: [
+      h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
+        h("time", {}, shortDate(e.ts)), e.kind.replaceAll("_", " "), e.detail ? h("span", { class: "detail" }, e.detail) : null)))),
+    ],
+  };
+
   fill($("drawer"),
     h("div", { class: "drawer-head" },
       stageIcon(STAGE_ICONS[job.status], 48, "drawer-stage"),
@@ -3088,56 +3142,78 @@ async function openJob(id, list, advance = false) {
         h("span", { class: "job-number", title: `The number pyrite commands take, as in pyrite status ${job.id}` }, `Job ${job.id}`))),
       h("button", { class: "btn", type: "button", onclick: closeDrawer }, "Close")),
     navBar(id),
-    // In the order you apply: what could stop you, the posting and the files to upload, whether the check still holds, then the buttons.
-    beforeApplyBlock(job),
-    job.posting_closed_at ? h("div", { class: "callout bad" }, `This posting came down around ${shortDate(job.posting_closed_at)}.`) : null,
-    job.ghost_risk ? h("div", { class: "callout bad" }, h("strong", {}, "Possible ghost job"),
-      h("p", {}, `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year. Consider asking a recruiter whether it's actively being filled.`)) : null,
-    dealbreakerBlock(job),
-    applyRow(job, href),
-    h("div", { id: "refresh-error" }),
-    autofillBlock(job),
-    replyBlock(job),
-    frozenBlock(job),
-    changedBlock(job),
-    stuckBlock(job),
-    beforeSendBlock(job),
-    h("div", { class: "stack" }, noteEl, h("div", { class: "row" }, actionButtons(job, noteEl))),
-    offerTermsBlock(job),
-    checkBlock(job),
-    toolsRow(job),
-    refreshBlock(job),
-    prepBlock(job),
-    job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
-    freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,
-    h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
-    (job.flags.length ? h("div", { class: "callout" }, `Flagged: ${job.flags.join(", ")}`) : null),
-    readBlock(job),
-    relocationBlock(job),
-    h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
-      h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
-        onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value }, undefined, ["nextText", "nextDate"]) }, "Save"),
-      nextStatus))),
-    outreachBlock(job),
-    h("div", {}, h("h3", {}, "Your notes"), h("div", { class: "stack" }, notesEl, h("div", { class: "row" },
-      h("button", { class: "btn", type: "button", onclick: () => tryAct(job.id, { action: "note", notes: notesEl.value }, undefined, ["notes"]) }, "Save notes"),
-      notesStatus))),
-    job.notes_md ? h("div", {}, h("h3", {}, "Fit and interview notes"), h("div", { class: "prose markdown" }, markdown(job.notes_md))) : null,
-    culturePart(job),
-    job.score_reasons.length ? h("div", {}, h("h3", {}, `Why it scored ${job.score}`), h("p", { class: "muted" }, job.score_reasons.join(" · "))) : null,
-    job.freshness_reasons.length ? h("div", {}, h("h3", {}, `Why its priority is ${job.rank}`), h("p", { class: "muted" }, [`Score ${job.score}`, ...job.freshness_reasons].join(" · "))) : null,
-    job.description ? h("div", {}, h("h3", {}, "Posting"), h("div", { class: "prose" }, job.description)) : null,
-    h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-      h("time", {}, shortDate(e.ts)), e.kind.replaceAll("_", " "), e.detail ? h("span", { class: "detail" }, e.detail) : null)))),
+    jobActions(job, noteEl),
+    ...drawerTabs(id, blocks),
   );
   $("drawer").hidden = false;
-  $("scrim").hidden = false;
-  // The panel is a dialog: the page behind it can't be clicked or tabbed to until it closes.
-  pageBehind().forEach((el) => { el.inert = true; });
+  placeDrawer();
   $("drawer").scrollTop = 0;
   // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it.
   if (!wasOpen || !$("drawer").contains(document.activeElement)) $("drawer").focus();
   return true;
+}
+
+// ---- The panel's layout: pinned beside the list on a wide screen, a dialog over it on a narrow one ----
+
+const PINNED = window.matchMedia("(min-width: 1600px)");
+const DRAWER_TABS = [["overview", "Overview"], ["documents", "Documents"], ["posting", "Posting"], ["activity", "Activity"]];
+// The tab you were on carries to the next job you open, so stepping through a list compares like with like.
+let drawerTab = "overview";
+
+// A dialog shuts the page behind it out; a pinned pane sits beside the list, which stays live so a click there opens
+// another job in the same pane.
+function placeDrawer() {
+  const open = !$("drawer").hidden;
+  const pinned = open && PINNED.matches;
+  document.body.classList.toggle("pane-pinned", pinned);
+  $("drawer").setAttribute("aria-modal", pinned ? "false" : "true");
+  $("scrim").hidden = !open || pinned;
+  pageBehind().forEach((el) => { el.inert = open && !pinned; });
+}
+PINNED.addEventListener("change", placeDrawer);
+
+function drawerTabs(id, blocks) {
+  const tabs = DRAWER_TABS.map(([key, label]) => h("button", {
+    type: "button", role: "tab", id: `job-tab-${key}`, "data-tab": key, "aria-controls": `job-panel-${key}`,
+    "aria-selected": String(key === drawerTab), tabindex: key === drawerTab ? "0" : "-1", onclick: () => pickDrawerTab(key, false),
+  }, label));
+  const panels = DRAWER_TABS.map(([key]) => h("div", { class: "drawer-panel", role: "tabpanel", id: `job-panel-${key}`,
+    "aria-labelledby": `job-tab-${key}`, "data-tab": key, hidden: key !== drawerTab }, ...blocks[key].filter(Boolean)));
+  const list = h("div", { class: "drawer-tabs", role: "tablist", "aria-label": `Job ${id}` }, tabs);
+  list.addEventListener("keydown", tabKeys);
+  return [list, ...panels];
+}
+
+function pickDrawerTab(key, focus) {
+  drawerTab = key;
+  $("drawer").querySelectorAll("[role=tab]").forEach((tab) => {
+    const on = tab.dataset.tab === key;
+    tab.setAttribute("aria-selected", String(on));
+    tab.tabIndex = on ? 0 : -1;
+    if (on && focus) tab.focus();
+  });
+  $("drawer").querySelectorAll("[role=tabpanel]").forEach((panel) => { panel.hidden = panel.dataset.tab !== key; });
+}
+
+// Left and Right move along the tabs, Home and End go to either end, as a tab list does.
+function tabKeys(e) {
+  const keys = DRAWER_TABS.map(([key]) => key);
+  const at = keys.indexOf(drawerTab);
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: keys.length - 1 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pickDrawerTab(keys[(to + keys.length) % keys.length], true);
+}
+
+// The stage's one primary button, Pass beside it on a job not yet sent as Prospects' rows have it, and the rest under More.
+function jobActions(job, noteEl) {
+  const buttons = actionButtons(job, noteEl);
+  const shown = buttons.filter((b, i) => i === 0 || (NOT_SENT.includes(job.status) && b.textContent === "Pass"));
+  const rest = buttons.filter((b) => !shown.includes(b));
+  const more = rest.length ? h("details", { class: "more" }, h("summary", { class: "btn" }, "More"),
+    h("div", { class: "more-menu" }, rest)) : null;
+  return h("div", { class: "stack job-actions" }, noteEl, h("div", { class: "row" }, shown, more));
 }
 
 // The first time you open a prospect. It's only a marker for the Prospects tab, so a failure is ignored.
@@ -3305,8 +3381,7 @@ function closeDrawer() {
   const closed = openJobId;
   openJobId = null;
   $("drawer").hidden = true;
-  $("scrim").hidden = true;
-  pageBehind().forEach((el) => { el.inert = false; });
+  placeDrawer();
   // Back to the tab's own address, as it was before the panel opened.
   if (/^#job-\d+$/.test(location.hash)) history.replaceState(null, "", hashBeforeJob || location.pathname + location.search);
   hashBeforeJob = "";

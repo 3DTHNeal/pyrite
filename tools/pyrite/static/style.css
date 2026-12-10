@@ -870,3 +870,23 @@ textarea { width: 100%; resize: vertical; }
 .profile-by-itself li { gap: 8px; align-items: center; }
 .first-steps { align-items: flex-start; text-align: left; }
 .first-steps .row { gap: 8px; }
+
+/* The job's panel: tabs under the buttons, and on a wide screen pinned beside the list instead of over it. */
+.drawer-panel { display: grid; gap: 16px; align-content: start; }
+.drawer-panel[hidden] { display: none; }
+.drawer-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: -4px; }
+.drawer-tabs [role=tab] { font: 600 13px/1.2 var(--sans); color: var(--ink-2); background: none; border: 0; border-bottom: 2px solid transparent;
+  padding: 8px 10px 7px; cursor: pointer; margin-bottom: -1px; }
+.drawer-tabs [role=tab][aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); }
+.drawer-tabs [role=tab]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.job-actions .more { position: relative; }
+.job-actions .more > summary { list-style: none; cursor: pointer; }
+.job-actions .more > summary::-webkit-details-marker { display: none; }
+.job-actions .more > summary::after { content: " ▾"; }
+.more-menu { position: absolute; z-index: 2; top: calc(100% + 4px); left: 0; display: grid; gap: 4px; min-width: 180px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-lift); }
+.more-menu .btn { justify-content: flex-start; text-align: left; }
+@media (min-width: 1600px) {
+  body.pane-pinned .shell { padding-right: 560px; }
+  body.pane-pinned .drawer { width: 560px; box-shadow: none; }
+}

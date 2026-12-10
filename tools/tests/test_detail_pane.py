@@ -1,0 +1,163 @@
+"""The job's detail pane (#76): pinned beside the list on a wide screen and a dialog on a narrow one, one primary button
+for the job's stage with the rest under More, and tabs that hold what the drawer once stacked in one long column."""
+import threading
+import unittest.mock as mock
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import support
+from support import CFG, Base
+
+from pyrite import demo, server, store
+
+assert support  # imported first, for the throwaway workspace
+
+
+class Browsing(Base):
+    """Runs `look(browser, base)` against the demo's dashboard, or skips when Playwright or its Chromium isn't here."""
+
+    def setUp(self):
+        super().setUp()
+        demo.load(self.conn, CFG)
+        self.conn.commit()
+
+    def browse(self, look):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
+        try:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    return look(browser, f"http://127.0.0.1:{httpd.server_address[1]}")
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def job_at(self, status: str) -> int:
+        return self.conn.execute("SELECT id FROM jobs WHERE status = ? ORDER BY id LIMIT 1", (status,)).fetchone()[0]
+
+
+LAYOUT = """() => {
+  const drawer = document.getElementById("drawer").getBoundingClientRect();
+  const main = document.querySelector("main").getBoundingClientRect();
+  return { covers: main.right > drawer.left + 1, scrim: !document.getElementById("scrim").hidden,
+           inert: document.querySelector("main").inert, modal: document.getElementById("drawer").getAttribute("aria-modal") };
+}"""
+
+
+class DetailPane(Browsing):
+    def test_a_wide_screen_pins_the_pane_beside_the_list_and_a_narrow_one_keeps_the_dialog(self):
+        job = self.job_at("applied")
+
+        def look(browser, base):
+            seen = {}
+            for width, height in ((1920, 1080), (1100, 800)):
+                page = browser.new_page(viewport={"width": width, "height": height})
+                page.goto(f"{base}/#pipeline")
+                page.click(f"#board .card[data-id='{job}']")
+                page.wait_for_selector("#drawer:not([hidden]) .job-number")
+                seen[width] = page.evaluate(LAYOUT)
+                # The list stays usable beside a pinned pane: another card opens in the same pane.
+                if width == 1920:
+                    other = page.locator(f"#board .card:not([data-id='{job}'])").first
+                    other_id = other.get_attribute("data-id")
+                    other.click()
+                    page.wait_for_function("(id) => document.querySelector('#drawer .job-number')?.textContent === `Job ${id}`", arg=other_id)
+                    seen["switched"] = True
+                page.close()
+            return seen
+
+        seen = self.browse(look)
+        self.assertEqual(seen[1920], {"covers": False, "scrim": False, "inert": False, "modal": "false"})
+        self.assertTrue(seen["switched"])
+        self.assertEqual(seen[1100], {"covers": True, "scrim": True, "inert": True, "modal": "true"})
+
+    def test_one_primary_button_and_the_rest_under_more(self):
+        job = self.job_at("applied")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#job-{job}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            actions = page.locator("#drawer .job-actions")
+            primary = actions.locator(".btn.primary").all_text_contents()
+            shown = actions.locator(":scope > .row > button:visible").all_text_contents()
+            menu_hidden = not page.is_visible("#drawer .job-actions .more-menu button:text-is('Rejected')")
+            page.click("#drawer .job-actions summary:text-is('More')")
+            menu_shown = page.is_visible("#drawer .job-actions .more-menu button:text-is('Rejected')")
+            return primary, shown, menu_hidden, menu_shown
+
+        primary, shown, menu_hidden, menu_shown = self.browse(look)
+        self.assertEqual(primary, ["Got a reply"])
+        self.assertEqual(shown, ["Got a reply"])
+        self.assertTrue(menu_hidden and menu_shown, "Rejected sits under More until it's opened")
+
+    def test_a_job_not_yet_sent_keeps_pass_beside_its_primary_button(self):
+        job = self.job_at("new")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#job-{job}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            return page.locator("#drawer .job-actions > .row > button").all_text_contents()
+
+        self.assertEqual(self.browse(look), ["Tailor a resume next", "Pass"])
+
+    def test_tabs_split_the_panel_and_the_choice_carries_to_the_next_job(self):
+        jobs = [self.job_at("applied"), self.job_at("interviewing")]
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#job-{jobs[0]}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            tabs = page.locator("#drawer [role=tab]").all_text_contents()
+            first = page.get_attribute("#drawer [role=tab][aria-selected=true]", "data-tab")
+            timeline_before = page.is_visible("#drawer .timeline")
+            overview_height = page.evaluate("document.getElementById('drawer').scrollHeight")
+            page.click("#drawer [role=tab]:text-is('Activity')")
+            timeline_after = page.is_visible("#drawer .timeline")
+            facts_after = page.is_visible("#drawer dl.facts")
+            page.goto(f"{base}/#job-{jobs[1]}")
+            page.wait_for_function("(id) => document.querySelector('#drawer .job-number')?.textContent === `Job ${id}`", arg=str(jobs[1]))
+            carried = page.get_attribute("#drawer [role=tab][aria-selected=true]", "data-tab")
+            # Arrow keys move along the tabs, as a tab list should.
+            page.focus("#drawer [role=tab][aria-selected=true]")
+            page.keyboard.press("ArrowLeft")
+            moved = page.get_attribute("#drawer [role=tab][aria-selected=true]", "data-tab")
+            return tabs, first, timeline_before, timeline_after, facts_after, carried, moved, overview_height
+
+        tabs, first, before, after, facts_after, carried, moved, height = self.browse(look)
+        self.assertEqual(tabs, ["Overview", "Documents", "Posting", "Activity"])
+        self.assertEqual(first, "overview")
+        self.assertFalse(before)
+        self.assertTrue(after)
+        self.assertFalse(facts_after)
+        self.assertEqual(carried, "activity")
+        self.assertEqual(moved, "posting")
+        # The drawer once ran to about 2,600 px. The Overview tab fits in about a screen and a half at 1080p.
+        self.assertLess(height, 1600)
+
+    def test_escape_closes_a_pinned_pane_and_the_address_goes_back(self):
+        job = self.job_at("applied")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#pipeline")
+            page.click(f"#board .card[data-id='{job}']")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#drawer[hidden]", state="attached")
+            return page.evaluate("location.hash"), page.evaluate("document.querySelector('main').getBoundingClientRect().right")
+
+        hash_after, right = self.browse(look)
+        self.assertEqual(hash_after, "#pipeline")
+        self.assertGreater(right, 1800, "the list takes the room back once the pane closes")
