@@ -630,7 +630,7 @@ def _save_result(conn, result, cfg, started, stats):
 
     _close_missing(conn, result, cfg, started, stats, ts)
     # Kept with the board for the Sources tab, and added up over the boards this check read for its own summary.
-    out, in_all = _left_out_of(conn, key, result["seen"]), stats.setdefault("left_out", {})
+    out, in_all = _left_out_of(conn, key, result["seen"], ts), stats.setdefault("left_out", {})
     for reason, count in out.items():
         in_all[reason] = in_all.get(reason, 0) + count
     conn.execute("UPDATE source_status SET tracked_since = COALESCE(tracked_since, ?), left_out = ? WHERE source_key = ?",
@@ -638,7 +638,7 @@ def _save_result(conn, result, cfg, started, stats):
     conn.commit()
 
 
-def _left_out_of(conn, key: str, seen) -> dict[str, int]:
+def _left_out_of(conn, key: str, seen, ts: str) -> dict[str, int]:
     """Of the postings a board lists now, how many the filters have left out, by reason. A check counts under
     "rejected" only the postings it meets for the first time, and passes over one it left out before without reading
     it again. So that count says little after the first check, and this is how the dashboard knows that 230 of a
@@ -649,11 +649,14 @@ def _left_out_of(conn, key: str, seen) -> dict[str, int]:
         if str(row["source_id"]) in listed:
             reason = row["reason"] or "other"
             counts[reason] = counts.get(reason, 0) + 1
+    # When each was last listed, so Profile's sample of what's left out goes by what the boards still list.
+    conn.executemany("UPDATE rejected SET listed = ? WHERE source_key = ? AND source_id = ?",
+                     [(ts, key, source_id) for source_id in listed])
     return counts
 
 
-# How many of what the filters left out a Profile preview shows, and how far back it looks: a posting left out long ago
-# has most likely been taken down since.
+# How many of what the filters left out a Profile preview shows, and how far back it looks: a posting no board has
+# listed for this long has most likely been taken down.
 LEFT_OUT_SHOWN = 8
 LEFT_OUT_DAYS = 30
 
@@ -676,7 +679,7 @@ def left_out_sample(conn, reason: str, cfg: dict[str, Any], before: dict[str, An
     after, was = _gate_cfg(cfg), _gate_cfg(before) if before is not None else None
     since = (datetime.now(UTC) - timedelta(days=LEFT_OUT_DAYS)).isoformat(timespec="seconds")
     rows = conn.execute("SELECT company, title, location, workplace FROM rejected WHERE reason = ? AND title IS NOT NULL "
-                        "AND ts >= ? ORDER BY ts DESC, title", (reason, since)).fetchall()
+                        "AND COALESCE(listed, ts) >= ? ORDER BY COALESCE(listed, ts) DESC, title", (reason, since)).fetchall()
     found: dict[str, Any] = {"total": len(rows), "sample": [], "let_in": [], "let_in_count": 0}
     for company, title, location, workplace in rows:
         named = {"company": company or "", "title": title or "", "location": location or ""}

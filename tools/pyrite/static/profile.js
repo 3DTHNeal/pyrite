@@ -124,16 +124,16 @@ function profileLeftOut(box, left, what) {
   }
   const named = (row) => h("li", {}, `${row.company}: ${row.title}`, row.location ? h("span", { class: "muted" }, ` (${row.location})`) : null);
   if (!left.total) {
-    fill(box, h("p", { class: "muted" }, `Nothing the boards listed in the last 30 days was left out for its ${what}.`));
+    fill(box, h("p", { class: "muted" }, `Nothing the boards have listed in the last 30 days is left out for its ${what}.`));
     return;
   }
   const more = (count, shown) => (count > shown ? h("small", { class: "muted" }, `… and ${count - shown} more`) : null);
   fill(box,
     left.let_in_count ? h("div", { class: "callout good stack" },
-      h("b", {}, `These changes would let in ${profileCount(left.let_in_count, "posting")} left out for its ${what}:`),
+      h("b", {}, `These changes would let in ${profileCount(left.let_in_count, "posting")} left out for ${left.let_in_count === 1 ? "its" : "their"} ${what}:`),
       h("ul", {}, left.let_in.map(named)), more(left.let_in_count, left.let_in.length),
       h("small", { class: "muted" }, "Saving doesn't bring them back by itself: the boards' next check passes over a posting it left out before. `pyrite discover --fresh` reads them again.")) : null,
-    h("details", {}, h("summary", {}, `Left out for their ${what}s in the last 30 days: ${left.total}`),
+    h("details", {}, h("summary", {}, `Listed in the last 30 days and left out for their ${what}s: ${left.total}`),
       h("ul", { class: "muted" }, left.sample.map(named)), more(left.total, left.sample.length)));
 }
 

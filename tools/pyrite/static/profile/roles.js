@@ -292,12 +292,19 @@ profileStep("roles", {
     // ---- Never these titles: groups to tick, and taking off a pattern that drops a title you want ----
     const excludeDraws = [];
     const groupsBox = h("div", { class: "stack" });
+    // The words ticking each group added, so clearing it takes off only those and leaves the ones you had before.
+    const tickedIn = {};
     const drawGroups = () => fill(groupsBox, data.title_groups.map((group) => {
       const box = h("input", { type: "checkbox", disabled: off,
         checked: group.patterns.every((p) => form.exclude_titles.includes(p)) });
       box.addEventListener("change", () => {
-        if (box.checked) group.patterns.forEach((p) => { if (!form.exclude_titles.includes(p)) form.exclude_titles.push(p); });
-        else group.patterns.forEach((p) => { const at = form.exclude_titles.indexOf(p); if (at >= 0) form.exclude_titles.splice(at, 1); });
+        if (box.checked) {
+          tickedIn[group.id] = group.patterns.filter((p) => !form.exclude_titles.includes(p));
+          form.exclude_titles.push(...tickedIn[group.id]);
+        } else {
+          (tickedIn[group.id] || group.patterns).forEach((p) => { const at = form.exclude_titles.indexOf(p); if (at >= 0) form.exclude_titles.splice(at, 1); });
+          delete tickedIn[group.id];
+        }
         excludeDraws.forEach((again) => again());
         changed(true);
       });

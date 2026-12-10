@@ -21,24 +21,30 @@ TITLE_GROUPS: tuple[dict[str, Any], ...] = (
     {"id": "interns", "label": "Not internships or apprenticeships", "patterns": list(workspace.BLANK_SET[0][2]),
      "examples": ["Software Engineering Intern", "Summer Internship", "Co-op, Firmware", "Electrical Apprentice"]},
     {"id": "sales", "label": "Not sales or marketing",
-     "patterns": ["sales", "account executive", "business development", "marketing", "account manager"],
-     "examples": ["Sales Representative", "Enterprise Account Executive", "Marketing Manager", "Business Development Rep"]},
+     "patterns": [r"sales (?:rep\w*|associate|representative|manager|director|executive|development)", r"salesperson\w*",
+                  r"account executives?", r"business development", r"marketing (?:manager|specialist|coordinator|director|associate)"],
+     "examples": ["Sales Representative", "Enterprise Account Executive", "Marketing Manager", "Business Development Rep",
+                  "Salesperson"]},
     {"id": "healthcare", "label": "Not healthcare",
-     "patterns": ["nurse", "nursing", "physician", "pharmacist", "pharmacy", "medical assistant", "therapist",
-                  "dental", "caregiver"],
-     "examples": ["Registered Nurse", "Physician Assistant", "Pharmacy Technician", "Physical Therapist"]},
+     "patterns": [r"nurses?", r"nursing", r"physicians?", r"pharmacists?", r"pharmacy tech\w*", r"medical assistants?",
+                  r"(?:physical|occupational|respiratory|massage) therapists?", r"dental (?:assistant|hygienist)s?",
+                  r"caregivers?"],
+     "examples": ["Registered Nurses", "Physician Assistant", "Pharmacy Technician", "Physical Therapist"]},
     {"id": "support", "label": "Not customer support",
-     "patterns": [r"customer (?:service|support|success)", "call cent(?:er|re)", "receptionist"],
+     "patterns": [r"customer (?:service|support|success) (?:rep\w*|agent|associate|specialist|manager)s?",
+                  r"call cent(?:er|re) (?:agent|rep\w*)s?", r"receptionists?"],
      "examples": ["Customer Service Representative", "Customer Success Manager", "Call Center Agent"]},
     {"id": "retail", "label": "Not retail or food service",
-     "patterns": ["cashier", "retail", "barista", "store manager", "line cook", "dishwasher"],
-     "examples": ["Retail Associate", "Cashier", "Barista", "Store Manager"]},
+     "patterns": [r"cashiers?", r"retail (?:associate|sales|clerk|manager)s?", r"baristas?", r"store manager",
+                  r"line cooks?", r"dishwashers?"],
+     "examples": ["Retail Associate", "Cashiers", "Barista", "Store Manager", "Line Cooks"]},
     {"id": "driving", "label": "Not driving or warehouse",
-     "patterns": ["truck driver", "delivery driver", "cdl", "warehouse", "forklift", "courier"],
-     "examples": ["CDL Truck Driver", "Warehouse Associate", "Forklift Operator", "Delivery Driver"]},
+     "patterns": [r"(?:truck|delivery|cdl) drivers?", r"cdl", r"warehouse (?:associate|worker|operative|picker|packer)s?",
+                  r"forklift", r"couriers? (?:driver|associate)s?"],
+     "examples": ["CDL Truck Driver", "Warehouse Associate", "Forklift Operator", "Delivery Drivers"]},
     {"id": "teaching", "label": "Not teaching",
-     "patterns": ["teacher", "tutor", "professor", "teaching assistant"],
-     "examples": ["High School Teacher", "Math Tutor", "Assistant Professor"]},
+     "patterns": [r"teachers?", r"tutors?", r"professors?", r"teaching assistants?"],
+     "examples": ["High School Teacher", "Math Tutor", "Assistant Professor", "Teachers"]},
 )
 # The two limits under [run] that decide most of what Pyrite does: under the first a posting isn't stored, and under
 # the second the daily run writes no draft for it.
@@ -598,7 +604,8 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
             count += len({tuple(r) for r in rows} ^ {tuple(r) for r in old_rows}) or 1
     run = _table(cfg, "run")
     for key, label in SCORE_LIMITS.items():
-        if key in edits:
+        # A limit sent back as the file holds it is left alone, though the field wouldn't take it, such as 40.5.
+        if key in edits and edits[key] != run.get(key):
             limit = _limit(edits[key], label)
             if limit != run.get(key):
                 config = tomledit.set_value(config, "run", key, limit)
@@ -609,11 +616,16 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
 
     # Worth knowing before saving: a new title the filters will never let through, or one an earlier role type takes.
     excludes = _strings(_with_scoring(new_cfg)["scoring"]["exclude_titles"])
+    added = [p for p in excludes if p not in _strings(_with_scoring(cfg)["scoring"]["exclude_titles"])]
     blocked_titles = []
     for at, w in enumerate(wanted):
         old = _tracks(cfg)[w["index"]] if w["index"] is not None else {}
-        for title in (t for t in w["titles"] if t not in _strings(old.get("titles"))):
-            blocked = next((p for p in excludes if re.search(rf"\b(?:{p})\b", title, re.I)), None)
+        for title in w["titles"]:
+            # A new title against every word, and a title you had against the words added, such as by a group ticked.
+            new = title not in _strings(old.get("titles"))
+            blocked = next((p for p in (excludes if new else added) if re.search(rf"\b(?:{p})\b", title, re.I)), None)
+            if not new and not blocked:
+                continue
             earlier = next((e["name"] for e in wanted[:at] if (not e["needs_level"] or w["needs_level"])
                             and any(re.search(p, title, re.I) for p in score.title_patterns(e))), None)
             if blocked:

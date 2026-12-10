@@ -349,13 +349,21 @@ class Discovery(Base):
         self.assertEqual([(row["title"], row["location"]) for row in found["let_in"]],
                          [("Principal Firmware Engineer", "Berlin, Germany")])
 
+    def test_a_posting_still_listed_counts_however_long_ago_it_was_first_left_out(self):
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
+        self.sweep()
+        self.conn.execute("UPDATE rejected SET ts = '2025-01-01T00:00:00+00:00', listed = '2025-01-01T00:00:00+00:00'")
+        self.assertEqual(discover.left_out_sample(self.conn, "title", self.cfg)["total"], 0)
+        self.sweep()  # The board still lists it.
+        self.assertEqual(discover.left_out_sample(self.conn, "title", self.cfg)["total"], 1)
+
     def test_a_database_from_before_gets_the_columns_and_its_old_rows_are_passed_over(self):
         self.conn.execute("DROP TABLE rejected")
         self.conn.execute("CREATE TABLE rejected (source_key TEXT NOT NULL, source_id TEXT NOT NULL, reason TEXT, "
                           "ts TEXT NOT NULL, PRIMARY KEY (source_key, source_id))")
         self.conn.execute("INSERT INTO rejected VALUES ('greenhouse:acme', '9', 'title', '2026-01-01')")
         store._migrate(self.conn)
-        self.assertLessEqual({"company", "title", "location", "workplace"},
+        self.assertLessEqual({"company", "title", "location", "workplace", "listed"},
                              {row["name"] for row in self.conn.execute("PRAGMA table_info(rejected)")})
         self.assertEqual(discover.left_out_sample(self.conn, "title", self.cfg)["total"], 0)
 

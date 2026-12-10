@@ -558,7 +558,10 @@ class TitleGroups(support.ProfileSection):
 
     UNRELATED = ("Senior Software Engineer", "Data Engineer", "Internal Tools Engineer", "Product Manager",
                  "Staff Firmware Engineer", "Linux Driver Engineer", "Server Platform Engineer", "Clinical Data Engineer",
-                 "Hosting Engineer", "Director of Engineering", "Site Reliability Engineer")
+                 "Hosting Engineer", "Director of Engineering", "Site Reliability Engineer", "Data Warehouse Engineer",
+                 "Data Engineer, Retail Analytics", "Software Development Engineer, Pharmacy", "ML Engineer, Dental Imaging",
+                 "Marketing Data Engineer", "Software Engineer, Customer Success Platform", "Courier Platform Backend Engineer",
+                 "Senior Data Warehouse Developer", "Backend Engineer, Teaching Tools", "Payments Engineer, Sales Platform")
 
     def test_each_group_is_offered_with_whether_its_all_there(self):
         groups = self.view["roles"]["title_groups"]
@@ -579,6 +582,21 @@ class TitleGroups(support.ProfileSection):
             for title in self.UNRELATED:
                 self.assertIsNone(roles_section.try_title(title, {"scoring": {"exclude_titles": group["patterns"]}})["excluded"],
                                   (group["id"], title))
+
+    def test_plurals_are_caught_too(self):
+        for title in ("Registered Nurses", "Cashiers", "Truck Drivers", "Line Cooks", "Salesperson", "Teachers"):
+            caught = [g["id"] for g in roles_section.TITLE_GROUPS
+                      if roles_section.try_title(title, {"scoring": {"exclude_titles": g["patterns"]}})["excluded"]]
+            self.assertTrue(caught, title)
+
+    def test_a_word_added_to_the_list_names_a_title_you_already_want_that_it_drops(self):
+        form = self.roles_form()
+        form["tracks"][0]["titles"].append("robot barista")
+        self.save(self.draft("roles", form))
+        form = self.roles_form()
+        form["exclude_titles"].append("barista")
+        self.assertEqual(self.draft("roles", form)["preview"]["blocked"],
+                         [{"title": "robot barista", "pattern": "barista", "track": form["tracks"][0]["name"]}])
 
     def test_ticking_a_group_writes_its_patterns_and_they_save(self):
         group = next(g for g in self.view["roles"]["title_groups"] if g["id"] == "healthcare")
@@ -659,6 +677,17 @@ class ScoreLimits(support.ProfileSection):
         for bad in (-1, 101, "forty", True, 4.5, None):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.draft("roles", {**self.roles_form(), "min_score": bad})
+
+    def test_a_limit_the_file_holds_as_written_is_sent_back_without_a_refusal(self):
+        # search.toml may hold a limit the field wouldn't take, such as 40.5. Sent back unchanged, it isn't refused, or
+        # nothing in the section could be drafted until it was changed.
+        (self.root / "profile" / "search.toml").write_text(profile.read("config").replace("min_score = 40 ", "min_score = 40.5 ", 1),
+                                                           encoding="utf-8")
+        self.load()
+        result = self.draft("roles", {**self.roles_form(), "min_score": 40.5, "tailor_min_score": 55})
+        self.assertEqual(result["changes"], {})
+        with self.assertRaises(ValueError):
+            self.draft("roles", {**self.roles_form(), "min_score": 41.5})
 
     def test_a_draft_limit_under_the_keep_limit_is_pointed_out(self):
         notes = self.draft("roles", {**self.roles_form(), "min_score": 50, "tailor_min_score": 45})["notes"]

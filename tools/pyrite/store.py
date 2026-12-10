@@ -214,6 +214,7 @@ CREATE TABLE IF NOT EXISTS rejected (
     title TEXT,
     location TEXT,
     workplace TEXT,
+    listed TEXT,
     PRIMARY KEY (source_key, source_id)
 );
 CREATE TABLE IF NOT EXISTS source_status (
@@ -539,7 +540,7 @@ def _migrate(conn) -> None:
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
-                                *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace"))):
+                                *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:
             try:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
