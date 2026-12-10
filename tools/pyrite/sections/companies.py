@@ -116,7 +116,8 @@ def _companies_view(cfg: dict[str, Any]) -> dict[str, Any]:
     def ran(kind: str, key: str) -> dict[str, Any] | None:
         """A board's last run, with what it means when its feed said there's no board there, as the Sources tab says it."""
         last = status.get(f"{kind}:{key}")
-        return last and {**last, "gone": discover.gone_hint(kind, last["error"], bool(last["ok_at"]))}
+        return last and {**last, "gone": discover.gone_hint(kind, last["error"], bool(last["ok_at"])),
+                         "said": discover.error_words(last["error"])}
 
     boards = [{**_board_form(kind, key, spec), "was": f"{kind}:{key}", "problem": discover.watch_problem(kind, key, spec),
                "status": ran(kind, key)} for (kind, key), spec in _watching(cfg).items()]

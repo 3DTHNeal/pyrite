@@ -455,3 +455,35 @@ class QaFindings(unittest.TestCase):
         self.assertIn("[watch.recruitee] in profile/search.toml", discover.watch_problem("recruitee", "evil.com/x", "X"))
         self.assertIn("isn't a SmartRecruiters board", discover.watch_problem("smartrecruiters", "Acme Robotics", "X"))
         self.assertEqual(discover.watch_problem("greenhouse", "Acme Robotics", "X"), "")  # As it always was.
+
+
+class IntegrationQa(Base):
+    """What integration QA found: Companies to watch gives a failure in the Sources tab's plain words, and Sources lists
+    a watched board that hasn't been read yet rather than leaving it out."""
+
+    def test_companies_to_watch_says_a_failure_plainly(self):
+        from pyrite import demo
+        from pyrite.sections import companies
+        demo.load(self.conn, CFG)
+        self.conn.commit()
+        with mock.patch.object(store, "IS_EXAMPLE", True), \
+                mock.patch.object(companies, "_source_status", return_value={"workday:umbrella": {
+                    "count": 0, "error": demo.FAILED["workday:umbrella"], "ok_at": None, "run_at": None}}):
+            view = companies._companies_view(CFG)
+        umbrella = next(board for board in view["boards"] if board["key"] == "umbrella")
+        self.assertEqual(umbrella["status"]["said"], discover.error_words(demo.FAILED["workday:umbrella"]))
+        self.assertNotIn("HTTPError", umbrella["status"]["said"])
+
+    def test_sources_lists_a_watched_board_not_read_yet(self):
+        watch = {"greenhouse": {"acme": "Acme"}, "recruitee": {"initech": "Initech"}}
+        self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count, left_out) "
+                          "VALUES ('greenhouse:acme', 'Acme', '2026-12-10T08:00:00', '2026-12-10T08:00:00', '', 3, '{}')")
+        with mock.patch.object(server, "IS_EXAMPLE", False):
+            rows = server.build_state(self.conn, {**CFG, "watch": watch})["sources"]
+        unread = [row for row in rows if row.get("unread")]
+        self.assertEqual([(row["source_key"], row["company"], row["last_error"]) for row in unread],
+                         [("recruitee:initech", "Initech", "")])
+        self.assertFalse(next(row for row in rows if row["source_key"] == "greenhouse:acme").get("unread"))
+        # The demo's boards are its own, so the example's watchlist isn't listed there as unread.
+        with mock.patch.object(server, "IS_EXAMPLE", True):
+            self.assertFalse([row for row in server.build_state(self.conn, {**CFG, "watch": watch})["sources"] if row.get("unread")])
