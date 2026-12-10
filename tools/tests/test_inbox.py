@@ -1306,3 +1306,122 @@ class MailScan(MailBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeProvider(FakeImap):
+    """A mailbox that isn't Gmail: folders flagged the RFC 6154 way, each holding its own messages under its own UIDs,
+    and no Gmail extensions, so an X-GM command or a folder that isn't there is refused."""
+
+    def __init__(self, by_folder, flags=None):
+        super().__init__(folders=tuple(by_folder))
+        self.by_folder = {name: dict(enumerate(msgs, start=1)) for name, msgs in by_folder.items()}
+        self.flags = flags or {}
+        self.current = None
+
+    def select(self, mailbox="INBOX", readonly=False):
+        typ, data = super().select(mailbox, readonly)
+        if typ == "OK":
+            self.current = mailbox.strip('"')
+            self.messages = self.by_folder[self.current]
+        return typ, data
+
+    def list(self):
+        return "OK", [f'({self.flags.get(name, "")} \\HasNoChildren) "/" "{name}"'.encode() for name in self.folders]
+
+    def uid(self, command, *args):
+        if self.current is None:
+            raise AssertionError("UID illegal in state AUTH: no folder was opened.")
+        if any("X-GM" in str(arg).upper() for arg in args):
+            raise AssertionError("A Gmail extension was used on a server that isn't Gmail.")
+        return super().uid(command, *args)
+
+
+class OtherProviders(InboxBase):
+    """Outlook.com, Fastmail, iCloud and a domain's own server: no All Mail, other folder names, no Gmail extensions."""
+
+    def use(self, extra):
+        self.creds.write_text(f"IMAP_USER=me@example.test\nIMAP_PASSWORD=pass word\n{extra}", encoding="utf-8")
+
+    def test_no_all_mail_reads_the_inbox_and_the_folder_flagged_archive(self):
+        self.use("IMAP_HOST=imap.example.test\n")
+        first, second = self.applied("Contoso"), self.applied("Fabrikam")
+        fake = FakeProvider({"INBOX": [mail("sam@contoso.com", "Hello")], "Sent": [],
+                             "Archive": [mail("kim@fabrikam.com", "Next steps")]},
+                            flags={"Archive": "\\Archive", "Sent": "\\Sent"})
+        result = self.scan(fake=fake)
+        self.assertEqual(result["state"], "ok", result)
+        self.assertEqual(result["folder"], "INBOX, Archive")
+        self.assertEqual((len(self.replies(first)), len(self.replies(second))), (1, 1))
+        self.assertNotIn('"Sent"', fake.selected)
+
+    def test_a_reply_in_the_second_folder_has_its_own_text_read(self):
+        self.use("IMAP_HOST=imap.example.test\n")
+        job = self.applied("Fabrikam")
+        fake = FakeProvider({"INBOX": [mail("x@other.test", "Hi", body="WRONG ONE")],
+                             "Archive": [mail("kim@fabrikam.com", "Next steps", body="We would like to talk")]},
+                            flags={"Archive": "\\Archive"})
+        self.scan(fake=fake)
+        detail = self.replies(job)[0]
+        text = self.conn.execute("SELECT excerpt FROM reply_mail WHERE detail = ?", (detail,)).fetchone()[0]
+        self.assertIn("would like to talk", text)
+
+    def test_named_folders_are_each_read(self):
+        self.use("IMAP_HOST=imap.example.test\nIMAP_FOLDER=INBOX, Old mail\n")
+        job = self.applied("Contoso")
+        fake = FakeProvider({"INBOX": [], "Old mail": [mail("sam@contoso.com", "Hello")]})
+        result = self.scan(fake=fake)
+        self.assertEqual(result["folder"], "INBOX, Old mail")
+        self.assertEqual(len(self.replies(job)), 1)
+
+    def test_a_named_folder_that_isnt_there_is_an_error_naming_it(self):
+        self.use("IMAP_HOST=imap.example.test\nIMAP_FOLDER=INBOX, Nope\n")
+        self.applied("Contoso")
+        result = self.scan(fake=FakeProvider({"INBOX": []}))
+        self.assertEqual(result["state"], "error")
+        self.assertIn("Nope", result["message"])
+
+    def test_naming_gmails_all_mail_still_opens_it(self):
+        self.use("IMAP_FOLDER=[Gmail]/All Mail\n")
+        job = self.applied("Contoso")
+        fake = FakeProvider({"[Gmail]/All Mail": [mail("sam@contoso.com", "Hello")]})
+        result = self.scan(fake=fake)
+        self.assertEqual(result["state"], "ok", result)
+        self.assertEqual(len(self.replies(job)), 1)
+
+    def test_folders_read_at_another_server_arent_shown_for_this_one(self):
+        self.use("IMAP_HOST=imap.example.test\n")
+        self.applied("Contoso")
+        self.scan(fake=FakeProvider({"INBOX": [], "Archive": []}, flags={"Archive": "\\Archive"}))
+        self.use("")  # Moved back to Gmail.
+        from pyrite import doctor
+        with mock.patch.object(inbox, "CREDENTIALS_PATH", self.creds), \
+                mock.patch.object(doctor, "DB_PATH", Path(self.tmp.name) / "t.db"):
+            found = doctor.mail_check(CFG)
+        self.assertIn("imap.gmail.com", found["what"])
+        self.assertNotIn("Archive", found["what"])
+
+    def test_a_space_in_the_password_is_kept_off_gmail(self):
+        self.use("IMAP_HOST=imap.example.test\n")
+        self.assertEqual(inbox.load_credentials(self.creds).password, "pass word")
+
+    def test_settings_shows_the_host_and_folder_never_the_login(self):
+        self.use("IMAP_HOST=imap.example.test\n")
+        self.applied("Contoso")
+        fake = FakeProvider({"INBOX": [], "Archive": []}, flags={"Archive": "\\Archive"})
+        self.scan(fake=fake)
+        from pyrite import doctor
+        with mock.patch.object(inbox, "CREDENTIALS_PATH", self.creds), \
+                mock.patch.object(doctor, "DB_PATH", Path(self.tmp.name) / "t.db"):
+            found = doctor.mail_check(CFG)
+        self.assertIn("imap.example.test", found["what"])
+        self.assertIn("INBOX, Archive", found["what"])
+        self.assertNotIn("me@example.test", json.dumps(found))
+        self.assertNotIn("pass word", json.dumps(found))
+
+    def test_help_doesnt_say_gmail_only(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit):
+                cli.main(["--help"])
+        line = next(line for line in out.getvalue().splitlines() if line.strip().startswith("inbox"))
+        self.assertNotIn("in Gmail", line)
