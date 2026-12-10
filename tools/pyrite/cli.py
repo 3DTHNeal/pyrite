@@ -31,7 +31,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BUILD = CODE_ROOT / "tools" / "build_resume.py"
 BUILD_TIMEOUT_SECONDS = 300
 # With no workspace set, these would write into the fictional example inside this repository.
-NEEDS_WORKSPACE = {"discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add", "brief", "serve", "seed",
+NEEDS_WORKSPACE = {"answers",
+                   "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add", "brief", "serve", "seed",
                    "sweep", "run", "task", "fill", "autofill", "open"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
@@ -465,6 +466,31 @@ def cmd_refresh(args, conn):
     ok = refresh.run(conn, load_config(), args.id)
     latest = refresh.states(conn)[args.id]
     print(latest["detail"])
+    if not ok:
+        sys.exit(1)
+
+
+@_with_db
+def cmd_answers(args, conn):
+    """Draft answers to an application's own questions, or with none given, show the ones that passed."""
+    from . import answers
+
+    folder = ROOT / (get_job(conn, args.id)["app_folder"] or "")
+    if not args.worker and not args.questions:
+        items = answers.load(folder)["questions"] if get_job(conn, args.id)["app_folder"] else []
+        if not items:
+            sys.exit(f'No questions for job {args.id} yet. Give them: pyrite answers {args.id} "Why do you want to work here? (150 words)"')
+        for item in items:
+            print(f"## {item['question']}\n\n{item['answer'] if item.get('ok') else '(no answer passed the assay)'}\n")
+        return
+    if not args.worker:
+        try:
+            answers.save_questions(conn, args.id, "\n".join(args.questions))
+            answers.begin(conn, args.id)
+        except ValueError as err:
+            sys.exit(str(err))
+    ok = answers.run(conn, load_config(), args.id)
+    print(answers.states(conn)[args.id]["detail"])
     if not ok:
         sys.exit(1)
 
@@ -1434,6 +1460,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ask", metavar="TEXT", help='a line of your own for Claude, such as "lead with the test rig"')
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_refresh)
+
+    p = command("answers", "draft answers to an application's own questions, each kept only if it passes the assay")
+    p.add_argument("id", type=int, help=JOB_ID)
+    p.add_argument("questions", nargs="*", metavar="QUESTION",
+                   help='a question from the form, with its limit in brackets if it has one: "Why us? (150 words)". '
+                        "With none, shows the answers that passed.")
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_answers)
 
     p = command("prep", "have Claude write an interview prep brief, kept only if it passes the assay")
     p.add_argument("id", type=int, help=JOB_ID)

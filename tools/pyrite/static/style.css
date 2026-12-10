@@ -878,3 +878,4 @@ textarea { width: 100%; resize: vertical; }
 .draft-lines > li { margin-bottom: 6px; }
 .rewrite-row { flex-wrap: wrap; }
 .rewrite-ask { flex: 1 1 100%; min-width: 0; }
+.answer-text { white-space: pre-wrap; }

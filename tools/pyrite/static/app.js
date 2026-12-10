@@ -2864,7 +2864,7 @@ function checkBlock(job) {
 const refreshing = (job) => Boolean(job.refresh && job.refresh.state === "running");
 const prepping = (job) => Boolean(job.prep && job.prep.state === "running");
 const researching = (job) => Boolean(job.culture && job.culture.state === "running");
-const working = (job) => refreshing(job) || prepping(job) || researching(job);
+const working = (job) => refreshing(job) || prepping(job) || researching(job) || answering(job);
 const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).join("/")}`;
 
 // The three rewrites Claude can do on a draft you haven't sent, and what each says. Each takes the optional line typed
@@ -2917,6 +2917,50 @@ function refreshBlock(job) {
   const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
   return h("div", { class: "callout" }, h("strong", {}, `${kind.label} done ${ago(result.at)}`), h("p", {}, result.detail),
     h("p", { class: "muted" }, `Read it through before you send it. The version before this one is in ${kept} in its folder.`));
+}
+
+// #183: the application's own questions, each answer drafted by Claude and shown only once it passes the assay.
+const answering = (job) => Boolean(job.answers_run && job.answers_run.state === "running");
+
+function answersBlock(job) {
+  const data = job.answers;
+  if (!data) return null;
+  const items = data.questions || [];
+  if (!items.length && !job.can_answer) return null;
+  const copy = (text) => h("button", { class: "btn small", type: "button", title: "Copy this answer",
+    onclick: (event) => { navigator.clipboard.writeText(text).then(() => { event.target.textContent = "Copied"; }, () => {}); } }, "Copy");
+  const list = items.map((item) => h("div", { class: "stack answer-item" },
+    h("b", {}, item.question, item.limit ? h("span", { class: "muted" }, ` (${item.limit})`) : null),
+    item.ok ? [h("p", { class: "answer-text" }, item.answer), h("div", { class: "row" }, copy(item.answer)),
+      item.warnings.length ? h("ul", { class: "muted" }, item.warnings.map((w) => h("li", {}, w))) : null]
+      : item.errors.length ? h("div", { class: "callout bad" }, h("strong", {}, "No answer passed the assay"), h("ul", {}, item.errors.map((e) => h("li", {}, e))))
+        : h("p", { class: "muted" }, "Not drafted yet.")));
+  const run = job.answers_run;
+  const status = answering(job) ? h("div", { class: "callout" }, h("strong", {}, "Claude is drafting the answers"),
+    h("p", {}, "Each is shown only once it passes the assay. You can close this panel meanwhile."))
+    : run && run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Drafting answers failed, ${ago(run.at)}`), h("p", {}, run.detail)) : null;
+  let form = null;
+  if (job.can_answer || (items.length === 0 && inDemo())) {
+    const box = h("textarea", { rows: "4", "aria-label": "The application's questions, one to a line", disabled: inDemo() || answering(job),
+      placeholder: "Paste each question on a line of its own, with its limit in brackets if it has one:\nWhy do you want to work here? (150 words)" });
+    keepDraft(job.id, "questions", box, items.map((item) => item.pasted).join("\n"));
+    const go = async () => {
+      if (!window.confirm("Have Claude draft an answer to each question from your fact bank, resume and notes?\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.")) return;
+      try {
+        await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
+      } catch (err) {
+        fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't draft the answers"), h("p", {}, err.message)));
+        $("refresh-error").scrollIntoView({ block: "nearest" });
+      }
+    };
+    form = h("div", { class: "stack" }, box, h("div", { class: "row" },
+      h("button", { class: "btn", type: "button", disabled: inDemo() || answering(job), title: demoTitle(), onclick: go },
+        answering(job) ? "Drafting answers…" : items.some((item) => item.ok) ? "Save and draft the rest" : "Draft answers"),
+      data.file ? h("a", { class: "btn small", href: fileHref(data.file), target: "_blank", rel: "noopener" }, "answers.md") : null));
+  }
+  return h("div", {}, h("h3", {}, "Application questions"),
+    job.frozen && items.length ? h("p", { class: "muted" }, "Sent with the application, so these are the record of what you answered.") : null,
+    status, list, form);
 }
 
 // The draft's own text, so it can be read against the posting without opening the PDF, and edited while it's a draft.
@@ -3216,6 +3260,7 @@ async function openJob(id, list, advance = false) {
     toolsRow(job),
     refreshBlock(job),
     draftBlock(job),
+    answersBlock(job),
     prepBlock(job),
     job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
     freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,

@@ -296,6 +296,11 @@ def compose(paste: str, resume: str, folder: Path, company: str, title: str, url
         out += ["", "From `notes.md`:", ""] + [f"- {line}" for line in notes]
     if blanks:
         out += ["", "Still blank on the paste sheet itself, so fill them there once:", ""] + [f"- {field}" for field in blanks]
+    # The answers to this application's own questions that passed the assay, to copy into the form.
+    from .answers import sheet_lines
+    own = sheet_lines(folder)
+    if own:
+        out += [""] + own[:-1]
     out += ["", "## Role text", ""]
     if report["tailored"]:
         out.append("- **Tailored for this application:** " + "; ".join(report["tailored"]))
@@ -526,7 +531,14 @@ def structure(merged_lines: list[str], folder: Path, company: str, title: str, u
         "skills": list(dict.fromkeys(skills)),
         "websites": list(dict.fromkeys(websites)),
         "questions": _rows(questions),
+        # This application's own answers, offered only for a question worded the same way.
+        "own_answers": _own_answers(folder),
     }
+
+
+def _own_answers(folder: Path) -> dict[str, str]:
+    from .answers import passing
+    return passing(folder)
 
 
 def make_sheet(folder: Path, company: str = "", title: str = "", url: str = "", today: date | None = None, source: str = "",

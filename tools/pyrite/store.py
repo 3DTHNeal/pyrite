@@ -585,7 +585,8 @@ def shorten(text: str, limit: int) -> str:
 
 SENT_FOLDER = "sent"
 SENT_SUFFIXES = (".md", ".docx", ".pdf", ".txt")
-SENT_SOURCES = ("resume.md", "cover-letter.md")
+# answers.md holds the answers to the application's own questions, drafted and checked before it was sent.
+SENT_SOURCES = ("resume.md", "cover-letter.md", "answers.md")
 # The documents the build makes, `<Name>_Resume_<Company>` and `<Name>_Cover_Letter_<Company>`. Only these and the two
 # sources are what was sent: the autofill log, a posting saved as text or any other file in the folder isn't.
 SENT_BUILD = re.compile(r"_(?:Resume|Cover_Letter)(?:_|$)")

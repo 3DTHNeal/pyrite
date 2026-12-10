@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import (
+    answers,
     backup,
     checks,
     claude_code,
@@ -902,6 +903,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["draft_text"] = drafts.texts(job)
     job["can_edit"] = drafts.refusal(conn, job) is None
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
+    # The application's own questions and the answers that passed the assay, read-only once sent.
+    job["answers"] = answers.panel(job)
+    job["answers_run"] = answers.states(conn).get(job_id)
+    job["can_answer"] = answers.refusal(conn, job) is None
     # Offered even without an application folder, so the button can say what's missing.
     job["can_prep"] = job["status"] in prep.PREPPABLE
     job["events"] =[dict(r) for r in conn.execute(
@@ -1009,6 +1014,10 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         log_event(conn, job_id, "fill_sheet", fill.summary(report))
     elif action == "autofill":
         workday.start(conn, job_id, cfg)
+    elif action == "answers":
+        answers.save_questions(conn, job_id, body.get("questions"))
+        conn.commit()
+        answers.start(conn, job_id)
     elif action == "edit_draft":
         drafts.save(conn, cfg, job_id, body)
     elif action in REFRESH_ACTIONS:

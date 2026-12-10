@@ -339,14 +339,16 @@ def check_text(
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
     record: str | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Check one document's Markdown. kind is 'resume' or 'letter'. posting is the job's text, when there is one.
+    """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
+    question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
+    is blocked, as a resume is, for a term neither your sources nor the posting use. posting is the job's text, when there is one.
     blocked is what blocked_patterns() gives, for sources that aren't saved yet; by default it's read from the files.
     requisition is the job's own requisition numbers, from requisitions(), which a letter may cite. record is the
     heading source's text, whose titles count as held even when it isn't an approved source."""
     errors, warnings = [], []
     guard = cfg["guard"]
     blocked = blocked_patterns(cfg) if blocked is None else blocked
-    label = "Resume" if kind == "resume" else "Cover letter"
+    label = {"resume": "Resume", "letter": "Cover letter", "answer": "Answer"}[kind]
     errors += disguises(text, label)
     blank = next((row.strip() for row in text.splitlines() if BLANK.search(row)), None)
     if blank:
@@ -369,11 +371,12 @@ def check_text(
     if contact_line is None:
         contact_line = next((row for row in sources.splitlines() if row.startswith("@ ")), None)
     contact_line = matchable(contact_line).strip() if contact_line else None
-    if contact_line and contact_line not in lines:
-        errors.append(f"{label} contact line doesn't match the approved one.")
-    name_line = f"# {cfg['candidate']['name']}"
-    if not any(line == matchable(name_line).strip() for line in lines):
-        errors.append(f"{label} doesn't open with '{name_line}'.")
+    if kind != "answer":
+        if contact_line and contact_line not in lines:
+            errors.append(f"{label} contact line doesn't match the approved one.")
+        name_line = f"# {cfg['candidate']['name']}"
+        if not any(line == matchable(name_line).strip() for line in lines):
+            errors.append(f"{label} doesn't open with '{name_line}'.")
 
     # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
     body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
@@ -384,7 +387,7 @@ def check_text(
     body = set_aside(body, title)
     if kind == "letter":
         warnings += _company_in_body(body, company, label, vocabulary(sources), sources)
-    elif company.strip() and not _company_named(company, vocabulary(sources)).search(sources):
+    elif kind == "resume" and company.strip() and not _company_named(company, vocabulary(sources)).search(sources):
         named = _company_named(company, vocabulary(sources)).search(body)
         if named:
             errors.append(f"{label} names {named.group(0)!r}, the company you're applying to. A resume names it only "
@@ -430,9 +433,12 @@ def check_text(
     allowed |= {w.lower() for w in guard.get("ordinary_words", [])}
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
     novel = _novel_terms(plain, vocab, allowed)
+    if kind == "answer":
+        # A question's answer may speak to the posting in its words, but a term from nowhere is a claim with no source.
+        novel = [term for term in novel if not posting or term.lower() not in posting.lower()]
     if novel:
         message = f"{label} names terms not in your approved sources: {', '.join(novel[:15])}"
-        if kind == "resume":
+        if kind in ("resume", "answer"):
             errors.append(message + fix)
         else:
             warnings.append(message)
@@ -570,7 +576,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
             continue
         on_headline = row.startswith("= ")
         allowed = known | headline if on_headline else set(known)
-        if role and (on_headline or kind == "letter"):
+        if role and (on_headline or kind in ("letter", "answer")):
             allowed.add(role)
         for phrase, key in _titles_in(row):
             if _held(key, allowed) or _stated(phrase, sources):

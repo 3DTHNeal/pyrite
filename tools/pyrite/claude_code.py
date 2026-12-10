@@ -93,7 +93,7 @@ def model_problem(name: str, conn=None) -> str | None:
 
 
 KIND_LABELS = {"refresh": "Refresh resume", "refresh_letter": "Refresh cover letter", "redraft": "Draft again",
-               "prep": "Interview prep", "triage": "Judging postings", "tailor": "Tailoring resumes",
+               "answers": "Application questions",               "prep": "Interview prep", "triage": "Judging postings", "tailor": "Tailoring resumes",
                "mail": "Checking mail", "outlook": "Industry outlook", "culture": "Employer research", "skills": "Skill ages",
                "localtax": "Local tax research", "worksearch": "Work search rules", "model": "Checking a model's name"}
 INPUT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
