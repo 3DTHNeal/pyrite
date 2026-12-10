@@ -22,7 +22,8 @@ class Unix(unittest.TestCase):
         self.calls: list[list[str]] = []
         self.refuse: set[str] = set()
         self.enabled: set[str] = set()
-        for patcher in (mock.patch.object(schedule, "WINDOWS", False),
+        for patcher in (mock.patch.object(schedule.Path, "home", return_value=self.dir),
+                        mock.patch.object(schedule, "WINDOWS", False),
                         mock.patch.object(schedule, "_system", return_value=self.system),
                         mock.patch.object(schedule, "_unit_dir", return_value=self.dir),
                         mock.patch.object(store, "IS_EXAMPLE", False),
@@ -62,6 +63,7 @@ class Launchd(Unix):
         self.assertEqual(agent["StartCalendarInterval"], {"Hour": 5, "Minute": 15})
         self.assertEqual(agent["EnvironmentVariables"]["PYRITE_HOME"], str(store.ROOT))
         self.assertEqual(agent["WorkingDirectory"], str(store.CODE_ROOT))
+        self.assertTrue(agent["StandardErrorPath"].endswith("Library/Logs/Pyrite/pan.log"))
         self.assertIn(["launchctl", "bootstrap", f"gui/{schedule.os.getuid()}", str(path)], self.calls)
         pan = {run["id"]: run for run in found["runs"]}["pan"]
         self.assertTrue(pan["set"])

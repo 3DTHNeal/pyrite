@@ -1,4 +1,4 @@
-"""`pyrite open`: the dashboard in the browser, started if it's down and replaced if it has hung.
+"""`pyrite open`: the dashboard in the browser, started if it's down and replaced if it has hung. `pyrite stop` ends it.
 
 Pyrite.cmd is a wrapper around this on Windows, and it works the same everywhere else. Anything can answer on a port,
 so only a page that's Pyrite's own counts as the dashboard, and only a process that's Pyrite's own `serve` is ever
@@ -177,3 +177,17 @@ def open_dashboard(port: int, browse: Callable[[str], object] = webbrowser.open)
             time.sleep(1)
     browse(address)
     print(f"Pyrite is open at {address}. It keeps running after this window closes.")
+
+
+def stop_dashboard(port: int) -> str:
+    """Stop the dashboard on this port, and say what happened. Any other program on the port is left alone."""
+    pid = listener(port)
+    if pid is None:
+        return f"The dashboard isn't running on port {port}, so there was nothing to stop."
+    if not is_dashboard(pid):
+        raise SystemExit(f"Port {port} is in use by another program, not Pyrite's dashboard, so nothing was stopped.")
+    _stop(pid, port)
+    if listener(port) == pid:
+        raise SystemExit(f"The dashboard on port {port} didn't stop within {STOP_SECONDS} seconds. Try again, or restart "
+                         "the computer.")
+    return f"Stopped the dashboard on port {port}. Start it again with Pyrite's launcher or `pyrite open`."

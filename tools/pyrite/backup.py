@@ -85,6 +85,63 @@ def make(root: Path) -> dict[str, Any]:
     return made[0]
 
 
+# Made by the pan once a day, so a copy exists even if you never click. They're kept with the rest, newest first.
+DAILY_HOURS = 20
+
+
+def daily(root: Path, now: datetime | None = None) -> bool:
+    """Make a copy if the newest is a day old or there's none, as the pan does. Whether one was made."""
+    made = latest(root)
+    moment = (now or datetime.now()).astimezone()
+    if made is not None and moment - made < timedelta(hours=DAILY_HOURS):
+        return False
+    make(root)
+    return True
+
+
+def _is_pyrite_database(path: Path) -> bool:
+    """Whether a file opens as SQLite, passes a quick check and has Pyrite's jobs table."""
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                return False
+            return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def restore(root: Path, name: str) -> dict[str, Any]:
+    """Put a copy from data/backups back as data/pyrite.db: {"restored": name, "saved_first": the copy made first}.
+
+    Only a copy in data/backups, by its own name. Refused while a run is going, since it would write over what the run
+    writes. The database as it stands is copied first, so putting one back can itself be undone. SQLite's backup writes
+    the copy into the open database, under its lock, so the dashboard and anything else with it open see the copy at
+    once, and there's no -wal or -shm file to delete by hand."""
+    if root.resolve() == store.EXAMPLE_ROOT:
+        raise ValueError("This is the demo, so there's nothing of yours to put back.")
+    if not NAME.fullmatch(name or ""):
+        raise ValueError("Name one of the copies in data/backups, such as pyrite-20261210-071500-000000.db.")
+    copy = _folder(root) / name
+    if not copy.is_file():
+        raise ValueError(f"There's no {name} in {FOLDER.as_posix()}.")
+    if not _is_pyrite_database(copy):
+        raise ValueError(f"{name} can't be put back: it isn't a whole Pyrite database. Nothing was changed.")
+    from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
+
+    with closing(store.connect(root / "data" / "pyrite.db")) as conn:
+        running = tasks.going(conn)
+    if running:
+        raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
+    saved = make(root)
+    try:
+        with closing(sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)) as source, \
+                closing(sqlite3.connect(root / "data" / "pyrite.db", timeout=30)) as target:
+            source.backup(target)
+    except sqlite3.Error as err:
+        raise ValueError(f"{name} couldn't be put back: {err}. The database is as it was, and {saved['name']} has it too.") from err
+    return {"restored": name, "saved_first": saved}
+
+
 def _chosen_by() -> str:
     """What named the workspace in use: PYRITE_HOME, .pyrite-home, or nothing, for the demo."""
     if store.IS_EXAMPLE:

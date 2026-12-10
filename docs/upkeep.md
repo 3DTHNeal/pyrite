@@ -1,0 +1,77 @@
+# Looking after Pyrite
+
+[All of the guide](README.md)
+
+Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+
+## Stopping the dashboard
+
+`Pyrite.cmd`, the Mac and Linux launchers and `pyrite open` start the dashboard with no window, and it runs until the computer restarts. To stop it, use **Stop the dashboard** in the Profile tab's **Workspace and backup** section, or run:
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py stop
+```
+
+Either one stops only Pyrite's own dashboard. If another program holds the port, it says so and closes nothing. A run that's going keeps going, and the scheduled runs still start.
+
+## Starting it when you sign in
+
+On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` in your Startup folder (Win+R, then `shell:startup`), with Pyrite's folder as its working directory. On Linux, copy `tools/pyrite/systemd/pyrite-dashboard.service` to `~/.config/systemd/user/` and run `systemctl --user enable --now pyrite-dashboard.service`. On a Mac, add `Pyrite.command` under System Settings › General › Login Items. Settings can't set this up yet.
+
+## Backups, and putting one back
+
+`data/pyrite.db` holds every job, what happened to it and what passed the fact check, and it can't be made again. **Back up now**, in the Profile tab's **Workspace and backup** section, copies it into `data/backups/`, whole even while a run is writing. The pan also makes a copy once a day. Pyrite keeps the newest 10.
+
+**Put back**, beside each copy, makes that copy the database again. It copies the database as it is first, so you can undo it the same way, refuses while a run is going, and restarts the dashboard on the copy. In a terminal:
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py backup              # make a copy
+.venv/Scripts/python.exe tools/pyrite.py restore             # list the copies
+.venv/Scripts/python.exe tools/pyrite.py restore <name>      # put one back
+```
+
+A copy on this computer is lost with it. Copy `data/backups/` somewhere else from time to time, such as a USB drive or a private cloud folder. The backup is the database alone: `profile/` and `applications/` are kept by a workspace made with `pyrite init --git`, or by copying the whole workspace folder.
+
+## Moving to another computer
+
+1. Stop the dashboard and wait for any run to finish.
+2. Copy the whole workspace folder, the one `pyrite where` names, to the new computer.
+3. Get Pyrite on the new computer as [Setting up](setup.md) says, and point it at the copied folder: put the folder's path in `.pyrite-home` in Pyrite's folder, or set `PYRITE_HOME`.
+4. If reply detection uses IMAP, copy `~/.config/pyrite/imap.env` too, and keep it private to you. If it uses the Gmail connector, sign in to Claude Code on the new computer.
+5. Set up the runs again under **Settings › Daily run**, and take them away on the old computer.
+6. Workday autofill signs in with a browser profile of its own, which doesn't move. Sign in again the first time it asks.
+7. Run `pyrite doctor`, which says what's still missing, such as LibreOffice or Claude Code.
+
+## Taking your data out
+
+The **Work search** tab saves the applications, contacts and interviews of each week as a spreadsheet, for your own records or the log an unemployment office asks for ([Work search](work-search.md)). The database itself is SQLite, which any SQLite tool can open: work on a copy from `data/backups/`, not the live file.
+
+## Uninstalling
+
+Pyrite installs nothing outside its own folder except what you set up. To remove it:
+
+- The scheduled runs: **Remove** under **Settings › Daily run** for each, before anything else.
+- Anything set up to start at sign-in, as above.
+- The IMAP login file, `~/.config/pyrite/imap.env`, if there is one. Revoke its app password with your mail provider too.
+- On a Mac, run logs in `~/Library/Logs/Pyrite/`.
+- Pyrite's own folder, with its `.venv`.
+
+Keep the workspace folder unless you mean to delete your job search too. It's yours, and nothing in it is needed to remove Pyrite.
+
+## When something goes wrong
+
+**This morning's run didn't happen.** The pan and the daily run have no window. Open the dashboard first: a run that failed says why on the To do list, and **Settings › Daily run** says whether each is set up and turned on. If the run never started at all:
+
+- Windows: open Task Scheduler, find **Pyrite pan** or **Pyrite daily run** in the top folder, and read **Last Run Result** and the **History** tab.
+- Mac: read `~/Library/Logs/Pyrite/pan.log` or `run.log`.
+- Linux: run `journalctl --user -u pyrite-pan` or `-u pyrite-daily-run`. A timer runs only while you're signed in unless `loginctl enable-linger` was run once.
+
+The computer must be on at the time. A run missed while it was asleep starts when it wakes, and on Windows and Linux one missed while it was off starts once it's back.
+
+**The dashboard won't open.** `pyrite open` replaces a dashboard that holds its port but has stopped answering, and says when it does: "The dashboard on port 8787 stopped answering, so it's being replaced." If it says the port is in use by another program, close that program, or set `port` under `[dashboard]` in `profile/search.toml`. If it starts and stops at once, it runs again in the window so you can read why.
+
+**No draft gets a PDF.** On Windows, Word may be waiting on a dialog nobody can see, such as a sign-in or a licence prompt: open Word once, deal with it, and close it. Pyrite stops a conversion that hangs. On a Mac or Linux, install LibreOffice, as [Setting up](setup.md) says. The Profile tab's **Tools** check says which one it found.
+
+**The daily run says Claude Code isn't signed in.** Run `claude auth login` once in a terminal, as you. **Settings › Claude** says whether it's signed in now.
+
+**Reply detection stopped.** The Sources tab names **Email replies** as failing, with why. For IMAP, an app password revoked or changed is the usual cause, and [Reply detection](mail.md) has the fix for each way of reading.

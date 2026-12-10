@@ -1,0 +1,226 @@
+"""Looking after Pyrite without a terminal (#167): stopping the dashboard, putting a backup back, and a backup a day."""
+import io
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+import unittest.mock as mock
+import urllib.error
+import urllib.request
+from contextlib import closing, redirect_stdout
+from datetime import datetime, timedelta
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
+
+from pyrite import backup, cli, launch, server, store, tasks
+
+
+class Workspace(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db = self.root / "data" / "pyrite.db"
+        for patcher in (mock.patch.object(store, "ROOT", self.root), mock.patch.object(store, "DB_PATH", self.db),
+                        mock.patch.object(store, "IS_EXAMPLE", False)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        with closing(store.connect()) as conn:
+            self.add(conn, "1")
+            conn.commit()
+
+    def add(self, conn, sid):
+        ts = store.now()
+        conn.execute("INSERT INTO jobs (source_key, source_id, company, title, first_seen, last_seen, status, status_changed_at) "
+                     "VALUES ('greenhouse:acme', ?, 'Acme', 'Engineer', ?, ?, 'new', ?)", (sid, ts, ts, ts))
+
+    def ids(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            return [row[0] for row in conn.execute("SELECT source_id FROM jobs ORDER BY source_id")]
+
+
+class PutBack(Workspace):
+    def test_it_saves_the_database_as_it_is_first_then_puts_the_copy_back(self):
+        old = backup.make(self.root)
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        done = backup.restore(self.root, old["name"])
+        self.assertEqual(self.ids(), ["1"])
+        names = [copy["name"] for copy in backup.copies(self.root)]
+        self.assertIn(done["saved_first"]["name"], names)
+        # The copy saved first has the job the restore took away, so the restore can itself be undone.
+        with closing(sqlite3.connect(self.root / backup.FOLDER / done["saved_first"]["name"])) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 2)
+
+    def test_it_works_while_another_connection_has_the_database_open(self):
+        old = backup.make(self.root)
+        with closing(store.connect()) as held:
+            self.add(held, "2")
+            held.commit()
+            backup.restore(self.root, old["name"])
+            self.assertEqual([row[0] for row in held.execute("SELECT source_id FROM jobs")], ["1"])
+
+    def test_only_a_copy_in_the_backups_folder_by_its_own_name(self):
+        backup.make(self.root)
+        for name in ("../pyrite.db", "pyrite.db", "/etc/passwd", "pyrite-20990101-000000-000000.db"):
+            with self.assertRaises(ValueError):
+                backup.restore(self.root, name)
+
+    def test_a_copy_that_isnt_a_pyrite_database_is_refused_and_nothing_changes(self):
+        bad = self.root / backup.FOLDER / "pyrite-20260101-000000-000000.db"
+        bad.parent.mkdir(parents=True, exist_ok=True)
+        bad.write_bytes(b"not a database")
+        with self.assertRaisesRegex(ValueError, "can't be put back"):
+            backup.restore(self.root, bad.name)
+        self.assertEqual(self.ids(), ["1"])
+
+    def test_refused_while_a_run_is_going(self):
+        old = backup.make(self.root)
+        with closing(store.connect()) as conn:
+            tasks.begin(conn, tasks.SWEEP)
+        with self.assertRaisesRegex(ValueError, "pan"):
+            backup.restore(self.root, old["name"])
+
+    def test_the_demo_has_nothing_to_put_back(self):
+        with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root):
+            with self.assertRaisesRegex(ValueError, "demo"):
+                backup.restore(self.root, "pyrite-20260101-000000-000000.db")
+
+
+class Commands(Workspace):
+    def run_cli(self, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            try:
+                cli.main(list(args))
+            except SystemExit as stop:
+                return stop.code, out.getvalue()
+        return 0, out.getvalue()
+
+    def test_backup_and_restore_in_a_terminal(self):
+        code, said = self.run_cli("backup")
+        self.assertIn(backup.FOLDER.as_posix(), said)
+        name = backup.copies(self.root)[0]["name"]
+        code, said = self.run_cli("restore")
+        self.assertIn(name, said)  # With no name, it lists the copies.
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        code, said = self.run_cli("restore", name)
+        self.assertIn(code, (0, None))
+        self.assertEqual(self.ids(), ["1"])
+        self.assertIn("saved first", said)
+
+
+class StopTheDashboard(unittest.TestCase):
+    def test_stops_only_pyrites_own_dashboard(self):
+        # Listening before the stop, and gone after.
+        with mock.patch.object(launch, "listener", side_effect=[4242, None]), mock.patch.object(launch, "is_dashboard", return_value=True), \
+                mock.patch.object(launch, "_stop") as stop:
+            self.assertIn("Stopped", launch.stop_dashboard(8787))
+        stop.assert_called_once_with(4242, 8787)
+
+    def test_another_program_on_the_port_is_left_alone(self):
+        with mock.patch.object(launch, "listener", return_value=4242), mock.patch.object(launch, "is_dashboard", return_value=False), \
+                mock.patch.object(launch, "_stop") as stop:
+            with self.assertRaisesRegex(SystemExit, "another program"):
+                launch.stop_dashboard(8787)
+        stop.assert_not_called()
+
+    def test_nothing_running_says_so(self):
+        with mock.patch.object(launch, "listener", return_value=None), mock.patch.object(launch, "_stop") as stop:
+            self.assertIn("isn't running", launch.stop_dashboard(8787))
+        stop.assert_not_called()
+
+    def test_stop_is_a_command(self):
+        with mock.patch.object(launch, "stop_dashboard", return_value="Stopped.") as stop, redirect_stdout(io.StringIO()):
+            cli.main(["stop"])
+        stop.assert_called_once()
+
+
+    def test_one_that_wont_stop_says_so(self):
+        with mock.patch.object(launch, "listener", return_value=4242), mock.patch.object(launch, "is_dashboard", return_value=True), \
+                mock.patch.object(launch, "_stop"):
+            with self.assertRaisesRegex(SystemExit, "didn't stop"):
+                launch.stop_dashboard(8787)
+
+
+class OverHttp(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def call(self, path, body):
+        url = f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
+        request = urllib.request.Request(url, method="POST", headers={"Content-Type": "application/json"},
+                                         data=json.dumps(body).encode())
+        try:
+            with urllib.request.urlopen(request, timeout=10) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, json.loads(err.read())
+
+    def test_put_back_restores_then_restarts_the_dashboard(self):
+        old = backup.make(self.root)
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        with mock.patch.object(self.httpd, "restart_soon", create=True) as restart:
+            status, said = self.call("/api/profile/restore", {"name": old["name"]})
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said["restored"], old["name"])
+        self.assertTrue(said["restarting"])
+        self.assertEqual(self.ids(), ["1"])
+        restart.assert_called_once_with()
+
+    def test_quit_answers_then_stops(self):
+        with mock.patch.object(self.httpd, "stop_soon", create=True) as stop:
+            status, said = self.call("/api/quit", {})
+        self.assertEqual((status, said["stopping"]), (200, True))
+        stop.assert_called_once_with()
+
+    def test_quit_from_another_site_is_refused(self):
+        url = f"http://127.0.0.1:{self.httpd.server_address[1]}/api/quit"
+        request = urllib.request.Request(url, method="POST", data=b"{}",
+                                         headers={"Content-Type": "application/json", "Origin": "https://evil.example"})
+        with mock.patch.object(self.httpd, "stop_soon", create=True) as stop:
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(request, timeout=10)
+        stop.assert_not_called()
+
+
+class ADayOfBackups(Workspace):
+    def test_the_pan_makes_one_a_day(self):
+        self.assertTrue(backup.daily(self.root))
+        self.assertFalse(backup.daily(self.root))
+        self.assertEqual(len(backup.copies(self.root)), 1)
+        later = datetime.now() + timedelta(days=1, hours=1)
+        self.assertTrue(backup.daily(self.root, now=later))
+
+    def test_a_daily_copy_never_crowds_out_ones_you_made(self):
+        self.assertEqual(backup.KEEP, 10)
+        for _ in range(3):
+            backup.make(self.root)
+        backup.daily(self.root, now=datetime.now() + timedelta(days=2))
+        self.assertEqual(len(backup.copies(self.root)), 4)
+
+    def test_the_pan_calls_it_and_a_failure_never_fails_the_pan(self):
+        with closing(store.connect()) as conn:
+            task = tasks.begin(conn, tasks.SWEEP)
+            with mock.patch.object(tasks.discover, "run", return_value={"postings": 0, "sources": 0, "new": 0, "failed": 0}), \
+                    mock.patch.object(tasks.mail, "check", return_value={"state": "not_configured"}), \
+                    mock.patch.object(tasks.backup, "daily", side_effect=OSError("disk full")) as daily:
+                self.assertTrue(tasks.run(conn, {**support.CFG}, task))
+        daily.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

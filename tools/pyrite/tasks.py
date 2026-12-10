@@ -5,10 +5,11 @@ Each runs in its own process, one of each kind at a time, and reports its progre
 drafts, so only one of those two goes at a time.
 """
 import json
+import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-from . import claude_code, discover, doctor, mail, notices, words
+from . import backup, claude_code, discover, doctor, mail, notices, store, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
@@ -207,6 +208,10 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         result = mail.failed(conn, cfg, f"The mail check stopped with {type(err).__name__}: {err}")
     notices.mail_found(cfg, result)
     notices.closing(conn, cfg)
+    try:
+        backup.daily(store.ROOT)  # A copy a day, so there's one even if you never click Back up now.
+    except (OSError, ValueError, sqlite3.Error):
+        pass  # It never fails a pan. The Workspace section says when the newest copy was made.
     return f"{said} {mail.summary(result)}"
 
 

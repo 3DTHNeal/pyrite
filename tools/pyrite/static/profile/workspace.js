@@ -64,16 +64,66 @@ profileStep("workspace", {
           : h("p", { class: "muted" }, "There's no data/pyrite.db yet. The first board check or dashboard start makes it."),
         kept.copies.length
           ? h("ol", { class: "profile-copies" }, kept.copies.map((copy) => h("li", {},
-            h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" }, ` · ${profileSize(copy.bytes)} · ${kept.folder}/${copy.name}`))))
+            h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" }, ` · ${profileSize(copy.bytes)} · ${kept.folder}/${copy.name} `),
+            about.demo ? null : putBack(copy, error))))
           : h("p", { class: "empty" }, `No copies in ${kept.folder} yet.`),
         h("div", { class: "part-actions" }, make,
           h("span", { class: "muted" }, `Pyrite keeps the newest ${kept.keep}. It's safe while a run is going.`)),
         error,
         h("p", { class: "muted" }, `A copy on this computer is lost with it. From time to time, copy ${kept.folder} somewhere else, `
           + "such as a USB drive or a private cloud folder."),
-        h("details", {}, h("summary", {}, "Putting a copy back"),
-          h("p", {}, "Close the dashboard and wait for any run to finish. Then copy the backup over data/pyrite.db in this folder, "
-            + "and delete data/pyrite.db-wal and data/pyrite.db-shm beside it if they're there. Start the dashboard again.")));
+        h("p", { class: "muted" }, "Put back makes a copy of the database as it is first, so it can be undone the same way. "
+          + "It waits for any run to finish, and the dashboard starts again on the copy. The pan makes a copy each day too. "
+          + "In a terminal, pyrite backup and pyrite restore do the same."));
+    };
+
+    // Put back: the database becomes the copy, after a copy of it as it is now. The dashboard restarts, so the page reloads.
+    const putBack = (copy, error) => {
+      const button = h("button", { class: "btn small", type: "button" }, "Put back");
+      button.addEventListener("click", async () => {
+        if (!window.confirm(`Put back the copy from ${profileDay(copy.at)}? Everything since then leaves the database, `
+          + "after a copy of it as it is now is made, so you can put that back to undo this.")) return;
+        button.disabled = true;
+        error.textContent = "";
+        try {
+          const done = await api("/api/profile/restore", { name: copy.name });
+          if (!done.restarting) {
+            toast(`Put back ${copy.name}. Stop the dashboard and start it again to see it everywhere.`);
+            draw(done);
+            return;
+          }
+          toast(`Put back ${copy.name}. The dashboard is starting again…`);
+          await waitForRestart(done.server, `${copy.name} was put back`, "#profile/workspace");
+        } catch (err) {
+          error.textContent = err.message;
+          button.disabled = false;
+        }
+      });
+      return button;
+    };
+
+    // The dashboard runs with no window, so this is the way to end it without a terminal.
+    const stopPanel = (about) => {
+      const error = h("p", { class: "error", role: "alert" });
+      const button = h("button", { class: "btn", type: "button", disabled: about.demo }, "Stop the dashboard");
+      button.addEventListener("click", async () => {
+        if (!window.confirm("Stop the dashboard? This page stops working until you start Pyrite again. A run that's "
+          + "going keeps going, and the scheduled runs still start.")) return;
+        button.disabled = true;
+        try {
+          await api("/api/quit", {});
+          fill(box, h("section", { class: "panel stack" }, h("h3", { class: "profile-sub" }, "The dashboard has stopped"),
+            h("p", {}, "Start it again with Pyrite's launcher, or pyrite open in a terminal. You can close this tab.")));
+        } catch (err) {
+          error.textContent = err.message;
+          button.disabled = false;
+        }
+      });
+      return h("section", { class: "panel stack", "aria-label": "Stop" },
+        h("h3", { class: "profile-sub" }, "Stopping the dashboard"),
+        h("p", {}, "The dashboard runs with no window until the computer restarts. Stop it here before moving or putting "
+          + "back files by hand. In a terminal, pyrite stop does the same."),
+        h("div", { class: "part-actions" }, button), error);
     };
 
     const draw = (about) => {
@@ -85,7 +135,8 @@ profileStep("workspace", {
             ? "This is the fictional example that comes with Pyrite. Point PYRITE_HOME at your own workspace to use yours."
             : `${about.chosen_by} names it. Pyrite's code is in ${about.code}, which never holds anything of yours.`)),
         copiesPanel(about),
-        about.demo ? null : gitPanel(about));
+        about.demo ? null : gitPanel(about),
+        about.demo ? null : stopPanel(about));
     };
 
     api("/api/profile/workspace").then(draw, (err) => fill(box, h("p", { class: "error", role: "alert" }, err.message)));

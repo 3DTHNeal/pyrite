@@ -459,6 +459,9 @@ def _launchd_set(run: dict[str, Any], at: str) -> None:
         # The workspace by its whole path, so the run opens this one whatever .pyrite-home says later.
         "EnvironmentVariables": {"PYRITE_HOME": str(store.ROOT), "PATH": UNIX_PATH},
         "StartCalendarInterval": {"Hour": hour, "Minute": minute},
+        # launchd keeps no output of its own, so a run that dies before it can say why on the dashboard says it here.
+        "StandardOutPath": str(Path.home() / "Library" / "Logs" / "Pyrite" / f"{run['id']}.log"),
+        "StandardErrorPath": str(Path.home() / "Library" / "Logs" / "Pyrite" / f"{run['id']}.log"),
         "ProcessType": "Background",
         "LowPriorityIO": True,
     }
@@ -468,6 +471,7 @@ def _launchd_set(run: dict[str, Any], at: str) -> None:
         _launchctl("bootout", f"{domain}/{label}")
     except ScheduleError:
         pass  # Not loaded, which is fine.
+    (Path.home() / "Library" / "Logs" / "Pyrite").mkdir(parents=True, exist_ok=True)
     _write(path, plistlib.dumps(agent))
     _launchctl("bootstrap", domain, str(path))
 

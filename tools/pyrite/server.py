@@ -1248,6 +1248,23 @@ class Handler(BaseHTTPRequestHandler):
             if restart:
                 restart(folder)
             return None
+        if path == "/api/profile/restore":
+            try:
+                done = backup.restore(store.ROOT, str(body.get("name") or ""))
+            except ValueError as err:
+                return self._json({"error": str(err)}, 400)
+            # Started again, so nothing the dashboard worked out from the database before stays on the page.
+            restart = getattr(self.server, "restart_soon", None)
+            self._json({**done, **backup.about(store.ROOT), "restarting": restart is not None, "server": SERVER_ID})
+            if restart:
+                restart()
+            return None
+        if path == "/api/quit":
+            stop = getattr(self.server, "stop_soon", None)
+            self._json({"stopping": stop is not None})
+            if stop:
+                stop()
+            return None
         if path in PROFILE_WRITES:
             try:
                 return self._json(PROFILE_WRITES[path](body))
@@ -1757,6 +1774,11 @@ class DashboardServer(ThreadingHTTPServer):
         code, or on the workspace `home` that setup just made."""
         self.restarting = True
         self.restart_home = home
+        threading.Thread(target=self.shutdown, daemon=True).start()
+
+    def stop_soon(self) -> None:
+        """Stop serving, from another thread, and don't come back: the page's Stop the dashboard."""
+        self.restarting = False
         threading.Thread(target=self.shutdown, daemon=True).start()
 
     def server_bind(self) -> None:
