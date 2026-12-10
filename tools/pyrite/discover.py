@@ -211,6 +211,24 @@ BOARD_UNREACHED = re.compile(r"<urlopen error|\btimed out\b|\bTimeoutError\b|\bC
                              r"No route to host")
 
 
+# What a board's failure means, in words, in place of urllib's: (pattern, words). A run keeps urllib's own words, which
+# gone_hint and unreachable_hint read; these are only what's shown.
+ERROR_WORDS = (
+    (BOARD_GONE, "The board's address wasn't found. Check its name under Companies to watch."),
+    (re.compile(r"\bHTTP Error 403\b"), "The board refused to let Pyrite read it. Check its name under Companies to watch, "
+                                        "and whether the company still uses this board."),
+    (re.compile(r"\bHTTP Error 429\b"), "The board asked Pyrite to slow down, so it answered nothing this time. The next board "
+                                        "check tries again."),
+    (re.compile(r"\btimed out\b|\bTimeoutError\b", re.I), "The board took too long to answer. The next board check tries again."),
+)
+
+
+def error_words(error: str) -> str:
+    """A board's failure in plain words, such as "The board's address wasn't found." for urllib's "HTTPError: HTTP
+    Error 404: Not Found". Anything else is given as it is."""
+    return next((said for pattern, said in ERROR_WORDS if pattern.search(error or "")), error or "")
+
+
 def unreachable_hint(kind: str, error: str) -> str:
     """What to check when a board couldn't be reached at all, in place of urllib's own words, or "" for any other
     failure. The next board check tries again by itself, so nothing needs changing in Pyrite."""

@@ -15,7 +15,7 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import checks, cli, demo, profile, server, store, words, worksearch, workspace
+from pyrite import backup, checks, cli, demo, discover, doctor, launch, profile, server, steps, store, tasks, words, worksearch, workspace
 from pyrite import score as scoring
 
 
@@ -370,6 +370,165 @@ class Init185(unittest.TestCase):
         told = workspace.create(str(self.folder), "", use=True)
         self.assertEqual(self.pointer.read_text(encoding="utf-8").strip(), str(self.folder.resolve()))
         self.assertIn(f"Pointed Pyrite at it in {self.pointer}.", told)
+
+
+# ---- #156, from the first walk of the tools ----
+
+class Sources156(Base):
+    def test_a_sweep_counts_one_source_as_one(self):
+        stats = {"postings": 0, "sources": 1, "new": 0, "failed": 0}
+        with mock.patch.object(tasks.discover, "run", return_value=stats), mock.patch.object(tasks, "progress"), \
+                mock.patch.object(tasks.mail, "check", return_value={}), mock.patch.object(tasks.mail, "summary", return_value=""):
+            said = tasks._sweep(self.conn, CFG, 1)
+        self.assertIn("0 postings read across 1 source, 0 new.", said)
+
+    def test_a_boards_failure_is_said_in_plain_words(self):
+        said = {code: discover.error_words(f"HTTPError: HTTP Error {code}: Whatever") for code in (404, 410, 403, 429)}
+        self.assertIn("address wasn't found", said[404])
+        self.assertIn("Companies to watch", said[404])
+        self.assertEqual(said[410], said[404])
+        self.assertIn("refused", said[403])
+        self.assertIn("slow down", said[429])
+        self.assertIn("took too long", discover.error_words("TimeoutError: The read operation timed out"))
+        self.assertIn("took too long", discover.error_words("URLError: <urlopen error timed out>"))
+        for raw in ("ValueError: something odd", ""):
+            self.assertEqual(discover.error_words(raw), raw)
+        self.assertNotIn("HTTPError", words.sources([{"ok": False, "source": "greenhouse:acme", "company": "Acme",
+                                                       "error": "HTTPError: HTTP Error 404: Not Found", "count": 0}]))
+
+
+class Addresses156(Dashboard):
+    def go(self, address):
+        self.page.evaluate("(a) => { document.getElementById('toast').hidden = true; location.hash = a; }", address)
+        self.page.wait_for_timeout(400)
+        return self.js("() => [location.hash, document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent]")
+
+    def test_the_names_people_would_guess_go_where_they_mean(self):
+        self.assertEqual(self.go("#prospects"), ["#radar", ""])
+        self.assertEqual(self.go("#work-search"), ["#worksearch", ""])
+        self.assertEqual(self.go("#closed"), ["#archive", ""])
+        self.page.wait_for_function("() => document.querySelector('#profile-view .profile-step, #profile-view .profile-hub') !== null || true")
+        self.assertEqual(self.go("#profile/name")[0], "#profile/basics")
+        self.go("#settings")
+        self.page.wait_for_selector("#settings-form .settings-section", state="attached")
+        self.assertEqual(self.go("#settings/daily"), ["#settings/run", ""])
+
+    def test_an_address_naming_nothing_here_says_so(self):
+        found = self.go("#nowhere")
+        self.assertEqual(found[0], "")
+        self.assertIn("nowhere", found[1])
+        self.go("#settings")
+        self.page.wait_for_selector("#settings-form .settings-section", state="attached")
+        found = self.go("#settings/nothing-like-it")
+        self.assertEqual(found[0], "#settings")
+        self.assertIn("nothing-like-it", found[1])
+
+    def test_a_failing_board_on_sources_links_to_companies_to_watch(self):
+        rows = self.js("""() => { state.sources = [
+            { source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: HTTP Error 403: Forbidden', said: 'Refused.', last_count: 0, last_ok: null },
+            { source_key: 'lever:globex', company: 'Globex', last_error: '', last_count: 3, last_ok: new Date().toISOString() }];
+          renderSources();
+          return [...document.querySelectorAll('#sources tbody tr')].map((tr) => [tr.children[2].textContent,
+            [...tr.querySelectorAll('button')].map((b) => b.textContent)]); }""")
+        self.assertEqual(rows[0], ["greenhouse:acme: Refused.Open Companies to watch", ["Open Companies to watch"]])
+        self.assertEqual(rows[1][1], [])
+        self.assertEqual(self.js("() => sourceLabel({ source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: x', said: 'Refused.' })"),
+                         "Acme (Greenhouse): Refused.")
+
+    def test_a_saved_message_never_covers_setups_buttons(self):
+        page = self.context.new_page()
+        try:
+            page.set_viewport_size({"width": 1024, "height": 700})
+            page.goto(f"{self.base}/#profile/basics")
+            page.wait_for_selector(".profile-foot button", state="visible")
+            page.evaluate("() => toast('Saved. The files as they were before are in History.')")
+            page.wait_for_timeout(200)
+            hits = page.evaluate("""() => { const t = document.getElementById('toast').getBoundingClientRect();
+              return [...document.querySelectorAll('.profile-foot button')].filter((b) => b.getClientRects().length).filter((b) => {
+                const r = b.getBoundingClientRect();
+                return r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom; }).map((b) => b.textContent); }""")
+        finally:
+            page.close()
+        self.assertEqual(hits, [])
+
+
+class Server156(Base):
+    def test_sources_carry_their_failure_in_words(self):
+        state = mock.patch.object(discover, "watched_status", return_value=[
+            {"source_key": "greenhouse:acme", "company": "Acme", "last_error": "HTTPError: HTTP Error 429: Too Many", "last_ok": None,
+             "last_count": 0, "left_out_json": ""}])
+        with state, mock.patch.object(discover, "left_out", return_value={}):
+            rows = server.build_state(self.conn, CFG)["sources"]
+        self.assertIn("slow down", rows[0]["said"])
+
+
+class Home156(unittest.TestCase):
+    def test_a_dashboard_restarted_on_a_workspace_names_its_pointer_not_its_own_variable(self):
+        env = {"PYRITE_HOME": "/somewhere", launch.SET_BY_LAUNCH: "/somewhere"}
+        with mock.patch.dict("os.environ", env), mock.patch.object(store, "IS_EXAMPLE", False):
+            self.assertEqual(store.home_from_env(), "")
+            self.assertEqual(backup._chosen_by(), store.HOME_POINTER.name)
+        # One you set yourself is still yours, even in a dashboard that restarted.
+        with mock.patch.dict("os.environ", {"PYRITE_HOME": "/mine", launch.SET_BY_LAUNCH: "/somewhere"}), \
+                mock.patch.object(store, "IS_EXAMPLE", False):
+            self.assertEqual(store.home_from_env(), "/mine")
+            self.assertEqual(backup._chosen_by(), "PYRITE_HOME")
+
+    def test_a_restart_marks_the_variable_it_sets_and_keeps_yours(self):
+        captured = {}
+        with mock.patch.object(launch.subprocess, "Popen", side_effect=lambda *a, **kw: captured.update(kw["env"])), \
+                mock.patch.dict("os.environ", {"PYRITE_HOME": ""}), mock.patch.object(launch, "NEEDS_SETUP", False):
+            launch.start(8787, Path("/new/workspace"))
+        self.assertEqual(captured["PYRITE_HOME"], str(Path("/new/workspace")))
+        self.assertEqual(captured[launch.SET_BY_LAUNCH], captured["PYRITE_HOME"])
+        captured.clear()
+        with mock.patch.object(launch.subprocess, "Popen", side_effect=lambda *a, **kw: captured.update(kw["env"])), \
+                mock.patch.dict("os.environ", {"PYRITE_HOME": "/mine"}), mock.patch.object(launch, "NEEDS_SETUP", False):
+            launch.start(8787)
+        self.assertNotIn(launch.SET_BY_LAUNCH, captured)
+
+
+class Dates156(unittest.TestCase):
+    def test_work_history_takes_the_dates_import_resume_does(self):
+        for typed, value in (("3/2020", "2020-03"), ("03/2020", "2020-03"), ("March 2020", "2020-03"), ("mar 2020", "2020-03"),
+                             ("Mar 2020", "2020-03"), ("2020-03", "2020-03"), ("2020", "2020")):
+            with self.subTest(typed=typed):
+                self.assertEqual(steps._date(typed, "From", False)[0], value)
+        with self.assertRaises(ValueError):
+            steps._date("13/2020", "From", False)
+
+
+class CommandLine156(Command):
+    def test_doctor_speaks_of_one_blank_file_as_one(self):
+        fix = doctor._blank_fix(["profile/run-notes.md"])
+        self.assertTrue(fix.startswith("Fill it in: its comments say what goes where. Claude writes from it,"), fix)
+        self.assertNotIn("facts.md", fix)
+        self.assertNotIn("For the resume and letter", fix)
+        fix = doctor._blank_fix(["profile/facts.md", "profile/resume.md"])
+        self.assertIn("Fill in each, starting with facts.md", fix)
+        self.assertIn("For the resume and letter", fix)
+        self.assertIn("import-resume", fix)
+
+    def test_doctor_says_where_claude_code_comes_from(self):
+        with mock.patch.object(doctor, "find_claude", return_value=None):
+            fix = doctor.claude_check()["fix"]
+        self.assertIn("https://code.claude.com/docs/en/setup", fix)
+        self.assertIn("sign in", fix)
+
+    def test_seed_with_no_file_says_what_goes_in_it(self):
+        with mock.patch.object(cli, "ROOT", Path(self.tmp.name)):
+            code, out, err = self.command("seed")
+        self.assertIn("example/profile/seed.toml", str(code))
+
+    def test_init_points_at_the_dashboards_setup_too(self):
+        told = "\n".join(workspace_told())
+        self.assertIn("pyrite open", told)
+
+
+def workspace_told():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+            mock.patch.object(store, "HOME_POINTER", Path(tmp) / ".pyrite-home"), mock.patch.dict("os.environ", {"PYRITE_HOME": ""}):
+        return workspace.create(str(Path(tmp) / "search"), "Sam Doe")
 
 
 if __name__ == "__main__":

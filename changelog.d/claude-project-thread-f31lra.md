@@ -5,8 +5,14 @@
 
 - `pyrite init <folder> --use` points Pyrite at a folder that's already a workspace, as making one does.
 
+- An address people would guess goes where they mean: `#prospects`, `#closed`, `#work-search`, `#settings/daily` and `#profile/name`. One naming nothing on the page says so, rather than showing something else without a word.
+- A failing board on Sources links to Profile › Companies to watch, where it's mended.
+
 ### Changed
 
+- A board's failure says what it means in plain words, such as "The board's address wasn't found", rather than "HTTPError: HTTP Error 404: Not Found", in the status line, on Sources and in `pyrite sources`. The same for 403, 429 and a timeout.
+- Work history takes dates as `import-resume` does, such as 3/2020 and March 2020.
+- `pyrite init` ends by saying `pyrite open` walks through the same setup on the Profile tab, `pyrite seed` with no `seed.toml` says what goes in one and where the example is, and `doctor` says where Claude Code comes from and how to sign in.
 - **Why its priority is** says "Posted today" and "Posted yesterday" rather than "Posted 0 days ago" and "Posted 1 days ago".
 - **Interview prep** on a job with no application folder is greyed, saying why, rather than refusing once pressed.
 - Pipeline's six columns fit a laptop's window, from 1280 pixels wide, and wrap in a narrower one rather than run off the right edge.
@@ -24,5 +30,9 @@
 
 ### Fixed
 
+- "Saved." after **Save and continue** no longer sits over setup's **Continue** in a window 1024 pixels wide.
+- The status line says "read across 1 source", not "1 sources".
+- **Workspace and backup** no longer says "PYRITE_HOME names it" right after the dashboard made a workspace: the dashboard set that only for its own restart, and `.pyrite-home` is what names it.
+- `pyrite doctor` with one blank profile file speaks of it as one.
 - A job marked applied without a folder says Pyrite has no copy of what was sent, rather than that its folder's files may not match.
 - A `pyrite` option is no longer taken for a longer one it starts: `--description` was read as `--description-file`.

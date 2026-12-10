@@ -760,6 +760,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         source["gone"] = discover.gone_hint(kind, source["last_error"], bool(source["last_ok"])) or None
         # A board that couldn't be reached at all: what to check, beside urllib's own words for it.
         source["unreachable"] = discover.unreachable_hint(kind, source["last_error"]) or None
+        # The failure in plain words, for the status line and the Sources tab. Mail's are its own already.
+        source["said"] = discover.error_words(source["last_error"]) if source["last_error"] and kind in discover.BOARD_KINDS else source["last_error"]
     if last_run:
         out = last_run["stats"].get("left_out") or {}  # A check from before these were counted has none.
         last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out)}

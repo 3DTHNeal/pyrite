@@ -223,7 +223,7 @@ async function loadProfile() {
 // is the one already open when you choose to keep unsaved edits.
 function profileShow(at) {
   // Before the first load the section can't be looked up yet, so it's taken on trust until renderProfile draws it.
-  const target = (profileSection(at) || !profileData) ? at : "";
+  const target = !profileData ? at : profileFind(at);
   if (target !== profileAt && (profilePending || profileTyping())) {
     const lost = profilePending ? `${profileCount(profilePending.count, "change")} to this section` : "What you changed in this section";
     const leave = window.confirm(`Leave without saving? ${lost} will be lost.`);
@@ -238,6 +238,15 @@ function profileShow(at) {
   return profileAt;
 }
 
+// The section an address names, by its id or by the name people would guess, as #profile/name for Name and contact.
+// "" for the hub, saying so when the address named a section there isn't.
+function profileFind(at) {
+  if (!at || profileSection(at)) return at || "";
+  const found = addressMatch(at, profileData.steps.map((s) => ({ id: s.id, label: s.label })));
+  if (!found) addressMissed(at, "Profile's overview");
+  return found ? found.id : "";
+}
+
 function profileGo(at) {
   location.hash = at ? `#profile/${at}` : "#profile";
 }
@@ -250,12 +259,15 @@ function renderProfile() {
     fill(root, h("p", { class: "muted" }, profileError ? "" : "Loading…"));
     return;
   }
-  const step = profileSection(profileAt);
-  if (step) renderProfileStep(root, step);
-  else {
+  const step = profileSection(profileFind(profileAt));
+  if (step) {
+    profileAt = step.id;
+    renderProfileStep(root, step);
+  } else {
     profileAt = "";
     renderProfileHub(root);
   }
+  addressSettle("profile", profileAt);
 }
 
 // ---- The hub ----

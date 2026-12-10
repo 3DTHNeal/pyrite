@@ -399,7 +399,7 @@ const FAILING_NAMED = 3;
 // A source as the popover names it: the company, the kind of board, and what went wrong, cut short.
 const sourceLabel = (source) => {
   const kind = (source.source_key || "").split(":")[0];
-  return `${source.company || source.source_key}${kind ? ` (${capitalized(kind)})` : ""}: ${clip(source.last_error, 120)}`;
+  return `${source.company || source.source_key}${kind ? ` (${capitalized(kind)})` : ""}: ${clip(source.said || source.last_error, 120)}`;
 };
 const openSourcesLink = () => h("button", { class: "linkish", type: "button",
   onclick: () => { toggleStatus(false); showTab("sources"); } }, "Open Sources");
@@ -419,10 +419,9 @@ function connectorHelp(help) {
 }
 // What it means when a board's feed says there's no board at its address, under its error on the Sources tab, and the
 // way to Profile › Companies, where it's changed or no longer watched.
-const boardGone = (hint) => h("div", { class: "source-help" },
-  h("p", {}, hint),
-  h("div", { class: "part-actions" },
-    h("button", { class: "btn small", type: "button", onclick: () => profileGo("companies") }, "Open Companies to watch")));
+const toCompanies = () => h("div", { class: "part-actions" },
+  h("button", { class: "btn small", type: "button", onclick: () => profileGo("companies") }, "Open Companies to watch"));
+const boardGone = (hint) => h("div", { class: "source-help" }, h("p", {}, hint), toCompanies());
 
 function renderSweep() {
   const run = state.last_run;
@@ -1192,8 +1191,11 @@ function renderSources() {
     h("tbody", {}, rows.map((r) => h("tr", {},
       h("td", {}, h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
       h("td", {}, r.company),
-      h("td", {}, r.last_error ? `${r.source_key}: ${r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
-        r.gone ? boardGone(r.gone) : null, r.unreachable ? h("p", { class: "source-help" }, r.unreachable) : null),
+      h("td", { title: r.last_error && r.said !== r.last_error ? r.last_error : null },
+        r.last_error ? `${r.source_key}: ${r.said || r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
+        r.gone ? boardGone(r.gone) : null, r.unreachable ? h("p", { class: "source-help" }, r.unreachable) : null,
+        // Every failing board is mended where it's watched. Mail's way to its fix is its own help.
+        r.last_error && !isMail(r) && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
       h("td", {}, ago(r.last_ok) || "Never")))));
   renderUsage();
@@ -1989,13 +1991,18 @@ function dealbreakersSection() {
 function pickSettingsSection() {
   const sections = [...document.querySelectorAll("#settings-form .settings-section")];
   if (!sections.length) return settingsAt;
-  const shown = sections.find((section) => section.dataset.section === settingsAt) || sections[0];
+  const named = sections.find((section) => section.dataset.section === settingsAt) || addressMatch(settingsAt, sections.map((section) => ({
+    id: section.dataset.section, label: document.querySelector(`#settings-form .subnav button[data-section="${section.dataset.section}"]`)?.textContent || "",
+    section })))?.section;
+  if (settingsAt && !named) addressMissed(settingsAt, "the first section of Settings");
+  const shown = named || sections[0];
   sections.forEach((section) => { section.hidden = section !== shown; });
   document.querySelectorAll("#settings-form .subnav button").forEach((button) => {
     if (button.dataset.section === shown.dataset.section) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   settingsAt = shown === sections[0] ? "" : shown.dataset.section;
+  addressSettle("settings", settingsAt);
   return settingsAt;
 }
 
@@ -2562,6 +2569,15 @@ let nav = [];
 let navAdvance = false;
 let toastTimer = null;
 
+// A message sits above a bar pinned to the bottom of the window, such as setup's Back and Continue, never over its
+// buttons. At 1024 pixels that bar wraps to two rows, and Continue sat under "Saved." for its ten seconds.
+function toastClear() {
+  const box = $("toast");
+  const bar = [...document.querySelectorAll(".profile-foot")].find((el) => el.getClientRects().length);
+  const top = bar ? bar.getBoundingClientRect().top : window.innerHeight;
+  box.style.bottom = top < window.innerHeight ? `${window.innerHeight - top + 12}px` : "";
+}
+
 function toast(text, undo) {
   const box = $("toast");
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
@@ -2574,6 +2590,8 @@ function toast(text, undo) {
     await refresh();
   } }, "Undo") : null);
   box.hidden = false;
+  toastClear();
+  requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { box.hidden = true; }, 10000);
 }
@@ -3957,6 +3975,34 @@ function helpSection(at) {
 
 // ---- Wiring ----
 
+// An address's word as a name to match: "Work search", "work_search" and "WORK-SEARCH" all read "work-search".
+const addressWord = (text) => String(text || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+// The one of `places`, each { id, label }, that an address names: by its id or its label, or by a word its label starts
+// with or holds when only one place's does, as #prospects finds Prospects, #settings/daily finds Daily run and
+// #profile/name finds Name and contact. Null when none does, or several do.
+function addressMatch(word, places) {
+  const key = addressWord(word);
+  if (!key) return null;
+  const exact = places.find((p) => addressWord(p.id) === key || addressWord(p.label) === key);
+  if (exact) return exact;
+  const some = places.filter((p) => addressWord(p.label).startsWith(key) || addressWord(p.label).split("-").includes(key));
+  return some.length === 1 ? some[0] : null;
+}
+
+// Once a section is looked up, which for Profile and Settings waits for their data, the address names it as it's
+// called, so a reload or a bookmark comes back to it.
+function addressSettle(tab, section) {
+  if (openJobId || !tabs.some((t) => t.dataset.tab === tab && t.getAttribute("aria-current") === "page")) return;
+  const hash = `#${tab}${section ? `/${section}` : ""}`;
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+}
+
+// An address that named something the page doesn't have says so, rather than showing something else without a word.
+function addressMissed(word, shown) {
+  toast(`There's nothing called “${word}” here, so this is ${shown}.`);
+}
+
 // The views are named in the rail. Each is still called a tab in the code and the address, as it was.
 const tabs = [...document.querySelectorAll(".rail-nav button[data-tab]")];
 
@@ -3965,7 +4011,10 @@ const tabs = [...document.querySelectorAll(".rail-nav button[data-tab]")];
 // #pipeline/ready.
 function showTab(name, focus = false) {
   const [base, ...rest] = String(name || "").split("/");
-  const tab = tabs.find((t) => t.dataset.tab === base) || tabs[0];
+  const named = tabs.find((t) => t.dataset.tab === base) || addressMatch(base, tabs.map((t) => ({ id: t.dataset.tab,
+    label: t.querySelector(".rail-label").textContent, tab: t })))?.tab;
+  const tab = named || tabs[0];
+  if (base && !named) addressMissed(base, `the ${tab.querySelector(".rail-label").textContent} view`);
   const stage = tab.dataset.tab === "pipeline" && stageColumn(rest.join("/")) ? rest.join("/") : "";
   const view = stage ? "stage" : tab.dataset.tab;
   // On a stage's page, the rail marks that stage as the page, and Pipeline as the part of the dashboard it's in, which

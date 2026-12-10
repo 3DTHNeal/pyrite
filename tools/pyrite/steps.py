@@ -569,12 +569,16 @@ def _date(raw, what: str, present: bool) -> tuple[str, str]:
         if not present:
             raise ValueError(f"{what} needs a date, such as Jan 2023.")
         return "", "Present"
+    from .resumeimport import _when  # Here, since resumeimport reads this module's patterns.
+
     try:
         if re.fullmatch(r"\d{4}-\d{2}", text):
             return text, factsdoc.month_text(text)
-        value = factsdoc.month_value(text[:1].upper() + text[1:])
+        # The forms import-resume takes, such as 3/2020 or March 2020, written as Mar 2020 first.
+        when = _when(text)
+        value = factsdoc.month_value(when[:1].upper() + when[1:])
     except factsdoc.FactsError:
-        raise ValueError(f"“{text}” isn't a date. Write it as Jan 2023 or 2023, and leave To empty for Present.") from None
+        raise ValueError(f"“{text}” isn't a date. Write it as Jan 2023, 1/2023 or 2023, and leave To empty for Present.") from None
     return value, factsdoc.month_text(value) if len(value) == 7 else value
 
 

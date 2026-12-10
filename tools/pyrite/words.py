@@ -252,9 +252,11 @@ def usage(data: dict[str, Any]) -> str:
 
 def sources(report: list[dict[str, Any]]) -> str:
     """One line a source, the failing ones first, then how many answered."""
+    from .discover import error_words  # Here, since this module has a discover() of its own.
+
     lines = []
     for row in sorted(report, key=lambda r: (r["ok"], r["source"])):
-        state = f"{row['count']:>5} jobs" if row["ok"] else f"FAILED {plain(row['error'])}"
+        state = f"{row['count']:>5} jobs" if row["ok"] else f"FAILED {plain(error_words(row['error']))}"
         lines.append(f"{plain(row['source']):<40} {plain(row['company']):<24} {state}")
     lines.append(f"{sum(r['ok'] for r in report)}/{len(report)} sources responding")
     return "\n".join(lines)

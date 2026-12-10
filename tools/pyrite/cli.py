@@ -1239,7 +1239,9 @@ def cmd_seed(args, conn):
     follow_up = load_config()["run"]["follow_up_days"]
     seed_path = ROOT / "profile" / "seed.toml"
     if not seed_path.exists():
-        sys.exit(f"Nothing to import: {seed_path} doesn't exist.")
+        sys.exit(f"Nothing to import: {seed_path} doesn't exist. It lists the applications you made before Pyrite, an "
+                 "[[application]] for each with its company, title, status and date: example/profile/seed.toml in "
+                 "Pyrite's folder shows the form. Copy it there and make it yours.")
     from . import doctor
 
     if doctor.seed_still_example(ROOT):

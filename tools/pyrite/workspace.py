@@ -1,6 +1,5 @@
 """Making a new workspace, for `pyrite init` and for the dashboard's first-run setup."""
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -268,7 +267,7 @@ def _pointing(folder: Path) -> tuple[str, str]:
     .pyrite-home names it, "elsewhere" when either names another, and "free" when .pyrite-home can be written. Paths are
     compared as Pyrite resolves them, so the same folder written another way still counts as named."""
     pointer = store.HOME_POINTER
-    current = os.environ.get("PYRITE_HOME", "").strip()
+    current = store.home_from_env()
     if current:
         if store._resolve(current, Path.cwd()) == folder:
             return "in use", "PYRITE_HOME already names it, so Pyrite uses it from now on."
@@ -370,7 +369,8 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
         told += set_up_git(folder)
     told.append("\nNext: " + ("fill in the files in its profile/, starting with facts.md, whose comments say what goes where."
                               if blank else "make the files in its profile/ yours, starting with facts.md and resume.md.")
-                + " `pyrite doctor` lists what's left.\nKeep the workspace private."
+                + " `pyrite doctor` lists what's left. `pyrite open` walks through the same setup a section at a time, "
+                  "on the dashboard's Profile tab.\nKeep the workspace private."
                 + ("" if git else f' A private git repository of its own is a good home for it: `pyrite init "{folder}" --git` '
                                   "makes it one, once it's the workspace in use."))
     return told
