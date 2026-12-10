@@ -151,3 +151,31 @@ class CitationsArentPrinted(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EndToEnd(support.ClaudeRun):
+    """Binding as a person meets it: a workspace whose facts.md has ids, and a draft checked from its folder. The demo
+    keeps a fact bank without ids, so this is where binding runs end to end."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = support.mock.patch.object(checks, "ROOT", self.root)  # The assay reads this workspace's sources.
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        (self.root / "profile" / "facts.md").write_text(FACTS, encoding="utf-8")
+
+    def binding_errors(self, resume: str) -> list[str]:
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        found = checks.check_application(self.folder, CFG, "Acme", "Principal Engineer")
+        return [e for e in found["errors"] if "cite" in e or "fact" in e]
+
+    def test_a_cited_draft_passes_and_a_real_number_on_the_wrong_claim_blocks(self):
+        self.assertEqual(self.binding_errors(cite_all(self.draft)), [])
+        uncited = self.binding_errors(self.draft)
+        self.assertTrue(any("no fact cited" in e for e in uncited), uncited)
+        wrong = self.binding_errors(cite_all(self.draft) + "- Managed a team of 212 engineers. [#team]\n")
+        self.assertTrue(any("[#team]" in e and "212" in e for e in wrong), wrong)
+
+    def test_without_ids_the_same_wrong_claim_gets_past_binding(self):
+        (self.root / "profile" / "facts.md").write_text(PLAIN_FACTS, encoding="utf-8")
+        self.assertEqual(self.binding_errors(self.draft + "- Managed a team of 212 engineers.\n"), [])
