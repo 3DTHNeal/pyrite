@@ -521,6 +521,32 @@ class Command(Tmp):
         steps.fill_from_resume("test")
         self.assertEqual(profile.read("facts").replace("\r\n", "\n"), written)
 
+    def test_education_you_typed_is_kept_when_a_resume_is_imported(self):
+        # A Timeline with labeled lines but no employers yet: the import adds the roles and leaves the lines alone.
+        self.blank_workspace()
+        self.typed = "- **Education:** M.S. Statistics, 2019\n- **Certifications:** PMP, 2020\n"
+        facts = profile.read("facts")
+        eol = "\r\n" if "\r\n" in facts else "\n"
+        at = facts.index("## Achievements")
+        profile.write({"facts": facts[:at] + self.typed.replace("\n", eol) + eol + facts[at:], "resume": MESSY_MARKDOWN},
+                      profile.versions(), "test")
+        steps.fill_from_resume("test")
+        written = profile.read("facts").replace("\r\n", "\n")
+        self.assertIn(self.typed, written)
+        self.assertNotIn("B.S. Computer Science", written)
+        self.assertIn("**Globex Corporation,**", written)
+
+    def test_only_top_level_education_bullets_become_lines(self):
+        self.blank_workspace()
+        resume = MESSY_MARKDOWN + "  - Dean's list, GPA 3.9\n- Minor in Mathematics\n"
+        profile.write({"resume": resume}, profile.versions(), "test")
+        steps.fill_from_resume("test")
+        written = profile.read("facts").replace("\r\n", "\n")
+        self.assertIn("**Globex Corporation,**", written)
+        self.assertIn("- **Education:** Minor in Mathematics\n", written)
+        # A line under a bullet belongs to it, and isn't a fact of its own.
+        self.assertNotIn("Dean's list", written)
+
     def test_a_resume_with_no_education_writes_no_labeled_lines(self):
         self.blank_workspace()
         resume = MESSY_MARKDOWN.split("## Education")[0]

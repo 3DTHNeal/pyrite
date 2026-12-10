@@ -4,7 +4,9 @@
 # if it's down, replaces it if it has hung, and opens it in your browser. The dashboard keeps going after this window
 # closes. The workspace comes from PYRITE_HOME or .pyrite-home, and the port from port under [dashboard] in
 # search.toml (8787 if unset). With no workspace yet, the dashboard opens on making one. See docs/setup.md.
-cd "$(dirname "$0")" || exit 1
+# Started through a link, such as one on the desktop, it works in the folder it lives in, not the link's.
+here="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+cd "$(dirname "$here")" || exit 1
 
 # Anything said before closing stays on screen until Return, since a double-click's window closes with the script.
 stop() {
@@ -19,30 +21,35 @@ open_pyrite() {
     exit 0
 }
 
-[ -x .venv/bin/python ] && open_pyrite
+[ -f tools/pyrite.py ] || stop "Pyrite.sh has to stay in Pyrite's own folder, beside tools/. Start it from there."
 
-# A fresh clone has no venv yet, so the first start makes one, with nothing to type.
+# A venv with what Pyrite needs is ready. One without, such as one whose install was cut short, is made again.
+[ -x .venv/bin/python ] && .venv/bin/python -c "import docx" >/dev/null 2>&1 && open_pyrite
+rm -rf .venv
+
 echo "Setting Pyrite up in this folder for the first time. This takes a minute or two, and only happens once."
-# The newest by name first, since python3 can be an older one, as the stand-in a new Mac has is.
+# The first new enough Python, newest by name first, since python3 can be an older one, as the stand-in on a new Mac is.
 python=""
-for name in python3.14 python3.13 python3.12 python3.11 python3 python; do
-    if command -v "$name" >/dev/null 2>&1; then
+found=""
+for name in python3.15 python3.14 python3.13 python3.12 python3.11 python3 python; do
+    command -v "$name" >/dev/null 2>&1 || continue
+    found="$name"
+    if "$name" -c "import sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1; then
         python="$name"
         break
     fi
 done
-[ -n "$python" ] || stop "Pyrite needs Python 3.11 or newer, and this computer has none Pyrite could find." \
-    "Install it from https://www.python.org/downloads/, then start Pyrite again. See docs/setup.md."
+get="Install it from https://www.python.org/downloads/, then start Pyrite again. See docs/setup.md."
+[ -n "$found" ] || stop "Pyrite needs Python 3.11 or newer, and this computer has none Pyrite could find." "$get"
+[ -n "$python" ] || stop "Pyrite needs Python 3.11 or newer, and the newest this computer has is older." "$get"
+if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+    venv_help="$get"
+else
+    venv_help="On Debian or Ubuntu, install python3-venv first. Then start Pyrite again. See docs/setup.md."
+fi
 "$python" -m venv .venv && [ -x .venv/bin/python ] || {
     rm -rf .venv
-    stop "Pyrite couldn't make its venv with $python, as it says above. On Debian or Ubuntu, install python3-venv." \
-        "Then start Pyrite again. See docs/setup.md."
-}
-# Taken away again, so the next start tries afresh once a newer Python is installed.
-.venv/bin/python -c "import sys; sys.exit(sys.version_info < (3, 11))" || {
-    rm -rf .venv
-    stop "Pyrite needs Python 3.11 or newer, and the newest this computer has is older." \
-        "Install a newer one from https://www.python.org/downloads/, then start Pyrite again. See docs/setup.md."
+    stop "Pyrite couldn't make its venv with $python, as it says above." "$venv_help"
 }
 .venv/bin/python -m pip install --disable-pip-version-check -q -r tools/requirements.txt || {
     rm -rf .venv

@@ -8,5 +8,7 @@ Type=oneshot
 WorkingDirectory=%h/pyrite
 # The same run as Run now on the dashboard. It needs Claude Code installed and signed in as you, and it waits while
 # another writing run is going.
+# A user unit's PATH leaves out ~/.local/bin, where Claude Code's installer puts it.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/pyrite/.venv/bin/python tools/pyrite.py run
 Nice=10

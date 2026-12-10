@@ -380,7 +380,12 @@ def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]
             if len(employer["roles"]) == 1 and not employer["roles"][0]["start"]:
                 employer["roles"][0].update(start=employer["start"], end=employer["end"])
         if employers:
-            fill("history", {"employers": employers, "other": _labeled_lines(texts["resume"])}, "the Timeline")
+            edits: dict[str, Any] = {"employers": employers}
+            # Education or certifications already in the Timeline are yours, so they're left as they are: the
+            # drafter takes `other` as the whole list, and would drop any line it doesn't hold.
+            if not factsdoc.Doc(texts["facts"]).timeline(profile.known_titles(_config(texts["config"])))[1]:
+                edits["other"] = _labeled_lines(texts["resume"])
+            fill("history", edits, "the Timeline")
     return texts["facts"], filled, failed
 
 
@@ -397,8 +402,13 @@ def _labeled_lines(resume: str) -> list[dict[str, str]]:
         if stripped.startswith("#"):
             heading = stripped.lstrip("#").strip()
             label = heading if stripped.startswith("## ") and LABELED_SECTION.fullmatch(heading) else ""
-        elif label and stripped[:2] in ("- ", "* ") and stripped[2:].strip():
-            found.append({"label": label, "text": stripped[2:].strip()})
+        # Only a top-level bullet: one indented under it is a detail of that line, such as honours, and each claim
+        # still goes into the facts by hand.
+        elif label and row[:2] in ("- ", "* ") and row[2:].strip():
+            try:
+                found.append({"label": label, "text": _one_line(row[2:], "A line")})
+            except ValueError:
+                continue  # Left for Work history, rather than keeping the roles out of the Timeline with it.
     return found
 
 

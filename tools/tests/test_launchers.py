@@ -24,9 +24,16 @@ if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
     exit 0
 fi
 if [ "$1" = "-c" ]; then
+    case "$2" in
+        *"import docx"*) [ -e "$here/../installed" ] && exit 0; exit 1 ;;
+    esac
+    [ "$(basename "$0")" = "${FAKE_OLD_NAME:-none}" ] && exit 1
     exit "${FAKE_VERSION_OLD:-0}"
 fi
 echo "run $*" >> "$log"
+if [ "$2" = "pip" ] && [ "${FAKE_EXIT:-0}" = 0 ]; then
+    : > "$here/../installed"
+fi
 exit "${FAKE_EXIT:-0}"
 """
 
@@ -41,12 +48,13 @@ class Launcher(unittest.TestCase):
         for name in ("Pyrite.sh", "Pyrite.command"):
             shutil.copy2(CODE_ROOT / name, self.code / name)
         (self.code / "tools" / "requirements.txt").write_text("python-docx\n", encoding="utf-8")
+        (self.code / "tools" / "pyrite.py").write_text("", encoding="utf-8")
         self.bin = Path(tmp.name) / "bin"
         self.bin.mkdir()
         self.calls = Path(tmp.name) / "calls.txt"
         self.calls.touch()
         # The tools a script this small uses, and nothing else from this computer, so no real Python is found.
-        for tool in ("sh", "dirname", "mkdir", "cp", "chmod", "rm", "cat", "pwd"):
+        for tool in ("sh", "dirname", "basename", "mkdir", "cp", "chmod", "rm", "cat", "pwd", "readlink", "uname"):
             found = shutil.which(tool, path=os.pathsep.join(("/bin", "/usr/bin"))) or shutil.which(tool)
             if found:
                 os.symlink(found, self.bin / tool)
@@ -63,7 +71,7 @@ class Launcher(unittest.TestCase):
         return result.returncode, result.stdout + result.stderr, self.calls.read_text(encoding="utf-8").splitlines()
 
     def test_both_launchers_are_executable(self):
-        for name in ("Pyrite.sh", "Pyrite.command"):
+        for name in ("Pyrite.sh", "Pyrite.command", "Pyrite.desktop"):
             self.assertTrue(os.access(CODE_ROOT / name, os.X_OK), f"{name} needs its executable bit for a double-click")
 
     def test_a_first_start_makes_the_venv_installs_and_opens(self):
@@ -97,6 +105,34 @@ class Launcher(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertEqual(calls[-1], "run tools/pyrite.py open")
 
+    def test_an_older_python3_is_passed_over_for_a_newer_one(self):
+        self.python("python3")
+        self.python("python3.12")
+        code, said, calls = self.launch(FAKE_OLD_NAME="python3")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(calls[-1], "run tools/pyrite.py open")
+
+    def test_an_install_cut_short_is_made_again(self):
+        # Closing the window during pip leaves a venv with nothing installed, which the next start finishes.
+        self.python()
+        self.launch()
+        (self.code / ".venv" / "installed").unlink()
+        self.calls.write_text("", encoding="utf-8")
+        code, said, calls = self.launch()
+        self.assertEqual(code, 0, said)
+        self.assertIn("-m pip install", " ".join(calls))
+        self.assertEqual(calls[-1], "run tools/pyrite.py open")
+
+    def test_started_through_a_link_it_works_in_the_folder_it_lives_in(self):
+        self.python()
+        link = self.bin / "Pyrite.sh"
+        os.symlink(self.code / "Pyrite.sh", link)
+        result = subprocess.run([str(link)], cwd=self.bin, capture_output=True, text=True, timeout=30,
+                                stdin=subprocess.DEVNULL, env={"PATH": str(self.bin), "CALLS": str(self.calls), "HOME": str(self.bin)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.code / ".venv").exists())
+        self.assertFalse((self.bin / ".venv").exists())
+
     def test_no_python_says_where_to_get_one_and_changes_nothing(self):
         code, said, calls = self.launch()
         self.assertEqual(code, 1)
@@ -125,6 +161,7 @@ class Launcher(unittest.TestCase):
         self.launch()
         code, said, calls = self.launch(FAKE_EXIT="2")
         self.assertEqual(code, 1)
+        self.assertIn("couldn't open", said)
         self.assertTrue((self.code / ".venv" / "bin" / "python").exists())
 
     def test_the_desktop_file_starts_the_launcher_beside_it(self):
@@ -150,6 +187,8 @@ class SystemdUnits(unittest.TestCase):
         self.assertIn("tools/pyrite.py run", service)
         self.assertIn("Type=oneshot", service)
         self.assertIn("OnCalendar=*-*-* 07:00:00", timer)
+        # A user unit's PATH has no ~/.local/bin, where Claude Code's installer puts it.
+        self.assertIn("%h/.local/bin", service)
         self.assertIn("Persistent=true", timer)
         pan = (units / "pyrite-sweep.timer").read_text(encoding="utf-8")
         self.assertIn("OnCalendar=*-*-* 05:15:00", pan)

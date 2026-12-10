@@ -303,17 +303,19 @@ class FirstRun(unittest.TestCase):
 
         def look(page, base):
             covered = {}
-            for width in (1180, 1300, 1366):
+            for width in (1101, 1180, 1300, 1366):
                 page.set_viewport_size({"width": width, "height": 900})
                 page.goto(f"{base}/#profile/history")
                 page.wait_for_selector(".profile-role input")
                 covered[width] = page.evaluate("""() => {
                     const main = document.querySelector('.profile-main').getBoundingClientRect();
+                    const outside = (e, box) => e.getBoundingClientRect().right > box.getBoundingClientRect().right + 1;
                     return [...document.querySelectorAll('.profile-main button, .profile-main input')]
-                      .filter((e) => e.offsetParent && e.getBoundingClientRect().right > main.right + 1).length; }""")
+                      .filter((e) => e.offsetParent && (e.getBoundingClientRect().right > main.right + 1
+                        || (e.closest('.profile-employer') && outside(e, e.closest('.profile-employer'))))).length; }""")
             return covered
 
-        self.assertEqual(self.browse(look), {1180: 0, 1300: 0, 1366: 0})
+        self.assertEqual(self.browse(look), {1101: 0, 1180: 0, 1300: 0, 1366: 0})
 
 
 if __name__ == "__main__":
