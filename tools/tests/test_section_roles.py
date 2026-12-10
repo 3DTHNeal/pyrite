@@ -6,6 +6,7 @@ import tempfile
 import tomllib
 import unittest
 import unittest.mock as mock
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -426,8 +427,11 @@ class RolesForm(support.ProfileSection):
     def test_what_the_filters_would_never_take_is_pointed_out(self):
         form = self.roles_form()
         self.track(form, "Technical program and product")["titles"] += ["sales engineer", "software program manager"]
-        notes = self.draft("roles", form)["notes"]
-        self.assertTrue(any("“sales engineer” has 'sales' in it" in note for note in notes), notes)
+        result = self.draft("roles", form)
+        notes = result["notes"]
+        # A title Never these titles drops comes with the pattern, which the page offers to take off there and then.
+        self.assertEqual(result["preview"]["blocked"],
+                         [{"title": "sales engineer", "pattern": "sales", "track": "Technical program and product"}])
         self.assertTrue(any(note.startswith("Engineering leadership takes “software program manager” first") for note in notes), notes)
         self.assertTrue(any("pyrite rescore" in note for note in notes))
 
@@ -546,3 +550,145 @@ class RolesForm(support.ProfileSection):
             prospects = self.draft("roles", form)["preview"]["prospects"]
         self.assertEqual((prospects["total"], prospects["changed"]), (0, True))
         self.assertFalse((self.root / "data" / "none.db").exists())
+
+
+class TitleGroups(support.ProfileSection):
+    """Never these titles, offered in groups to tick, and a title the filters would drop offered with the pattern to
+    take off (#214)."""
+
+    UNRELATED = ("Senior Software Engineer", "Data Engineer", "Internal Tools Engineer", "Product Manager",
+                 "Staff Firmware Engineer", "Linux Driver Engineer", "Server Platform Engineer", "Clinical Data Engineer",
+                 "Hosting Engineer", "Director of Engineering", "Site Reliability Engineer", "Data Warehouse Engineer",
+                 "Data Engineer, Retail Analytics", "Software Development Engineer, Pharmacy", "ML Engineer, Dental Imaging",
+                 "Marketing Data Engineer", "Software Engineer, Customer Success Platform", "Courier Platform Backend Engineer",
+                 "Senior Data Warehouse Developer", "Backend Engineer, Teaching Tools", "Payments Engineer, Sales Platform")
+
+    def test_each_group_is_offered_with_whether_its_all_there(self):
+        groups = self.view["roles"]["title_groups"]
+        labels = [group["label"] for group in groups]
+        self.assertIn("Not sales or marketing", labels)
+        self.assertIn("Not healthcare", labels)
+        for group in groups:
+            self.assertEqual(group["on"], all(p in self.view["roles"]["exclude_titles"] for p in group["patterns"]), group)
+        # A blank workspace starts with the internships group, so it shows as ticked.
+        interns = next(group for group in groups if group["id"] == "interns")
+        self.assertEqual(interns["patterns"], workspace.BLANK_SET[0][2])
+
+    def test_each_groups_patterns_catch_its_titles_and_nothing_unrelated(self):
+        for group in roles_section.TITLE_GROUPS:
+            for title in group["examples"]:
+                self.assertTrue(roles_section.try_title(title, {"scoring": {"exclude_titles": group["patterns"]}})["excluded"],
+                                (group["id"], title))
+            for title in self.UNRELATED:
+                self.assertIsNone(roles_section.try_title(title, {"scoring": {"exclude_titles": group["patterns"]}})["excluded"],
+                                  (group["id"], title))
+
+    def test_plurals_are_caught_too(self):
+        for title in ("Registered Nurses", "Cashiers", "Truck Drivers", "Line Cooks", "Salesperson", "Teachers"):
+            caught = [g["id"] for g in roles_section.TITLE_GROUPS
+                      if roles_section.try_title(title, {"scoring": {"exclude_titles": g["patterns"]}})["excluded"]]
+            self.assertTrue(caught, title)
+
+    def test_a_word_added_to_the_list_names_a_title_you_already_want_that_it_drops(self):
+        form = self.roles_form()
+        form["tracks"][0]["titles"].append("robot barista")
+        self.save(self.draft("roles", form))
+        form = self.roles_form()
+        form["exclude_titles"].append("barista")
+        self.assertEqual(self.draft("roles", form)["preview"]["blocked"],
+                         [{"title": "robot barista", "pattern": "barista", "track": form["tracks"][0]["name"]}])
+
+    def test_ticking_a_group_writes_its_patterns_and_they_save(self):
+        group = next(g for g in self.view["roles"]["title_groups"] if g["id"] == "healthcare")
+        self.assertFalse(group["on"])
+        form = self.roles_form()
+        form["exclude_titles"] += [p for p in group["patterns"] if p not in form["exclude_titles"]]
+        self.save(self.draft("roles", form))
+        group = next(g for g in self.view["roles"]["title_groups"] if g["id"] == "healthcare")
+        self.assertTrue(group["on"])
+
+    def test_a_new_title_the_filters_drop_names_the_pattern_to_take_off(self):
+        form = self.roles_form()
+        form["exclude_titles"].append("barista")
+        form["tracks"][0]["titles"].append("robot barista")
+        preview = self.draft("roles", form)["preview"]
+        self.assertEqual(preview["blocked"], [{"title": "robot barista", "pattern": "barista", "track": form["tracks"][0]["name"]}])
+        form["exclude_titles"].remove("barista")
+        self.assertEqual(self.draft("roles", form)["preview"]["blocked"], [])
+
+
+class LeftOut(support.ProfileSection):
+    """A sample of the titles the filters leave out, and which a change would let in (#215)."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "data" / "pyrite.db"
+        path.parent.mkdir()
+        patcher = mock.patch.object(store, "DB_PATH", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with closing(store.connect(path)) as conn:
+            for sid, title, reason in (("1", "Head Gardener", "title"), ("2", "Pastry Chef", "title"),
+                                       ("3", "Principal Firmware Engineer", "location")):
+                conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                             "VALUES ('greenhouse:acme', ?, ?, ?, 'Acme', ?, 'Madison, WI', '')", (sid, reason, store.now(), title))
+            conn.commit()
+
+    def test_the_titles_left_out_are_sampled_and_a_new_title_says_what_it_lets_in(self):
+        left = self.draft("roles", self.roles_form())["preview"]["left_out"]
+        self.assertEqual((left["total"], left["let_in_count"]), (2, 0))
+        self.assertEqual(sorted(row["title"] for row in left["sample"]), ["Head Gardener", "Pastry Chef"])
+        form = self.roles_form()
+        form["tracks"].append({"index": None, "name": "Gardens", "titles": ["gardener"], "patterns": [],
+                               "needs_level": False, "emphasis": ""})
+        left = self.draft("roles", form)["preview"]["left_out"]
+        self.assertEqual([(row["company"], row["title"]) for row in left["let_in"]], [("Acme", "Head Gardener")])
+
+    def test_without_a_database_there_is_no_sample(self):
+        with mock.patch.object(store, "DB_PATH", self.root / "data" / "none.db"):
+            self.assertIsNone(self.draft("roles", self.roles_form())["preview"]["left_out"])
+
+
+class ScoreLimits(support.ProfileSection):
+    """min_score and tailor_min_score under [run], set in Roles you want rather than only in the file (#181)."""
+
+    def test_the_limits_are_shown_and_an_unchanged_pair_writes_nothing(self):
+        roles = self.view["roles"]
+        self.assertEqual((roles["min_score"], roles["tailor_min_score"]), (40, 55))
+        result = self.draft("roles", {**self.roles_form(), "min_score": 40, "tailor_min_score": 55})
+        self.assertEqual((result["changes"], result["count"]), ({}, 0))
+
+    def test_each_limit_changes_its_own_line_and_keeps_its_comment(self):
+        result = self.draft("roles", {**self.roles_form(), "min_score": 30, "tailor_min_score": 45})
+        config = lf(result, "config")
+        self.assertIn("min_score = 30       # below this a posting isn't stored at all\n", config)
+        self.assertIn("\ntailor_min_score = 45\n", config)
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["code"], [])
+        run = tomllib.loads(config)["run"]
+        self.assertEqual((run["min_score"], run["tailor_min_score"]), (30, 45))
+
+    def test_a_lower_limit_shows_in_the_prospects_preview(self):
+        # The preview judges the prospects with the drafted limit, as a rescore would.
+        result = self.draft("roles", {**self.roles_form(), "min_score": 5})
+        self.assertTrue(result["preview"]["prospects"]["changed"])
+
+    def test_a_limit_that_isnt_a_whole_number_from_0_to_100_is_refused(self):
+        for bad in (-1, 101, "forty", True, 4.5, None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.draft("roles", {**self.roles_form(), "min_score": bad})
+
+    def test_a_limit_the_file_holds_as_written_is_sent_back_without_a_refusal(self):
+        # search.toml may hold a limit the field wouldn't take, such as 40.5. Sent back unchanged, it isn't refused, or
+        # nothing in the section could be drafted until it was changed.
+        (self.root / "profile" / "search.toml").write_text(profile.read("config").replace("min_score = 40 ", "min_score = 40.5 ", 1),
+                                                           encoding="utf-8", newline="")
+        self.load()
+        result = self.draft("roles", {**self.roles_form(), "min_score": 40.5, "tailor_min_score": 55})
+        self.assertEqual(result["changes"], {})
+        with self.assertRaises(ValueError):
+            self.draft("roles", {**self.roles_form(), "min_score": 41.5})
+
+    def test_a_draft_limit_under_the_keep_limit_is_pointed_out(self):
+        notes = self.draft("roles", {**self.roles_form(), "min_score": 50, "tailor_min_score": 45})["notes"]
+        self.assertTrue(any("under the 50 a board check keeps" in note for note in notes), notes)

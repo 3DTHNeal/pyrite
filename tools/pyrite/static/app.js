@@ -399,7 +399,7 @@ const FAILING_NAMED = 3;
 // A source as the popover names it: the company, the kind of board, and what went wrong, cut short.
 const sourceLabel = (source) => {
   const kind = (source.source_key || "").split(":")[0];
-  return `${source.company || source.source_key}${kind ? ` (${capitalized(kind)})` : ""}: ${clip(source.last_error, 120)}`;
+  return `${source.company || source.source_key}${kind ? ` (${capitalized(kind)})` : ""}: ${clip(source.said || source.last_error, 120)}`;
 };
 const openSourcesLink = () => h("button", { class: "linkish", type: "button",
   onclick: () => { toggleStatus(false); showTab("sources"); } }, "Open Sources");
@@ -419,10 +419,9 @@ function connectorHelp(help) {
 }
 // What it means when a board's feed says there's no board at its address, under its error on the Sources tab, and the
 // way to Profile › Companies, where it's changed or no longer watched.
-const boardGone = (hint) => h("div", { class: "source-help" },
-  h("p", {}, hint),
-  h("div", { class: "part-actions" },
-    h("button", { class: "btn small", type: "button", onclick: () => profileGo("companies") }, "Open Companies to watch")));
+const toCompanies = () => h("div", { class: "part-actions" },
+  h("button", { class: "btn small", type: "button", onclick: () => profileGo("companies") }, "Open Companies to watch"));
+const boardGone = (hint) => h("div", { class: "source-help" }, h("p", {}, hint), toCompanies());
 
 function renderSweep() {
   const run = state.last_run;
@@ -1192,8 +1191,11 @@ function renderSources() {
     h("tbody", {}, rows.map((r) => h("tr", {},
       h("td", {}, h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
       h("td", {}, r.company),
-      h("td", {}, r.last_error ? `${r.source_key}: ${r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
-        r.gone ? boardGone(r.gone) : null, r.unreachable ? h("p", { class: "source-help" }, r.unreachable) : null),
+      h("td", { title: r.last_error && r.said !== r.last_error ? r.last_error : null },
+        r.last_error ? `${r.source_key}: ${r.said || r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
+        r.gone ? boardGone(r.gone) : null, r.unreachable ? h("p", { class: "source-help" }, r.unreachable) : null,
+        // Every failing board is mended where it's watched. Mail's way to its fix is its own help.
+        r.last_error && r.mend_in_companies && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
       h("td", {}, ago(r.last_ok) || "Never")))));
   renderUsage();
@@ -1400,18 +1402,18 @@ async function loadSettingsStatus(fresh = false) {
 }
 
 // ---- When the daily runs start ----
-// Asked of Task Scheduler when Daily run is drawn, since asking takes a second or two. Each change is confirmed here
+// Asked of Task Scheduler, launchd or systemd when Daily run is drawn, since asking takes a second or two. Each change is confirmed here
 // first: it adds or takes away a task on this computer, though it changes no file and lets no draft say more.
 
-function scheduleRun(run, redraw) {
+function scheduleRun(run, redraw, where) {
   const time = h("input", { type: "time", value: run.time || run.default, "aria-label": `Time for ${run.label.toLowerCase()}` });
   const error = h("p", { class: "error", role: "alert" });
   const send = async (action, button) => {
     const at = time.value;
     const asked = action === "remove"
-      ? `Remove “${run.name}” from Windows Task Scheduler? ${run.label} stops starting by itself until you set it up again.`
-      : run.set ? `Move “${run.name}” in Windows Task Scheduler to ${at} every day?`
-        : `Set up “${run.name}” in Windows Task Scheduler, to start every day at ${at}?`;
+      ? `Remove “${run.name}” from ${where}? ${run.label} stops starting by itself until you set it up again.`
+      : run.set ? `Move “${run.name}” in ${where} to ${at} every day?`
+        : `Set up “${run.name}” in ${where}, to start every day at ${at}?`;
     if (!window.confirm(asked)) return;
     error.textContent = "";
     button.disabled = true;
@@ -1438,16 +1440,16 @@ function scheduleRun(run, redraw) {
   if (remove) remove.addEventListener("click", () => send("remove", remove));
   const state = run.set ? (run.disabled ? pill("bad", "Turned off") : pill("good", "Set up")) : pill("", "Not set up");
   const said = run.set
-    ? (run.disabled ? "Turned off in Task Scheduler, so it doesn't start." : `Starts every day at ${run.time || "the time Task Scheduler has"}.`)
+    ? (run.disabled ? `Turned off in ${where}, so it doesn't start.` : `Starts every day at ${run.time || `the time ${where} has`}.`)
     : "Doesn't start by itself.";
   return h("div", { class: "schedule-run" },
     h("p", { class: "what" }, state, h("span", {}, run.label), h("span", { class: "muted" }, said)),
     h("p", { class: "muted hint" }, run.does),
     run.other_copy ? h("p", { class: "muted hint" }, "It runs another copy of Pyrite. Change time sets it up for this one.") : null,
     run.elsewhere.map((task) => h("p", { class: "fix muted" },
-      `Task Scheduler also has “${task.name}”${task.time ? ` at ${task.time}` : ""}, which does the same and wasn't set up `
+      `${task.name === "crontab" ? "Your crontab also has a line" : `${where} also has “${task.name}”`}${task.time ? ` at ${task.time}` : ""}, which does the same and wasn't set up `
       + `here, so Pyrite leaves it alone. ${run.set ? "With both, it runs twice" : "If you set it up here too, it runs "
-      + "twice"}: keep one, and delete the other in Task Scheduler itself.`)),
+      + "twice"}: keep one, and take the other away yourself.`)),
     h("div", { class: "part-actions" }, time, setUp, remove),
     error);
 }
@@ -1458,14 +1460,12 @@ function schedulePanel() {
   const draw = (found) => {
     fill(box,
       found.why_not ? h("p", { class: found.error ? "error" : "fix muted" }, withCode(found.why_not)) : null,
-      found.available ? found.runs.map((run) => scheduleRun(run, draw)) : null,
-      found.available ? h("p", { class: "muted hint" }, withDocs("Each runs as you, while you're signed in to Windows, "
-        + "with no window. A run missed while the computer was off or asleep starts once it's back. Pyrite changes only "
-        + "these two tasks. On another system, docs/schedule.md says how to schedule them.")) : null,
+      found.available ? found.runs.map((run) => scheduleRun(run, draw, found.scheduler || "the scheduler")) : null,
+      found.available ? h("p", { class: "muted hint" }, withDocs(`${found.note} docs/schedule.md says more.`)) : null,
       again());
   };
   const load = async () => {
-    fill(box, h("p", { class: "muted" }, "Asking Task Scheduler…"));
+    fill(box, h("p", { class: "muted" }, "Asking this computer's scheduler…"));
     try {
       draw(await api("/api/settings/schedule"));
     } catch (err) {
@@ -1759,7 +1759,7 @@ function skillsSummary(match) {
     h("p", {}, h("strong", {}, `Your fact bank has ${match.have.length} of ${match.have.length + match.gaps.length}`),
       h("span", { class: "muted" }, " of the skills it wants, by word match.")),
     h("div", { class: "signals" }, match.have.map((name) => pill("good", name, "Found in your fact bank")),
-      match.gaps.map((name) => pill("muted", name, "Not in your fact bank. If it's true of you, add it on the Facts tab."))));
+      match.gaps.map((name) => pill("muted", name, "Not in your fact bank. If it's true of you, add it under Achievements on the Profile tab."))));
 }
 
 // An industry is a card that opens to edit. Closed, it shows what's saved in one line.
@@ -1989,13 +1989,21 @@ function dealbreakersSection() {
 function pickSettingsSection() {
   const sections = [...document.querySelectorAll("#settings-form .settings-section")];
   if (!sections.length) return settingsAt;
-  const shown = sections.find((section) => section.dataset.section === settingsAt) || sections[0];
+  const named = sections.find((section) => section.dataset.section === settingsAt) || addressMatch(settingsAt, sections.map((section) => ({
+    id: section.dataset.section, label: document.querySelector(`#settings-form .subnav button[data-section="${section.dataset.section}"]`)?.textContent || "",
+    section })))?.section;
+  // Only while Settings is on show: its data can come back after you've moved on.
+  if (settingsAt && !named && tabs.some((t) => t.dataset.tab === "settings" && t.getAttribute("aria-current") === "page")) {
+    addressMissed(settingsAt, "the first section of Settings");
+  }
+  const shown = named || sections[0];
   sections.forEach((section) => { section.hidden = section !== shown; });
   document.querySelectorAll("#settings-form .subnav button").forEach((button) => {
     if (button.dataset.section === shown.dataset.section) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   settingsAt = shown === sections[0] ? "" : shown.dataset.section;
+  addressSettle("settings", settingsAt);
   return settingsAt;
 }
 
@@ -2040,105 +2048,6 @@ async function loadSettings() {
 function reloadSettings() {
   if (dirtyParts.size && !window.confirm("Discard the changes you haven't saved?")) return;
   loadSettings();
-}
-
-// ---- Facts ----
-// What a resume may claim. One section is edited at a time, and the server keeps the file from before each save.
-
-let facts = null;
-let factsOpen = false;
-const APPROVES_NOTHING = /^## (do not use|unsupported)/i;
-
-// The top of the file, then one piece per "## " heading. Joined back together they are the file.
-const factsPieces = (file) => (file.key === "facts" ? file.text.split(/^(?=## )/m) : [file.text]);
-
-function factsEditor(file, initial, rebuild) {
-  factsOpen = true;
-  document.querySelectorAll(".facts-edit").forEach((button) => { button.disabled = true; });
-  const area = h("textarea", { class: "facts-area", rows: String(Math.min(28, Math.max(5, initial.split("\n").length + 2))) });
-  area.value = initial;
-  const error = h("p", { class: "error", role: "alert" });
-  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
-    error.textContent = "";
-    const body = { file: file.key, version: file.version, text: rebuild(area.value) };
-    const saved = (data) => { facts = data; renderFacts(); };
-    try {
-      saved(await api("/api/facts", body));
-    } catch (err) {
-      if (err.status !== 428) {
-        error.textContent = err.message;
-        return;
-      }
-      // Approving a term or unlisting a "Do not use" item: confirm with the code before it's saved.
-      save.disabled = true;
-      area.readOnly = true;
-      const prompt = codePrompt(err.data,
-        async (requestId, code) => saved(await api("/api/facts", { ...body, request_id: requestId, code })),
-        () => { prompt.remove(); save.disabled = false; area.readOnly = false; area.focus(); });
-      box.append(prompt);
-    }
-  } }, "Save");
-  const cancel = h("button", { class: "btn", type: "button", onclick: renderFacts }, "Cancel");
-  const box = h("div", { class: "facts-editing" }, area, h("div", { class: "part-actions" }, save, cancel), error);
-  setTimeout(() => area.focus(), 0);
-  return box;
-}
-
-function factsSection(file, pieces, index) {
-  const piece = pieces[index];
-  const heading = (piece.match(/^## (.*)$/m) || [])[1];
-  const text = (heading ? piece.replace(/^## .*\n?/, "") : piece).trim();
-  const body = h("div", { class: "prose facts-text" }, text || "Nothing here yet.");
-  const box = h("div", { class: "facts-section" });
-  const edit = h("button", { class: "btn facts-edit", type: "button", onclick: () => {
-    body.replaceWith(factsEditor(file, piece.trimEnd(), (changed) => {
-      const next = [...pieces];
-      next[index] = changed.trim() ? `${changed.trimEnd()}\n\n` : "";
-      return next.join("");
-    }));
-  } }, "Edit");
-  box.append(
-    h("div", { class: "facts-head" },
-      file.key === "facts" ? h("h3", {}, heading || "Top of the file") : null,
-      APPROVES_NOTHING.test(piece) ? pill("warn", "Approves nothing", "The assay never treats this section as a source. To block one of these by name, it also has to be listed under [guard] in profile/search.toml.") : null,
-      facts.editable ? edit : null),
-    body);
-  return box;
-}
-
-function factsPanel(file) {
-  const pieces = factsPieces(file);
-  const hint = file.key === "facts"
-    ? "The source of truth for every draft. Numbers and terms a resume uses have to appear here."
-    : "One per line: specialist terms that are true of you but aren't named in the fact bank. A line starting with # is a comment, which approves nothing.";
-  const panel = h("div", { class: "panel facts-file" }, h("h2", {}, file.title), h("p", { class: "muted hint" }, `${file.path}. ${hint}`));
-  pieces.forEach((piece, index) => { if (piece.trim() || pieces.length === 1) panel.append(factsSection(file, pieces, index)); });
-  if (file.key === "facts" && facts.editable) {
-    const add = h("button", { class: "btn facts-edit", type: "button", onclick: () => {
-      add.replaceWith(factsEditor(file, "## New section\n- ", (changed) => `${file.text.trimEnd()}\n\n${changed.trimEnd()}\n`));
-    } }, "Add a section");
-    panel.append(add);
-  }
-  return panel;
-}
-
-function renderFacts() {
-  factsOpen = false;
-  fill($("facts-view"),
-    h("p", { class: "muted" }, facts.editable
-      ? "What a resume may claim. The assay reads these files as they stand each time it checks a draft, and History on the Profile tab keeps the version before each save, so it can be put back."
-      : "What a resume may claim. This is the demo's fictional candidate, so it can't be changed here."),
-    facts.files.map(factsPanel));
-}
-
-async function loadFacts() {
-  try {
-    facts = await api("/api/facts");
-    renderFacts();
-    $("facts-error").textContent = "";
-  } catch (err) {
-    $("facts-error").textContent = err.message;
-  }
 }
 
 // ---- Runs you start yourself ----
@@ -2314,7 +2223,7 @@ function followRestart(fresh) {
     return false;
   }
   if (fresh.server === pageServer || updateGoing || setupGoing) return false;
-  if (dirtyParts.size || factsOpen || drafts.size || profilePending || document.querySelector("dialog[open]")) return false;
+  if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending || document.querySelector("dialog[open]")) return false;
   if (fresh.code && pageCode && fresh.code !== pageCode) {
     const said = `The dashboard restarted on newer code, from ${pageCode} to ${fresh.code}, so the page reloaded.`;
     try { sessionStorage.setItem(UPDATED, said); } catch (err) { /* The toast after the reload is a nicety. */ }
@@ -2489,7 +2398,8 @@ function frozenBlock(job) {
     h("p", {}, changed.length
       ? `${changed.join(", ")} no longer match the copy kept when you applied. The sent copies below are the record; the files in the folder are not what the company has.`
       : links.length ? "The copies below are what went out. The folder's documents aren't rebuilt or refreshed any more; a new application gets a new job."
-        : "No copy of the sent documents is on record for this job, so the folder's files may not match what the company has."),
+        : !job.app_folder ? "It has no application folder, so Pyrite has no copy of what was sent."
+          : "No copy of the sent documents is on record for this job, so the folder's files may not match what the company has."),
     known.length ? h("p", { class: "muted" }, `${known.join(", ")} changed after sending, and you said that's fine. The sent copies are still the record.`) : null,
     gotIt ? h("div", { class: "row" }, gotIt) : null,
     links.length ? h("div", { class: "row" }, links) : null);
@@ -2561,6 +2471,15 @@ let nav = [];
 let navAdvance = false;
 let toastTimer = null;
 
+// A message sits above a bar pinned to the bottom of the window, such as setup's Back and Continue, never over its
+// buttons. At 1024 pixels that bar wraps to two rows, and Continue sat under "Saved." for its ten seconds.
+function toastClear() {
+  const box = $("toast");
+  const bar = [...document.querySelectorAll(".profile-foot")].find((el) => el.getClientRects().length);
+  const top = bar ? bar.getBoundingClientRect().top : window.innerHeight;
+  box.style.bottom = top > 0 && top < window.innerHeight ? `${window.innerHeight - top + 12}px` : "";
+}
+
 function toast(text, undo) {
   const box = $("toast");
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
@@ -2573,6 +2492,8 @@ function toast(text, undo) {
     await refresh();
   } }, "Undo") : null);
   box.hidden = false;
+  toastClear();
+  requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { box.hidden = true; }, 10000);
 }
@@ -2807,6 +2728,17 @@ function mailFold(text) {
 const REPLY_LOOKS = { rejection: "looks like a rejection", response: "looks like a response" };
 
 // The sender and subject come from whoever sent the mail, so they stay plain text.
+// A matched email's line as inbox.py stores it ends "Date: 2026-12-08 10:18 UTC". The line is also what a later match
+// is told apart by, so it's stored as it is and only shown with the time where you are, as every other date here is.
+function replyDetailShown(line) {
+  const found = /^(.*\| Date: )(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC$/s.exec(line || "");
+  if (!found) return line || "";
+  const when = new Date(`${found[2]}T${found[3]}:00Z`);
+  if (Number.isNaN(when.getTime())) return line;
+  const year = when.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return found[1] + when.toLocaleString(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
+}
+
 function replyBlock(job) {
   const reply = job.possible_reply;
   if (!reply) return null;
@@ -2819,7 +2751,7 @@ function replyBlock(job) {
     : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
-    h("p", { class: "reply-detail" }, reply.detail),
+    h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),
     reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null,
     h("p", {}, `An automatic match on the sender and company${looks ? ", and a guess at what it says from its words" : ""}, which changes nothing by itself. `
       + `Read the email, then update the status if it's real.${more}`),
@@ -2849,11 +2781,9 @@ function checkBlock(job) {
     const uses = job.frozen ? "The resume sent uses" : "The resume uses";
     blocks.push(h("p", { class: "muted" }, `${uses} ${pct}% of the skill terms in this posting.${job.frozen ? "" : missing}${band}`));
   }
-  const built = result.sent_drafter || result.drafter;
-  if (built && Object.keys(built).length) {
-    const versions = [...new Set(Object.values(built))].sort().join(" and ");
-    blocks.push(h("p", { class: "muted" }, job.frozen ? `Sent with drafter ${versions}. What was sent is the record, so it isn't rebuilt.`
-      : `Documents built by drafter ${versions}.`));
+  // The drafter is worth naming only when it's an older one. Before sending, the warning to rebuild already says so.
+  if (job.frozen && (job.older_drafter || []).length) {
+    blocks.push(h("p", { class: "muted" }, `Sent with drafter ${job.older_drafter.join(" and ")}. What was sent is the record, so it isn't rebuilt.`));
   }
   return blocks;
 }
@@ -2905,9 +2835,11 @@ async function startPrep(job) {
   }
 }
 
+// Shown on any job you've heard back from. One it can't be written for, such as one with no folder, is greyed with why.
 function prepButton(job) {
   if (!job.can_prep) return null;
-  return h("button", { class: "btn", type: "button", disabled: prepping(job) || inDemo(), title: demoTitle(), onclick: () => startPrep(job) },
+  return h("button", { class: "btn", type: "button", disabled: prepping(job) || inDemo() || Boolean(job.prep_blocked),
+    title: job.prep_blocked || demoTitle(), onclick: () => startPrep(job) },
     prepping(job) ? "Writing interview prep…" : job.prep_file ? "Redo interview prep" : "Interview prep");
 }
 
@@ -3070,7 +3002,7 @@ async function openJob(id, list, advance = false) {
   nextUnsaved();
   const href = safeHref(job.url);
 
-  const facts = [["Status", job.status.replaceAll("_", " ")], ["Location", job.location || "Not stated"], ["Pay", job.comp],
+  const facts = [["Status", statusName(job.status)], ["Location", job.location || "Not stated"], ["Pay", job.comp],
     ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], ["Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
@@ -3128,7 +3060,7 @@ async function openJob(id, list, advance = false) {
     job.freshness_reasons.length ? h("div", {}, h("h3", {}, `Why its priority is ${job.rank}`), h("p", { class: "muted" }, [`Score ${job.score}`, ...job.freshness_reasons].join(" · "))) : null,
     job.description ? h("div", {}, h("h3", {}, "Posting"), h("div", { class: "prose" }, job.description)) : null,
     h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-      h("time", {}, shortDate(e.ts)), e.kind.replaceAll("_", " "), e.detail ? h("span", { class: "detail" }, e.detail) : null)))),
+      h("time", {}, shortDate(e.ts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
   );
   $("drawer").hidden = false;
   $("scrim").hidden = false;
@@ -3212,6 +3144,9 @@ const statusName = (status) => {
   if (column) return column.title;
   return status === "new" ? "Prospect" : capitalized(String(status || "").replaceAll("_", " "));
 };
+
+// What an event in a job's timeline was, in words: the server sends each with its label, from words.EVENT_NAMES.
+const eventName = (e) => e.label || capitalized(String(e.kind || "").replaceAll("_", " "));
 
 // Everything the box can go to. A button the top bar can't press now, such as a run that's going, is left out.
 function paletteEntries() {
@@ -3489,6 +3424,14 @@ function industrySummary(industry) {
   ].filter(Boolean).join(" · ");
 }
 
+// Where the Industries tab's numbers are for, each place said as its own, since a metro's name has a comma in it:
+// " in Springfield, IL, in Illinois and in the United States". Empty when there's none.
+function industriesPlace(m) {
+  const places = [m.metro, m.state, m.us ? "the United States" : null].filter(Boolean).map((place) => `in ${place}`);
+  if (!places.length) return "";
+  return ` ${places.length > 1 ? `${places.slice(0, -1).join(", ")} and ${places[places.length - 1]}` : places[0]}`;
+}
+
 function renderIndustries() {
   const data = industryData;
   const view = $("industries-view");
@@ -3496,10 +3439,10 @@ function renderIndustries() {
     return fill(view, h("p", { class: "muted" }, "You don't follow any industries yet. Add them under Settings, in Cities and industries, and they'll show here."));
   }
   const m = data.market;
-  const place = [m.metro, m.state, m.us ? "the United States" : null].filter(Boolean).join(", ");
+  const place = industriesPlace(m);
   fill(view,
     h("div", { class: "settings-intro" },
-      h("p", { class: "muted" }, `How each industry you follow is doing${place ? ` in ${place}` : ""}: what Pyrite has seen, the official employment numbers, and an outlook Claude researches when you ask.`),
+      h("p", { class: "muted" }, `How each industry you follow is doing${place}: what Pyrite has seen, the official employment numbers, and an outlook Claude researches when you ask.`),
       h("button", { class: "btn", type: "button", onclick: loadIndustries }, "Reload")),
     data.problems.map((problem) => h("p", { class: "alert" }, problem)),
     m.us && !m.metro && !m.state ? h("p", { class: "muted" }, "To see local numbers beside the national ones, add your state and metro area under [market] in profile/search.toml.") : null,
@@ -3550,11 +3493,13 @@ async function loadWorkSearch() {
 const activities = (n) => `${n} ${n === 1 ? "activity" : "activities"}`;
 const weekRange = (w) => `${dayName(w.start)} to ${dayName(w.end)}`;
 
-// How a week stands, as a few words: "3 of 5 activities, 1 of 2 with employers, 2 of 1 not with employers".
+// How a week stands, as a few words: "3 of 5 activities, 1 of 2 with employers, 0 of 1 not with employers". Past what
+// the rule asks, "6 of 5" would read as a mistake, so it says "6 activities (5 needed)", as worksearch.week_line does.
 function weekLine(w) {
-  const done = w.needed ? `${w.count} of ${activities(w.needed)}` : activities(w.count);
-  return done + (w.contacts_needed ? `, ${w.contacts} of ${w.contacts_needed} with employers` : "")
-    + (w.others_needed ? `, ${w.others} of ${w.others_needed} not with employers` : "");
+  const part = (count, needed, what) => (count > needed ? `${count} ${what} (${needed} needed)` : `${count} of ${needed} ${what}`);
+  const done = !w.needed ? activities(w.count) : w.count > w.needed ? `${activities(w.count)} (${w.needed} needed)` : `${w.count} of ${activities(w.needed)}`;
+  return done + (w.contacts_needed ? `, ${part(w.contacts, w.contacts_needed, "with employers")}` : "")
+    + (w.others_needed ? `, ${part(w.others, w.others_needed, "not with employers")}` : "");
 }
 
 // How the rule splits the week's activities: ", 2 of them with employers and 1 not".
@@ -3932,6 +3877,34 @@ function helpSection(at) {
 
 // ---- Wiring ----
 
+// An address's word as a name to match: "Work search", "work_search" and "WORK-SEARCH" all read "work-search".
+const addressWord = (text) => String(text || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+// The one of `places`, each { id, label }, that an address names: by its id or its label, or by a word its label starts
+// with or holds when only one place's does, as #prospects finds Prospects, #settings/daily finds Daily run and
+// #profile/name finds Name and contact. Null when none does, or several do.
+function addressMatch(word, places) {
+  const key = addressWord(word);
+  if (!key) return null;
+  const exact = places.find((p) => addressWord(p.id) === key || addressWord(p.label) === key);
+  if (exact) return exact;
+  const some = places.filter((p) => addressWord(p.label).startsWith(key) || addressWord(p.label).split("-").includes(key));
+  return some.length === 1 ? some[0] : null;
+}
+
+// Once a section is looked up, which for Profile and Settings waits for their data, the address names it as it's
+// called, so a reload or a bookmark comes back to it.
+function addressSettle(tab, section) {
+  if (openJobId || !tabs.some((t) => t.dataset.tab === tab && t.getAttribute("aria-current") === "page")) return;
+  const hash = `#${tab}${section ? `/${section}` : ""}`;
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+}
+
+// An address that named something the page doesn't have says so, rather than showing something else without a word.
+function addressMissed(word, shown) {
+  toast(`There's nothing called “${word}” here, so this is ${shown}.`);
+}
+
 // The views are named in the rail. Each is still called a tab in the code and the address, as it was.
 const tabs = [...document.querySelectorAll(".rail-nav button[data-tab]")];
 
@@ -3939,8 +3912,13 @@ const tabs = [...document.querySelectorAll(".rail-nav button[data-tab]")];
 // so is the section, as #profile/achievements or #settings/mail, and a stage's own page is under Pipeline, as
 // #pipeline/ready.
 function showTab(name, focus = false) {
+  // The Facts tab is now Advanced: edit as text, under Achievements, so an old link or bookmark opens it there.
+  if (String(name || "").split("/")[0] === "facts") name = "profile/achievements";
   const [base, ...rest] = String(name || "").split("/");
-  const tab = tabs.find((t) => t.dataset.tab === base) || tabs[0];
+  const named = tabs.find((t) => t.dataset.tab === base) || addressMatch(base, tabs.map((t) => ({ id: t.dataset.tab,
+    label: t.querySelector(".rail-label").textContent, tab: t })))?.tab;
+  const tab = named || tabs[0];
+  if (base && !named) addressMissed(base, `the ${tab.querySelector(".rail-label").textContent} view`);
   const stage = tab.dataset.tab === "pipeline" && stageColumn(rest.join("/")) ? rest.join("/") : "";
   const view = stage ? "stage" : tab.dataset.tab;
   // On a stage's page, the rail marks that stage as the page, and Pipeline as the part of the dashboard it's in, which
@@ -3968,7 +3946,6 @@ function showTab(name, focus = false) {
   else if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
   // Settings loads when you come to it, not on each move between its sections, and never over edits you haven't saved.
   if (tab.dataset.tab === "settings" && !dirtyParts.size && (arriving || !settings)) loadSettings();
-  if (tab.dataset.tab === "facts" && !factsOpen) loadFacts();
   if (tab.dataset.tab === "industries") loadIndustries();
   if (tab.dataset.tab === "worksearch") loadWorkSearch();
 }
@@ -4001,18 +3978,28 @@ document.addEventListener("click", (e) => { if (!$("status-pop").hidden && !e.ta
 // #job-56 opens job 56's panel over the tab you're on. Anything else is a tab.
 const jobInAddress = () => Number((location.hash.match(/^#job-(\d+)$/) || [])[1]) || null;
 
+// What the address names after its #. Typed in the address bar, "#Work search" arrives as "#Work%20search".
+function addressNamed() {
+  const named = location.hash.slice(1);
+  try {
+    return decodeURIComponent(named);
+  } catch {
+    return named;  // A stray % that isn't an escape: taken as it is.
+  }
+}
+
 async function followAddress() {
   const id = jobInAddress();
   if (!id) {
     if (openJobId) closeDrawer();
-    showTab(location.hash.slice(1));
+    showTab(addressNamed());
   } else if (id !== openJobId && !await openJob(id)) {
     showTab("");  // No such job, so the address goes back to the first tab rather than naming it.
   }
 }
 
 window.addEventListener("hashchange", followAddress);
-window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || factsOpen || drafts.size || profilePending) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (dirtyParts.size || profileTextOpen() || drafts.size || profilePending) e.preventDefault(); });
 $("radar-search").addEventListener("input", renderRadar);
 ["archive-search", "archive-outcome"].forEach((id) => $(id).addEventListener("input", renderArchive));
 RADAR_FILTERS.forEach((id) => $(id).addEventListener("input", () => { saveRadarFilters(); renderRadar(); }));
@@ -4486,7 +4473,7 @@ checkUpdate();
 setInterval(() => { if (!document.hidden) checkUpdate(); }, 3600000);
 // A job's address opens its panel once the page has loaded what the panel needs, over the first tab.
 const startJob = jobInAddress();
-if (!startJob) showTab(location.hash.slice(1));
+if (!startJob) showTab(addressNamed());
 showKept();
 refresh().then(() => (startJob ? followAddress() : null));
 // Pick up what the morning run does while the page sits open, and catch up at once when you come back to the tab.

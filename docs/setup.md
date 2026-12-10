@@ -36,7 +36,7 @@ Elsewhere, `python3 -m venv .venv`. Then:
 .venv/Scripts/python.exe -m pip install -r tools/requirements.txt
 ```
 
-PDFs come from LibreOffice if `soffice` is on `PATH`, and otherwise from Word. Page counts come from poppler's `pdfinfo` if it's on `PATH`, and otherwise from reading the PDF directly. `pyrite doctor`, below, says which of these it found.
+PDFs come from LibreOffice if `soffice` is on `PATH`, or in the LibreOffice app on a Mac, and otherwise from Word, which only Windows can use. So on a Mac or Linux, install LibreOffice before your first draft: from <https://www.libreoffice.org/download/>, with `brew install --cask libreoffice` on a Mac, or `sudo apt install libreoffice-writer` on Debian or Ubuntu. The Mac and Linux launchers say so before setting up. Page counts come from poppler's `pdfinfo` if it's on `PATH`, and otherwise from reading the PDF directly. `pyrite doctor`, below, says which of these it found.
 
 ## Your workspace
 
@@ -70,7 +70,7 @@ It only works while nothing names a workspace, so the dashboard can never make a
 .venv/Scripts/python.exe tools/pyrite.py init ../my-job-search --name "Your Name"
 ```
 
-It puts your name in `search.toml` and on the `# Name` lines of the master resume and letter, leaves out the example's `seed.toml` and clears its `allowed_hosts`, and changes nothing if the folder already has a `profile/`.
+It puts your name in `search.toml` and on the `# Name` lines of the master resume and letter, leaves out the example's `seed.toml` and clears its `allowed_hosts`, and changes nothing if the folder already has a `profile/`. For a folder that's already a workspace, `--use` points Pyrite at it instead, as making one does.
 
 With `--blank`, the profile files start with none of the fictional candidate's content: `facts.md` and `run-notes.md` have their headings and a comment under each on what goes there, the master resume has your name and its section headings and the letter your name, and `search.toml` keeps the example's comments and the settings for how Pyrite works, with every setting that describes the candidate emptied. Three start with values of their own. **Never these titles** (`exclude_titles`) has only interns, co-ops and apprentices, since the example's list leaves out whole professions that aren't its candidate's. `min_score` and `tailor_min_score` are both 25, which a title and place that match reach with no points for skills, so every match is kept and can be drafted. And your pay under `[relocation]` is left for you to give. The optional `workday-paste.md` isn't written. `doctor` then names what's still blank, and that `search.toml` has no roles or companies yet. Comments (`<!-- ... -->`) in a source approve nothing, so leaving them in is harmless.
 

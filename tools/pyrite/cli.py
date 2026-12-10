@@ -32,7 +32,7 @@ BUILD = CODE_ROOT / "tools" / "build_resume.py"
 BUILD_TIMEOUT_SECONDS = 300
 # With no workspace set, these would write into the fictional example inside this repository.
 NEEDS_WORKSPACE = {"discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add", "brief", "serve", "seed",
-                   "sweep", "run", "task", "fill", "autofill", "open"}
+                   "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
 # Statuses that put a job in line for the daily run to judge or tailor, which a job you've sent never goes back to.
@@ -276,9 +276,10 @@ def cmd_job(args, conn):
         # The fenced block goes inside the JSON whole, markers and all, so stdout is one document a script can parse.
         _print_json({**job, "untrusted_posting": claude_code.posting_block(board, description)})
         return
-    # On a terminal too, what the board supplied stays inside the fence, and it can't send the terminal control codes.
-    print(words.job(job))
-    print("\n" + words.plain(claude_code.posting_block(board, description)))
+    # On a terminal, for a person: words, with what the board supplied made safe to print. The daily run reads the JSON.
+    events = [{"day": _local_day(row["ts"]), "kind": row["kind"], "detail": row["detail"]} for row in conn.execute(
+        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != 'seen' ORDER BY id", (args.id,))]
+    print(words.job({**job, **board}, description, events))
 
 
 def apply_triage(conn, job_id: int, fit: str, reason: str) -> None:
@@ -924,7 +925,17 @@ def cmd_status(args, conn):
                  f"`pyrite status {args.id} applied` reopens it as sent. {SECOND_APPLICATION}")
     set_status(conn, args.id, args.status, args.note, cfg["run"]["follow_up_days"])
     conn.commit()
-    print(f"{args.id} -> {args.status}")
+    after = get_job(conn, args.id)
+    said = f"{args.id} {words.plain(job['company'])} - {words.plain(job['title'])}: {STATUS_SAID.get(args.status, args.status)}."
+    if args.status == "applied" and not job["applied_at"]:
+        # The first applied keeps a copy of what was sent, as I applied does, or finds nothing to keep.
+        kept = json.loads(after["sent_files"] or "{}")
+        said += (f" Kept a read-only copy of {words.plural(len(kept), 'document')} in {store.SENT_FOLDER}/." if kept
+                 else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
+                 else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
+    if args.status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
+        said += f" Follow up on {after['next_action_date']}."
+    print(said)
 
 
 @_with_db
@@ -1045,7 +1056,9 @@ def cmd_add(args, conn):
     description = ""
     if args.url and not args.anyway and not tracked_by_url(conn, args.url) and (same := tracked_by_role(conn, args.company, args.title)):
         same_role(same)  # Before the link is read, which would be for nothing.
-    if args.description_file:
+    if args.description is not None:
+        description = args.description
+    elif args.description_file:
         try:
             description = Path(args.description_file).read_text(encoding="utf-8")
         except OSError as err:
@@ -1102,6 +1115,50 @@ def cmd_open(args):
     from . import launch
 
     launch.open_dashboard(args.port or launch.dashboard_port(load_config()))
+
+
+def cmd_stop(args):
+    """Stop the dashboard, which otherwise runs until the computer restarts."""
+    from . import launch
+
+    print(launch.stop_dashboard(args.port or launch.dashboard_port(load_config())))
+
+
+def cmd_backup(args):
+    """Copy data/pyrite.db into data/backups, as Back up now does."""
+    from . import backup
+
+    try:
+        made = backup.make(store.ROOT)
+    except ValueError as err:
+        sys.exit(str(err))
+    print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.")
+
+
+def cmd_restore(args):
+    """Put a copy from data/backups back, or list them."""
+    from . import backup
+
+    if not args.name:
+        copies = backup.copies(store.ROOT)
+        if not copies:
+            print(f"There are no copies in {backup.FOLDER.as_posix()} yet. `pyrite backup` makes one.")
+            return
+        print(f"Copies in {backup.FOLDER.as_posix()}, newest first. Put one back with `pyrite restore <name>`:")
+        for copy in copies:
+            print(f"  {copy['name']}  {copy['at'][:16].replace('T', ' ')}  {copy['bytes'] // 1024:,} KB")
+        return
+    try:
+        done = backup.restore(store.ROOT, args.name)
+    except ValueError as err:
+        sys.exit(str(err))
+    if done["set_aside"]:
+        print(f"Put {done['restored']} back as data/pyrite.db. The database there wouldn't open, so it was moved aside as "
+              f"data/{done['set_aside']}. Restart the dashboard with `pyrite stop` and `pyrite open`.")
+        return
+    print(f"Put {done['restored']} back as data/pyrite.db. The database as it was is saved first, as "
+          f"{done['saved_first']['name']}, so `pyrite restore {done['saved_first']['name']}` undoes this. "
+          "Reload the dashboard's page to see it.")
 
 
 def cmd_code(args):
@@ -1164,7 +1221,7 @@ def cmd_where(args):
 def cmd_init(args):
     """Make a new workspace from the example's profile, and point this copy of Pyrite at it."""
     try:
-        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git)
+        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git, use=args.use)
     except workspace.Refused as err:
         sys.exit(str(err))
     for line in told:
@@ -1226,7 +1283,9 @@ def cmd_seed(args, conn):
     follow_up = load_config()["run"]["follow_up_days"]
     seed_path = ROOT / "profile" / "seed.toml"
     if not seed_path.exists():
-        sys.exit(f"Nothing to import: {seed_path} doesn't exist.")
+        sys.exit(f"Nothing to import: {seed_path} doesn't exist. It lists the applications you made before Pyrite, an "
+                 "[[application]] for each with its company, title, status and date: example/profile/seed.toml in "
+                 "Pyrite's folder shows the form. Copy it there and make it yours.")
     from . import doctor
 
     if doctor.seed_still_example(ROOT):
@@ -1360,13 +1419,29 @@ def _whole_number(low: int, high: int | None = None) -> Callable[[str], int]:
 PORT = _whole_number(1, 65535)
 
 
+# The statuses `pyrite status` sets. Ready and needs_fix come only from the fact checker, through `finish`.
+SETTABLE = [status for status in STATUSES if status not in store.CHECKER_ONLY]
+# The dashboard's names for the stages whose own names differ, as its board and its addresses write them.
+# What `pyrite status` says it moved a job to, where the dashboard's word reads better than Pyrite's own.
+STATUS_SAID = {"responded": "replied", "new": "back among prospects", "shortlisted": "being tailored"}
+STATUS_NAMES = {"prospect": "new", "prospects": "new", "tailoring": "shortlisted", "being-tailored": "shortlisted",
+                "waiting": "applied", "waiting-to-hear": "applied", "replied": "responded"}
+
+
+def _status_name(text: str) -> str:
+    """A status by Pyrite's name or the dashboard's, in any case, with a space or a dash: Replied is responded."""
+    word = text.strip().lower().replace(" ", "-").replace("_", "-")
+    return STATUS_NAMES.get(word, word.replace("-", "_"))
+
+
 def _json_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="print JSON, as it does whenever its output isn't a terminal")
 
 
 def build_parser() -> argparse.ArgumentParser:
+    # No option is taken for a longer one it starts: argparse would read --description as --description-file.
     parser = argparse.ArgumentParser(prog="pyrite", description=__doc__, epilog=START_HERE,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     # A metavar of its own, or the list of choices in the usage line would show the hidden `task` worker too.
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
@@ -1374,7 +1449,7 @@ def build_parser() -> argparse.ArgumentParser:
     def command(name: str, summary: str, *, description: str | None = None, epilog: str | None = None,
                 formatter_class: type[argparse.HelpFormatter] = argparse.HelpFormatter) -> argparse.ArgumentParser:
         return sub.add_parser(name, help=summary, description=description or summary,
-                              epilog=epilog, formatter_class=formatter_class)
+                              epilog=epilog, formatter_class=formatter_class, allow_abbrev=False)
 
     p = command("discover", "pull new postings from the watchlist")
     p.add_argument("--only", help="only sources whose name contains this")
@@ -1383,8 +1458,8 @@ def build_parser() -> argparse.ArgumentParser:
     _json_flag(p)
     p.set_defaults(func=cmd_discover)
 
-    p = command("inbox", "flag possible replies and scams in Gmail, read-only")
-    p.add_argument("--from", dest="export", help="judge a JSON export written by hand instead of reading Gmail")
+    p = command("inbox", "flag possible replies and scams in your mail, read-only")
+    p.add_argument("--from", dest="export", help="judge a JSON export written by hand instead of reading the mailbox")
     p.set_defaults(func=cmd_inbox)
     p = command("sources", "test every watched source")
     p.add_argument("--json", action="store_true", help="print JSON instead of the table")
@@ -1405,8 +1480,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("triage", "record a fit judgment")
     p.add_argument("id", type=int, help=JOB_ID)
-    p.add_argument("--fit", required=True, choices=["strong", "good", "stretch", "skip"])
-    p.add_argument("--reason", required=True)
+    p.add_argument("--fit", required=True, choices=["strong", "good", "stretch", "skip"],
+                   help="how well it fits: strong or good shortlists it to tailor, stretch waits for you to pick it, skip passes on it")
+    p.add_argument("--reason", required=True, help="why, in a sentence, in quotes. It shows on the job's panel")
     p.set_defaults(func=cmd_triage)
 
     p = command("folder", "create an application folder",
@@ -1500,7 +1576,7 @@ def build_parser() -> argparse.ArgumentParser:
             epilog="See docs/schedule.md for the daily run and its settings.").set_defaults(func=cmd_run)
 
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
-    p = sub.add_parser("task")
+    p = sub.add_parser("task", allow_abbrev=False)
     p.add_argument("id", type=int)
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_task)
@@ -1541,8 +1617,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("status", "move a job to a status. Ready and needs_fix come only from `finish`")
     p.add_argument("id", type=int, help=JOB_ID)
-    p.add_argument("status", choices=[status for status in STATUSES if status not in store.CHECKER_ONLY])
-    p.add_argument("--note", default="")
+    p.add_argument("status", type=_status_name, choices=SETTABLE, metavar="status",
+                   help=f"one of {', '.join(SETTABLE)}, or the dashboard's name for it: "
+                        + ", ".join(f"{name} ({status})" for name, status in STATUS_NAMES.items()))
+    p.add_argument("--note", default="", help="a note for the job's timeline, in quotes")
     p.set_defaults(func=cmd_status)
 
     p = command("outreach", "log reaching out about an application you've sent, such as a note to the hiring manager")
@@ -1554,13 +1632,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("add", "add a posting by hand", formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='for example:\n  pyrite add --company "Acme Robotics" --title "Firmware Engineer" '
-                              '--url https://example.com/jobs/1\n\nWith --url and no --description-file, the posting\'s text, and its '
+                              '--url https://example.com/jobs/1\n\nWith --url and no --description or --description-file, the posting\'s text, and its '
                               'location if you gave none, are read from the link.')
     p.add_argument("--company", required=True, help="the employer, in quotes if it has a space")
     p.add_argument("--title", required=True, help="the job title, in quotes if it has a space")
     p.add_argument("--url", default="", help="the posting's web address")
     p.add_argument("--location", default="", help="where the job is, such as Remote")
-    p.add_argument("--description-file", help="a text file holding the posting, which the assay and tailoring read, for a link that can't be read")
+    posting = p.add_mutually_exclusive_group()
+    posting.add_argument("--description", metavar="TEXT", help="the posting's text, in quotes, which the assay and tailoring read")
+    posting.add_argument("--description-file", help="a text file holding the posting, for a link that can't be read")
     p.add_argument("--anyway", action="store_true",
                    help="add it even though a job with the same company and title is tracked already, as another opening")
     p.set_defaults(func=cmd_add)
@@ -1576,6 +1656,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("open", "open the dashboard in your browser, starting it if it isn't running and replacing it if it has hung")
     p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")
     p.set_defaults(func=cmd_open)
+
+    p = command("stop", "stop the dashboard, which otherwise runs until the computer restarts")
+    p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")
+    p.set_defaults(func=cmd_stop)
+
+    command("backup", "copy data/pyrite.db into data/backups, as Back up now does").set_defaults(func=cmd_backup)
+    p = command("restore", "put a copy from data/backups back, saving the database as it is first; with no name, list them")
+    p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")
+    p.set_defaults(func=cmd_restore)
 
     command("seed", "import applications listed in profile/seed.toml",
             description="Import earlier applications into your current workspace. Fill profile/seed.toml with your "
@@ -1623,6 +1712,8 @@ def build_parser() -> argparse.ArgumentParser:
                                                         "instead of copying the fictional example's")
     p.add_argument("--git", action="store_true", help="make the workspace a private git repository of its own, with a .gitignore. "
                                                       "Never adds a remote. On the workspace in use, does only this")
+    p.add_argument("--use", action="store_true", help="for a folder that's already a workspace: point Pyrite at it, "
+                                                      "as making one does, instead of making it")
     p.set_defaults(func=cmd_init)
     p = command("import-resume", "draft your master resume in Pyrite's form from a .docx, .pdf or .txt resume, "
                                              "for you to correct. Prints it unless you --save it")
@@ -1637,7 +1728,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("demo", "serve the fictional example, without touching your own data")
     # Checked here, before the demo reloads the example's database for a server that couldn't start.
-    p.add_argument("--port", type=PORT, default=8788)
+    p.add_argument("--port", type=PORT, default=8788, help="the port to serve it on (8788), apart from your own dashboard's")
     p.set_defaults(func=cmd_demo)
 
     p = command("help", "explain one command, or list them all")

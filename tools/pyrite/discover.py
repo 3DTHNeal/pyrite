@@ -2,9 +2,11 @@
 import hashlib
 import json
 import re
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date
+from contextlib import closing
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
@@ -259,6 +261,34 @@ BOARD_UNREACHED = re.compile(r"<urlopen error|\btimed out\b|\bTimeoutError\b|\bC
                              r"Temporary failure in name resolution|Connection reset by peer|forcibly closed by the remote|"
                              r"Remote end closed connection|connection was aborted|Connection refused|Network is unreachable|"
                              r"No route to host")
+
+
+# What a board's failure means, in words, in place of urllib's: (pattern, words). A run keeps urllib's own words, which
+# gone_hint and unreachable_hint read; these are only what's shown.
+ERROR_WORDS = (
+    (BOARD_GONE, "The board's address wasn't found. Check its name under Companies to watch."),
+    (re.compile(r"\bHTTP Error 403\b"), "The board refused to let Pyrite read it. Check its name under Companies to watch, "
+                                        "and whether the company still uses this board."),
+    (re.compile(r"\bHTTP Error 429\b"), "The board asked Pyrite to slow down, so it answered nothing this time. The next board "
+                                        "check tries again."),
+    (re.compile(r"\btimed out\b|\bTimeoutError\b", re.I), "The board took too long to answer. The next board check tries again."),
+    (re.compile(r"\bHTTP Error 5\d\d\b"), "The board's own site had a problem, so it answered nothing this time. The next board "
+                                           "check tries again."),
+)
+# Failures that pass by themselves, on the board's side or the network's, so changing what you watch won't mend them.
+PASSING = re.compile(r"\bHTTP Error (?:429|5\d\d)\b|\btimed out\b|\bTimeoutError\b", re.I)
+
+
+def error_words(error: str) -> str:
+    """A board's failure in plain words, such as "The board's address wasn't found." for urllib's "HTTPError: HTTP
+    Error 404: Not Found". Anything else is given as it is."""
+    return next((said for pattern, said in ERROR_WORDS if pattern.search(error or "")), error or "")
+
+
+def mended_in_companies(kind: str, error: str) -> bool:
+    """Whether a board's failure is one to mend under Companies to watch: its address, or something the next check
+    won't put right by itself. A busy or broken board, or a connection that failed, isn't."""
+    return bool(error) and kind in BOARD_KINDS and not PASSING.search(error) and not BOARD_UNREACHED.search(error)
 
 
 def unreachable_hint(kind: str, error: str) -> str:
@@ -700,7 +730,7 @@ def _save_result(conn, result, cfg, started, stats):
 
     _close_missing(conn, result, cfg, started, stats, ts)
     # Kept with the board for the Sources tab, and added up over the boards this check read for its own summary.
-    out, in_all = _left_out_of(conn, key, result["seen"]), stats.setdefault("left_out", {})
+    out, in_all = _left_out_of(conn, key, result["seen"], ts), stats.setdefault("left_out", {})
     for reason, count in out.items():
         in_all[reason] = in_all.get(reason, 0) + count
     conn.execute("UPDATE source_status SET tracked_since = COALESCE(tracked_since, ?), left_out = ? WHERE source_key = ?",
@@ -708,7 +738,7 @@ def _save_result(conn, result, cfg, started, stats):
     conn.commit()
 
 
-def _left_out_of(conn, key: str, seen) -> dict[str, int]:
+def _left_out_of(conn, key: str, seen, ts: str) -> dict[str, int]:
     """Of the postings a board lists now, how many the filters have left out, by reason. A check counts under
     "rejected" only the postings it meets for the first time, and passes over one it left out before without reading
     it again. So that count says little after the first check, and this is how the dashboard knows that 230 of a
@@ -719,7 +749,61 @@ def _left_out_of(conn, key: str, seen) -> dict[str, int]:
         if str(row["source_id"]) in listed:
             reason = row["reason"] or "other"
             counts[reason] = counts.get(reason, 0) + 1
+    # When each was last listed, so Profile's sample of what's left out goes by what the boards still list.
+    conn.executemany("UPDATE rejected SET listed = ? WHERE source_key = ? AND source_id = ?",
+                     [(ts, key, source_id) for source_id in listed])
     return counts
+
+
+# How many of what the filters left out a Profile preview shows, and how far back it looks: a posting no board has
+# listed for this long has most likely been taken down.
+LEFT_OUT_SHOWN = 8
+LEFT_OUT_DAYS = 30
+
+
+def _gate_cfg(cfg: dict[str, Any]) -> dict[str, Any]:
+    """A config with the [scoring] lists the title filter reads, empty where search.toml has none."""
+    scoring = cfg.get("scoring")
+    return {**cfg, "scoring": {"level_top": [], "level_mid": [], "exclude_titles": [], **(scoring if isinstance(scoring, dict) else {})}}
+
+
+def left_out_sample(conn, reason: str, cfg: dict[str, Any], before: dict[str, Any] | None = None,
+                    limit: int = LEFT_OUT_SHOWN) -> dict[str, Any]:
+    """Postings the boards listed that the filters left out for `reason` ("title" or "location"), newest first, and
+    which of them `cfg` would let past the title and place filters, as a board check judges them before it reads a
+    whole posting. With `before`, the settings as they are, one those would let past too isn't counted: it was left
+    out for what only the whole posting says, such as its industry. Only rows that kept their title count: a check
+    before this was built kept none.
+
+    It says what a change would bring back. It doesn't bring them back: `pyrite discover --fresh` does that."""
+    after, was = _gate_cfg(cfg), _gate_cfg(before) if before is not None else None
+    since = (datetime.now(UTC) - timedelta(days=LEFT_OUT_DAYS)).isoformat(timespec="seconds")
+    rows = conn.execute("SELECT company, title, location, workplace FROM rejected WHERE reason = ? AND title IS NOT NULL "
+                        "AND COALESCE(listed, ts) >= ? ORDER BY COALESCE(listed, ts) DESC, title", (reason, since)).fetchall()
+    found: dict[str, Any] = {"total": len(rows), "sample": [], "let_in": [], "let_in_count": 0}
+    for company, title, location, workplace in rows:
+        named = {"company": company or "", "title": title or "", "location": location or ""}
+        if len(found["sample"]) < limit:
+            found["sample"].append(named)
+        args = (title or "", location or "")
+        if _is_candidate(*args, after, workplace or "", company or "") and not (
+                was is not None and _is_candidate(*args, was, workplace or "", company or "")):
+            found["let_in_count"] += 1
+            if len(found["let_in"]) < limit:
+                found["let_in"].append(named)
+    return found
+
+
+def left_out_preview(reason: str, cfg: dict[str, Any], before: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """left_out_sample from the workspace's database, read without changing it, or None when there's none to read or
+    the settings can't be judged with."""
+    if not store.DB_PATH.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"{store.DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            return left_out_sample(conn, reason, cfg, before)
+    except (sqlite3.Error, re.error, TypeError, ValueError, AttributeError, KeyError):
+        return None
 
 
 def left_out(row) -> dict[str, int]:
@@ -1004,8 +1088,10 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
             conn.execute("UPDATE mail_alerts SET job_id = NULL WHERE job_id = ?", (row["id"],))
             conn.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
             conn.execute(
-                "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts) VALUES (?, ?, ?, ?)",
-                (row["source_key"], row["source_id"], reason, now()),
+                "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (row["source_key"], row["source_id"], reason, now(), row["company"], row["title"], row["location"],
+                 row["workplace"]),
             )
             dropped += 1
             removed.append(f"{row['company']}: {row['title']} ({reason.replace('_', ' ')})")
@@ -1113,8 +1199,9 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
     if reason:
         stats["rejected"][reason] = stats["rejected"].get(reason, 0) + 1
         conn.execute(
-            "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts) VALUES (?, ?, ?, ?)",
-            (key, posting.source_id, reason, ts),
+            "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (key, posting.source_id, reason, ts, posting.company, posting.title, posting.location, posting.workplace),
         )
         return
 

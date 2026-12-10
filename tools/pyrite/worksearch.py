@@ -423,18 +423,25 @@ def weeks(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str
     return found
 
 
-def _plural(count: int, word: str) -> str:
-    return f"{count} {word}{'' if count == 1 else 's'}"
-
-
 def week_line(week: dict[str, Any]) -> str:
-    """How a week stands, in words: "3 of 5 activities, 1 of 2 with employers, 2 of 1 not"."""
+    """How a week stands, in words: "3 of 5 activities, 1 of 2 with employers, 0 of 1 not with employers". Past what the
+    rule asks, "6 of 5" would read as a mistake, so it says "6 activities (5 needed)"."""
     count, needed = week["count"], week["needed"]
-    line = f"{count} of {needed} {'activity' if needed == 1 else 'activities'}" if needed else _plural(count, "activity")
+
+    def part(done: int, wanted: int, what: str) -> str:
+        return f"{done} {what} ({wanted} needed)" if done > wanted else f"{done} of {wanted} {what}"
+
+    activities = f"{count} {'activity' if count == 1 else 'activities'}"
+    if not needed:
+        line = activities
+    elif count > needed:
+        line = f"{activities} ({needed} needed)"
+    else:
+        line = f"{count} of {needed} {'activity' if needed == 1 else 'activities'}"
     if week["contacts_needed"]:
-        line += f", {week['contacts']} of {week['contacts_needed']} with employers"
+        line += f", {part(week['contacts'], week['contacts_needed'], 'with employers')}"
     if week["others_needed"]:
-        line += f", {week['others']} of {week['others_needed']} not with employers"
+        line += f", {part(week['others'], week['others_needed'], 'not with employers')}"
     return line
 
 

@@ -16,11 +16,13 @@ from . import store
 from .workspace import _git
 
 FOLDER = Path("data") / "backups"
-# Copies kept in data/backups. Older ones are deleted as new ones are made.
+# Copies kept in data/backups. Older ones are deleted as new ones are made. The pan's daily copies are counted apart,
+# so they never push out a copy you made.
 KEEP = 10
+KEEP_DAILY = 7
 # A copy older than this many days counts as no recent backup.
 FRESH_DAYS = 14
-NAME = re.compile(r"pyrite-(\d{8}-\d{6}-\d{6})\.db")
+NAME = re.compile(r"pyrite-(\d{8}-\d{6}-\d{6})(-daily)?\.db")
 STAMP = "%Y%m%d-%H%M%S-%f"
 
 
@@ -38,8 +40,8 @@ def copies(root: Path) -> list[dict[str, Any]]:
         match = NAME.fullmatch(path.name)
         if match and path.is_file():
             at = datetime.strptime(match[1], STAMP).astimezone()
-            found.append({"name": path.name, "at": at.isoformat(), "bytes": path.stat().st_size})
-    return sorted(found, key=lambda copy: copy["name"], reverse=True)
+            found.append({"name": path.name, "at": at.isoformat(), "bytes": path.stat().st_size, "daily": bool(match[2])})
+    return sorted(found, key=lambda copy: copy["at"], reverse=True)
 
 
 def latest(root: Path) -> datetime | None:
@@ -54,7 +56,7 @@ def is_fresh(root: Path, now: datetime | None = None) -> bool:
     return made is not None and (now or datetime.now(UTC)) - made < timedelta(days=FRESH_DAYS)
 
 
-def make(root: Path) -> dict[str, Any]:
+def make(root: Path, daily: bool = False) -> dict[str, Any]:
     """Copy data/pyrite.db into data/backups, and delete the copies beyond the newest KEEP. Returns the new copy.
 
     SQLite's own backup copies the database as it stands at one moment, even while a run is writing to it, which
@@ -68,28 +70,120 @@ def make(root: Path) -> dict[str, Any]:
     folder = _folder(root)
     folder.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
-    while (target := folder / f"pyrite-{now.strftime(STAMP)}.db").exists():
+    suffix = "-daily" if daily else ""
+    while (target := folder / f"pyrite-{now.strftime(STAMP)}{suffix}.db").exists():
         now += timedelta(microseconds=1)
     partial = target.with_name(target.name + ".partial")
     try:
         with closing(sqlite3.connect(database, timeout=30)) as source, closing(sqlite3.connect(partial)) as copy:
             source.backup(copy)
+            # A copy in its own journal mode, so reading it later leaves no -wal or -shm file beside it.
+            copy.execute("PRAGMA journal_mode=DELETE")
         os.replace(partial, target)
     except sqlite3.Error as err:
         raise ValueError(f"data/pyrite.db couldn't be copied: {err}. Nothing was changed.") from err
     finally:
         partial.unlink(missing_ok=True)
     made = copies(root)
-    for old in made[KEEP:]:
-        (folder / old["name"]).unlink(missing_ok=True)
-    return made[0]
+    keep = KEEP_DAILY if daily else KEEP
+    for old in [copy for copy in made if copy["daily"] == daily][keep:]:
+        for extra in ("", "-wal", "-shm"):
+            (folder / (old["name"] + extra)).unlink(missing_ok=True)
+    return next(copy for copy in made if copy["name"] == target.name)
+
+
+# Made by the pan once a day, so a copy exists even if you never click. They're kept with the rest, newest first.
+DAILY_HOURS = 20
+
+
+def daily(root: Path, now: datetime | None = None) -> bool:
+    """Make a copy if the newest is a day old or there's none, as the pan does. Whether one was made."""
+    made = latest(root)
+    moment = (now or datetime.now()).astimezone()
+    if made is not None and moment - made < timedelta(hours=DAILY_HOURS):
+        return False
+    make(root, daily=True)
+    return True
+
+
+def _is_pyrite_database(path: Path) -> bool:
+    """Whether a file opens as SQLite, passes a quick check and has Pyrite's jobs table."""
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                return False
+            return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def _set_aside(database: Path) -> Path:
+    """Move a database that won't open out of the way, with its -wal and -shm files, and say where it went."""
+    aside = database.with_name(f"pyrite-broken-{datetime.now().strftime(STAMP)}.db")
+    for extra in ("", "-wal", "-shm"):
+        here = database.with_name(database.name + extra)
+        if here.exists():
+            os.replace(here, aside.with_name(aside.name + extra))
+    return aside
+
+
+def restore(root: Path, name: str) -> dict[str, Any]:
+    """Put a copy from data/backups back as data/pyrite.db: {"restored": name, "saved_first": the copy made first, or
+    None, "set_aside": where a database that wouldn't open went, or ""}.
+
+    Only a copy in data/backups, by its own name. Refused while a run is going, since it would write over what the run
+    writes. The database as it stands is copied first, so putting one back can itself be undone. The chosen copy is read
+    before that, so the copy made first can't push it out. SQLite's backup writes it into the open database, under its
+    lock, so the dashboard and anything else with it open see it at once.
+
+    A database that won't open at all is what a backup is for, so that one is moved aside, with its -wal and -shm files,
+    and the copy takes its place."""
+    if root.resolve() == store.EXAMPLE_ROOT:
+        raise ValueError("This is the demo, so there's nothing of yours to put back.")
+    if not NAME.fullmatch(name or ""):
+        raise ValueError("Name one of the copies in data/backups, such as pyrite-20261210-071500-000000.db.")
+    copy = _folder(root) / name
+    if not copy.is_file():
+        raise ValueError(f"There's no {name} in {FOLDER.as_posix()}.")
+    if not _is_pyrite_database(copy):
+        raise ValueError(f"{name} can't be put back: it isn't a whole Pyrite database. Nothing was changed.")
+    from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
+
+    database = root / "data" / "pyrite.db"
+    chosen = sqlite3.connect(":memory:")
+    try:
+        with closing(sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)) as source:
+            source.backup(chosen)
+        try:
+            with closing(store.connect(database)) as conn:
+                running = tasks.going(conn)
+        except sqlite3.DatabaseError:
+            aside = _set_aside(database)
+            with closing(sqlite3.connect(database)) as target:
+                chosen.backup(target)
+            return {"restored": name, "saved_first": None, "set_aside": aside.name}
+        if running:
+            raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
+        saved = make(root)
+        with closing(store.connect(database)) as conn:
+            running = tasks.going(conn)  # Asked again, in case one started while the copy was made.
+        if running:
+            raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
+        try:
+            with closing(sqlite3.connect(database, timeout=30)) as target:
+                chosen.backup(target)
+        except sqlite3.Error as err:
+            raise ValueError(f"{name} couldn't be put back: {err}. The database is as it was, and {saved['name']} has it too.") from err
+    finally:
+        chosen.close()
+    return {"restored": name, "saved_first": saved, "set_aside": ""}
 
 
 def _chosen_by() -> str:
     """What named the workspace in use: PYRITE_HOME, .pyrite-home, or nothing, for the demo."""
     if store.IS_EXAMPLE:
         return ""
-    if os.environ.get("PYRITE_HOME", "").strip():
+    if store.home_from_env():
         return "PYRITE_HOME"
     return store.HOME_POINTER.name
 
@@ -128,5 +222,5 @@ def about(root: Path) -> dict[str, Any]:
             "path": "data/pyrite.db", "exists": stat is not None, "bytes": stat.st_size if stat else 0,
             "changed": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat() if stat else "",
         },
-        "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "fresh_days": FRESH_DAYS, "copies": copies(root)},
+        "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "keep_daily": KEEP_DAILY, "fresh_days": FRESH_DAYS, "copies": copies(root)},
     }

@@ -28,6 +28,7 @@ profileStep("where", {
     const tested = h("div", { "aria-live": "polite" });
     const counted = h("div", { "aria-live": "polite" });
     const around = h("div", { "aria-live": "polite" });
+    const leftOut = h("div", { class: "stack", "aria-live": "polite" });
     let last = null;
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
@@ -35,6 +36,7 @@ profileStep("where", {
         last = result.preview;
         showTest();
         showProspects();
+        profileLeftOut(leftOut, last.left_out, "place");
         showAround();
         linkPromoted(result);
       }
@@ -245,7 +247,7 @@ profileStep("where", {
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
         h("h3", { class: "profile-sub" }, "Your prospects"),
         h("small", { class: "muted" }, "The postings from the boards still new under Prospects, judged by place with these settings."),
-        counted, profileRescore()),
+        counted, leftOut, profileRescore()),
       h("section", { class: "panel stack", "aria-label": "Area for the Industries tab" },
         h("h3", { class: "profile-sub" }, "Area for the Industries tab"),
         h("small", { class: "muted" }, "Where the Industries tab looks up official employment numbers. Use the names the BLS uses. Either can be left empty. This doesn't change which jobs are kept."),

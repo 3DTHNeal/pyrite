@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .. import factsdoc, market, nearby, score, store, tomledit
+from .. import discover, factsdoc, market, nearby, score, store, tomledit
 from ..steps import Draft, _and, _config, _list, _one_line, _pattern, contact_parts, drafter, view_part
 
 MAX_PLACE = 120
@@ -344,7 +344,8 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     if test:
         tested = {"location": test, "now": _place_kind(test, "", old_cfg), "after": _place_kind(test, "", new_cfg),
                   "why": _why_place(test, new_cfg)}
-    return Draft(out, count, notes, {"test": tested, "prospects": prospects, "where": after, "promoted_out": promoted_out})
+    return Draft(out, count, notes, {"test": tested, "prospects": prospects, "where": after, "promoted_out": promoted_out,
+                                     "left_out": discover.left_out_preview("location", new_cfg, old_cfg)})
 
 
 @view_part("where")
