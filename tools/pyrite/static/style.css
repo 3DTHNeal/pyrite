@@ -903,3 +903,7 @@ textarea { width: 100%; resize: vertical; }
 .round-notes { white-space: pre-wrap; color: var(--ink-2); }
 .add-round > summary, .add-person > summary { cursor: pointer; color: var(--accent-ink); font-weight: 600; margin-top: 6px; }
 .add-round .stack, .add-person .stack { margin-top: 8px; }
+
+/* The job the panel shows, beside a pinned panel. */
+#board .card.open-job { outline: 2px solid var(--accent); outline-offset: 1px; }
+#radar tr.open-job td, #archive tr.open-job td { background: color-mix(in srgb, var(--accent) 12%, transparent); }

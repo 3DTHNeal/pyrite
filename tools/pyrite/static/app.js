@@ -1077,6 +1077,7 @@ function renderRadar() {
   tickAll.addEventListener("change", () => {
     ids.forEach((id) => (tickAll.checked ? radarTicked.add(id) : radarTicked.delete(id)));
     renderRadar();
+    $("radar").querySelector("thead th.tick input").focus();
   });
   const tick = (j) => {
     const box = h("input", { type: "checkbox", "aria-label": `Tick ${j.company}: ${j.title}` });
@@ -1086,6 +1087,9 @@ function renderRadar() {
       if (box.checked) radarTicked.add(j.id);
       else radarTicked.delete(j.id);
       renderRadar();
+      // The table is drawn anew, so focus goes to the same tick in it, letting the keyboard tick one after another.
+      const again = $("radar").querySelector(`tr[data-id="${j.id}"] td.tick input`);
+      if (again) again.focus();
     });
     return h("td", { class: "tick", onclick: (e) => e.stopPropagation() }, box);
   };
@@ -2746,7 +2750,15 @@ function showAppliedForm(job, noteEl) {
       await act(job.id, { action: "applied_without_draft", date: day.value, note: noteEl.value.trim() }, ["update"]);
     } catch (err) {
       error.textContent = err.message;
+      return;
     }
+    toast(`${job.company}: ${job.title} is recorded as sent.`, async () => {
+      await api(`/api/job/${job.id}/action`, { action: "undo" });
+      if (openJobId === job.id) {
+        await refresh();
+        await openJob(job.id);
+      }
+    });
   } }, "Record it");
   fill(box, h("strong", {}, "I applied without a draft"),
     h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
@@ -3295,7 +3307,7 @@ async function openJob(id, list, advance = false) {
   nextUnsaved();
   const href = safeHref(job.url);
 
-  const facts = [["Status", job.status.replaceAll("_", " ")], ["Location", job.location || "Not stated"], ["Pay", job.comp],
+  const facts = [["Status", statusName(job.status)], ["Location", job.location || "Not stated"], ["Pay", job.comp],
     ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], ["Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
@@ -3374,6 +3386,7 @@ async function openJob(id, list, advance = false) {
   );
   $("drawer").hidden = false;
   placeDrawer();
+  markOpenJob();
   $("drawer").scrollTop = 0;
   // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it.
   if (!wasOpen || !$("drawer").contains(document.activeElement)) $("drawer").focus();
@@ -3388,6 +3401,16 @@ const calendarLink = (href, title) => h("a", { class: "btn small", href, downloa
 const roundWhen = (at) => (at.includes("T")
   ? `${dayName(at.slice(0, 10))}, ${toDate(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
   : dayName(at));
+
+// A form's error shown beside the form, so the panel doesn't jump to the top to say what's wrong.
+async function actHere(job, body, errorEl) {
+  errorEl.textContent = "";
+  try {
+    await act(job.id, body);
+  } catch (err) {
+    errorEl.textContent = err.message;
+  }
+}
 
 function roundsBlock(job) {
   if (!job.applied_at) return null;
@@ -3413,13 +3436,14 @@ function roundsBlock(job) {
   const time = h("input", { type: "time", "aria-label": "Round's time (optional)" });
   const kind = h("select", { "aria-label": "Kind of round" }, Object.entries(kinds).map(([key, name]) => h("option", { value: key }, name)));
   const who = h("input", { placeholder: "With whom (optional)", "aria-label": "Who it's with", maxlength: "300" });
-  const add = () => tryAct(job.id, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } }, "Couldn't add the round");
+  const roundError = h("p", { class: "error", role: "alert" });
+  const add = () => actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } }, roundError);
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
     h("details", { class: "add-round" }, h("summary", {}, "Add a round"),
       h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
         h("div", { class: "row" }, day, time, kind), who,
-        h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")))));
+        h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
 }
 
 function peopleBlock(job) {
@@ -3431,13 +3455,15 @@ function peopleBlock(job) {
   const name = h("input", { placeholder: "Name", "aria-label": "Their name", maxlength: "120" });
   const role = h("select", { "aria-label": "Their role" }, Object.entries(roles).map(([key, label]) => h("option", { value: key }, label)));
   const email = h("input", { type: "email", placeholder: "Email (optional)", "aria-label": "Their email" });
+  const personError = h("p", { class: "error", role: "alert" });
   return h("div", { class: "people-block" }, h("h3", {}, "People"),
     list.length ? h("ul", { class: "people" }, list) : null,
     h("details", { class: "add-person" }, h("summary", {}, "Add a person"),
       h("div", { class: "stack" }, h("p", { class: "muted" }, "Mail from an address here counts as about this employer's applications when Pyrite looks for replies, so add outside recruiters and personal addresses."),
         h("div", { class: "row" }, name, role), email,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button",
-          onclick: () => tryAct(job.id, { action: "add_person", fields: { name: name.value, role: role.value, email: email.value } }, "Couldn't add them") }, "Add person")))));
+          onclick: () => actHere(job, { action: "add_person", fields: { name: name.value, role: role.value, email: email.value } }, personError) }, "Add person")),
+        personError)));
 }
 
 // ---- The panel's layout: pinned beside the list on a wide screen, a dialog over it on a narrow one ----
@@ -3449,6 +3475,14 @@ let drawerTab = "overview";
 
 // A dialog shuts the page behind it out; a pinned pane sits beside the list, which stays live so a click there opens
 // another job in the same pane.
+// The card or row of the job the panel shows, marked so it's clear beside a pinned panel which one is open.
+function markOpenJob() {
+  document.querySelectorAll(".open-job").forEach((el) => el.classList.remove("open-job"));
+  if (openJobId === null || $("drawer").hidden) return;
+  document.querySelectorAll(`#board .card[data-id="${openJobId}"], #radar tr[data-id="${openJobId}"], #archive tr[data-id="${openJobId}"]`)
+    .forEach((el) => el.classList.add("open-job"));
+}
+
 function placeDrawer() {
   const open = !$("drawer").hidden;
   const pinned = open && PINNED.matches;
@@ -3676,6 +3710,7 @@ function closeDrawer() {
   openJobId = null;
   $("drawer").hidden = true;
   placeDrawer();
+  markOpenJob();
   // Back to the tab's own address, as it was before the panel opened.
   if (/^#job-\d+$/.test(location.hash)) history.replaceState(null, "", hashBeforeJob || location.pathname + location.search);
   hashBeforeJob = "";
@@ -4395,6 +4430,11 @@ new ResizeObserver(([entry]) => {
   fitRadar();
 }).observe($("radar").parentElement);
 $("scrim").addEventListener("click", closeDrawer);
+// The More menu closes on a click anywhere else, as a menu does.
+document.addEventListener("click", (e) => {
+  const menu = document.querySelector("#drawer details.more[open]");
+  if (menu && !menu.contains(e.target)) menu.open = false;
+});
 document.addEventListener("keydown", (e) => {
   // Go to opens from anywhere, a box you're typing in included, but never over another dialog.
   if ((ON_MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
@@ -4406,7 +4446,11 @@ document.addEventListener("keydown", (e) => {
   // A dialog on top handles its own keys, Escape included.
   if (document.querySelector("dialog[open]")) return;
   if (listKeys(e)) return;
-  if (e.key === "Escape" && openJobId && (!keysForList(e) || e.target === document.body)) closeDrawer();
+  const menu = document.querySelector("#drawer details.more[open]");
+  if (e.key === "Escape" && menu) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  } else if (e.key === "Escape" && openJobId) closeDrawer();
   else if (e.key === "Escape" && !$("status-pop").hidden) {
     toggleStatus(false);
     $("status").focus();

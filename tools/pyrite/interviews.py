@@ -37,6 +37,8 @@ FOREVER = "until-started"
 
 def _when(raw: Any) -> str:
     """A round's day, YYYY-MM-DD, or day and time, YYYY-MM-DDTHH:MM, as a date and time box sends them."""
+    if raw in (None, ""):
+        raise ValueError("Pick the round's day.")
     if isinstance(raw, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?", raw):
         try:
             (datetime.fromisoformat if "T" in raw else date.fromisoformat)(raw)
@@ -199,6 +201,7 @@ def delete_person(conn, job_id: int, person_id: int) -> None:
     if row is None:
         raise ValueError("No such person on this job.")
     conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
+    log_event(conn, job_id, "person_removed", f"{row['name']}, {ROLES.get(row['role'], 'other').lower()}")
 
 
 def people(conn, job_id: int) -> list[dict[str, Any]]:

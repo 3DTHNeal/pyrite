@@ -939,7 +939,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
     # What Edit, Remove and Back a stage offer (tracking.py).
     job["added_by_you"] = job["source_key"] in tracking.ADDED_BY_YOU
-    job["can_remove"] = job["added_by_you"] and not job["applied_at"] and not job["app_folder"]
+    job["can_remove"] = job["added_by_you"] and not job["app_folder"]
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
     job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
     # Interview rounds and the people on it, once it's sent (interviews.py).
@@ -1343,7 +1343,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": str(err)}, 404)
                 finally:
                     conn.close()
-                name = f"pyrite-job-{match.group(1)}.ics"
+                name = f"pyrite-job-{match.group(1)}-{f'round-{match.group(2)}' if match.group(2) else 'next-step'}.ics"
                 return self._send(200, text.encode(), "text/calendar; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
             if path == "/api/settings/pause":
                 with closing(connect()) as conn:

@@ -378,3 +378,25 @@ class AfterTheReply(Browsing):
         self.assertIn("Paused", said)
         from pyrite import interviews
         self.assertIsNone(interviews.paused(self.conn))
+
+
+class QAFindings(Browsing):
+    def test_a_tick_keeps_focus_and_escape_closes_more_before_the_panel(self):
+        job = self.job_at("applied")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#radar")
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            page.locator("#radar tbody td.tick input").first.focus()
+            page.keyboard.press("Space")
+            kept = page.evaluate("document.activeElement.closest('td.tick') !== null")
+            page.goto(f"{base}/#job-{job}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.click("#drawer .job-actions summary:text-is('More')")
+            page.keyboard.press("Escape")
+            menu_shut = page.evaluate("!document.querySelector('#drawer details.more').open")
+            panel_open = page.evaluate("!document.getElementById('drawer').hidden")
+            return kept, menu_shut, panel_open
+
+        self.assertEqual(self.browse(look), (True, True, True))

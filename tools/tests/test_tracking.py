@@ -30,6 +30,8 @@ class AppliedWithoutADraft(Base):
         self.assertEqual(row["next_action"], "Follow up")
         self.assertEqual(row["next_action_date"], (TODAY - timedelta(days=1) + timedelta(days=7)).isoformat())
         (kind, detail), = events(self.conn, job, "applied")
+        when = self.conn.execute("SELECT ts FROM events WHERE job_id = ? AND kind = 'applied'", (job,)).fetchone()[0]
+        self.assertEqual(when, f"{YESTERDAY}T12:00:00+00:00", "the timeline line is on the day applied")
         self.assertIn("no copy of what you sent is on record", detail)
         self.assertIn("Through a referral", detail)
 
@@ -159,9 +161,13 @@ class RemovingAPosting(Base):
         self.assertEqual(events(self.conn, job), [])
         self.assertEqual(self.conn.execute("SELECT job_id FROM claude_runs").fetchone()[0], None, "the run's cost still counts")
 
-    def test_refused_for_a_boards_posting_one_with_a_folder_and_one_sent(self):
-        cases = ((self.add(source_id="b"), "board"), (self.add(source_key="manual", source_id="f", app_folder="applications/x"), "folder"),
-                 (self.add(source_key="manual", source_id="s", applied_at=store.now()), "sent"))
+    def test_one_added_as_applied_by_mistake_can_go(self):
+        job = self.add(source_key="manual", source_id="s", applied_at=store.now(), status="applied")
+        tracking.remove(self.conn, job)
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job,)).fetchone())
+
+    def test_refused_for_a_boards_posting_and_one_with_a_folder(self):
+        cases = ((self.add(source_id="b"), "board"), (self.add(source_key="manual", source_id="f", app_folder="applications/x"), "folder"))
         for job, said in cases:
             with self.subTest(said), self.assertRaisesRegex(ValueError, said):
                 tracking.remove(self.conn, job)

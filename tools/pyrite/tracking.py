@@ -49,6 +49,8 @@ def record_applied(conn, job_id: int, on: str, note: str, follow_up_days: int = 
     set_status(conn, job_id, "applied", " ".join(part for part in (NO_COPY, note.strip()) if part), follow_up_days)
     remind = (day + timedelta(days=follow_up_days)).isoformat()
     conn.execute("UPDATE jobs SET status_changed_at = ?, next_action_date = ? WHERE id = ?", (applied_at, remind, job_id))
+    # The timeline line goes on the day you applied too, so it reads in order with what came after.
+    conn.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events WHERE job_id = ? AND kind = 'applied')", (applied_at, job_id))
 
 
 # The stamps an outcome sets, which for an earlier application go on the day it was sent, the only day on record: today
@@ -168,13 +170,12 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
 
 
 def remove(conn, job_id: int) -> None:
-    """Take away a job you added that has no folder and was never sent, such as one added twice or by mistake. Its
-    timeline goes with it; the cost of any run on it stays in the usage numbers."""
+    """Take away a job you added that has no folder, such as one added twice, or added as applied by mistake. Its
+    timeline, rounds and people go with it; the cost of any run on it stays in the usage numbers. One with a folder
+    has Pyrite's drafts, and once sent, the record of what went, so it stays."""
     job = get_job(conn, job_id)
     if not added_by_you(job):
         raise ValueError("Only a posting you added can be removed. A board's posting would only come back on the next check: pass on it instead.")
-    if job["applied_at"]:
-        raise ValueError("This one was sent, so it's part of your record. Withdraw it, or mark how it ended, instead.")
     if job["app_folder"]:
         raise ValueError("This one has an application folder, so it can't be removed from here. Pass on it instead.")
     conn.execute("UPDATE claude_runs SET job_id = NULL WHERE job_id = ?", (job_id,))
