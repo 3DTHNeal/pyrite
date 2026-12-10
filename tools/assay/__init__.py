@@ -11,9 +11,11 @@ that: nothing here may import from outside this package except a short list of s
   A policy says how closely the evidence must state a figure: exactly, or as a filing's table does.
 - `findings`: what a check found as data, with its place in the text, for a caller that stores or shows results.
 - `terms`: specialist terms the sources never use, and terms borrowed from a reference text that isn't evidence.
-- `names`: confidential names, blocked however they're split, joined or pluralized.
+- `names`: confidential names, blocked however they're split, joined, pluralized or respelled with digits.
+- `titles`: titles and credentials put together from real words, which no title of the evidence gives whole.
 - `claims`: unsupported claims, and when a sentence names one only to deny it.
 - `links`: web addresses, domains and emails the sources don't write.
+- `binding`: each figure held to the facts a passage cites, read by their ids, rather than to any fact anywhere.
 - `seal`: hashes that tie a verdict to the exact text, sources and rules it judged, and to this version of the checker.
 
 A tool builds its own gate from these, adding the rules particular to what it writes.
@@ -24,5 +26,11 @@ A tool builds its own gate from these, adding the rules particular to what it wr
 # gave a pass. 1.0 was the package with findings and policies, and 1.1 adds what a policy sets aside as not measured.
 # 1.2 sets aside a day with no year, a reference to a place in a document and two more kinds of identifier, and lets a
 # policy read scale widely: after a currency code, in the plural, and once for a range. 1.3 leaves out HTML comments,
-# which print nothing, so a word or number split by one is read whole.
-__version__ = "1.3.0"
+# which print nothing, so a word or number split by one is read whole. 1.4 adds `titles`, blocks a confidential name
+# respelled with digits (Blueb1rd), and no longer lets a bare number support one written with a scale letter after a
+# space: "212 tests" doesn't approve "212 K". 1.5 reads a multiple in words with a number in it as that multiple in
+# digits ("tenfold" is 10x), no longer reads a count of figures ("the seven figures accepted") as the idiom for a sum,
+# adds `numbers.rounds`, the figure a rounded one comes from, and reads R&D as one word and "Executive MBA" as no title.
+# 1.6 lets a policy read thousands grouped by spaces, 58 000, as one number. 1.7 adds `binding`, each figure held to the
+# facts a passage cites, and reads a fact's id, {#id} at the end of its line, as naming it and stating nothing.
+__version__ = "1.7.0"

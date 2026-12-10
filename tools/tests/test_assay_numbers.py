@@ -9,8 +9,9 @@ from decimal import Decimal
 from support import CODE_ROOT, SOURCES
 
 from assay import numbers
+from assay import text as assay_text
 from assay.findings import Finding
-from assay.numbers import EXACT, MEASURED, MULTIPLE, NUMERIC_MULTIPLE, Policy
+from assay.numbers import EXACT, MEASURED, NUMERIC_MULTIPLE, Policy
 from test_assay_probe import PROBES
 
 # Lines that sit where the patterns meet: a percentage beside a currency sign, a scale word after a gap, digits that
@@ -39,12 +40,15 @@ def known_as_it_was(known: str) -> tuple[set[str], set[str], set[str], set[str],
     """What the check read from the known text, each part by the call it made. Kept apart only so that judging a
     thousand lines against one text reads that text once."""
     return (numbers.percents(known), numbers.numbers(known), numbers.spelled(known),
-            {m.group(0).lower() for m in MULTIPLE.finditer(known)},
+            {numbers.multiple_value(m.group(0)) for m in numbers.word_multiples(known)},
             {f"{numbers.value(m.group(1))}x" for m in NUMERIC_MULTIPLE.finditer(known)})
 
 
 def errors_as_they_were(label: str, body: str, known: str, where: str) -> list[str]:
-    """`numbers.number_errors` as it stood before findings and policies, kept here to compare the new one with."""
+    """`numbers.number_errors` as it stood before findings and policies, kept here to compare the new one with. Since
+    assay 1.5 a multiple in words with a number in it ("tenfold") is that multiple in digits ("10x"), and a count of
+    figures ("the seven figures accepted") is no multiple, so a multiple written either way is held to both; the rest
+    is as it was."""
     known_percents, known_numbers, known_spelled, known_phrases, known_times = known_as_it_was(known)
     errors = []
     invented_pct = sorted(numbers.percents(body) - known_percents)
@@ -56,8 +60,8 @@ def errors_as_they_were(label: str, body: str, known: str, where: str) -> list[s
     words = sorted(numbers.spelled(body) - known_spelled)
     if words:
         errors.append(f"{label} spells out numbers {where}: {', '.join(words)}. Write numbers as digits, as measured.")
-    multiples = sorted(({m.group(0).lower() for m in MULTIPLE.finditer(body)} - known_phrases)
-                       | {f"{numbers.value(m.group(1))}x" for m in NUMERIC_MULTIPLE.finditer(body)} - known_times)
+    multiples = sorted(({numbers.multiple_value(m.group(0)) for m in numbers.word_multiples(body)}
+                        | {f"{numbers.value(m.group(1))}x" for m in NUMERIC_MULTIPLE.finditer(body)}) - (known_phrases | known_times))
     if multiples:
         errors.append(f"{label} claims a multiple {where}: {', '.join(multiples)}. Give the measured number instead.")
     return errors
@@ -73,9 +77,7 @@ class ReadsEachNumberOnce(unittest.TestCase):
                 self.assertEqual({q.value for q in read if q.kind == "number"}, numbers.numbers(line))
                 self.assertEqual({q.value for q in read if q.kind == "percent"}, numbers.percents(line))
                 self.assertEqual({q.value for q in read if q.kind == "spelled"}, numbers.spelled(line))
-                self.assertEqual({q.value for q in read if q.kind == "multiple"},
-                                 {m.group(0).lower() for m in MULTIPLE.finditer(line)}
-                                 | {f"{numbers.value(m.group(1))}x" for m in NUMERIC_MULTIPLE.finditer(line)})
+                self.assertEqual({q.value for q in read if q.kind == "multiple"}, numbers.multiples(line))
 
     def test_each_one_knows_its_place(self):
         for line in corpus():
@@ -106,9 +108,15 @@ class ReadsEachNumberOnce(unittest.TestCase):
         self.assertEqual(numbers._amount("1.2.3"), (None, 0, 0))
 
 
+def unchanged(line: str) -> bool:
+    """Whether a line's verdict should be as it was. A number with a scale letter after a space, as in 300 K, is the one
+    deliberate change since, and `SpacedScale` tests it on its own."""
+    return not numbers.spaced_forms(line)
+
+
 class TheSameVerdictAsBefore(unittest.TestCase):
     def test_every_line_gets_the_sentences_it_got(self):
-        lines = corpus()
+        lines = [line for line in corpus() if unchanged(line)]
         held = numbers.evidence(SOURCES)
         for line in lines:
             with self.subTest(line=line[:80]):
@@ -117,12 +125,12 @@ class TheSameVerdictAsBefore(unittest.TestCase):
                 self.assertEqual(numbers.number_errors("Draft", line, held, "not in the fact bank"), was)
 
     def test_and_against_other_evidence_too(self):
-        lines = corpus()
+        lines = [line for line in corpus() if unchanged(line)]
         for body, known in zip(lines, lines[1:] + lines[:1], strict=True):
             with self.subTest(body=body[:60], known=known[:60]):
                 self.assertEqual(numbers.number_errors("Draft", body, known, "there"), errors_as_they_were("Draft", body, known, "there"))
         whole = "\n".join(lines)
-        for body in EDGES:
+        for body in filter(unchanged, EDGES):
             with self.subTest(body=body):
                 self.assertEqual(numbers.number_errors("Draft", body, whole, "there"), errors_as_they_were("Draft", body, whole, "there"))
 
@@ -154,6 +162,40 @@ class FindingsAreData(unittest.TestCase):
     def test_nothing_found_is_an_empty_list(self):
         self.assertEqual(numbers.number_findings("From 42 s to 9 s.", self.KNOWN), [])
         self.assertEqual(numbers.number_findings("", self.KNOWN), [])
+
+
+class SpacedScale(unittest.TestCase):
+    """212 K could be a temperature or $212,000. It's read as 212, as it always was, but 212 alone no longer supports it."""
+
+    def flagged(self, body: str, known: str, policy: Policy = EXACT) -> list[tuple[str, str]]:
+        return [(f.value, f.text) for f in numbers.number_findings(body, known, policy)]
+
+    def test_a_bare_number_in_the_evidence_doesnt_support_it(self):
+        self.assertEqual(self.flagged("Paid 212 K a year.", "Ran 212 tests."), [("212 K", "212 K")])
+        self.assertEqual(self.flagged("Paid 212 k a year.", "Ran 212 tests."), [("212 K", "212 k")])
+        self.assertEqual(numbers.number_errors("Draft", "Paid 212 K.", "Ran 212 tests.", "not in the sources"),
+                         ["Draft has numbers not in the sources: 212 K"])
+
+    def test_the_same_writing_or_the_figure_at_that_scale_does(self):
+        for known in ("Cooled to 300 K.", "Cooled to 300 k.", "Paid $300K.", "Paid 300,000.", "Paid $300 thousand."):
+            with self.subTest(known):
+                self.assertEqual(self.flagged("Cooled to 300 K.", known), [])
+                self.assertEqual(self.flagged("Cooled to 300 K.", known, MEASURED), [])
+
+    def test_the_letter_must_be_the_same(self):
+        self.assertEqual(self.flagged("Paid 300 M.", "Cooled to 300 K."), [("300 M", "300 M")])
+
+    def test_a_scale_against_the_digits_or_after_a_currency_sign_is_read_as_before(self):
+        self.assertEqual(self.flagged("Ran 212K tests, paid $212 K.", "Ran 212 tests."), [("212000", "212K"), ("212000", "$212 K")])
+
+    def test_a_table_in_thousands_holds_it_under_the_measured_policy(self):
+        self.assertEqual(self.flagged("Paid 212 K.", "In thousands of dollars.\nSalaries | 212", MEASURED), [])
+        self.assertEqual(self.flagged("Paid 212 K.", "Ran 212 tests.", MEASURED), [])  # The same shift of scale.
+        self.assertEqual(self.flagged("Paid 213 K.", "Ran 212 tests.", MEASURED), [("213 K", "213 K")])
+
+    def test_the_evidence_records_how_it_was_written(self):
+        self.assertEqual(numbers.evidence("Cooled to 300 K, then 4 k and 12%.").spaced, frozenset({"300 K", "4 K"}))
+        self.assertEqual(numbers.evidence("Cooled to 300 K.", policy=MEASURED).spaced, frozenset({"300 K"}))
 
 
 class Measured(unittest.TestCase):
@@ -430,6 +472,84 @@ class Wide(unittest.TestCase):
         self.assertEqual(self.read("A cash part of EUR 2.4m.", Policy(wide=True)), [("number", "2400000", "EUR 2.4m")])
         held = numbers.evidence("a cash component of approximately EUR 2.4m", policy=Policy(wide=True))
         self.assertEqual(held.numbers, frozenset({"2400000"}))
+
+
+class AsAWriterStatesIt(unittest.TestCase):
+    """Multiples in words, a count of figures, and a figure rounded from one the evidence gives more exactly."""
+
+    def multiples(self, text: str, policy: Policy = EXACT) -> list[str]:
+        return [q.value for q in numbers.quantities(text, policy) if q.kind == "multiple"]
+
+    def test_a_multiple_in_words_is_the_multiple_in_digits(self):
+        for text, value in (("cut the cost tenfold", "10x"), ("a two-fold rise", "2x"), ("a three fold rise", "3x"),
+                            ("a hundredfold gain", "100x"), ("a 10x saving", "10x"), ("a 10-fold saving", "10x")):
+            with self.subTest(text):
+                self.assertEqual(self.multiples(text), [value])
+                self.assertEqual(self.multiples(text, MEASURED), [value])
+        self.assertEqual(numbers.number_findings("Shared tooling cut test time tenfold.", "a 10x saving in test time"), [])
+        # The 10 of 10x is read as a number too, as the 8 of 8x always was, so only the multiple is matched here.
+        self.assertEqual([f.kind for f in numbers.number_findings("A 10x saving.", "the cost fell tenfold")], ["number"])
+        self.assertEqual([f.value for f in numbers.number_findings("A ninefold saving.", "a 10x saving")], ["9x"])
+        self.assertEqual(numbers.multiples("tenfold, doubled and 3 times faster"), {"10x", "doubled", "3x"})
+
+    def test_a_count_of_figures_isnt_the_idiom_for_a_sum(self):
+        for text in ("The check showed seven figures accepted after review.", "The nine figures in the table.",
+                     "These six figures were checked.", "Seven figures listed below."):
+            with self.subTest(text):
+                self.assertEqual(self.multiples(text), [])
+        for text in ("He earns six figures.", "A six-figure salary.", "Revenue reached seven figures.", "A seven figure sum."):
+            with self.subTest(text):
+                self.assertEqual(len(self.multiples(text)), 1)
+
+    def test_the_figure_a_rounding_comes_from(self):
+        held = numbers.evidence("a return of 7.36%, cash of $37.6 million, 22.97% and 1,234", policy=MEASURED)
+
+        def rounded(text: str) -> object:
+            [claim] = [q for q in numbers.quantities(text, MEASURED) if q.kind in ("number", "percent")]
+            return numbers.rounds(held, claim)
+        self.assertEqual(rounded("7.4%"), Decimal("7.36"))
+        self.assertEqual(rounded("23%"), Decimal("22.97"))
+        self.assertEqual(rounded("$38M"), Decimal("37600000"))
+        self.assertIsNone(rounded("1,230"))  # 1,234 doesn't round to 1,230 at the units 1,230 is written to.
+        self.assertIsNone(rounded("8.6%"))
+        self.assertIsNone(rounded("$46M"))
+        # Nothing is shifted in scale: 37.6 thousand isn't $37.6 million.
+        self.assertIsNone(rounded("38,000"))
+        # Evidence read under the exact policy without amounts holds none to round.
+        self.assertIsNone(numbers.rounds(numbers.evidence("7.36%", amounts_too=False), numbers.quantities("7.4%")[0]))
+
+
+class SpacedThousands(unittest.TestCase):
+    """Thousands grouped by spaces, as the SI and many countries write them, read as one number by a policy that asks."""
+
+    SPACED = Policy(spaced_thousands=True)
+
+    def read(self, text: str, policy: Policy) -> list[tuple[str, str]]:
+        return [(q.value, q.text) for q in numbers.quantities(text, policy) if q.kind == "number"]
+
+    def test_a_policy_that_asks_reads_one_number_and_keeps_its_place(self):
+        body = "Orders of 58 000 or fewer, and 1 250 000 units in all."
+        self.assertEqual(self.read(body, self.SPACED), [("58000", "58 000"), ("1250000", "1 250 000")])
+        self.assertEqual(numbers.number_findings("Orders of up to 58,000.", "orders of 58 000 or fewer", self.SPACED), [])
+        self.assertEqual(numbers.number_findings("Orders of up to 58 000.", "orders of 58,000 or fewer", self.SPACED), [])
+        [found] = numbers.number_findings("Orders of up to 59 000.", "orders of 58 000 or fewer", self.SPACED)
+        self.assertEqual((found.value, found.text, found.start), ("59000", "59 000", 16))
+        # A no-break or thin space is a space once text is read as a reader sees it, as every check reads it.
+        self.assertEqual(self.read(assay_text.matchable("58\u202f000 and 64\u00a0000"), self.SPACED), [("58000", "58 000"), ("64000", "64 000")])
+
+    def test_groups_that_arent_thousands_stay_apart(self):
+        # A year never starts a group, and a group of other than three digits ends one.
+        for body, values in (("In 2025 100 units shipped.", ["2025", "100"]), ("Scores of 7 12 and 300.", ["7", "12", "300"]),
+                             ("A code of 58 0001.", ["58", "1"]), ("At 1,250 000 apart.", ["1250", "0"])):
+            with self.subTest(body):
+                self.assertEqual([value for value, _ in self.read(body, self.SPACED)], values)
+
+    def test_the_exact_and_measured_policies_read_as_before(self):
+        self.assertFalse(EXACT.spaced_thousands)
+        self.assertFalse(MEASURED.spaced_thousands)  # A PDF's columns of figures are often a space apart.
+        self.assertEqual(self.read("orders of 58 000 or fewer", EXACT), [("58", "58"), ("0", "000")])
+        self.assertEqual(numbers.number_errors("Draft", "Orders of 58,000.", "orders of 58 000", "there", EXACT),
+                         errors_as_they_were("Draft", "Orders of 58,000.", "orders of 58 000", "there"))
 
 
 if __name__ == "__main__":
