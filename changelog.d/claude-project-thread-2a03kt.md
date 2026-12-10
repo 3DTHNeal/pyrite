@@ -10,3 +10,4 @@
 - A setup section with nothing changed offers **Skip for now** or **Continue** once its preview is in, rather than **Discard** and **Save and continue**.
 - Work history's role rows stack beside the preview at window widths from 1100 to about 1370 pixels, rather than running under it and hiding the first role's ✕.
 - The Tools check no longer says reply detection "moves each job on": it points out mail that looks like a reply, and you log what it was with the job's buttons.
+- The pre-push privacy and lint check runs on macOS and Linux. It wasn't marked executable, so git skipped it there without a word.
