@@ -2505,7 +2505,7 @@ function stuckBlock(job) {
 function actionButtons(job, noteEl) {
   const note = () => noteEl.value.trim();
   const button = (label, body, cls = "btn") => h("button", {
-    class: cls, type: "button", onclick: () => tryAct(job.id, { ...body, note: note() }, undefined, ["update"]),
+    class: cls, type: "button", onclick: () => moveWithUndo(job, { ...body, note: note() }),
   }, label);
   const status = (s) => ({ action: "status", status: s });
   const heard = (kind) => ({ action: "heard_back", kind });
@@ -2537,6 +2537,92 @@ function actionButtons(job, noteEl) {
     default:
       return [job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary")];
   }
+}
+
+// Every status button but Pass, which has its own, offers Undo for ten seconds after, as Pass does.
+async function moveWithUndo(job, body) {
+  try {
+    await act(job.id, body, ["update"]);
+  } catch (err) {
+    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "That didn't go through"), h("p", {}, err.message)));
+    return;
+  }
+  const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
+  if (!now) return;
+  toast(`${job.company}: ${job.title} is now ${statusName(now)}.`, async () => {
+    await api(`/api/job/${job.id}/action`, { action: "undo" });
+    if (openJobId === job.id) {
+      await refresh();
+      await openJob(job.id);
+    }
+  });
+}
+
+// What a job's panel adds under More besides the status buttons: going back a stage, correcting it, and taking away a
+// posting added by mistake.
+function fixButtons(job) {
+  const back = job.can_go_back ? h("button", { class: "btn", type: "button", title: "For a move forward made by mistake",
+    onclick: () => moveWithUndo(job, { action: "back_a_stage" }) }, "Back a stage") : null;
+  const edit = h("button", { class: "btn", type: "button", onclick: () => showEditForm(job) }, "Edit");
+  const remove = job.can_remove ? h("button", { class: "btn danger", type: "button", onclick: () => removeJob(job) }, "Remove") : null;
+  return [back, edit, remove].filter(Boolean);
+}
+
+async function removeJob(job) {
+  if (!window.confirm(`Remove ${job.company}: ${job.title}?\n\nIt and its timeline are deleted, as if you'd never added it. This can't be undone.`)) return;
+  try {
+    await jobAction(job.id, { action: "remove" });
+  } catch (err) {
+    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't remove it"), h("p", {}, err.message)));
+    return;
+  }
+  forgetDraft(job.id, ["update", "notes", "nextText", "nextDate"]);
+  nav = nav.filter((id) => id !== job.id);
+  closeDrawer();
+  await refresh();
+  toast(`Removed ${job.company}: ${job.title}.`);
+}
+
+// Edit puts the job's own fields in a form above the tabs. A board's posting offers only what the board left out.
+const EDIT_FIELDS = [["company", "Company", "input"], ["title", "Title", "input"], ["location", "Location", "input"],
+  ["url", "Link", "input"], ["comp", "Pay", "input"], ["closes_on", "Closing date", "date"], ["description", "Description", "textarea"]];
+
+function showEditForm(job) {
+  const box = $("drawer").querySelector(".edit-form");
+  if (!box) return;
+  const allowed = (key) => job.added_by_you || key === "closes_on" || (key === "comp" && job.pay_editable);
+  const inputs = {};
+  const fields = EDIT_FIELDS.filter(([key]) => allowed(key)).map(([key, label, kind]) => {
+    const value = job[key] || "";
+    const el = kind === "textarea" ? h("textarea", { rows: 6 }) : h("input", { type: kind === "date" ? "date" : key === "url" ? "url" : "text" });
+    el.value = value;
+    inputs[key] = { el, value };
+    return h("label", {}, label, el);
+  });
+  const error = h("p", { class: "error", role: "alert" });
+  const save = async () => {
+    const changed = Object.fromEntries(Object.entries(inputs).filter(([, { el, value }]) => el.value !== value).map(([key, { el }]) => [key, el.value]));
+    if (!Object.keys(changed).length) {
+      box.hidden = true;
+      return;
+    }
+    error.textContent = "";
+    try {
+      await act(job.id, { action: "edit", fields: changed });
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  };
+  fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : "Add what the posting left out"),
+    job.added_by_you ? null : h("p", { class: "muted" }, "The rest comes from the board's posting, so it isn't changed here."),
+    h("div", { class: "stack" }, fields),
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: save }, "Save changes"),
+      h("button", { class: "btn", type: "button", onclick: () => { box.hidden = true; } }, "Cancel")),
+    error);
+  box.hidden = false;
+  const more = $("drawer").querySelector(".job-actions details.more");
+  if (more) more.open = false;
+  fields[0].querySelector("input, textarea").focus();
 }
 
 // Recording an application made outside Pyrite asks for the day, since it may have been a while ago, and says plainly
@@ -2571,7 +2657,7 @@ const acceptQuestion = (job) => `Accept the offer from ${job.company}?\n\nIt mov
   + "the Offer page lists them to wrap up once you've told each employer. Pyrite tells no one.";
 
 function confirmAccept(job, note) {
-  if (window.confirm(acceptQuestion(job))) tryAct(job.id, { action: "accept", note }, undefined, ["update"]);
+  if (window.confirm(acceptQuestion(job))) moveWithUndo(job, { action: "accept", note });
 }
 
 // Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no longer covers the files.
@@ -2580,7 +2666,7 @@ function confirmApplied(job, note) {
   const question = changed.length
     ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\nUse Check again first if you can. Record that you applied to ${job.company} anyway?`
     : `Record that you applied to ${job.company} today?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
-  if (window.confirm(question)) tryAct(job.id, { action: "status", status: "applied", note }, undefined, ["update"]);
+  if (window.confirm(question)) moveWithUndo(job, { action: "status", status: "applied", note });
 }
 
 // ---- Triage: pass or tailor, then on to the next ----
@@ -2642,7 +2728,7 @@ async function triageNow(job, action, fromPanel, note) {
       moveNow(job.id, before);
     });
   } else {
-    toast(`${job.company}: ${job.title} is queued for tailoring.`);
+    toast(`${job.company}: ${job.title} is queued for tailoring.`, () => api(`/api/job/${job.id}/action`, { action: "undo" }));
   }
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
   await refresh();
@@ -3238,11 +3324,12 @@ function tabKeys(e) {
 function jobActions(job, noteEl) {
   const buttons = actionButtons(job, noteEl);
   const shown = buttons.filter((b, i) => i === 0 || (NOT_SENT.includes(job.status) && b.textContent === "Pass"));
-  const rest = buttons.filter((b) => !shown.includes(b));
+  const rest = [...buttons.filter((b) => !shown.includes(b)), ...fixButtons(job)];
   const more = rest.length ? h("details", { class: "more" }, h("summary", { class: "btn" }, "More"),
     h("div", { class: "more-menu" }, rest)) : null;
   return h("div", { class: "stack job-actions" }, noteEl, h("div", { class: "row" }, shown, more),
     h("div", { class: "callout applied-form", hidden: true }),
+    h("div", { class: "callout edit-form", hidden: true }),
     // A button's error shows here, beside the buttons, whichever tab is open.
     h("div", { id: "refresh-error" }));
 }

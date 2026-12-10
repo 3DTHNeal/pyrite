@@ -530,8 +530,9 @@ def _migrate(conn) -> None:
     # The sent copy's fingerprints, and the folder's as they were when you said its changes since were fine. Then a
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
     # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
-    # as you wrote them down (offers.py).
+    # as you wrote them down (offers.py). Then a closing date you set, and what Undo puts back (tracking.py).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
+                                ("jobs", "closes_on", columns), ("jobs", "undo", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns)):
         if column not in have:
@@ -891,6 +892,7 @@ def fix_attempts(conn) -> dict[int, int]:
 
 def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, Any]:
     data = dict(row)
+    data.pop("undo", None)  # Only Undo reads it.
     if not include_description:
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):

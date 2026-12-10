@@ -559,7 +559,7 @@ def settle_expired(conn, today: date | None = None) -> list[int]:
     marks = ",".join("?" * len(NOT_SENT))
     passed = []
     for job in conn.execute(f"SELECT * FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL", NOT_SENT).fetchall():
-        info = deadline.for_job(job["description"] or "", ROOT / job["app_folder"] if job["app_folder"] else None, today)
+        info = deadline.for_job(job["description"] or "", ROOT / job["app_folder"] if job["app_folder"] else None, today, job["closes_on"])
         if not deadline.expired(info):
             continue
         if conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?",

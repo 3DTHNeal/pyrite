@@ -202,3 +202,68 @@ class AppliedWithoutADraftInThePanel(Browsing):
         self.assertTrue(outcome_hidden, "the outcome shows only once Already applied is ticked")
         row = store.get_job(self.conn, int(number.split()[-1]))
         self.assertEqual((row["company"], row["status"], row["applied_at"]), ("Umbrella Systems", "rejected", "2026-10-01T12:00:00+00:00"))
+
+
+class PuttingItRight(Browsing):
+    def open(self, page, base, job):
+        page.goto(f"{base}/#job-{job}")
+        page.wait_for_selector("#drawer:not([hidden]) .job-number")
+
+    def more(self, page, label):
+        page.click("#drawer .job-actions summary:text-is('More')")
+        page.click(f"#drawer .more-menu button:text-is('{label}')")
+
+    def test_a_status_clicked_by_mistake_has_undo_and_a_way_back(self):
+        job = self.job_at("applied")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            self.open(page, base, job)
+            page.click("#drawer .job-actions button:text-is('Got a reply')")
+            page.wait_for_selector("#toast:not([hidden]) button:text-is('Undo')")
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Got a reply')")
+            undone = store.get_job(self.conn, job)["status"]
+            page.click("#drawer .job-actions button:text-is('Got a reply')")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Interview')")
+            self.more(page, "Back a stage")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Got a reply')")
+            return undone, store.get_job(self.conn, job)["status"]
+
+        self.assertEqual(self.browse(look), ("applied", "applied"))
+
+    def test_a_posting_you_added_can_be_edited_and_removed(self):
+        job = server.add_manual_job(self.conn, CFG, "Umbrela Systems", "Controls Lead")
+        self.conn.commit()
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("dialog", lambda dialog: dialog.accept())
+            self.open(page, base, job)
+            self.more(page, "Edit")
+            page.fill("#drawer .edit-form label:has-text('Company') input", "Umbrella Systems")
+            page.fill("#drawer .edit-form input[type=date]", "2026-12-24")
+            page.click("#drawer .edit-form button:text-is('Save changes')")
+            page.wait_for_selector("#drawer .drawer-title p:has-text('Umbrella Systems')")
+            edited = (store.get_job(self.conn, job)["company"], store.get_job(self.conn, job)["closes_on"])
+            self.more(page, "Remove")
+            page.wait_for_selector("#drawer[hidden]", state="attached")
+            return edited
+
+        self.assertEqual(self.browse(look), ("Umbrella Systems", "2026-12-24"))
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job,)).fetchone())
+
+    def test_a_boards_posting_offers_only_its_closing_date_and_missing_pay(self):
+        job = self.conn.execute("SELECT id FROM jobs WHERE status = 'new' AND source_key NOT IN ('manual', 'seed') LIMIT 1").fetchone()[0]
+        self.conn.execute("UPDATE jobs SET comp = '$120,000 - $140,000' WHERE id = ?", (job,))
+        self.conn.commit()
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            self.open(page, base, job)
+            self.more(page, "Edit")
+            return page.locator("#drawer .edit-form label").all_text_contents(), page.is_visible("#drawer .more-menu button:text-is('Remove')")
+
+        labels, remove = self.browse(look)
+        self.assertEqual(labels, ["Closing date"])
+        self.assertFalse(remove)

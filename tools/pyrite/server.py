@@ -932,6 +932,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_unpass"] = job["status"] == "passed" and _status_before_pass(conn, job_id) is not None
     job["reached_out"] = job_id in store.outreach(conn)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
+    # What Edit, Remove and Back a stage offer (tracking.py).
+    job["added_by_you"] = job["source_key"] in tracking.ADDED_BY_YOU
+    job["can_remove"] = job["added_by_you"] and not job["applied_at"] and not job["app_folder"]
+    job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
+    job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)
     job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"])
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
@@ -982,7 +987,21 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
     return "needs_fix" if checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"]) else "ready"
 
 
+# The buttons that move a job, whose change Undo can take back for a few minutes after (tracking.py).
+UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "applied_without_draft", "back_a_stage")
+
+
 def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+    action = body.get("action")
+    if action in UNDOABLE:
+        before = tracking.before_change(conn, job_id)
+        _apply_action(conn, job_id, body, cfg)
+        tracking.keep_undo(conn, job_id, before)
+    else:
+        _apply_action(conn, job_id, body, cfg)
+
+
+def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
     action = body.get("action")
     note = _text(body, "note", "The note", MAX_NOTE)
     follow_up = cfg["run"]["follow_up_days"]
@@ -1006,6 +1025,17 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         offers.save(conn, job_id, body.get("terms"), cfg)
     elif action == "wrap_up":
         offers.wrap_up(conn, job_id, body.get("which"), follow_up)
+    elif action == "undo":
+        tracking.undo(conn, job_id)
+    elif action == "back_a_stage":
+        tracking.back_a_stage(conn, job_id, follow_up)
+    elif action == "edit":
+        fields = body.get("fields")
+        if not isinstance(fields, dict):
+            raise ValueError("Say what to change.")
+        tracking.edit(conn, job_id, fields, cfg)
+    elif action == "remove":
+        tracking.remove(conn, job_id)
     elif action == "applied_without_draft":
         tracking.record_applied(conn, job_id, _text(body, "date", "The day", 40), note, follow_up)
     elif action == "dismiss_reply":
