@@ -72,13 +72,13 @@ profileStep("achievements", {
             const under = item.line !== null ? section.under[item.line] || [] : [];
             return h("div", { class: "profile-fact" },
               h("div", { class: "profile-add" }, input,
-                item.id ? h("code", { class: "profile-fact-id", title: "Drafts cite this fact by this id" }, `#${item.id}`) : null,
                 h("button", { class: "btn small danger", type: "button", disabled: off, title: "Remove this fact", "aria-label": `Remove ${item.text}`, onclick: () => {
                   section.items.splice(ii, 1);
                   form.wording = form.wording.filter((w) => w.item !== item);
                   draw();
                   changed(true);
                 } }, "✕")),
+              item.id ? h("small", { class: "profile-fact-id" }, "Drafts cite it as ", h("code", {}, `[#${item.id}]`)) : null,
               under.length ? h("ul", { class: "muted profile-under" }, under.map((text) => h("li", {}, text))) : null);
           }) : h("p", { class: "muted" }, "No facts here yet."));
       }));
