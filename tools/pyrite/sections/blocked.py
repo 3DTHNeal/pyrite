@@ -10,9 +10,12 @@ from ..steps import Draft, _list, drafter, view_part
 def _read(cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
     """The inbox, and the words left blocked."""
     try:
-        with closing(store.connect()) as conn:
+        conn = store.reader()
+        if conn is None:
+            return [], []
+        with closing(conn):
             return blocked.inbox(conn, cfg), blocked.left(conn)
-    except sqlite3.Error:  # Unusable, a read-only database, is one too.
+    except sqlite3.Error:
         return [], []
 
 

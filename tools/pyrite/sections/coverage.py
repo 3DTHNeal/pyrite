@@ -9,9 +9,12 @@ from ..steps import view_part
 
 @view_part("coverage")
 def _coverage_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any]:
+    tracks: list[dict[str, Any]] = []
     try:
-        with closing(store.connect()) as conn:
-            tracks = coverage.by_track(conn, cfg, texts["facts"])
-    except sqlite3.Error:  # Unusable, a read-only database, is one too.
+        conn = store.reader()
+        if conn is not None:
+            with closing(conn):
+                tracks = coverage.by_track(conn, cfg, texts["facts"])
+    except sqlite3.Error:
         tracks = []
     return {"coverage": {"tracks": tracks, "recent_days": coverage.RECENT_DAYS, "thin": coverage.THIN}}

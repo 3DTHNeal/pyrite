@@ -184,7 +184,7 @@ class Answering(Workspace):
                         encoding="utf-8")
         answer = {"id": "rust", "answer": "yes", "text": "Wrote a CAN driver in Rust for the test bench", "section": "Robotics and firmware"}
         result = self.draft(answer)
-        self.assertIn("- Wrote a CAN driver in Rust for the test bench {#wrote-can-driver}\n", result["changes"]["facts"])
+        self.assertIn("- Wrote a CAN driver in Rust for the test bench {#wrote-can-driver}\n", support.lf(result, "facts"))
         self.save(answer)
         self.assertEqual([row["id"] for row in gaps.answers()], ["rust"], "the line with its id counts as the answer's")
 

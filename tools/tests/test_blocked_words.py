@@ -8,6 +8,7 @@ import support
 from support import CFG, ClaudeRun
 
 from pyrite import blocked, checks, cli, profile, server, steps, store
+from pyrite.sections import blocked as blocked_section
 
 INVENTED = "- Ran Kubernetes clusters on Zephyrine controllers."
 
@@ -118,6 +119,22 @@ class Section(support.ProfileSection):
             store.log_event(conn, job, blocked.EVENT, "Kubernetes")
             conn.commit()
         self.load()
+
+    def test_the_section_reads_without_waiting_on_a_writer_and_with_no_database(self):
+        with closing(store.connect()) as writer:
+            writer.execute("BEGIN IMMEDIATE")  # A run writing, as the daily run may be.
+            writer.execute("UPDATE meta SET value = value")
+            self.load()
+            self.assertEqual([row["term"] for row in self.view["blocked_terms"]], ["Kubernetes"])
+            writer.rollback()
+        missing = self.root / "data" / "none.db"
+        with mock.patch.object(store, "DB_PATH", missing):
+            self.assertIsNone(store.reader())
+            self.assertEqual(blocked_section._read(support.CFG), ([], []))
+            self.assertFalse(missing.exists(), "reading makes no database")
+            self.load()
+            self.assertEqual(self.view["blocked_terms"], [])
+            self.assertEqual({row["postings"] for row in self.view["coverage"]["tracks"]}, {0})
 
     def test_the_view_lists_the_inbox(self):
         self.assertEqual([row["term"] for row in self.view["blocked_terms"]], ["Kubernetes"])

@@ -368,9 +368,12 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
 def _blocked_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
     """How many words the assay blocked that are still waiting for a yes or a no. None waiting counts as set."""
     try:
-        with closing(store.connect()) as conn:
+        conn = store.reader()
+        if conn is None:
+            return True, "Nothing waiting"
+        with closing(conn):
             waiting = len(blocked.inbox(conn, cfg))
-    except sqlite3.Error:  # Unusable, a read-only database, is one too.
+    except sqlite3.Error:
         return True, "Can't read the database"
     return True, f"{_plural(waiting, 'word')} to look at" if waiting else "Nothing waiting"
 
@@ -378,7 +381,10 @@ def _blocked_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
 def _coverage_summary(cfg: dict[str, Any], facts: str) -> tuple[bool, str]:
     """The track whose postings the fact bank backs least, by share. Only a summary: there's nothing to set."""
     try:
-        with closing(store.connect()) as conn:
+        conn = store.reader()
+        if conn is None:
+            return True, "No postings to compare yet"
+        with closing(conn):
             rows = [row for row in coverage.by_track(conn, cfg, facts) if row["pct"] is not None]
     except sqlite3.Error:
         return True, "Can't read the database"
