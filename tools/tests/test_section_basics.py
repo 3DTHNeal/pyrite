@@ -1,0 +1,51 @@
+"""Name and contact: the name and contact line, written everywhere they appear."""
+import shutil
+import tomllib
+
+import support  # Points Pyrite at a throwaway workspace before it loads.
+
+from pyrite import profile, steps, tomledit
+
+lf = support.lf
+
+
+class Basics(support.ProfileSection):
+    """Name and contact, drafted from the example's profile as the page sends it."""
+
+    def test_name_and_contact_go_everywhere_they_appear(self):
+        parts = [p["text"] for p in self.view["contact_parts"]["parts"]]
+        parts[2] = "alex@rivera.example"
+        result = self.draft("basics", {"name": "Alex Q. Rivera", "contact": parts, "paper": "a4"})
+        self.assertEqual(set(result["changes"]), {"config", "facts", "resume", "letter"})
+        line = "Madison, WI · (555) 010-0142 · alex@rivera.example · linkedin.com/in/alex-rivera-example"
+        self.assertIn(f"\n{line}\n", lf(result, "facts"))
+        for key in ("resume", "letter"):
+            self.assertIn("# Alex Q. Rivera\n", lf(result, key))
+            self.assertIn(f"@ {line}\n", lf(result, key))
+        config = tomllib.loads(lf(result, "config"))
+        self.assertEqual((config["candidate"]["name"], config["documents"]["paper"]), ("Alex Q. Rivera", "a4"))
+        self.assertEqual(result["code"], [])
+
+    def test_the_contact_line_is_split_into_parts_by_kind(self):
+        kinds = [p["kind"] for p in self.view["contact_parts"]["parts"]]
+        self.assertEqual(kinds, ["place", "phone", "email", "link"])
+        self.assertEqual(self.view["contact_parts"]["checked_in"], "profile/resume.md")
+
+    def test_a_contact_line_checked_elsewhere_is_named(self):
+        (self.root / "applications" / "model").mkdir(parents=True)
+        shutil.copy(self.root / "profile" / "resume.md", self.root / "applications" / "model" / "resume.md")
+        config = tomledit.edit_list(profile.read("config"), "guard", "approved_sources",
+                                    remove=["profile/resume.md", "profile/cover-letter.md"],
+                                    add=["applications/model/resume.md"])
+        (self.root / "profile" / "search.toml").write_bytes(config.encode())
+        self.view = {**profile.view(), **steps.view()}
+        result = self.draft("basics", {"contact": ["Springfield"]})
+        self.assertTrue(any("applications/model/resume.md" in note for note in result["notes"]), result["notes"])
+
+    def test_what_cant_go_on_the_contact_line_is_refused(self):
+        for edits, message in (({"name": " "}, "can't be empty"), ({"contact": ["a · b"]}, "split it in two"),
+                               ({"contact": [""]}, "at least one"), ({"paper": "legal"}, "Letter or A4"),
+                               ({"name": "Two\nlines"}, "line break")):
+            with self.assertRaises(ValueError) as caught:
+                self.draft("basics", edits)
+            self.assertIn(message, str(caught.exception))
