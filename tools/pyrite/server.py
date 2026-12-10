@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import (
+    answers,
     backup,
     blocked,
     checks,
@@ -38,11 +39,13 @@ from . import (
     dealbreakers,
     discover,
     doctor,
+    drafts,
     facts,
     factsuggest,
     fill,
     gaps,
     guide,
+    interviews,
     launch,
     link,
     mail,
@@ -64,6 +67,7 @@ from . import (
     steps,
     store,
     tasks,
+    tracking,
     update,
     words,
     workday,
@@ -153,6 +157,8 @@ REPLY_LOOKS = {"rejection": "Looks like a rejection", "response": "Looks like a 
 # offer, with the accept action.
 USER_STATUSES = ("applied", "passed", "ghosted", "withdrawn")
 RECHECKABLE = ("ready", "needs_fix")
+# The buttons that have Claude rewrite a draft, and which kind of rewrite each is.
+REFRESH_ACTIONS = {"refresh_resume": refresh.RESUME_KIND, "refresh_letter": refresh.LETTER_KIND, "draft_again": refresh.AGAIN_KIND}
 # Logged the first time you open a prospect, so the Prospects tab can show what you haven't looked at yet.
 SEEN = "seen"
 # Jobs that haven't gone out, and so the statuses Pass can be undone back to. Anything further along is Reopen's job.
@@ -175,6 +181,8 @@ MAX_NEXT_STEP = 300
 MAX_NAME = 200  # A company, title or location you add by hand.
 MAX_LINK = 2000  # A posting's web address. Anything longer was pasted into the wrong box.
 MAX_RESUME = 5_000_000  # A resume to import, in bytes. A PDF with a photo in it still fits.
+# How much of a post that's too large is read and dropped, so its sender still sees the answer.
+DRAIN_LIMIT = 16_000_000
 IMPORT_BODY = MAX_RESUME * 4 // 3 + 100_000  # The post that carries one, base64 in JSON.
 # The posts that carry a file inside their JSON, so may be bigger than the rest.
 UPLOADS = ("/api/profile/import-resume", "/api/profile/suggest-facts")
@@ -280,6 +288,47 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     log_event(conn, cursor.lastrowid, "found", f"Added by you, beside job {same['id']}, which has the same company and title"
               if same else "Added by you")
     return cursor.lastrowid
+
+
+def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
+    """The Add a posting form: a posting you found, or with a day applied, one you've already sent, and with an outcome,
+    an earlier application and what came of it, as `profile/seed.toml` has them. Nothing is added unless all of it
+    goes in. Answers the job's number, with `existing` and its status for one already tracked at that link, or `same`
+    for a company and title already tracked, which the form asks about before adding."""
+    applied_on, outcome = str(body.get("applied_on") or ""), str(body.get("outcome") or "")
+    if outcome and not applied_on:
+        raise ValueError("An outcome goes with the day you applied. Give that day too.")
+    if outcome and outcome not in tracking.OUTCOMES:
+        raise ValueError("Pick one of the outcomes listed.")
+    if applied_on:
+        tracking.past_day(applied_on, "The day you applied")
+    known = tracked_by_url(conn, str(body.get("url", "")))
+    newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
+    conn.execute("SAVEPOINT add_posting")
+    try:
+        job_id = add_manual_job(
+            conn, cfg, str(body.get("company", "")), str(body.get("title", "")),
+            str(body.get("url", "")), str(body.get("location", "")), str(body.get("description", "")),
+            anyway=body.get("anyway") is True,
+        )
+        # Only a job this added: one already tracked is yours to mark on its own panel, where Undo can take it back.
+        if applied_on and job_id > newest:
+            follow_up = cfg["run"]["follow_up_days"]
+            tracking.record_applied(conn, job_id, applied_on, "", follow_up)
+            tracking.record_outcome(conn, job_id, outcome or "applied", follow_up)
+    except SameRole as same:
+        conn.execute("ROLLBACK TO add_posting")
+        conn.execute("RELEASE add_posting")
+        # Nothing was added. The form asks whether to open that job or add this one anyway.
+        return {"same": {key: same.job[key] for key in ("id", "company", "title", "status")}}
+    except BaseException:
+        conn.execute("ROLLBACK TO add_posting")
+        conn.execute("RELEASE add_posting")
+        raise
+    conn.execute("RELEASE add_posting")
+    if known:
+        return {"id": job_id, "existing": True, "status": known["status"]}
+    return {"id": job_id}
 
 
 def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = False, swept_at: str | None = None,
@@ -573,6 +622,7 @@ INBOX_CAUSES = {
     "Rework": "Drafts written before you answered a gap they list. Refresh resume or Tailor this one first, or Got it to keep one as it is.",
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
     "New listing": "Posted in the last few days and never reposted, best first.",
+    "Runs back on": "A pause you set in Settings has run out.",
 }
 
 
@@ -774,7 +824,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     orders = (_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
               + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                         bool(cfg.get("dashboard", {}).get("reach_out", True)))
-              + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg))
+              + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn))
     return {
         "jobs": jobs,
         "stats": stats,
@@ -805,6 +855,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # Runs this workspace can't start at all yet, with why, so their buttons say so instead of being pressed.
         "not_ready": {kind: why for kind in tasks.LABELS if (why := tasks.not_ready(kind))},
         "demo": IS_EXAMPLE,
+        # Whether Settings › Daily run has the scheduled runs paused, and till when (interviews.py).
+        "paused": interviews.paused(conn),
         "setup": setup_info(),
         # How far a new workspace's guided setup has got, for the rail. None when no setup is going.
         "guide": profile.progress(),
@@ -902,9 +954,27 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_unpass"] = job["status"] == "passed" and _status_before_pass(conn, job_id) is not None
     job["reached_out"] = job_id in store.outreach(conn)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
+    # What Edit, Remove and Back a stage offer (tracking.py).
+    job["added_by_you"] = job["source_key"] in tracking.ADDED_BY_YOU
+    job["can_remove"] = job["added_by_you"] and not job["app_folder"]
+    job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
+    job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
+    # Interview rounds and the people on it, once it's sent (interviews.py).
+    job["rounds"] = interviews.rounds(conn, job_id)
+    job["people"] = interviews.people(conn, job_id)
+    job["round_kinds"], job["person_roles"] = interviews.KINDS, interviews.ROLES
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)
-    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"])
+    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"]
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
+    # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
+    job["draft_text"] = drafts.texts(job)
+    job["draft_hash"] = drafts.hashes(job["draft_text"])
+    job["can_edit"] = drafts.refusal(conn, job) is None
+    job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
+    # The application's own questions and the answers that passed the assay, read-only once sent.
+    job["answers"] = answers.panel(job, cfg)
+    job["answers_run"] = answers.states(conn).get(job_id)
+    job["can_answer"] = answers.refusal(conn, job) is None
     # Offered on any job you've heard back from. Without a resume to write from it's greyed, saying why.
     job["can_prep"] = job["status"] in prep.PREPPABLE
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
@@ -954,7 +1024,21 @@ def _reopen_target(job, cfg: dict[str, Any]) -> str:
     return "needs_fix" if checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"]) else "ready"
 
 
+# The buttons that move a job, whose change Undo can take back for a few minutes after (tracking.py).
+UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass", "applied_without_draft", "back_a_stage")
+
+
 def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+    action = body.get("action")
+    if action in UNDOABLE:
+        before = tracking.before_change(conn, job_id)
+        _apply_action(conn, job_id, body, cfg)
+        tracking.keep_undo(conn, job_id, before)
+    else:
+        _apply_action(conn, job_id, body, cfg)
+
+
+def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
     action = body.get("action")
     note = _text(body, "note", "The note", MAX_NOTE)
     follow_up = cfg["run"]["follow_up_days"]
@@ -978,6 +1062,37 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         offers.save(conn, job_id, body.get("terms"), cfg)
     elif action == "wrap_up":
         offers.wrap_up(conn, job_id, body.get("which"), follow_up)
+    elif action in ("add_round", "update_round", "delete_round", "add_person", "delete_person"):
+        fields = body.get("fields") or {}
+        if not isinstance(fields, dict):
+            raise ValueError("Say what to record.")
+        raw = body.get("id")
+        if action not in ("add_round", "add_person") and (not isinstance(raw, int) or isinstance(raw, bool)):
+            raise ValueError("Say which one.")
+        which = int(raw or 0)
+        if action == "add_round":
+            interviews.add_round(conn, job_id, fields)
+        elif action == "update_round":
+            interviews.update_round(conn, job_id, which, fields)
+        elif action == "delete_round":
+            interviews.delete_round(conn, job_id, which)
+        elif action == "add_person":
+            interviews.add_person(conn, job_id, fields)
+        else:
+            interviews.delete_person(conn, job_id, which)
+    elif action == "undo":
+        tracking.undo(conn, job_id)
+    elif action == "back_a_stage":
+        tracking.back_a_stage(conn, job_id, follow_up)
+    elif action == "edit":
+        fields = body.get("fields")
+        if not isinstance(fields, dict):
+            raise ValueError("Say what to change.")
+        tracking.edit(conn, job_id, fields, cfg)
+    elif action == "remove":
+        tracking.remove(conn, job_id)
+    elif action == "applied_without_draft":
+        tracking.record_applied(conn, job_id, _text(body, "date", "The day", 40), note, follow_up)
     elif action == "dismiss_reply":
         log_event(conn, job_id, REPLY_DISMISSED, note)
     elif action == "acknowledge_changes":
@@ -1014,8 +1129,14 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         log_event(conn, job_id, "fill_sheet", fill.summary(report))
     elif action == "autofill":
         workday.start(conn, job_id, cfg)
-    elif action == "refresh_resume":
-        refresh.start(conn, job_id)
+    elif action == "answers":
+        answers.save_questions(conn, job_id, body.get("questions"))
+        conn.commit()
+        answers.start(conn, job_id)
+    elif action == "edit_draft":
+        drafts.save(conn, cfg, job_id, body)
+    elif action in REFRESH_ACTIONS:
+        refresh.start(conn, job_id, REFRESH_ACTIONS[action], body.get("ask"))
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":
@@ -1049,6 +1170,45 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         log_event(conn, job_id, "next_action", f"{text} {when or ''}".strip())
     else:
         raise ValueError(f"Unknown action {action!r}")
+
+
+def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """Pass, Tailor or Undo on many jobs at once: those ticked on Prospects (`ids`), or for Pass, every prospect and
+    unready draft from one employer (`company`). Each is done as its own button would do it, so Undo takes back each
+    one. A job the action doesn't fit is skipped and said why, and the rest go ahead."""
+    action, ids, company = body.get("action"), body.get("ids"), body.get("company")
+    if action not in ("pass", "tailor", "undo"):
+        raise ValueError(f"Unknown action {action!r}")
+    if isinstance(company, str) and company.strip() and action == "pass":
+        ids = tracking.employer_jobs(conn, company)
+    elif not isinstance(ids, list) or not ids or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise ValueError("Tick the jobs to do this to first.")
+    if len(ids) > tracking.MOST_AT_ONCE:
+        raise ValueError(f"That's more than {tracking.MOST_AT_ONCE} at once. Narrow the list with its filters first.")
+    note = _text(body, "note", "The note", MAX_NOTE)
+    done, skipped = [], []
+    for job_id in dict.fromkeys(ids):
+        try:
+            job = store.get_job(conn, job_id)
+        except store.JobNotFound:
+            skipped.append({"id": job_id, "why": "it isn't tracked any more"})
+            continue
+        why = tracking.why_not(job, action) if action != "undo" else None
+        if why:
+            skipped.append({"id": job_id, "why": why})
+            continue
+        try:
+            if action == "pass":
+                apply_action(conn, job_id, {"action": "status", "status": "passed", "note": note}, cfg)
+            elif action == "tailor":
+                apply_action(conn, job_id, {"action": "tailor_next", "note": note}, cfg)
+            else:
+                tracking.undo(conn, job_id)
+        except ValueError as err:
+            skipped.append({"id": job_id, "why": str(err)})
+            continue
+        done.append(job_id)
+    return {"done": done, "skipped": skipped}
 
 
 def allowed_hosts(cfg: dict[str, Any]) -> set[str]:
@@ -1208,6 +1368,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(job_detail(conn, int(match.group(1)), load_config()))
                 finally:
                     conn.close()
+            match = re.fullmatch(rf"/api/job/{JOB_ID}/(?:round-(\d+)|next-step)\.ics", path)
+            if match:
+                conn = connect()
+                try:
+                    text = interviews.calendar(conn, int(match.group(1)), int(match.group(2)) if match.group(2) else None)
+                except ValueError as err:
+                    return self._json({"error": str(err)}, 404)
+                finally:
+                    conn.close()
+                name = f"pyrite-job-{match.group(1)}-{f'round-{match.group(2)}' if match.group(2) else 'next-step'}.ics"
+                return self._send(200, text.encode(), "text/calendar; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
+            if path == "/api/settings/pause":
+                with closing(connect()) as conn:
+                    return self._json({"paused": interviews.paused(conn)})
             if path.startswith("/files/"):
                 target = resolve_file(unquote(path[len("/files/"):]))
                 if not target:
@@ -1236,6 +1410,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "bad request"}, 400)
             # A resume or letter to import travels inside the JSON, so those posts may be bigger.
             if length > (IMPORT_BODY if urlparse(self.path).path in UPLOADS else 500_000):
+                # Read what was sent, up to a bound, before answering: closing on unread bytes resets the connection on
+                # Windows, and the page would never see why. Then close, since a body left unread can't be skipped.
+                self.close_connection = True
+                left = min(length, DRAIN_LIMIT)
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
                 return self._json({"error": "too large"}, 413)
             body = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, RecursionError):
@@ -1294,20 +1477,9 @@ class Handler(BaseHTTPRequestHandler):
         cfg = load_config()
         try:
             if path == "/api/jobs":
-                known = tracked_by_url(conn, str(body.get("url", "")))
-                try:
-                    job_id = add_manual_job(
-                        conn, cfg, str(body.get("company", "")), str(body.get("title", "")),
-                        str(body.get("url", "")), str(body.get("location", "")), str(body.get("description", "")),
-                        anyway=body.get("anyway") is True,
-                    )
-                except SameRole as same:
-                    # Nothing was added. The form asks whether to open that job or add this one anyway.
-                    return self._json({"same": {key: same.job[key] for key in ("id", "company", "title", "status")}}, 200)
+                made = add_posting(conn, cfg, body)
                 conn.commit()
-                if known:
-                    return self._json({"id": job_id, "existing": True, "status": known["status"]}, 200)
-                return self._json({"id": job_id}, 201)
+                return self._json(made, 201 if "id" in made and not made.get("existing") else 200)
             if path == "/api/jobs/read":
                 # What the posting at a link says, so the Add a posting form can fill itself in. Nothing is saved.
                 return self._json(link.read(_text(body, "url", "The link", MAX_LINK)))
@@ -1355,6 +1527,14 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 culture.start(conn, int(match.group(1)))
                 return self._json({"ok": True}, 202)
+            if path == "/api/jobs/bulk":
+                done = bulk_action(conn, body, cfg)
+                conn.commit()
+                return self._json(done)
+            match = re.fullmatch(rf"/api/job/{JOB_ID}/draft-check", path)
+            if match:
+                # The assay on an edit as it stands in the boxes. Nothing is written.
+                return self._json(drafts.preview(conn, cfg, int(match.group(1)), body))
             match = re.fullmatch(rf"/api/job/{JOB_ID}/action", path)
             if match:
                 apply_action(conn, int(match.group(1)), body, cfg)
@@ -1539,6 +1719,20 @@ def _save_settings(body: dict[str, Any]) -> dict[str, Any]:
 def _save_options(body: dict[str, Any]) -> dict[str, Any]:
     options.save(body)
     return _settings_page()
+
+
+def _pause(body: dict[str, Any]) -> dict[str, Any]:
+    """Pause the scheduled pan and daily run until a day, or until you start them again, or start them again now."""
+    with closing(connect()) as conn:
+        if body.get("resume") is True:
+            interviews.resume(conn)
+        else:
+            until = body.get("until") or ""
+            if not isinstance(until, str):
+                raise ValueError("Give the day to start again as YYYY-MM-DD.")
+            interviews.pause(conn, until)
+        conn.commit()
+        return {"paused": interviews.paused(conn)}
 
 
 def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
@@ -1806,6 +2000,7 @@ PROFILE_WRITES = {
     "/api/settings": _save_settings,
     "/api/settings/options": _save_options,
     "/api/settings/schedule": _change_schedule,
+    "/api/settings/pause": lambda body: _pause(body),
     "/api/settings/local-taxes": lambda body: options.save_local_taxes(body),
     "/api/settings/local-taxes/research": lambda body: options.research_local_taxes(body),
     "/api/settings/dealbreakers": _save_dealbreakers,

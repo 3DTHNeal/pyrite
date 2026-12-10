@@ -46,13 +46,13 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 .venv/Scripts/python.exe tools/pyrite.py status 42 rejected --note "Form email after the phone screen"
 ```
 
-`status <id> <status>` moves a job as the dashboard's status buttons do, with an optional `--note` for its timeline: `new`, `shortlisted`, `applied`, `responded`, `interviewing`, `offer`, `accepted`, `rejected`, `ghosted`, `withdrawn`, `passed` or `closed`. It takes the dashboard's names too: `prospect`, `tailoring`, `waiting` and `replied`. `accepted` is an offer you took, as **Accept this offer** records it on the Offer page ([When an offer comes](applying.md#when-an-offer-comes)). `ready` and `needs_fix` aren't among them, since only the assay sets those, through `pyrite finish`. A job you've sent can't go back to `new` or `shortlisted`, where a run would rewrite the folder that records what you sent: `status <id> applied` reopens it as sent. The first `applied` does what **I applied** does: it schedules the follow-up and keeps a read-only copy of the documents in `sent/` ([After you apply](applying.md#after-you-apply)).
+`status <id> <status>` moves a job as the dashboard's status buttons do, with an optional `--note` for its timeline: `new`, `shortlisted`, `applied`, `responded`, `interviewing`, `offer`, `accepted`, `rejected`, `ghosted`, `withdrawn`, `passed` or `closed`. It takes the dashboard's names too: `prospect`, `tailoring`, `waiting` and `replied`. `accepted` is an offer you took, as **Accept this offer** records it on the Offer page ([When an offer comes](applying.md#when-an-offer-comes)). `ready` and `needs_fix` aren't among them, since only the assay sets those, through `pyrite finish`. A job you've sent can't go back to `new` or `shortlisted`, where a run would rewrite the folder that records what you sent: `status <id> applied` reopens it as sent. The first `applied` does what **I applied** does: it schedules the follow-up and keeps a read-only copy of the documents in `sent/` ([After you apply](applying.md#after-you-apply)). Give more than one number to move them all, as in `status 12 13 15 passed`: each is checked first, so one that can't move leaves them all as they were.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py refresh 42
 ```
 
-`refresh <id>` is **Refresh resume** from the command line: Claude rewrites that draft's resume, and it's kept only if it passes the assay ([Refreshing a resume](assay.md#refreshing-a-resume)).
+`refresh <id>` is **Refresh resume** from the command line: Claude rewrites that draft's resume, and it's kept only if it passes the assay ([Refreshing a draft](assay.md#refreshing-a-draft)). `--letter` rewrites the cover letter instead, `--again` writes the whole draft again from your master files, and `--ask "lead with the test rig"` gives Claude a line of your own.
 
 `pyrite help` lists every command, and `pyrite help <command>` explains one. The rest are covered where they're used:
 

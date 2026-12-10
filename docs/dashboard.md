@@ -117,24 +117,22 @@ The tag colours follow the table above. The field report from the last Claude ru
 
 ## The job panel
 
-Clicking a job anywhere opens its panel at the side. The header has its stage icon and its number, which the `pyrite` commands take, and the address ends in `#job-` and that number while it's open. The panel runs in the order you'd apply:
+Clicking a job anywhere opens its panel at the side. On a screen 1,600 pixels wide or more, such as a 1080p display, the panel is pinned beside the list or board instead of covering it: the list stays live, so clicking another job opens it in the same panel, and **Close** or **Esc** gives the room back. On a narrower screen it opens over the page, which waits behind it until it closes. The header has its stage icon and its number, which the `pyrite` commands take, and the address ends in `#job-` and that number while it's open.
 
-- **Before you apply**, when there's something to settle, then a note if the posting came down or may be a ghost job, and what dealbreakers it has.
-- The posting's link, the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)).
-- What came back, a frozen copy of what you sent, files changed since the assay passed them, and a draft the run has stopped retrying.
-- The status buttons for this stage, such as **Tailor this one first**, **Pass**, **I applied**, **Got a reply**, **Interview**, **Offer**, **Accept**, **Rejected**, **Ghosted**, **Withdraw** or **Reopen**, with an optional note to go with the change.
-- **The offer**, for an offer or the one you took: the terms written down on the Offer page, and a button that goes there.
-- The assay's result, then **Rewrite or prepare**: **Refresh resume**, **Interview prep** and **Make fill sheet**, where each applies.
-- Tags such as **New** or **Reposted**, then the facts: status, location, pay, track, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer.
-- **What Pyrite read into it**: pay against similar roles, rarity and asks nobody could meet ([Pay, rarity and asks nobody could meet](prospects.md#pay-rarity-and-asks-nobody-could-meet)).
-- **Moving for it**, for a job outside your area: what its pay is worth after taxes and prices there, against your pay now ([Moving for a job](#moving-for-a-job)).
-- **Next step**, a line and a date of your own. The date is what **Follow up** and **Act now** go by, and a rescore keeps a job that has one.
-- **Reaching out**, for the note to the hiring manager ([After you apply](applying.md#after-you-apply)).
-- **Your notes**, free text kept in the database, saved with **Save notes**. A note keeps the job through a rescore too. A note or next step you haven't saved says **Not saved yet**, and stays in its box if you close the panel and come back, until the page is reloaded.
-- **Fit and interview notes**, the job's `notes.md` as tailoring wrote it, with its headings, lists, tables and links drawn as such.
-- **Employer**: the research on how the employer works ([How the employer works](applying.md#how-the-employer-works)).
-- **Why it scored** and **Why its priority is**, the points behind its place in the list.
-- The posting's text, then its **Timeline**: every change of status, run, check and note, newest first.
+![A job's panel pinned beside the Pipeline board in demo mode, on its Overview tab](screenshots/job-panel.png)
+
+Under the header is the one button for the job's stage, such as **Tailor this one first**, **I applied**, **Got a reply**, **Offer**, **Accept** or **Reopen**, with an optional note to go with the change. A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest for that stage, such as **Interview**, **Rejected**, **Ghosted** or **Withdraw**, are under **More**. A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
+
+Every status button offers **Undo** for ten seconds after, as **Pass** does, which puts the job back as it was, its dates and reminder included, and takes the change out of its timeline, the reply rate and the work search record. Undo holds only while nothing else has changed the job. After that, **Back a stage** under **More**, on a job that has heard back, moves it to the stage it came from, such as Waiting to hear for one marked Interviewing by mistake. A closed job has **Reopen**.
+
+**Edit** under **More** corrects a posting you added: its company, title, location, link, description, pay and closing date, each change a line in its timeline. The company is what reply detection and the count of applications to an employer go by, so a typo there is worth putting right. A board's posting takes only what the board left out: a closing date, and pay when the posting gave none. A closing date you set wins over the posting's own words and the notes' **Deadline:** line, and a firm one that passes moves a job you haven't sent to Closed, as a posting's would. **Remove**, on a posting you added that has no folder, such as one added twice or added as applied by mistake, deletes it, its timeline and its rounds and people after you confirm. One with a folder holds drafts, or the record of what you sent, so it stays: pass on it or withdraw instead.
+
+Four tabs hold the rest. The one you were on stays picked as you move to the next job, and the arrow keys move along the tabs.
+
+- **Overview**, in the order you'd apply: **Before you apply**, when there's something to settle, a note if the posting came down or may be a ghost job, and what dealbreakers it has. What came back. The posting's link and the files to upload, and **Fill Workday form** where it applies ([Applying and after](applying.md)). Files changed since the assay passed them, a draft the run has stopped retrying, and **Before you send**. **The offer**, for an offer or the one you took. The facts: status, location, pay, track, fit and its reason, and when it was found, posted, reposted, applied, heard back and got an offer. **Next step**, a line and a date of your own: the date is what **Follow up** and **Act now** go by, and a rescore keeps a job that has one. **Interviews** and **People**, once it's sent ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)). **Reaching out**, for the note to the hiring manager ([After you apply](applying.md#after-you-apply)). **Your notes**, free text kept in the database and saved with **Save notes**, which keeps the job through a rescore too. A note or next step you haven't saved says **Not saved yet**, and stays in its box if you close the panel and come back, until the page is reloaded.
+- **Documents**: a frozen copy of what you sent, the assay's result, then **Rewrite or prepare**: a line of your own for Claude, such as "lead with the test rig", **Refresh resume**, **Refresh cover letter**, **Draft again**, **Interview prep** and **Make fill sheet**, where each applies ([Refreshing a draft](assay.md#refreshing-a-draft)). **The draft** holds the text of `resume.md` and `cover-letter.md`, to read against the posting without opening the PDF. **Edit** opens both in text boxes, where the fact check runs as you type and each line it blocks is listed with a **Line** button that selects it in the box. **Save and check** keeps your edit whatever the verdict, keeps the file from before as `resume.previous.md` or `cover-letter.previous.md`, then rebuilds the documents and checks them again, as **Check again** does. A sent job's draft is shown but can't be edited, and neither can one Claude is rewriting. Then **Fit and interview notes**, the job's `notes.md` as tailoring wrote it, with its headings, lists, tables and links drawn as such.
+- **Posting**: tags such as **New** or **Reposted**, **What Pyrite read into it**: pay against similar roles, rarity and asks nobody could meet ([Pay, rarity and asks nobody could meet](prospects.md#pay-rarity-and-asks-nobody-could-meet)). **Moving for it**, for a job outside your area ([Moving for a job](#moving-for-a-job)). **Employer**, the research on how the employer works ([How the employer works](applying.md#how-the-employer-works)). **Why it scored** and **Why its priority is**, the points behind its place in the list, and the posting's own text.
+- **Activity**: the job's **Timeline**, every change of status, run, check and note.
 
 ## Moving for a job
 
@@ -205,6 +203,7 @@ The price levels don't ship with Pyrite. The first comparison downloads them fro
 | **J** and **K** | To do, the Pipeline board, a stage's page, Prospects or Closed, with no panel open | Moves down and up the list. **Enter** opens the one you're on. A folded group's items are skipped |
 | **J** and **K** | A job's panel | The next and previous job in the list you opened it from |
 | **T** and **P** | The panel of a job nothing has been written for | Tailor this one first, or pass. Opened from Prospects or To do, the panel then moves on to the next job. Opened from anywhere else, such as the Pipeline, it stays on this one |
+| **←** and **→** | A panel's tabs, once one has focus | The next and previous tab. **Home** and **End** go to the first and last |
 | **Esc** | A panel, or the status line's details | Closes it |
 | **Enter** | The box for a confirmation code | Confirms |
 

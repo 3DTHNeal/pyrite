@@ -239,7 +239,7 @@ def read_notes(folder: Path) -> tuple[str | None, list[str]]:
     return deadline, [whole for _label, whole in blockers]
 
 
-def for_job(description: str, folder: Path | None, today: date) -> dict[str, Any]:
+def for_job(description: str, folder: Path | None, today: date, closes_on: str | None = None) -> dict[str, Any]:
     """A job's deadline and the things to settle before applying. Returns deadline (ISO or None), deadline_firm,
     days_to_deadline, blockers as whole sentences, and blocker_labels, the short label of each, keyed by its sentence,
     which a list shows in its place.
@@ -247,10 +247,13 @@ def for_job(description: str, folder: Path | None, today: date) -> dict[str, Any
     A deadline in the notes wins: it was read from the whole posting, or set by you, where the posting's own words
     are matched by pattern. The posting's is the fallback for a job with no notes yet. Notes that restate the
     posting's floor date without its "at least" don't make it firm, since the posting's own words say it isn't.
+    A closing date you set on the job's panel, `closes_on`, wins over both, and is firm.
     """
     when, firm, blockers = _notes(folder) if folder else (None, True, [])
     posted, posted_firm = in_posting(description, today)
-    if not when:
+    if closes_on:
+        when, firm = closes_on, True
+    elif not when:
         when, firm = posted, posted_firm
     elif when == posted and not posted_firm:
         firm = False

@@ -17,12 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from assay import __version__ as ASSAY_VERSION
-from assay import claims, seal
+from assay import binding, claims, seal
 from assay.factbank import source_body, unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import PLAIN_NAME, confidential, flexible, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NUMBER, number_errors
+from assay.numbers import NOT_MEASURED, NUMBER, number_errors
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, PLACEHOLDER, disguises, matchable, set_aside
 
@@ -46,8 +46,9 @@ DATE_LINE = re.compile(
 DRAFTER_VERSION = "3"
 # Pyrite's own rules on top of the assay package: titles, roles, a letter's company and requisition. Bump this whenever
 # a change here could turn a pass into a block or back. A pass records it with the package's version, so a ready draft
-# passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to.
-CHECKS_VERSION = "2"
+# passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to,
+# and 3 binds each number to the fact a sentence cites, once the fact bank gives its facts ids.
+CHECKS_VERSION = "3"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -344,20 +345,104 @@ def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
     return claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), guard.get("disclaimers", []))
 
 
+# A draft cites the fact behind a number as [#id], an id the fact bank gives that fact as {#id} at the end of its line.
+# The builder drops citations from the documents (tools/build_resume.py keeps the same pattern), and every check but
+# the binding below reads the draft without them.
+CITATION = re.compile(r"[ \t]*\[#([a-z0-9][a-z0-9-]{0,40})\]")
+FACTS_FILE = "profile/facts.md"
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# A full stop that ends a word like these doesn't end the sentence: "the U.S. and Canada", "i.e. one per requirement".
+ABBREVIATION = re.compile(r"(?:\b(?:[A-Za-z]\.){1,3}|\b(?:vs|etc|approx|incl|req|no|nos|inc|co|corp|ltd|jr|sr|dr|mr|mrs|ms|st|dept"
+                          r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|fig|est|cf|al)\.)$", re.I)
+LEADING_CITATIONS = re.compile(r"(?:[ \t]*\[#[a-z0-9][a-z0-9-]{0,40}\])+[ \t]*")
+# What a sentence may hold without citing a fact: dates and years measure nothing.
+UNCITED_KINDS = ("date", "day", "year")
+
+
+def without_citations(text: str) -> str:
+    return CITATION.sub("", text)
+
+
+def fact_bank(cfg: dict[str, Any]) -> str:
+    """The fact bank's own text, ids and all, when it's an approved source."""
+    return _source_text(FACTS_FILE) if FACTS_FILE in cfg["guard"]["approved_sources"] else ""
+
+
+def _sentences(line: str) -> list[str]:
+    """A line's sentences, each with the citations written after it, as in "Ran 212 tests. [#hil-bench]"."""
+    pieces: list[str] = []
+    start = 0
+    for match in SENTENCE_END.finditer(line):
+        if not ABBREVIATION.search(line[start:match.start()]):
+            pieces.append(line[start:match.start()])
+            start = match.end()
+    pieces.append(line[start:])
+    parts: list[str] = []
+    for part in pieces:
+        # Citations that open a part came after the full stop before them, so they belong to the sentence before.
+        leading = LEADING_CITATIONS.match(part)
+        if parts and leading and leading.end():
+            parts[-1] += " " + leading.group(0).strip()
+            part = part[leading.end():]
+        if part.strip():
+            parts.append(part)
+    return parts
+
+
+def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str]) -> list[str]:
+    """Each number a sentence uses that no fact it cites holds (#210). Only once the fact bank gives its facts ids:
+    until then, as before, a number anywhere in your sources approves it anywhere. Headings, the contact line and
+    the headline aren't claims of a measurement, and neither are dates and years. `set_aside_text` takes out of a
+    sentence what the other checks set aside, such as the job's title, a letter's requisition and a denial."""
+    ids = binding.fact_ids(facts)
+    if not ids:
+        return []
+    errors = [f"{FACTS_FILE} gives the id {name!r} to more than one fact, so a citation of it can't be checked. Give each its own id."
+              for name in binding.duplicate_ids(facts)]
+    for row in text.splitlines():
+        line = row.strip()
+        if not line or (contact_line and without_citations(line).strip() == contact_line):
+            continue
+        for sentence in _sentences(line):
+            cited = list(dict.fromkeys(CITATION.findall(sentence)))
+            plain = set_aside_text(without_citations(sentence))
+            for kind in UNCITED_KINDS:
+                plain = NOT_MEASURED[kind].sub(lambda m: " " * len(m.group(0)), plain)
+            quoted = without_citations(sentence).strip()[:120]
+            unknown = [name for name in cited if name not in ids]
+            errors += [f"{label} cites [#{name}], but no fact in {FACTS_FILE} has that id: {quoted!r}" for name in unknown]
+            found = binding.unbound(plain, [ids[name] for name in cited if name in ids])
+            if not found:
+                continue
+            values = ", ".join(dict.fromkeys(item.text.strip() for item in found))
+            if not cited:
+                errors.append(f"{label} gives {values} with no fact cited: {quoted!r}. Cite the fact each comes from, as [#id].")
+            elif len(unknown) < len(cited):
+                names = ", ".join(f"[#{name}]" for name in cited if name in ids)
+                errors.append(f"{label} cites {names} for {values}, which that fact doesn't hold: {quoted!r}. "
+                              "Cite the fact that holds it, or say only what the fact says.")
+    return errors
+
+
 def check_text(
     text: str, kind: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", contact_line: str | None = None,
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
-    record: str | None = None, terms_out: list[str] | None = None,
+    record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Check one document's Markdown. kind is 'resume' or 'letter'. posting is the job's text, when there is one.
+    """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
+    question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
+    is blocked, as a resume is, for a term neither your sources nor the posting use. posting is the job's text, when there is one.
     blocked is what blocked_patterns() gives, for sources that aren't saved yet; by default it's read from the files.
     requisition is the job's own requisition numbers, from requisitions(), which a letter may cite. record is the
-    heading source's text, whose titles count as held even when it isn't an approved source. terms_out, when given,
-    gains each term a resume is blocked for as not in the sources, for the blocked words inbox."""
+    heading source's text, whose titles count as held even when it isn't an approved source. facts is the fact bank's
+    own text, ids and all, for binding each number to the fact it cites; by default it's read from the workspace.
+    terms_out, when given, gains each term a resume is blocked for as not in the sources, for the blocked words inbox."""
     errors, warnings = [], []
+    cited_text = matchable(text)
+    text = without_citations(text)
     guard = cfg["guard"]
     blocked = blocked_patterns(cfg) if blocked is None else blocked
-    label = "Resume" if kind == "resume" else "Cover letter"
+    label = {"resume": "Resume", "letter": "Cover letter", "answer": "Answer"}[kind]
     errors += disguises(text, label)
     blank = next((row.strip() for row in text.splitlines() if BLANK.search(row)), None)
     if blank:
@@ -380,11 +465,12 @@ def check_text(
     if contact_line is None:
         contact_line = next((row for row in sources.splitlines() if row.startswith("@ ")), None)
     contact_line = matchable(contact_line).strip() if contact_line else None
-    if contact_line and contact_line not in lines:
-        errors.append(f"{label} contact line doesn't match the approved one.")
-    name_line = f"# {cfg['candidate']['name']}"
-    if not any(line == matchable(name_line).strip() for line in lines):
-        errors.append(f"{label} doesn't open with '{name_line}'.")
+    if kind != "answer":
+        if contact_line and contact_line not in lines:
+            errors.append(f"{label} contact line doesn't match the approved one.")
+        name_line = f"# {cfg['candidate']['name']}"
+        if not any(line == matchable(name_line).strip() for line in lines):
+            errors.append(f"{label} doesn't open with '{name_line}'.")
 
     # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
     body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
@@ -395,7 +481,7 @@ def check_text(
     body = set_aside(body, title)
     if kind == "letter":
         warnings += _company_in_body(body, company, label, vocabulary(sources), sources)
-    elif company.strip() and not _company_named(company, vocabulary(sources)).search(sources):
+    elif kind == "resume" and company.strip() and not _company_named(company, vocabulary(sources)).search(sources):
         named = _company_named(company, vocabulary(sources)).search(body)
         if named:
             errors.append(f"{label} names {named.group(0)!r}, the company you're applying to. A resume names it only "
@@ -426,6 +512,15 @@ def check_text(
 
     errors += title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", guard, label, kind, title)
 
+    def set_aside_text(sentence: str) -> str:
+        sentence = set_aside(set_aside(sentence, title), company)
+        if kind == "letter":
+            sentence = _set_aside_requisitions(DATE_LINE.sub(" ", sentence), requisition or [])
+        for span in disclaimed:
+            sentence = sentence.replace(span, " ")
+        return sentence
+    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text)
+
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
     errors += number_errors(label, body, without_contact(sources), "not in the fact bank")
@@ -443,7 +538,7 @@ def check_text(
     novel = _novel_terms(plain, vocab, allowed)
     if novel:
         message = f"{label} names terms not in your approved sources: {', '.join(novel[:15])}"
-        if kind == "resume":
+        if kind in ("resume", "answer"):
             errors.append(message + fix)
         else:
             warnings.append(message)
@@ -452,7 +547,8 @@ def check_text(
         terms_out += [term for term in [*novel, *borrowed] if term not in terms_out]
     if borrowed:
         message = f"{label} repeats terms from the posting that aren't in your approved sources: {', '.join(borrowed[:15])}"
-        if kind == "resume":
+        # An answer is typed into the form as it is, so a term only the posting uses is a claim, as on a resume.
+        if kind in ("resume", "answer"):
             errors.append(message + fix)
         else:
             warnings.append(message)
@@ -583,7 +679,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
             continue
         on_headline = row.startswith("= ")
         allowed = known | headline if on_headline else set(known)
-        if role and (on_headline or kind == "letter"):
+        if role and (on_headline or kind in ("letter", "answer")):
             allowed.add(role)
         for phrase, key in _titles_in(row):
             if _held(key, allowed) or _stated(phrase, sources):
@@ -888,6 +984,55 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
     return {"pct": pct, "covered": covered, "missing": missing}
 
 
+def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
+                 title: str, posting: str = "", source_key: str = "", source_id: str = "",
+                 terms_out: list[str] | None = None) -> dict[str, tuple[list[str], list[str]]]:
+    """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
+    folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
+    terms_out, when given, gains each term the resume is blocked for as not in the sources."""
+    found: dict[str, tuple[list[str], list[str]]] = {}
+    if "resume.md" in drafts:
+        resume = drafts["resume.md"]
+        errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
+                                      terms_out=terms_out)
+        more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source)
+        found["resume.md"] = (errors + more_errors, warnings + more_warnings)
+    if "cover-letter.md" in drafts:
+        found["cover-letter.md"] = check_text(drafts["cover-letter.md"], "letter", cfg, sources, company, title, posting=posting,
+                                              requisition=requisitions(posting, source_key, source_id), record=heading_source)
+    return found
+
+
+# What a finding quotes: a repr in quotes, or the list after its last colon. Words this short or this common would
+# mark lines that only happen to hold them.
+# A quote opens away from a word and closes before a non-word, so the apostrophe of "doesn't" opens nothing.
+QUOTED = re.compile(r"(?<!\w)'([^\n]{2,}?)'(?!\w)|(?<!\w)\"([^\n]{2,}?)\"(?!\w)")
+LISTED = re.compile(r":\s+([^:]+?)(?:\.\s|\.$|$)")
+LOCATE_MIN = 2
+LOCATE_WHOLE = 40
+
+
+def locate(text: str, errors: list[str]) -> list[dict[str, Any]]:
+    """Which lines of `text` each finding is about, as [{"line": n, "errors": [...]}], counting from 1. A finding is
+    placed by what it quotes from the draft, so one that quotes nothing, such as a missing section, is about the whole
+    document and marks no line. This only points: the verdict is check_text's, never this."""
+    lines = text.split("\n")
+    marks: dict[int, list[str]] = {}
+    for error in errors:
+        pieces = [a or b for a, b in QUOTED.findall(error)]
+        if not pieces:
+            listed = LISTED.findall(error)
+            pieces = [part.strip() for part in listed[-1].split(",")] if listed else []
+        # Whole words only, so the 12 of a finding doesn't mark the 2012 of a date. A long quote may be a line cut short
+        # mid-word, and is too long to turn up by chance.
+        patterns = [re.compile(re.escape(piece) if len(piece) >= LOCATE_WHOLE else rf"(?<!\w){re.escape(piece)}(?!\w)", re.I)
+                    for piece in (piece.strip() for piece in pieces) if len(piece) >= LOCATE_MIN]
+        for number, line in enumerate(lines, 1):
+            if any(pattern.search(line) for pattern in patterns) and error not in marks.setdefault(number, []):
+                marks[number].append(error)
+    return [{"line": number, "errors": found} for number, found in sorted(marks.items()) if found]
+
+
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "") -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
@@ -921,19 +1066,10 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             return {"ok": False, "errors": [f"Couldn't read {name}: {exc.strerror or exc}."], "warnings": [], "overlap": None}
     resume = drafts["resume.md"]
     blocked_terms: list[str] = []
-    new_errors, new_warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting,
-                                          record=heading_source, terms_out=blocked_terms)
-    errors += new_errors
-    warnings += new_warnings
-    new_errors, new_warnings = check_resume_structure(resume, cfg, heading_source)
-    errors += new_errors
-    warnings += new_warnings
-
-    if "cover-letter.md" in drafts:
-        new_errors, new_warnings = check_text(drafts["cover-letter.md"], "letter", cfg, sources, company, title, posting=posting,
-                                              requisition=requisitions(posting, source_key, source_id), record=heading_source)
-        errors += new_errors
-        warnings += new_warnings
+    for found_errors, found_warnings in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
+                                                     source_key, source_id, terms_out=blocked_terms).values():
+        errors += found_errors
+        warnings += found_warnings
 
     if not (folder / "notes.md").exists():
         warnings.append("notes.md is missing.")

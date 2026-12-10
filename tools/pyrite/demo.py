@@ -95,15 +95,25 @@ STEP_AT = {"found": 1.0, "shortlisted": 0.95, "passed": 0.9, "needs_fix": 0.9, "
 # How long ago the last pan finished. The field report comes after it, so everything in the demo happened before the
 # report, and it doesn't open out of date.
 PAN_AGO = 0.2
+# The demo's watchlist, which Profile › Companies to watch shows in place of the example's search.toml. Those boards are
+# made up, so search.toml can't watch them without asking real boards for companies that don't exist.
+WATCH: dict[str, dict[str, Any]] = {
+    "greenhouse": {"acme": "Acme Robotics", "initech": "Initech Controls"},
+    "lever": {"stark": "Stark Dynamics"},
+    "ashby": {"cyberdyne": "Cyberdyne Research"},
+    "workday": {"contoso": {"name": "Contoso Machines", "wd": "wd5", "site": "External"},
+                "umbrella": {"name": "Umbrella Instruments", "wd": "wd1", "site": "Careers"}},
+}
+# How many postings each watched board listed at the last pan, or why it failed.
+LISTED = {"greenhouse:acme": 41, "greenhouse:initech": 18, "lever:stark": 96, "ashby:cyberdyne": 57, "workday:contoso": 203}
+FAILED = {"workday:umbrella": "HTTPError: HTTP Error 503: Service Unavailable"}
+# A failing board's last good read, in days ago: the pan that found its posting, before it began failing.
+LAST_GOOD = {"workday:umbrella": 1}
+# The Sources tab's boards, as (source key, company, postings, error), built from WATCH so the two can't drift apart.
 SOURCES = [
-    ("greenhouse:acme", "Acme Robotics", 41, ""),
-    ("greenhouse:initech", "Initech Controls", 18, ""),
-    ("lever:stark", "Stark Dynamics", 96, ""),
-    ("ashby:cyberdyne", "Cyberdyne Research", 57, ""),
-    ("workday:contoso", "Contoso Machines", 203, ""),
-    ("workday:umbrella", "Umbrella Instruments", 0, "HTTPError: HTTP Error 503: Service Unavailable"),
-    ("inbox:imap", "Email replies", 64, ""),
-]
+    (f"{kind}:{key}", spec if isinstance(spec, str) else spec["name"], LISTED.get(f"{kind}:{key}", 0), FAILED.get(f"{kind}:{key}", ""))
+    for kind, table in WATCH.items() for key, spec in table.items()
+] + [("inbox:imap", "Email replies", 64, "")]
 # Of each board's postings, how many the fictional search leaves out, and why. Most of any board is other kinds of work.
 LEFT_OUT = {
     "greenhouse:acme": {"title": 30, "location": 8},
@@ -232,13 +242,14 @@ def load(conn, cfg: dict[str, Any]) -> str:
         conn.execute(
             "INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count, left_out) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (key, company, now_stamp, None if error else now_stamp, error, count, json.dumps(LEFT_OUT.get(key, {}))),
+            (key, company, now_stamp, _stamp(LAST_GOOD[key]) if key in LAST_GOOD else None if error else now_stamp, error, count,
+             json.dumps(LEFT_OUT.get(key, {}))),
         )
     left_out: dict[str, int] = {}
     for counts in LEFT_OUT.values():
         for reason, count in counts.items():
             left_out[reason] = left_out.get(reason, 0) + count
-    stats = {"partial": False, "sources": len(SOURCES) - 1, "failed": 1, "postings": sum(s[2] for s in SOURCES[:-1]),
+    stats = {"partial": False, "sources": len(SOURCES) - 1, "failed": len(FAILED), "postings": sum(s[2] for s in SOURCES[:-1]),
              "new": 4, "rejected": {"title": 3, "location": 1}, "left_out": left_out, "closed": 0, "new_ids": []}
     conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)", (_stamp(PAN_AGO + 0.01), now_stamp, json.dumps(stats)))
     conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (_stamp(0.1), BRIEFING))

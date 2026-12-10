@@ -123,7 +123,7 @@ ZIPS = """\
 
 sys.path.insert(0, str(CODE_ROOT / "tools"))
 
-from pyrite import checks, claude_code, cli, daily, doctor, nearby, prep, profile, refresh, schedule, server, sources, steps, store, tasks  # noqa: E402
+from pyrite import answers, checks, claude_code, cli, daily, doctor, drafts, nearby, prep, profile, refresh, schedule, server, sources, steps, store, tasks  # noqa: E402
 
 # No test reaches the Census Bureau: a list that isn't here can't be downloaded, as when it's out of reach. The tests of
 # the download call the original kept here, with urlopen stood in for.
@@ -281,7 +281,8 @@ class ClaudeRun(Base):
         shutil.copytree(MODEL, self.root / "applications" / MODEL.name)
         self.job = self.add(status="ready", app_folder=self.rel, description="A posting.")
         self.conn.commit()
-        for target, name in ((refresh, "ROOT"), (prep, "ROOT"), (cli, "ROOT"), (server, "ROOT"), (store, "ROOT"), (daily, "ROOT")):
+        for target, name in ((refresh, "ROOT"), (prep, "ROOT"), (cli, "ROOT"), (server, "ROOT"), (store, "ROOT"), (daily, "ROOT"),
+                             (drafts, "ROOT"), (answers, "ROOT")):
             patcher = mock.patch.object(target, name, self.root)
             patcher.start()
             self.addCleanup(patcher.stop)

@@ -99,10 +99,11 @@ def paste_roles(lines: list[str]) -> list[dict[str, Any]]:
 
 def resume_roles(text: str) -> list[dict[str, Any]]:
     """Each `####` role in a resume.md, with its bullets as the plain text a description box takes. Notes are left
-    out, as the built resume leaves them out, so the box gets the text the assay checked."""
+    out, as the built resume leaves them out, so the box gets the text the assay checked, and so are citations of facts."""
+    from .checks import without_citations
     roles: list[dict[str, Any]] = []
     company = ""
-    for raw in COMMENT.sub("", text).splitlines():
+    for raw in without_citations(COMMENT.sub("", text)).splitlines():
         line = raw.strip()
         if line.startswith("#### "):
             title = line[5:].split(" | ")[0].strip()
@@ -296,6 +297,11 @@ def compose(paste: str, resume: str, folder: Path, company: str, title: str, url
         out += ["", "From `notes.md`:", ""] + [f"- {line}" for line in notes]
     if blanks:
         out += ["", "Still blank on the paste sheet itself, so fill them there once:", ""] + [f"- {field}" for field in blanks]
+    # The answers to this application's own questions that passed the assay, to copy into the form.
+    from .answers import sheet_lines
+    own = sheet_lines(folder)
+    if own:
+        out += [""] + own[:-1]
     out += ["", "## Role text", ""]
     if report["tailored"]:
         out.append("- **Tailored for this application:** " + "; ".join(report["tailored"]))
@@ -446,10 +452,14 @@ def parse_address(value: str) -> dict[str, str]:
     return out
 
 
+# The kinds of board Pyrite reads, each an employer's own listing.
+BOARDS = ("workday", "greenhouse", "lever", "ashby", "smartrecruiters", "recruitee", "personio", "teamtailor", "workable")
+
+
 def posting_source(source_key: str, url: str) -> str:
     """Where the posting was found, for a form's "how did you hear about us": the employer's own site, or a job board."""
     board = (source_key or "").split(":")[0].lower()
-    if board in ("workday", "greenhouse", "lever", "ashby"):
+    if board in BOARDS:
         return "company site"
     for name in ("linkedin", "indeed", "glassdoor", "ziprecruiter", "dice"):
         if name in (url or "").lower():
@@ -526,7 +536,14 @@ def structure(merged_lines: list[str], folder: Path, company: str, title: str, u
         "skills": list(dict.fromkeys(skills)),
         "websites": list(dict.fromkeys(websites)),
         "questions": _rows(questions),
+        # This application's own answers, offered only for a question worded the same way.
+        "own_answers": _own_answers(folder),
     }
+
+
+def _own_answers(folder: Path) -> dict[str, str]:
+    from .answers import passing
+    return passing(folder)
 
 
 def make_sheet(folder: Path, company: str = "", title: str = "", url: str = "", today: date | None = None, source: str = "",
