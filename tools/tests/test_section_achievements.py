@@ -160,3 +160,19 @@ class FactIds(support.ProfileSection):
         self.assertEqual([(t["title"], t["step"]) for t in uncitable], [("10 facts can't be cited yet.", "achievements")])
         self.save(self.draft("achievements", {"ids": True}))
         self.assertEqual([t for t in support.WORKSPACE_TODOS(self.root, cfg) if "cited" in t.get("title", "")], [])
+
+    def test_an_id_in_a_comment_or_under_do_not_use_turns_nothing_on(self):
+        # The assay binds only when a fact it can cite has an id, so the editor and the health check go by the same.
+        path = self.root / "profile" / "facts.md"
+        text = path.read_text(encoding="utf-8")
+        text = text.replace("## Robotics and firmware\n", "## Robotics and firmware\n<!-- Add an id, such as {#hil-bench} -->\n")
+        text = text.replace("- Customer names\n", "- Customer names {#customers}\n")
+        path.write_text(text, encoding="utf-8")
+        self.load()
+        self.assertEqual(self.view["fact_ids"], {"used": False, "missing": 11})
+        cfg = tomllib.loads((self.root / "profile" / "search.toml").read_text(encoding="utf-8"))
+        self.assertEqual([t for t in support.WORKSPACE_TODOS(self.root, cfg) if "cited" in t.get("title", "")], [])
+        sections = self.fact_sections()
+        sections[1]["items"].append({"line": None, "text": "Mentored 3 interns"})
+        self.save(self.draft("achievements", {"sections": sections}))
+        self.assertIn("- Mentored 3 interns\n", self.facts())

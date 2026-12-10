@@ -8,6 +8,7 @@ doesn't read as either is left alone rather than guessed at.
 import re
 from dataclasses import dataclass, field
 
+from assay.binding import fact_ids
 from assay.factbank import EXCLUDED_SECTION, FACT_ID
 
 HEADING = re.compile(r"##[ \t]+(?P<title>.+?)\s*$")
@@ -30,7 +31,9 @@ def split_id(text: str) -> tuple[str, str]:
 
 
 def ids_in(text: str) -> set[str]:
-    return set(FACT_ID.findall(text))
+    """The ids of facts a draft can cite: as the assay reads them, so not in a comment or under Do not use or
+    Unsupported. Binding is on once there's one."""
+    return set(fact_ids(text))
 
 
 def without_id_count(text: str) -> int:
