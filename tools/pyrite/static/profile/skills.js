@@ -58,7 +58,8 @@ profileStep("skills", {
           h("small", { class: "muted" }, "The fact check blocks a specialist word in a resume unless your facts or this list has it. Drafts read this list a word at a time."),
           list,
           h("div", { class: "profile-add" }, field, h("button", { class: "btn", type: "button", disabled: off, onclick: add }, "Approve"))),
-        review),
+        review,
+        profileTextEditor("terms")),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Before you approve one"),
         h("p", {}, "Every future draft may name an approved term, so approve only what you could talk about in an interview."),
         h("p", { class: "muted" }, ctx.data.setting_up
