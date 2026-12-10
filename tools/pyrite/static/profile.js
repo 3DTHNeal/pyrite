@@ -34,6 +34,9 @@ let profileMemo = { step: "" };
 let profileGeneration = 0;
 let profileSettling = null; // Sends the waiting edits at once; resolves true once their answer is in, false if it failed.
 let profileTyping = () => false; // Whether the open section has edits whose answer isn't in yet.
+// True while a section draws itself. What it sends then is how it opened, not an edit: some sections ask for a preview
+// of themselves as they open, and leaving before that answer comes isn't leaving anything unsaved.
+let profileOpening = false;
 const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve(true));
 
 function profileDrafter(ctx, show) {
@@ -43,6 +46,7 @@ function profileDrafter(ctx, show) {
   let sent = 0;
   let waiting = false; // Whether there are edits not sent yet, while the pause after typing runs.
   let latest;
+  let opening; // The edits sent as the section opened, as text: the same edits again aren't a change.
   let done = null; // Resolves the promise profileSettled() hands out, once the latest edits have their answer.
   let settled = null;
   const draft = async () => {
@@ -80,10 +84,11 @@ function profileDrafter(ctx, show) {
     if (!current()) return;
     clearTimeout(timer);
     latest = edits;
+    if (profileOpening) opening = JSON.stringify(edits);
     waiting = true;
     if (!settled) settled = new Promise((resolve) => { done = resolve; });
     profileSettling = settle;
-    profileTyping = () => current() && Boolean(settled);
+    profileTyping = () => current() && Boolean(settled) && JSON.stringify(latest) !== opening;
     timer = setTimeout(draft, now ? 0 : 250);
     if (ctx.typing) ctx.typing();
   };
@@ -987,10 +992,13 @@ function renderProfileStep(root, step) {
       },
       typing() { foot.update(); },
     };
+    profileOpening = true;
     try {
       drawn = def.render(ctx);
     } catch (err) {
       drawn = { main: h("p", { class: "error", role: "alert" }, `This section couldn't be shown: ${err.message}`) };
+    } finally {
+      profileOpening = false;
     }
   }
   const heading = h("h2", { tabindex: "-1" }, step.label);

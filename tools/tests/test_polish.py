@@ -8,6 +8,7 @@ import io
 import json
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock as mock
 from datetime import date
@@ -565,6 +566,37 @@ class Addresses156(Dashboard):
             page.close()
         self.assertEqual(hits, [])
         self.assertEqual(after, [])
+
+
+class LeavingASection269(Dashboard):
+    """Leaving a Profile section asks before losing edits, and only edits: not the preview a section asks for of
+    itself as it opens, which a slow machine can still be waiting on when you move on."""
+
+    def leave(self, type_first):
+        page = self.context.new_page()
+        asked = []
+        try:
+            page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+            # Slow, as a slow machine or a big fact bank makes it, so the move comes before the answer.
+            page.route("**/api/profile/draft", lambda route: (time.sleep(1.5), route.continue_()))
+            page.goto(f"{self.base}/#profile/basics")
+            page.wait_for_selector(".profile-foot button", state="visible")
+            if type_first:
+                page.locator(".profile-form input[type=text]").first.press_sequentially("x")
+            page.evaluate("() => { location.hash = '#profile/history'; }")
+            page.wait_for_timeout(300)
+            return asked, page.evaluate("location.hash")
+        finally:
+            page.close()
+
+    def test_leaving_as_the_section_opens_asks_nothing(self):
+        self.assertEqual(self.leave(type_first=False), ([], "#profile/history"))
+
+    def test_leaving_with_an_edit_still_asks(self):
+        asked, where = self.leave(type_first=True)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("Leave without saving?", asked[0])
+        self.assertEqual(where, "#profile/basics")
 
 
 class Server156(Base):
