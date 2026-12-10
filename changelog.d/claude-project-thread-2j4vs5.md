@@ -5,6 +5,7 @@
 - Each rewrite takes an optional line of your own, such as "lead with the test rig", typed beside the buttons or given with `pyrite refresh --ask`.
 - **Application questions** on a draft's panel, and `pyrite answers <id>`: paste a form's own questions, with their limits, and Claude drafts an answer to each, shown only once it passes the assay and its limit. The answers are kept in `answers.md`, frozen with the documents when you apply, listed on the fill sheet, and typed by autofill only into a question worded the same way.
 - Each number in a draft can be bound to the fact it comes from. Give each fact in `profile/facts.md` an id at the end of its line, such as `{#hil-bench}`, and every sentence of a resume or letter that uses a number then has to cite the fact, as `[#hil-bench]`: a real number on the wrong claim, such as a team of 212 when 212 is your test count, is blocked. Citations never print. With no ids, nothing changes. Claude's drafts cite them.
+- **Give every fact an id** in Achievements on the Profile tab gives each fact an id made from its first words. Each fact's id shows beside it and stays through an edit, a fact you add gets one once your facts use ids, and **Needs you** and `pyrite doctor` name any fact still without one.
 
 ### Changed
 

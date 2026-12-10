@@ -8,7 +8,8 @@ doesn't read as either is left alone rather than guessed at.
 import re
 from dataclasses import dataclass, field
 
-from assay.factbank import EXCLUDED_SECTION
+from assay.binding import fact_ids
+from assay.factbank import EXCLUDED_SECTION, FACT_ID
 
 HEADING = re.compile(r"##[ \t]+(?P<title>.+?)\s*$")
 BULLET = re.compile(r"(?P<indent>[ \t]*)[-*][ \t]+(?P<text>.*?)\s*$")
@@ -18,6 +19,39 @@ DATES = re.compile(rf"(?P<start>{MONTH} \d{{4}}|\d{{4}})(?P<sep>\s*(?:[–—-]|
                    rf"(?P<end>{MONTH} \d{{4}}|\d{{4}}|[Pp]resent|[Nn]ow)")
 BOLD = re.compile(r"\*\*(?P<bold>.+?)\*\*")
 COMMENT_LINE = re.compile(r"<!--.*?-->")
+# Words left out of an id made from a fact's wording, so "Managed a team of 7" is managed-team-7.
+ID_SKIP = frozenset(["a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "over", "the", "to", "with"])
+ID_WORDS = 3
+
+
+def split_id(text: str) -> tuple[str, str]:
+    """A fact's wording and its id, `{#id}` at the end of its line, which a draft cites it by. No id is ""."""
+    match = FACT_ID.search(text)
+    return (text[:match.start()].rstrip(), match.group(1)) if match else (text, "")
+
+
+def ids_in(text: str) -> set[str]:
+    """The ids of facts a draft can cite: as the assay reads them, so not in a comment or under Do not use or
+    Unsupported. Binding is on once there's one."""
+    return set(fact_ids(text))
+
+
+def without_id_count(text: str) -> int:
+    """How many facts have no id, which a draft can't cite once the bank uses ids."""
+    doc = Doc(text)
+    return sum(1 for section in doc.sections() if section.kind == "facts"
+               for item in doc.items(section) if item.level == 0 and not split_id(item.text)[1])
+
+
+def new_id(wording: str, taken: set[str]) -> str:
+    """An id for a fact, from the first words of its wording, that no other fact has. It's added to `taken`."""
+    words = [w for w in re.findall(r"[a-z0-9]+", wording.lower()) if w not in ID_SKIP][:ID_WORDS] or ["fact"]
+    base = "-".join(words)[:36].strip("-") or "fact"
+    found, n = base, 2
+    while found in taken:
+        found, n = f"{base}-{n}", n + 1
+    taken.add(found)
+    return found
 
 
 class FactsError(ValueError):
