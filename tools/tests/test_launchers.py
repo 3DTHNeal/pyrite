@@ -85,6 +85,23 @@ class Launcher(unittest.TestCase):
         self.assertIn("for the first time", said)
         self.assertIn("making your workspace", said)
 
+    def test_a_first_start_says_libreoffice_is_needed_for_pdfs_and_how_to_get_it(self):
+        self.python()
+        code, said, _calls = self.launch()
+        self.assertEqual(code, 0, said)
+        self.assertIn("LibreOffice isn't installed", said)
+        self.assertIn("libreoffice", said.split("LibreOffice isn't installed", 1)[1].lower())
+        self.assertLess(said.index("LibreOffice"), said.index("Done."))
+
+    def test_with_libreoffice_there_is_no_note(self):
+        self.python()
+        soffice = self.bin / "soffice"
+        soffice.write_text("#!/bin/sh\n", encoding="utf-8")
+        soffice.chmod(0o755)
+        code, said, _calls = self.launch()
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("LibreOffice", said)
+
     def test_a_later_start_only_opens(self):
         self.python()
         self.launch()

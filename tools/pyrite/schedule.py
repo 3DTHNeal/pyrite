@@ -1,9 +1,11 @@
-"""The daily runs in Windows Task Scheduler, for Settings › Daily run: whether each is set up, and setting one up,
-moving it to another time or taking it away.
+"""The daily runs, for Settings › Daily run: whether each is set up, and setting one up, moving it to another time or
+taking it away. Windows Task Scheduler on Windows, a launchd agent on a Mac, and a systemd user timer on Linux.
 
-Pyrite only ever touches the tasks it names here, in Task Scheduler's top folder. A task someone made by hand that
-runs the same command is found and shown, so the page can say it's there instead of setting up a second one, but it's
-never changed. Other systems schedule the runs themselves, as docs/schedule.md describes.
+Pyrite only ever touches what it names here: two tasks in Task Scheduler's top folder, two agents in
+~/Library/LaunchAgents, or two timers in ~/.config/systemd/user, each with the service it starts. A task, agent, unit or
+crontab line someone made by hand that runs the same command is found and shown, so the page can say it's there instead
+of setting up a second one, but it's never changed. A systemd file at one of Pyrite's names that Pyrite didn't write
+is never overwritten either. A system with none of these schedules the runs itself, as docs/schedule.md describes.
 
 The PowerShell scripts are fixed text. What changes between calls, such as the time and the paths, reaches them as
 environment variables, so nothing the page sends is ever read as part of a script.
@@ -11,7 +13,9 @@ environment variables, so nothing the page sends is ever read as part of a scrip
 import base64
 import json
 import os
+import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -24,7 +28,6 @@ from . import store
 # PowerShell starts in a second or two, but a busy machine's Task Scheduler can take a while to answer.
 TIMEOUT_SECONDS = 60
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-# Task Scheduler is the only scheduler Pyrite sets runs up in so far.
 WINDOWS = sys.platform == "win32"
 TIME = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 DOCS = "docs/schedule.md"
@@ -32,10 +35,10 @@ DOCS = "docs/schedule.md"
 # Each run Pyrite can set up. `name` is the task's name in Task Scheduler, and `same` finds a task made by hand that
 # already runs the same command, from what it starts.
 RUNS: tuple[dict[str, Any], ...] = (
-    {"id": "pan", "name": "Pyrite pan", "label": "The pan", "command": "sweep", "default": "05:15",
+    {"id": "pan", "name": "Pyrite pan", "unit": "pyrite-pan", "label": "The pan", "command": "sweep", "default": "05:15",
      "does": "Reads the job boards, then checks mail for replies. It uses no AI.",
      "same": re.compile(r"pyrite(?:\.py|\.exe)?\W+(?:sweep|discover|inbox)\b", re.I)},
-    {"id": "run", "name": "Pyrite daily run", "label": "The daily run", "command": "run", "default": "07:00",
+    {"id": "run", "name": "Pyrite daily run", "unit": "pyrite-daily-run", "label": "The daily run", "command": "run", "default": "07:00",
      "does": "Judges new postings and tailors the best with Claude, as much as this page allows. Set it for after "
              "the pan.",
      "same": re.compile(r"pyrite(?:\.py|\.exe)?\W+run\b", re.I)},
@@ -154,12 +157,48 @@ def _command(run: dict[str, Any]) -> tuple[str, str]:
     return str(exe), f'"{store.CODE_ROOT / "tools" / "pyrite.py"}" {run["command"]}'
 
 
+def _system() -> str:
+    """The scheduler Pyrite sets runs up in here: "windows", "launchd" or "systemd", or "" for none it can reach."""
+    if WINDOWS:
+        return "windows"
+    if sys.platform == "darwin" and shutil.which("launchctl"):
+        return "launchd"
+    if sys.platform.startswith("linux") and shutil.which("systemctl"):
+        return "systemd"
+    return ""
+
+
+SCHEDULERS = {"windows": "Task Scheduler", "launchd": "launchd", "systemd": "systemd"}
+# What the page says under the runs, for each scheduler.
+NOTES = {
+    "windows": "Each runs as you, while you're signed in to Windows, with no window. A run missed while the computer was "
+               "off or asleep starts once it's back. Pyrite changes only these two tasks.",
+    "launchd": "Each runs as you, while you're signed in to this Mac, with no window. A run missed while the Mac was asleep "
+               "starts when it wakes; one missed while it was off doesn't. Pyrite changes only its own two agents, in "
+               "~/Library/LaunchAgents.",
+    "systemd": "Each runs as you with no window, while you're signed in, unless `loginctl enable-linger` lets your timers "
+               "run signed out too. A run missed while the computer was off or asleep starts once it's back. Pyrite "
+               "changes only its own two timers, in ~/.config/systemd/user.",
+}
+
+
 def why_not() -> str:
     """Why the runs can't be set up from here, or "" when they can."""
-    if not WINDOWS:
-        return f"Pyrite sets up the daily runs only in Windows Task Scheduler so far. On this computer, {DOCS} says how."
+    system = _system()
+    if not system:
+        return ("Pyrite sets up the daily runs in Task Scheduler, launchd or systemd, and this computer has none it can "
+                f"reach. {DOCS} says how to schedule them another way.")
     if store.IS_EXAMPLE:
         return "This is the demo, so it sets up no runs. Point PYRITE_HOME at your own workspace to set them up."
+    if system == "systemd":
+        try:
+            _systemctl("show-environment")
+        except ScheduleError:
+            return ("systemd here doesn't answer for your user, as in a container or over SSH with no session of your "
+                    f"own, so Pyrite can't set up a timer. {DOCS} says how to schedule the runs another way.")
+        return ""
+    if system == "launchd":
+        return ""
     found = _task_workspace()
     if found != store.ROOT:
         opens = f"would open {found}" if found else "would find no workspace"
@@ -172,12 +211,25 @@ def why_not() -> str:
 def view() -> dict[str, Any]:
     """Each run: whether Pyrite's own task is set up, at what time, and any task made by hand that does the same."""
     runs = [{key: value for key, value in run.items() if key != "same"} for run in RUNS]
+    system = _system()
+    about = {"scheduler": SCHEDULERS.get(system, ""), "note": NOTES.get(system, "")}
+    if system in ("launchd", "systemd"):
+        reason = why_not()
+        if reason:
+            return {"available": False, "why_not": reason, "runs": runs, **about}
+        try:
+            found = _unix_view(system)
+        except ScheduleError as err:
+            return {"available": False, "why_not": str(err), "runs": runs, "error": True, **about}
+        for shown in runs:
+            shown.update(found[shown["id"]])
+        return {"available": True, "why_not": "", "runs": runs, **about}
     if not WINDOWS:
-        return {"available": False, "why_not": why_not(), "runs": runs}
+        return {"available": False, "why_not": why_not(), "runs": runs, **about}
     try:
         tasks = _found()
     except ScheduleError as err:
-        return {"available": False, "why_not": str(err), "runs": runs, "error": True}
+        return {"available": False, "why_not": str(err), "runs": runs, "error": True, **about}
     for shown, run in zip(runs, RUNS, strict=True):
         ours = next((task for task in tasks if task.get("path") == "\\" and str(task.get("name", "")).lower() == run["name"].lower()), None)
         times = [time for time in (_time(at) for at in (ours or {}).get("at") or []) if time]
@@ -193,7 +245,7 @@ def view() -> dict[str, Any]:
                           for task in tasks if task is not ours and run["same"].search(" ".join(task.get("starts") or []))],
         })
     reason = why_not()
-    return {"available": not reason, "why_not": reason, "runs": runs}
+    return {"available": not reason, "why_not": reason, "runs": runs, **about}
 
 
 def change(body: dict[str, Any]) -> dict[str, Any]:
@@ -205,6 +257,21 @@ def change(body: dict[str, Any]) -> dict[str, Any]:
     run = BY_ID.get(str(body.get("run") or ""))
     if run is None:
         raise ValueError("Say which run: the pan or the daily run.")
+    action = body.get("action")
+    at = str(body.get("time") or "")
+    if action == "set" and not TIME.fullmatch(at):
+        raise ValueError("Give a time of day as HH:MM, such as 05:15.")
+    if action not in ("set", "remove"):
+        raise ValueError("Say whether to set the run up or remove it.")
+    system = _system()
+    if system == "launchd":
+        _launchd_set(run, at) if action == "set" else _launchd_remove(run)
+        _own.clear()
+        return view()
+    if system == "systemd":
+        _systemd_set(run, at) if action == "set" else _systemd_remove(run)
+        _own.clear()
+        return view()
     env = {"PYRITE_TASK_NAME": run["name"]}
     if body.get("action") == "set":
         at = str(body.get("time") or "")
@@ -252,6 +319,10 @@ def own_tasks() -> dict[str, dict[str, Any] | None] | None:
     `view` has PowerShell list every task, to find ones made by hand too, which takes two or three seconds. This asks
     schtasks about one task at a time, which takes a small part of that, so the Profile tab can say whether the runs
     are scheduled each time it opens. An answer is kept for a minute, and forgotten when `change` changes a task."""
+    system = _system()
+    if system in ("launchd", "systemd"):
+        # Reading two files is quick, so the files are read each time; whether each is loaded isn't asked here.
+        return {run["id"]: _unix_own(system, run) for run in RUNS}
     if not WINDOWS:
         return None
     if _own and time.monotonic() - _own["at"] < OWN_TASKS_SECONDS:
@@ -262,3 +333,281 @@ def own_tasks() -> dict[str, dict[str, Any] | None] | None:
         tasks = None
     _own.update(at=time.monotonic(), tasks=tasks)
     return tasks
+
+
+# ---- launchd and systemd ----
+
+LAUNCHD_PREFIX = "local.pyrite."
+# The first line of each systemd file Pyrite writes. A file at one of its names without it was put there by hand.
+SYSTEMD_MARK = "# Set up from Pyrite's Settings › Daily run, which changes or removes this file. Edit it there."
+# A user service's PATH leaves out ~/.local/bin, where Claude Code's installer puts it, and Homebrew's folders.
+UNIX_PATH = ":".join((str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"))
+_CRON_TIME = re.compile(r"^\s*(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\S+\s")
+_ON_CALENDAR = re.compile(r"^\s*OnCalendar\s*=\s*(?:\S+\s+)?(\d{1,2}):(\d{2})", re.M)
+_EXEC_START = re.compile(r"^\s*ExecStart\s*=\s*(.+)$", re.M)
+
+
+def _unit_dir() -> Path:
+    """Where this system keeps a user's own agents or units."""
+    if _system() == "launchd":
+        return Path.home() / "Library" / "LaunchAgents"
+    config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    return (Path(config) if config else Path.home() / ".config") / "systemd" / "user"
+
+
+def _tool(command: list[str]) -> str:
+    """Run launchctl, systemctl or crontab, and hand back what it printed. Raises ScheduleError when it fails."""
+    try:
+        done = subprocess.run(command, capture_output=True, timeout=TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
+    except FileNotFoundError as err:
+        raise ScheduleError(f"{command[0]} isn't on this computer, so Pyrite can't reach it.") from err
+    except subprocess.TimeoutExpired as err:
+        raise ScheduleError(f"{command[0]} didn't answer within {TIMEOUT_SECONDS} seconds. Try again in a moment.") from err
+    if done.returncode:
+        said = [line.strip() for line in (done.stderr or b"").decode("utf-8", "replace").splitlines() if line.strip()]
+        raise ScheduleError(f"{command[0]} refused: {said[0] if said else f'it stopped with code {done.returncode}'}")
+    return (done.stdout or b"").decode("utf-8", "replace")
+
+
+def _systemctl(*args: str) -> str:
+    return _tool(["systemctl", "--user", *args])
+
+
+def _launchctl(*args: str) -> str:
+    return _tool(["launchctl", *args])
+
+
+def _program() -> list[str]:
+    """This copy of Pyrite's Python and its entry point."""
+    return [sys.executable, str(store.CODE_ROOT / "tools" / "pyrite.py")]
+
+
+def _crontab(run: dict[str, Any]) -> list[dict[str, Any]]:
+    """crontab lines that run the same command. A crontab that can't be read, or isn't there, has none."""
+    try:
+        text = _tool(["crontab", "-l"])
+    except ScheduleError:
+        return []
+    found = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#") or not run["same"].search(line):
+            continue
+        when = _CRON_TIME.match(line)
+        found.append({"name": "crontab", "time": f"{int(when[2]):02d}:{int(when[1]):02d}" if when else None})
+    return found
+
+
+def _write(path: Path, data: bytes) -> None:
+    """Write a file whole: under a temporary name first, then renamed, so a failure never leaves half of one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".partial")
+    partial.write_bytes(data)
+    os.replace(partial, path)
+
+
+# launchd
+
+def _agent(run: dict[str, Any]) -> Path:
+    return _unit_dir() / f"{LAUNCHD_PREFIX}{run['id']}.plist"
+
+
+def _read_plist(path: Path) -> dict[str, Any] | None:
+    try:
+        found = plistlib.loads(path.read_bytes())
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _plist_time(agent: dict[str, Any]) -> str | None:
+    when = agent.get("StartCalendarInterval")
+    when = when[0] if isinstance(when, list) and when else when
+    if isinstance(when, dict) and isinstance(when.get("Hour"), int) and isinstance(when.get("Minute"), int):
+        return f"{when['Hour']:02d}:{when['Minute']:02d}"
+    return None
+
+
+def _launchd_view(run: dict[str, Any]) -> dict[str, Any]:
+    ours = _read_plist(_agent(run))
+    loaded = True
+    if ours is not None:
+        try:
+            _launchctl("print", f"gui/{os.getuid()}/{LAUNCHD_PREFIX}{run['id']}")
+        except ScheduleError:
+            loaded = False
+    elsewhere = []
+    folder = _unit_dir()
+    for path in sorted(folder.glob("*.plist")) if folder.is_dir() else []:
+        if path == _agent(run) or path.name.startswith(LAUNCHD_PREFIX):
+            continue
+        agent = _read_plist(path)
+        program = " ".join(str(arg) for arg in (agent or {}).get("ProgramArguments") or [])
+        if agent and run["same"].search(program):
+            elsewhere.append({"name": path.name, "time": _plist_time(agent)})
+    starts = " ".join(str(arg) for arg in (ours or {}).get("ProgramArguments") or [])
+    return {"set": ours is not None, "time": _plist_time(ours) if ours else None, "disabled": ours is not None and not loaded,
+            "other_copy": bool(ours and str(store.CODE_ROOT) not in starts), "elsewhere": elsewhere + _crontab(run)}
+
+
+def _launchd_set(run: dict[str, Any], at: str) -> None:
+    hour, minute = (int(part) for part in at.split(":"))
+    label = f"{LAUNCHD_PREFIX}{run['id']}"
+    agent = {
+        "Label": label,
+        "ProgramArguments": [*_program(), run["command"]],
+        "WorkingDirectory": str(store.CODE_ROOT),
+        # The workspace by its whole path, so the run opens this one whatever .pyrite-home says later.
+        "EnvironmentVariables": {"PYRITE_HOME": str(store.ROOT), "PATH": UNIX_PATH},
+        "StartCalendarInterval": {"Hour": hour, "Minute": minute},
+        "ProcessType": "Background",
+        "LowPriorityIO": True,
+    }
+    path = _agent(run)
+    domain = f"gui/{os.getuid()}"
+    try:
+        _launchctl("bootout", f"{domain}/{label}")
+    except ScheduleError:
+        pass  # Not loaded, which is fine.
+    _write(path, plistlib.dumps(agent))
+    _launchctl("bootstrap", domain, str(path))
+
+
+def _launchd_remove(run: dict[str, Any]) -> None:
+    try:
+        _launchctl("bootout", f"gui/{os.getuid()}/{LAUNCHD_PREFIX}{run['id']}")
+    except ScheduleError:
+        pass  # Not loaded, so there's only the file to take away.
+    _agent(run).unlink(missing_ok=True)
+
+
+# systemd
+
+def _quote(text: str) -> str:
+    """A value as systemd reads it back exactly: in double quotes, with its own specifiers and variables escaped."""
+    if any(char in text for char in "\n\r\0"):
+        raise ScheduleError("A path Pyrite would write into the timer has a line break in it, so it can't be set up.")
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+    return f'"{escaped}"'
+
+
+def _unit_files(run: dict[str, Any]) -> tuple[Path, Path]:
+    folder = _unit_dir()
+    return folder / f"{run['unit']}.service", folder / f"{run['unit']}.timer"
+
+
+def _ours(path: Path) -> bool | None:
+    """Whether a unit file is Pyrite's own: True, False for one put there by hand, None when there's none."""
+    try:
+        return path.read_text(encoding="utf-8").startswith(SYSTEMD_MARK)
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError):
+        return False
+
+
+def _timer_time(path: Path) -> str | None:
+    try:
+        found = _ON_CALENDAR.search(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError):
+        return None
+    return f"{int(found[1]):02d}:{found[2]}" if found else None
+
+
+def _systemd_view(run: dict[str, Any]) -> dict[str, Any]:
+    service, timer = _unit_files(run)
+    ours = _ours(timer) is True
+    enabled = False
+    if ours:
+        try:
+            _systemctl("is-enabled", timer.name)
+            enabled = True
+        except ScheduleError:
+            pass
+    elsewhere = []
+    folder = _unit_dir()
+    for path in sorted(folder.glob("*.service")) if folder.is_dir() else []:
+        if path == service or _ours(path):
+            continue
+        try:
+            starts = " ".join(_EXEC_START.findall(path.read_text(encoding="utf-8")))
+        except (OSError, UnicodeError):
+            continue
+        if run["same"].search(starts):
+            elsewhere.append({"name": path.name, "time": _timer_time(path.with_suffix(".timer"))})
+    try:
+        starts = " ".join(_EXEC_START.findall(service.read_text(encoding="utf-8"))) if ours else ""
+    except (OSError, UnicodeError):
+        starts = ""
+    return {"set": ours, "time": _timer_time(timer) if ours else None, "disabled": ours and not enabled,
+            "other_copy": bool(ours and str(store.CODE_ROOT) not in starts.replace("\\\\", "\\")),
+            "elsewhere": elsewhere + _crontab(run)}
+
+
+def _systemd_set(run: dict[str, Any], at: str) -> None:
+    service, timer = _unit_files(run)
+    for path in (service, timer):
+        if _ours(path) is False:
+            raise ValueError(f"{path} is already there and wasn't set up by Pyrite, so it's left alone. Remove or rename "
+                             "it, then set the run up here.")
+    command = " ".join(_quote(part) for part in _program())
+    service_text = "\n".join((
+        SYSTEMD_MARK,
+        "[Unit]",
+        f"Description=Pyrite: {run['label'].lower()}. {run['does']}",
+        "After=network-online.target",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        f"WorkingDirectory={str(store.CODE_ROOT).replace('%', '%%')}",
+        f"Environment={_quote('PYRITE_HOME=' + str(store.ROOT))}",
+        f"Environment={_quote('PATH=' + UNIX_PATH)}",
+        f"ExecStart={command} {run['command']}",
+        "Nice=10",
+        "",
+    ))
+    timer_text = "\n".join((
+        SYSTEMD_MARK,
+        "[Unit]",
+        f"Description=Start Pyrite's {run['label'].lower().removeprefix('the ')} each day",
+        "",
+        "[Timer]",
+        f"OnCalendar=*-*-* {at}:00",
+        # Started once it's back, when the computer was off or asleep at the time.
+        "Persistent=true",
+        "",
+        "[Install]",
+        "WantedBy=timers.target",
+        "",
+    ))
+    _write(service, service_text.encode("utf-8"))
+    _write(timer, timer_text.encode("utf-8"))
+    _systemctl("daemon-reload")
+    _systemctl("enable", "--now", timer.name)
+
+
+def _systemd_remove(run: dict[str, Any]) -> None:
+    service, timer = _unit_files(run)
+    if _ours(timer) is None and _ours(service) is None:
+        return
+    if _ours(timer) is False or _ours(service) is False:
+        raise ValueError(f"{timer.name} wasn't set up by Pyrite, so it's left alone.")
+    try:
+        _systemctl("disable", "--now", timer.name)
+    except ScheduleError:
+        pass  # Not enabled, so there are only the files to take away.
+    timer.unlink(missing_ok=True)
+    service.unlink(missing_ok=True)
+    _systemctl("daemon-reload")
+
+
+def _unix_view(system: str) -> dict[str, dict[str, Any]]:
+    look = _launchd_view if system == "launchd" else _systemd_view
+    return {run["id"]: look(run) for run in RUNS}
+
+
+def _unix_own(system: str, run: dict[str, Any]) -> dict[str, Any] | None:
+    if system == "launchd":
+        agent = _read_plist(_agent(run))
+        return {"time": _plist_time(agent), "disabled": False} if agent else None
+    _service, timer = _unit_files(run)
+    return {"time": _timer_time(timer), "disabled": False} if _ours(timer) else None

@@ -19,6 +19,7 @@ from assay.factbank import uncommented
 from . import discover, factsdoc, inbox, mail, score
 from .checks import listed_terms, unenforced_claims
 from .claude_code import find_claude, signed_in
+from .office import find_soffice
 from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE
 
 # The profile files a new workspace copies from the example and must then make its own.
@@ -641,19 +642,23 @@ TOOLS_ABOUT: dict[str, dict[str, Any]] = {
 }
 
 
+LIBREOFFICE_HELP = ("Install LibreOffice from https://www.libreoffice.org/download/, or on a Mac with Homebrew, "
+                    "`brew install --cask libreoffice`, or on Debian or Ubuntu, `sudo apt install libreoffice-writer`.")
+
+
 def program_checks() -> list[dict[str, Any]]:
     """The programs that build the documents, each as {"id", "ok": True | False | None, "what", "fix"} with what
     TOOLS_ABOUT says of it. None means optional and missing. Each is a quick look, so the Profile tab can ask often."""
     found: list[dict[str, Any]] = []
     has_docx = importlib.util.find_spec("docx") is not None
     found.append({"id": "docx", "ok": has_docx, "what": "python-docx, which builds the documents", "fix": "" if has_docx else install_fix()})
-    if shutil.which("soffice"):
+    if find_soffice():
         found.append({"id": "pdf", "ok": True, "what": "LibreOffice, which makes the PDFs", "fix": ""})
     elif _word_installed():
         found.append({"id": "pdf", "ok": True, "what": "Word, which makes the PDFs", "fix": "LibreOffice is used instead when `soffice` is on PATH."})
     else:
         found.append({"id": "pdf", "ok": False, "what": "Something to make PDFs: LibreOffice or Word",
-                      "fix": "Install LibreOffice and put `soffice` on PATH. Until then `pyrite finish` can't build a draft."})
+                      "fix": f"{LIBREOFFICE_HELP} Until then `pyrite finish` can't build a draft."})
     found.append({"id": "pdftotext", "ok": True if shutil.which("pdftotext") else None,
                   "what": "poppler's pdftotext, which reads each PDF back as a parser would",
                   "fix": "" if shutil.which("pdftotext") else "Optional. Git for Windows includes it. Without it that step is skipped."})

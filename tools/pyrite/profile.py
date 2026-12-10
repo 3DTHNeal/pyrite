@@ -115,7 +115,7 @@ STEPS: tuple[dict[str, Any], ...] = (
     {"id": "schedule", "group": "Automation", "label": "Schedule and mail", "required": False, "fallback": "settings/run",
      "settings": "Daily run", "files": ("config",),
      "meanwhile": "Set on the Settings tab: Daily run for when the runs start and how much each does, and Mail for "
-                  "where it reads replies. On Windows, Daily run sets them up in Task Scheduler. Elsewhere, "
+                  "where it reads replies. Daily run sets them up in Task Scheduler, launchd or systemd. Elsewhere, "
                   "docs/schedule.md says how.",
      "why": "When Pyrite runs each morning, how much it does, and where it reads replies from.",
      "writes": ("search.toml › [run] and [inbox]",)},
