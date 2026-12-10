@@ -26,6 +26,7 @@ from .store import (
     load_config,
     local_day,
     log_event,
+    new_job_id,
     now,
     possible_replies,
     quiet_days_since,
@@ -1215,11 +1216,11 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
         return
 
     cursor = conn.execute(
-        """INSERT INTO jobs (source_key, source_id, dedupe_key, company, title, location, location_kind, workplace,
+        """INSERT INTO jobs (id, source_key, source_id, dedupe_key, company, title, location, location_kind, workplace,
                url, description, comp, posted_at, first_posted_at, first_seen, last_seen, score, score_reasons, track, flags,
                status, status_changed_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)""",
-        (key, posting.source_id, fingerprint, posting.company, posting.title, posting.location,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)""",
+        (new_job_id(conn), key, posting.source_id, fingerprint, posting.company, posting.title, posting.location,
          verdict.location_kind, posting.workplace, posting.url, posting.description, posting.comp,
          posting.posted_at, posting.posted_at, ts, ts, verdict.score, json.dumps(verdict.reasons), verdict.track,
          json.dumps(verdict.flags), ts),

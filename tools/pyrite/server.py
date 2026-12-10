@@ -273,10 +273,10 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     verdict = scoring.evaluate(title, location, "", description, cfg, company, added=True)
     ts = now()
     cursor = conn.execute(
-        """INSERT INTO jobs (source_key, source_id, company, title, location, location_kind, url, description, comp,
+        """INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,
                first_seen, last_seen, score, score_reasons, track, flags, status, status_changed_at, priority)
-           VALUES ('manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
-        (source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
+           VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
+        (store.new_job_id(conn), source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
          verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK,
          json.dumps(verdict.flags), ts),
     )
@@ -976,7 +976,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
     # Each with what it was in words, for the panel's timeline.
     job["events"] = [{**dict(r), "label": words.event_name(r["kind"])} for r in conn.execute(
-        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != ? ORDER BY id DESC", (job_id, SEEN)
+        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != ? ORDER BY ts DESC, id DESC", (job_id, SEEN)
     )]
     job["notes_md"] = ""
     job["prep_file"] = ""

@@ -401,3 +401,75 @@ class ReviewFindings(Base):
         interviews.add_person(self.conn, job, {"name": "Ana", "email": "ana@example.com"})
         with self.assertRaisesRegex(ValueError, "rounds or people"):
             server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+
+
+class IntegrationFindings(Base):
+    """What the review of the combined main found."""
+
+    def test_a_removed_jobs_number_is_never_given_to_the_next_one(self):
+        job = self.add(source_key="manual", source_id="gone")
+        tracking.remove(self.conn, job)
+        made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead"})
+        self.assertGreater(made["id"], job)
+
+    def test_removing_a_job_takes_its_activities_off_the_taken_off_list(self):
+        job = self.add(source_key="manual", source_id="gone", applied_at=store.now(), status="applied")
+        store.log_event(self.conn, job, "outreach", "To the recruiter")
+        outreach = self.conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = 'outreach'", (job,)).fetchone()[0]
+        other = self.add(source_key="manual", source_id="kept")
+        for name in (f"applied-{job}", f"interview-{job}", f"outreach-{outreach}", f"applied-{other}"):
+            self.conn.execute("INSERT INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)", (name, "2026-12-01", store.now()))
+        tracking.remove(self.conn, job)
+        left = [r[0] for r in self.conn.execute("SELECT activity FROM work_search_off")]
+        self.assertEqual(left, [f"applied-{other}"])
+
+    def test_undos_timeline_line_uses_the_dashboards_names(self):
+        job = self.add(status="applied", applied_at=store.now())
+        server.apply_action(self.conn, job, {"action": "status", "status": "ghosted"}, CFG)
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        (_, detail), = events(self.conn, job, "undone")
+        self.assertEqual(detail, "Undid the move to Ghosted, back to Waiting to hear")
+
+    def test_the_timeline_lists_by_date_newest_first(self):
+        job = self.add(status="new")
+        tracking.record_applied(self.conn, job, "2026-03-02", "", follow_up_days=7)
+        store.log_event(self.conn, job, "note", "Later")
+        self.conn.execute("UPDATE events SET ts = '2026-01-01T09:00:00+00:00' WHERE job_id = ? AND kind = 'note'", (job,))
+        kinds = [e["kind"] for e in server.job_detail(self.conn, job, CFG)["events"]]
+        self.assertLess(kinds.index("applied"), kinds.index("note"))
+
+
+class StatusFromTheCommandLineAgain(Base):
+    def status(self, *argv):
+        import contextlib
+        import io
+
+        from pyrite import cli
+        self.conn.commit()
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            try:
+                cli.main(["status", *argv])
+            except SystemExit as stop:
+                code = stop.code if isinstance(stop.code, int) else 1
+                err.write(str(stop.code))
+        self.conn.rollback()
+        return code, out.getvalue() + err.getvalue()
+
+    def test_a_status_a_job_already_has_is_said_and_changes_nothing(self):
+        job = self.add(status="responded", applied_at=store.now(), response_at="2026-12-01T12:00:00+00:00")
+        code, said = self.status(str(job), "replied")
+        self.assertEqual(code, 0)
+        self.assertIn("already Replied", said)
+        row = store.get_job(self.conn, job)
+        self.assertEqual(row["response_at"], "2026-12-01T12:00:00+00:00")
+        self.assertEqual(events(self.conn, job, "responded"), [])
+
+    def test_a_sent_job_cant_be_passed_and_is_pointed_at_withdrawn(self):
+        job = self.add(status="applied", applied_at=store.now())
+        code, said = self.status(str(job), "passed")
+        self.assertNotEqual(code, 0)
+        self.assertIn("withdrawn", said)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "applied")

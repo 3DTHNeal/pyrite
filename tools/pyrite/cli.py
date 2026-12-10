@@ -106,6 +106,9 @@ def _plural(count: int, word: str) -> str:
 
 @_with_db
 def cmd_discover(args, conn):
+    # A task the schedule set up by hand may run discover as its pan, so a pause holds it too.
+    if _held(args, conn, pan=True):
+        return
     stats = discover.run(conn, only=args.only, fresh=args.fresh, max_minutes=args.max_minutes)
     new_ids = stats.pop("new_ids")
     if _as_json(args):
@@ -131,6 +134,9 @@ def cmd_inbox(args, conn):
     """Look for replies and scams in Gmail, read-only. Prints no subjects: read those on the dashboard."""
     from . import mail
 
+    # An export you give it is read whatever: only the scheduled check of the mailbox is held.
+    if not args.export and _held(args, conn):
+        return
     cfg = load_config()
     result = mail.ingest_file(conn, cfg, Path(args.export)) if args.export else mail.check(conn, cfg)
     if result["state"] == "not_configured":
@@ -748,25 +754,37 @@ def cmd_gaps(args):
                   f"flags {'it' if one else 'them'} for rework.")
 
 
-def _held(args) -> bool:
+def _held(args, conn=None, pan: bool = False) -> bool:
     """Whether the daily runs are paused, from Settings › Daily run, which is what the schedule's own call runs into.
-    `--anyway` runs regardless, as the dashboard's buttons do."""
-    from . import interviews
+    `--anyway` runs regardless, as the dashboard's buttons do. A held pan still makes the day's backup, as one that ran
+    would, so a long pause doesn't leave the workspace without a recent copy."""
+    from . import backup, interviews
 
     if getattr(args, "anyway", False):
         return False
-    with closing(_open_db()) as conn:
+    if conn is None:
+        with closing(_open_db()) as own:
+            held = interviews.paused(own)
+    else:
         held = interviews.paused(conn)
     if held is None:
         return False
     until = f"until {held['until']}" if held["until"] else "until you start them again"
-    print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once.")
+    if hasattr(args, "json") and _as_json(args):
+        _print_json({"paused": held})  # Still one document a script can parse.
+    else:
+        print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once.")
+    if pan:
+        try:
+            backup.daily(store.ROOT)
+        except (OSError, ValueError, sqlite3.Error):
+            pass  # As after a pan that ran: the Workspace section says when the newest copy was made.
     return True
 
 
 def cmd_sweep(args):
     """Read the job boards, then check mail for replies. What the Sweep now button does."""
-    if not _held(args):
+    if not _held(args, pan=True):
         _run_task("sweep")
 
 
@@ -966,16 +984,25 @@ def cmd_status(args, conn):
     before = {}
     for job_id in args.id:
         job = before[job_id] = get_job(conn, job_id)
+        if args.status == "passed" and job["applied_at"]:
+            # Passing is for one you never sent, as the dashboard has it: a sent one is withdrawn.
+            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't be passed. "
+                     f"`pyrite status {job_id} withdrawn` takes it out of the running.")
         if args.status in NOT_YET_SENT and job["applied_at"]:
             # Back in those, the daily run would judge or tailor it again and rewrite the folder that's the record of what
             # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
             sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
                      f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
+    # One already there is said and left alone, so a second run doesn't log the move again or move its dates.
+    there = {job_id for job_id, job in before.items() if job["status"] == args.status}
     for job_id in dict.fromkeys(args.id):
-        set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"])
+        if job_id not in there:
+            set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"])
     conn.commit()
     for job_id in dict.fromkeys(args.id):
-        print(_status_said(conn, args.status, before[job_id]))
+        job = before[job_id]
+        print(f"{job_id} {words.plain(job['company'])} - {words.plain(job['title'])}: already {words.status_name(args.status)}. "
+              "Nothing was changed." if job_id in there else _status_said(conn, args.status, job))
 
 
 def _status_said(conn, status: str, job) -> str:
@@ -1138,7 +1165,7 @@ def cmd_add(args, conn):
     conn.commit()
     if job_id <= newest:  # It was tracked already, so it came back as it was.
         job = get_job(conn, job_id)
-        print(f"Already tracked as job {job_id}: {job['company']}, {job['title']}, {job['status']}. Nothing was changed.")
+        print(f"Already tracked as job {job_id}: {job['company']}, {job['title']}, {words.status_name(job['status'])}. Nothing was changed.")
         return
     print(f"Job {job_id}: {args.company.strip()}, {args.title.strip()}. `pyrite folder {job_id}` makes its application folder.")
 
@@ -1368,10 +1395,10 @@ def cmd_seed(args, conn):
         # Not ready: only the assay makes a draft ready, and nothing here has been through it. One with no record of being
         # sent waits under Being tailored, where `pyrite finish` checks it, and nothing tailors it unless you ask.
         cursor = conn.execute(
-            """INSERT INTO jobs (source_key, source_id, company, title, location, url, description, first_seen, last_seen,
+            """INSERT INTO jobs (id, source_key, source_id, company, title, location, url, description, first_seen, last_seen,
                    score, track, status, status_changed_at, app_folder, files, notes)
-               VALUES ('seed', ?, ?, ?, ?, ?, ?, ?, ?, 0, '', 'shortlisted', ?, ?, ?, ?)""",
-            (source_id, company, title, location, url, _saved_posting(folder), ts, ts, ts, folder, json.dumps(files), note),
+               VALUES (?, 'seed', ?, ?, ?, ?, ?, ?, ?, ?, 0, '', 'shortlisted', ?, ?, ?, ?)""",
+            (store.new_job_id(conn), source_id, company, title, location, url, _saved_posting(folder), ts, ts, ts, folder, json.dumps(files), note),
         )
         job_id = cast(int, cursor.lastrowid)  # Set by the INSERT above.
         log_event(conn, job_id, "shortlisted", note or "Imported from profile/seed.toml")
@@ -1510,11 +1537,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--only", help="only sources whose name contains this")
     p.add_argument("--fresh", action="store_true", help="re-evaluate previously rejected postings")
     p.add_argument("--max-minutes", type=float, default=45, help="start no new sources after this long")
+    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
     _json_flag(p)
     p.set_defaults(func=cmd_discover)
 
     p = command("inbox", "flag possible replies and scams in your mail, read-only")
     p.add_argument("--from", dest="export", help="judge a JSON export written by hand instead of reading the mailbox")
+    p.add_argument("--anyway", action="store_true", help="check even while Settings › Daily run has the daily runs paused")
     p.set_defaults(func=cmd_inbox)
     p = command("sources", "test every watched source")
     p.add_argument("--json", action="store_true", help="print JSON instead of the table")

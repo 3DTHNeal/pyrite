@@ -12,3 +12,9 @@
 - **Edit** under **More** corrects a posting you added, each change logged in its timeline, and adds a closing date or missing pay to a board's posting. **Remove** deletes a posting you added by mistake that has no folder.
 - **I applied without a draft**, under **More** on a job you haven't sent, records an application you made another way, such as through a referral or with a resume of your own, on the day you give. It counts toward the reply rate, the follow-up reminder and reply detection, and says no copy of what you sent is on record.
 - **Add a posting** has **Already applied**, with the day and what came of it, so an application from before Pyrite goes in from the dashboard as `profile/seed.toml` does.
+
+### Fixed
+
+- `pyrite status` says a job is already at the status you give, instead of logging the move again and resetting its dates, and won't pass a job you sent: `withdrawn` is for that, as on the dashboard.
+- `pyrite discover` and `pyrite inbox` are held while the daily runs are paused, as `pyrite sweep` is, and a held pan still makes the day's backup.
+- A job's timeline lists by date, so an application added with an earlier day sits where it happened.
