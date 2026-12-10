@@ -267,8 +267,9 @@ profileStep("companies", {
           pagesCost),
         review),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Finding a company's board"),
-        h("p", {}, "Pyrite reads four kinds of job board: Greenhouse, Lever, Ashby and Workday. Their addresses look like these:"),
+        h("p", {}, `Pyrite reads ${Object.keys(kinds).length} kinds of job board. Their addresses look like these:`),
         h("ul", { class: "profile-hosts" }, ["boards.greenhouse.io/acme", "jobs.lever.co/acme, or jobs.eu.lever.co/acme", "jobs.ashbyhq.com/acme",
+          "careers.smartrecruiters.com/acme", "acme.recruitee.com", "acme.jobs.personio.de", "acme.teamtailor.com", "apply.workable.com/acme",
           "acme.wd1.myworkdayjobs.com/External", "wd1.myworkdaysite.com/recruiting/acme/External"]
           .map((host) => h("li", {}, host))),
         h("p", {}, "A company's own careers page often hands its jobs to one of these. Open a job there and paste where its Apply button goes."),

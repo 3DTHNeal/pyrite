@@ -176,7 +176,13 @@ Tests that need an optional package skip without it and say which. CI runs them 
 ## Limits
 
 - macOS isn't officially supported. GitHub's hosted macOS runners too often couldn't take a CI job, so nothing tests Pyrite on a Mac. It runs there the way it does on Linux, with `python3` and `.venv/bin/python`, but a problem only a Mac has won't be caught before a release.
-- It reads Greenhouse, Lever, Ashby and Workday boards. Greenhouse, Lever and Ashby publish feeds for this. Workday doesn't, so its reader calls the JSON endpoint behind its public careers pages. Sites that forbid automated collection, such as LinkedIn, are left for you to check by hand.
+- It reads Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable and Workday boards. Each reads only the listing an employer publishes for the public, checked against the board's terms in December 2026:
+  - Greenhouse, Lever and Ashby publish job board feeds for this.
+  - SmartRecruiters' Posting API lists a company's public postings without a key. Its candidate terms bar automated access to other users' data, not to postings.
+  - Recruitee's Careers Site API, Personio's XML feed and Teamtailor's RSS feed are published for showing a company's jobs elsewhere. Teamtailor's help says all of that data is public.
+  - Workable's careers pages read a public listing for each account. Workable's terms bind its customers, and say nothing against reading it.
+  - Workday has no published API, so its reader calls the JSON endpoint behind its public careers pages.
+  - BambooHR's terms bar robots copying from its service, and Jobvite and iCIMS publish no listing outside their customers' own integrations, so those three stay **Check by hand**, as do sites that forbid automated collection, such as LinkedIn.
 - The assay works from patterns and from what's in your fact bank. It catches invented numbers and terms, not misleading framing or a real number moved to a different claim. It can also miss an invented skill written in lowercase, one that opens a sentence without being named in the posting, and a number from one to ten written as a word.
 - The location filters assume a search based in the US unless you set your own lists, and documents are US Letter unless you choose A4.
 - Reply detection misses outside recruiters, LinkedIn messages and anything in Spam. The scam rules work from patterns, so they can miss a careful scam and flag a blunt recruiter.

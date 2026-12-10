@@ -482,7 +482,7 @@ class Companies(support.ProfileSection):
             ({"kind": "workday", "key": "acme", "wd": "wd1.evil.test", "site": "Ext", "name": "Acme"}, "isn't a Workday server"),
             ({"kind": "workday", "key": "acme", "wd": "wd1", "site": "Ext?x=1", "name": "Acme"}, "isn't a Workday site"),
             ({"kind": "greenhouse", "key": "acme", "name": ""}, "Name the company"),
-            ({"kind": "indeed", "key": "acme", "name": "Acme"}, "Greenhouse, Lever, Ashby or Workday"),
+            ({"kind": "indeed", "key": "acme", "name": "Acme"}, "Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable or Workday"),
             ({"kind": "greenhouse", "key": "anthropic", "name": "Again"}, "listed twice"),
             ({"kind": "greenhouse", "key": "acme", "name": "Acme\nInc"}, "line break"),
             ({"was": "greenhouse:gone", "kind": "greenhouse", "key": "gone", "name": "Gone"}, "since the page read it"),

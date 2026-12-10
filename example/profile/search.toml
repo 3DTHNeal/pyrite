@@ -336,6 +336,10 @@ why = "Its terms forbid automated collection, so this stays manual"
 # Company watchlist, checked with `pyrite sources`. Add any company whose careers page is on one of these:
 #   Greenhouse boards.greenhouse.io/<board>  Lever jobs.lever.co/<board>
 #   Ashby jobs.ashbyhq.com/<board>           Workday <tenant>.<wdN>.myworkdayjobs.com/<site>
+#   SmartRecruiters careers.smartrecruiters.com/<company>   Recruitee <company>.recruitee.com
+#   Personio <company>.jobs.personio.de      Teamtailor <company>.teamtailor.com
+#   Workable apply.workable.com/<company>
+# Each kind but Workday goes under its own table, as [watch.recruitee], with the company's name: acme = "Acme".
 [watch.greenhouse]
 anthropic = "Anthropic"
 

@@ -452,10 +452,14 @@ def parse_address(value: str) -> dict[str, str]:
     return out
 
 
+# The kinds of board Pyrite reads, each an employer's own listing.
+BOARDS = ("workday", "greenhouse", "lever", "ashby", "smartrecruiters", "recruitee", "personio", "teamtailor", "workable")
+
+
 def posting_source(source_key: str, url: str) -> str:
     """Where the posting was found, for a form's "how did you hear about us": the employer's own site, or a job board."""
     board = (source_key or "").split(":")[0].lower()
-    if board in ("workday", "greenhouse", "lever", "ashby"):
+    if board in BOARDS:
         return "company site"
     for name in ("linkedin", "indeed", "glassdoor", "ziprecruiter", "dice"):
         if name in (url or "").lower():
