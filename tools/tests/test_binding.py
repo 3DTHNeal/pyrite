@@ -1,0 +1,130 @@
+"""Each number in a draft bound to the fact it comes from (#210). Once the fact bank gives its facts ids, a sentence
+that uses a number has to cite, as [#id], a fact that holds it: a real number on the wrong claim is blocked."""
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+import support
+from support import CFG, LETTER, LETTER_ROLE, RESUME
+
+import build_resume
+from assay import binding
+from pyrite import checks, fill
+
+# The example's fact bank with an id on each fact that holds a number, as a person would add them.
+IDS = {
+    "fleet of 1,400 warehouse robots": "fleet",
+    "boot time from 42 s to 9 s": "boot",
+    "settling time down about 35%": "settling",
+    "212 automated tests": "hil-bench",
+    "compared against 60 logged runs": "sim",
+    "team of 7 firmware": "team",
+    "Hired 4 engineers": "hiring",
+    "3 robot launches": "launches",
+    "180 tasks delivered": "agent",
+    "pilot of 8 engineers over 6 weeks": "pilot",
+    "300 past pull requests": "eval",
+}
+PLAIN_FACTS = (support.store.ROOT / "profile" / "facts.md").read_text(encoding="utf-8")
+
+
+def with_ids(facts: str) -> str:
+    out = []
+    for line in facts.splitlines():
+        found = next((name for phrase, name in IDS.items() if phrase in line), None)
+        out.append(f"{line} {{#{found}}}" if found and line.lstrip().startswith("-") else line)
+    return "\n".join(out) + "\n"
+
+
+FACTS = with_ids(PLAIN_FACTS)
+
+
+def resume_errors(text: str, facts: str = FACTS) -> list[str]:
+    return checks.check_text(text, "resume", CFG, support.SOURCES, "Acme", "Principal Engineer", facts=facts)[0]
+
+
+NUMBER = re.compile(r"\d[\d,.]*\d|\d")
+
+
+def cite_all(text: str) -> str:
+    """The example draft with the fact behind each of its numbers cited, as the drafter would write it: every fact that
+    shares a number with the line."""
+    facts = binding.fact_ids(FACTS)
+    out = []
+    for line in text.splitlines():
+        if line.startswith(("#", "@")):
+            out.append(line)
+            continue
+        sentences = []
+        for sentence in checks._sentences(line):
+            found = set(NUMBER.findall(sentence))
+            cites = [name for name, fact in facts.items() if found & set(NUMBER.findall(fact))]
+            sentences.append(sentence + "".join(f" [#{name}]" for name in cites))
+        out.append(" ".join(sentences))
+    return "\n".join(out) + "\n"
+
+
+class Binding(unittest.TestCase):
+    def test_ids_turn_it_on_and_an_uncited_number_blocks(self):
+        line = "- Ran 212 automated tests on every merge."
+        self.assertEqual(resume_errors(RESUME + line, PLAIN_FACTS), [])
+        errors = resume_errors(RESUME + line)
+        self.assertTrue(any("212" in e and "no fact cited" in e for e in errors), errors)
+
+    def test_a_real_number_on_the_wrong_claim_is_blocked(self):
+        errors = resume_errors(cite_all(RESUME) + "- Managed a team of 212 engineers. [#team]\n")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("[#team]", errors[0])
+        self.assertIn("212", errors[0])
+
+    def test_the_right_citation_passes_and_isnt_read_as_a_placeholder_or_term(self):
+        self.assertEqual(resume_errors(cite_all(RESUME) + "- Ran 212 automated tests on every merge. [#hil-bench]\n"), [])
+
+    def test_an_id_the_fact_bank_doesnt_have_blocks(self):
+        errors = resume_errors(cite_all(RESUME) + "- Ran 212 automated tests. [#bench]\n")
+        self.assertTrue(any("[#bench]" in e and "no fact" in e for e in errors), errors)
+
+    def test_headings_contact_years_and_denials_need_no_citation(self):
+        self.assertEqual(resume_errors(cite_all(RESUME) + "- I have not worked under ISO 26262.\n- Joined in 2017.\n"), [])
+
+    def test_the_example_draft_cited_passes_and_uncited_does_not(self):
+        self.assertEqual(resume_errors(cite_all(RESUME)), [])
+        self.assertTrue(resume_errors(RESUME))
+
+    def test_a_letter_is_bound_too(self):
+        errors = checks.check_text(LETTER, "letter", CFG, support.SOURCES, *LETTER_ROLE, facts=FACTS)[0]
+        self.assertTrue(any("no fact cited" in e for e in errors), errors)
+        cited = checks.check_text(cite_all(LETTER), "letter", CFG, support.SOURCES, *LETTER_ROLE, facts=FACTS)[0]
+        self.assertEqual(cited, [])
+
+    def test_every_wrong_claim_in_the_probe_is_stopped_once_cited(self):
+        wrong = [("- Managed a team of 212 engineers. [#team]"), ("- Hired 7 engineers, and 4 were promoted. [#hiring]"),
+                 ("- Software lead on 8 robot launches. [#launches]"), ("- Delivered 1,400 tasks with the coding-agent workflow. [#agent]"),
+                 ("- Median review time fell about 35%. [#pilot]")]
+        for line in wrong:
+            with self.subTest(line):
+                self.assertTrue(resume_errors(cite_all(RESUME) + line + "\n"), line)
+        # The one it still misses: the right numbers in another unit. A number keeps its value and scale, not its unit.
+        self.assertEqual(resume_errors(cite_all(RESUME) + "- Cut motion-controller boot time from 42 ms to 9 ms. [#boot]\n"), [])
+
+    def test_an_id_given_twice_is_named(self):
+        errors = resume_errors(cite_all(RESUME), FACTS.replace("## Leadership\n", "## Leadership\n- Another fact {#team}\n"))
+        self.assertTrue(any("team" in e and "more than one" in e for e in errors), errors)
+
+
+class CitationsArentPrinted(unittest.TestCase):
+    def test_the_builder_and_the_assay_drop_the_same_citations(self):
+        self.assertEqual(build_resume.CITATION.pattern, checks.CITATION.pattern)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "resume.md"
+            source.write_text("# Alex\n- Ran 212 tests. [#hil-bench] [#team]\n", encoding="utf-8")
+            self.assertEqual(build_resume.source_lines(source), ["# Alex", "- Ran 212 tests."])
+
+    def test_the_fill_sheet_takes_role_text_without_them(self):
+        roles = fill.resume_roles("### Northbridge Robotics | 2017\n#### Engineer | Madison, WI | 2017\n- Ran 212 tests. [#hil-bench]\n")
+        self.assertNotIn("[#", str(roles))
+
+
+if __name__ == "__main__":
+    unittest.main()

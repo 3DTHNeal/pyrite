@@ -17,12 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from assay import __version__ as ASSAY_VERSION
-from assay import claims, seal
+from assay import binding, claims, seal
 from assay.factbank import source_body, unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import PLAIN_NAME, confidential, flexible, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NUMBER, number_errors
+from assay.numbers import NOT_MEASURED, NUMBER, number_errors
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, novel_terms, vocabulary
 from assay.text import BLANK, PLACEHOLDER, disguises, matchable, set_aside
 
@@ -46,8 +46,9 @@ DATE_LINE = re.compile(
 DRAFTER_VERSION = "3"
 # Pyrite's own rules on top of the assay package: titles, roles, a letter's company and requisition. Bump this whenever
 # a change here could turn a pass into a block or back. A pass records it with the package's version, so a ready draft
-# passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to.
-CHECKS_VERSION = "2"
+# passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to,
+# and 3 binds each number to the fact a sentence cites, once the fact bank gives its facts ids.
+CHECKS_VERSION = "3"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -334,18 +335,90 @@ def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
     return claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), guard.get("disclaimers", []))
 
 
+# A draft cites the fact behind a number as [#id], an id the fact bank gives that fact as {#id} at the end of its line.
+# The builder drops citations from the documents (tools/build_resume.py keeps the same pattern), and every check but
+# the binding below reads the draft without them.
+CITATION = re.compile(r"[ \t]*\[#([a-z0-9][a-z0-9-]{0,40})\]")
+FACTS_FILE = "profile/facts.md"
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+LEADING_CITATIONS = re.compile(r"(?:[ \t]*\[#[a-z0-9][a-z0-9-]{0,40}\])+[ \t]*")
+# What a sentence may hold without citing a fact: dates and years measure nothing.
+UNCITED_KINDS = ("date", "day", "year")
+
+
+def without_citations(text: str) -> str:
+    return CITATION.sub("", text)
+
+
+def fact_bank(cfg: dict[str, Any]) -> str:
+    """The fact bank's own text, ids and all, when it's an approved source."""
+    return _source_text(FACTS_FILE) if FACTS_FILE in cfg["guard"]["approved_sources"] else ""
+
+
+def _sentences(line: str) -> list[str]:
+    """A line's sentences, each with the citations written after it, as in "Ran 212 tests. [#hil-bench]"."""
+    parts: list[str] = []
+    for part in SENTENCE_END.split(line):
+        # Citations that open a part came after the full stop before them, so they belong to the sentence before.
+        leading = LEADING_CITATIONS.match(part)
+        if parts and leading and leading.end():
+            parts[-1] += " " + leading.group(0).strip()
+            part = part[leading.end():]
+        if part.strip():
+            parts.append(part)
+    return parts
+
+
+def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str]) -> list[str]:
+    """Each number a sentence uses that no fact it cites holds (#210). Only once the fact bank gives its facts ids:
+    until then, as before, a number anywhere in your sources approves it anywhere. Headings, the contact line and
+    the headline aren't claims of a measurement, and neither are dates and years. `set_aside_text` takes out of a
+    sentence what the other checks set aside, such as the job's title, a letter's requisition and a denial."""
+    ids = binding.fact_ids(facts)
+    if not ids:
+        return []
+    errors = [f"{FACTS_FILE} gives the id {name!r} to more than one fact, so a citation of it can't be checked. Give each its own id."
+              for name in binding.duplicate_ids(facts)]
+    for row in text.splitlines():
+        line = row.strip()
+        if not line or line.startswith(("#", "@ ", "= ")) or (contact_line and without_citations(line) == contact_line):
+            continue
+        for sentence in _sentences(line):
+            cited = list(dict.fromkeys(CITATION.findall(sentence)))
+            plain = set_aside_text(without_citations(sentence))
+            for kind in UNCITED_KINDS:
+                plain = NOT_MEASURED[kind].sub(lambda m: " " * len(m.group(0)), plain)
+            quoted = without_citations(sentence).strip()[:120]
+            unknown = [name for name in cited if name not in ids]
+            errors += [f"{label} cites [#{name}], but no fact in {FACTS_FILE} has that id: {quoted!r}" for name in unknown]
+            found = binding.unbound(plain, [ids[name] for name in cited if name in ids])
+            if not found:
+                continue
+            values = ", ".join(dict.fromkeys(item.text.strip() for item in found))
+            if not cited:
+                errors.append(f"{label} gives {values} with no fact cited: {quoted!r}. Cite the fact each comes from, as [#id].")
+            elif len(unknown) < len(cited):
+                names = ", ".join(f"[#{name}]" for name in cited if name in ids)
+                errors.append(f"{label} cites {names} for {values}, which that fact doesn't hold: {quoted!r}. "
+                              "Cite the fact that holds it, or say only what the fact says.")
+    return errors
+
+
 def check_text(
     text: str, kind: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", contact_line: str | None = None,
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
-    record: str | None = None,
+    record: str | None = None, facts: str | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
     is blocked, as a resume is, for a term neither your sources nor the posting use. posting is the job's text, when there is one.
     blocked is what blocked_patterns() gives, for sources that aren't saved yet; by default it's read from the files.
     requisition is the job's own requisition numbers, from requisitions(), which a letter may cite. record is the
-    heading source's text, whose titles count as held even when it isn't an approved source."""
+    heading source's text, whose titles count as held even when it isn't an approved source. facts is the fact bank's
+    own text, ids and all, for binding each number to the fact it cites; by default it's read from the workspace."""
     errors, warnings = [], []
+    cited_text = matchable(text)
+    text = without_citations(text)
     guard = cfg["guard"]
     blocked = blocked_patterns(cfg) if blocked is None else blocked
     label = {"resume": "Resume", "letter": "Cover letter", "answer": "Answer"}[kind]
@@ -417,6 +490,16 @@ def check_text(
             errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
 
     errors += title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", guard, label, kind, title)
+
+    if kind != "answer":
+        def set_aside_text(sentence: str) -> str:
+            sentence = set_aside(set_aside(sentence, title), company)
+            if kind == "letter":
+                sentence = _set_aside_requisitions(DATE_LINE.sub(" ", sentence), requisition or [])
+            for span in disclaimed:
+                sentence = sentence.replace(span, " ")
+            return sentence
+        errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text)
 
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)

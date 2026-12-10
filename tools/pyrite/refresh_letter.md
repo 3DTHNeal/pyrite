@@ -29,7 +29,7 @@ Every file you need is included in full under "The files" near the end of these 
 - Say nothing the resume and the fact bank don't support, and nothing that contradicts the resume.
 - **Voice:** plain verbs, varied openings, no em dashes, none of "spearheaded, leveraged, orchestrated, honed, streamlined, results-driven".
 
-Write numbers as digits, exactly as the fact bank has them.
+Write numbers as digits, exactly as the fact bank has them. **Cite the fact behind each number** when the facts in `profile/facts.md` end with ids such as `{#hil-bench}`: put the id as `[#hil-bench]` right after the sentence or bullet that uses the number, one for each fact its numbers come from, and only a fact that states that very number. The checker blocks a number with no citation, or one its cited fact doesn't hold, and the documents print without the citations. With no ids in the fact bank, cite nothing.
 
 ## When you're done
 

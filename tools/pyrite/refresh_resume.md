@@ -33,7 +33,7 @@ Screening in 2026 is a ranking tool that reads the parsed sections and a recruit
 - **Must fit on two pages.** Cut the least relevant bullets to get there.
 - **Voice:** plain verbs, varied openings, no em dashes, none of "spearheaded, leveraged, orchestrated, honed, streamlined, results-driven".
 
-Don't name a skill, tool or product that `profile/facts.md`, `profile/approved-terms.txt` or the model resume doesn't already use, since the checker will block it. The posting naming it, even in its title, doesn't make it the candidate's. Write numbers as digits, exactly as the fact bank has them.
+Don't name a skill, tool or product that `profile/facts.md`, `profile/approved-terms.txt` or the model resume doesn't already use, since the checker will block it. The posting naming it, even in its title, doesn't make it the candidate's. Write numbers as digits, exactly as the fact bank has them. **Cite the fact behind each number** when the facts in `profile/facts.md` end with ids such as `{#hil-bench}`: put the id as `[#hil-bench]` right after the sentence or bullet that uses the number, one for each fact its numbers come from, and only a fact that states that very number. The checker blocks a number with no citation, or one its cited fact doesn't hold, and the documents print without the citations. With no ids in the fact bank, cite nothing.
 
 ## When you're done
 
