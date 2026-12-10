@@ -1099,6 +1099,14 @@ def _rebuild_advice(drafter: dict[str, str]) -> list[str]:
             for name, version in drafter.items() if version != DRAFTER_VERSION]
 
 
+def older_drafters(report: dict[str, Any] | None) -> list[str]:
+    """The drafter versions older than the current one that built the documents on record: the sent copies once there
+    are some, otherwise the folder's. Empty when the current drafter built them all, which isn't worth saying."""
+    report = report or {}
+    built = report["sent_drafter"] if "sent_drafter" in report else report.get("drafter") or {}
+    return sorted({version for version in built.values() if version != DRAFTER_VERSION})
+
+
 def as_sent(report: dict[str, Any] | None) -> dict[str, Any] | None:
     """A check result for a job you've applied to: advice to rebuild left out, whether or not a sent copy is on record.
 

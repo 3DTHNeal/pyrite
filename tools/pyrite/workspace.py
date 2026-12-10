@@ -1,6 +1,5 @@
 """Making a new workspace, for `pyrite init` and for the dashboard's first-run setup."""
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -268,7 +267,7 @@ def _pointing(folder: Path) -> tuple[str, str]:
     .pyrite-home names it, "elsewhere" when either names another, and "free" when .pyrite-home can be written. Paths are
     compared as Pyrite resolves them, so the same folder written another way still counts as named."""
     pointer = store.HOME_POINTER
-    current = os.environ.get("PYRITE_HOME", "").strip()
+    current = store.home_from_env()
     if current:
         if store._resolve(current, Path.cwd()) == folder:
             return "in use", "PYRITE_HOME already names it, so Pyrite uses it from now on."
@@ -285,7 +284,21 @@ def _pointing(folder: Path) -> tuple[str, str]:
     return "free", ""
 
 
-def create(folder_text: str, name: str, blank: bool = False, git: bool = False) -> list[str]:
+def _point_at(folder: Path, told: list[str]) -> list[str]:
+    """Point Pyrite at the folder in .pyrite-home where nothing else names a workspace, saying what was done."""
+    pointer = store.HOME_POINTER
+    state, how = _pointing(folder)
+    if state != "free":
+        return [*told, how]
+    try:
+        pointer.write_text(f"{folder}\n", encoding="utf-8")
+        return [*told, f"Pointed Pyrite at it in {pointer}."]
+    except OSError as err:
+        return [*told, f"Couldn't write {pointer} ({err.strerror or err}). To use this workspace, put its path in that "
+                       "file yourself, or set PYRITE_HOME to it."]
+
+
+def create(folder_text: str, name: str, blank: bool = False, git: bool = False, use: bool = False) -> list[str]:
     """Make a workspace from the example's profile, or blank profile files with `blank`, and point this copy of Pyrite
     at it. With `git`, make it a git repository too, which also works on the workspace already in use. Returns what to
     tell the person, a line at a time. Raises Refused, having made nothing, for a placeholder or a folder that won't do."""
@@ -309,6 +322,9 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False) 
     if folder.exists() and not folder.is_dir():
         raise Refused(f"{folder} is a file, not a folder. Name a folder for your workspace, such as `{INIT_EXAMPLE}` with your own name in the quotes. "
                       "Nothing was made.")
+    if use and not (folder / "profile").exists():
+        raise Refused(f"{folder} isn't a workspace, since it has no profile/ folder, so nothing was changed. To make one there, "
+                      f'leave out --use: `pyrite init "{folder}" --name "Your Name"` with your own name in the quotes.')
     if (folder / "profile").exists():
         if folder == store.ROOT:
             # Asking again for what's already true isn't an error, so a setup script can run this twice.
@@ -320,7 +336,13 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False) 
         if not (folder / "profile" / "search.toml").is_file():
             said += " It has no profile/search.toml, which Pyrite needs: copy example/profile/search.toml there."
         state, how = _pointing(folder)
-        raise Refused(f"{said} {how}" if state != "free" else f"{said} To use it, put its path in {store.HOME_POINTER}.")
+        if use and (folder / "profile" / "search.toml").is_file() and state == "free":
+            return _point_at(folder, []) + (set_up_git(folder) if git else []) + ["`pyrite doctor` lists what's left."]
+        if state != "free":
+            raise Refused(f"{said} {how}")
+        if (folder / "profile" / "search.toml").is_file():
+            raise Refused(f'{said} To use it, `pyrite init "{folder}" --use` puts its path in {store.HOME_POINTER}.')
+        raise Refused(f"{said} Then `pyrite init \"{folder}\" --use` puts its path in {store.HOME_POINTER}.")
     if not name:
         # Without it the workspace would carry the fictional candidate's name, which every draft is checked for.
         raise Refused(f"Give your name as it goes on your documents, such as `{INIT_EXAMPLE}` with yours in the quotes. "
@@ -345,22 +367,13 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False) 
     told = [f"Made a workspace at {folder}, with blank profile files to fill in." if blank
             else f"Made a workspace at {folder}, from the fictional example's profile."]
 
-    pointer = store.HOME_POINTER
-    state, how = _pointing(folder)
-    if state != "free":
-        told.append(how)
-    else:
-        try:
-            pointer.write_text(f"{folder}\n", encoding="utf-8")
-            told.append(f"Pointed Pyrite at it in {pointer}.")
-        except OSError as err:
-            told.append(f"Couldn't write {pointer} ({err.strerror or err}). To use this workspace, put its path in that "
-                        "file yourself, or set PYRITE_HOME to it.")
+    told = _point_at(folder, told)
     if git:
         told += set_up_git(folder)
     told.append("\nNext: " + ("fill in the files in its profile/, starting with facts.md, whose comments say what goes where."
                               if blank else "make the files in its profile/ yours, starting with facts.md and resume.md.")
-                + " `pyrite doctor` lists what's left.\nKeep the workspace private."
+                + " `pyrite doctor` lists what's left. `pyrite open` walks through the same setup a section at a time, "
+                  "on the dashboard's Profile tab.\nKeep the workspace private."
                 + ("" if git else f' A private git repository of its own is a good home for it: `pyrite init "{folder}" --git` '
                                   "makes it one, once it's the workspace in use."))
     return told
