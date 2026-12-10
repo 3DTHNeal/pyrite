@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, checks, claude_code, dealbreakers, demo, discover, fill, outcomes, score, signals, store, words, worksearch, workspace
+from . import __version__, blocked, checks, claude_code, dealbreakers, demo, discover, fill, outcomes, score, signals, store, words, worksearch, workspace
 from .store import CODE_ROOT, ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
 # The tests and anything else that read these from here still find them.
@@ -442,6 +442,8 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
         (json.dumps(report), json.dumps(_collect_files(folder)), job_id),
     )
+    # The result above is replaced by the next check, so what it blocked is logged where a retry can't overwrite it.
+    blocked.record(conn, job_id, report)
     if report["ok"]:
         if job["status"] in ("new", "shortlisted", "needs_fix"):
             set_status(conn, job_id, "ready", "Tailored and passed the assay")

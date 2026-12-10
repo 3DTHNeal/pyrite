@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import (
     backup,
+    blocked,
     checks,
     claude_code,
     confirm,
@@ -1584,6 +1585,18 @@ def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
     return _profile_page()
 
 
+def _blocked_term(body: dict[str, Any]) -> dict[str, Any]:
+    """Leave a blocked word blocked, or list it again. Neither changes a file the assay reads, so neither needs a code."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so its blocked words can't be changed.")
+    action = body.get("action")
+    if action not in ("leave", "ask_again"):
+        raise ValueError("Say whether to leave the word blocked or list it again.")
+    with closing(connect()) as conn:
+        (blocked.leave if action == "leave" else blocked.ask_again)(conn, body.get("term"))
+    return _profile_page()
+
+
 def _put_back(body: dict[str, Any]) -> dict[str, Any]:
     """History's Put back: the copy a file had before an earlier save, or with `whole`, every file that save changed.
     The copies are read here rather than sent by the page, and written like any other save, so one that loosens a
@@ -1760,6 +1773,7 @@ PROFILE_WRITES = {
     "/api/profile/backup": _back_up,
     "/api/profile/rescore": _rescore_now,
     "/api/gaps": _gap_question,
+    "/api/blocked-terms": _blocked_term,
     "/api/work-search/rule": worksearch.save_rule,
 }
 

@@ -9,12 +9,14 @@ import difflib
 import hashlib
 import json
 import re
+import sqlite3
 import tomllib
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
+from . import backup, blocked, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
 
 # What may be written, by key. The paths are fixed here and never come from a request.
 FILES = {
@@ -68,6 +70,13 @@ STEPS: tuple[dict[str, Any], ...] = (
      "files": ("terms",),
      "meanwhile": "By hand: profile/approved-terms.txt, one term to a line.",
      "why": "Specialist words a draft may use. Pyrite blocks unfamiliar ones until you say they're true of you.",
+     "writes": ("approved-terms.txt",)},
+    {"id": "blocked", "group": "About you", "label": "Blocked words", "required": False, "fallback": None,
+     "files": ("terms",),
+     "meanwhile": "By hand: add a term that's true of you to profile/approved-terms.txt. Each job's timeline names the "
+                  "terms the assay blocked in it.",
+     "why": "Words the fact check blocked in your drafts because no source has them. Approve the ones that are true "
+            "of you, so later drafts may use them, and leave the rest blocked.",
      "writes": ("approved-terms.txt",)},
     {"id": "gaps", "group": "About you", "label": "Gaps to answer", "required": False, "fallback": None,
      "files": ("facts",),
@@ -316,6 +325,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "achievements": (facts > 0, f"{_plural(facts, 'fact')} in {_plural(themes, 'section')}" if facts else "No facts yet"),
         "offlimits": (bool(never or not_done), f"{never} never mentioned, {not_done} not done"),
         "skills": (terms > 0, f"{_plural(terms, 'approved term')}" if terms else "No approved terms"),
+        "blocked": _blocked_summary(cfg),
         "gaps": (True, _questions(found or gaps.view())),
         "masters": (has_master, master),
         "roles": (bool(tracks), roles_summary(tracks)),
@@ -327,6 +337,16 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "schedule": _schedule_summary(cfg),
         "workspace": _workspace_summary(),
     }
+
+
+def _blocked_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
+    """How many words the assay blocked that are still waiting for a yes or a no. None waiting counts as set."""
+    try:
+        with closing(store.connect()) as conn:
+            waiting = len(blocked.inbox(conn, cfg))
+    except (sqlite3.Error, store.Unusable):
+        return True, "Can't read the database"
+    return True, f"{_plural(waiting, 'word')} to look at" if waiting else "Nothing waiting"
 
 
 def _schedule_summary(cfg: dict[str, Any]) -> tuple[bool, str]:

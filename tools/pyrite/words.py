@@ -165,7 +165,7 @@ EVENT_NAMES = {
     "refresh_started": "Rewrite started", "refresh_done": "Rewrote the resume", "refresh_failed": "Rewrite failed",
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
     "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
-    "gap_answered": "Answered a gap", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",
+    "gap_answered": "Answered a gap", "terms_blocked": "The assay blocked terms", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",
 }
 
 
