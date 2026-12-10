@@ -20,11 +20,11 @@ You can stop at any point and come back. What's done is read from your files eac
 
 The required sections are what a first draft needs: **Name and contact**, **Work history**, **Achievements** and **Master resume** about you, and **Roles you want** and **Companies to watch** in your search, with **Where you'll work** set from the start to take remote roles. The Master resume section runs the fact check on your master as you write it, so a master that passes there passes for every draft. Once every required section is set, the Profile tab says **Setup done**, with **Check the boards now** for the first board check, and lists the three things that make Pyrite run by itself, each with a button to where it's set: the morning runs, reply detection and a backup. [Your first week](first-week.md) goes on from there. From then on, a change that lets drafts say more, such as approving a term, asks for a code sent to this computer's notifications ([Confirming with a code](profile.md#confirming-with-a-code)).
 
-On Linux, make the venv as below and run `.venv/bin/python tools/pyrite.py open`, which opens the same setup. The same works on macOS, though it isn't officially supported: nothing tests Pyrite there, as [the README's limits](../README.md#limits) say. The rest of this page is the same setup by hand, for people who'd rather edit the files.
+On Linux, double-click `Pyrite.desktop`, and on a Mac, `Pyrite.command`. Each does what `Pyrite.cmd` does, through `Pyrite.sh`, in a terminal window that shows anything it has to say. The first time, your desktop may ask whether to trust it: on GNOME, right-click it and choose **Allow Launching**, and on a Mac, Control-click it and choose **Open**. Running `./Pyrite.sh` in a terminal does the same. On Debian or Ubuntu, `python3-venv` must be installed for the venv. Pyrite runs on macOS, though it isn't officially supported: nothing tests it there, as [the README's limits](../README.md#limits) say. The rest of this page is the same setup by hand, for people who'd rather edit the files.
 
 ## The venv
 
-`Pyrite.cmd` makes this the first time it's run. To make it yourself, use Python 3.11 or newer. On Windows, `py -3` picks the newest one installed, which matters where `python` is an older one:
+`Pyrite.cmd`, or `Pyrite.sh` elsewhere, makes this the first time it's run. To make it yourself, use Python 3.11 or newer. On Windows, `py -3` picks the newest one installed, which matters where `python` is an older one:
 
 ```bash
 py -3 -m venv .venv
@@ -58,7 +58,7 @@ my-job-search/
 
 ### From the dashboard
 
-With no workspace set yet, open the dashboard: double-click `Pyrite.cmd` on Windows, or run `pyrite open`. It opens on **Make your workspace**, over the demo. Give your name as it goes on your resume and the folder to make, which starts as `my-job-search` beside this one, and choose to start from blank files or from a copy of the example. It can make the folder a private git repository too, as `--git` does below. **Make my workspace** does what `init` does, points this folder at the new workspace, and restarts the dashboard on it, at the Profile tab, where [the guided way](#the-guided-way) goes on. **Look around the demo first** closes the box for now: **Make your workspace** at the top of the page opens it again.
+With no workspace set yet, open the dashboard: double-click `Pyrite.cmd` on Windows, `Pyrite.command` on a Mac or `Pyrite.desktop` on Linux, or run `pyrite open`. It opens on **Make your workspace**, over the demo. Give your name as it goes on your resume and the folder to make, which starts as `my-job-search` beside this one, and choose to start from blank files or from a copy of the example. It can make the folder a private git repository too, as `--git` does below. **Make my workspace** does what `init` does, points this folder at the new workspace, and restarts the dashboard on it, at the Profile tab, where [the guided way](#the-guided-way) goes on. **Look around the demo first** closes the box for now: **Make your workspace** at the top of the page opens it again.
 
 It only works while nothing names a workspace, so the dashboard can never make a second one or move Pyrite off the one in use. A new workspace needs no confirmation codes until its required Profile sections are set, since there's nothing in it of yours yet to loosen. See [Confirming with a code](profile.md#confirming-with-a-code).
 

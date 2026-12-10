@@ -380,8 +380,26 @@ def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]
             if len(employer["roles"]) == 1 and not employer["roles"][0]["start"]:
                 employer["roles"][0].update(start=employer["start"], end=employer["end"])
         if employers:
-            fill("history", {"employers": employers}, "the Timeline")
+            fill("history", {"employers": employers, "other": _labeled_lines(texts["resume"])}, "the Timeline")
     return texts["facts"], filled, failed
+
+
+# The resume's sections whose lines go in the Timeline as labeled lines, such as **Education:**.
+LABELED_SECTION = re.compile(r"(education|certifications?|certificates?|licen[sc]es?( (and|&) certifications?)?)", re.I)
+
+
+def _labeled_lines(resume: str) -> list[dict[str, str]]:
+    """Each bullet under the resume's Education or Certifications heading, as a Timeline line labeled with it."""
+    found: list[dict[str, str]] = []
+    label = ""
+    for row in resume.splitlines():
+        stripped = row.strip()
+        if stripped.startswith("#"):
+            heading = stripped.lstrip("#").strip()
+            label = heading if stripped.startswith("## ") and LABELED_SECTION.fullmatch(heading) else ""
+        elif label and stripped[:2] in ("- ", "* ") and stripped[2:].strip():
+            found.append({"label": label, "text": stripped[2:].strip()})
+    return found
 
 
 def fill_from_resume(reason: str) -> list[str]:

@@ -65,6 +65,9 @@ function profileDrafter(ctx, show) {
         done(good);
         done = settled = null;
         if (profileSettling === settle) profileSettling = null;
+        // The footer was drawn while this answer was awaited, so it showed Discard and Save. With nothing left
+        // waiting, it's drawn again: Skip for now or Continue when there's nothing to save.
+        if (current() && ctx.typing) ctx.typing();
       }
     }
   };

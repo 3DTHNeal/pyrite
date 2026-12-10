@@ -500,6 +500,34 @@ class Command(Tmp):
         self.assertNotIn("Filled in", out)
         self.assertEqual(profile.read("facts"), facts)
 
+    def test_save_puts_education_and_certifications_in_the_timeline(self):
+        # The resume's degree goes in the fact bank with the roles, so its words are approved sources and Work history
+        # shows it, rather than the new user typing the same line again.
+        self.blank_workspace()
+        resume = MESSY_MARKDOWN + "\n## Certifications\n- AWS Certified Data Engineer\n- Certified ScrumMaster\n"
+        profile.write({"resume": resume}, profile.versions(), "test")
+        steps.fill_from_resume("test")
+        written = profile.read("facts").replace("\r\n", "\n")
+        self.assertIn("- **Globex Corporation,** Backend Developer, Chicago, IL, Mar 2015 – May 2018\n"
+                      "- **Education:** B.S. Computer Science, University of Illinois, 2015\n"
+                      "- **Certifications:** AWS Certified Data Engineer\n"
+                      "- **Certifications:** Certified ScrumMaster\n", written)
+        view = {**profile.view(), **steps.view()}
+        self.assertEqual([(o["label"], o["text"]) for o in view["timeline"]["other"]][0],
+                         ("Education", "B.S. Computer Science, University of Illinois, 2015"))
+        # Lines already in the Timeline are left alone, as the employers are.
+        resume2 = resume.replace("2015\n", "2016\n")
+        profile.write({"resume": resume2}, profile.versions(), "test")
+        steps.fill_from_resume("test")
+        self.assertEqual(profile.read("facts").replace("\r\n", "\n"), written)
+
+    def test_a_resume_with_no_education_writes_no_labeled_lines(self):
+        self.blank_workspace()
+        resume = MESSY_MARKDOWN.split("## Education")[0]
+        profile.write({"resume": resume}, profile.versions(), "test")
+        steps.fill_from_resume("test")
+        self.assertNotIn("\n- **Education:**", profile.read("facts").replace("\r\n", "\n"))
+
     def test_a_role_with_no_dates_leaves_the_timeline_for_you_and_says_so(self):
         self.blank_workspace()
         resume = MESSY_MARKDOWN.replace("#### Software Engineer | Springfield, IL | Jun 2018 – Dec 2020", "#### Software Engineer |")

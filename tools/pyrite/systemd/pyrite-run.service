@@ -1,0 +1,12 @@
+[Unit]
+Description=Pyrite: the daily Claude run, which judges new postings and writes drafts
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The workspace comes from .pyrite-home in this folder, or set Environment=PYRITE_HOME=...
+WorkingDirectory=%h/pyrite
+# The same run as Run now on the dashboard. It needs Claude Code installed and signed in as you, and it waits while
+# another writing run is going.
+ExecStart=%h/pyrite/.venv/bin/python tools/pyrite.py run
+Nice=10

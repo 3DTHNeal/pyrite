@@ -611,9 +611,10 @@ class ToolsAndWorkspace(Profile):
             conn.commit()
 
     def test_every_tool_says_what_its_for_and_what_works_without_it(self):
-        with mock.patch.object(doctor, "claude_check", return_value={"ok": True, "what": "Claude Code, signed in", "fix": ""}):
+        with mock.patch.object(doctor, "claude_check", return_value={"ok": True, "what": "Claude Code, signed in", "fix": ""}), \
+                mock.patch.object(doctor.sys, "platform", "linux"):
             tools = doctor.tool_checks({})
-        self.assertEqual([t["id"] for t in tools], ["docx", "pdf", "pdftotext", "claude", "mail", "updates"])
+        self.assertEqual([t["id"] for t in tools], ["docx", "pdf", "pdftotext", "notify", "claude", "mail", "updates"])
         self.assertTrue(all(t["name"] and t["for"] and t["without"] for t in tools))
         self.assertEqual({t["id"]: t.get("settings") for t in tools if t.get("settings")},
                          {"claude": "settings/claude", "mail": "settings/mail"})
@@ -621,6 +622,38 @@ class ToolsAndWorkspace(Profile):
         with mock.patch.object(doctor, "claude_check") as asked:
             doctor.tool_checks({}, {"ok": False, "what": "not signed in", "fix": "log in"})
         asked.assert_not_called()
+
+    def test_reply_detection_never_claims_to_move_a_job(self):
+        # A match only adds a note: docs/mail.md says it never changes a status, so the Tools check mustn't either.
+        said = doctor.TOOLS_ABOUT["mail"]["for"]
+        self.assertNotIn("moves", said)
+        self.assertIn("buttons", said)
+
+    def test_linux_says_when_nothing_can_show_a_confirmation_code(self):
+        # Windows and macOS always have a way to show a notification; a Linux desktop needs notify-send.
+        real = shutil.which
+
+        def which(name, without=()):
+            return None if name in without else real(name) or f"/usr/bin/{name}"
+
+        with mock.patch.object(doctor.sys, "platform", "linux"), \
+                mock.patch.object(doctor.shutil, "which", lambda name: which(name, ("notify-send",))):
+            notify = next(t for t in doctor.tool_checks({}, {"ok": True, "what": "", "fix": ""}) if t["id"] == "notify")
+        self.assertIsNone(notify["ok"])  # Optional: `pyrite code` shows the code instead.
+        self.assertIn("notify-send", notify["what"])
+        self.assertIn("pyrite code", notify["fix"])
+        self.assertTrue(notify["for"] and notify["without"])
+        with mock.patch.object(doctor.sys, "platform", "linux"), \
+                mock.patch.object(doctor.shutil, "which", lambda name: which(name)):
+            notify = next(t for t in doctor.tool_checks({}, {"ok": True, "what": "", "fix": ""}) if t["id"] == "notify")
+        self.assertTrue(notify["ok"])
+        for platform in ("win32", "darwin"):
+            with mock.patch.object(doctor.sys, "platform", platform):
+                self.assertEqual(doctor.notify_check(), [])
+        # Not a to-do of its own: nothing a draft needs.
+        with mock.patch.object(doctor.sys, "platform", "linux"), \
+                mock.patch.object(doctor.shutil, "which", lambda name: which(name, ("notify-send",))):
+            self.assertEqual(support.PROGRAM_TODOS(), [])
 
     def test_a_missing_program_every_draft_needs_opens_tools_check(self):
         with self.programs(pdf=False):

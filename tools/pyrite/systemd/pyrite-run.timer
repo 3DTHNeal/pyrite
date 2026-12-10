@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Pyrite's daily Claude run each morning, after the pan
+
+[Timer]
+OnCalendar=*-*-* 07:00:00
+RandomizedDelaySec=10m
+# If the machine was off at 7:00, run as soon as it's back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

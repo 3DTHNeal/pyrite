@@ -601,12 +601,16 @@ TOOLS_ABOUT: dict[str, dict[str, Any]] = {
     "pdftotext": {"name": "pdftotext", "required": False,
                   "for": "Reads each PDF back as an applicant tracking system would, to catch text that comes out garbled.",
                   "without": "That one check is skipped. Everything else works."},
+    "notify": {"name": "Notifications", "required": False,
+               "for": "Shows the confirmation code a change that lets drafts say more asks for.",
+               "without": "Run `pyrite code` in a terminal to see each code instead."},
     "claude": {"name": "Claude Code", "required": False, "settings": "settings/claude",
                "for": "Writes the drafts in the daily run, and runs Refresh resume, Interview prep and reading Gmail.",
                "without": "Everything else: finding and scoring jobs, the fact check, building drafts you write, and "
                           "tracking applications."},
     "mail": {"name": "Reply detection", "required": False, "settings": "settings/mail",
-             "for": "Notices replies, interviews and rejections in your mail, and moves each job on.",
+             "for": "Points out mail that looks like a reply, an interview or a rejection, on the job and the to-do list. "
+                    "You log what it was with the job's buttons.",
              "without": "You mark replies yourself with each job's buttons."},
     "updates": {"name": "Updates", "required": False,
                 "for": "Brings in each new version of Pyrite from GitHub with a click, under Update available.",
@@ -644,8 +648,21 @@ def tool_checks(cfg: dict[str, Any] | None, claude: dict[str, Any] | None = None
     """The programs Pyrite uses, each as {"id", "ok": True | False | None, "what", "fix"} with what TOOLS_ABOUT says
     of it. None means optional and missing. `claude` is Claude Code's answer if it's been asked already, since asking
     takes a second or two."""
-    return [*program_checks(), {"id": "claude", **(claude or claude_check()), **TOOLS_ABOUT["claude"]},
+    return [*program_checks(), *notify_check(), {"id": "claude", **(claude or claude_check()), **TOOLS_ABOUT["claude"]},
             {"id": "mail", **mail_check(cfg), **TOOLS_ABOUT["mail"]}, {"id": "updates", **updates_check(), **TOOLS_ABOUT["updates"]}]
+
+
+def notify_check() -> list[dict[str, Any]]:
+    """On Linux, whether notify-send is here to show a confirmation code, which not every desktop has. Windows and
+    macOS always have a way, so there's nothing to check there. Optional, since `pyrite code` shows the code too."""
+    if sys.platform in ("win32", "darwin"):
+        return []
+    if shutil.which("notify-send"):
+        return [{"id": "notify", "ok": True, "what": "notify-send, which shows confirmation codes", "fix": "", **TOOLS_ABOUT["notify"]}]
+    return [{"id": "notify", "ok": None, "what": "notify-send isn't here, so a confirmation code can't pop up",
+             "fix": "Optional. Install it with your desktop's notifications package, such as `sudo apt install "
+                    "libnotify-bin`. Until then, run `pyrite code` in a terminal to see a code.",
+             **TOOLS_ABOUT["notify"]}]
 
 
 def updates_check() -> dict[str, Any]:

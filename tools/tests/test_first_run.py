@@ -276,5 +276,45 @@ class FirstRun(unittest.TestCase):
         self.assertIn("Cut nightly batch time from 6 hours to 2 hours.", profile.read("facts"))
 
 
+    # What the footer offers once a section's first preview is in, and that the form fits its column.
+    def foot_after_load(self, section):
+        def look(page, base):
+            page.goto(f"{base}/#profile/{section}")
+            page.wait_for_selector(".profile-foot .btn")
+            # Off limits and Companies to watch send their form once when drawn; the footer must settle after it.
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(300)
+            buttons = page.eval_on_selector_all(".profile-foot button", "bs => bs.filter((b) => !b.hidden).map((b) => b.textContent)")
+            return buttons
+        return self.browse(look)
+
+    def test_an_optional_section_with_nothing_changed_offers_skip(self):
+        buttons = self.foot_after_load("offlimits")
+        self.assertNotIn("Discard", buttons)
+        self.assertIn("Skip for now", buttons)
+
+    def test_a_required_section_with_nothing_changed_offers_continue(self):
+        buttons = self.foot_after_load("companies")
+        self.assertNotIn("Discard", buttons)
+        self.assertIn("Continue", buttons)
+
+    def test_work_history_rows_fit_beside_the_preview(self):
+        self.facts("## Timeline\n", "## Timeline\n- **Northwind Traders,** Senior Data Engineer, Springfield, IL, Mar 2021 – Present\n")
+
+        def look(page, base):
+            covered = {}
+            for width in (1180, 1300, 1366):
+                page.set_viewport_size({"width": width, "height": 900})
+                page.goto(f"{base}/#profile/history")
+                page.wait_for_selector(".profile-role input")
+                covered[width] = page.evaluate("""() => {
+                    const main = document.querySelector('.profile-main').getBoundingClientRect();
+                    return [...document.querySelectorAll('.profile-main button, .profile-main input')]
+                      .filter((e) => e.offsetParent && e.getBoundingClientRect().right > main.right + 1).length; }""")
+            return covered
+
+        self.assertEqual(self.browse(look), {1180: 0, 1300: 0, 1366: 0})
+
+
 if __name__ == "__main__":
     unittest.main()
