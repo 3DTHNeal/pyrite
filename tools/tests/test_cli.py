@@ -114,6 +114,25 @@ class CheckWhat(Base):
                 self.assertIn(said, err)
 
 
+    def test_the_examples_own_draft_is_checked_against_the_examples_sources(self):
+        # The README's example, run once a workspace of your own is set up: your facts would make it fail for other reasons.
+        mine = Path(self.tmp.name) / "mine"
+        (mine / "profile").mkdir(parents=True)
+        shutil.copy(store.ROOT / "profile" / "search.toml", mine / "profile" / "search.toml")
+        for rel in ("facts.md", "resume.md", "cover-letter.md", "approved-terms.txt", "run-notes.md"):
+            (mine / "profile" / rel).write_text("# Sam Doe\n", encoding="utf-8")
+        draft = store.EXAMPLE_ROOT / "applications" / "2026-11-globex-staff-firmware-engineer"
+        with mock.patch.object(cli, "ROOT", mine), mock.patch.object(checks, "ROOT", mine), \
+                mock.patch.object(store, "ROOT", mine), mock.patch.object(store, "IS_EXAMPLE", False):
+            code, out, err = self.check(str(draft), "--company", "Globex Automation", "--title", "Staff Firmware Engineer")
+            self.assertEqual(checks.ROOT, mine)  # Put back once it's done.
+        self.assertEqual(code, 1)
+        errors = json.loads(out)["errors"]
+        self.assertEqual(len(errors), 11, errors)
+        self.assertEqual(errors[0], "Resume uses a confidential term: 'Bluebird'")
+        self.assertIn("the example's", err)
+
+
 class WordsOrJson(Base):
     """Words for a person at a terminal, and the same JSON as before for the daily run, scripts and anything else reading a pipe."""
 

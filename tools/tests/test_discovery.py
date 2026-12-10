@@ -1077,10 +1077,12 @@ class SweepRobustness(Discovery):
         self.sweep()
         self.assertIn("any more, though one did before", gone())
         self.assertIn("moved its jobs to another board", gone())
-        # Any other failure is only its error.
+        # Any other failure is only its error, with what to check when the board couldn't be reached at all.
         stub_feed(None, error=urllib.error.URLError("timed out"))
         self.sweep()
         self.assertIsNone(gone())
+        row = next(s for s in server.build_state(self.conn, self.cfg)["sources"] if s["source_key"] == "greenhouse:acme")
+        self.assertIn("couldn't reach", row["unreachable"])
 
     def test_a_dropped_connection_is_retried(self):
         calls = []
@@ -1104,6 +1106,30 @@ class BoardGone(unittest.TestCase):
                             ("ashby", "ValueError: job 404 has no title"), ("ashby", ""), ("inbox", "HTTP Error 404: Not Found")):
             with self.subTest(kind=kind, error=error):
                 self.assertEqual(discover.gone_hint(kind, error, True), "")
+
+
+    def test_a_board_that_cant_be_reached_says_to_check_the_connection_in_words(self):
+        # As the sweep records them and as Test reports them, which leaves off the type's name.
+        for error in ("URLError: <urlopen error [Errno 11001] getaddrinfo failed>", "<urlopen error timed out>",
+                      "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>", "TimeoutError: timed out",
+                      "ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host",
+                      "RemoteDisconnected: Remote end closed connection without response",
+                      "URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed>",
+                      # Test records the message alone, and urllib leaves these unwrapped when the answer is cut off.
+                      "[Errno 104] Connection reset by peer", "Remote end closed connection without response",
+                      "[WinError 10054] An existing connection was forcibly closed by the remote host",
+                      "[WinError 10053] An established connection was aborted by the software in your host machine",
+                      "[Errno 61] Connection refused", "[Errno 101] Network is unreachable"):
+            with self.subTest(error):
+                said = discover.unreachable_hint("greenhouse", error)
+                self.assertIn("couldn't reach", said)
+                self.assertIn("connection", said)
+                self.assertNotIn("urlopen", said)
+        # The board answered, so this isn't about the connection. Nor is a mailbox, which has its own help.
+        for kind, error in (("greenhouse", "HTTPError: HTTP Error 404: Not Found"), ("ashby", "HTTPError: HTTP Error 503: Service Unavailable"),
+                            ("lever", "ValueError: job 4 has no title"), ("lever", ""), ("inbox", "URLError: <urlopen error timed out>")):
+            with self.subTest(kind=kind, error=error):
+                self.assertEqual(discover.unreachable_hint(kind, error), "")
 
 
 class HiddenTextOnEveryBoard(unittest.TestCase):

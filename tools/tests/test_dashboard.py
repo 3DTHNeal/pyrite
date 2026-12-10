@@ -334,7 +334,10 @@ class Outreach(Base):
     def applied(self, days_ago: int, hours: int = 1, **kw) -> int:
         job = self.add(**kw)
         store.set_status(self.conn, job, "applied", follow_up_days=7)
-        applied = datetime.now(UTC) - timedelta(days=days_ago, hours=hours)
+        # Hours back from noon on the day, not from now: from now, they crossed into the day before in the first hours
+        # after midnight, and the outreach tests failed then. Due is counted in calendar days, so the hour is what's kept.
+        day = datetime.now().astimezone().date() - timedelta(days=days_ago)
+        applied = (datetime.combine(day, datetime.min.time().replace(hour=12)).astimezone() - timedelta(hours=hours)).astimezone(UTC)
         # The follow-up is a week after the day the application went in, as the code works it out. Counted from today
         # instead, the hour taken off moved it a day in the first hour after midnight, and the outreach tests failed.
         follow_up = applied.astimezone().date() + timedelta(days=7)

@@ -202,6 +202,24 @@ def gone_hint(kind: str, error: str, answered_before: bool = False) -> str:
             "may use another board.")
 
 
+# A board that never answered: no connection, a name that didn't resolve, a firewall, proxy or certificate in the way,
+# or a wait that ran out, as urllib and the socket word them. An HTTP error isn't one, since the board's server answered.
+BOARD_UNREACHED = re.compile(r"<urlopen error|\btimed out\b|\bTimeoutError\b|\bConnection(?:Reset|Refused|Aborted)Error\b|"
+                             r"\bRemoteDisconnected\b|\bgetaddrinfo failed\b|Name or service not known|"
+                             r"Temporary failure in name resolution|Connection reset by peer|forcibly closed by the remote|"
+                             r"Remote end closed connection|connection was aborted|Connection refused|Network is unreachable|"
+                             r"No route to host")
+
+
+def unreachable_hint(kind: str, error: str) -> str:
+    """What to check when a board couldn't be reached at all, in place of urllib's own words, or "" for any other
+    failure. The next board check tries again by itself, so nothing needs changing in Pyrite."""
+    if kind not in BOARD_KINDS or not BOARD_UNREACHED.search(error or ""):
+        return ""
+    return (f"Pyrite couldn't reach {BOARD_KINDS[kind]}: the connection failed before the board answered. Check that this "
+            "computer is online and that no firewall, VPN or proxy blocks it. The next board check tries again.")
+
+
 def _name_from(key: str) -> str:
     """A first guess at a company's name from its board's key, as Acme Robotics from acme-robotics."""
     words = [word for word in re.split(r"[-_.\s]+", key) if word]

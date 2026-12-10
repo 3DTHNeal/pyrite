@@ -674,6 +674,18 @@ class CommandLine(unittest.TestCase):
                 err.write(str(stop.code) if not isinstance(stop.code, int) else "")
         return out.getvalue(), err.getvalue(), code
 
+    def test_every_hint_to_run_init_says_to_put_your_own_name_in(self):
+        # init refuses the placeholder, so each place that offers the command says to change it.
+        with mock.patch.object(store, "IS_EXAMPLE", True), self.assertRaises(SystemExit) as caught:
+            cli.main(["serve"])
+        self.assertIn("with your own name", str(caught.exception.code))
+        with mock.patch.object(store, "CONFIG_PATH", Path(tempfile.gettempdir()) / "pyrite-no-such-workspace" / "profile" / "search.toml"), \
+                self.assertRaises(SystemExit) as caught:
+            store.load_config()
+        self.assertIn("with your own name", str(caught.exception.code))
+        out, _, _ = self.run_cli()
+        self.assertIn("your own name", out)
+
     def test_the_bare_command_prints_help_with_where_to_start(self):
         out, _, code = self.run_cli()
         self.assertEqual(code, 0)
@@ -946,6 +958,15 @@ class Init(unittest.TestCase):
         self.assertIn("profile/run-notes.md", doctor.still_blank(self.folder))
         notes.write_text(notes.read_text(encoding="utf-8").replace("- **Who:**", "- **Who:** Sam Doe, open to remote roles."), encoding="utf-8")
         self.assertNotIn("profile/run-notes.md", doctor.still_blank(self.folder))
+
+    def test_a_blank_file_with_a_plural_name_is_said_to_be_empty_in_good_grammar(self):
+        self.init("--name", "Sam Doe", "--blank")
+        for rel in ("facts.md", "resume.md", "cover-letter.md"):
+            path = self.folder / "profile" / rel
+            path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+        self.assertEqual(doctor.still_blank(self.folder), ["profile/run-notes.md"])
+        titles = [todo.get("title") for todo in WORKSPACE_TODOS(self.folder, self.cfg())]
+        self.assertIn("Your run notes are still empty.", titles)
 
     def test_a_blank_fact_bank_approves_nothing_and_has_no_contact_line_yet(self):
         from pyrite import factsdoc
@@ -1249,6 +1270,8 @@ class CommandOutput(Base):
             cli.cmd_where(None)
         self.assertEqual(out.getvalue().strip(), str(store.ROOT))
         self.assertIn("pyrite init", err.getvalue())
+        # init refuses "Your Name", so a command copied from the hint as it stands would fail.
+        self.assertIn("with your own name", err.getvalue())
 
     def test_a_resume_that_reads_as_copied_is_said_in_words(self):
         overlap = {"pct": 90, "covered": ["a", "b", "c", "d", "e", "f", "g", "h", "i"], "missing": ["j"]}

@@ -27,24 +27,61 @@ let profileMemo = { step: "" };
 
 // Sends a section's form to the server, which works out the files as a save would leave them. Returns send(edits),
 // which waits for typing to pause; `show(result, error)` gets each answer, and only the latest one counts.
+// What a save sends is the latest answer, so profileSettled() waits for the answer to the latest edits first, and says
+// whether it came: an edit typed just before Save would otherwise be left out, and its answer would come after the
+// save, out of date. Each drawing of a section is a generation of its own, so the answer to a drafter from one drawn
+// before, as after Discard or leaving the section, changes nothing.
+let profileGeneration = 0;
+let profileSettling = null; // Sends the waiting edits at once; resolves true once their answer is in, false if it failed.
+let profileTyping = () => false; // Whether the open section has edits whose answer isn't in yet.
+const profileSettled = () => (profileSettling ? profileSettling() : Promise.resolve(true));
+
 function profileDrafter(ctx, show) {
+  const generation = profileGeneration;
+  const current = () => generation === profileGeneration;
   let timer = null;
   let sent = 0;
-  return (edits, now) => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const mine = ++sent;
-      try {
-        const result = await api("/api/profile/draft", { step: ctx.step.id, edits, based_on: ctx.data.versions });
-        if (mine !== sent) return;
-        ctx.change(result.changes, result.count);
-        show(result, null);
-      } catch (err) {
-        if (mine !== sent) return;
-        ctx.change({}, 0);
-        show(null, err);
+  let waiting = false; // Whether there are edits not sent yet, while the pause after typing runs.
+  let latest;
+  let done = null; // Resolves the promise profileSettled() hands out, once the latest edits have their answer.
+  let settled = null;
+  const draft = async () => {
+    const edits = latest;
+    waiting = false;
+    const mine = ++sent;
+    let good = false;
+    try {
+      const result = await api("/api/profile/draft", { step: ctx.step.id, edits, based_on: ctx.data.versions });
+      good = true;
+      if (mine !== sent || !current()) return;
+      ctx.change(result.changes, result.count);
+      show(result, null);
+    } catch (err) {
+      if (mine !== sent || !current()) return;
+      ctx.change({}, 0);
+      show(null, err);
+    } finally {
+      if (mine === sent && !waiting && done) {
+        done(good);
+        done = settled = null;
+        if (profileSettling === settle) profileSettling = null;
       }
-    }, now ? 0 : 250);
+    }
+  };
+  const settle = () => {
+    if (waiting) { clearTimeout(timer); draft(); }
+    return settled || Promise.resolve(true);
+  };
+  return (edits, now) => {
+    if (!current()) return;
+    clearTimeout(timer);
+    latest = edits;
+    waiting = true;
+    if (!settled) settled = new Promise((resolve) => { done = resolve; });
+    profileSettling = settle;
+    profileTyping = () => current() && Boolean(settled);
+    timer = setTimeout(draft, now ? 0 : 250);
+    if (ctx.typing) ctx.typing();
   };
 }
 
@@ -183,8 +220,9 @@ async function loadProfile() {
 function profileShow(at) {
   // Before the first load the section can't be looked up yet, so it's taken on trust until renderProfile draws it.
   const target = (profileSection(at) || !profileData) ? at : "";
-  if (target !== profileAt && profilePending) {
-    const leave = window.confirm(`Leave without saving? ${profileCount(profilePending.count, "change")} to this section will be lost.`);
+  if (target !== profileAt && (profilePending || profileTyping())) {
+    const lost = profilePending ? `${profileCount(profilePending.count, "change")} to this section` : "What you changed in this section";
+    const leave = window.confirm(`Leave without saving? ${lost} will be lost.`);
     if (!leave) return profileAt;
     profilePending = null;
   }
@@ -505,8 +543,9 @@ function profileFoot(step, built) {
     const count = profilePending ? profilePending.count : 0;
     status.textContent = count ? `${profileCount(count, "unsaved change")}` : built ? "No changes" : "Nothing to save here";
     status.classList.toggle("dirty", Boolean(count));
-    discard.hidden = !count;
-    save.disabled = !count || !profileData.editable;
+    discard.hidden = !count && !profileTyping();
+    // Edits whose preview isn't back yet can be saved too: the save waits for it.
+    save.disabled = (!count && !profileTyping()) || !profileData.editable;
   };
   save.addEventListener("click", () => profileSave(step, foot, save, error));
   foot.update = update;
@@ -531,17 +570,27 @@ function profileSetupFoot(step, built) {
   const go = h("button", { class: "btn primary", type: "button" });
   const update = () => {
     const count = profilePending ? profilePending.count : 0;
+    const typing = !count && profileTyping();
     const skip = !step.required && step.status !== "set";
     status.textContent = count ? profileCount(count, "unsaved change")
       : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "";
     status.classList.toggle("dirty", Boolean(count));
-    discard.hidden = !count;
-    go.textContent = count ? (profileData.editable ? (after ? "Save and continue" : "Save and finish") : "Saving is off in the demo")
+    discard.hidden = !count && !typing;
+    go.textContent = count || typing ? (profileData.editable ? (after ? "Save and continue" : "Save and finish") : "Saving is off in the demo")
       : skip ? "Skip for now" : after ? "Continue" : "Finish";
-    go.classList.toggle("primary", Boolean(count) || !skip);
-    go.disabled = Boolean(count) && !profileData.editable;
+    go.classList.toggle("primary", Boolean(count || typing) || !skip);
+    go.disabled = Boolean(count || typing) && !profileData.editable;
   };
-  go.addEventListener("click", () => (profilePending ? profileSave(step, foot, go, error, onward) : onward()));
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    const answered = await profileSettled();
+    if (!foot.isConnected) return;
+    update();
+    // The preview of the latest edits failed, and says why above: moving on would lose them without a word.
+    if (!answered) return;
+    if (profilePending) profileSave(step, foot, go, error, onward);
+    else onward();
+  });
   foot.update = update;
   update();
   fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, go), error);
@@ -550,7 +599,15 @@ function profileSetupFoot(step, built) {
 
 // `then` runs after a save instead of drawing the section again, as Save and continue moves on to the next one.
 async function profileSave(step, foot, button, error, then) {
-  if (!profilePending) return;
+  // Taken at once, so a second press while the preview comes back doesn't send the save twice.
+  if (button.disabled) return;
+  button.disabled = true;
+  const answered = await profileSettled();
+  if (!foot.isConnected) return;
+  if (!answered || !profilePending) {
+    foot.update();
+    return;
+  }
   error.textContent = "";
   foot.querySelectorAll(".code-prompt, .profile-conflict").forEach((el) => el.remove());
   const body = {
@@ -679,6 +736,10 @@ function profileImporter() {
 
 function renderProfileStep(root, step) {
   const def = profileSteps[step.id];
+  // A new drawing: whatever an earlier one's drafter sends from here on changes nothing.
+  profileGeneration += 1;
+  profileSettling = null;
+  profileTyping = () => false;
   // A section that only shows what it finds, such as Tools check, has nothing to save.
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
@@ -690,6 +751,7 @@ function renderProfileStep(root, step) {
         profilePending = count ? { changes, count, extra: extra || {} } : null;
         foot.update();
       },
+      typing() { foot.update(); },
     };
     try {
       drawn = def.render(ctx);

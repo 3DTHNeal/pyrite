@@ -16,6 +16,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # A real folder rather than <folder>, which a shell reads as redirection when it's copied as it is.
 INIT_EXAMPLE = 'pyrite init ../my-job-search --name "Your Name"'
+# How a message offers it: `init` refuses the placeholder, so a hint copied as it stands would fail without this.
+INIT_YOURS = f"`{INIT_EXAMPLE}`, with your own name in the quotes,"
 # Copied from the example by `pyrite init`, and changed on the way. Each line is checked to be in the example's
 # search.toml, so a change there that would leave one behind fails the tests rather than a new user's setup.
 INIT_EXAMPLE_NAME = 'name = "Alex Rivera"'
@@ -291,7 +293,7 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False) 
 
     # Placeholders copied from the docs as they are. Angle brackets can't be in a Windows folder name either.
     if any(mark in folder_text for mark in "<>"):
-        raise Refused(f"{folder_text} is a placeholder. Put the folder you want in its place, such as `{INIT_EXAMPLE}`.")
+        raise Refused(f"{folder_text} is a placeholder. Put the folder you want in its place, such as `{INIT_EXAMPLE}` with your own name in the quotes.")
     name = name.strip()
     if name.strip("<>[]").lower() in PLACEHOLDER_NAMES or any(mark in name for mark in "<>[]"):
         raise Refused(f'"{name}" is a placeholder. Use your own name, in quotes, such as --name "Sam Doe". Nothing was made.')
@@ -301,11 +303,11 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False) 
         beside = Path("..") / folder.name if folder != code_root else Path("..") / "my-job-search"
         raise Refused(f"{folder} is inside this repository. Make your workspace outside it, so nothing personal can be "
                       f"committed here.\nTo put it beside this repository instead: pyrite init {beside} "
-                      f"--name {json.dumps(name or 'Your Name', ensure_ascii=False)}")
+                      f"--name {json.dumps(name or 'Your Name', ensure_ascii=False)}" + ("" if name else ", with your own name in the quotes"))
     if git and not shutil.which("git"):
         raise Refused("--git needs git, which isn't installed or isn't on PATH. Install it, or leave out --git. Nothing was made.")
     if folder.exists() and not folder.is_dir():
-        raise Refused(f"{folder} is a file, not a folder. Name a folder for your workspace, such as `{INIT_EXAMPLE}`. "
+        raise Refused(f"{folder} is a file, not a folder. Name a folder for your workspace, such as `{INIT_EXAMPLE}` with your own name in the quotes. "
                       "Nothing was made.")
     if (folder / "profile").exists():
         if folder == store.ROOT:
@@ -339,7 +341,7 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False) 
         if made:
             shutil.rmtree(folder, ignore_errors=True)
         raise Refused(f"Couldn't make a workspace at {folder}: {err.strerror or err}. Name a folder you can write to, such "
-                      f"as `{INIT_EXAMPLE}`. Nothing was made.") from None
+                      f"as `{INIT_EXAMPLE}` with your own name in the quotes. Nothing was made.") from None
     told = [f"Made a workspace at {folder}, with blank profile files to fill in." if blank
             else f"Made a workspace at {folder}, from the fictional example's profile."]
 
