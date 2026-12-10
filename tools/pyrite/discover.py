@@ -2,9 +2,11 @@
 import hashlib
 import json
 import re
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date
+from contextlib import closing
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
@@ -650,6 +652,57 @@ def _left_out_of(conn, key: str, seen) -> dict[str, int]:
     return counts
 
 
+# How many of what the filters left out a Profile preview shows, and how far back it looks: a posting left out long ago
+# has most likely been taken down since.
+LEFT_OUT_SHOWN = 8
+LEFT_OUT_DAYS = 30
+
+
+def _gate_cfg(cfg: dict[str, Any]) -> dict[str, Any]:
+    """A config with the [scoring] lists the title filter reads, empty where search.toml has none."""
+    scoring = cfg.get("scoring")
+    return {**cfg, "scoring": {"level_top": [], "level_mid": [], "exclude_titles": [], **(scoring if isinstance(scoring, dict) else {})}}
+
+
+def left_out_sample(conn, reason: str, cfg: dict[str, Any], before: dict[str, Any] | None = None,
+                    limit: int = LEFT_OUT_SHOWN) -> dict[str, Any]:
+    """Postings the boards listed that the filters left out for `reason` ("title" or "location"), newest first, and
+    which of them `cfg` would let past the title and place filters, as a board check judges them before it reads a
+    whole posting. With `before`, the settings as they are, one those would let past too isn't counted: it was left
+    out for what only the whole posting says, such as its industry. Only rows that kept their title count: a check
+    before this was built kept none.
+
+    It says what a change would bring back. It doesn't bring them back: `pyrite discover --fresh` does that."""
+    after, was = _gate_cfg(cfg), _gate_cfg(before) if before is not None else None
+    since = (datetime.now(UTC) - timedelta(days=LEFT_OUT_DAYS)).isoformat(timespec="seconds")
+    rows = conn.execute("SELECT company, title, location, workplace FROM rejected WHERE reason = ? AND title IS NOT NULL "
+                        "AND ts >= ? ORDER BY ts DESC, title", (reason, since)).fetchall()
+    found: dict[str, Any] = {"total": len(rows), "sample": [], "let_in": [], "let_in_count": 0}
+    for company, title, location, workplace in rows:
+        named = {"company": company or "", "title": title or "", "location": location or ""}
+        if len(found["sample"]) < limit:
+            found["sample"].append(named)
+        args = (title or "", location or "")
+        if _is_candidate(*args, after, workplace or "", company or "") and not (
+                was is not None and _is_candidate(*args, was, workplace or "", company or "")):
+            found["let_in_count"] += 1
+            if len(found["let_in"]) < limit:
+                found["let_in"].append(named)
+    return found
+
+
+def left_out_preview(reason: str, cfg: dict[str, Any], before: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """left_out_sample from the workspace's database, read without changing it, or None when there's none to read or
+    the settings can't be judged with."""
+    if not store.DB_PATH.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"{store.DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            return left_out_sample(conn, reason, cfg, before)
+    except (sqlite3.Error, re.error, TypeError, ValueError, AttributeError, KeyError):
+        return None
+
+
 def left_out(row) -> dict[str, int]:
     """A board's count of postings left out, by reason, from its row of source_status. Empty until a check has counted
     them, as for a board last read by a version that didn't."""
@@ -932,8 +985,10 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
             conn.execute("UPDATE mail_alerts SET job_id = NULL WHERE job_id = ?", (row["id"],))
             conn.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
             conn.execute(
-                "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts) VALUES (?, ?, ?, ?)",
-                (row["source_key"], row["source_id"], reason, now()),
+                "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (row["source_key"], row["source_id"], reason, now(), row["company"], row["title"], row["location"],
+                 row["workplace"]),
             )
             dropped += 1
             removed.append(f"{row['company']}: {row['title']} ({reason.replace('_', ' ')})")
@@ -1041,8 +1096,9 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
     if reason:
         stats["rejected"][reason] = stats["rejected"].get(reason, 0) + 1
         conn.execute(
-            "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts) VALUES (?, ?, ?, ?)",
-            (key, posting.source_id, reason, ts),
+            "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (key, posting.source_id, reason, ts, posting.company, posting.title, posting.location, posting.workplace),
         )
         return
 

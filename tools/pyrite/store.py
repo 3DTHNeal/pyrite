@@ -210,6 +210,10 @@ CREATE TABLE IF NOT EXISTS rejected (
     source_id TEXT NOT NULL,
     reason TEXT,
     ts TEXT NOT NULL,
+    company TEXT,
+    title TEXT,
+    location TEXT,
+    workplace TEXT,
     PRIMARY KEY (source_key, source_id)
 );
 CREATE TABLE IF NOT EXISTS source_status (
@@ -527,13 +531,15 @@ def _migrate(conn) -> None:
     task_columns = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
     alert_columns = {row["name"] for row in conn.execute("PRAGMA table_info(mail_alerts)")}
     source_columns = {row["name"] for row in conn.execute("PRAGMA table_info(source_status)")}
+    rejected_columns = {row["name"] for row in conn.execute("PRAGMA table_info(rejected)")}
     # The sent copy's fingerprints, and the folder's as they were when you said its changes since were fine. Then a
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
     # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
-    # as you wrote them down (offers.py).
+    # as you wrote them down (offers.py). Then what a posting left out was, so Profile can say what a change lets in.
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
-                                ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns)):
+                                ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
+                                *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace"))):
         if column not in have:
             try:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")

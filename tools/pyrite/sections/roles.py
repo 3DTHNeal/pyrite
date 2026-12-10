@@ -620,6 +620,7 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         "test": try_title(test, new_cfg) if test else None,
         "prospects": _prospects(cfg, new_cfg, changed),
         "blocked": blocked_titles,
+        "left_out": discover.left_out_preview("title", _with_scoring(new_cfg), _with_scoring(cfg)),
     })
 
 

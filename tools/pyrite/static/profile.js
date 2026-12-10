@@ -114,6 +114,29 @@ function profileShowReview(box, result, err) {
   if (was && was.open && now) now.open = true;
 }
 
+// What the filters left out of the boards' postings for their titles or places, as Roles you want and Where you'll work
+// show it: a few of them, and which the change in the form would let in. `left` is the draft's preview.left_out, or
+// null when there's no database to read. Saving doesn't bring a posting back: only reading the boards again does.
+function profileLeftOut(box, left, what) {
+  if (!left) {
+    fill(box);
+    return;
+  }
+  const named = (row) => h("li", {}, `${row.company}: ${row.title}`, row.location ? h("span", { class: "muted" }, ` (${row.location})`) : null);
+  if (!left.total) {
+    fill(box, h("p", { class: "muted" }, `Nothing the boards listed in the last 30 days was left out for its ${what}.`));
+    return;
+  }
+  const more = (count, shown) => (count > shown ? h("small", { class: "muted" }, `… and ${count - shown} more`) : null);
+  fill(box,
+    left.let_in_count ? h("div", { class: "callout good stack" },
+      h("b", {}, `These changes would let in ${profileCount(left.let_in_count, "posting")} left out for its ${what}:`),
+      h("ul", {}, left.let_in.map(named)), more(left.let_in_count, left.let_in.length),
+      h("small", { class: "muted" }, "Saving doesn't bring them back by itself: the boards' next check passes over a posting it left out before. `pyrite discover --fresh` reads them again.")) : null,
+    h("details", {}, h("summary", {}, `Left out for their ${what}s in the last 30 days: ${left.total}`),
+      h("ul", { class: "muted" }, left.sample.map(named)), more(left.total, left.sample.length)));
+}
+
 // A labelled form field. `input` can be any control; `help` is a line under it.
 function profileField(label, input, help) {
   return h("label", { class: "profile-field" }, h("span", {}, label), input, help ? h("small", { class: "muted" }, help) : null);

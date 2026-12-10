@@ -26,6 +26,7 @@ profileStep("roles", {
     const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
     const prospects = h("div", { class: "stack", "aria-live": "polite" });
     const tested = h("div", { "aria-live": "polite" });
+    const leftOut = h("div", { class: "stack", "aria-live": "polite" });
     let last = null;
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
@@ -34,6 +35,7 @@ profileStep("roles", {
         showProspects();
         showTest();
         showBlocked();
+        profileLeftOut(leftOut, last.left_out, "title");
       }
     });
     const changed = (now) => send({
@@ -363,7 +365,7 @@ profileStep("roles", {
       h("section", { class: "panel stack", "aria-label": "Try a title" },
         h("h3", { class: "profile-sub" }, "Try a title"), title, tested),
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
-        h("h3", { class: "profile-sub" }, "Your prospects with these changes"), prospects, profileRescore()),
+        h("h3", { class: "profile-sub" }, "Your prospects with these changes"), prospects, leftOut, profileRescore()),
       h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced: points for skills, and flags"),
         h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card. Below ${data.min_score} it isn't kept.`),
         h("b", {}, "Skill points"), rowsBox,

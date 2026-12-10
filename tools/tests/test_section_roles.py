@@ -6,6 +6,7 @@ import tempfile
 import tomllib
 import unittest
 import unittest.mock as mock
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -596,3 +597,35 @@ class TitleGroups(support.ProfileSection):
         self.assertEqual(preview["blocked"], [{"title": "robot barista", "pattern": "barista", "track": form["tracks"][0]["name"]}])
         form["exclude_titles"].remove("barista")
         self.assertEqual(self.draft("roles", form)["preview"]["blocked"], [])
+
+
+class LeftOut(support.ProfileSection):
+    """A sample of the titles the filters leave out, and which a change would let in (#215)."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "data" / "pyrite.db"
+        path.parent.mkdir()
+        patcher = mock.patch.object(store, "DB_PATH", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with closing(store.connect(path)) as conn:
+            for sid, title, reason in (("1", "Head Gardener", "title"), ("2", "Pastry Chef", "title"),
+                                       ("3", "Principal Firmware Engineer", "location")):
+                conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                             "VALUES ('greenhouse:acme', ?, ?, ?, 'Acme', ?, 'Madison, WI', '')", (sid, reason, store.now(), title))
+            conn.commit()
+
+    def test_the_titles_left_out_are_sampled_and_a_new_title_says_what_it_lets_in(self):
+        left = self.draft("roles", self.roles_form())["preview"]["left_out"]
+        self.assertEqual((left["total"], left["let_in_count"]), (2, 0))
+        self.assertEqual(sorted(row["title"] for row in left["sample"]), ["Head Gardener", "Pastry Chef"])
+        form = self.roles_form()
+        form["tracks"].append({"index": None, "name": "Gardens", "titles": ["gardener"], "patterns": [],
+                               "needs_level": False, "emphasis": ""})
+        left = self.draft("roles", form)["preview"]["left_out"]
+        self.assertEqual([(row["company"], row["title"]) for row in left["let_in"]], [("Acme", "Head Gardener")])
+
+    def test_without_a_database_there_is_no_sample(self):
+        with mock.patch.object(store, "DB_PATH", self.root / "data" / "none.db"):
+            self.assertIsNone(self.draft("roles", self.roles_form())["preview"]["left_out"])

@@ -383,3 +383,28 @@ class WhereForm(support.ProfileSection):
         step = next(s for s in profile.view()["steps"] if s["id"] == "where")
         self.assertEqual(step["summary"], "Within 25 miles of Madison, WI, 11 location patterns, remote")
         self.assertNotIn("Until it's built", step["meanwhile"])
+
+
+class LeftOut(support.ProfileSection):
+    """A sample of the places the filters leave out, and which a change would let in (#215)."""
+
+    where = Where.where
+
+    def test_the_places_left_out_are_sampled_and_a_new_place_says_what_it_lets_in(self):
+        path = self.root / "data" / "pyrite.db"
+        path.parent.mkdir(exist_ok=True)
+        with closing(store.connect(path)) as conn:
+            for sid, place, reason in (("1", "Springfield, IL", "location"), ("2", "Berlin, Germany", "location"),
+                                       ("3", "Madison, WI", "title")):
+                conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                             "VALUES ('lever:b', ?, ?, ?, 'Initech', 'Staff Firmware Engineer', ?, '')",
+                             (sid, reason, store.now(), place))
+            conn.commit()
+        with mock.patch.object(store, "DB_PATH", path):
+            left = self.where()["preview"]["left_out"]
+            self.assertEqual((left["total"], left["let_in_count"]), (2, 0))
+            self.assertEqual(sorted(row["location"] for row in left["sample"]), ["Berlin, Germany", "Springfield, IL"])
+            left = self.where(places=[*self.view["where"]["places"], "Springfield, IL"])["preview"]["left_out"]
+            self.assertEqual([row["location"] for row in left["let_in"]], ["Springfield, IL"])
+        with mock.patch.object(store, "DB_PATH", self.root / "data" / "none.db"):
+            self.assertIsNone(self.where()["preview"]["left_out"])
