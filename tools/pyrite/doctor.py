@@ -334,6 +334,10 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     return todos
 
 
+# What Roles you want calls each limit under [run], for a finding that says where to change it.
+SCORE_LIMIT_NAMES = {"min_score": "The least a board check keeps", "tailor_min_score": "The least a draft is written for"}
+
+
 def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """The limits under [run] that no posting, or no plain one, can reach with the settings as they are. Each stops a
     search without saying so: under min_score a posting isn't stored, and under tailor_min_score no draft is written
@@ -354,7 +358,8 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
     def fix(limit: str) -> str:
         return (f"{parts} Add points for the skills you look for, under Advanced in Roles you want on the Profile tab, "
-                f"or lower {limit} under [run] in profile/search.toml.")
+                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, under Score limits there ({limit} under [run] in "
+                "profile/search.toml).")
 
     shown = f"{parts} Add the skills you'd like to use under Skills you'd like to use, in Roles you want."
     if best < keep:

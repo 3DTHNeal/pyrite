@@ -17,7 +17,25 @@ from support import CFG
 
 from assay import factbank
 from assay import numbers as number_checks
-from pyrite import claude_code, culture, doctor, facts, inbox, localtax, mail, options, outlook, profile, score, server, settings, skillage, store, worksearch
+from pyrite import (
+    claude_code,
+    culture,
+    discover,
+    doctor,
+    facts,
+    inbox,
+    localtax,
+    mail,
+    options,
+    outlook,
+    profile,
+    score,
+    server,
+    settings,
+    skillage,
+    store,
+    worksearch,
+)
 
 SETTINGS_TOML = """# Top of the file
 [run]
@@ -242,6 +260,14 @@ class HowPyriteRuns(SettingsBase):
         self.assertIs(self.shown("dashboard.reach_out")["value"], True)
         self.assertIsNone(self.shown("claude.effort")["value"])
         self.assertNotIn("table", self.shown("claude.model"))
+
+    def test_ghosting_by_a_down_posting_and_skill_research_are_set_here_too(self):
+        # Two of the settings that could be changed only in search.toml (#181).
+        self.assertEqual(self.shown("run.ghost_after_down_days")["unset"], str(discover.DEFAULT_GHOST_AFTER_DOWN_DAYS))
+        self.assertIs(self.shown("skills.research")["value"], False)
+        self.save(run__ghost_after_down_days=0, skills__research=True)
+        cfg = store.load_config()
+        self.assertEqual((cfg["run"]["ghost_after_down_days"], cfg["skills"]["research"]), (0, True))
 
     def test_updates_are_installed_automatically_only_once_you_turn_that_on(self):
         self.assertIs(self.shown("dashboard.auto_update")["value"], False)

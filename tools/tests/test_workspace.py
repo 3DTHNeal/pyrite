@@ -476,7 +476,7 @@ class NewWorkspace(unittest.TestCase):
             "most one can score is 50. So no draft is written unless you pick the job yourself.",
             "A posting with a title and place you asked for scores 35 when nothing else adds points, under the 40 a pan "
             "keeps (min_score). So a pan drops it."])
-        self.assertIn("lower tailor_min_score under [run]", todos[0]["fix"])
+        self.assertIn("lower the least a draft is written for, under Score limits there (tailor_min_score under [run]", todos[0]["fix"])
         self.assertIn("worth 25, a senior word 5 or 10, a place 10 if it's remote or 15 if it's local", todos[1]["fix"])
         # Limits a title and place can reach are left alone, with skills or without.
         cfg["run"].update(min_score=25, tailor_min_score=35)

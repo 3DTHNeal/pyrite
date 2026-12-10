@@ -629,3 +629,37 @@ class LeftOut(support.ProfileSection):
     def test_without_a_database_there_is_no_sample(self):
         with mock.patch.object(store, "DB_PATH", self.root / "data" / "none.db"):
             self.assertIsNone(self.draft("roles", self.roles_form())["preview"]["left_out"])
+
+
+class ScoreLimits(support.ProfileSection):
+    """min_score and tailor_min_score under [run], set in Roles you want rather than only in the file (#181)."""
+
+    def test_the_limits_are_shown_and_an_unchanged_pair_writes_nothing(self):
+        roles = self.view["roles"]
+        self.assertEqual((roles["min_score"], roles["tailor_min_score"]), (40, 55))
+        result = self.draft("roles", {**self.roles_form(), "min_score": 40, "tailor_min_score": 55})
+        self.assertEqual((result["changes"], result["count"]), ({}, 0))
+
+    def test_each_limit_changes_its_own_line_and_keeps_its_comment(self):
+        result = self.draft("roles", {**self.roles_form(), "min_score": 30, "tailor_min_score": 45})
+        config = lf(result, "config")
+        self.assertIn("min_score = 30       # below this a posting isn't stored at all\n", config)
+        self.assertIn("\ntailor_min_score = 45\n", config)
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["code"], [])
+        run = tomllib.loads(config)["run"]
+        self.assertEqual((run["min_score"], run["tailor_min_score"]), (30, 45))
+
+    def test_a_lower_limit_shows_in_the_prospects_preview(self):
+        # The preview judges the prospects with the drafted limit, as a rescore would.
+        result = self.draft("roles", {**self.roles_form(), "min_score": 5})
+        self.assertTrue(result["preview"]["prospects"]["changed"])
+
+    def test_a_limit_that_isnt_a_whole_number_from_0_to_100_is_refused(self):
+        for bad in (-1, 101, "forty", True, 4.5, None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.draft("roles", {**self.roles_form(), "min_score": bad})
+
+    def test_a_draft_limit_under_the_keep_limit_is_pointed_out(self):
+        notes = self.draft("roles", {**self.roles_form(), "min_score": 50, "tailor_min_score": 45})["notes"]
+        self.assertTrue(any("under the 50 a board check keeps" in note for note in notes), notes)

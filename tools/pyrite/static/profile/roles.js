@@ -18,6 +18,7 @@ profileStep("roles", {
         roles_so_far: data.roles_so_far.text,
         level_top: [...data.level_top], level_mid: [...data.level_mid], exclude_titles: [...data.exclude_titles],
         keywords: data.keywords.map((row) => [...row]), flags: data.flags.map((row) => [...row]),
+        min_score: data.min_score, tailor_min_score: data.tailor_min_score,
         skills: [], test: "",
       };
     }
@@ -44,6 +45,7 @@ profileStep("roles", {
       roles_so_far: form.roles_so_far,
       level_top: form.level_top, level_mid: form.level_mid, exclude_titles: form.exclude_titles,
       keywords: form.keywords, flags: form.flags, skills: form.skills, test: form.test,
+      min_score: form.min_score, tailor_min_score: form.tailor_min_score,
     }, now);
 
     // A list of words or patterns as chips: what's there, what you've added, and what you've taken off, which can be
@@ -318,6 +320,18 @@ profileStep("roles", {
         h("div", {}, takeOffButton(b.pattern)))));
     }
 
+    // ---- Score limits: min_score and tailor_min_score under [run] ----
+    const limit = (key, label) => {
+      const input = h("input", { type: "number", min: "0", max: "100", step: "1", value: String(form[key]), disabled: off, "aria-label": label });
+      input.addEventListener("input", () => {
+        // Sent as typed, so a value that isn't a whole number from 0 to 100 is refused by the draft, saying so.
+        const value = input.value.trim() === "" ? null : Number(input.value);
+        form[key] = Number.isFinite(value) ? value : input.value;
+        changed();
+      });
+      return input;
+    };
+
     // ---- Try a title ----
     const title = h("input", { type: "text", value: form.test, "aria-label": "A job title to try", placeholder: "A job title, such as Staff Data Engineer" });
     title.addEventListener("input", () => { form.test = title.value; changed(); });
@@ -362,12 +376,18 @@ profileStep("roles", {
           h("b", {}, "Common ones to leave out"),
           h("small", { class: "muted" }, "Ticking one adds its words to the list above, and clearing it takes them off."),
           groupsBox)),
+      h("section", { class: "panel stack", "aria-label": "Score limits" },
+        h("h3", { class: "profile-sub" }, "Score limits"),
+        h("small", { class: "muted" }, "A posting is scored from 0 to 100. Under the first limit a board check doesn't keep it, and under the second the morning run writes no draft for it, unless you pick the job yourself. Saved as min_score and tailor_min_score under [run] in search.toml."),
+        h("div", { class: "profile-pair" },
+          profileField("The least a board check keeps", limit("min_score", "The least a board check keeps")),
+          profileField("The least a draft is written for", limit("tailor_min_score", "The least a draft is written for")))),
       h("section", { class: "panel stack", "aria-label": "Try a title" },
         h("h3", { class: "profile-sub" }, "Try a title"), title, tested),
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
         h("h3", { class: "profile-sub" }, "Your prospects with these changes"), prospects, leftOut, profileRescore()),
       h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced: points for skills, and flags"),
-        h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card. Below ${data.min_score} it isn't kept.`),
+        h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card. Below the least a board check keeps, under Score limits, it isn't kept.`),
         h("b", {}, "Skill points"), rowsBox,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.keywords.push(["", ""]); drawRows(); } }, "+ Add a skill")),
         h("b", {}, "Flags"), flagsBox,

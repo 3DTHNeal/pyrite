@@ -40,6 +40,9 @@ TITLE_GROUPS: tuple[dict[str, Any], ...] = (
      "patterns": ["teacher", "tutor", "professor", "teaching assistant"],
      "examples": ["High School Teacher", "Math Tutor", "Assistant Professor"]},
 )
+# The two limits under [run] that decide most of what Pyrite does: under the first a posting isn't stored, and under
+# the second the daily run writes no draft for it.
+SCORE_LIMITS = {"min_score": "The least a board check keeps", "tailor_min_score": "The least a draft is written for"}
 TITLE_LISTS = {"level_top": "Top-level words", "level_mid": "Senior words", "exclude_titles": "Never these titles"}
 MAX_POINTS = 100
 # How many prospects the preview names under each heading. Its counts cover every one.
@@ -48,6 +51,12 @@ PROSPECTS_SHOWN = 25
 NONSENSE_TITLE = "qzxjv"
 DROPPED = {"title": "no role type takes its title", "location": "its place is outside your area",
            "not_open": "it says there's no opening", "scam": "it shows a scam's signs"}
+
+
+def _limit(raw, what: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= MAX_POINTS:
+        raise ValueError(f"{what} should be a whole number from 0 to {MAX_POINTS}.")
+    return raw
 
 
 def _strings(value) -> list[str]:
@@ -475,6 +484,7 @@ def _roles_view(cfg: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
         "skill_points": SKILL_POINTS,
         "flags": [list(row) for row in scoring.get("flags", []) if isinstance(row, list)],
         "min_score": (cfg.get("run") or {}).get("min_score", 0),
+        "tailor_min_score": (cfg.get("run") or {}).get("tailor_min_score", 0),
         "emphasis_found": found["line"] is not None,
         "industry_names": _track_industry_names(cfg),
         "roles_so_far": _roles_so_far(texts["run_notes"]),
@@ -586,6 +596,13 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         if rows != old_rows:
             config = _set_rows(config, key, rows)
             count += len({tuple(r) for r in rows} ^ {tuple(r) for r in old_rows}) or 1
+    run = _table(cfg, "run")
+    for key, label in SCORE_LIMITS.items():
+        if key in edits:
+            limit = _limit(edits[key], label)
+            if limit != run.get(key):
+                config = tomledit.set_value(config, "run", key, limit)
+                count += 1
     out["config"] = config
     changed = config != texts["config"]
     new_cfg = _config(config) if changed else cfg
@@ -607,6 +624,11 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     for track, name, same in score.unknown_industries(new_cfg):
         notes.append(f"“{name}” isn't an industry under Settings › Cities and industries"
                      f"{f', which has “{same}”' if same else ''}, so {track} takes no posting for it.")
+    new_run = _table(new_cfg, "run")
+    keep, write = new_run.get("min_score"), new_run.get("tailor_min_score")
+    if isinstance(keep, int) and isinstance(write, int) and write < keep:
+        notes.append(f"The least a draft is written for, {write}, is under the {keep} a board check keeps, so every "
+                     "posting that's kept is drafted for.")
     levels = _with_scoring(new_cfg)["scoring"]
     if any(w["needs_level"] for w in wanted) and not levels["level_top"] and not levels["level_mid"]:
         notes.append("A role type that needs a senior title takes nothing while there are no top-level or senior words.")
