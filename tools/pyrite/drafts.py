@@ -23,14 +23,15 @@ MAX_DOCUMENT = 100_000
 
 
 def texts(job) -> dict[str, str | None]:
-    """The draft's documents as they are on disk, by kind, with None for one that isn't there."""
+    """The draft's documents as they are on disk, by kind, with None for one that isn't there. Line endings are shown
+    as plain newlines, since a file written on Windows has CRLFs and a text box gives back newlines."""
     found: dict[str, str | None] = {kind: None for kind in FILES}
     if not job["app_folder"]:
         return found
     for kind, name in FILES.items():
         path = ROOT / job["app_folder"] / name
         if path.exists():
-            found[kind] = path.read_bytes().decode("utf-8", errors="replace")
+            found[kind] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     return found
 
 

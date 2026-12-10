@@ -33,6 +33,12 @@ class EditDraft(ClaudeRun):
         self.assertEqual(job["draft_text"]["letter"], LETTER)
         self.assertTrue(job["can_edit"])
 
+    def test_a_document_written_with_windows_line_endings_shows_with_plain_ones(self):
+        (self.folder / "resume.md").write_bytes(self.draft.replace("\n", "\r\n").encode("utf-8"))
+        job = self.detail()
+        self.assertEqual(job["draft_text"]["resume"], self.draft)
+        self.assertEqual(job["draft_hash"]["resume"], drafts.hashes({"resume": self.draft})["resume"])
+
     def test_a_sent_job_shows_its_text_but_cant_be_edited(self):
         self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.job))
         job = self.detail()
