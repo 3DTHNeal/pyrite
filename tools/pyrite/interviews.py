@@ -87,7 +87,7 @@ def add_round(conn, job_id: int, fields: dict[str, Any]) -> int:
     values = _round_fields(fields, partial=False)
     cursor = conn.execute("INSERT INTO rounds (job_id, at, kind, with_whom, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                           (job_id, values["at"], values["kind"], values["with_whom"], values["notes"], now()))
-    log_event(conn, job_id, "round_added", label(values))
+    log_event(conn, job_id, "round_added", label(values, day=True))
     sync_next_step(conn, job_id)
     return int(cursor.lastrowid)
 
@@ -111,7 +111,7 @@ def update_round(conn, job_id: int, round_id: int, fields: dict[str, Any]) -> No
 def delete_round(conn, job_id: int, round_id: int) -> None:
     row = _own_round(conn, job_id, round_id)
     conn.execute("DELETE FROM rounds WHERE id = ?", (round_id,))
-    log_event(conn, job_id, "round_removed", label(row))
+    log_event(conn, job_id, "round_removed", label(row, day=True))
     sync_next_step(conn, job_id, gone=[label(row)])
 
 
@@ -124,11 +124,15 @@ def _clock(at: str) -> str:
     return moment.strftime("%I:%M %p").lstrip("0")
 
 
-def label(row, clock: bool = True) -> str:
-    """The line a round puts in the next step: its kind, who it's with and its time, as "Onsite with the team, 9:00 AM"."""
+def label(row, clock: bool = True, day: bool = False) -> str:
+    """The line a round puts in the next step: its kind, who it's with and its time, as "Onsite with the team, 9:00 AM".
+    With `day`, for its timeline line, the day too, as "Onsite with the team, Thu Dec 10, 9:00 AM"."""
     text = KINDS.get(row["kind"], "Interview")
     if row["with_whom"]:
         text += f" with {row['with_whom']}"
+    if day and row["at"]:
+        on = date.fromisoformat(row["at"][:10])
+        text += f", {on:%a %b} {on.day}"
     if clock and "T" in row["at"]:
         text += f", {_clock(row['at'])}"
     return text

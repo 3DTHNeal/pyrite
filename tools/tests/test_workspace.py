@@ -1210,12 +1210,12 @@ class CommandOutput(Base):
             cli.main(add)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli.main(add)
-        self.assertRegex(out.getvalue(), r"^Already tracked as job \d+: Initech, Firmware Lead, new\. Nothing was changed\.")
+        self.assertRegex(out.getvalue(), r"^Already tracked as job \d+: Initech, Firmware Lead, Prospect\. Nothing was changed\.")
         # The same title in another place may be the same job listed twice, or another opening, so it's asked about.
         elsewhere = add[:-1] + ["Remote - US"]
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
             cli.main(elsewhere)
-        self.assertRegex(str(stopped.exception.code), r"^You already have Initech: Firmware Lead, as job \d+ \(new\)\. Nothing was added\.")
+        self.assertRegex(str(stopped.exception.code), r"^You already have Initech: Firmware Lead, as job \d+ \(Prospect\)\. Nothing was added\.")
         self.assertIn("--anyway", str(stopped.exception.code))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
         with contextlib.redirect_stdout(io.StringIO()) as out:

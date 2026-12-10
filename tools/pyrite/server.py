@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from . import (
     answers,
     backup,
+    blocked,
     checks,
     claude_code,
     confirm,
@@ -40,6 +41,7 @@ from . import (
     doctor,
     drafts,
     facts,
+    factsuggest,
     fill,
     gaps,
     guide,
@@ -182,6 +184,8 @@ MAX_RESUME = 5_000_000  # A resume to import, in bytes. A PDF with a photo in it
 # How much of a post that's too large is read and dropped, so its sender still sees the answer.
 DRAIN_LIMIT = 16_000_000
 IMPORT_BODY = MAX_RESUME * 4 // 3 + 100_000  # The post that carries one, base64 in JSON.
+# The posts that carry a file inside their JSON, so may be bigger than the rest.
+UPLOADS = ("/api/profile/import-resume", "/api/profile/suggest-facts")
 IMPORT_PREFIX = "pyrite-import-"  # The folder a resume is read in, gone once it has been read.
 # A job's or an alert's number. Longer ones can't be one, and SQLite can't even look them up.
 JOB_ID = r"(\d{1,18})"
@@ -224,7 +228,7 @@ class SameRole(ValueError):
     place or another team can be another opening, so it's a question for you, not a refusal."""
 
     def __init__(self, job) -> None:
-        super().__init__(f"You already have {job['company']}: {job['title']}, as job {job['id']} ({job['status']}).")
+        super().__init__(f"You already have {job['company']}: {job['title']}, as job {job['id']} ({words.status_name(job['status'])}).")
         self.job = job
 
 
@@ -273,9 +277,9 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     verdict = scoring.evaluate(title, location, "", description, cfg, company, added=True)
     ts = now()
     cursor = conn.execute(
-        """INSERT INTO jobs (source_key, source_id, company, title, location, location_kind, url, description, comp,
+        f"""INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,
                first_seen, last_seen, score, score_reasons, track, flags, status, status_changed_at, priority)
-           VALUES ('manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
+           VALUES ({store.NEW_JOB_ID}, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
         (source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
          verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK,
          json.dumps(verdict.flags), ts),
@@ -979,7 +983,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
     # Each with what it was in words, for the panel's timeline.
     job["events"] = [{**dict(r), "label": words.event_name(r["kind"])} for r in conn.execute(
-        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != ? ORDER BY id DESC", (job_id, SEEN)
+        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != ? ORDER BY ts DESC, id DESC", (job_id, SEEN)
     )]
     job["notes_md"] = ""
     job["prep_file"] = ""
@@ -1407,8 +1411,8 @@ class Handler(BaseHTTPRequestHandler):
             if length < 0:
                 # read(-1) would wait for a close that never comes, holding a thread.
                 return self._json({"error": "bad request"}, 400)
-            # A resume to import travels inside the JSON, so that one post may be bigger.
-            if length > (IMPORT_BODY if urlparse(self.path).path == "/api/profile/import-resume" else 500_000):
+            # A resume or letter to import travels inside the JSON, so those posts may be bigger.
+            if length > (IMPORT_BODY if urlparse(self.path).path in UPLOADS else 500_000):
                 # Read what was sent, up to a bound, before answering: closing on unread bytes resets the connection on
                 # Windows, and the page would never see why. Then close, since a body left unread can't be skipped.
                 self.close_connection = True
@@ -1781,6 +1785,59 @@ def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
     return _profile_page()
 
 
+def _suggest_facts(body: dict[str, Any]) -> dict[str, Any]:
+    """Import facts and Interview me: one Claude run with no tools, whose JSON is checked before any line is shown.
+    Nothing is written: keeping lines is an ordinary save of facts.md."""
+    if store.IS_EXAMPLE:
+        raise ValueError("The demo doesn't run Claude. In your own workspace, this drafts facts for you to keep or drop.")
+    claude = claude_code.find_claude()
+    if not claude:
+        raise ValueError("Claude Code wasn't found on this computer, so it can't draft facts.")
+    if not claude_code.signed_in(claude):
+        raise ValueError(claude_code.sign_in_help(claude))
+    if body.get("kind") == "import" and body.get("data") is not None:
+        body = {**body, "text": _uploaded_text(body.get("name"), body.get("data"))}
+    with closing(connect()) as conn:
+        return factsuggest.suggest(conn, load_config(), str(body.get("kind") or ""), body, claude=claude,
+                                   facts=profile.read("facts"))
+
+
+def _uploaded_text(name, data) -> str:
+    """The text of a .docx, PDF or .txt sent base64 in the JSON, read as `pyrite import-resume` reads one. The bytes
+    are written to a folder of their own under a fixed name only while they're read."""
+    if not isinstance(name, str) or not isinstance(data, str) or not data:
+        raise ValueError("Pick the resume or letter to import.")
+    if len(data) > MAX_RESUME * 4 // 3 + 4:
+        raise ValueError(f"That file is too big: the most it reads is {MAX_RESUME // 1_000_000} MB.")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise ValueError("The file didn't arrive whole. Pick it again.") from None
+    file = re.split(r"[\\/]", name)[-1].strip()[-120:] or "document"
+    suffix = Path(file).suffix.lower()
+    stored = f"document{suffix}" if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix) else "document"
+    with tempfile.TemporaryDirectory(prefix=IMPORT_PREFIX, ignore_cleanup_errors=True) as folder:
+        path = Path(folder) / stored
+        path.write_bytes(raw)
+        try:
+            lines, _notes = resumeimport.read(path)
+        except resumeimport.Refused as err:
+            raise ValueError(str(err).replace(str(path), file).replace(stored, file).replace(" resume", " document")) from None
+    return "\n".join(line.text for line in lines)
+
+
+def _blocked_term(body: dict[str, Any]) -> dict[str, Any]:
+    """Leave a blocked word blocked, or list it again. Neither changes a file the assay reads, so neither needs a code."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so its blocked words can't be changed.")
+    action = body.get("action")
+    if action not in ("leave", "ask_again"):
+        raise ValueError("Say whether to leave the word blocked or list it again.")
+    with closing(connect()) as conn:
+        (blocked.leave if action == "leave" else blocked.ask_again)(conn, body.get("term"))
+    return _profile_page()
+
+
 def _put_back(body: dict[str, Any]) -> dict[str, Any]:
     """History's Put back: the copy a file had before an earlier save, or with `whole`, every file that save changed.
     The copies are read here rather than sent by the page, and written like any other save, so one that loosens a
@@ -1958,6 +2015,8 @@ PROFILE_WRITES = {
     "/api/profile/backup": _back_up,
     "/api/profile/rescore": _rescore_now,
     "/api/gaps": _gap_question,
+    "/api/blocked-terms": _blocked_term,
+    "/api/profile/suggest-facts": _suggest_facts,
     "/api/work-search/rule": worksearch.save_rule,
 }
 

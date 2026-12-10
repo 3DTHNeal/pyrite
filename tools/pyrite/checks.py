@@ -23,7 +23,7 @@ from assay.links import link, own_links
 from assay.names import PLAIN_NAME, confidential, flexible, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
 from assay.numbers import NOT_MEASURED, NUMBER, number_errors
-from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, novel_terms, vocabulary
+from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, PLACEHOLDER, disguises, matchable, set_aside
 
 from .store import ROOT, SENT_FOLDER, sent_copies
@@ -262,6 +262,16 @@ def _novel_terms(text: str, vocab: set[str], allowed: set[str]) -> list[str]:
     return novel_terms(text, vocab | allowed | ORDINARY_CAPS, TITLE_WORDS)
 
 
+def known_terms(cfg: dict[str, Any]) -> set[str]:
+    """The lowercase words a resume may use capitalized: the approved sources' and the ordinary ones."""
+    return vocabulary(_read_sources(cfg)) | {w.lower() for w in cfg["guard"].get("ordinary_words", [])} | ORDINARY_CAPS
+
+
+def still_blocked(term: str, known: set[str]) -> bool:
+    """Whether a term a resume was blocked for would still be blocked, given known_terms()."""
+    return not known_term(term.lower().strip("+"), known)
+
+
 def _borrowed_terms(text: str, posting: str, vocab: set[str], allowed: set[str], already: list[str]) -> list[str]:
     """Posting terms the draft uses capitalized, where the capitals check alone can't tell a name from a verb."""
     return borrowed_terms(text, posting, vocab | allowed | ORDINARY_CAPS, already)
@@ -417,7 +427,7 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
 def check_text(
     text: str, kind: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", contact_line: str | None = None,
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
-    record: str | None = None, facts: str | None = None,
+    record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
@@ -425,7 +435,8 @@ def check_text(
     blocked is what blocked_patterns() gives, for sources that aren't saved yet; by default it's read from the files.
     requisition is the job's own requisition numbers, from requisitions(), which a letter may cite. record is the
     heading source's text, whose titles count as held even when it isn't an approved source. facts is the fact bank's
-    own text, ids and all, for binding each number to the fact it cites; by default it's read from the workspace."""
+    own text, ids and all, for binding each number to the fact it cites; by default it's read from the workspace.
+    terms_out, when given, gains each term a resume is blocked for as not in the sources, for the blocked words inbox."""
     errors, warnings = [], []
     cited_text = matchable(text)
     text = without_citations(text)
@@ -532,6 +543,8 @@ def check_text(
         else:
             warnings.append(message)
     borrowed = _borrowed_terms(plain, posting, vocab, allowed, novel) if posting else []
+    if terms_out is not None and kind == "resume":
+        terms_out += [term for term in [*novel, *borrowed] if term not in terms_out]
     if borrowed:
         message = f"{label} repeats terms from the posting that aren't in your approved sources: {', '.join(borrowed[:15])}"
         # An answer is typed into the form as it is, so a term only the posting uses is a claim, as on a resume.
@@ -972,13 +985,16 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
 
 
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
-                 title: str, posting: str = "", source_key: str = "", source_id: str = "") -> dict[str, tuple[list[str], list[str]]]:
+                 title: str, posting: str = "", source_key: str = "", source_id: str = "",
+                 terms_out: list[str] | None = None) -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
-    folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this."""
+    folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
+    terms_out, when given, gains each term the resume is blocked for as not in the sources."""
     found: dict[str, tuple[list[str], list[str]]] = {}
     if "resume.md" in drafts:
         resume = drafts["resume.md"]
-        errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source)
+        errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
+                                      terms_out=terms_out)
         more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source)
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
@@ -1049,8 +1065,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         except OSError as exc:
             return {"ok": False, "errors": [f"Couldn't read {name}: {exc.strerror or exc}."], "warnings": [], "overlap": None}
     resume = drafts["resume.md"]
+    blocked_terms: list[str] = []
     for found_errors, found_warnings in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
-                                                     source_key, source_id).values():
+                                                     source_key, source_id, terms_out=blocked_terms).values():
         errors += found_errors
         warnings += found_warnings
 
@@ -1082,6 +1099,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
 
     overlap = keyword_overlap(resume, description, cfg) if description else None
     report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter}
+    if blocked_terms:
+        report["blocked_terms"] = blocked_terms
     if report["ok"]:
         # What exactly passed, so a later change to any of it shows on the dashboard.
         report["checked"] = checked

@@ -8,6 +8,7 @@ import io
 import json
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock as mock
 from datetime import date
@@ -547,8 +548,16 @@ class Addresses156(Dashboard):
         page = self.context.new_page()
         try:
             page.set_viewport_size({"width": 1024, "height": 700})
+            # A slow machine, as CI's can be: the preview a section asks for as it opens takes a while to come back.
+            page.route("**/api/profile/draft", lambda route: (time.sleep(0.5), route.continue_()))
+            asked = []
+            page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
             page.goto(f"{self.base}/#profile/basics")
             page.wait_for_selector(".profile-foot button", state="visible")
+            # A section asks for a preview of itself as it opens, and leaving before that answer is in asks whether to
+            # lose your edits. A headless browser says no, so the page stayed on basics: on CI's slower runners the
+            # answer came back after the move, and the wait for History never ended. The move waits for the answer.
+            page.wait_for_function("() => profileSettled().then(() => !profileTyping())")
             covered = """() => { const t = document.getElementById('toast').getBoundingClientRect();
               return [...document.querySelectorAll('.profile-foot button')].filter((b) => b.getClientRects().length).filter((b) => {
                 const r = b.getBoundingClientRect();
@@ -563,6 +572,7 @@ class Addresses156(Dashboard):
             after = page.evaluate(covered)
         finally:
             page.close()
+        self.assertEqual(asked, [])
         self.assertEqual(hits, [])
         self.assertEqual(after, [])
 

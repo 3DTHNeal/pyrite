@@ -185,6 +185,56 @@ class Pausing(Base):
             self.assertEqual(server._pause({"resume": True}), {"paused": None})
 
 
+class IntegrationFindings(Base):
+    def run_cli(self, *argv, **patches):
+        with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(list(argv))
+        return out.getvalue()
+
+    def test_a_pause_still_makes_the_daily_backup(self):
+        from pyrite import backup
+        interviews.pause(self.conn, LATER)
+        self.conn.commit()
+        with mock.patch.object(cli, "_run_task") as ran, mock.patch.object(backup, "daily") as copied, \
+                mock.patch.object(backup, "latest", return_value=None):
+            said = self.run_cli("sweep")
+        ran.assert_not_called()
+        copied.assert_called_once()
+        self.assertIn("paused", said)
+
+    def test_a_long_pause_backs_up_once_a_week_not_every_day(self):
+        from pyrite import backup
+        interviews.pause(self.conn, LATER)
+        self.conn.commit()
+        for days, made in ((2, False), (8, True)):
+            with self.subTest(days), mock.patch.object(cli, "_run_task"), mock.patch.object(backup, "daily") as copied, \
+                    mock.patch.object(backup, "latest", return_value=datetime.now().astimezone() - timedelta(days=days)):
+                self.run_cli("sweep")
+            self.assertEqual(copied.called, made)
+
+    def test_a_pause_holds_discover_and_inbox_too_unless_anyway(self):
+        from pyrite import discover, mail
+        interviews.pause(self.conn, LATER)
+        self.conn.commit()
+        stats = {"new_ids": [], "sources": 0, "postings": 0, "new": 0}
+        for command, module, name in (("discover", discover, "run"), ("inbox", mail, "check")):
+            with self.subTest(command), mock.patch.object(module, name, return_value=stats) as ran:
+                said = self.run_cli(command)
+                ran.assert_not_called()
+                self.assertIn("paused", said)
+            with self.subTest(command + " --anyway"), mock.patch.object(module, name, side_effect=RuntimeError("ran")) as ran:
+                with self.assertRaisesRegex(RuntimeError, "ran"):
+                    self.run_cli(command, "--anyway")
+
+    def test_a_rounds_timeline_line_has_its_day(self):
+        job = self.add(applied_at=store.now(), status="interviewing")
+        interviews.add_round(self.conn, job, {"kind": "onsite", "at": f"{LATER}T09:00", "with_whom": "the team"})
+        detail = self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'round_added'", (job,)).fetchone()[0]
+        day = date.fromisoformat(LATER)
+        self.assertIn(f"{day:%b} {day.day}", detail)
+        self.assertIn("9:00 AM", detail)
+
+
 class SayingItsPaused(Base):
     """A pause is set in Settings, so the to-do list says on the day it ends that the runs are back on, for someone who
     paused for a holiday and has forgotten."""

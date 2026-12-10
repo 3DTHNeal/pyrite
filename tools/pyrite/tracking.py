@@ -2,14 +2,15 @@
 
 An application you made yourself, through a referral, a recruiter or a quick-apply button with a resume of your own, is
 recorded on the day you give. It's an application like any other for the reply rate, the follow-up reminder and reply
-detection, but no copy of what you sent is on record, and a draft in the job's folder isn't frozen as if it had gone.
+detection, but no copy of what you sent is on record. A draft in the job's folder isn't frozen as if it had gone, but like a
+sent one's, it can't be refreshed or edited from the dashboard any more.
 """
 import json
 import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import store
+from . import store, words
 from .store import ACTIVE, SENT_FOLDER, STATUSES, TAILOR_REQUESTED, _remove_folder, get_job, log_event, now, set_status, shorten
 
 # What an earlier application can have come to, for the Add a posting form. Accepted is only ever an offer you take.
@@ -178,11 +179,15 @@ def remove(conn, job_id: int) -> None:
         raise ValueError("Only a posting you added can be removed. A board's posting would only come back on the next check: pass on it instead.")
     if job["app_folder"]:
         raise ValueError("This one has an application folder, so it can't be removed from here. Pass on it instead.")
+    # Its activities come off the work search record with it, so nothing there is left taken off for a job that's gone.
+    outreach = [f"outreach-{row[0]}" for row in conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = 'outreach'", (job_id,))]
+    for name in (f"applied-{job_id}", f"interview-{job_id}", *outreach):
+        conn.execute("DELETE FROM work_search_off WHERE activity = ?", (name,))
     conn.execute("UPDATE claude_runs SET job_id = NULL WHERE job_id = ?", (job_id,))
     conn.execute("UPDATE mail_alerts SET job_id = NULL WHERE job_id = ?", (job_id,))
     for table in ("events", "listings", "rounds", "people"):
         conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
-    conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    store.forget_job(conn, job_id)
     conn.execute("DELETE FROM meta WHERE key = ?", (f"round_step:{job_id}",))
 
 
@@ -249,7 +254,7 @@ def undo(conn, job_id: int) -> str:
         # The copies I applied made. Nothing went, so they aren't a record of anything. Whatever sent/ held before,
         # such as a copy made by hand, stays, and so does sent/ itself if it was there.
         _take_back_copies(store.ROOT / job["app_folder"] / SENT_FOLDER, kept.get("sent_had"))
-    was, to = str(fields["status"]).replace("_", " "), kept["to"].replace("_", " ")
+    was, to = words.status_name(str(fields["status"])), words.status_name(kept["to"])
     log_event(conn, job_id, UNDONE, f"Undid the move to {to}, back to {was}" if was != to else "Undid the last change")
     return str(fields["status"])
 
