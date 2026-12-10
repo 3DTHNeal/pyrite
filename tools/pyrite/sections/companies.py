@@ -5,7 +5,7 @@ import tomllib
 from contextlib import closing
 from typing import Any
 
-from .. import discover, store, tomledit
+from .. import demo, discover, store, tomledit
 from ..steps import Draft, _and, _config, _list, _one_line, drafter, view_part
 
 MANUAL_FIELDS = ("name", "url", "why")
@@ -105,6 +105,9 @@ def _source_status() -> dict[str, dict[str, Any]]:
 def _companies_view(cfg: dict[str, Any]) -> dict[str, Any]:
     """The watched boards, the companies checked by hand and the Workday searches, as the section's form reads them."""
     status = _source_status()
+    if store.IS_EXAMPLE:
+        # The demo shows the boards its Sources tab reads, which the example's search.toml can't watch.
+        cfg = {**cfg, "watch": demo.WATCH}
 
     def ran(kind: str, key: str) -> dict[str, Any] | None:
         """A board's last run, with what it means when its feed said there's no board there, as the Sources tab says it."""
@@ -145,7 +148,7 @@ def _boards(config: str, cfg: dict[str, Any], raws) -> tuple[str, int, list[str]
             kept.add(old_id)
         kind = raw.get("kind")
         if not isinstance(kind, str) or kind not in discover.BOARD_KINDS:
-            raise ValueError("A board is Greenhouse, Lever, Ashby or Workday.")
+            raise ValueError(discover.board_problem(str(kind), ""))
         form: dict[str, Any] = {"kind": kind, "key": _one_line(raw.get("key"), "A board"), "name": _one_line(raw.get("name"), "A company's name"),
                 "wd": _one_line(raw.get("wd"), "A Workday server") if kind == "workday" else "",
                 "site": _one_line(raw.get("site"), "A Workday site") if kind == "workday" else "",
