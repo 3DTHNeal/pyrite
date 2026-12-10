@@ -814,6 +814,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
         source["said"] = discover.error_words(source["last_error"]) if source["last_error"] and kind in discover.BOARD_KINDS else source["last_error"]
         # Where a failing board is mended, when it's one you can mend: its address, under Companies to watch.
         source["mend_in_companies"] = discover.mended_in_companies(kind, source["last_error"])
+    if not IS_EXAMPLE:
+        # A board added since the last check: listed as not read yet. The demo's boards are its own, all read.
+        source_rows += discover.unread_boards(conn, cfg)
     if last_run:
         out = last_run["stats"].get("left_out") or {}  # A check from before these were counted has none.
         last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out)}

@@ -86,6 +86,15 @@ def watched_status(conn, cfg: dict[str, Any], demo: bool | None = None) -> list[
             if every or row["source_key"] in watched or row["source_key"].startswith("inbox:")]
 
 
+def unread_boards(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """The boards search.toml watches that no run has read yet, as rows like source_status's, each marked unread. The
+    Sources tab lists them, so a board just added isn't missing from it until the next check."""
+    read = {row["source_key"] for row in conn.execute("SELECT source_key FROM source_status")}
+    return [{"source_key": f"{kind}:{ident}", "company": _company(ident, spec), "last_run": None, "last_ok": None,
+             "last_error": "", "last_count": 0, "left_out": 0, "left_out_why": "", "unread": True}
+            for kind, ident, spec in _watchlist(cfg) if f"{kind}:{ident}" not in read]
+
+
 def watch_problem(kind: str, ident: str, spec) -> str:
     """What's wrong with how one watched company is written in search.toml, or "" if nothing is. Workday needs a
     table of three settings, and the other boards a name, so the one written the other's way says which it needs."""

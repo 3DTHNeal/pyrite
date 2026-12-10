@@ -1264,8 +1264,11 @@ function renderSources() {
     h("span", { class: "muted" }, ` ${m.why}`))));
   const rows = [...state.sources].sort((a, b) => (b.last_error ? 1 : 0) - (a.last_error ? 1 : 0) || (a.company || "").localeCompare(b.company || ""));
   const failing = rows.filter((r) => r.last_error).length;
-  $("source-summary").textContent = rows.length
-    ? `${rows.length - failing} of ${rows.length} sources working. A failing source is reported here rather than quietly returning nothing.`
+  const unread = rows.filter((r) => r.unread).length;
+  const read = rows.length - unread;
+  $("source-summary").textContent = read
+    ? `${read - failing} of ${read} sources working${unread ? `, and ${unread} not read yet` : ""}. A failing source is reported here rather than quietly returning nothing.`
+    : rows.length ? `${plural(unread, "board")} not read yet. The next board check reads ${unread === 1 ? "it" : "them"}.`
     : "The boards haven't been checked yet.";
   // How many of a board's postings your filters leave out, and why. A board that's all left out is said in plain
   // text rather than muted, since it's either the wrong board for this search or a filter that's a little off.
@@ -1278,7 +1281,8 @@ function renderSources() {
   fill($("sources"),
     h("thead", {}, h("tr", {}, ["State", "Company", "Source", "Postings", "Last good read"].map((c) => h("th", {}, c)))),
     h("tbody", {}, rows.map((r) => h("tr", {},
-      h("td", {}, h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
+      h("td", {}, r.unread ? h("span", { class: "pill" }, "Not read yet")
+        : h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
       h("td", {}, r.company),
       h("td", { title: r.last_error && r.said !== r.last_error ? r.last_error : null },
         // A connection that failed is said by its fuller hint below, so it isn't said twice.
@@ -1287,7 +1291,7 @@ function renderSources() {
         // Every failing board is mended where it's watched. Mail's way to its fix is its own help.
         r.last_error && r.mend_in_companies && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
-      h("td", {}, ago(r.last_ok) || "Never")))));
+      h("td", {}, r.unread ? "Not yet" : ago(r.last_ok) || "Never")))));
   renderUsage();
 }
 
