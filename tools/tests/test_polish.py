@@ -450,6 +450,11 @@ class Sources156(Base):
             "URLError: <urlopen error [Errno -2] Name or service not known>")}
         self.assertEqual(list(mend.values()), [True, True, True, False, False, False, False])
         self.assertFalse(discover.mended_in_companies("inbox", "anything"))
+        # A connection that failed before the board answered, as a proxy or a firewall makes it, is said in words too.
+        for raw in ("URLError: <urlopen error Tunnel connection failed: 403 Forbidden>",
+                    "URLError: <urlopen error [Errno -2] Name or service not known>"):
+            with self.subTest(raw=raw):
+                self.assertIn("couldn't reach the board", discover.error_words(raw))
         for raw in ("ValueError: something odd", ""):
             self.assertEqual(discover.error_words(raw), raw)
         self.assertNotIn("HTTPError", words.sources([{"ok": False, "source": "greenhouse:acme", "company": "Acme",
@@ -507,6 +512,36 @@ class Addresses156(Dashboard):
         self.assertEqual(rows[2][1], [])
         self.assertEqual(self.js("() => sourceLabel({ source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: x', said: 'Refused.' })"),
                          "Acme (Greenhouse): Refused.")
+
+    def test_the_status_line_names_a_failing_board_in_words_with_one_full_stop(self):
+        said = self.js("""() => { const was = [state.sources, state.last_run];
+          state.sources = [{ source_key: 'greenhouse:acme', company: 'Acme', last_error: 'URLError: <urlopen error x>',
+                             said: 'Pyrite couldn\\'t reach the board. The next board check tries again.' }];
+          state.last_run = null;
+          renderSweep();
+          const text = document.getElementById('sweep').textContent;
+          [state.sources, state.last_run] = was;
+          renderSweep();
+          return text; }""")
+        self.assertIn("Acme (Greenhouse): Pyrite couldn't reach the board. The next board check tries again. Open Sources", said)
+        self.assertNotIn("..", said)
+        self.assertNotIn("URLError", said)
+
+    def test_a_board_failure_reads_the_same_on_sources_as_on_the_status_line(self):
+        raw = "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>"
+        words_for = discover.error_words(raw)
+        found = self.js("""(args) => { const [raw, said] = args; const was = [state.sources, state.last_run];
+          state.sources = [{ source_key: 'greenhouse:acme', company: 'Acme', last_error: raw, said, last_count: 0, last_ok: null,
+                             unreachable: 'A hint that says the same.', mend_in_companies: false }];
+          state.last_run = null;
+          renderSweep(); renderSources();
+          const row = document.querySelector('#sources tbody tr').children[2].textContent;
+          const line = document.getElementById('sweep').textContent;
+          [state.sources, state.last_run] = was;
+          renderSweep(); renderSources();
+          return [row, line]; }""", [raw, words_for])
+        self.assertEqual(found[0], f"greenhouse:acme: {words_for}")
+        self.assertIn(words_for[:100], found[1])
 
     def test_a_saved_message_never_covers_setups_buttons(self):
         page = self.context.new_page()

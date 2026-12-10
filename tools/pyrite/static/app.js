@@ -445,7 +445,9 @@ function renderSweep() {
     // Named here, so a failing board doesn't take a trip to the Sources tab to find. The tab has them all.
     const named = failed.slice(0, FAILING_NAMED).map(sourceLabel);
     const more = failed.length > FAILING_NAMED ? `, and ${failed.length - FAILING_NAMED} more` : "";
-    nodes.push(" ", h("span", { class: "alert" }, `${plural(failed.length, "source")} failing: ${named.join("; ")}${more}.`), " ", openSourcesLink());
+    // A failure in words already ends its sentence, so the line doesn't add a second full stop.
+    const line = `${plural(failed.length, "source")} failing: ${named.join("; ")}${more}`;
+    nodes.push(" ", h("span", { class: "alert" }, /[.!?…]$/.test(line) ? line : `${line}.`), " ", openSourcesLink());
   }
   if (mailFailed) {
     nodes.push(" ", h("span", { class: "alert" }, "Mail couldn't be checked: see the Sources tab."));
@@ -1283,8 +1285,10 @@ function renderSources() {
         : h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
       h("td", {}, r.company),
       h("td", { title: r.last_error && r.said !== r.last_error ? r.last_error : null },
+        // Said in the same words as the status line and Companies to watch, which for a connection that failed already
+        // hold what to check, so its hint isn't added below.
         r.last_error ? `${r.source_key}: ${r.said || r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
-        r.gone ? boardGone(r.gone) : null, r.unreachable ? h("p", { class: "source-help" }, r.unreachable) : null,
+        r.gone ? boardGone(r.gone) : null, r.unreachable && r.said === r.last_error ? h("p", { class: "source-help" }, r.unreachable) : null,
         // Every failing board is mended where it's watched. Mail's way to its fix is its own help.
         r.last_error && r.mend_in_companies && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
