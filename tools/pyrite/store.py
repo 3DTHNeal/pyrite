@@ -789,10 +789,17 @@ def record_listing(conn, job_id: int, source_key: str, source_id: str, location:
 REMOVED_HIGH = "removed_job_high"
 
 
-def new_job_id(conn) -> int:
-    """The number for a job about to be added: past every job there is and every one removed."""
-    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
-    return max(int(top), int(get_meta(conn, REMOVED_HIGH) or 0)) + 1
+# The number for a job being added, past every job there is and every one removed, as an expression an INSERT into jobs
+# gives for its id. Worked out inside the INSERT, so a pan and the dashboard adding at once can't pick the same one.
+NEW_JOB_ID = (f"(SELECT MAX(COALESCE(MAX(id), 0), COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = '{REMOVED_HIGH}'), 0)) + 1 "
+              "FROM jobs)")
+
+
+def forget_job(conn, job_id: int) -> None:
+    """Delete a job's row, and keep its number from going to the next one added."""
+    conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    if job_id > int(get_meta(conn, REMOVED_HIGH) or 0):
+        set_meta(conn, REMOVED_HIGH, str(job_id))
 
 
 def log_event(conn, job_id: int, kind: str, detail: str = "") -> None:

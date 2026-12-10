@@ -284,7 +284,7 @@ def cmd_job(args, conn):
         return
     # On a terminal, for a person: words, with what the board supplied made safe to print. The daily run reads the JSON.
     events = [{"day": _local_day(row["ts"]), "kind": row["kind"], "detail": row["detail"]} for row in conn.execute(
-        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != 'seen' ORDER BY id", (args.id,))]
+        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != 'seen' ORDER BY ts, id", (args.id,))]
     print(words.job({**job, **board}, description, events))
 
 
@@ -754,6 +754,9 @@ def cmd_gaps(args):
                   f"flags {'it' if one else 'them'} for rework.")
 
 
+PAUSED_BACKUP_DAYS = 7
+
+
 def _held(args, conn=None, pan: bool = False) -> bool:
     """Whether the daily runs are paused, from Settings › Daily run, which is what the schedule's own call runs into.
     `--anyway` runs regardless, as the dashboard's buttons do. A held pan still makes the day's backup, as one that ran
@@ -776,7 +779,10 @@ def _held(args, conn=None, pan: bool = False) -> bool:
         print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once.")
     if pan:
         try:
-            backup.daily(store.ROOT)
+            # Nothing changes much while paused, so a copy a week: daily ones of the same would push out those from before.
+            made = backup.latest(store.ROOT)
+            if made is None or datetime.now().astimezone() - made > timedelta(days=PAUSED_BACKUP_DAYS):
+                backup.daily(store.ROOT)
         except (OSError, ValueError, sqlite3.Error):
             pass  # As after a pan that ran: the Workspace section says when the newest copy was made.
     return True
@@ -984,7 +990,7 @@ def cmd_status(args, conn):
     before = {}
     for job_id in args.id:
         job = before[job_id] = get_job(conn, job_id)
-        if args.status == "passed" and job["applied_at"]:
+        if args.status == "passed" and job["applied_at"] and job["status"] != "passed":
             # Passing is for one you never sent, as the dashboard has it: a sent one is withdrawn.
             sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't be passed. "
                      f"`pyrite status {job_id} withdrawn` takes it out of the running.")
@@ -1001,8 +1007,9 @@ def cmd_status(args, conn):
     conn.commit()
     for job_id in dict.fromkeys(args.id):
         job = before[job_id]
-        print(f"{job_id} {words.plain(job['company'])} - {words.plain(job['title'])}: already {words.status_name(args.status)}. "
-              "Nothing was changed." if job_id in there else _status_said(conn, args.status, job))
+        unsaved = " The note went with no move, so it wasn't saved." if args.note else ""
+        print(f"{job_id} {words.plain(job['company'])} - {words.plain(job['title'])}: already {words.status_name(args.status).lower()}. "
+              f"Nothing was changed.{unsaved}" if job_id in there else _status_said(conn, args.status, job))
 
 
 def _status_said(conn, status: str, job) -> str:
@@ -1395,10 +1402,10 @@ def cmd_seed(args, conn):
         # Not ready: only the assay makes a draft ready, and nothing here has been through it. One with no record of being
         # sent waits under Being tailored, where `pyrite finish` checks it, and nothing tailors it unless you ask.
         cursor = conn.execute(
-            """INSERT INTO jobs (id, source_key, source_id, company, title, location, url, description, first_seen, last_seen,
+            f"""INSERT INTO jobs (id, source_key, source_id, company, title, location, url, description, first_seen, last_seen,
                    score, track, status, status_changed_at, app_folder, files, notes)
-               VALUES (?, 'seed', ?, ?, ?, ?, ?, ?, ?, ?, 0, '', 'shortlisted', ?, ?, ?, ?)""",
-            (store.new_job_id(conn), source_id, company, title, location, url, _saved_posting(folder), ts, ts, ts, folder, json.dumps(files), note),
+               VALUES ({store.NEW_JOB_ID}, 'seed', ?, ?, ?, ?, ?, ?, ?, ?, 0, '', 'shortlisted', ?, ?, ?, ?)""",
+            (source_id, company, title, location, url, _saved_posting(folder), ts, ts, ts, folder, json.dumps(files), note),
         )
         job_id = cast(int, cursor.lastrowid)  # Set by the INSERT above.
         log_event(conn, job_id, "shortlisted", note or "Imported from profile/seed.toml")

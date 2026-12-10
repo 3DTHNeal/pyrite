@@ -15,18 +15,19 @@ from . import backup, deadline, nearby, quality, sources, store
 from . import score as scoring
 from .store import (
     ACTIVE,
+    NEW_JOB_ID,
     REPLY_DETECTED,
     ROOT,
     SCORING_SETTINGS,
     SCORING_VERSION,
     STATUSES,
     ConfigError,
+    forget_job,
     get_job,
     get_meta,
     load_config,
     local_day,
     log_event,
-    new_job_id,
     now,
     possible_replies,
     quiet_days_since,
@@ -1087,7 +1088,7 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
             # A Claude run that failed to judge it still counts toward usage, and a mail warning naming it still stands.
             conn.execute("UPDATE claude_runs SET job_id = NULL WHERE job_id = ?", (row["id"],))
             conn.execute("UPDATE mail_alerts SET job_id = NULL WHERE job_id = ?", (row["id"],))
-            conn.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
+            forget_job(conn, row["id"])
             conn.execute(
                 "INSERT OR REPLACE INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1216,11 +1217,11 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
         return
 
     cursor = conn.execute(
-        """INSERT INTO jobs (id, source_key, source_id, dedupe_key, company, title, location, location_kind, workplace,
+        f"""INSERT INTO jobs (id, source_key, source_id, dedupe_key, company, title, location, location_kind, workplace,
                url, description, comp, posted_at, first_posted_at, first_seen, last_seen, score, score_reasons, track, flags,
                status, status_changed_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)""",
-        (new_job_id(conn), key, posting.source_id, fingerprint, posting.company, posting.title, posting.location,
+           VALUES ({NEW_JOB_ID}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)""",
+        (key, posting.source_id, fingerprint, posting.company, posting.title, posting.location,
          verdict.location_kind, posting.workplace, posting.url, posting.description, posting.comp,
          posting.posted_at, posting.posted_at, ts, ts, verdict.score, json.dumps(verdict.reasons), verdict.track,
          json.dumps(verdict.flags), ts),

@@ -224,7 +224,7 @@ class SameRole(ValueError):
     place or another team can be another opening, so it's a question for you, not a refusal."""
 
     def __init__(self, job) -> None:
-        super().__init__(f"You already have {job['company']}: {job['title']}, as job {job['id']} ({job['status']}).")
+        super().__init__(f"You already have {job['company']}: {job['title']}, as job {job['id']} ({words.status_name(job['status'])}).")
         self.job = job
 
 
@@ -273,10 +273,10 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     verdict = scoring.evaluate(title, location, "", description, cfg, company, added=True)
     ts = now()
     cursor = conn.execute(
-        """INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,
+        f"""INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,
                first_seen, last_seen, score, score_reasons, track, flags, status, status_changed_at, priority)
-           VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
-        (store.new_job_id(conn), source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
+           VALUES ({store.NEW_JOB_ID}, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
+        (source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
          verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK,
          json.dumps(verdict.flags), ts),
     )

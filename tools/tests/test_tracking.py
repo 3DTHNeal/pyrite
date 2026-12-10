@@ -412,6 +412,28 @@ class IntegrationFindings(Base):
         made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead"})
         self.assertGreater(made["id"], job)
 
+    def test_a_prospect_a_rescore_drops_doesnt_give_its_number_away_either(self):
+        job = self.add(source_key="manual", source_id="top")
+        store.forget_job(self.conn, job)
+        made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead"})
+        self.assertGreater(made["id"], job)
+
+    def test_the_number_is_worked_out_in_the_insert_from_what_is_in_the_database(self):
+        import sqlite3
+        self.conn.commit()
+        other = sqlite3.connect(Path(self.tmp.name) / "t.db")
+        try:
+            ts = store.now()
+            sql = (f"INSERT INTO jobs (id, source_key, source_id, company, title, first_seen, last_seen, status, status_changed_at) "
+                   f"VALUES ({store.NEW_JOB_ID}, 'manual', ?, 'A', 'B', ?, ?, 'new', ?)")
+            first = self.conn.execute(sql, ("x", ts, ts, ts)).lastrowid
+            self.conn.commit()
+            second = other.execute(sql, ("y", ts, ts, ts)).lastrowid
+            other.commit()
+        finally:
+            other.close()
+        self.assertEqual(second, first + 1)
+
     def test_removing_a_job_takes_its_activities_off_the_taken_off_list(self):
         job = self.add(source_key="manual", source_id="gone", applied_at=store.now(), status="applied")
         store.log_event(self.conn, job, "outreach", "To the recruiter")
@@ -462,7 +484,7 @@ class StatusFromTheCommandLineAgain(Base):
         job = self.add(status="responded", applied_at=store.now(), response_at="2026-12-01T12:00:00+00:00")
         code, said = self.status(str(job), "replied")
         self.assertEqual(code, 0)
-        self.assertIn("already Replied", said)
+        self.assertIn("already replied", said)
         row = store.get_job(self.conn, job)
         self.assertEqual(row["response_at"], "2026-12-01T12:00:00+00:00")
         self.assertEqual(events(self.conn, job, "responded"), [])
@@ -473,3 +495,14 @@ class StatusFromTheCommandLineAgain(Base):
         self.assertNotEqual(code, 0)
         self.assertIn("withdrawn", said)
         self.assertEqual(store.get_job(self.conn, job)["status"], "applied")
+
+    def test_a_sent_job_already_passed_is_said_as_such(self):
+        job = self.add(status="passed", applied_at=store.now())
+        code, said = self.status(str(job), "passed")
+        self.assertEqual(code, 0)
+        self.assertIn("already passed", said)
+
+    def test_a_note_with_no_move_says_it_wasnt_saved(self):
+        job = self.add(status="applied", applied_at=store.now())
+        code, said = self.status(str(job), "applied", "--note", "Called them")
+        self.assertIn("wasn't saved", said)

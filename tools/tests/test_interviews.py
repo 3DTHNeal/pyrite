@@ -195,11 +195,22 @@ class IntegrationFindings(Base):
         from pyrite import backup
         interviews.pause(self.conn, LATER)
         self.conn.commit()
-        with mock.patch.object(cli, "_run_task") as ran, mock.patch.object(backup, "daily") as copied:
+        with mock.patch.object(cli, "_run_task") as ran, mock.patch.object(backup, "daily") as copied, \
+                mock.patch.object(backup, "latest", return_value=None):
             said = self.run_cli("sweep")
         ran.assert_not_called()
         copied.assert_called_once()
         self.assertIn("paused", said)
+
+    def test_a_long_pause_backs_up_once_a_week_not_every_day(self):
+        from pyrite import backup
+        interviews.pause(self.conn, LATER)
+        self.conn.commit()
+        for days, made in ((2, False), (8, True)):
+            with self.subTest(days), mock.patch.object(cli, "_run_task"), mock.patch.object(backup, "daily") as copied, \
+                    mock.patch.object(backup, "latest", return_value=datetime.now().astimezone() - timedelta(days=days)):
+                self.run_cli("sweep")
+            self.assertEqual(copied.called, made)
 
     def test_a_pause_holds_discover_and_inbox_too_unless_anyway(self):
         from pyrite import discover, mail

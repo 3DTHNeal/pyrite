@@ -16,5 +16,5 @@
 ### Fixed
 
 - `pyrite status` says a job is already at the status you give, instead of logging the move again and resetting its dates, and won't pass a job you sent: `withdrawn` is for that, as on the dashboard.
-- `pyrite discover` and `pyrite inbox` are held while the daily runs are paused, as `pyrite sweep` is, and a held pan still makes the day's backup.
+- `pyrite discover` and `pyrite inbox` are held while the daily runs are paused, as `pyrite sweep` is, and a held pan still makes a backup once a week.
 - A job's timeline lists by date, so an application added with an earlier day sits where it happened.

@@ -187,9 +187,7 @@ def remove(conn, job_id: int) -> None:
     conn.execute("UPDATE mail_alerts SET job_id = NULL WHERE job_id = ?", (job_id,))
     for table in ("events", "listings", "rounds", "people"):
         conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
-    conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-    if job_id > int(store.get_meta(conn, store.REMOVED_HIGH) or 0):
-        store.set_meta(conn, store.REMOVED_HIGH, str(job_id))
+    store.forget_job(conn, job_id)
     conn.execute("DELETE FROM meta WHERE key = ?", (f"round_step:{job_id}",))
 
 

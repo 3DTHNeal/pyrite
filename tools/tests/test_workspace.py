@@ -1215,7 +1215,7 @@ class CommandOutput(Base):
         elsewhere = add[:-1] + ["Remote - US"]
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
             cli.main(elsewhere)
-        self.assertRegex(str(stopped.exception.code), r"^You already have Initech: Firmware Lead, as job \d+ \(new\)\. Nothing was added\.")
+        self.assertRegex(str(stopped.exception.code), r"^You already have Initech: Firmware Lead, as job \d+ \(Prospect\)\. Nothing was added\.")
         self.assertIn("--anyway", str(stopped.exception.code))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
         with contextlib.redirect_stdout(io.StringIO()) as out:
