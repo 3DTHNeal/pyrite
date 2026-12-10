@@ -676,7 +676,8 @@ class Security(unittest.TestCase):
         asked.assert_called_once_with(True)
         tools = {tool["id"]: tool for tool in json.loads(said)["tools"]}
         self.assertEqual(tools["claude"]["what"], "Claude Code, signed in")
-        self.assertEqual(set(tools), {"docx", "pdf", "pdftotext", "claude", "mail", "updates"})
+        # notify-send is looked for only on Linux, where not every desktop has it.
+        self.assertEqual(set(tools) - {"notify"}, {"docx", "pdf", "pdftotext", "claude", "mail", "updates"})
         status, said, _ = self.call("/api/profile/workspace")
         self.assertEqual(status, 200, said)
         self.assertEqual(json.loads(said)["folder"], str(store.ROOT))

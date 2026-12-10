@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pyrite
+Comment=Open the Pyrite dashboard
+Exec=sh -c 'exec "$(dirname "$1")/Pyrite.sh"' sh %k
+Icon=applications-office
+Terminal=true
+Categories=Office;

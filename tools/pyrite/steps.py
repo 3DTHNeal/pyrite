@@ -380,8 +380,36 @@ def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]
             if len(employer["roles"]) == 1 and not employer["roles"][0]["start"]:
                 employer["roles"][0].update(start=employer["start"], end=employer["end"])
         if employers:
-            fill("history", {"employers": employers}, "the Timeline")
+            edits: dict[str, Any] = {"employers": employers}
+            # Education or certifications already in the Timeline are yours, so they're left as they are: the
+            # drafter takes `other` as the whole list, and would drop any line it doesn't hold.
+            if not factsdoc.Doc(texts["facts"]).timeline(profile.known_titles(_config(texts["config"])))[1]:
+                edits["other"] = _labeled_lines(texts["resume"])
+            fill("history", edits, "the Timeline")
     return texts["facts"], filled, failed
+
+
+# The resume's sections whose lines go in the Timeline as labeled lines, such as **Education:**.
+LABELED_SECTION = re.compile(r"(education|certifications?|certificates?|licen[sc]es?( (and|&) certifications?)?)", re.I)
+
+
+def _labeled_lines(resume: str) -> list[dict[str, str]]:
+    """Each bullet under the resume's Education or Certifications heading, as a Timeline line labeled with it."""
+    found: list[dict[str, str]] = []
+    label = ""
+    for row in resume.splitlines():
+        stripped = row.strip()
+        if stripped.startswith("#"):
+            heading = stripped.lstrip("#").strip()
+            label = heading if stripped.startswith("## ") and LABELED_SECTION.fullmatch(heading) else ""
+        # Only a top-level bullet: one indented under it is a detail of that line, such as honours, and each claim
+        # still goes into the facts by hand.
+        elif label and row[:2] in ("- ", "* ") and row[2:].strip():
+            try:
+                found.append({"label": label, "text": _one_line(row[2:], "A line")})
+            except ValueError:
+                continue  # Left for Work history, rather than keeping the roles out of the Timeline with it.
+    return found
 
 
 def fill_from_resume(reason: str) -> list[str]:

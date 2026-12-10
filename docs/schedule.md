@@ -24,7 +24,7 @@ any    You               read each draft, apply on the company's site, log what 
 
 To do it by hand instead, make a daily task in Task Scheduler that starts `.venv\Scripts\pythonw.exe` with the arguments `tools\pyrite.py sweep` (or `run`), starting in the Pyrite folder.
 
-**On Linux**, `tools/pyrite/systemd/` has unit files for the pan. Make a second timer for `pyrite run` the same way. **On a Mac**, use `launchd` or `cron` to start the same two commands. The dashboard can't set these up yet.
+**On Linux**, `tools/pyrite/systemd/` has a service and a timer for each: `pyrite-sweep` for the pan at 5:15 and `pyrite-run` for the daily run at 7:00. They expect Pyrite in `~/pyrite`, so change `WorkingDirectory` and `ExecStart` if it's elsewhere, and `pyrite-run.service` looks for Claude Code in `~/.local/bin`, so add its folder to the `PATH` line if `which claude` names another. Copy them to `~/.config/systemd/user/`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now pyrite-sweep.timer pyrite-run.timer`. Edit `OnCalendar` in a timer to change its time. **On a Mac**, use `launchd` or `cron` to start the same two commands. The dashboard can't set these up yet.
 
 How much the run does, and which model does it, are set under **Settings** on the dashboard, in **Daily run** and **Claude**, or in `search.toml`: `triage_per_day` and `tailor_per_day` under `[run]`, and `model` and `effort` under `[claude]`. Without a `[claude]` line, Claude Code uses its own default for it.
 

@@ -65,6 +65,10 @@ function profileDrafter(ctx, show) {
         done(good);
         done = settled = null;
         if (profileSettling === settle) profileSettling = null;
+        // The footer was drawn while this answer was awaited, so it showed Discard and Save. With nothing left
+        // waiting, it's drawn again: Skip for now or Continue when there's nothing to save. A preview that failed
+        // leaves it as it was, so a press doesn't move on and leave the refused edits behind without a word.
+        if (good && current() && ctx.typing) ctx.typing();
       }
     }
   };
