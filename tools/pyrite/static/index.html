@@ -236,6 +236,19 @@
   <label>Title <input id="add-title" required maxlength="200"></label>
   <label>Location <input id="add-location" maxlength="200"></label>
   <label>Description <textarea id="add-description" rows="8"></textarea></label>
+  <label class="choice"><input id="add-applied" type="checkbox"> Already applied, such as through a referral or before Pyrite</label>
+  <div id="add-applied-part" class="row" hidden>
+    <label>Applied on <input id="add-applied-on" type="date"></label>
+    <label>What came of it <select id="add-outcome">
+      <option value="applied">Nothing yet</option>
+      <option value="responded">A reply</option>
+      <option value="interviewing">Interviewing</option>
+      <option value="offer">An offer</option>
+      <option value="rejected">Rejected</option>
+      <option value="ghosted">Ghosted</option>
+      <option value="withdrawn">I withdrew</option>
+    </select></label>
+  </div>
   <div id="add-same" class="callout" role="alert" hidden></div>
   <p id="add-error" class="error" role="alert"></p>
   <div class="row end">

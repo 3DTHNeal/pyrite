@@ -161,3 +161,44 @@ class DetailPane(Browsing):
         hash_after, right = self.browse(look)
         self.assertEqual(hash_after, "#pipeline")
         self.assertGreater(right, 1800, "the list takes the room back once the pane closes")
+
+
+class AppliedWithoutADraftInThePanel(Browsing):
+    def test_a_prospect_is_recorded_as_sent_on_the_day_given(self):
+        job = self.job_at("new")
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#job-{job}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.click("#drawer .job-actions summary:text-is('More')")
+            page.click("#drawer .more-menu button:text-is('I applied without a draft')")
+            page.fill("#drawer .applied-form input[type=date]", "2026-11-02")
+            page.click("#drawer .applied-form button:text-is('Record it')")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Got a reply')")
+            return page.text_content("#drawer")
+
+        text = self.browse(look)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["applied_at"]), ("applied", "2026-11-02T12:00:00+00:00"))
+        self.assertIn("No copy of the sent documents is on record", text)
+
+    def test_add_a_posting_can_record_an_earlier_application_and_what_came_of_it(self):
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#pipeline")
+            page.click("#add-open")
+            page.fill("#add-company", "Umbrella Systems")
+            page.fill("#add-title", "Controls Lead")
+            outcome_hidden = not page.is_visible("#add-outcome")
+            page.check("#add-applied")
+            page.fill("#add-applied-on", "2026-10-01")
+            page.select_option("#add-outcome", "rejected")
+            page.click("#add-save")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            return outcome_hidden, page.text_content("#drawer .job-number")
+
+        outcome_hidden, number = self.browse(look)
+        self.assertTrue(outcome_hidden, "the outcome shows only once Already applied is ticked")
+        row = store.get_job(self.conn, int(number.split()[-1]))
+        self.assertEqual((row["company"], row["status"], row["applied_at"]), ("Umbrella Systems", "rejected", "2026-10-01T12:00:00+00:00"))

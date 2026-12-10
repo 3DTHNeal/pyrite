@@ -2513,12 +2513,14 @@ function actionButtons(job, noteEl) {
   const triageButton = (label, action, cls = "btn", key = "") => h("button", {
     class: cls, type: "button", title: key ? `Shortcut: ${key}` : null, onclick: () => triage(job, action, true, note()),
   }, label);
+  // For an application sent another way, such as through a referral or with a resume of your own.
+  const appliedAnyway = h("button", { class: "btn", type: "button", onclick: () => showAppliedForm(job, noteEl) }, "I applied without a draft");
   switch (job.status) {
     case "new":
-      return [triageButton("Tailor a resume next", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P")];
+      return [triageButton("Tailor a resume next", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
     case "shortlisted":
     case "needs_fix":
-      return [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P")];
+      return [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
     case "ready":
       return [h("button", { class: "btn primary", type: "button", onclick: () => confirmApplied(job, note()) }, "I applied"), triageButton("Pass", "pass")];
     case "applied":
@@ -2535,6 +2537,33 @@ function actionButtons(job, noteEl) {
     default:
       return [job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary")];
   }
+}
+
+// Recording an application made outside Pyrite asks for the day, since it may have been a while ago, and says plainly
+// that nothing of what was sent is kept.
+function showAppliedForm(job, noteEl) {
+  const box = $("drawer").querySelector(".applied-form");
+  if (!box) return;
+  const day = h("input", { type: "date", "aria-label": "The day you applied", max: localToday(), value: localToday() });
+  const error = h("p", { class: "error", role: "alert" });
+  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    error.textContent = "";
+    try {
+      await act(job.id, { action: "applied_without_draft", date: day.value, note: noteEl.value.trim() }, ["update"]);
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  } }, "Record it");
+  fill(box, h("strong", {}, "I applied without a draft"),
+    h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
+      + "It counts as sent from that day, with a follow-up reminder, but no copy of what you sent is on record, and the folder's draft isn't frozen."),
+    h("div", { class: "row" }, h("label", {}, "Applied on ", day), save,
+      h("button", { class: "btn", type: "button", onclick: () => { box.hidden = true; } }, "Cancel")),
+    error);
+  box.hidden = false;
+  const more = $("drawer").querySelector(".job-actions details.more");
+  if (more) more.open = false;
+  day.focus();
 }
 
 // Taking an offer closes it as accepted and changes nothing else, so it asks first and says what's left to do.
@@ -3108,7 +3137,6 @@ async function openJob(id, list, advance = false) {
     ],
     // The draft, the check that covers it, and the runs that rewrite or prepare.
     documents: [
-      h("div", { id: "refresh-error" }),
       autofillBlock(job),
       frozenBlock(job),
       checkBlock(job),
@@ -3213,7 +3241,10 @@ function jobActions(job, noteEl) {
   const rest = buttons.filter((b) => !shown.includes(b));
   const more = rest.length ? h("details", { class: "more" }, h("summary", { class: "btn" }, "More"),
     h("div", { class: "more-menu" }, rest)) : null;
-  return h("div", { class: "stack job-actions" }, noteEl, h("div", { class: "row" }, shown, more));
+  return h("div", { class: "stack job-actions" }, noteEl, h("div", { class: "row" }, shown, more),
+    h("div", { class: "callout applied-form", hidden: true }),
+    // A button's error shows here, beside the buttons, whichever tab is open.
+    h("div", { id: "refresh-error" }));
 }
 
 // The first time you open a prospect. It's only a marker for the Prospects tab, so a failure is ignored.
@@ -4230,6 +4261,16 @@ function forgetSameRole() {
 }
 
 $("add-form").addEventListener("reset", forgetSameRole);
+// Already applied asks for the day and what came of it, so an application from before Pyrite, or one sent another way,
+// goes on record as sent rather than as a prospect to tailor.
+function showAppliedPart() {
+  $("add-applied-part").hidden = !$("add-applied").checked;
+  $("add-applied-on").max = localToday();
+  if (!$("add-applied-on").value) $("add-applied-on").value = localToday();
+  $("add-save").textContent = $("add-applied").checked ? "Add as applied" : "Add";
+}
+$("add-applied").addEventListener("change", showAppliedPart);
+$("add-form").addEventListener("reset", () => setTimeout(showAppliedPart));
 $("add-company").addEventListener("input", forgetSameRole);
 $("add-title").addEventListener("input", forgetSameRole);
 
@@ -4247,9 +4288,10 @@ $("add-form").addEventListener("submit", async (e) => {
   save.disabled = true;
   $("add-error").textContent = "";
   try {
+    const applied = $("add-applied").checked;
     const { id, existing, status, same } = await api("/api/jobs", {
       company: field("company"), title: field("title"), url: field("url"), location: field("location"), description: field("description"),
-      anyway: addAnyway,
+      anyway: addAnyway, applied_on: applied ? field("applied-on") : "", outcome: applied ? field("outcome") : "",
     });
     if (same) {
       askSameRole(same);

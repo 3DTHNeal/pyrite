@@ -121,7 +121,7 @@ Clicking a job anywhere opens its panel at the side. On a screen 1,600 pixels wi
 
 ![A job's panel pinned beside the Pipeline board in demo mode, on its Overview tab](screenshots/job-panel.png)
 
-Under the header is the one button for the job's stage, such as **Tailor this one first**, **I applied**, **Got a reply**, **Offer**, **Accept** or **Reopen**, with an optional note to go with the change. A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest for that stage, such as **Interview**, **Rejected**, **Ghosted** or **Withdraw**, are under **More**.
+Under the header is the one button for the job's stage, such as **Tailor this one first**, **I applied**, **Got a reply**, **Offer**, **Accept** or **Reopen**, with an optional note to go with the change. A job you haven't sent keeps **Pass** beside it, as Prospects' rows do. The rest for that stage, such as **Interview**, **Rejected**, **Ghosted** or **Withdraw**, are under **More**. A job you haven't sent also has **I applied without a draft** there, for one you applied to another way, such as through a referral or with a resume of your own: it asks for the day you applied and records it as sent from then, as `pyrite status <id> applied` does, but says no copy of what you sent is on record and leaves the folder's draft as it is.
 
 Four tabs hold the rest. The one you were on stays picked as you move to the next job, and the arrow keys move along the tabs.
 

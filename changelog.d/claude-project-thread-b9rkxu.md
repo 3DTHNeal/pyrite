@@ -2,3 +2,8 @@
 
 - A job's panel is pinned beside the list or board on a screen 1,600 pixels wide or more, such as a 1080p display, so the list stays in view and another click opens the next job in the same panel. On a narrower screen it still opens over the page.
 - A job's panel shows the one button for its stage, with **Pass** beside it on a job not yet sent, and the rest under **More**. **Overview**, **Documents**, **Posting** and **Activity** tabs hold what the panel once ran down in one long column, and the tab you're on stays picked as you move from job to job.
+
+### Added
+
+- **I applied without a draft**, under **More** on a job you haven't sent, records an application you made another way, such as through a referral or with a resume of your own, on the day you give. It counts toward the reply rate, the follow-up reminder and reply detection, and says no copy of what you sent is on record.
+- **Add a posting** has **Already applied**, with the day and what came of it, so an application from before Pyrite goes in from the dashboard as `profile/seed.toml` does.

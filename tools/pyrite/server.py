@@ -62,6 +62,7 @@ from . import (
     steps,
     store,
     tasks,
+    tracking,
     update,
     words,
     workday,
@@ -276,6 +277,45 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     log_event(conn, cursor.lastrowid, "found", f"Added by you, beside job {same['id']}, which has the same company and title"
               if same else "Added by you")
     return cursor.lastrowid
+
+
+def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
+    """The Add a posting form: a posting you found, or with a day applied, one you've already sent, and with an outcome,
+    an earlier application and what came of it, as `profile/seed.toml` has them. Nothing is added unless all of it
+    goes in. Answers the job's number, with `existing` and its status for one already tracked at that link, or `same`
+    for a company and title already tracked, which the form asks about before adding."""
+    applied_on, outcome = str(body.get("applied_on") or ""), str(body.get("outcome") or "")
+    if outcome and not applied_on:
+        raise ValueError("An outcome goes with the day you applied. Give that day too.")
+    if outcome and outcome not in tracking.OUTCOMES:
+        raise ValueError("Pick one of the outcomes listed.")
+    if applied_on:
+        tracking.past_day(applied_on, "The day you applied")
+    known = tracked_by_url(conn, str(body.get("url", "")))
+    conn.execute("SAVEPOINT add_posting")
+    try:
+        job_id = add_manual_job(
+            conn, cfg, str(body.get("company", "")), str(body.get("title", "")),
+            str(body.get("url", "")), str(body.get("location", "")), str(body.get("description", "")),
+            anyway=body.get("anyway") is True,
+        )
+        if applied_on and not store.get_job(conn, job_id)["applied_at"]:
+            follow_up = cfg["run"]["follow_up_days"]
+            tracking.record_applied(conn, job_id, applied_on, "", follow_up)
+            tracking.record_outcome(conn, job_id, outcome or "applied", follow_up)
+    except SameRole as same:
+        conn.execute("ROLLBACK TO add_posting")
+        conn.execute("RELEASE add_posting")
+        # Nothing was added. The form asks whether to open that job or add this one anyway.
+        return {"same": {key: same.job[key] for key in ("id", "company", "title", "status")}}
+    except BaseException:
+        conn.execute("ROLLBACK TO add_posting")
+        conn.execute("RELEASE add_posting")
+        raise
+    conn.execute("RELEASE add_posting")
+    if known:
+        return {"id": job_id, "existing": True, "status": known["status"]}
+    return {"id": job_id}
 
 
 def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = False, swept_at: str | None = None,
@@ -966,6 +1006,8 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         offers.save(conn, job_id, body.get("terms"), cfg)
     elif action == "wrap_up":
         offers.wrap_up(conn, job_id, body.get("which"), follow_up)
+    elif action == "applied_without_draft":
+        tracking.record_applied(conn, job_id, _text(body, "date", "The day", 40), note, follow_up)
     elif action == "dismiss_reply":
         log_event(conn, job_id, REPLY_DISMISSED, note)
     elif action == "acknowledge_changes":
@@ -1264,20 +1306,9 @@ class Handler(BaseHTTPRequestHandler):
         cfg = load_config()
         try:
             if path == "/api/jobs":
-                known = tracked_by_url(conn, str(body.get("url", "")))
-                try:
-                    job_id = add_manual_job(
-                        conn, cfg, str(body.get("company", "")), str(body.get("title", "")),
-                        str(body.get("url", "")), str(body.get("location", "")), str(body.get("description", "")),
-                        anyway=body.get("anyway") is True,
-                    )
-                except SameRole as same:
-                    # Nothing was added. The form asks whether to open that job or add this one anyway.
-                    return self._json({"same": {key: same.job[key] for key in ("id", "company", "title", "status")}}, 200)
+                made = add_posting(conn, cfg, body)
                 conn.commit()
-                if known:
-                    return self._json({"id": job_id, "existing": True, "status": known["status"]}, 200)
-                return self._json({"id": job_id}, 201)
+                return self._json(made, 201 if "id" in made and not made.get("existing") else 200)
             if path == "/api/jobs/read":
                 # What the posting at a link says, so the Add a posting form can fill itself in. Nothing is saved.
                 return self._json(link.read(_text(body, "url", "The link", MAX_LINK)))
