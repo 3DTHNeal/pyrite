@@ -316,6 +316,26 @@ CREATE INDEX IF NOT EXISTS work_search_day ON work_search (day);
 -- Activities Pyrite counted from a job that you took off the work search record, such as an application marked sent by
 -- mistake, by their name on the record ("applied-12") and day. Putting one back deletes its row. The day is part of the
 -- key, so a later activity under the same name, such as an interview on another day, still counts.
+-- Interview rounds and the people on a job (interviews.py).
+CREATE TABLE IF NOT EXISTS rounds (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id),
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    with_whom TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rounds_job ON rounds (job_id);
+CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id),
+    name TEXT NOT NULL,
+    role TEXT DEFAULT '',
+    email TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS people_job ON people (job_id);
 CREATE TABLE IF NOT EXISTS work_search_off (
     activity TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -547,8 +567,10 @@ def _migrate(conn) -> None:
     # The sent copy's fingerprints, and the folder's as they were when you said its changes since were fine. Then a
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
     # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
-    # as you wrote them down (offers.py). Then what a posting left out was, so Profile can say what a change lets in.
+    # as you wrote them down (offers.py). Then a closing date you set, and what Undo puts back (tracking.py). Then what a
+    # posting left out was, so Profile can say what a change lets in.
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
+                                ("jobs", "closes_on", columns), ("jobs", "undo", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
@@ -910,6 +932,7 @@ def fix_attempts(conn) -> dict[int, int]:
 
 def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, Any]:
     data = dict(row)
+    data.pop("undo", None)  # Only Undo reads it.
     if not include_description:
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):

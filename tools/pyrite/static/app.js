@@ -688,6 +688,9 @@ function renderStatus(error = "") {
   else if (busy) text = RUNS[busy].busy;
   else text = run ? `Boards checked ${ago(run.finished_at)}` : "Boards not checked yet";
   if (!error && !kept && !busy && problems) text += ` · ${plural(problems, "problem")}`;
+  // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
+  const paused = !error && !kept && state && state.paused;
+  if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
   $("status-text").textContent = text;
   $("status-icon").src = `/static/icons/${busy === "sweep" ? "pan" : busy ? "anvil" : problems ? "tarnished" : "pan"}-24.png`;
   $("status").classList.toggle("problem", Boolean(problems) && !busy);
@@ -861,7 +864,7 @@ function renderBoard() {
         id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
         title: batchWhy || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
         onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle)) : null,
-      h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
+      h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
         h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title), h("span", { class: "meta" }, cardMeta(job))))));
   }));
 }
@@ -1068,8 +1071,34 @@ function renderRadar() {
     } }, label);
   // What hid it comes first, since that's what the filtered-out list is for.
   const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), freshnessPills(j));
+  // Ticks outlive a redraw, but only for postings still in the list on show.
+  [...radarTicked].forEach((id) => { if (!ids.includes(id)) radarTicked.delete(id); });
+  const tickAll = h("input", { type: "checkbox", "aria-label": "Tick every posting on show" });
+  tickAll.checked = ids.length > 0 && ids.every((id) => radarTicked.has(id));
+  tickAll.indeterminate = !tickAll.checked && ids.some((id) => radarTicked.has(id));
+  tickAll.addEventListener("change", () => {
+    ids.forEach((id) => (tickAll.checked ? radarTicked.add(id) : radarTicked.delete(id)));
+    renderRadar();
+    $("radar").querySelector("thead th.tick input").focus();
+  });
+  const tick = (j) => {
+    const box = h("input", { type: "checkbox", "aria-label": `Tick ${j.company}: ${j.title}` });
+    box.checked = radarTicked.has(j.id);
+    box.addEventListener("click", (e) => e.stopPropagation());
+    box.addEventListener("change", () => {
+      if (box.checked) radarTicked.add(j.id);
+      else radarTicked.delete(j.id);
+      renderRadar();
+      // The table is drawn anew, so focus goes to the same tick in it, letting the keyboard tick one after another.
+      const again = $("radar").querySelector(`tr[data-id="${j.id}"] td.tick input`);
+      if (again) again.focus();
+    });
+    return h("td", { class: "tick", onclick: (e) => e.stopPropagation() }, box);
+  };
+  renderRadarBulk();
   fill($("radar"),
     h("thead", {}, h("tr", {},
+      h("th", { class: "tick" }, tickAll),
       h("th", { class: "num", title: "Score plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: "Filter score, out of 100" }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
@@ -1082,6 +1111,7 @@ function renderRadar() {
       const posted = daysAgo(j.age_days);
       const postedOn = shortDate(j.first_posted_at || j.posted_at);
       return h("tr", { "data-id": j.id, class: j.seen ? "" : "unseen", onclick: () => openJob(j.id, ids, true) },
+        tick(j),
         h("td", { class: "num" }, j.rank),
         h("td", { class: "num muted" }, j.score),
         h("td", {}, clamped(j.company)),
@@ -1098,8 +1128,65 @@ function renderRadar() {
         h("td", { class: "col-signals" }, signals(j, "signals")),
         h("td", { class: "row-actions" }, quick(j, "Tailor", "tailor_next", "btn small"), quick(j, "Pass", "pass", "btn small")));
     })
-      : h("tr", {}, emptyState("pan", out.length ? "Your filters hide every posting here." : "No prospects match.", "td", { colspan: 10 }))));
+      : h("tr", {}, emptyState("pan", out.length ? "Your filters hide every posting here." : "No prospects match.", "td", { colspan: 11 }))));
   fitRadar();
+}
+
+// ---- Many prospects at once ----
+
+// The postings ticked on Prospects. Pass and Tailor above the table act on all of them, with one Undo for the lot.
+const radarTicked = new Set();
+
+function renderRadarBulk() {
+  const bar = $("radar-bulk");
+  const count = radarTicked.size;
+  bar.hidden = count === 0;
+  if (!count) return;
+  const go = (label, action) => h("button", { class: "btn small", type: "button", onclick: (e) => manyAtOnce(action, [...radarTicked], e.currentTarget) }, label);
+  fill(bar, h("strong", {}, `${plural(count, "posting")} ticked`), go("Tailor these next", "tailor"), go("Pass on these", "pass"),
+    h("button", { class: "btn small", type: "button", onclick: () => { radarTicked.clear(); renderRadar(); } }, "Clear ticks"));
+}
+
+const SKIPPED_WHY = (skipped) => (skipped.length ? ` ${skipped.length} skipped, since ${skipped[0].why}.` : "");
+
+// Pass or Tailor on many jobs, by number or by employer, then one Undo puts every one of them back.
+async function manyAtOnce(action, ids, button, company = "") {
+  if (button) button.disabled = true;
+  let result;
+  try {
+    result = await api("/api/jobs/bulk", company ? { action, company } : { action, ids });
+  } catch (err) {
+    toast(err.message);
+    if (button) button.disabled = false;
+    return;
+  }
+  const { done, skipped } = result;
+  done.forEach((id) => radarTicked.delete(id));
+  const what = action === "pass" ? `Passed on ${plural(done.length, "posting")}` : `${plural(done.length, "posting")} queued for tailoring`;
+  toast(`${what}${company ? ` from ${company}` : ""}.${SKIPPED_WHY(skipped)}`, done.length ? async () => {
+    await api("/api/jobs/bulk", { action: "undo", ids: done });
+    if (openJobId && done.includes(openJobId)) {
+      await refresh();
+      await openJob(openJobId);
+    }
+  } : null);
+  await refresh();
+  if (openJobId && done.includes(openJobId)) await openJob(openJobId);
+}
+
+// Every prospect and unready draft from the job's employer, for Pass on all of them.
+const fromEmployer = (job) => state.jobs.filter((j) => j.company.trim().toLowerCase() === job.company.trim().toLowerCase()
+  && ["new", "shortlisted", "needs_fix"].includes(j.status) && !j.applied_at);
+
+function passEmployerButton(job) {
+  const count = fromEmployer(job).length;
+  if (count < 1 || job.applied_at) return null;
+  return h("button", { class: "btn", type: "button", title: "For an employer you've ruled out",
+    onclick: () => {
+      const question = `Pass on ${count === 1 ? "the 1 posting" : `all ${count} postings`} from ${job.company} that you haven't sent or got ready?\n\n`
+        + "To keep the daily run off their new postings too, add them to Employers under Settings › Dealbreakers.";
+      if (window.confirm(question)) manyAtOnce("pass", [], null, job.company);
+    } }, count === 1 ? `Pass on ${job.company}` : `Pass on all ${count} from ${job.company}`);
 }
 
 // Tailor and Pass are pinned to the frame's right edge, so a table too wide for its frame would run its last columns
@@ -1473,7 +1560,35 @@ function schedulePanel() {
     }
   };
   load();
-  return h("div", { class: "panel" }, h("h2", {}, "When it runs"), box);
+  return [h("div", { class: "panel" }, h("h2", {}, "When it runs"), box), pausePanel()];
+}
+
+// Pause holds the scheduled pan and daily run, such as after taking an offer or over a holiday, until a day or until
+// you start them again. The buttons on the dashboard still run them on demand.
+function pausePanel() {
+  const box = h("div", { class: "stack pause", "aria-live": "polite" });
+  const draw = (paused, error = "") => {
+    const day = h("input", { type: "date", "aria-label": "Start again on", min: localToday(1) });
+    const send = async (body) => {
+      try {
+        draw((await api("/api/settings/pause", body)).paused);
+        await refresh();
+      } catch (err) {
+        draw(paused, err.message);
+      }
+    };
+    fill(box,
+      paused ? h("p", {}, h("strong", {}, "Paused"), paused.until ? ` until ${dayName(paused.until)}, when they start again.` : " until you start them again.")
+        : h("p", { class: "muted" }, "Hold the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Run now on the dashboard still works."),
+      h("div", { class: "row" },
+        paused ? h("button", { class: "btn primary", type: "button", onclick: () => send({ resume: true }) }, "Start them again") : null,
+        h("label", {}, paused ? "Or pause until " : "Pause until ", day),
+        h("button", { class: "btn", type: "button", onclick: () => send({ until: day.value }) }, "Pause"),
+        paused ? null : h("span", { class: "muted" }, "Leave the day empty to pause until you start them again.")),
+      error ? h("p", { class: "error", role: "alert" }, error) : null);
+  };
+  draw(state && state.paused);
+  return h("div", { class: "panel", id: "pause-panel" }, h("h2", {}, "Pause"), box);
 }
 
 // ---- Local taxes at home, for Relocation ----
@@ -2415,7 +2530,7 @@ function stuckBlock(job) {
 function actionButtons(job, noteEl) {
   const note = () => noteEl.value.trim();
   const button = (label, body, cls = "btn") => h("button", {
-    class: cls, type: "button", onclick: () => tryAct(job.id, { ...body, note: note() }, undefined, ["update"]),
+    class: cls, type: "button", onclick: () => moveWithUndo(job, { ...body, note: note() }),
   }, label);
   const status = (s) => ({ action: "status", status: s });
   const heard = (kind) => ({ action: "heard_back", kind });
@@ -2423,12 +2538,14 @@ function actionButtons(job, noteEl) {
   const triageButton = (label, action, cls = "btn", key = "") => h("button", {
     class: cls, type: "button", title: key ? `Shortcut: ${key}` : null, onclick: () => triage(job, action, true, note()),
   }, label);
+  // For an application sent another way, such as through a referral or with a resume of your own.
+  const appliedAnyway = h("button", { class: "btn", type: "button", onclick: () => showAppliedForm(job, noteEl) }, "I applied without a draft");
   switch (job.status) {
     case "new":
-      return [triageButton("Tailor a resume next", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P")];
+      return [triageButton("Tailor a resume next", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
     case "shortlisted":
     case "needs_fix":
-      return [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P")];
+      return [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
     case "ready":
       return [h("button", { class: "btn primary", type: "button", onclick: () => confirmApplied(job, note()) }, "I applied"), triageButton("Pass", "pass")];
     case "applied":
@@ -2447,12 +2564,133 @@ function actionButtons(job, noteEl) {
   }
 }
 
+// Every status button but Pass, which has its own, offers Undo for ten seconds after, as Pass does.
+async function moveWithUndo(job, body) {
+  try {
+    await act(job.id, body, ["update"]);
+  } catch (err) {
+    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "That didn't go through"), h("p", {}, err.message)));
+    return;
+  }
+  const now = (state.jobs.find((j) => j.id === job.id) || {}).status;
+  if (!now) return;
+  toast(`${job.company}: ${job.title} is now ${statusName(now)}.`, async () => {
+    await api(`/api/job/${job.id}/action`, { action: "undo" });
+    if (openJobId === job.id) {
+      await refresh();
+      await openJob(job.id);
+    }
+  });
+}
+
+// What a job's panel adds under More besides the status buttons: going back a stage, correcting it, and taking away a
+// posting added by mistake.
+function fixButtons(job) {
+  const back = job.can_go_back ? h("button", { class: "btn", type: "button", title: "For a move forward made by mistake",
+    onclick: () => moveWithUndo(job, { action: "back_a_stage" }) }, "Back a stage") : null;
+  const edit = h("button", { class: "btn", type: "button", onclick: () => showEditForm(job) }, "Edit");
+  const remove = job.can_remove ? h("button", { class: "btn danger", type: "button", onclick: () => removeJob(job) }, "Remove") : null;
+  return [back, passEmployerButton(job), edit, remove].filter(Boolean);
+}
+
+async function removeJob(job) {
+  if (!window.confirm(`Remove ${job.company}: ${job.title}?\n\nIt and its timeline are deleted, as if you'd never added it. This can't be undone.`)) return;
+  try {
+    await jobAction(job.id, { action: "remove" });
+  } catch (err) {
+    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't remove it"), h("p", {}, err.message)));
+    return;
+  }
+  forgetDraft(job.id, ["update", "notes", "nextText", "nextDate"]);
+  nav = nav.filter((id) => id !== job.id);
+  closeDrawer();
+  await refresh();
+  toast(`Removed ${job.company}: ${job.title}.`);
+}
+
+// Edit puts the job's own fields in a form above the tabs. A board's posting offers only what the board left out.
+const EDIT_FIELDS = [["company", "Company", "input"], ["title", "Title", "input"], ["location", "Location", "input"],
+  ["url", "Link", "input"], ["comp", "Pay", "input"], ["closes_on", "Closing date", "date"], ["description", "Description", "textarea"]];
+
+function showEditForm(job) {
+  const box = $("drawer").querySelector(".edit-form");
+  if (!box) return;
+  const allowed = (key) => job.added_by_you || key === "closes_on" || (key === "comp" && job.pay_editable);
+  const inputs = {};
+  const fields = EDIT_FIELDS.filter(([key]) => allowed(key)).map(([key, label, kind]) => {
+    const value = job[key] || "";
+    const el = kind === "textarea" ? h("textarea", { rows: 6 }) : h("input", { type: kind === "date" ? "date" : key === "url" ? "url" : "text" });
+    el.value = value;
+    inputs[key] = { el, value };
+    return h("label", {}, label, el);
+  });
+  const error = h("p", { class: "error", role: "alert" });
+  const save = async () => {
+    const changed = Object.fromEntries(Object.entries(inputs).filter(([, { el, value }]) => el.value !== value).map(([key, { el }]) => [key, el.value]));
+    if (!Object.keys(changed).length) {
+      box.hidden = true;
+      return;
+    }
+    error.textContent = "";
+    try {
+      await act(job.id, { action: "edit", fields: changed });
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  };
+  fill(box, h("strong", {}, job.added_by_you ? "Edit this posting" : "Add what the posting left out"),
+    job.added_by_you ? null : h("p", { class: "muted" }, "The rest comes from the board's posting, so it isn't changed here."),
+    h("div", { class: "stack" }, fields),
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: save }, "Save changes"),
+      h("button", { class: "btn", type: "button", onclick: () => { box.hidden = true; } }, "Cancel")),
+    error);
+  box.hidden = false;
+  const more = $("drawer").querySelector(".job-actions details.more");
+  if (more) more.open = false;
+  fields[0].querySelector("input, textarea").focus();
+}
+
+// Recording an application made outside Pyrite asks for the day, since it may have been a while ago, and says plainly
+// that nothing of what was sent is kept.
+function showAppliedForm(job, noteEl) {
+  const box = $("drawer").querySelector(".applied-form");
+  if (!box) return;
+  const day = h("input", { type: "date", "aria-label": "The day you applied", max: localToday(), value: localToday() });
+  const error = h("p", { class: "error", role: "alert" });
+  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    error.textContent = "";
+    try {
+      await act(job.id, { action: "applied_without_draft", date: day.value, note: noteEl.value.trim() }, ["update"]);
+    } catch (err) {
+      error.textContent = err.message;
+      return;
+    }
+    toast(`${job.company}: ${job.title} is recorded as sent.`, async () => {
+      await api(`/api/job/${job.id}/action`, { action: "undo" });
+      if (openJobId === job.id) {
+        await refresh();
+        await openJob(job.id);
+      }
+    });
+  } }, "Record it");
+  fill(box, h("strong", {}, "I applied without a draft"),
+    h("p", { class: "muted" }, `Records that you applied to ${job.company} another way, such as through a referral or with a resume of your own. `
+      + "It counts as sent from that day, with a follow-up reminder, but no copy of what you sent is on record, and the folder's draft isn't frozen."),
+    h("div", { class: "row" }, h("label", {}, "Applied on ", day), save,
+      h("button", { class: "btn", type: "button", onclick: () => { box.hidden = true; } }, "Cancel")),
+    error);
+  box.hidden = false;
+  const more = $("drawer").querySelector(".job-actions details.more");
+  if (more) more.open = false;
+  day.focus();
+}
+
 // Taking an offer closes it as accepted and changes nothing else, so it asks first and says what's left to do.
 const acceptQuestion = (job) => `Accept the offer from ${job.company}?\n\nIt moves to Closed as accepted. The jobs still in play stay as they are: `
   + "the Offer page lists them to wrap up once you've told each employer. Pyrite tells no one.";
 
 function confirmAccept(job, note) {
-  if (window.confirm(acceptQuestion(job))) tryAct(job.id, { action: "accept", note }, undefined, ["update"]);
+  if (window.confirm(acceptQuestion(job))) moveWithUndo(job, { action: "accept", note });
 }
 
 // Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no longer covers the files.
@@ -2461,7 +2699,7 @@ function confirmApplied(job, note) {
   const question = changed.length
     ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\nUse Check again first if you can. Record that you applied to ${job.company} anyway?`
     : `Record that you applied to ${job.company} today?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
-  if (window.confirm(question)) tryAct(job.id, { action: "status", status: "applied", note }, undefined, ["update"]);
+  if (window.confirm(question)) moveWithUndo(job, { action: "status", status: "applied", note });
 }
 
 // ---- Triage: pass or tailor, then on to the next ----
@@ -2534,7 +2772,9 @@ async function triageNow(job, action, fromPanel, note) {
       moveNow(job.id, before);
     });
   } else {
-    toast(`${job.company}: ${job.title} is queued for tailoring.`);
+    // Tailor on a draft already in line only moves it up, which isn't worth an Undo.
+    toast(`${job.company}: ${job.title} is queued for tailoring.`, ["new", "passed", "closed"].includes(before)
+      ? () => api(`/api/job/${job.id}/action`, { action: "undo" }) : null);
   }
   if (navAdvance) nav = nav.filter((id) => id !== job.id);
   await refresh();
@@ -3182,6 +3422,64 @@ async function openJob(id, list, advance = false) {
     ["Heard back", job.response_at ? shortDate(job.response_at) : ""],
     ["Offer", job.offer_at ? shortDate(job.offer_at) : ""]].filter(([, value]) => value);
 
+  const blocks = {
+    // What's happening with it now and what you'd do next. In the order you apply: what could stop you, then the posting
+    // and the files to upload, then where it stands.
+    overview: [
+      beforeApplyBlock(job),
+      job.posting_closed_at ? h("div", { class: "callout bad" }, `This posting came down around ${shortDate(job.posting_closed_at)}.`) : null,
+      job.ghost_risk ? h("div", { class: "callout bad" }, h("strong", {}, "Possible ghost job"),
+        h("p", {}, `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year. Consider asking a recruiter whether it's actively being filled.`)) : null,
+      dealbreakerBlock(job),
+      replyBlock(job),
+      applyRow(job, href),
+      changedBlock(job),
+      stuckBlock(job),
+      beforeSendBlock(job),
+      offerTermsBlock(job),
+      h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
+      h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
+        h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
+          onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value }, undefined, ["nextText", "nextDate"]) }, "Save"),
+        job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
+        nextStatus))),
+      roundsBlock(job),
+      peopleBlock(job),
+      outreachBlock(job),
+      h("div", {}, h("h3", {}, "Your notes"), h("div", { class: "stack" }, notesEl, h("div", { class: "row" },
+        h("button", { class: "btn", type: "button", onclick: () => tryAct(job.id, { action: "note", notes: notesEl.value }, undefined, ["notes"]) }, "Save notes"),
+        notesStatus))),
+    ],
+    // The draft, the check that covers it, and the runs that rewrite or prepare.
+    documents: [
+      autofillBlock(job),
+      frozenBlock(job),
+      checkBlock(job),
+      toolsRow(job),
+      refreshBlock(job),
+      draftBlock(job),
+      answersBlock(job),
+      prepBlock(job),
+      job.notes_md ? h("div", {}, h("h3", {}, "Fit and interview notes"), h("div", { class: "prose markdown" }, markdown(job.notes_md))) : null,
+    ],
+    // What the posting says, and what Pyrite made of it.
+    posting: [
+      job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
+      freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,
+      (job.flags.length ? h("div", { class: "callout" }, `Flagged: ${job.flags.join(", ")}`) : null),
+      readBlock(job),
+      relocationBlock(job),
+      culturePart(job),
+      job.score_reasons.length ? h("div", {}, h("h3", {}, `Why it scored ${job.score}`), h("p", { class: "muted" }, job.score_reasons.join(" · "))) : null,
+      job.freshness_reasons.length ? h("div", {}, h("h3", {}, `Why its priority is ${job.rank}`), h("p", { class: "muted" }, [`Score ${job.score}`, ...job.freshness_reasons].join(" · "))) : null,
+      job.description ? h("div", {}, h("h3", {}, "Posting"), h("div", { class: "prose" }, job.description)) : null,
+    ],
+    activity: [
+      h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
+        h("time", {}, shortDate(e.ts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
+    ],
+  };
+
   fill($("drawer"),
     h("div", { class: "drawer-head" },
       stageIcon(STAGE_ICONS[job.status], 48, "drawer-stage"),
@@ -3189,58 +3487,164 @@ async function openJob(id, list, advance = false) {
         h("span", { class: "job-number", title: `The number pyrite commands take, as in pyrite status ${job.id}` }, `Job ${job.id}`))),
       h("button", { class: "btn", type: "button", onclick: closeDrawer }, "Close")),
     navBar(id),
-    // In the order you apply: what could stop you, the posting and the files to upload, whether the check still holds, then the buttons.
-    beforeApplyBlock(job),
-    job.posting_closed_at ? h("div", { class: "callout bad" }, `This posting came down around ${shortDate(job.posting_closed_at)}.`) : null,
-    job.ghost_risk ? h("div", { class: "callout bad" }, h("strong", {}, "Possible ghost job"),
-      h("p", {}, `${capitalized(job.ghost_reason)}. A prompt to look closer, not proof: some companies keep real openings up all year. Consider asking a recruiter whether it's actively being filled.`)) : null,
-    dealbreakerBlock(job),
-    applyRow(job, href),
-    h("div", { id: "refresh-error" }),
-    autofillBlock(job),
-    replyBlock(job),
-    frozenBlock(job),
-    changedBlock(job),
-    stuckBlock(job),
-    beforeSendBlock(job),
-    h("div", { class: "stack" }, noteEl, h("div", { class: "row" }, actionButtons(job, noteEl))),
-    offerTermsBlock(job),
-    checkBlock(job),
-    toolsRow(job),
-    refreshBlock(job),
-    draftBlock(job),
-    answersBlock(job),
-    prepBlock(job),
-    job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
-    freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,
-    h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
-    (job.flags.length ? h("div", { class: "callout" }, `Flagged: ${job.flags.join(", ")}`) : null),
-    readBlock(job),
-    relocationBlock(job),
-    h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
-      h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
-        onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value }, undefined, ["nextText", "nextDate"]) }, "Save"),
-      nextStatus))),
-    outreachBlock(job),
-    h("div", {}, h("h3", {}, "Your notes"), h("div", { class: "stack" }, notesEl, h("div", { class: "row" },
-      h("button", { class: "btn", type: "button", onclick: () => tryAct(job.id, { action: "note", notes: notesEl.value }, undefined, ["notes"]) }, "Save notes"),
-      notesStatus))),
-    job.notes_md ? h("div", {}, h("h3", {}, "Fit and interview notes"), h("div", { class: "prose markdown" }, markdown(job.notes_md))) : null,
-    culturePart(job),
-    job.score_reasons.length ? h("div", {}, h("h3", {}, `Why it scored ${job.score}`), h("p", { class: "muted" }, job.score_reasons.join(" · "))) : null,
-    job.freshness_reasons.length ? h("div", {}, h("h3", {}, `Why its priority is ${job.rank}`), h("p", { class: "muted" }, [`Score ${job.score}`, ...job.freshness_reasons].join(" · "))) : null,
-    job.description ? h("div", {}, h("h3", {}, "Posting"), h("div", { class: "prose" }, job.description)) : null,
-    h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-      h("time", {}, shortDate(e.ts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
+    jobActions(job, noteEl),
+    ...drawerTabs(id, blocks),
   );
   $("drawer").hidden = false;
-  $("scrim").hidden = false;
-  // The panel is a dialog: the page behind it can't be clicked or tabbed to until it closes.
-  pageBehind().forEach((el) => { el.inert = true; });
+  placeDrawer();
+  markOpenJob();
   $("drawer").scrollTop = 0;
   // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it.
   if (!wasOpen || !$("drawer").contains(document.activeElement)) $("drawer").focus();
   return true;
+}
+
+// ---- After the reply: interview rounds and the people on a job ----
+
+// A calendar file to open in your own calendar. Nothing is sent anywhere.
+const calendarLink = (href, title) => h("a", { class: "btn small", href, download: "", title }, "Calendar");
+
+const roundWhen = (at) => (at.includes("T")
+  ? `${dayName(at.slice(0, 10))}, ${toDate(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
+  : dayName(at));
+
+// A form's error shown beside the form, so the panel doesn't jump to the top to say what's wrong.
+async function actHere(job, body, errorEl) {
+  errorEl.textContent = "";
+  try {
+    await act(job.id, body);
+  } catch (err) {
+    errorEl.textContent = err.message;
+  }
+}
+
+function roundsBlock(job) {
+  if (!job.applied_at) return null;
+  const kinds = job.round_kinds || {};
+  const list = (job.rounds || []).map((r) => {
+    const notes = h("textarea", { rows: 3, maxlength: "5000", "aria-label": "What was asked and how it went",
+      placeholder: "What was asked, and how it went" });
+    notes.value = r.notes || "";
+    const editor = h("div", { class: "stack", hidden: true }, notes, h("div", { class: "row" },
+      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value } }, "Couldn't save the notes") }, "Save notes"),
+      h("button", { class: "btn small", type: "button", onclick: () => { editor.hidden = true; } }, "Cancel")));
+    return h("li", { class: "round", "data-round": r.id },
+      h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
+        r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
+      r.notes ? h("p", { class: "round-notes" }, r.notes) : null,
+      h("div", { class: "row" },
+        h("button", { class: "btn small", type: "button", onclick: () => { editor.hidden = false; notes.focus(); } }, r.notes ? "Edit notes" : "How it went"),
+        calendarLink(`/api/job/${job.id}/round-${r.id}.ics`, "Add this round to your calendar"),
+        h("button", { class: "btn small danger", type: "button", onclick: () => tryAct(job.id, { action: "delete_round", id: r.id }, "Couldn't take it off") }, "Remove")),
+      editor);
+  });
+  const day = h("input", { type: "date", "aria-label": "Round's day" });
+  const time = h("input", { type: "time", "aria-label": "Round's time (optional)" });
+  const kind = h("select", { "aria-label": "Kind of round" }, Object.entries(kinds).map(([key, name]) => h("option", { value: key }, name)));
+  const who = h("input", { placeholder: "With whom (optional)", "aria-label": "Who it's with", maxlength: "300" });
+  const roundError = h("p", { class: "error", role: "alert" });
+  const add = () => actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } }, roundError);
+  return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
+    list.length ? h("ol", { class: "rounds" }, list) : null,
+    h("details", { class: "add-round" }, h("summary", {}, "Add a round"),
+      h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
+        h("div", { class: "row" }, day, time, kind), who,
+        h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
+}
+
+function peopleBlock(job) {
+  if (!job.applied_at) return null;
+  const roles = job.person_roles || {};
+  const list = (job.people || []).map((p) => h("li", { "data-person": p.id },
+    h("strong", {}, p.name), " ", h("span", { class: "muted" }, roles[p.role] || ""), p.email ? [" · ", h("span", { class: "mono" }, p.email)] : null, " ",
+    h("button", { class: "btn small danger", type: "button", onclick: () => tryAct(job.id, { action: "delete_person", id: p.id }, "Couldn't take them off") }, "Remove")));
+  const name = h("input", { placeholder: "Name", "aria-label": "Their name", maxlength: "120" });
+  const role = h("select", { "aria-label": "Their role" }, Object.entries(roles).map(([key, label]) => h("option", { value: key }, label)));
+  const email = h("input", { type: "email", placeholder: "Email (optional)", "aria-label": "Their email" });
+  const personError = h("p", { class: "error", role: "alert" });
+  return h("div", { class: "people-block" }, h("h3", {}, "People"),
+    list.length ? h("ul", { class: "people" }, list) : null,
+    h("details", { class: "add-person" }, h("summary", {}, "Add a person"),
+      h("div", { class: "stack" }, h("p", { class: "muted" }, "Mail from an address here counts as about this employer's applications when Pyrite looks for replies, so add outside recruiters and personal addresses."),
+        h("div", { class: "row" }, name, role), email,
+        h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button",
+          onclick: () => actHere(job, { action: "add_person", fields: { name: name.value, role: role.value, email: email.value } }, personError) }, "Add person")),
+        personError)));
+}
+
+// ---- The panel's layout: pinned beside the list on a wide screen, a dialog over it on a narrow one ----
+
+const PINNED = window.matchMedia("(min-width: 1600px)");
+const DRAWER_TABS = [["overview", "Overview"], ["documents", "Documents"], ["posting", "Posting"], ["activity", "Activity"]];
+// The tab you were on carries to the next job you open, so stepping through a list compares like with like.
+let drawerTab = "overview";
+
+// A dialog shuts the page behind it out; a pinned pane sits beside the list, which stays live so a click there opens
+// another job in the same pane.
+// The card or row of the job the panel shows, marked so it's clear beside a pinned panel which one is open.
+function markOpenJob() {
+  document.querySelectorAll(".open-job").forEach((el) => el.classList.remove("open-job"));
+  if (openJobId === null || $("drawer").hidden) return;
+  document.querySelectorAll(`#board .card[data-id="${openJobId}"], #radar tr[data-id="${openJobId}"], #archive tr[data-id="${openJobId}"]`)
+    .forEach((el) => el.classList.add("open-job"));
+}
+
+function placeDrawer() {
+  const open = !$("drawer").hidden;
+  const pinned = open && PINNED.matches;
+  document.body.classList.toggle("pane-pinned", pinned);
+  $("drawer").setAttribute("aria-modal", pinned ? "false" : "true");
+  $("scrim").hidden = !open || pinned;
+  pageBehind().forEach((el) => { el.inert = open && !pinned; });
+}
+PINNED.addEventListener("change", placeDrawer);
+
+function drawerTabs(id, blocks) {
+  const tabs = DRAWER_TABS.map(([key, label]) => h("button", {
+    type: "button", role: "tab", id: `job-tab-${key}`, "data-tab": key, "aria-controls": `job-panel-${key}`,
+    "aria-selected": String(key === drawerTab), tabindex: key === drawerTab ? "0" : "-1", onclick: () => pickDrawerTab(key, false),
+  }, label));
+  const panels = DRAWER_TABS.map(([key]) => h("div", { class: "drawer-panel", role: "tabpanel", id: `job-panel-${key}`,
+    "aria-labelledby": `job-tab-${key}`, "data-tab": key, hidden: key !== drawerTab }, ...blocks[key].filter(Boolean)));
+  const list = h("div", { class: "drawer-tabs", role: "tablist", "aria-label": `Job ${id}` }, tabs);
+  list.addEventListener("keydown", tabKeys);
+  return [list, ...panels];
+}
+
+function pickDrawerTab(key, focus) {
+  drawerTab = key;
+  $("drawer").querySelectorAll("[role=tab]").forEach((tab) => {
+    const on = tab.dataset.tab === key;
+    tab.setAttribute("aria-selected", String(on));
+    tab.tabIndex = on ? 0 : -1;
+    if (on && focus) tab.focus();
+  });
+  $("drawer").querySelectorAll("[role=tabpanel]").forEach((panel) => { panel.hidden = panel.dataset.tab !== key; });
+}
+
+// Left and Right move along the tabs, Home and End go to either end, as a tab list does.
+function tabKeys(e) {
+  const keys = DRAWER_TABS.map(([key]) => key);
+  const at = keys.indexOf(drawerTab);
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: keys.length - 1 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pickDrawerTab(keys[(to + keys.length) % keys.length], true);
+}
+
+// The stage's one primary button, Pass beside it on a job not yet sent as Prospects' rows have it, and the rest under More.
+function jobActions(job, noteEl) {
+  const buttons = actionButtons(job, noteEl);
+  const shown = buttons.filter((b, i) => i === 0 || (NOT_SENT.includes(job.status) && b.textContent === "Pass"));
+  const rest = [...buttons.filter((b) => !shown.includes(b)), ...fixButtons(job)];
+  const more = rest.length ? h("details", { class: "more" }, h("summary", { class: "btn" }, "More"),
+    h("div", { class: "more-menu" }, rest)) : null;
+  return h("div", { class: "stack job-actions" }, noteEl, h("div", { class: "row" }, shown, more),
+    h("div", { class: "callout applied-form", hidden: true }),
+    h("div", { class: "callout edit-form", hidden: true }),
+    // A button's error shows here, beside the buttons, whichever tab is open.
+    h("div", { id: "refresh-error" }));
 }
 
 // The first time you open a prospect. It's only a marker for the Prospects tab, so a failure is ignored.
@@ -3255,7 +3659,7 @@ function markSeen(id) {
 
 // J and K step through the list, T tailors and P passes, as long as you aren't typing in a box.
 function drawerKeys(e) {
-  if (!openJobId || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (!openJobId || keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
   const key = e.key.toLowerCase();
   const at = nav.indexOf(openJobId);
   if ((key === "j" || key === "k") && at >= 0) {
@@ -3282,9 +3686,12 @@ const LIST_ITEMS = {
   archive: "#view-archive tr[data-id] .linkish",
 };
 
+// With the panel pinned beside the list, a key pressed outside the panel is the list's, not the panel's.
+const keysForList = (e) => !openJobId || (PINNED.matches && !$("drawer").contains(e.target));
+
 function listKeys(e) {
   const key = e.key.toLowerCase();
-  if ((key !== "j" && key !== "k") || openJobId || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
+  if ((key !== "j" && key !== "k") || !keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
   const view = document.querySelector(".view:not([hidden])");
   const selector = view && LIST_ITEMS[view.id.replace("view-", "")];
   if (!selector) return false;
@@ -3411,8 +3818,8 @@ function closeDrawer() {
   const closed = openJobId;
   openJobId = null;
   $("drawer").hidden = true;
-  $("scrim").hidden = true;
-  pageBehind().forEach((el) => { el.inert = false; });
+  placeDrawer();
+  markOpenJob();
   // Back to the tab's own address, as it was before the panel opened.
   if (/^#job-\d+$/.test(location.hash)) history.replaceState(null, "", hashBeforeJob || location.pathname + location.search);
   hashBeforeJob = "";
@@ -4184,6 +4591,11 @@ new ResizeObserver(([entry]) => {
   fitRadar();
 }).observe($("radar").parentElement);
 $("scrim").addEventListener("click", closeDrawer);
+// The More menu closes on a click anywhere else, as a menu does.
+document.addEventListener("click", (e) => {
+  const menu = document.querySelector("#drawer details.more[open]");
+  if (menu && !menu.contains(e.target)) menu.open = false;
+});
 document.addEventListener("keydown", (e) => {
   // Go to opens from anywhere, a box you're typing in included, but never over another dialog.
   if ((ON_MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
@@ -4195,7 +4607,11 @@ document.addEventListener("keydown", (e) => {
   // A dialog on top handles its own keys, Escape included.
   if (document.querySelector("dialog[open]")) return;
   if (listKeys(e)) return;
-  if (e.key === "Escape" && openJobId) closeDrawer();
+  const menu = document.querySelector("#drawer details.more[open]");
+  if (e.key === "Escape" && menu) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  } else if (e.key === "Escape" && openJobId) closeDrawer();
   else if (e.key === "Escape" && !$("status-pop").hidden) {
     toggleStatus(false);
     $("status").focus();
@@ -4313,6 +4729,16 @@ function forgetSameRole() {
 }
 
 $("add-form").addEventListener("reset", forgetSameRole);
+// Already applied asks for the day and what came of it, so an application from before Pyrite, or one sent another way,
+// goes on record as sent rather than as a prospect to tailor.
+function showAppliedPart() {
+  $("add-applied-part").hidden = !$("add-applied").checked;
+  $("add-applied-on").max = localToday();
+  if (!$("add-applied-on").value) $("add-applied-on").value = localToday();
+  $("add-save").textContent = $("add-applied").checked ? "Add as applied" : "Add";
+}
+$("add-applied").addEventListener("change", showAppliedPart);
+$("add-form").addEventListener("reset", () => setTimeout(showAppliedPart));
 $("add-company").addEventListener("input", forgetSameRole);
 $("add-title").addEventListener("input", forgetSameRole);
 
@@ -4330,9 +4756,10 @@ $("add-form").addEventListener("submit", async (e) => {
   save.disabled = true;
   $("add-error").textContent = "";
   try {
+    const applied = $("add-applied").checked;
     const { id, existing, status, same } = await api("/api/jobs", {
       company: field("company"), title: field("title"), url: field("url"), location: field("location"), description: field("description"),
-      anyway: addAnyway,
+      anyway: addAnyway, applied_on: applied ? field("applied-on") : "", outcome: applied ? field("outcome") : "",
     });
     if (same) {
       askSameRole(same);
@@ -4343,7 +4770,8 @@ $("add-form").addEventListener("submit", async (e) => {
     await refresh();
     await openJob(id);
     // A link already tracked opens that job rather than adding it again, which would tailor it a second time.
-    if (existing) toast(`Already tracked at that link (${status}), so it wasn't added again. Here it is.`);
+    if (existing) toast(applied ? `Already tracked at that link (${status}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
+      : `Already tracked at that link (${status}), so it wasn't added again. Here it is.`);
   } catch (err) {
     $("add-error").textContent = err.message;
   } finally {

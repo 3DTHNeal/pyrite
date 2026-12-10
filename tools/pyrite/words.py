@@ -166,6 +166,8 @@ EVENT_NAMES = {
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
     "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
     "gap_answered": "Answered a gap", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",
+    "edited": "Edited", "undone": "Undone", "round_added": "Interview round added", "round_removed": "Interview round taken off",
+    "person_added": "Person added", "person_removed": "Person taken off",
 }
 
 

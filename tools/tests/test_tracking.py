@@ -1,0 +1,403 @@
+"""Putting the record right from the dashboard: an application made without a draft (#157), a posting corrected,
+removed or a status undone (#158), and passing or tailoring many prospects at once (#184)."""
+import unittest.mock as mock
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import support
+from support import CFG, Base
+
+from pyrite import server, store, tracking
+
+assert support  # imported first, for the throwaway workspace
+
+TODAY = date.today()
+YESTERDAY = (TODAY - timedelta(days=1)).isoformat()
+
+
+def events(conn, job_id, kind=None):
+    rows = conn.execute("SELECT kind, detail FROM events WHERE job_id = ? ORDER BY id", (job_id,)).fetchall()
+    return [(r["kind"], r["detail"]) for r in rows if kind is None or r["kind"] == kind]
+
+
+class AppliedWithoutADraft(Base):
+    def test_a_prospect_becomes_an_application_on_the_day_given_with_its_follow_up_from_then(self):
+        job = self.add()
+        tracking.record_applied(self.conn, job, YESTERDAY, "Through a referral", follow_up_days=7)
+        row = store.get_job(self.conn, job)
+        self.assertEqual(row["status"], "applied")
+        self.assertEqual(row["applied_at"], f"{YESTERDAY}T12:00:00+00:00")
+        self.assertEqual(row["next_action"], "Follow up")
+        self.assertEqual(row["next_action_date"], (TODAY - timedelta(days=1) + timedelta(days=7)).isoformat())
+        (kind, detail), = events(self.conn, job, "applied")
+        when = self.conn.execute("SELECT ts FROM events WHERE job_id = ? AND kind = 'applied'", (job,)).fetchone()[0]
+        self.assertEqual(when, f"{YESTERDAY}T12:00:00+00:00", "the timeline line is on the day applied")
+        self.assertIn("no copy of what you sent is on record", detail)
+        self.assertIn("Through a referral", detail)
+
+    def test_today_is_stamped_now(self):
+        job = self.add()
+        tracking.record_applied(self.conn, job, "", "", follow_up_days=7)
+        applied = datetime.fromisoformat(store.get_job(self.conn, job)["applied_at"])
+        self.assertLess(abs((datetime.now(applied.tzinfo) - applied).total_seconds()), 60)
+
+    def test_a_draft_in_its_folder_is_not_frozen_as_what_was_sent(self):
+        job = self.add(status="needs_fix", app_folder="applications/acme")
+        with mock.patch.object(store, "freeze_sent") as freeze:
+            tracking.record_applied(self.conn, job, YESTERDAY, "", follow_up_days=7)
+        freeze.assert_not_called()
+
+    def test_refused_for_a_day_to_come_a_bad_day_and_a_job_already_sent(self):
+        job = self.add()
+        for day, said in (((TODAY + timedelta(days=1)).isoformat(), "hasn't come yet"), ("20260102", "YYYY-MM-DD"),
+                          ("2026-02-30", "YYYY-MM-DD")):
+            with self.subTest(day), self.assertRaisesRegex(ValueError, said):
+                tracking.record_applied(self.conn, job, day, "", follow_up_days=7)
+        store.set_status(self.conn, job, "applied")
+        with self.assertRaisesRegex(ValueError, "already on record as sent"):
+            tracking.record_applied(self.conn, job, YESTERDAY, "", follow_up_days=7)
+
+    def test_the_dashboard_action_takes_the_day(self):
+        job = self.add()
+        server.apply_action(self.conn, job, {"action": "applied_without_draft", "date": YESTERDAY, "note": "Quick apply"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["applied_at"], f"{YESTERDAY}T12:00:00+00:00")
+
+
+class AddingAPostingAlreadyApplied(Base):
+    def test_a_posting_added_with_a_day_applied_is_an_application(self):
+        made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Firmware Lead", "applied_on": YESTERDAY})
+        row = store.get_job(self.conn, made["id"])
+        self.assertEqual((row["status"], row["applied_at"]), ("applied", f"{YESTERDAY}T12:00:00+00:00"))
+
+    def test_an_earlier_application_takes_its_outcome(self):
+        made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Firmware Lead", "applied_on": "2026-03-02",
+                                                   "outcome": "rejected"})
+        row = store.get_job(self.conn, made["id"])
+        self.assertEqual(row["status"], "rejected")
+        self.assertEqual(row["applied_at"], "2026-03-02T12:00:00+00:00")
+        self.assertTrue(row["response_at"], "a rejection is hearing back, so the reply rate counts it")
+        self.assertTrue(row["closed_out_at"])
+
+    def test_an_outcome_needs_a_day_applied_and_one_of_the_outcomes(self):
+        with self.assertRaisesRegex(ValueError, "day you applied"):
+            server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead", "outcome": "rejected"})
+        with self.assertRaisesRegex(ValueError, "outcome"):
+            server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead", "applied_on": YESTERDAY, "outcome": "accepted"})
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0, "nothing half-added")
+
+    def test_a_plain_posting_is_still_a_prospect(self):
+        made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Firmware Lead"})
+        self.assertEqual(store.get_job(self.conn, made["id"])["status"], "new")
+
+    def test_an_application_already_tracked_at_that_link_is_not_marked_again(self):
+        first = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead", "url": "https://x.test/1", "applied_on": "2026-03-02"})
+        again = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead", "url": "https://x.test/1", "applied_on": YESTERDAY})
+        self.assertEqual(again["id"], first["id"])
+        self.assertTrue(again["existing"])
+        self.assertEqual(store.get_job(self.conn, first["id"])["applied_at"], "2026-03-02T12:00:00+00:00")
+
+
+
+class EditingAPosting(Base):
+    def test_a_posting_you_added_takes_every_field_and_each_change_is_in_its_timeline(self):
+        job = self.add(source_key="manual", company="Acme", title="Firmware Engineer", url="https://x.test/a")
+        tracking.edit(self.conn, job, {"company": "Acme Robotics", "title": "Firmware Engineer", "location": "Austin, TX",
+                                       "url": "https://x.test/b", "description": "Build things.", "comp": "$150,000 - $180,000",
+                                       "closes_on": "2026-12-24"}, CFG)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["company"], row["location"], row["url"], row["description"], row["comp"], row["closes_on"]),
+                         ("Acme Robotics", "Austin, TX", "https://x.test/b", "Build things.", "$150,000 - $180,000", "2026-12-24"))
+        details = [detail for _, detail in events(self.conn, job, "edited")]
+        self.assertIn("Company: Acme → Acme Robotics", details)
+        self.assertIn("Closing date: none → 2026-12-24", details)
+        self.assertFalse([d for d in details if d.startswith("Title")], "an unchanged field isn't logged")
+
+    def test_a_new_title_or_place_is_scored_again(self):
+        job = self.add(source_key="manual", title="Barista", score=0)
+        tracking.edit(self.conn, job, {"title": "Staff Firmware Engineer"}, CFG)
+        self.assertGreater(store.get_job(self.conn, job)["score"], 0)
+
+    def test_a_boards_posting_takes_only_what_the_board_left_out(self):
+        job = self.add(comp="")
+        tracking.edit(self.conn, job, {"comp": "$140k", "closes_on": "2026-12-31"}, CFG)
+        tracking.edit(self.conn, job, {"comp": "$145k"}, CFG)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["comp"], row["closes_on"]), ("$145k", "2026-12-31"), "pay you wrote in can be put right")
+        for field in ("company", "title", "url", "description", "location"):
+            with self.subTest(field), self.assertRaisesRegex(ValueError, "board"):
+                tracking.edit(self.conn, job, {field: "Changed"}, CFG)
+        stated = self.add(source_id="2", comp="$100k - $120k")
+        with self.assertRaisesRegex(ValueError, "board"):
+            tracking.edit(self.conn, stated, {"comp": "$1"}, CFG)
+
+    def test_bad_values_are_refused(self):
+        job = self.add(source_key="manual")
+        other = self.add(source_key="manual", source_id="2", url="https://x.test/taken")
+        for fields, said in (({"company": " "}, "Company"), ({"title": "x" * 300}, "Title"), ({"closes_on": "soon"}, "YYYY-MM-DD"),
+                             ({"url": "https://x.test/taken"}, f"job {other}"), ({"url": "javascript:alert(1)"}, "web address"),
+                             ({"nonsense": "1"}, "can't be changed")):
+            with self.subTest(fields), self.assertRaisesRegex(ValueError, said):
+                tracking.edit(self.conn, job, fields, CFG)
+
+    def test_your_closing_date_wins_over_the_notes_and_the_posting(self):
+        from pyrite import deadline
+        info = deadline.for_job("Applications accepted until November 8, 2026.", None, TODAY, closes_on="2026-12-24")
+        self.assertEqual((info["deadline"], info["deadline_firm"]), ("2026-12-24", True))
+
+    def test_a_cleared_closing_date_falls_back_to_the_posting(self):
+        job = self.add(source_key="manual")
+        tracking.edit(self.conn, job, {"closes_on": "2026-12-24"}, CFG)
+        tracking.edit(self.conn, job, {"closes_on": ""}, CFG)
+        self.assertIsNone(store.get_job(self.conn, job)["closes_on"])
+
+
+class RemovingAPosting(Base):
+    def test_a_posting_you_added_and_never_sent_goes_with_everything_about_it(self):
+        job = self.add(source_key="manual")
+        store.log_event(self.conn, job, "found", "Added by you")
+        self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind) VALUES (?, ?, 'triage')", (job, store.now()))
+        tracking.remove(self.conn, job)
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job,)).fetchone())
+        self.assertEqual(events(self.conn, job), [])
+        self.assertEqual(self.conn.execute("SELECT job_id FROM claude_runs").fetchone()[0], None, "the run's cost still counts")
+
+    def test_one_added_as_applied_by_mistake_can_go(self):
+        job = self.add(source_key="manual", source_id="s", applied_at=store.now(), status="applied")
+        tracking.remove(self.conn, job)
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job,)).fetchone())
+
+    def test_refused_for_a_boards_posting_and_one_with_a_folder(self):
+        cases = ((self.add(source_id="b"), "board"), (self.add(source_key="manual", source_id="f", app_folder="applications/x"), "folder"))
+        for job, said in cases:
+            with self.subTest(said), self.assertRaisesRegex(ValueError, said):
+                tracking.remove(self.conn, job)
+
+
+class UndoingAStatus(Base):
+    def act(self, job, **body):
+        server.apply_action(self.conn, job, body, CFG)
+
+    def test_undo_puts_back_the_status_and_every_stamp_it_moved(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        before = dict(store.get_job(self.conn, job))
+        self.act(job, action="heard_back", kind="rejected")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "rejected")
+        self.act(job, action="undo")
+        after = dict(store.get_job(self.conn, job))
+        for field in tracking.UNDO_FIELDS:
+            with self.subTest(field):
+                self.assertEqual(after[field], before[field])
+        kinds = [kind for kind, _ in events(self.conn, job)]
+        self.assertNotIn("rejected", kinds, "the undone change leaves the numbers and the work search record")
+        self.assertIn("undone", kinds)
+
+    def test_only_the_last_change_and_only_once(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        self.act(job, action="heard_back", kind="reply")
+        self.act(job, action="undo")
+        with self.assertRaisesRegex(ValueError, "Nothing to undo"):
+            self.act(job, action="undo")
+
+    def test_too_late_to_undo(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        self.act(job, action="status", status="ghosted")
+        self.conn.execute("UPDATE jobs SET undo = json_set(undo, '$.at', '2020-01-01T00:00:00+00:00') WHERE id = ?", (job,))
+        with self.assertRaisesRegex(ValueError, "too long ago"):
+            self.act(job, action="undo")
+
+    def test_a_change_since_makes_the_undo_stale(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        self.act(job, action="heard_back", kind="interview")
+        store.set_status(self.conn, job, "offer")  # Such as from a terminal.
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            self.act(job, action="undo")
+
+    def test_undoing_i_applied_takes_the_sent_copy_it_made_away(self):
+        job = self.add(status="ready", app_folder="applications/acme")
+        folder = store.ROOT / "applications" / "acme"
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            (folder / "resume.md").write_text("# Resume\n", encoding="utf-8")
+            with mock.patch.object(store, "IS_EXAMPLE", False):
+                self.act(job, action="status", status="applied")
+                self.assertTrue((folder / store.SENT_FOLDER).is_dir())
+                self.act(job, action="undo")
+            row = store.get_job(self.conn, job)
+            self.assertEqual((row["status"], row["applied_at"], row["sent_files"] or ""), ("ready", None, ""))
+            self.assertFalse((folder / store.SENT_FOLDER).exists())
+        finally:
+            import shutil
+            if (folder / store.SENT_FOLDER).exists():
+                store._remove_folder(folder / store.SENT_FOLDER)
+            shutil.rmtree(folder)
+
+
+class BackAStage(Base):
+    def test_a_job_goes_back_to_the_stage_it_came_from(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        store.set_status(self.conn, job, "interviewing")
+        server.apply_action(self.conn, job, {"action": "back_a_stage"}, CFG)
+        row = store.get_job(self.conn, job)
+        self.assertEqual(row["status"], "applied")
+        self.assertIsNone(row["interview_at"])
+        self.assertIsNone(row["response_at"])
+
+    def test_without_history_it_goes_to_the_stage_before(self):
+        job = self.add(status="offer", applied_at=store.now(), response_at=store.now(), offer_at=store.now())
+        server.apply_action(self.conn, job, {"action": "back_a_stage"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "interviewing")
+
+    def test_only_after_a_reply(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        with self.assertRaisesRegex(ValueError, "back a stage"):
+            server.apply_action(self.conn, job, {"action": "back_a_stage"}, CFG)
+
+
+class UndoingTailorNext(Base):
+    def test_a_draft_moved_up_the_line_goes_back_to_where_it_was(self):
+        job = self.add(status="shortlisted", priority=0)
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["priority"], 1)
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["priority"], 0)
+        self.assertNotIn(store.TAILOR_REQUESTED, [kind for kind, _ in events(self.conn, job)])
+
+    def test_a_button_that_changed_nothing_leaves_nothing_to_undo(self):
+        job = self.add()
+        server.apply_action(self.conn, job, {"action": "note", "notes": "hi"}, CFG)
+        with self.assertRaisesRegex(ValueError, "Nothing to undo"):
+            server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+
+
+class UndoAfterAnotherChange(Base):
+    def test_a_next_step_set_after_the_move_makes_it_stale(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        server.apply_action(self.conn, job, {"action": "heard_back", "kind": "interview"}, CFG)
+        server.apply_action(self.conn, job, {"action": "next_action", "text": "Panel", "date": "2026-12-20"}, CFG)
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["next_action"], "Panel")
+
+
+class ManyProspectsAtOnce(Base):
+    def setUp(self):
+        super().setUp()
+        self.jobs = [self.add(source_id=str(n), company="Acme" if n < 3 else "Initech") for n in range(4)]
+
+    def test_pass_on_the_ticked_ones_and_undo_the_lot(self):
+        done = server.bulk_action(self.conn, {"action": "pass", "ids": self.jobs[:3]}, CFG)
+        self.assertEqual(done["done"], self.jobs[:3])
+        self.assertEqual([store.get_job(self.conn, j)["status"] for j in self.jobs], ["passed"] * 3 + ["new"])
+        server.bulk_action(self.conn, {"action": "undo", "ids": done["done"]}, CFG)
+        self.assertEqual([store.get_job(self.conn, j)["status"] for j in self.jobs], ["new"] * 4)
+
+    def test_tailor_the_ticked_ones(self):
+        server.bulk_action(self.conn, {"action": "tailor", "ids": self.jobs[:2]}, CFG)
+        rows = [store.get_job(self.conn, j) for j in self.jobs[:2]]
+        self.assertEqual({(r["status"], r["priority"]) for r in rows}, {("shortlisted", 1)})
+
+    def test_a_job_already_sent_is_skipped_and_said_why(self):
+        store.set_status(self.conn, self.jobs[1], "applied")
+        done = server.bulk_action(self.conn, {"action": "pass", "ids": self.jobs[:2]}, CFG)
+        self.assertEqual(done["done"], [self.jobs[0]])
+        self.assertEqual([s["id"] for s in done["skipped"]], [self.jobs[1]])
+        self.assertEqual(store.get_job(self.conn, self.jobs[1])["status"], "applied")
+
+    def test_pass_on_every_posting_from_an_employer(self):
+        ready = self.add(source_id="r", company="Acme", status="ready")
+        done = server.bulk_action(self.conn, {"action": "pass", "company": "acme"}, CFG)
+        self.assertEqual(done["done"], self.jobs[:3])
+        self.assertEqual(store.get_job(self.conn, ready)["status"], "ready", "a draft ready to send is yours to pass on by hand")
+
+    def test_bad_requests_are_refused(self):
+        for body, said in (({"action": "pass"}, "Tick"), ({"action": "pass", "ids": ["1"]}, "Tick"),
+                           ({"action": "shred", "ids": [1]}, "Unknown"), ({"action": "pass", "ids": list(range(1000))}, "at once")):
+            with self.subTest(body=str(body)[:40]), self.assertRaisesRegex(ValueError, said):
+                server.bulk_action(self.conn, body, CFG)
+
+
+class StatusForManyFromTheCommandLine(Base):
+    def test_pyrite_status_takes_more_than_one_id(self):
+        import contextlib
+        import io
+
+        from pyrite import cli
+        jobs = [self.add(source_id=str(n)) for n in range(3)]
+        self.conn.commit()
+        with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["status", *map(str, jobs[:2]), "passed"])
+        self.conn.rollback()
+        self.assertEqual([store.get_job(self.conn, j)["status"] for j in jobs], ["passed", "passed", "new"])
+        self.assertIn(f"{jobs[1]} Acme - Staff Firmware Engineer: passed.", out.getvalue())
+
+
+class ReviewFindings(Base):
+    """What an adversarial read of the first version found."""
+
+    def test_an_earlier_applications_outcome_is_dated_the_day_it_was_sent(self):
+        made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead", "applied_on": "2026-03-02", "outcome": "interviewing"})
+        row = store.get_job(self.conn, made["id"])
+        self.assertEqual((row["response_at"], row["interview_at"], row["status_changed_at"]), ("2026-03-02T12:00:00+00:00",) * 3)
+
+    def test_already_applied_on_a_link_already_tracked_changes_nothing(self):
+        job = self.add(status="ready", url="https://x.test/r")
+        made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": "https://x.test/r",
+                                                   "applied_on": YESTERDAY, "outcome": "rejected"})
+        self.assertEqual((made["id"], made["existing"]), (job, True))
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["applied_at"]), ("ready", None))
+
+    def test_undo_of_i_applied_keeps_a_sent_copy_made_by_hand(self):
+        job = self.add(status="ready", app_folder="applications/hand")
+        folder = store.ROOT / "applications" / "hand"
+        (folder / store.SENT_FOLDER).mkdir(parents=True, exist_ok=True)
+        try:
+            (folder / "resume.md").write_text("# Resume\n", encoding="utf-8")
+            (folder / store.SENT_FOLDER / "as-sent.pdf").write_bytes(b"%PDF-1.4")
+            with mock.patch.object(store, "IS_EXAMPLE", False):
+                server.apply_action(self.conn, job, {"action": "status", "status": "applied"}, CFG)
+                self.assertTrue((folder / store.SENT_FOLDER / "resume.md").exists())
+                server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+            self.assertEqual(sorted(p.name for p in (folder / store.SENT_FOLDER).iterdir()), ["as-sent.pdf"])
+        finally:
+            import shutil
+            store._remove_folder(folder / store.SENT_FOLDER)
+            shutil.rmtree(folder)
+
+    def test_undo_pass_can_itself_be_undone(self):
+        job = self.add()
+        server.apply_action(self.conn, job, {"action": "status", "status": "passed"}, CFG)
+        server.apply_action(self.conn, job, {"action": "unpass"}, CFG)
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "passed")
+
+    def test_a_button_that_changed_nothing_clears_an_older_undo(self):
+        job = self.add(status="shortlisted", priority=0)
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        with self.assertRaisesRegex(ValueError, "Nothing to undo"):
+            server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+
+    def test_back_a_stage_keeps_a_next_step_you_wrote(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        store.set_status(self.conn, job, "responded")
+        self.conn.execute("UPDATE jobs SET next_action = 'Send portfolio', next_action_date = '2026-12-30' WHERE id = ?", (job,))
+        tracking.back_a_stage(self.conn, job)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["next_action"], row["next_action_date"]), ("applied", "Send portfolio", "2026-12-30"))
+
+    def test_an_application_with_rounds_cant_be_unsent(self):
+        from pyrite import interviews
+        job = self.add(status="ready")
+        server.apply_action(self.conn, job, {"action": "status", "status": "applied"}, CFG)
+        interviews.add_person(self.conn, job, {"name": "Ana", "email": "ana@example.com"})
+        with self.assertRaisesRegex(ValueError, "rounds or people"):
+            server.apply_action(self.conn, job, {"action": "undo"}, CFG)

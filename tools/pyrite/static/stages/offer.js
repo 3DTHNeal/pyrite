@@ -645,8 +645,10 @@ function offerWrapUp(ctx, taken) {
         ask: `Pass on ${unsent.length === 1 ? "the draft" : `all ${unsent.length} drafts`} not sent?\n\nEach moves to Closed as passed, with a note that you took the offer from ${taken.company}.`,
         done: `Passed on ${plural(unsent.length, "draft")}.` }))) : null,
     stageSection("The daily run", null,
-      h("p", { class: "muted" }, "If it's scheduled, it still reads the boards each morning and tailors the best new postings, on your Claude plan. Turn it off once you're done looking."),
-      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => showTab("settings/run") }, "Open Settings › Daily run"))),
+      h("p", { class: "muted" }, ctx.state.paused ? "The daily runs are paused, so they don't read the boards or tailor anything on your Claude plan."
+        : "If it's scheduled, it still reads the boards each morning and tailors the best new postings, on your Claude plan. Pause it once you're done looking."),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => showTab("settings/run") },
+        ctx.state.paused ? "Open Settings › Daily run" : "Pause the daily runs"))),
   ];
 }
 

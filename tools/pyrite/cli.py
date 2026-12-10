@@ -748,14 +748,32 @@ def cmd_gaps(args):
                   f"flags {'it' if one else 'them'} for rework.")
 
 
+def _held(args) -> bool:
+    """Whether the daily runs are paused, from Settings › Daily run, which is what the schedule's own call runs into.
+    `--anyway` runs regardless, as the dashboard's buttons do."""
+    from . import interviews
+
+    if getattr(args, "anyway", False):
+        return False
+    with closing(_open_db()) as conn:
+        held = interviews.paused(conn)
+    if held is None:
+        return False
+    until = f"until {held['until']}" if held["until"] else "until you start them again"
+    print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once.")
+    return True
+
+
 def cmd_sweep(args):
     """Read the job boards, then check mail for replies. What the Sweep now button does."""
-    _run_task("sweep")
+    if not _held(args):
+        _run_task("sweep")
 
 
 def cmd_run(args):
     """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
-    _run_task("claude")
+    if not _held(args):
+        _run_task("claude")
 
 
 @_with_db
@@ -944,25 +962,35 @@ def cmd_sent(args, conn):
 @_with_db
 def cmd_status(args, conn):
     cfg = load_config()
-    job = get_job(conn, args.id)
-    if args.status in NOT_YET_SENT and job["applied_at"]:
-        # Back in those, the daily run would judge or tailor it again and rewrite the folder that's the record of what
-        # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
-        sys.exit(f"Job {args.id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
-                 f"`pyrite status {args.id} applied` reopens it as sent. {SECOND_APPLICATION}")
-    set_status(conn, args.id, args.status, args.note, cfg["run"]["follow_up_days"])
+    # Every job is checked before any moves, so a typo in one number leaves them all as they were.
+    before = {}
+    for job_id in args.id:
+        job = before[job_id] = get_job(conn, job_id)
+        if args.status in NOT_YET_SENT and job["applied_at"]:
+            # Back in those, the daily run would judge or tailor it again and rewrite the folder that's the record of what
+            # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
+            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
+                     f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
+    for job_id in dict.fromkeys(args.id):
+        set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"])
     conn.commit()
-    after = get_job(conn, args.id)
-    said = f"{args.id} {words.plain(job['company'])} - {words.plain(job['title'])}: {STATUS_SAID.get(args.status, args.status)}."
-    if args.status == "applied" and not job["applied_at"]:
+    for job_id in dict.fromkeys(args.id):
+        print(_status_said(conn, args.status, before[job_id]))
+
+
+def _status_said(conn, status: str, job) -> str:
+    """What `pyrite status` says it did to one job, given the job as it was before."""
+    after = get_job(conn, job["id"])
+    said = f"{job['id']} {words.plain(job['company'])} - {words.plain(job['title'])}: {STATUS_SAID.get(status, status)}."
+    if status == "applied" and not job["applied_at"]:
         # The first applied keeps a copy of what was sent, as I applied does, or finds nothing to keep.
         kept = json.loads(after["sent_files"] or "{}")
         said += (f" Kept a read-only copy of {words.plural(len(kept), 'document')} in {store.SENT_FOLDER}/." if kept
                  else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
                  else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
-    if args.status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
+    if status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
         said += f" Follow up on {after['next_action_date']}."
-    print(said)
+    return said
 
 
 @_with_db
@@ -1606,14 +1634,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("usage", "show what the Claude runs started from here have used")
     _json_flag(p)
     p.set_defaults(func=cmd_usage)
-    command("sweep", "read the job boards, then check mail for replies",
+    p = command("sweep", "read the job boards, then check mail for replies",
             description="Read the job boards in your watchlist and update prospects in your workspace. If reply "
                         "detection is set up, also check mail for replies.",
-            epilog="See docs/schedule.md for how to set up the board and mail sweep.").set_defaults(func=cmd_sweep)
-    command("run", "judge new postings and tailor the best, with Claude given no shell",
+            epilog="See docs/schedule.md for how to set up the board and mail sweep.")
+    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
+    p.set_defaults(func=cmd_sweep)
+    p = command("run", "judge new postings and tailor the best, with Claude given no shell",
             description="Judge postings from your workspace, draft applications for the best matches, and write a field report. "
                         "Run the sweep first and have Claude Code installed and signed in.",
-            epilog="See docs/schedule.md for the daily run and its settings.").set_defaults(func=cmd_run)
+            epilog="See docs/schedule.md for the daily run and its settings.")
+    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
+    p.set_defaults(func=cmd_run)
 
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
     p = sub.add_parser("task", allow_abbrev=False)
@@ -1655,8 +1687,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from", dest="source", default="", help="a subfolder of the job's folder to copy from, for applications made before this existed")
     p.set_defaults(func=cmd_sent)
 
-    p = command("status", "move a job to a status. Ready and needs_fix come only from `finish`")
-    p.add_argument("id", type=int, help=JOB_ID)
+    p = command("status", "move a job, or several, to a status. Ready and needs_fix come only from `finish`")
+    p.add_argument("id", type=int, nargs="+", help=f"{JOB_ID}; give more than one to move them all, as in status 12 13 15 passed")
     p.add_argument("status", type=_status_name, choices=SETTABLE, metavar="status",
                    help=f"one of {', '.join(SETTABLE)}, or the dashboard's name for it: "
                         + ", ".join(f"{name} ({status})" for name, status in STATUS_NAMES.items()))
@@ -1847,6 +1879,6 @@ def main(argv=None):
         if typed is None:
             job = getattr(args, "job", None)
             typed = int(job) if isinstance(job, str) and job.isdigit() else job
-        if err.job_id != typed:
+        if err.job_id != typed and not (isinstance(typed, list) and err.job_id in typed):
             raise
         sys.exit(f"{str(err).capitalize()}. The dashboard lists every job; `pyrite queue` shows the ones waiting on a run.")

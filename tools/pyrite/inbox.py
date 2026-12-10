@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import mailtext
+from . import interviews, mailtext
 from .sources import strip_invisible
 from .store import ACTIVE, REPLY_DETECTED, log_event, now, set_meta
 
@@ -267,10 +267,12 @@ def _names_company(text: str, core: str) -> bool:
     return re.search(rf"(?<![^\W_]){words}(?![^\W_])", text, re.I) is not None
 
 
-def employer_domains(job, cfg: dict[str, Any]) -> set[str]:
-    """Domains known to belong to this employer: from search.toml, and the posting's own link."""
+def employer_domains(job, cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> set[str]:
+    """Domains known to belong to this employer: from search.toml, and the posting's own link. With them go the whole
+    addresses of the people on your applications there (interviews.py), which match only themselves."""
     listed = cfg.get("inbox", {}).get("domains", {}).get(job["company"], [])
     domains = {registrable(domain) for domain in listed}
+    domains |= (contacts or {}).get(job["company"].strip().lower(), set())
     host = urlparse(job["url"] or "").hostname or ""
     if host and DOMAIN_SHAPE.fullmatch(host.lower()) and not _within(host.lower(), ATS_DOMAINS + JOB_BOARDS):
         domains.add(registrable(host))
@@ -278,10 +280,13 @@ def employer_domains(job, cfg: dict[str, Any]) -> set[str]:
 
 
 def is_match(job, message: Message, domains: set[str]) -> bool:
+    if message.bulk and not HIRING_SUBJECT.search(message.subject):
+        return False
+    # Someone you put on the job, such as an outside recruiter or a hiring manager writing from a personal address.
+    if message.address.lower() in domains and not _within(message.domain, JOB_BOARDS + ATS_DOMAINS):
+        return True
     core = _core_name(job["company"])
     if not core or _within(message.domain, JOB_BOARDS):
-        return False
-    if message.bulk and not HIRING_SUBJECT.search(message.subject):
         return False
     compact = _compact(core)
     if _within(message.domain, ATS_DOMAINS):
@@ -403,15 +408,16 @@ def read_bodies(client, messages: list[Message]) -> None:
         message.body = text_of(raw)
 
 
-def may_answer(message: Message, jobs: list[sqlite3.Row], cfg: dict[str, Any]) -> bool:
+def may_answer(message: Message, jobs: list[sqlite3.Row], cfg: dict[str, Any], contacts: dict[str, set[str]] | None = None) -> bool:
     """Whether a message matches an application closely enough to be worth reading: never an order from the employer's
     shop, and never one from before you last updated the job."""
     if SHOP_SUBJECT.search(message.subject) and not HIRING_SUBJECT.search(message.subject):
         return False
-    return any(message.date >= _cutoff(job) and is_match(job, message, employer_domains(job, cfg)) for job in jobs)
+    return any(message.date >= _cutoff(job) and is_match(job, message, employer_domains(job, cfg, contacts)) for job in jobs)
 
 
-def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, Any], client_factory) -> tuple[list[Message], str]:
+def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, Any], client_factory,
+                  contacts: dict[str, set[str]] | None = None) -> tuple[list[Message], str]:
     client = client_factory(creds)
     try:
         typ, _ = client.login(creds.user, creds.password)
@@ -433,7 +439,7 @@ def _read_mailbox(creds: Credentials, jobs: list[sqlite3.Row], cfg: dict[str, An
                 continue  # Still logged in and opened each folder, so setup can be tested before the first application.
             # A UID means something only in its own folder, so each folder's matches are read while it's open.
             found = read_messages(client, since, creds.user.lower())
-            read_bodies(client, [message for message in found if may_answer(message, jobs, cfg)])
+            read_bodies(client, [message for message in found if may_answer(message, jobs, cfg, contacts)])
             messages += found
         return messages, shown
     finally:
@@ -470,7 +476,8 @@ def _names_another_job(conn, matched: list[sqlite3.Row], subject: str) -> bool:
     return any(row["id"] not in ids and _names_title(subject, row["title"]) for row in rows)
 
 
-def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], cfg: dict[str, Any],
+                   contacts: dict[str, set[str]] | None = None) -> list[dict[str, Any]]:
     """Add each new match to its job's timeline. This never touches a job's status.
 
     Receipts are left out. When a message matches several applications at one company and its subject names some of
@@ -481,7 +488,7 @@ def record_matches(conn, jobs: list[sqlite3.Row], messages: Sequence[Message], c
     it belongs to, never in it, so the timeline stays the sender's headers alone."""
     forget_old_text(conn)
     found = []
-    domains = {job["id"]: employer_domains(job, cfg) for job in jobs}
+    domains = {job["id"]: employer_domains(job, cfg, contacts) for job in jobs}
     cutoffs = {job["id"]: _cutoff(job) for job in jobs}
     seen = {job["id"]: {row["detail"] for row in conn.execute(
         "SELECT detail FROM events WHERE job_id = ? AND kind = ?", (job["id"], REPLY_DETECTED),
@@ -546,16 +553,17 @@ def run(conn, cfg: dict[str, Any], path: Path | None = None, client_factory=open
         return {"state": "error", "message": str(err)}
 
     jobs = tracked_jobs(conn)
+    contacts = interviews.addresses(conn)
     try:
         # Nothing is written until the network is done, so a slow mailbox never holds the database.
-        messages, folder = _read_mailbox(creds, jobs, cfg, client_factory)
+        messages, folder = _read_mailbox(creds, jobs, cfg, client_factory, contacts)
     except (imaplib.IMAP4.error, OSError, EOFError, UnicodeError) as err:
         message = _describe(err, creds)
         _record_status(conn, error=message)
         conn.commit()
         return {"state": "error", "message": message}
 
-    found = record_matches(conn, jobs, messages, cfg)
+    found = record_matches(conn, jobs, messages, cfg, contacts)
     _record_status(conn, count=len(messages))
     set_meta(conn, FOLDER_META, json.dumps({"host": creds.host, "folders": folder}))
     conn.commit()

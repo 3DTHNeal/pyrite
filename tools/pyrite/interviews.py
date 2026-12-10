@@ -1,0 +1,307 @@
+"""After the reply: interview rounds, the people on a job, a calendar file for either, and pausing the daily runs.
+
+A round has a day, and a time if you know it, a kind (a phone screen, a technical round, an onsite and so on), who it's
+with and, once it's over, notes on what was asked and how it went. The next round to come is the job's next step, so
+the card and the to-do list show it as they show any next step, unless you wrote a next step of your own. Notes from
+the rounds at an employer go to the next interview prep brief for that employer.
+
+The people on a job are the recruiter, the hiring manager and anyone else you're dealing with, with their address if
+you have it. Reply detection takes mail from any of those addresses as being about that employer's applications, which
+catches outside recruiters and personal addresses that the employer's own domain never would.
+
+Nothing here sends anything. A calendar file is a download for your own calendar, and pausing stops Pyrite's own
+scheduled runs, nothing else.
+"""
+import re
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from .store import ACTIVE, get_job, get_meta, log_event, now, set_meta
+
+KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
+         "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
+ROLES = {"recruiter": "Recruiter", "outside_recruiter": "Outside recruiter", "hiring_manager": "Hiring manager",
+         "interviewer": "Interviewer", "referral": "Referral", "other": "Other"}
+MAX_WITH = 300
+MAX_NOTES = 5000
+MAX_NAME = 120
+EMAIL = re.compile(r"[^@\s<>\"',;]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+# How long a round with a time is taken to last, for its calendar event.
+ROUND_MINUTES = 60
+PAUSE_KEY = "paused_until"
+FOREVER = "until-started"
+
+
+
+# ---- Rounds ----
+
+def _when(raw: Any) -> str:
+    """A round's day, YYYY-MM-DD, or day and time, YYYY-MM-DDTHH:MM, as a date and time box sends them."""
+    if raw in (None, ""):
+        raise ValueError("Pick the round's day.")
+    if isinstance(raw, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?", raw):
+        try:
+            (datetime.fromisoformat if "T" in raw else date.fromisoformat)(raw)
+            return raw
+        except ValueError:
+            pass
+    raise ValueError("Give the round's day as YYYY-MM-DD, with a time as YYYY-MM-DDTHH:MM if you know it.")
+
+
+def _text(raw: Any, label: str, limit: int) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError(f"{label} should be text.")
+    raw = raw.strip()
+    if len(raw) > limit:
+        raise ValueError(f"{label} is over {limit:,} characters.")
+    return raw
+
+
+def _round_fields(fields: dict[str, Any], partial: bool) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if "at" in fields or not partial:
+        out["at"] = _when(fields.get("at"))
+    if "kind" in fields or not partial:
+        kind = fields.get("kind") or "other"
+        if not isinstance(kind, str) or kind not in KINDS:
+            raise ValueError("Pick the kind of round from the list.")
+        out["kind"] = kind
+    if "with_whom" in fields or not partial:
+        out["with_whom"] = _text(fields.get("with_whom"), "Who it's with", MAX_WITH)
+    if "notes" in fields or not partial:
+        out["notes"] = _text(fields.get("notes"), "The notes", MAX_NOTES)
+    return out
+
+
+def _sent(conn, job_id: int):
+    job = get_job(conn, job_id)
+    if not job["applied_at"]:
+        raise ValueError("Rounds and people go on an application you've sent. Mark it applied first.")
+    return job
+
+
+def add_round(conn, job_id: int, fields: dict[str, Any]) -> int:
+    _sent(conn, job_id)
+    values = _round_fields(fields, partial=False)
+    cursor = conn.execute("INSERT INTO rounds (job_id, at, kind, with_whom, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                          (job_id, values["at"], values["kind"], values["with_whom"], values["notes"], now()))
+    log_event(conn, job_id, "round_added", label(values))
+    sync_next_step(conn, job_id)
+    return int(cursor.lastrowid)
+
+
+def _own_round(conn, job_id: int, round_id: int):
+    row = conn.execute("SELECT * FROM rounds WHERE id = ? AND job_id = ?", (round_id, job_id)).fetchone()
+    if row is None:
+        raise ValueError("No such round on this job. It may have been taken off already.")
+    return row
+
+
+def update_round(conn, job_id: int, round_id: int, fields: dict[str, Any]) -> None:
+    _own_round(conn, job_id, round_id)
+    values = _round_fields(fields, partial=True)
+    if not values:
+        return
+    conn.execute(f"UPDATE rounds SET {', '.join(f'{key} = ?' for key in values)} WHERE id = ?", (*values.values(), round_id))
+    sync_next_step(conn, job_id)
+
+
+def delete_round(conn, job_id: int, round_id: int) -> None:
+    row = _own_round(conn, job_id, round_id)
+    conn.execute("DELETE FROM rounds WHERE id = ?", (round_id,))
+    log_event(conn, job_id, "round_removed", label(row))
+    sync_next_step(conn, job_id, gone=[label(row)])
+
+
+def rounds(conn, job_id: int) -> list[dict[str, Any]]:
+    return [dict(row) for row in conn.execute("SELECT * FROM rounds WHERE job_id = ? ORDER BY at, id", (job_id,))]
+
+
+def _clock(at: str) -> str:
+    moment = datetime.fromisoformat(at)
+    return moment.strftime("%I:%M %p").lstrip("0")
+
+
+def label(row, clock: bool = True) -> str:
+    """The line a round puts in the next step: its kind, who it's with and its time, as "Onsite with the team, 9:00 AM"."""
+    text = KINDS.get(row["kind"], "Interview")
+    if row["with_whom"]:
+        text += f" with {row['with_whom']}"
+    if clock and "T" in row["at"]:
+        text += f", {_clock(row['at'])}"
+    return text
+
+
+def sync_next_step(conn, job_id: int, gone: list[str] | None = None) -> None:
+    """Make the next round to come the job's next step, unless you wrote one of your own. A step a round set, or the
+    follow-up reminder, gives way to it; once no round is to come, a step a round set is cleared."""
+    job = get_job(conn, job_id)
+    if job["status"] not in ACTIVE:
+        return  # A closed job has no next step.
+    today = datetime.now().astimezone().date().isoformat()
+    all_rounds = rounds(conn, job_id)
+    # The step a round last set is remembered, since editing that round changes the words it would set now.
+    key = f"round_step:{job_id}"
+    ours = {label(row) for row in all_rounds} | set(gone or []) | {get_meta(conn, key) or ""}
+    ours.discard("")
+    current = job["next_action"] or ""
+    if current and current != "Follow up" and current not in ours:
+        return
+    upcoming = [row for row in all_rounds if row["at"][:10] >= today]
+    if upcoming:
+        first = upcoming[0]
+        conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (label(first), first["at"][:10], job_id))
+        set_meta(conn, key, label(first))
+    elif current in ours:
+        conn.execute("UPDATE jobs SET next_action = '', next_action_date = NULL WHERE id = ?", (job_id,))
+
+
+def earlier_rounds_text(conn, job) -> str:
+    """Notes from rounds at the same employer, earliest first, for an interview prep brief. Empty when there are none."""
+    rows = conn.execute(
+        """SELECT r.*, j.title FROM rounds r JOIN jobs j ON j.id = r.job_id
+           WHERE lower(trim(j.company)) = lower(trim(?)) AND r.notes != '' ORDER BY r.at, r.id""", (job["company"],)).fetchall()
+    if not rows:
+        return ""
+    lines = [f"- {row['at'][:10]}, {label(row)} ({row['title']}): {' '.join(row['notes'].split())}" for row in rows]
+    return "\n".join(lines)
+
+
+# ---- People ----
+
+def add_person(conn, job_id: int, fields: dict[str, Any]) -> int:
+    _sent(conn, job_id)
+    name = _text(fields.get("name"), "The name", MAX_NAME)
+    if not name:
+        raise ValueError("Give the person's name.")
+    role = fields.get("role") or "other"
+    if not isinstance(role, str) or role not in ROLES:
+        raise ValueError("Pick their role from the list.")
+    email = _text(fields.get("email"), "The address", 254).lower()
+    if email and not EMAIL.fullmatch(email):
+        raise ValueError(f"{email} isn't an email address.")
+    if email:
+        from . import inbox
+
+        domain = email.rpartition("@")[2]
+        # A shared sender, such as an applicant tracker's no-reply, would make every message from it look like a reply.
+        if inbox._within(domain, inbox.ATS_DOMAINS + inbox.JOB_BOARDS):
+            raise ValueError(f"{email} is a job board's or an applicant tracker's address, which sends for many employers. "
+                             "Give the person's own address, or leave it empty.")
+    cursor = conn.execute("INSERT INTO people (job_id, name, role, email, created_at) VALUES (?, ?, ?, ?, ?)",
+                          (job_id, name, role, email, now()))
+    log_event(conn, job_id, "person_added", f"{name}, {ROLES[role].lower()}")
+    return int(cursor.lastrowid)
+
+
+def delete_person(conn, job_id: int, person_id: int) -> None:
+    row = conn.execute("SELECT * FROM people WHERE id = ? AND job_id = ?", (person_id, job_id)).fetchone()
+    if row is None:
+        raise ValueError("No such person on this job.")
+    conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
+    log_event(conn, job_id, "person_removed", f"{row['name']}, {ROLES.get(row['role'], 'other').lower()}")
+
+
+def people(conn, job_id: int) -> list[dict[str, Any]]:
+    return [dict(row) for row in conn.execute("SELECT * FROM people WHERE job_id = ? ORDER BY id", (job_id,))]
+
+
+def addresses(conn) -> dict[str, set[str]]:
+    """The addresses of the people on your applications, by employer in lower case, for reply detection."""
+    found: dict[str, set[str]] = {}
+    for row in conn.execute("SELECT j.company, p.email FROM people p JOIN jobs j ON j.id = p.job_id WHERE p.email != ''"):
+        found.setdefault(row["company"].strip().lower(), set()).add(row["email"].lower())
+    return found
+
+
+# ---- A calendar file ----
+
+def _escape(text: str) -> str:
+    # Any line break becomes one escaped \n, and other control characters go, so no text can start a line of its own.
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text.replace("\r\n", "\n").replace("\r", "\n"))
+    return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def _fold(line: str) -> list[str]:
+    """Lines of at most 75 bytes, each after the first starting with a space, as calendar files need."""
+    out: list[str] = []
+    rest = line
+    while len(rest.encode()) > 75:
+        cut = 75 if not out else 74
+        while len(rest[:cut].encode()) > cut:
+            cut -= 1
+        out.append(rest[:cut])
+        rest = rest[cut:]
+    out.append(rest)
+    return [out[0], *(" " + part for part in out[1:])]
+
+
+def calendar(conn, job_id: int, round_id: int | None) -> str:
+    """A calendar file for a round, at its own local time, or for the job's next step, as an all-day event."""
+    job = get_job(conn, job_id)
+    where = f"{job['company']}: {job['title']}"
+    if round_id is not None:
+        row = _own_round(conn, job_id, round_id)
+        what, at = f"{label(row, clock=False)}: {job['company']}", row["at"]
+        notes = f"{where}. Job {job_id} in Pyrite."
+    else:
+        if not job["next_action_date"]:
+            raise ValueError("This job's next step has no date, so there's nothing to put in a calendar.")
+        what, at, notes = f"{job['next_action'] or 'Next step'}: {job['company']}", job["next_action_date"], f"{where}. Job {job_id} in Pyrite."
+    if "T" in at:
+        start = datetime.fromisoformat(at)
+        end = start + timedelta(minutes=ROUND_MINUTES)
+        times = [f"DTSTART:{start:%Y%m%dT%H%M%S}", f"DTEND:{end:%Y%m%dT%H%M%S}"]
+    else:
+        day = date.fromisoformat(at)
+        times = [f"DTSTART;VALUE=DATE:{day:%Y%m%d}", f"DTEND;VALUE=DATE:{day + timedelta(days=1):%Y%m%d}"]
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Pyrite//Job search//EN", "CALSCALE:GREGORIAN", "BEGIN:VEVENT",
+             f"UID:pyrite-job-{job_id}-{'round-' + str(round_id) if round_id is not None else 'next-step'}@localhost",
+             f"DTSTAMP:{datetime.now(UTC):%Y%m%dT%H%M%SZ}",
+             *times, f"SUMMARY:{_escape(what)}", f"DESCRIPTION:{_escape(notes)}", "END:VEVENT", "END:VCALENDAR"]
+    return "".join(part + "\r\n" for line in lines for part in _fold(line))
+
+
+# ---- Pausing the daily runs ----
+
+def pause(conn, until: str) -> None:
+    """Hold the scheduled pan and daily run until the day `until`, when they start again, or until you start them
+    again if it's empty."""
+    if until:
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
+                raise ValueError
+            day = date.fromisoformat(until)
+        except ValueError:
+            raise ValueError("Give the day to start again as YYYY-MM-DD.") from None
+        if day <= datetime.now().astimezone().date():
+            raise ValueError("Pick a day after today to start again, or leave it empty to pause until you start them again.")
+    set_meta(conn, PAUSE_KEY, until or FOREVER)
+
+
+def resume(conn) -> None:
+    conn.execute("DELETE FROM meta WHERE key = ?", (PAUSE_KEY,))
+
+
+def paused(conn) -> dict[str, Any] | None:
+    """{"until": the day they start again, or None for until you say}, or None when they aren't paused."""
+    value = get_meta(conn, PAUSE_KEY)
+    if not value:
+        return None
+    if value == FOREVER:
+        return {"until": None}
+    if value <= datetime.now().astimezone().date().isoformat():
+        return None
+    return {"until": value}
+
+
+def orders(conn) -> list[dict[str, Any]]:
+    """A to-do item on the day a pause runs out, so someone who paused for a holiday knows the runs are back on."""
+    value = get_meta(conn, PAUSE_KEY)
+    if value != datetime.now().astimezone().date().isoformat():
+        return []
+    return [{"rank": 2, "kind": "Runs back on", "job_id": None, "tab": "settings/run",
+             "text": "The daily runs start again today, after your pause.",
+             "detail": "They run on their schedule from now on. Settings, Daily run pauses them again."}]
