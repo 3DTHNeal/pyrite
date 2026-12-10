@@ -1114,7 +1114,12 @@ class BoardGone(unittest.TestCase):
                       "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>", "TimeoutError: timed out",
                       "ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host",
                       "RemoteDisconnected: Remote end closed connection without response",
-                      "URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed>"):
+                      "URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed>",
+                      # Test records the message alone, and urllib leaves these unwrapped when the answer is cut off.
+                      "[Errno 104] Connection reset by peer", "Remote end closed connection without response",
+                      "[WinError 10054] An existing connection was forcibly closed by the remote host",
+                      "[WinError 10053] An established connection was aborted by the software in your host machine",
+                      "[Errno 61] Connection refused", "[Errno 101] Network is unreachable"):
             with self.subTest(error):
                 said = discover.unreachable_hint("greenhouse", error)
                 self.assertIn("couldn't reach", said)

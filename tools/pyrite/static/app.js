@@ -431,7 +431,7 @@ function renderSweep() {
   const parts = [];
   if (run) {
     const reposted = run.stats.reposted ? `, ${run.stats.reposted} reposted` : "";
-    parts.push(`Boards checked ${ago(run.finished_at)}: ${run.stats.postings.toLocaleString()} postings read across ${run.stats.sources} sources, ${run.stats.new} new${reposted}.`);
+    parts.push(`Boards checked ${ago(run.finished_at)}: ${run.stats.postings.toLocaleString()} postings read across ${plural(run.stats.sources, "source")}, ${run.stats.new} new${reposted}.`);
     // "0 new" reads the same on a quiet day as when every title misses the role types, so what the filters leave out is said with why.
     if (run.left_out) parts.push(`Your filters leave out ${run.left_out.toLocaleString()} of them: ${run.left_out_why}.`);
     // A sweep after an update that changed scoring rescores prospects first. What it dropped is named, as nothing else of it is left.
@@ -629,7 +629,7 @@ function firstSteps() {
         + "send, and here when it needs you.",
       h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects"), press("run-claude", "Run Claude now")]
       : unread
-        ? [`The last board check couldn't read ${unread === 1 ? "the board" : `${unread} of the boards`} you watch, so it `
+        ? [`The last board check couldn't read ${unread === 1 ? "the board" : `${unread} of the boards`} you watch, and `
           + "found no postings. Sources says what went wrong with each, and the next check tries again.",
         h("button", { class: "btn small", type: "button", onclick: () => showTab("sources") }, "Open Sources")]
       : ["The last board check kept no postings. The status line says what your filters left out and why, and Roles "

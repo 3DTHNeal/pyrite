@@ -206,7 +206,9 @@ def gone_hint(kind: str, error: str, answered_before: bool = False) -> str:
 # or a wait that ran out, as urllib and the socket word them. An HTTP error isn't one, since the board's server answered.
 BOARD_UNREACHED = re.compile(r"<urlopen error|\btimed out\b|\bTimeoutError\b|\bConnection(?:Reset|Refused|Aborted)Error\b|"
                              r"\bRemoteDisconnected\b|\bgetaddrinfo failed\b|Name or service not known|"
-                             r"Temporary failure in name resolution")
+                             r"Temporary failure in name resolution|Connection reset by peer|forcibly closed by the remote|"
+                             r"Remote end closed connection|connection was aborted|Connection refused|Network is unreachable|"
+                             r"No route to host")
 
 
 def unreachable_hint(kind: str, error: str) -> str:

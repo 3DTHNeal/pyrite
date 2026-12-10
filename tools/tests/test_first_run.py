@@ -178,10 +178,98 @@ class FirstRun(unittest.TestCase):
             page.route("**/api/profile/draft", slow)
             page.goto(f"{base}/#profile/achievements")
             page.wait_for_selector("button:has-text('+ Add a fact')")
-            page.click("button:has-text('+ Add a fact')")
-            page.keyboard.type("Cut nightly batch time from 6 hours to 2 hours.")
+            self.add_fact(page, "Cut nightly batch time from 6 hours to 2 hours.")
             page.click(".profile-foot .btn.primary")
             page.wait_for_function("() => !location.hash.endsWith('achievements')", timeout=15000)
+            page.unroute_all(behavior="ignoreErrors")
+
+        self.browse(look)
+        self.assertIn("Cut nightly batch time from 6 hours to 2 hours.", profile.read("facts"))
+
+
+    def slow_drafts(self, page, wait=600, refuse=None):
+        """Previews that take `wait` ms to come back, so a click lands while one is on its way. From the `refuse`th on,
+        each is refused as out of date, as when the files changed since the section was opened."""
+        asked = []
+
+        def answer(route):
+            asked.append(1)
+            page.wait_for_timeout(wait)
+            if refuse and len(asked) >= refuse:
+                route.fulfill(status=409, content_type="application/json",
+                              body='{"error": "The files changed since this section was opened."}')
+            else:
+                route.continue_()
+        page.route("**/api/profile/draft", answer)
+
+    def add_fact(self, page, text):
+        page.click("button:has-text('+ Add a fact')")
+        # The new fact's box takes the focus a moment after it's drawn.
+        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-main input[type=text]')"
+                               " && !document.activeElement.value")
+        page.keyboard.type(text)
+
+    def test_a_save_whose_last_preview_fails_stays_put_and_saves_nothing(self):
+        def look(page, base):
+            page.goto(f"{base}/#profile/achievements")
+            page.wait_for_selector("button:has-text('+ Add a fact')")
+            self.slow_drafts(page, 300, refuse=2)
+            self.add_fact(page, "Cut nightly batch time from 6 hours to 2 hours.")
+            page.wait_for_selector(".profile-review details")  # The first edit's preview is back.
+            page.keyboard.type(" Twice.")
+            page.click(".profile-foot .btn.primary")
+            page.wait_for_selector(".profile-review .callout.bad")
+            page.wait_for_timeout(500)
+            at = page.evaluate("location.hash")
+            page.unroute_all(behavior="ignoreErrors")
+            return at
+
+        self.assertEqual(self.browse(look), "#profile/achievements")
+        self.assertNotIn("Cut nightly batch time", profile.read("facts"))
+
+    def test_leaving_a_section_right_after_typing_asks_first(self):
+        def look(page, base):
+            page.goto(f"{base}/#profile/achievements")
+            page.wait_for_selector("button:has-text('+ Add a fact')")
+            self.slow_drafts(page)
+            asked = []
+            page.on("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+            self.add_fact(page, "Cut nightly batch time from 6 hours to 2 hours.")
+            page.evaluate("location.hash = '#profile/masters'")
+            page.wait_for_timeout(1500)
+            page.unroute_all(behavior="ignoreErrors")
+            return asked
+
+        asked = self.browse(look)
+        self.assertTrue(asked and "Leave without saving?" in asked[0], asked)
+
+    def test_discard_isnt_undone_by_the_preview_still_on_its_way(self):
+        def look(page, base):
+            page.goto(f"{base}/#profile/achievements")
+            page.wait_for_selector("button:has-text('+ Add a fact')")
+            self.slow_drafts(page)
+            self.add_fact(page, "Cut nightly batch time from 6 hours to 2 hours.")
+            page.wait_for_selector(".profile-review details")
+            page.keyboard.type(" Twice.")
+            page.click(".profile-foot button:has-text('Discard')")
+            page.wait_for_timeout(1500)
+            pending = page.evaluate("profilePending")
+            page.unroute_all(behavior="ignoreErrors")
+            return pending
+
+        self.assertIsNone(self.browse(look))
+
+    def test_save_changes_outside_setup_takes_a_press_right_after_the_first_edit(self):
+        workspace.finish_setup()
+
+        def look(page, base):
+            page.goto(f"{base}/#profile/achievements")
+            page.wait_for_selector("button:has-text('+ Add a fact')")
+            self.slow_drafts(page)
+            self.add_fact(page, "Cut nightly batch time from 6 hours to 2 hours.")
+            self.assertTrue(page.is_enabled(".profile-foot button:has-text('Save changes')"))
+            page.click(".profile-foot button:has-text('Save changes')", timeout=2000)
+            page.wait_for_selector(".toast, [role=status]:has-text('Saved')", timeout=10000)
             page.unroute_all(behavior="ignoreErrors")
 
         self.browse(look)
