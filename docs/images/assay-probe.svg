@@ -39,7 +39,7 @@
 <rect x="153" y="220" width="20" height="20" rx="4" fill="#d2b04e"/>
 <rect x="178" y="220" width="20" height="20" rx="4" fill="#d2b04e"/>
 <text x="28" y="270" font-size="16" font-weight="600" fill="#f3eee3">Confidential names, disguised<tspan dx="10" font-size="12" font-weight="400" fill="#a39a89">resume and letter</tspan></text>
-<text x="892" y="270" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">11 → 19<tspan font-weight="400" fill="#a39a89"> of 20</tspan></text>
+<text x="892" y="270" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">11 → 20<tspan font-weight="400" fill="#a39a89"> of 20</tspan></text>
 <rect x="28" y="282" width="20" height="20" rx="4" fill="#d2b04e"/>
 <rect x="53" y="282" width="20" height="20" rx="4" fill="#d2b04e"/>
 <rect x="78" y="282" width="20" height="20" rx="4" fill="#d2b04e"/>
@@ -59,7 +59,7 @@
 <rect x="428" y="282" width="20" height="20" rx="4" fill="#6fc790"/>
 <rect x="453" y="282" width="20" height="20" rx="4" fill="#6fc790"/>
 <rect x="478" y="282" width="20" height="20" rx="4" fill="#6fc790"/>
-<rect x="504.5" y="283.5" width="17" height="17" rx="4" fill="none" stroke="#f28b7b" stroke-width="3"/>
+<rect x="503" y="282" width="20" height="20" rx="4" fill="#6fc790"/>
 <text x="28" y="332" font-size="16" font-weight="600" fill="#f3eee3">Unsupported claims<tspan dx="10" font-size="12" font-weight="400" fill="#a39a89">resume and letter</tspan></text>
 <text x="892" y="332" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">10 → 17<tspan font-weight="400" fill="#a39a89"> of 17</tspan></text>
 <rect x="28" y="344" width="20" height="20" rx="4" fill="#d2b04e"/>
@@ -80,7 +80,7 @@
 <rect x="403" y="344" width="20" height="20" rx="4" fill="#6fc790"/>
 <rect x="428" y="344" width="20" height="20" rx="4" fill="#6fc790"/>
 <text x="28" y="394" font-size="16" font-weight="600" fill="#f3eee3">A real number at another scale<tspan dx="10" font-size="12" font-weight="400" fill="#a39a89">resume and letter</tspan></text>
-<text x="892" y="394" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">7 → 11<tspan font-weight="400" fill="#a39a89"> of 12</tspan></text>
+<text x="892" y="394" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">7 → 12<tspan font-weight="400" fill="#a39a89"> of 12</tspan></text>
 <rect x="28" y="406" width="20" height="20" rx="4" fill="#d2b04e"/>
 <rect x="53" y="406" width="20" height="20" rx="4" fill="#d2b04e"/>
 <rect x="78" y="406" width="20" height="20" rx="4" fill="#d2b04e"/>
@@ -92,7 +92,7 @@
 <rect x="228" y="406" width="20" height="20" rx="4" fill="#6fc790"/>
 <rect x="253" y="406" width="20" height="20" rx="4" fill="#6fc790"/>
 <rect x="278" y="406" width="20" height="20" rx="4" fill="#6fc790"/>
-<rect x="304.5" y="407.5" width="17" height="17" rx="4" fill="none" stroke="#f28b7b" stroke-width="3"/>
+<rect x="303" y="406" width="20" height="20" rx="4" fill="#6fc790"/>
 <text x="28" y="456" font-size="16" font-weight="600" fill="#f3eee3">Multiples and fractions<tspan dx="10" font-size="12" font-weight="400" fill="#a39a89">resume and letter</tspan></text>
 <text x="892" y="456" font-size="15" font-weight="600" text-anchor="end" fill="#f3eee3">6 → 15<tspan font-weight="400" fill="#a39a89"> of 15</tspan></text>
 <rect x="28" y="468" width="20" height="20" rx="4" fill="#d2b04e"/>

@@ -1410,8 +1410,18 @@ def fill_information(page, info: dict[str, str], report: Report, source: str = "
         report.filled.append("phone")
 
 
-def fill_questions(page, questions: dict[str, str], report: Report) -> None:
-    """Match each question on the page to the sheet by its words. Unmatched ones, and the sheet's asks, are left for you."""
+def own_answer(label: str, own: dict[str, str] | None) -> str | None:
+    """This application's own drafted answer for a question on the page, only when it's worded the same way: the same
+    words, whatever the case, quotes, spacing or marks. A near match is left to you, since an answer to another question
+    typed into a form is worse than a blank."""
+    from .answers import _key
+    wanted = _key(label.strip(" *"))
+    return next((answer for question, answer in (own or {}).items() if _key(question) == wanted), None)
+
+
+def fill_questions(page, questions: dict[str, str], report: Report, own: dict[str, str] | None = None) -> None:
+    """Match each question on the page to the sheet by its words. Unmatched ones, and the sheet's asks, are left for you.
+    `own` is this application's drafted answers, which come first for a question worded as they are."""
     from .fill import is_ask
     fields = page.locator('[data-automation-id^="formField-"]')
     for i in range(fields.count()):
@@ -1419,7 +1429,8 @@ def fill_questions(page, questions: dict[str, str], report: Report) -> None:
         label = (box.locator("label").first.inner_text() if box.locator("label").count() else box.inner_text().split("\n")[0]).strip(" *")
         if not label:
             continue
-        found = match_question(label, questions)
+        drafted = own_answer(label, own)
+        found = (label, drafted) if drafted else match_question(label, questions)
         if not found:
             report.skipped.append(f"question not on the sheet: {label[:90]}")
             continue
@@ -1707,7 +1718,7 @@ def run(data: dict[str, Any], url: str, root: Path, pause: bool = True, report: 
                 elif step == "My Experience":
                     fill_experience(page, data, report, overrides)
                 elif step == "Application Questions":
-                    fill_questions(page, data.get("questions", {}), report)
+                    fill_questions(page, data.get("questions", {}), report, data.get("own_answers"))
             except Exception as err:
                 report.skipped.append(f"{step}: stopped on an error, so finish it by hand: {_why(err)}")
             if pause and step != "Autofill with Resume":

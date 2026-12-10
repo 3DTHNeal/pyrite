@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import (
+    answers,
     backup,
     checks,
     claude_code,
@@ -37,6 +38,7 @@ from . import (
     dealbreakers,
     discover,
     doctor,
+    drafts,
     facts,
     fill,
     gaps,
@@ -151,6 +153,8 @@ REPLY_LOOKS = {"rejection": "Looks like a rejection", "response": "Looks like a 
 # offer, with the accept action.
 USER_STATUSES = ("applied", "passed", "ghosted", "withdrawn")
 RECHECKABLE = ("ready", "needs_fix")
+# The buttons that have Claude rewrite a draft, and which kind of rewrite each is.
+REFRESH_ACTIONS = {"refresh_resume": refresh.RESUME_KIND, "refresh_letter": refresh.LETTER_KIND, "draft_again": refresh.AGAIN_KIND}
 # Logged the first time you open a prospect, so the Prospects tab can show what you haven't looked at yet.
 SEEN = "seen"
 # Jobs that haven't gone out, and so the statuses Pass can be undone back to. Anything further along is Reopen's job.
@@ -173,6 +177,8 @@ MAX_NEXT_STEP = 300
 MAX_NAME = 200  # A company, title or location you add by hand.
 MAX_LINK = 2000  # A posting's web address. Anything longer was pasted into the wrong box.
 MAX_RESUME = 5_000_000  # A resume to import, in bytes. A PDF with a photo in it still fits.
+# How much of a post that's too large is read and dropped, so its sender still sees the answer.
+DRAIN_LIMIT = 16_000_000
 IMPORT_BODY = MAX_RESUME * 4 // 3 + 100_000  # The post that carries one, base64 in JSON.
 IMPORT_PREFIX = "pyrite-import-"  # The folder a resume is read in, gone once it has been read.
 # A job's or an alert's number. Longer ones can't be one, and SQLite can't even look them up.
@@ -899,8 +905,17 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["reached_out"] = job_id in store.outreach(conn)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)
-    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"])
+    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"]
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
+    # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
+    job["draft_text"] = drafts.texts(job)
+    job["draft_hash"] = drafts.hashes(job["draft_text"])
+    job["can_edit"] = drafts.refusal(conn, job) is None
+    job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
+    # The application's own questions and the answers that passed the assay, read-only once sent.
+    job["answers"] = answers.panel(job, cfg)
+    job["answers_run"] = answers.states(conn).get(job_id)
+    job["can_answer"] = answers.refusal(conn, job) is None
     # Offered on any job you've heard back from. Without a resume to write from it's greyed, saying why.
     job["can_prep"] = job["status"] in prep.PREPPABLE
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
@@ -1010,8 +1025,14 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         log_event(conn, job_id, "fill_sheet", fill.summary(report))
     elif action == "autofill":
         workday.start(conn, job_id, cfg)
-    elif action == "refresh_resume":
-        refresh.start(conn, job_id)
+    elif action == "answers":
+        answers.save_questions(conn, job_id, body.get("questions"))
+        conn.commit()
+        answers.start(conn, job_id)
+    elif action == "edit_draft":
+        drafts.save(conn, cfg, job_id, body)
+    elif action in REFRESH_ACTIONS:
+        refresh.start(conn, job_id, REFRESH_ACTIONS[action], body.get("ask"))
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":
@@ -1232,6 +1253,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "bad request"}, 400)
             # A resume to import travels inside the JSON, so that one post may be bigger.
             if length > (IMPORT_BODY if urlparse(self.path).path == "/api/profile/import-resume" else 500_000):
+                # Read what was sent, up to a bound, before answering: closing on unread bytes resets the connection on
+                # Windows, and the page would never see why. Then close, since a body left unread can't be skipped.
+                self.close_connection = True
+                left = min(length, DRAIN_LIMIT)
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
                 return self._json({"error": "too large"}, 413)
             body = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, RecursionError):
@@ -1351,6 +1381,10 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 culture.start(conn, int(match.group(1)))
                 return self._json({"ok": True}, 202)
+            match = re.fullmatch(rf"/api/job/{JOB_ID}/draft-check", path)
+            if match:
+                # The assay on an edit as it stands in the boxes. Nothing is written.
+                return self._json(drafts.preview(conn, cfg, int(match.group(1)), body))
             match = re.fullmatch(rf"/api/job/{JOB_ID}/action", path)
             if match:
                 apply_action(conn, int(match.group(1)), body, cfg)

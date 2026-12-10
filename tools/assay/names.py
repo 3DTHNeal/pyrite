@@ -23,6 +23,10 @@ NOT_A_NAME = {"say", "use", "write", "call", "describe", "mention", "refer", "av
 # underscore, a slash or a middle dot, up to three in a row, and a full stop when a letter follows it. "B.l.u.e" is one
 # word; the full stop that ends a sentence joins nothing.
 JOIN = r"(?:[\s\-_/·‐-―−]|\.(?=\w)){0,3}"
+# Digits written for the letters they look like: Blueb1rd, Ospr3y, K3str3l. A name keeps its first letter as a letter,
+# and a digit stands for a letter only when no digit follows it, so a name never matches a number (8017 is no Bolt) or a
+# token like l10n, and one respelled a letter here and there still does.
+DIGIT_FOR = {"a": "4", "b": "8", "e": "3", "g": "9", "i": "1", "l": "1", "o": "0", "s": "5", "t": "7", "z": "2"}
 PLAIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]{3,}")
 PLAIN_WORDS = re.compile(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)+")
 
@@ -88,18 +92,31 @@ def widen(pattern: str) -> str:
     return pattern.replace(r"[\s-]?", JOIN)
 
 
+def respelled(part: str, first: bool) -> str:
+    """A pattern for part of a name that also matches it with digits written for letters, as `DIGIT_FOR` allows. When
+    `first`, the part opens the name, and its first letter must be written as one."""
+    pieces = []
+    for at, letter in enumerate(part):
+        digit = DIGIT_FOR.get(letter.lower())
+        if digit and not (first and at == 0):
+            pieces.append(rf"(?:{re.escape(letter)}|{digit}(?!{JOIN}\d))")
+        else:
+            pieces.append(re.escape(letter))
+    return "".join(pieces)
+
+
 def flexible(pattern: str) -> str:
     """A forbidden pattern that's a plain name, such as Bluebird, also blocks it split anywhere by something that joins
-    a name, as in "blue bird", "Sky-Lift" or "Blue_bird", and as a plural. Plain words with spaces between, such as
-    "SkyLift 900", block the same name joined another way. A pattern with any other regular-expression syntax is
-    taken as written."""
+    a name, as in "blue bird", "Sky-Lift" or "Blue_bird", as a plural, and with digits written for letters, as in
+    "Blueb1rd". Plain words with spaces between, such as "SkyLift 900", block the same name joined or respelled another
+    way. A pattern with any other regular-expression syntax is taken as written."""
     if PLAIN_NAME.fullmatch(pattern):
         parts = list(pattern)
     elif PLAIN_WORDS.fullmatch(pattern):
         parts = pattern.split(" ")
     else:
         return widen(pattern)
-    body = JOIN.join(re.escape(part) for part in parts)
+    body = JOIN.join(respelled(part, at == 0) for at, part in enumerate(parts))
     return rf"\b{body}{'s?' if pattern[-1].isalpha() and pattern[-1].lower() != 's' else ''}\b"
 
 

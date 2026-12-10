@@ -122,6 +122,9 @@ def _split(line: str, prefix: str) -> list[str]:
 # A note to yourself in the source, which no document should print. The same as assay.text.COMMENT, so the text the
 # assay judges is the text printed; a test holds them together.
 COMMENT = re.compile(r"<!--.*?-->", re.S)
+# A citation of the fact behind a number, [#id], which the assay reads and no document prints. The same pattern as
+# pyrite.checks.CITATION; a test holds them together.
+CITATION = re.compile(r"[ \t]*\[#([a-z0-9][a-z0-9-]{0,40})\]")
 
 
 def source_lines(source: Path) -> list[str]:
@@ -130,7 +133,7 @@ def source_lines(source: Path) -> list[str]:
     Read as utf-8-sig, since Notepad and some editors start a file with a byte-order mark, and the first line would
     then be the mark followed by "# Name" rather than the name.
     """
-    text = COMMENT.sub("", source.read_text(encoding="utf-8-sig"))
+    text = CITATION.sub("", COMMENT.sub("", source.read_text(encoding="utf-8-sig")))
     lines = []
     for raw in text.splitlines():
         line = raw.strip()
