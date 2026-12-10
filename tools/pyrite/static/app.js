@@ -2889,6 +2889,7 @@ async function startRefresh(job, which, askEl) {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
   } catch (err) {
     fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, err.message)));
+    $("refresh-error").scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -2977,7 +2978,7 @@ function draftBlock(job) {
   const doc = (label, body) => (body ? h("details", { class: "draft-text" }, h("summary", {}, label), h("pre", { class: "draft-pre" }, body)) : null);
   const edit = job.can_edit ? h("div", { class: "row" }, h("button", { class: "btn", type: "button",
     title: "Change the resume or letter here. Saving rebuilds the documents and checks them again.",
-    onclick: () => { editingDrafts.set(job.id, job.draft_hash || {}); openJob(job.id); } }, "Edit")) : null;
+    onclick: () => { editingDrafts.set(job.id, job.draft_hash || {}); redrawInPlace(job.id); } }, "Edit")) : null;
   return h("div", {}, h("h3", {}, "The draft"), doc("Resume", text.resume), doc("Cover letter", text.letter), edit,
     job.frozen ? h("p", { class: "muted" }, "Sent, so it can't be edited: these files are the record of what went out.") : null);
 }
@@ -2986,10 +2987,24 @@ function draftBlock(job) {
 function goToLine(box, number) {
   const lines = box.value.split("\n");
   const start = lines.slice(0, number - 1).reduce((sum, line) => sum + line.length + 1, 0);
+  // Where the line sits once wrapped: the box's own text up to it, measured in a copy of the box with no height.
+  const probe = box.cloneNode();
+  probe.style.cssText = `position:absolute;visibility:hidden;height:0;width:${box.clientWidth}px`;
+  probe.value = box.value.slice(0, start);
+  box.parentNode.append(probe);
+  const top = probe.scrollHeight;
+  probe.remove();
   box.focus();
   box.setSelectionRange(start, start + (lines[number - 1] || "").length);
-  const height = parseFloat(getComputedStyle(box).lineHeight) || 18;
-  box.scrollTop = Math.max(0, (number - 3) * height);
+  box.scrollTop = Math.max(0, top - box.clientHeight / 3);
+  box.scrollIntoView({ block: "nearest" });
+}
+
+// The panel drawn again where it stands, for a change of view inside it such as opening the editor.
+async function redrawInPlace(id) {
+  const at = $("drawer").scrollTop;
+  await openJob(id);
+  $("drawer").scrollTop = at;
 }
 
 function draftEditor(job) {
@@ -3008,7 +3023,7 @@ function draftEditor(job) {
   function show(kind, found) {
     const lines = found.lines.map((mark) => h("li", {},
       h("button", { class: "btn small", type: "button", onclick: () => goToLine(boxes[kind], mark.line) }, `Line ${mark.line}`), " ",
-      h("span", { class: "muted" }, (boxes[kind].value.split("\n")[mark.line - 1] || "").slice(0, 90)),
+      h("span", { class: "muted" }, ((line) => (line.length > 90 ? `${line.slice(0, 90).replace(/\s+\S*$/, "")}…` : line))(boxes[kind].value.split("\n")[mark.line - 1] || "")),
       h("ul", {}, mark.errors.map((error) => h("li", {}, error)))));
     const marked = new Set(found.lines.flatMap((mark) => mark.errors));
     const whole = found.errors.filter((error) => !marked.has(error));
@@ -3039,7 +3054,7 @@ function draftEditor(job) {
       $("refresh-error").scrollIntoView({ block: "nearest" });
     }
   };
-  const cancel = () => { editingDrafts.delete(job.id); forgetDraft(job.id, saves); openJob(job.id); };
+  const cancel = () => { editingDrafts.delete(job.id); forgetDraft(job.id, saves); redrawInPlace(job.id); };
   check();
   return h("div", { class: "stack" }, h("h3", {}, "Edit the draft"),
     h("p", { class: "muted" }, "In the form docs/documents.md describes. The fact check runs as you type. Saving keeps your edit whatever the verdict, rebuilds the documents and checks them again; the file from before is kept as resume.previous.md or cover-letter.previous.md."),

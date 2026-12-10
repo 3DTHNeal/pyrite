@@ -225,6 +225,16 @@ class RefreshKinds(ClaudeRun):
             refresh.begin(self.conn, self.job, refresh.LETTER_KIND)
             self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
 
+    def test_a_failed_run_keeps_the_previous_copy_from_before_it(self):
+        (self.folder / "resume.previous.md").write_text("before your edit\n", encoding="utf-8")
+        bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        self.claude(bad, bad, bad)
+        self.assertFalse(self.start(refresh.RESUME_KIND))
+        self.assertEqual((self.folder / "resume.previous.md").read_text(encoding="utf-8"), "before your edit\n")
+        self.assertFalse((self.folder / "cover-letter.previous.md").exists())
+        detail = refresh.states(self.conn)[self.job]["detail"]
+        self.assertNotIn(". .", detail)
+
     def test_the_tool_sentences_draft_again_drops_are_in_tailor_md(self):
         text = (refresh.HERE / "tailor.md").read_text(encoding="utf-8")
         for sentence in refresh.TOOL_SENTENCES:

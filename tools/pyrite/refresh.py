@@ -328,9 +328,12 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
     folder = job["app_folder"]
     files = [ROOT / folder / name for name in changes(which, cfg)]
     kept = {path: path.read_bytes() for path in files if path.exists()}
-    for path, content in kept.items():
-        if path.name in PREVIOUS_OF:
-            (path.parent / PREVIOUS_OF[path.name]).write_bytes(content)
+    # The copies from before this run, kept while it runs. A run that fails puts back the copies that were there
+    # before it, so an earlier version kept there, such as the one before your own edit, isn't lost.
+    previous = {path.parent / PREVIOUS_OF[path.name]: content for path, content in kept.items() if path.name in PREVIOUS_OF}
+    earlier = {path: path.read_bytes() if path.exists() else None for path in previous}
+    for path, content in previous.items():
+        path.write_bytes(content)
     try:
         claude = claude or find_claude()
         if not claude:
@@ -347,7 +350,13 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
             conn.commit()
             return False
         _put_back(files, kept)
-        detail = f"{err} The earlier draft is still in place."
+        for path, content in earlier.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(content)
+        said = str(err).rstrip()
+        detail = f"{said}{'' if said.endswith(('.', '!', '?')) else '.'} The earlier draft is still in place."
         try:
             if rewritten and job["status"] in REFRESHABLE:
                 finish_job(conn, cfg, job_id)

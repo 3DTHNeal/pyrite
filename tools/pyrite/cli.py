@@ -481,7 +481,8 @@ def cmd_answers(args, conn):
         if not items:
             sys.exit(f'No questions for job {args.id} yet. Give them: pyrite answers {args.id} "Why do you want to work here? (150 words)"')
         for item in items:
-            print(f"## {item['question']}\n\n{item['answer'] if item.get('ok') else '(no answer passed the assay)'}\n")
+            said = item["answer"] if item.get("ok") else "(no answer passed the assay)" if item.get("errors") else "(not drafted yet)"
+            print(f"## {item['question']}\n\n{said}\n")
         return
     if not args.worker:
         try:
