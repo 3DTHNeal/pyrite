@@ -32,7 +32,7 @@ BUILD = CODE_ROOT / "tools" / "build_resume.py"
 BUILD_TIMEOUT_SECONDS = 300
 # With no workspace set, these would write into the fictional example inside this repository.
 NEEDS_WORKSPACE = {"discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add", "brief", "serve", "seed",
-                   "sweep", "run", "task", "fill", "autofill", "open"}
+                   "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
 # Statuses that put a job in line for the daily run to judge or tailor, which a job you've sent never goes back to.
@@ -1117,6 +1117,50 @@ def cmd_open(args):
     launch.open_dashboard(args.port or launch.dashboard_port(load_config()))
 
 
+def cmd_stop(args):
+    """Stop the dashboard, which otherwise runs until the computer restarts."""
+    from . import launch
+
+    print(launch.stop_dashboard(args.port or launch.dashboard_port(load_config())))
+
+
+def cmd_backup(args):
+    """Copy data/pyrite.db into data/backups, as Back up now does."""
+    from . import backup
+
+    try:
+        made = backup.make(store.ROOT)
+    except ValueError as err:
+        sys.exit(str(err))
+    print(f"Copied data/pyrite.db to {backup.FOLDER.as_posix()}/{made['name']}.")
+
+
+def cmd_restore(args):
+    """Put a copy from data/backups back, or list them."""
+    from . import backup
+
+    if not args.name:
+        copies = backup.copies(store.ROOT)
+        if not copies:
+            print(f"There are no copies in {backup.FOLDER.as_posix()} yet. `pyrite backup` makes one.")
+            return
+        print(f"Copies in {backup.FOLDER.as_posix()}, newest first. Put one back with `pyrite restore <name>`:")
+        for copy in copies:
+            print(f"  {copy['name']}  {copy['at'][:16].replace('T', ' ')}  {copy['bytes'] // 1024:,} KB")
+        return
+    try:
+        done = backup.restore(store.ROOT, args.name)
+    except ValueError as err:
+        sys.exit(str(err))
+    if done["set_aside"]:
+        print(f"Put {done['restored']} back as data/pyrite.db. The database there wouldn't open, so it was moved aside as "
+              f"data/{done['set_aside']}. Restart the dashboard with `pyrite stop` and `pyrite open`.")
+        return
+    print(f"Put {done['restored']} back as data/pyrite.db. The database as it was is saved first, as "
+          f"{done['saved_first']['name']}, so `pyrite restore {done['saved_first']['name']}` undoes this. "
+          "Reload the dashboard's page to see it.")
+
+
 def cmd_code(args):
     """The code the dashboard is waiting for, for when its notification didn't show."""
     import time
@@ -1414,8 +1458,8 @@ def build_parser() -> argparse.ArgumentParser:
     _json_flag(p)
     p.set_defaults(func=cmd_discover)
 
-    p = command("inbox", "flag possible replies and scams in Gmail, read-only")
-    p.add_argument("--from", dest="export", help="judge a JSON export written by hand instead of reading Gmail")
+    p = command("inbox", "flag possible replies and scams in your mail, read-only")
+    p.add_argument("--from", dest="export", help="judge a JSON export written by hand instead of reading the mailbox")
     p.set_defaults(func=cmd_inbox)
     p = command("sources", "test every watched source")
     p.add_argument("--json", action="store_true", help="print JSON instead of the table")
@@ -1612,6 +1656,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("open", "open the dashboard in your browser, starting it if it isn't running and replacing it if it has hung")
     p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")
     p.set_defaults(func=cmd_open)
+
+    p = command("stop", "stop the dashboard, which otherwise runs until the computer restarts")
+    p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")
+    p.set_defaults(func=cmd_stop)
+
+    command("backup", "copy data/pyrite.db into data/backups, as Back up now does").set_defaults(func=cmd_backup)
+    p = command("restore", "put a copy from data/backups back, saving the database as it is first; with no name, list them")
+    p.add_argument("name", nargs="?", help="the copy's file name, such as pyrite-20261210-071500-000000.db")
+    p.set_defaults(func=cmd_restore)
 
     command("seed", "import applications listed in profile/seed.toml",
             description="Import earlier applications into your current workspace. Fill profile/seed.toml with your "

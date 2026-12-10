@@ -56,6 +56,7 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
 from pyrite.checks import DRAFTER_VERSION, _pages
+from pyrite.office import find_soffice
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -351,10 +352,11 @@ def export_pdfs(docxs: list[Path]):
     if not docxs:
         return
     timeout = EXPORT_TIMEOUT_SECONDS + 30 * (len(docxs) - 1)
-    if shutil.which("soffice"):
+    soffice = find_soffice()
+    if soffice:
         for folder in dict.fromkeys(docx.parent for docx in docxs):
             subprocess.run(
-                ["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(folder), *(str(d) for d in docxs if d.parent == folder)],
+                [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(folder), *(str(d) for d in docxs if d.parent == folder)],
                 check=True,
                 stdout=subprocess.DEVNULL,
                 timeout=timeout,

@@ -5,7 +5,7 @@
 ## The schedule
 
 ```text
-05:15  Pan timer         reads the job boards, filters and ranks, then checks Gmail for replies (no AI, no usage cost)
+05:15  Pan timer         reads the job boards, filters and ranks, then checks mail for replies (no AI, no usage cost)
 07:00  Daily Claude run  judges new postings, tailors resumes, leaves a field report
 any    You               read each draft, apply on the company's site, log what comes back
 ```
@@ -15,16 +15,21 @@ any    You               read each draft, apply on the company's site, log what 
 
 ### Setting them up
 
-**On Windows**, open **Settings › Daily run** on the dashboard. **When it runs** shows each one, whether it's set up and at what time. **Set up** adds it to Task Scheduler at the time you pick, **Change time** moves it, and **Remove** takes it away. Each asks you to confirm first. No code is needed, since a task changes no file and lets no draft say more.
+Open **Settings › Daily run** on the dashboard. **When it runs** shows each one, whether it's set up and at what time. **Set up** adds it at the time you pick, **Change time** moves it, and **Remove** takes it away. Each asks you to confirm first. No code is needed, since a scheduled run changes no file and lets no draft say more. It works the same on each system, in that system's own scheduler:
 
-- The tasks are called **Pyrite pan** and **Pyrite daily run**, in Task Scheduler's top folder. Pyrite only ever changes these two.
-- Each starts this copy of Pyrite's own Python, with no window, as you, while you're signed in to Windows. A run missed while the computer was off or asleep starts once it's back.
-- A task made by hand that already runs the same command, such as one that runs `pyrite discover` and `pyrite inbox`, is named under its run and left alone. Keep only one of the two, or the run happens twice.
-- A task has no terminal to read `PYRITE_HOME` from, so it finds the workspace from `.pyrite-home` in the code folder, or from a `PYRITE_HOME` saved in your Windows environment variables. If that isn't the workspace the dashboard has open, the section says so and sets nothing up.
+| System | Where the runs go | What Pyrite writes |
+|---|---|---|
+| Windows | Task Scheduler's top folder | Two tasks, **Pyrite pan** and **Pyrite daily run** |
+| macOS | launchd, as your user | `~/Library/LaunchAgents/local.pyrite.pan.plist` and `local.pyrite.run.plist` |
+| Linux | systemd, as your user | `~/.config/systemd/user/pyrite-pan.timer` and `pyrite-daily-run.timer`, each with the `.service` it starts |
 
-To do it by hand instead, make a daily task in Task Scheduler that starts `.venv\Scripts\pythonw.exe` with the arguments `tools\pyrite.py sweep` (or `run`), starting in the Pyrite folder.
+- Pyrite only ever changes those. A task, agent, unit or crontab line made by hand that already runs the same command, such as one that runs `pyrite discover` and `pyrite inbox`, is named under its run and left alone. Keep only one of the two, or the run happens twice. On Linux, a file at one of Pyrite's names that it didn't write is never overwritten.
+- Each starts this copy of Pyrite's own Python, with no window, as you, while you're signed in. A run missed while the computer was off or asleep starts once it's back, except on a Mac, where launchd catches up after sleep but not after the Mac was off.
+- On a Mac and on Linux, the run is told the workspace the dashboard has open, by its whole path. On Windows a task has no terminal to read `PYRITE_HOME` from, so it finds the workspace from `.pyrite-home` in the code folder, or from a `PYRITE_HOME` saved in your Windows environment variables. If that isn't the workspace the dashboard has open, the section says so and sets nothing up.
+- On Linux, a user timer runs only while you're signed in. To have it run while you're signed out, run `loginctl enable-linger` once. Where systemd doesn't answer for your user, as in a container or over SSH, the section says so.
+- The runs look for Claude Code in `~/.local/bin`, and on a Mac in Homebrew's folders too. If `which claude` names another folder, set the runs up by hand.
 
-**On Linux**, `tools/pyrite/systemd/` has a service and a timer for each: `pyrite-sweep` for the pan at 5:15 and `pyrite-run` for the daily run at 7:00. They expect Pyrite in `~/pyrite`, so change `WorkingDirectory` and `ExecStart` if it's elsewhere, and `pyrite-run.service` looks for Claude Code in `~/.local/bin`, so add its folder to the `PATH` line if `which claude` names another. Copy them to `~/.config/systemd/user/`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now pyrite-sweep.timer pyrite-run.timer`. Edit `OnCalendar` in a timer to change its time. **On a Mac**, use `launchd` or `cron` to start the same two commands. The dashboard can't set these up yet.
+**By hand instead.** On Windows, make a daily task in Task Scheduler that starts `.venv\Scripts\pythonw.exe` with the arguments `tools\pyrite.py sweep` (or `run`), starting in the Pyrite folder. On Linux, `tools/pyrite/systemd/` has a service and a timer for each: `pyrite-sweep` for the pan at 5:15 and `pyrite-run` for the daily run at 7:00. They expect Pyrite in `~/pyrite`, so change `WorkingDirectory` and `ExecStart` if it's elsewhere, and add Claude Code's folder to the `PATH` line if `which claude` names another. Copy them to `~/.config/systemd/user/`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now pyrite-sweep.timer pyrite-run.timer`. Anywhere, `cron` can start the same two commands from the Pyrite folder, such as `15 5 * * * cd ~/pyrite && .venv/bin/python tools/pyrite.py sweep`.
 
 How much the run does, and which model does it, are set under **Settings** on the dashboard, in **Daily run** and **Claude**, or in `search.toml`: `triage_per_day` and `tailor_per_day` under `[run]`, and `model` and `effort` under `[claude]`. Without a `[claude]` line, Claude Code uses its own default for it.
 
