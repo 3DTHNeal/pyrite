@@ -129,10 +129,11 @@ class Steps(support.ProfileSection):
 
     def test_each_section_lives_in_its_own_module_and_registers_only_itself(self):
         # A section with an editor is a file under sections/ named for it: its drafter and its view part are there, so
-        # two branches that each add one share no line but their STEPS entries.
+        # two branches that each add one share no line but their STEPS entries. A section that only shows what it
+        # finds, such as Coverage by role, has a view part and no drafter.
         folder = Path(steps.__file__).parent / "sections"
         modules = {path.stem for path in folder.glob("*.py") if path.stem != "__init__"}
-        self.assertEqual(modules, set(steps.DRAFTERS))
+        self.assertEqual(modules, set(steps.DRAFTERS) | set(steps.VIEW_PARTS))
         for step, func in steps.DRAFTERS.items():
             self.assertEqual(func.__module__, f"pyrite.sections.{step}", step)
         for step, func in steps.VIEW_PARTS.items():

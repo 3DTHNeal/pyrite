@@ -32,6 +32,16 @@ This section edits the themed sections of `facts.md` a fact at a time, keeping a
 
 A fact's id, which a draft cites it by (see [Binding numbers to facts](assay.md#binding-numbers-to-facts)), shows beside it as `#id` and stays with it when you change its wording. **Give every fact an id** adds one to each fact that has none, made from its first words, when you save; that turns binding on. Once your facts use ids, a fact you add here gets one too, and **Needs you** names any fact still without one, since a draft can't cite it.
 
+### Import facts
+
+Claude drafts fact lines from a resume or cover letter you already have. Paste it, or pick it as a .docx, PDF or .txt file, which is read to text on this computer as [Start from the resume you have](#your-profile) reads one. Claude gets only that text, fenced as data, and the names of your fact sections. It runs with no tools at all, from an empty folder outside your workspace, so it can't read or change a file. It must hand back one JSON object in a fixed shape, and an answer of any other shape is refused whole: nothing is shown, and the run counts as failed. Each line it proposes must quote, word for word, the words of your document it rests on, and may say no more than that quote: a number, name or specialist term the quote doesn't have, a quote of under three words, or a line sharing few of its words with its quote, and it's left out. So is a line whose quote isn't in your document, that can't be one line of `facts.md`, or that your facts already have, and the section says how many were.
+
+Each suggestion shows its quote. **Keep** it as it is or edited into your own words, under the section you choose, or **Drop** it. The kept lines go through the usual save, with the diff first and History after, each with an id when your facts already use them (see [Binding numbers to facts](assay.md#binding-numbers-to-facts)), and a line that names something on Off limits is pointed out first. Nothing is written until you save, and the document isn't kept. Each run is counted under **Importing facts** on the [Claude usage](schedule.md#claude-usage) panel.
+
+### Interview me
+
+A short interview about one role from your Timeline, or one kind of work such as hiring: six questions on what you built, how big it was, the number that shows it worked, the tools you used yourself, what you led, and what colleagues came to you for. Answer what you can and skip the rest. Claude turns your answers into fact lines in your own words, under the same rules as Import facts: no tools, the fixed JSON shape, and a word-for-word quote from your answers for every line, or it's left out. You keep, edit or drop each, and nothing is saved until you save. Your answers aren't kept. Each run is counted under **Interview me** on the Claude usage panel.
+
 ### Off limits
 
 This section lists what drafts must never mention and what you haven't done. **Block it** adds a line to "Do not use" or "Unsupported" in `facts.md` and a pattern to `forbidden` or `unsupported` under `[guard]`, written to catch plurals, hyphens and spacing. A capitalized name under "Do not use" is blocked by name even with no pattern, and the section lists those. A name that your sources also state as fact can't be blocked that way, so it's named with a button to add a pattern. **Test a sentence** shows how the assay reads any sentence, including when a denial makes a claim acceptable. **Advanced** shows and edits the patterns themselves. Taking anything off asks for a code.
@@ -40,11 +50,19 @@ This section lists what drafts must never mention and what you haven't done. **B
 
 This section shows `approved-terms.txt` a term at a time, under the comments that group them. Taking a term off saves straight away; approving one asks for a code.
 
+### Blocked words
+
+When the fact check blocks a resume for a word none of your sources has, each finish logs the words it blocked on that job's timeline, as **The assay blocked terms**, since the daily run's retries replace a draft's latest check result. Checking the same draft again logs nothing new. **Blocked words** gathers them across every draft, a row a word, the one blocked most often first, with the jobs it was blocked in.
+
+- **It's true of me** adds the word to `approved-terms.txt` through the usual save, which asks for a code, as approving one under Skills and terms does. Only a word the list shows can be approved here.
+- **Leave it blocked** stops listing it and changes no file the assay reads, so drafts go on being blocked for it. **Left blocked** lists those, with **List it again**.
+- A word leaves the list once your sources have it, whether you approved it or wrote it into `facts.md`. A cover letter's unfamiliar words only warn, so they aren't listed.
+
 ### Gaps to answer
 
 You may have done something you never thought to put in `facts.md`, and then every draft for a job that asks for it says you haven't. Each tailored draft's `notes.md` lists its gaps, numbered, under **Gaps to prepare for**. **Gaps to answer** on the Profile tab reads those lists in every application's folder, groups the ones that name the same requirement, and asks about the ones that keep coming up, most often raised first. No AI is involved: gaps are grouped by their words, so each question shows what every application's notes said and you can see a group is one question before you answer it.
 
-- **Yes, I've done this** asks for the fact in your own words and the section of `facts.md` it goes in, made if it isn't there. Write what you did, where, and a number if there is one, since a vague yes can't become a bullet. It's added as the Achievements section adds a fact, and a fact that names something on Off limits is pointed out first.
+- **Yes, I've done this** asks for the fact in your own words and the section of `facts.md` it goes in, made if it isn't there. Write what you did, where, and a number if there is one, since a vague yes can't become a bullet. It's added as the Achievements section adds a fact, with an id when your facts already use them, and a fact that names something on Off limits is pointed out first.
 - **No, I haven't** adds a line under "Unsupported" in `facts.md`, in the gap's words or yours, so drafts stop guessing and say so plainly. That only tightens the check, so it needs no code. To have the assay block it as a claim too, add it on Off limits.
 - **Doesn't apply** is for a gap that's a decision rather than a fact, such as travel, or one your facts already cover. It stops asking and changes no file. **Not now** leaves it.
 - A gap raised by one application is listed only when you ask. One that's already under "Unsupported", or that every application's notes call settled, isn't asked. One whose words match a line in your facts says so, since drafts written before that line was added didn't have it.
@@ -52,6 +70,10 @@ You may have done something you never thought to put in `facts.md`, and then eve
 - Each draft you haven't sent whose notes list a gap you answer gets a **Rework** item on the to-do list, since it was written without your answer: use **Refresh resume** or **Tailor this one first**, or **Got it** to keep it as it is. The item goes once its resume is rewritten after the answer. Sent applications are records and aren't flagged. Once a gap comes up in three applications or more, the to-do list has a **Gaps to answer** item that opens this section.
 
 `pyrite gaps` lists the same questions in a terminal and `pyrite gaps answer` answers one, as [Common commands](commands.md) shows.
+
+### Coverage by role
+
+For each kind of role under Roles you want, what its postings of the last 90 days ask for and how much of your fact bank speaks to it. What a posting asks for is read with the skill terms under `[scoring]` `keywords`, the patterns that score it, and a fact speaks to a term when its line matches the pattern. Each kind of role reads its 300 most recent postings, and shows the share of what they ask for that two or more fact lines back, weighted by how many postings ask, and its **thin** terms: those asked for that one fact line or none backs, the most asked first. **Everything asked** lists every term with how many postings ask and which sections back it. No AI is involved and nothing is written. A thin term that's true of you is worth a fact under Achievements; one that isn't is better left, since the fact check stops drafts claiming it either way.
 
 ### Master resume
 

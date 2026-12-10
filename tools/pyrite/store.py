@@ -503,6 +503,17 @@ class Unusable(sqlite3.DatabaseError):
     """A database file Pyrite can't open or can't write. `str()` says which, and what to do, in plain words."""
 
 
+def reader(path: Path | None = None) -> sqlite3.Connection | None:
+    """The database opened to read only, for a page that shows what it holds: no schema to set up and no write, so it
+    never waits on a run that's writing, and None when there's no database yet. The caller closes it."""
+    path = path or DB_PATH
+    if not path.is_file():
+        return None
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
 def connect(path: Path | None = None) -> sqlite3.Connection:
     path = path or DB_PATH
     path.parent.mkdir(parents=True, exist_ok=True)

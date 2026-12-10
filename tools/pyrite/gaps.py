@@ -260,7 +260,7 @@ def _unsupported(facts: str) -> list[str]:
 
 def _fact_lines(facts: str) -> list[str]:
     doc = factsdoc.Doc(facts)
-    return [item.text for section in doc.sections() if section.kind == "facts" for item in doc.items(section)]
+    return [factsdoc.split_id(item.text)[0] for section in doc.sections() if section.kind == "facts" for item in doc.items(section)]
 
 
 def tokenized(lines: list[str]) -> list[tuple[str, frozenset[str]]]:
@@ -371,6 +371,10 @@ def apply(facts: str, answer: str, text: str, section: str = "") -> str:
         if factsdoc.Section(title, 0, 0).kind != "facts":
             raise ValueError(f"“{title}” would read as a section that approves nothing or holds your details. "
                              "Choose a section of facts.")
+        # Once the bank cites facts by id, a new fact gets one, as Achievements gives one, so a draft can cite it.
+        taken = factsdoc.ids_in(facts)
+        if taken and not factsdoc.split_id(text)[1]:
+            text = f"{text} {{#{factsdoc.new_id(text, taken)}}}"
         home = next((s for s in doc.sections() if s.title.lower() == title.lower()), None)
         if home is None:
             doc.add_section(title, [text])
@@ -398,7 +402,9 @@ def _added(before: str, after: str, text: str, unsupported: bool) -> bool:
 
     def count(facts: str) -> int:
         doc = factsdoc.Doc(facts)
-        return sum(item.text.strip() == text for section in doc.sections() if where(section) for item in doc.items(section))
+        # A fact's id, given when the bank uses ids, isn't part of what was answered.
+        return sum(factsdoc.split_id(item.text.strip())[0] == text for section in doc.sections() if where(section)
+                   for item in doc.items(section))
     return count(after) > count(before)
 
 

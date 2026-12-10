@@ -9,12 +9,14 @@ import difflib
 import hashlib
 import json
 import re
+import sqlite3
 import tomllib
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
+from . import backup, blocked, coverage, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
 
 # What may be written, by key. The paths are fixed here and never come from a request.
 FILES = {
@@ -58,6 +60,20 @@ STEPS: tuple[dict[str, Any], ...] = (
      "meanwhile": "By hand: the themed sections of profile/facts.md, one fact to a line.",
      "why": "Drafts may only claim what's here. A strong list is the biggest single thing you can do for draft quality.",
      "writes": ("facts.md › your themed sections", "run-notes.md › emphasis and wording rules")},
+    {"id": "import_facts", "group": "About you", "label": "Import facts", "required": False, "fallback": None,
+     "files": ("facts",),
+     "meanwhile": "By hand: copy what you can back up from your old resumes and letters into the themed sections of "
+                  "profile/facts.md, one fact to a line.",
+     "why": "Claude drafts fact lines from resumes and letters you already have. You keep, edit or drop each one, and "
+            "nothing is saved until you save.",
+     "writes": ("facts.md › the sections you choose",)},
+    {"id": "interview", "group": "About you", "label": "Interview me", "required": False, "fallback": None,
+     "files": ("facts",),
+     "meanwhile": "By hand: answer the questions for one role in a text editor and turn each answer into a line of "
+                  "profile/facts.md.",
+     "why": "A few questions about one role or kind of work, which Claude turns into fact lines in your own words for "
+            "you to keep, edit or drop.",
+     "writes": ("facts.md › the sections you choose",)},
     {"id": "offlimits", "group": "About you", "label": "Off limits", "required": False, "fallback": "facts",
      "files": ("facts", "config"),
      "meanwhile": "By hand: Do not use and Unsupported in profile/facts.md, and the patterns under [guard] in "
@@ -69,12 +85,26 @@ STEPS: tuple[dict[str, Any], ...] = (
      "meanwhile": "By hand: profile/approved-terms.txt, one term to a line.",
      "why": "Specialist words a draft may use. Pyrite blocks unfamiliar ones until you say they're true of you.",
      "writes": ("approved-terms.txt",)},
+    {"id": "blocked", "group": "About you", "label": "Blocked words", "required": False, "fallback": None,
+     "files": ("terms",),
+     "meanwhile": "By hand: add a term that's true of you to profile/approved-terms.txt. Each job's timeline names the "
+                  "terms the assay blocked in it.",
+     "why": "Words the fact check blocked in your drafts because no source has them. Approve the ones that are true "
+            "of you, so later drafts may use them, and leave the rest blocked.",
+     "writes": ("approved-terms.txt",)},
     {"id": "gaps", "group": "About you", "label": "Gaps to answer", "required": False, "fallback": None,
      "files": ("facts",),
      "meanwhile": "In a terminal: `pyrite gaps` asks the same questions.",
      "why": "Requirements your drafts keep calling gaps. You may have done some of them: a yes adds a fact, and a no "
             "goes under Unsupported, so drafts stop guessing either way.",
      "writes": ("facts.md › a section of facts, or Unsupported", "data/gap-answers.json › which questions you've answered")},
+    {"id": "coverage", "group": "About you", "label": "Coverage by role", "required": False, "fallback": None,
+     "files": (),
+     "meanwhile": "Compare the skill terms under [scoring] keywords in profile/search.toml with the lines of "
+                  "profile/facts.md.",
+     "why": "For each kind of role you want, what its postings ask for and how much of your fact bank speaks to it. "
+            "A thin spot that's true of you is worth a fact.",
+     "writes": ()},
     {"id": "masters", "group": "About you", "label": "Master resume", "required": True, "fallback": None,
      "files": ("resume", "letter"),
      "meanwhile": "By hand: profile/resume.md and profile/cover-letter.md in any text editor.",
@@ -318,7 +348,11 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "achievements": (facts > 0, f"{_plural(facts, 'fact')} in {_plural(themes, 'section')}" if facts else "No facts yet"),
         "offlimits": (bool(never or not_done), f"{never} never mentioned, {not_done} not done"),
         "skills": (terms > 0, f"{_plural(terms, 'approved term')}" if terms else "No approved terms"),
+        "import_facts": (True, "From resumes and letters you have"),
+        "interview": (True, "A few questions about one role"),
+        "blocked": _blocked_summary(cfg),
         "gaps": (True, _questions(found or gaps.view())),
+        "coverage": _coverage_summary(cfg, texts["facts"]),
         "masters": (has_master, master),
         "roles": (bool(tracks), roles_summary(tracks)),
         "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
@@ -329,6 +363,35 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "schedule": _schedule_summary(cfg),
         "workspace": _workspace_summary(),
     }
+
+
+def _blocked_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
+    """How many words the assay blocked that are still waiting for a yes or a no. None waiting counts as set."""
+    try:
+        conn = store.reader()
+        if conn is None:
+            return True, "Nothing waiting"
+        with closing(conn):
+            waiting = len(blocked.inbox(conn, cfg))
+    except sqlite3.Error:
+        return True, "Can't read the database"
+    return True, f"{_plural(waiting, 'word')} to look at" if waiting else "Nothing waiting"
+
+
+def _coverage_summary(cfg: dict[str, Any], facts: str) -> tuple[bool, str]:
+    """The track whose postings the fact bank backs least, by share. Only a summary: there's nothing to set."""
+    try:
+        conn = store.reader()
+        if conn is None:
+            return True, "No postings to compare yet"
+        with closing(conn):
+            rows = [row for row in coverage.by_track(conn, cfg, facts) if row["pct"] is not None]
+    except sqlite3.Error:
+        return True, "Can't read the database"
+    if not rows:
+        return True, "No postings to compare yet"
+    low = min(rows, key=lambda row: row["pct"])
+    return True, f"{low['track']}: {low['pct']}% backed" if len(rows) == 1 else f"Lowest: {low['track']}, {low['pct']}% backed"
 
 
 def _schedule_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
