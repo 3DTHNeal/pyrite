@@ -2489,7 +2489,8 @@ function frozenBlock(job) {
     h("p", {}, changed.length
       ? `${changed.join(", ")} no longer match the copy kept when you applied. The sent copies below are the record; the files in the folder are not what the company has.`
       : links.length ? "The copies below are what went out. The folder's documents aren't rebuilt or refreshed any more; a new application gets a new job."
-        : "No copy of the sent documents is on record for this job, so the folder's files may not match what the company has."),
+        : !job.app_folder ? "It has no application folder, so Pyrite has no copy of what was sent."
+          : "No copy of the sent documents is on record for this job, so the folder's files may not match what the company has."),
     known.length ? h("p", { class: "muted" }, `${known.join(", ")} changed after sending, and you said that's fine. The sent copies are still the record.`) : null,
     gotIt ? h("div", { class: "row" }, gotIt) : null,
     links.length ? h("div", { class: "row" }, links) : null);
@@ -2914,9 +2915,11 @@ async function startPrep(job) {
   }
 }
 
+// Shown on any job you've heard back from. One it can't be written for, such as one with no folder, is greyed with why.
 function prepButton(job) {
   if (!job.can_prep) return null;
-  return h("button", { class: "btn", type: "button", disabled: prepping(job) || inDemo(), title: demoTitle(), onclick: () => startPrep(job) },
+  return h("button", { class: "btn", type: "button", disabled: prepping(job) || inDemo() || Boolean(job.prep_blocked),
+    title: job.prep_blocked || demoTitle(), onclick: () => startPrep(job) },
     prepping(job) ? "Writing interview prep…" : job.prep_file ? "Redo interview prep" : "Interview prep");
 }
 
@@ -3137,7 +3140,7 @@ async function openJob(id, list, advance = false) {
     job.freshness_reasons.length ? h("div", {}, h("h3", {}, `Why its priority is ${job.rank}`), h("p", { class: "muted" }, [`Score ${job.score}`, ...job.freshness_reasons].join(" · "))) : null,
     job.description ? h("div", {}, h("h3", {}, "Posting"), h("div", { class: "prose" }, job.description)) : null,
     h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-      h("time", {}, shortDate(e.ts)), eventName(e.kind), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
+      h("time", {}, shortDate(e.ts)), eventName(e), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
   );
   $("drawer").hidden = false;
   $("scrim").hidden = false;
@@ -3222,23 +3225,8 @@ const statusName = (status) => {
   return status === "new" ? "Prospect" : capitalized(String(status || "").replaceAll("_", " "));
 };
 
-// What each kind of event in a job's timeline was, in words. A move to a status says it by the name the rail and the
-// board use. A kind not here yet reads as its own name, without the underscores.
-const EVENT_NAMES = {
-  new: "Back among prospects", found: "Found", shortlisted: "Picked to tailor", needs_fix: "Needs a fix", ready: "Ready to send",
-  applied: "Applied", responded: "Replied", interviewing: "Interviewing", offer: "Offer", accepted: "Accepted",
-  rejected: "Rejected", ghosted: "Ghosted", withdrawn: "Withdrew", passed: "Passed", closed: "Closed",
-  sent_copy: "Kept a copy of what was sent", sent_changes_acknowledged: "Said the changed files are fine",
-  reply_detected: "Possible reply in your mail", reply_dismissed: "Dismissed a possible reply", reached_out: "Reached out",
-  tailor_requested: "Asked to tailor it next", reposted: "Reposted", redated: "Re-dated", linked: "Linked to the live posting",
-  posting_down: "Posting came down", offer_terms: "Offer terms", next_action: "Next step", fill_sheet: "Wrote the fill sheet",
-  polished: "Polished", profile_change_accepted: "Took a change to your profile", profile_changed: "Profile changed during a run",
-  refresh_started: "Rewrite started", refresh_done: "Rewrote the resume", refresh_failed: "Rewrite failed",
-  prep_started: "Interview prep started", prep_done: "Interview prep written", prep_failed: "Interview prep failed",
-  autofill_started: "Autofill started", autofill_done: "Autofill done", autofill_failed: "Autofill failed",
-  gap_answered: "Answered a gap", gap_seen: "Kept the draft after a gap", work_search: "Work search record",
-};
-const eventName = (kind) => EVENT_NAMES[kind] || capitalized(String(kind || "").replaceAll("_", " "));
+// What an event in a job's timeline was, in words: the server sends each with its label, from words.EVENT_NAMES.
+const eventName = (e) => e.label || capitalized(String(e.kind || "").replaceAll("_", " "));
 
 // Everything the box can go to. A button the top bar can't press now, such as a run that's going, is left out.
 function paletteEntries() {
@@ -3516,6 +3504,14 @@ function industrySummary(industry) {
   ].filter(Boolean).join(" · ");
 }
 
+// Where the Industries tab's numbers are for, each place said as its own, since a metro's name has a comma in it:
+// " in Springfield, IL, in Illinois and in the United States". Empty when there's none.
+function industriesPlace(m) {
+  const places = [m.metro, m.state, m.us ? "the United States" : null].filter(Boolean).map((place) => `in ${place}`);
+  if (!places.length) return "";
+  return ` ${places.length > 1 ? `${places.slice(0, -1).join(", ")} and ${places[places.length - 1]}` : places[0]}`;
+}
+
 function renderIndustries() {
   const data = industryData;
   const view = $("industries-view");
@@ -3523,10 +3519,10 @@ function renderIndustries() {
     return fill(view, h("p", { class: "muted" }, "You don't follow any industries yet. Add them under Settings, in Cities and industries, and they'll show here."));
   }
   const m = data.market;
-  const place = [m.metro, m.state, m.us ? "the United States" : null].filter(Boolean).join(", ");
+  const place = industriesPlace(m);
   fill(view,
     h("div", { class: "settings-intro" },
-      h("p", { class: "muted" }, `How each industry you follow is doing${place ? ` in ${place}` : ""}: what Pyrite has seen, the official employment numbers, and an outlook Claude researches when you ask.`),
+      h("p", { class: "muted" }, `How each industry you follow is doing${place}: what Pyrite has seen, the official employment numbers, and an outlook Claude researches when you ask.`),
       h("button", { class: "btn", type: "button", onclick: loadIndustries }, "Reload")),
     data.problems.map((problem) => h("p", { class: "alert" }, problem)),
     m.us && !m.metro && !m.state ? h("p", { class: "muted" }, "To see local numbers beside the national ones, add your state and metro area under [market] in profile/search.toml.") : null,

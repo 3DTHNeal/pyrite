@@ -1,7 +1,9 @@
 """Small things from walks of the tools, end to end: the words the dashboard and the commands use, and where they lead.
 Each class names the issue its checklist came from."""
+import argparse
 import contextlib
 import io
+import json
 import tempfile
 import threading
 import unittest
@@ -10,9 +12,11 @@ from datetime import date
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import support
 from support import CFG, Base
 
-from pyrite import checks, cli, demo, profile, server, store, words, worksearch
+from pyrite import checks, cli, demo, profile, server, store, words, worksearch, workspace
+from pyrite import score as scoring
 
 
 class Terminal(io.StringIO):
@@ -120,13 +124,10 @@ class PanelWords204(Dashboard):
             with self.subTest(said=said):
                 self.assertNotIn("_", said)
                 self.assertNotIn(said, ("responded", "shortlisted", "ready", "reply detected", "sent copy", "needs fix"))
-        names = self.js("""() => ['responded', 'shortlisted', 'needs_fix', 'ready', 'reply_detected', 'sent_copy',
-                                  'refresh_failed', 'something_new'].map(eventName)""")
-        self.assertEqual(names[:4], ["Replied", "Picked to tailor", "Needs a fix", "Ready to send"])
-        self.assertEqual(names[4:6], ["Possible reply in your mail", "Kept a copy of what was sent"])
-        self.assertEqual(names[6], "Rewrite failed")
-        # One the page doesn't know yet still reads as words.
-        self.assertEqual(names[7], "Something new")
+        self.assertIn("Replied", kinds)
+        # One the page has no label for still reads as words.
+        self.assertEqual(self.js("() => eventName({ kind: 'something_new' })"), "Something new")
+
 
     def test_a_possible_replys_date_is_local_and_the_rest_stays_as_stored(self):
         # This year's, so the date is written without one, as every other date this year is.
@@ -164,6 +165,15 @@ class PanelWords204(Dashboard):
         self.assertIn("Sent with drafter 1. What was sent is the record, so it isn't rebuilt.", said[1])
         self.assertNotIn("drafter", said[2])
 
+
+class EventNames204(unittest.TestCase):
+    def test_each_event_kind_pyrite_writes_has_words(self):
+        names = [words.event_name(kind) for kind in ("responded", "shortlisted", "needs_fix", "ready", "reply_detected",
+                                                     "sent_copy", "refresh_failed", "something_new")]
+        self.assertEqual(names, ["Replied", "Picked to tailor", "Needs a fix", "Ready to send", "Possible reply in your mail",
+                                 "Kept a copy of what was sent", "Rewrite failed", "Something new"])
+        for status in store.STATUSES:
+            self.assertIn(status, words.EVENT_NAMES)
 
 class Drafter204(unittest.TestCase):
     def test_older_drafters_are_those_not_current(self):
@@ -224,6 +234,142 @@ class CommandLine204(Command):
         _, out, _ = self.command("status", "--help")
         for name in ("responded", "replied", "shortlisted", "tailoring", "waiting", "prospect"):
             self.assertIn(name, out)
+
+
+# ---- #185, from a second walk of the tools ----
+
+class Ages185(unittest.TestCase):
+    def test_a_postings_age_says_today_and_yesterday(self):
+        today = date(2026, 12, 10)
+        said = {}
+        for days in (0, 1, 2, 30):
+            posted = date.fromordinal(today.toordinal() - days).isoformat()
+            reasons = scoring.freshness({"posted_at": posted, "source_key": "manual"}, CFG, today)["freshness_reasons"]
+            said[days] = reasons[0].rsplit(" ", 1)[0]
+        self.assertEqual(said, {0: "Posted today", 1: "Posted yesterday", 2: "Posted 2 days ago", 30: "Posted 30 days ago"})
+
+
+class Panel185(Dashboard):
+    def test_a_job_applied_without_a_folder_says_pyrite_has_no_copy(self):
+        said = self.js("""() => frozenBlock({ frozen: true, applied_at: new Date().toISOString(), app_folder: '',
+                                              changed_after_sending: [], sent_files: [], acknowledged_changes: [] }).textContent""")
+        self.assertIn("Pyrite has no copy of what was sent", said)
+        self.assertNotIn("folder's files", said)
+        with_folder = self.js("""() => frozenBlock({ frozen: true, applied_at: new Date().toISOString(), app_folder: 'applications/x',
+                                                    changed_after_sending: [], sent_files: [], acknowledged_changes: [] }).textContent""")
+        self.assertIn("the folder's files may not match", with_folder)
+
+    def test_interview_prep_is_greyed_with_its_reason_for_a_job_with_no_folder(self):
+        button = self.js("""() => { const b = prepButton({ can_prep: true, prep_blocked: 'No folder here.', prep: null });
+                                    return [b.disabled, b.title]; }""")
+        self.assertEqual(button, [True, "No folder here."])
+        self.assertEqual(self.js("() => prepButton({ can_prep: true, prep_blocked: '', prep: null }).title"), self.js("() => demoTitle() || ''"))
+
+    def test_industries_name_each_place_as_its_own(self):
+        said = self.js("""() => [industriesPlace({ metro: 'Springfield, IL', state: 'Illinois', us: true }),
+                                 industriesPlace({ metro: '', state: 'Illinois', us: true }),
+                                 industriesPlace({ metro: '', state: '', us: true }),
+                                 industriesPlace({ metro: '', state: '', us: false })]""")
+        self.assertEqual(said, [" in Springfield, IL, in Illinois and in the United States", " in Illinois and in the United States",
+                                " in the United States", ""])
+
+    def test_the_pipeline_fits_a_laptops_window(self):
+        for width in (1280, 1366, 1440, 1536):
+            with self.subTest(width=width):
+                page = self.context.new_page()
+                try:
+                    page.set_viewport_size({"width": width, "height": 800})
+                    page.goto(f"{self.base}/#pipeline")
+                    page.wait_for_selector("#board .column")
+                    found = page.evaluate("""() => { const b = document.getElementById('board');
+                      const right = b.getBoundingClientRect().right;
+                      return { over: b.scrollWidth - b.clientWidth,
+                               rows: new Set([...b.querySelectorAll('.column')].map((c) => Math.round(c.getBoundingClientRect().top))).size,
+                               clipped: [...b.querySelectorAll('.column h3')].filter((h) => h.scrollWidth > h.clientWidth + 1).length,
+                               beyond: [...b.querySelectorAll('.column')].filter((c) => c.getBoundingClientRect().right > right + 1).length }; }""")
+                finally:
+                    page.close()
+                self.assertEqual(found, {"over": 0, "rows": 1, "clipped": 0, "beyond": 0})
+
+
+class Prep185(Base):
+    def test_prep_says_why_it_cant_run_on_a_job_with_no_folder(self):
+        job = self.add(status="responded", applied_at=store.now())
+        detail = server.job_detail(self.conn, job, CFG)
+        self.assertTrue(detail["can_prep"])
+        self.assertIn("no application folder", detail["prep_blocked"])
+        rel = support.MODEL.relative_to(store.ROOT).as_posix()
+        other = self.add(source_id="2", status="responded", applied_at=store.now(), app_folder=rel)
+        self.assertEqual(server.job_detail(self.conn, other, CFG)["prep_blocked"], "")
+
+
+class CommandLine185(Command):
+    def test_every_option_of_every_command_says_what_it_is(self):
+        parser = cli.build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        missing = [f"{name} {action.dest}" for name, command in sub.choices.items() if name not in cli.HIDDEN_COMMANDS
+                   for action in command._actions if not isinstance(action, argparse._HelpAction) and not action.help]
+        self.assertEqual(missing, [])
+
+    def test_the_first_applied_says_what_it_kept_and_when_to_follow_up(self):
+        job = self.add(status="ready", title="Firmware Lead")
+        self.conn.commit()
+        code, out, err = self.command("status", str(job), "applied")
+        self.assertIn(code, (0, None), err)
+        follow = store.get_job(self.conn, job)["next_action_date"]
+        self.assertEqual(out.strip(), f"{job} Acme - Firmware Lead: applied. It has no application folder, so Pyrite has no copy of "
+                                      f"what was sent. Follow up on {follow}.")
+        code, out, err = self.command("status", str(job), "replied")
+        self.assertEqual(out.strip(), f"{job} Acme - Firmware Lead: replied.")
+
+    def test_queue_on_a_terminal_doesnt_call_a_posting_new_beside_its_age(self):
+        said = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": 2, "is_new": True, "fit": "good"})
+        self.assertEqual(said, "  #4 Acme, Lead. Score 60; posted 2 days ago; fit good.")
+        undated = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": None, "is_new": True})
+        self.assertEqual(undated, "  #4 Acme, Lead. Score 60; posted recently.")
+
+    def test_job_on_a_terminal_reads_as_words_with_its_timeline(self):
+        job = self.add(source_id="one", title="Lead\x1b[2J", location="Madison, WI", url="https://example.com/1",
+                       description="Real text.\x1b[2J", score=60, fit="good", fit_reason="Close.", notes="Ask about travel.",
+                       next_action="Call back", next_action_date="2026-12-20")
+        store.set_status(self.conn, job, "shortlisted", "Triage good: Close.")
+        self.conn.commit()
+        code, said, err = self.command("job", str(job), terminal=True)
+        self.assertNotIn("untrusted_posting", said)
+        self.assertNotIn("\x1b", said)
+        self.assertTrue(said.startswith(f"Job {job}: Lead[2J at Acme\nMadison, WI\nhttps://example.com/1\n"), said)
+        self.assertIn("Being tailored, score 60.", said)
+        self.assertIn("Fit good: Close.", said)
+        self.assertIn("Next: Call back on 2026-12-20.", said)
+        self.assertIn("Notes: Ask about travel.", said)
+        self.assertIn("\nReal text.[2J\n", said)
+        self.assertRegex(said, r"Timeline:\n  \d{4}-\d{2}-\d{2}  Picked to tailor: Triage good: Close\.")
+        # Piped, it's the fenced JSON as before.
+        self.assertIn("untrusted_posting", json.loads(self.command("job", str(job))[1]))
+
+
+class Init185(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "search"
+        (self.folder / "profile").mkdir(parents=True)
+        (self.folder / "profile" / "search.toml").write_text("", encoding="utf-8")
+        self.pointer = Path(tmp.name) / ".pyrite-home"
+        for patch in (mock.patch.object(store, "HOME_POINTER", self.pointer), mock.patch.dict("os.environ", {"PYRITE_HOME": ""})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_folder_with_a_profile_offers_use(self):
+        with self.assertRaises(workspace.Refused) as refused:
+            workspace.create(str(self.folder), "Sam Doe")
+        self.assertIn("--use", str(refused.exception))
+        self.assertFalse(self.pointer.exists())
+
+    def test_use_points_pyrite_at_a_folder_that_has_a_profile(self):
+        told = workspace.create(str(self.folder), "", use=True)
+        self.assertEqual(self.pointer.read_text(encoding="utf-8").strip(), str(self.folder.resolve()))
+        self.assertIn(f"Pointed Pyrite at it in {self.pointer}.", told)
 
 
 if __name__ == "__main__":

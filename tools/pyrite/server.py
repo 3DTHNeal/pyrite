@@ -897,9 +897,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)
     job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"])
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
-    # Offered even without an application folder, so the button can say what's missing.
+    # Offered on any job you've heard back from. Without a resume to write from it's greyed, saying why.
     job["can_prep"] = job["status"] in prep.PREPPABLE
-    job["events"] =[dict(r) for r in conn.execute(
+    job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
+    # Each with what it was in words, for the panel's timeline.
+    job["events"] = [{**dict(r), "label": words.event_name(r["kind"])} for r in conn.execute(
         "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != ? ORDER BY id DESC", (job_id, SEEN)
     )]
     job["notes_md"] = ""

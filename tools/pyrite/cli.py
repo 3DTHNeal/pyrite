@@ -276,9 +276,10 @@ def cmd_job(args, conn):
         # The fenced block goes inside the JSON whole, markers and all, so stdout is one document a script can parse.
         _print_json({**job, "untrusted_posting": claude_code.posting_block(board, description)})
         return
-    # On a terminal too, what the board supplied stays inside the fence, and it can't send the terminal control codes.
-    print(words.job(job))
-    print("\n" + words.plain(claude_code.posting_block(board, description)))
+    # On a terminal, for a person: words, with what the board supplied made safe to print. The daily run reads the JSON.
+    events = [{"day": _local_day(row["ts"]), "kind": row["kind"], "detail": row["detail"]} for row in conn.execute(
+        "SELECT ts, kind, detail FROM events WHERE job_id = ? AND kind != 'seen' ORDER BY id", (args.id,))]
+    print(words.job({**job, **board}, description, events))
 
 
 def apply_triage(conn, job_id: int, fit: str, reason: str) -> None:
@@ -924,7 +925,17 @@ def cmd_status(args, conn):
                  f"`pyrite status {args.id} applied` reopens it as sent. {SECOND_APPLICATION}")
     set_status(conn, args.id, args.status, args.note, cfg["run"]["follow_up_days"])
     conn.commit()
-    print(f"{args.id} -> {args.status}")
+    after = get_job(conn, args.id)
+    said = f"{args.id} {words.plain(job['company'])} - {words.plain(job['title'])}: {STATUS_SAID.get(args.status, args.status)}."
+    if args.status == "applied" and not job["applied_at"]:
+        # The first applied keeps a copy of what was sent, as I applied does, or finds nothing to keep.
+        kept = json.loads(after["sent_files"] or "{}")
+        said += (f" Kept a read-only copy of {words.plural(len(kept), 'document')} in {store.SENT_FOLDER}/." if kept
+                 else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
+                 else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
+    if args.status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
+        said += f" Follow up on {after['next_action_date']}."
+    print(said)
 
 
 @_with_db
@@ -1166,7 +1177,7 @@ def cmd_where(args):
 def cmd_init(args):
     """Make a new workspace from the example's profile, and point this copy of Pyrite at it."""
     try:
-        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git)
+        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git, use=args.use)
     except workspace.Refused as err:
         sys.exit(str(err))
     for line in told:
@@ -1365,6 +1376,8 @@ PORT = _whole_number(1, 65535)
 # The statuses `pyrite status` sets. Ready and needs_fix come only from the fact checker, through `finish`.
 SETTABLE = [status for status in STATUSES if status not in store.CHECKER_ONLY]
 # The dashboard's names for the stages whose own names differ, as its board and its addresses write them.
+# What `pyrite status` says it moved a job to, where the dashboard's word reads better than Pyrite's own.
+STATUS_SAID = {"responded": "replied", "new": "back among prospects"}
 STATUS_NAMES = {"prospect": "new", "tailoring": "shortlisted", "being-tailored": "shortlisted", "waiting": "applied",
                 "replied": "responded"}
 
@@ -1421,8 +1434,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("triage", "record a fit judgment")
     p.add_argument("id", type=int, help=JOB_ID)
-    p.add_argument("--fit", required=True, choices=["strong", "good", "stretch", "skip"])
-    p.add_argument("--reason", required=True)
+    p.add_argument("--fit", required=True, choices=["strong", "good", "stretch", "skip"],
+                   help="how well it fits: strong or good shortlists it to tailor, stretch waits for you to pick it, skip passes on it")
+    p.add_argument("--reason", required=True, help="why, in a sentence, in quotes. It shows on the job's panel")
     p.set_defaults(func=cmd_triage)
 
     p = command("folder", "create an application folder",
@@ -1643,6 +1657,8 @@ def build_parser() -> argparse.ArgumentParser:
                                                         "instead of copying the fictional example's")
     p.add_argument("--git", action="store_true", help="make the workspace a private git repository of its own, with a .gitignore. "
                                                       "Never adds a remote. On the workspace in use, does only this")
+    p.add_argument("--use", action="store_true", help="for a folder that's already a workspace: point Pyrite at it, "
+                                                      "as making one does, instead of making it")
     p.set_defaults(func=cmd_init)
     p = command("import-resume", "draft your master resume in Pyrite's form from a .docx, .pdf or .txt resume, "
                                              "for you to correct. Prints it unless you --save it")
@@ -1657,7 +1673,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("demo", "serve the fictional example, without touching your own data")
     # Checked here, before the demo reloads the example's database for a server that couldn't start.
-    p.add_argument("--port", type=PORT, default=8788)
+    p.add_argument("--port", type=PORT, default=8788, help="the port to serve it on (8788), apart from your own dashboard's")
     p.set_defaults(func=cmd_demo)
 
     p = command("help", "explain one command, or list them all")

@@ -181,7 +181,8 @@ def freshness(job: dict[str, Any], cfg: dict[str, Any], today: date, swept_at: s
     points = 0
     if age is not None:
         points = next((p for limit, p in rules["age_points"] if age <= limit), rules["older_points"])
-        reasons.append(f"Posted {age} days ago {points:+d}")
+        when = "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago"
+        reasons.append(f"Posted {when} {points:+d}")
     penalty = min(reposts * rules["repost_penalty"] + redates * rules["redate_penalty"], rules["max_penalty"])
     if penalty:
         reasons.append(f"Reposted {reposts}, re-dated {redates} -{penalty}")

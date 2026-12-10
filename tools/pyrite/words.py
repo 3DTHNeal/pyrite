@@ -108,8 +108,9 @@ def _queue_line(job: dict[str, Any]) -> str:
         said.append("your pick")
     if job.get("fit"):
         said.append(f"fit {job['fit']}")
-    if job.get("is_new"):
-        said.append("new")
+    if job.get("is_new") and job.get("age_days") is None:
+        # A new listing, which the age says already when there is one. "new" alone would read as the status.
+        said.append("posted recently")
     if job.get("ghost_risk"):
         said.append(f"possible ghost: {plain(job['ghost_reason'])}")
     if job.get("unconfirmed"):
@@ -146,15 +147,51 @@ def queue(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def job(data: dict[str, Any]) -> str:
-    """What you and the filters know about a job. What its board supplied is printed after this, fenced off as data."""
-    said = [data["status"].replace("_", " "), f"score {data['score']}"]
+# Each status as the dashboard's rail and board name it.
+STATUS_NAMES = {"new": "Prospect", "shortlisted": "Being tailored", "needs_fix": "Being tailored", "ready": "Ready to send",
+                "applied": "Waiting to hear", "responded": "Replied"}
+# Each kind of event in a job's timeline, in words. A move to a status says it by the name the rail and the board use.
+# The dashboard's panel is sent these with each event. A kind not here reads as its own name, without the underscores.
+EVENT_NAMES = {
+    "new": "Back among prospects", "found": "Found", "shortlisted": "Picked to tailor", "needs_fix": "Needs a fix",
+    "ready": "Ready to send", "applied": "Applied", "responded": "Replied", "interviewing": "Interviewing", "offer": "Offer",
+    "accepted": "Accepted", "rejected": "Rejected", "ghosted": "Ghosted", "withdrawn": "Withdrew", "passed": "Passed",
+    "closed": "Closed", "sent_copy": "Kept a copy of what was sent", "sent_changes_acknowledged": "Said the changed files are fine",
+    "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
+    "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
+    "posting_down": "Posting came down", "offer_terms": "Offer terms", "next_action": "Next step", "fill_sheet": "Wrote the fill sheet",
+    "polished": "Polished", "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
+    "refresh_started": "Rewrite started", "refresh_done": "Rewrote the resume", "refresh_failed": "Rewrite failed",
+    "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
+    "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
+    "gap_answered": "Answered a gap", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",
+}
+
+
+def status_name(status: str) -> str:
+    return STATUS_NAMES.get(status) or status.replace("_", " ").capitalize()
+
+
+def event_name(kind: str) -> str:
+    return EVENT_NAMES.get(kind) or kind.replace("_", " ").capitalize()
+
+
+def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]] | None = None) -> str:
+    """A job for a person at a terminal: what it is and where, its link, what you and the filters know about it, the
+    posting's text, and its timeline, oldest first. Whatever came from a board goes through `plain`, so it can't send
+    the terminal control codes. Piped, `pyrite job` prints JSON with the board's part fenced off as data instead."""
+    lines = [f"Job {data['id']}: {plain(data.get('title'))}" + (f" at {plain(data['company'])}" if data.get("company") else "")]
+    where = [plain(part) for part in (data.get("location"), data.get("workplace"), data.get("comp")) if part]
+    if where:
+        lines.append(" · ".join(where))
+    if data.get("url"):
+        lines.append(plain(data["url"]))
+    said = [status_name(data["status"]), f"score {data['score']}"]
     if data.get("track"):
         said.append(f"track {plain(data['track'])}")
     if data.get("priority"):
         said.append("your pick")
-    at = f" at {plain(data['company'])}" if data.get("company") else ""
-    lines = [f"Job {data['id']}{at}: {', '.join(said)}."]
+    lines.append(f"{', '.join(said)}.")
     if data.get("fit"):
         reason = f": {plain(data['fit_reason'])}" if data.get("fit_reason") else "."
         lines.append(f"Fit {data['fit']}{reason}")
@@ -165,6 +202,14 @@ def job(data: dict[str, Any]) -> str:
     if data.get("next_action"):
         when = f" on {data['next_action_date']}" if data.get("next_action_date") else ""
         lines.append(f"Next: {plain(data['next_action'])}{when}.")
+    if data.get("notes"):
+        lines.append(f"Notes: {plain(data['notes'])}")
+    if description.strip():
+        lines += ["", plain(description.strip())]
+    if events:
+        lines += ["", "Timeline:"]
+        lines += [f"  {event['day']}  {event_name(event['kind'])}" + (f": {plain(event['detail'])}" if event.get("detail") else "")
+                  for event in events]
     return "\n".join(lines)
 
 
