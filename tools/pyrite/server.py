@@ -1544,14 +1544,15 @@ def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_facts(body: dict[str, Any]) -> dict[str, Any]:
-    """The Facts tab's save. Approving a term or unlisting a "Do not use" item needs a code, as on the Profile tab."""
+    """A save of facts.md or approved-terms.txt as text, from Advanced on the Profile tab. Approving a term or unlisting
+    a "Do not use" item needs a code, as the section forms' saves do."""
     # The demo refuses every save, so it shouldn't send a code first.
     if not store.IS_EXAMPLE:
         # A save that would be refused is refused before any code is sent, so it never costs a code or a notification.
         key, text = facts._clean(body.get("file"), body.get("text"))
         current = facts._read(key)
         if body.get("version") != facts._version(current):
-            raise settings.Conflict("This file changed after you opened it, so nothing was saved. Reload the Facts tab to see the latest.")
+            raise settings.Conflict("This file changed after you opened it, so nothing was saved. Reload the Profile tab to see the latest.")
         confirm.require({key: text}, {key: current}, {key: body.get("version")}, body.get("request_id"), body.get("code"))
     return facts.save(body)
 

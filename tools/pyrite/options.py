@@ -16,7 +16,7 @@ import tomllib
 from contextlib import closing
 from typing import Any
 
-from . import claude_code, confirm, deadline, doctor, inbox, localtax, mail, outlook, profile, relocate, settings, store, taxes, tomledit
+from . import claude_code, confirm, deadline, discover, doctor, inbox, localtax, mail, outlook, profile, relocate, settings, store, taxes, tomledit
 
 CLAUDE_DEFAULT = "Claude Code's default"
 # Claude Code is asked whether it's signed in at most this often, since asking starts it.
@@ -97,6 +97,9 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "Failed fact checks before the run stops retrying a draft, until you ask for it again.",
                      default=store.DEFAULT_FIX_ATTEMPTS, unset=str(store.DEFAULT_FIX_ATTEMPTS), min=1, max=20),
               _field("run.cover_letters", "switch", "Write a cover letter with each resume", default=True),
+              _field("skills.research", "switch", "Look up how long a skill has existed",
+                     "When a posting asks years of a skill Pyrite doesn't know the age of, Claude looks it up on the web, "
+                     "keeping only a dated answer with a source. `pyrite skills` lists what's known.", default=False),
           )},
      )},
     {"id": "dashboard", "label": "Dashboard", "status": None,
@@ -107,6 +110,10 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _field("run.follow_up_days", "number", "Follow up after", "Days after applying.", required=True, min=1, max=90),
               _field("run.quiet_days", "number", "Probably ghosted after", "Days after applying with nothing heard.",
                      required=True, min=1, max=365),
+              _field("run.ghost_after_down_days", "number", "Ghosted once the posting is down",
+                     "Days a sent job's posting has been taken down, with nothing heard, before it counts as ghosted. "
+                     "0 turns it off.", default=discover.DEFAULT_GHOST_AFTER_DOWN_DAYS,
+                     unset=str(discover.DEFAULT_GHOST_AFTER_DOWN_DAYS), min=0, max=365),
               _field("run.decide_days", "number", "Closing soon within",
                      "Days before a deadline. The job goes on the to-do list, and the run does it first.",
                      default=deadline.DECIDE_DAYS, unset=str(deadline.DECIDE_DAYS), min=1, max=60),

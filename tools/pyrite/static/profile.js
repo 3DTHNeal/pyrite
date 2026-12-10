@@ -114,6 +114,126 @@ function profileShowReview(box, result, err) {
   if (was && was.open && now) now.open = true;
 }
 
+// What the filters left out of the boards' postings for their titles or places, as Roles you want and Where you'll work
+// show it: a few of them, and which the change in the form would let in. `left` is the draft's preview.left_out, or
+// null when there's no database to read. Saving doesn't bring a posting back: only reading the boards again does.
+function profileLeftOut(box, left, what) {
+  if (!left) {
+    fill(box);
+    return;
+  }
+  const named = (row) => h("li", {}, `${row.company}: ${row.title}`, row.location ? h("span", { class: "muted" }, ` (${row.location})`) : null);
+  if (!left.total) {
+    fill(box, h("p", { class: "muted" }, `Nothing the boards have listed in the last 30 days is left out for its ${what}.`));
+    return;
+  }
+  const more = (count, shown) => (count > shown ? h("small", { class: "muted" }, `… and ${count - shown} more`) : null);
+  fill(box,
+    left.let_in_count ? h("div", { class: "callout good stack" },
+      h("b", {}, `These changes would let in ${profileCount(left.let_in_count, "posting")} left out for ${left.let_in_count === 1 ? "its" : "their"} ${what}:`),
+      h("ul", {}, left.let_in.map(named)), more(left.let_in_count, left.let_in.length),
+      h("small", { class: "muted" }, "Saving doesn't bring them back by itself: the boards' next check passes over a posting it left out before. `pyrite discover --fresh` reads them again.")) : null,
+    h("details", {}, h("summary", {}, `Listed in the last 30 days and left out for their ${what}s: ${left.total}`),
+      h("ul", { class: "muted" }, left.sample.map(named)), more(left.total, left.sample.length)));
+}
+
+// Advanced: edit as text. facts.md (under Achievements) or approved-terms.txt (under Skills and terms) as the file
+// itself, a "## " section at a time, for what the section's form doesn't edit, such as the lines at the top of
+// facts.md. It was the Facts tab. It loads the file when opened, saves through /api/facts with a code where a save would
+// let drafts say more, and reloads the Profile tab after a save, since the section's form was read from the file before.
+const APPROVES_NOTHING = /^## (do not use|unsupported)/i;
+// Whether a part of a file is open to edit as text, so the page neither refreshes under it nor closes without asking.
+function profileTextOpen() { return Boolean(document.querySelector(".facts-editing")); }
+
+function profileTextEditor(key) {
+  const box = h("div", { class: "stack facts-tab" });
+  const details = h("details", { class: "profile-advanced" },
+    h("summary", {}, `Advanced: edit ${key === "facts" ? "facts.md" : "approved-terms.txt"} as text`), box);
+  let facts = null;
+  // The top of the file, then one piece per "## " heading. Joined back together they are the file.
+  const pieces = (file) => (file.key === "facts" ? file.text.split(/^(?=## )/m) : [file.text]);
+  const saved = (data) => { facts = data; loadProfile(); };
+
+  function editor(file, initial, rebuild) {
+    box.querySelectorAll(".facts-edit").forEach((button) => { button.disabled = true; });
+    const area = h("textarea", { class: "facts-area", rows: String(Math.min(28, Math.max(5, initial.split("\n").length + 2))) });
+    area.value = initial;
+    const error = h("p", { class: "error", role: "alert" });
+    const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+      error.textContent = "";
+      const body = { file: file.key, version: file.version, text: rebuild(area.value) };
+      try {
+        saved(await api("/api/facts", body));
+      } catch (err) {
+        if (err.status !== 428) {
+          error.textContent = err.message;
+          return;
+        }
+        // Approving a term or unlisting a "Do not use" item: confirm with the code before it's saved.
+        save.disabled = true;
+        area.readOnly = true;
+        const prompt = codePrompt(err.data,
+          async (requestId, code) => saved(await api("/api/facts", { ...body, request_id: requestId, code })),
+          () => { prompt.remove(); save.disabled = false; area.readOnly = false; area.focus(); });
+        editing.append(prompt);
+      }
+    } }, "Save");
+    const cancel = h("button", { class: "btn", type: "button", onclick: draw }, "Cancel");
+    const editing = h("div", { class: "facts-editing" }, area, h("div", { class: "part-actions" }, save, cancel), error);
+    setTimeout(() => area.focus(), 0);
+    return editing;
+  }
+
+  function section(file, all, index) {
+    const piece = all[index];
+    const heading = (piece.match(/^## (.*)$/m) || [])[1];
+    const text = (heading ? piece.replace(/^## .*\n?/, "") : piece).trim();
+    const body = h("div", { class: "prose facts-text" }, text || "Nothing here yet.");
+    const edit = h("button", { class: "btn facts-edit", type: "button", onclick: () => {
+      body.replaceWith(editor(file, piece.trimEnd(), (changed) => {
+        const next = [...all];
+        next[index] = changed.trim() ? `${changed.trimEnd()}\n\n` : "";
+        return next.join("");
+      }));
+    } }, "Edit");
+    return h("div", { class: "facts-section" },
+      h("div", { class: "facts-head" },
+        file.key === "facts" ? h("h3", {}, heading || "Top of the file") : null,
+        APPROVES_NOTHING.test(piece) ? pill("warn", "Approves nothing", "The assay never treats this section as a source. To block one of these by name, it also has to be listed under [guard] in profile/search.toml.") : null,
+        facts.editable ? edit : null),
+      body);
+  }
+
+  function draw() {
+    const file = facts.files.find((f) => f.key === key);
+    const all = pieces(file);
+    const panel = h("div", { class: "facts-file stack" },
+      h("p", { class: "muted" }, facts.editable
+        ? `${file.path} as it is, for what the form above doesn't edit. History on the Profile tab keeps the version before each save, so it can be put back.`
+        : "This is the demo's fictional candidate, so it can't be changed here."));
+    all.forEach((piece, index) => { if (piece.trim() || all.length === 1) panel.append(section(file, all, index)); });
+    if (file.key === "facts" && facts.editable) {
+      const add = h("button", { class: "btn facts-edit", type: "button", onclick: () => {
+        add.replaceWith(editor(file, "## New section\n- ", (changed) => `${file.text.trimEnd()}\n\n${changed.trimEnd()}\n`));
+      } }, "Add a section");
+      panel.append(h("div", {}, add));
+    }
+    fill(box, panel);
+  }
+
+  details.addEventListener("toggle", async () => {
+    if (!details.open || facts) return;
+    fill(box, h("p", { class: "muted" }, "Loading…"));
+    try {
+      facts = await api("/api/facts");
+      draw();
+    } catch (err) {
+      fill(box, h("p", { class: "error", role: "alert" }, err.message));
+    }
+  });
+  return details;
+}
+
 // A labelled form field. `input` can be any control; `help` is a line under it.
 function profileField(label, input, help) {
   return h("label", { class: "profile-field" }, h("span", {}, label), input, help ? h("small", { class: "muted" }, help) : null);
@@ -745,7 +865,7 @@ function profileImporter() {
       read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
         h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,
       found.count ? h("p", {}, "Saving puts it in Master resume, and fills in Name and contact and Work history where "
-        + "they're empty. Every claim still goes into your facts by hand, on Achievements and the Facts tab.")
+        + "they're empty. Every claim still goes into your facts by hand, on Achievements.")
         : h("p", { class: "muted" }, "Your files already say all of this, so there's nothing to save."),
       profileReview(found, null),
       actions, error);

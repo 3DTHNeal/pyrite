@@ -224,14 +224,14 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         edited = next((rel for rel in same if _text(root / rel) != _text(EXAMPLE_ROOT / rel)), None)
         if edited:
             fix += f' {edited} has been edited but still has the example\'s lines, such as: {example_lines_left(root, edited)[0]}'
-        # The dashboard's Facts tab edits facts.md and approved-terms.txt, so the to-do item can open it.
+        # Achievements on the Profile tab edits facts.md, as a form and as text, so the to-do item opens it.
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in same]
         todos.append({"what": f"{_and(names)} {'is' if len(same) == 1 else 'are'} still the fictional example's.", "fix": fix,
                       "step": "achievements",
                       "title": _first_up(f"{_and(titles)} {_are(titles)} still the fictional example's."),
                       "detail": "Replace them with your own, starting with Achievements. Claude writes from them, and the "
                                 "assay checks every draft against them.",
-                      **({"tab": "facts"} if {"profile/facts.md", "profile/approved-terms.txt"} & set(same) else {})})
+                      **({"tab": "profile/achievements"} if {"profile/facts.md", "profile/approved-terms.txt"} & set(same) else {})})
     blank = still_blank(root)
     if blank:
         names = [blank[0], *(Path(rel).name for rel in blank[1:])]
@@ -245,7 +245,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                                                           "Name and contact, Work history and Master resume." if
                                                           "profile/resume.md" in blank else "."),
                       "fix": _blank_fix(blank),
-                      **({"step": step} if step else {}), **({"tab": "facts"} if "profile/facts.md" in blank else {})})
+                      **({"step": step} if step else {}), **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
     for rel, fix in OPTIONAL_FILES.items():
         mine = _text(root / rel)
         if mine is not None and mine == _text(EXAMPLE_ROOT / rel):
@@ -347,6 +347,10 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     return todos
 
 
+# What Roles you want calls each limit under [run], for a finding that says where to change it.
+SCORE_LIMIT_NAMES = {"min_score": "The least a board check keeps", "tailor_min_score": "The least a draft is written for"}
+
+
 def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """The limits under [run] that no posting, or no plain one, can reach with the settings as they are. Each stops a
     search without saying so: under min_score a posting isn't stored, and under tailor_min_score no draft is written
@@ -367,7 +371,8 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
     def fix(limit: str) -> str:
         return (f"{parts} Add points for the skills you look for, under Advanced in Roles you want on the Profile tab, "
-                f"or lower {limit} under [run] in profile/search.toml.")
+                f"or lower {SCORE_LIMIT_NAMES[limit].lower()}, under Score limits there ({limit} under [run] in "
+                "profile/search.toml).")
 
     shown = f"{parts} Add the skills you'd like to use under Skills you'd like to use, in Roles you want."
     if best < keep:

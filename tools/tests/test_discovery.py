@@ -324,6 +324,49 @@ class Discovery(Base):
         self.assertEqual(stats["rejected"]["location"], 1)
         self.assertEqual(self.sweep()["new"], 0)
 
+    def test_whats_left_out_is_kept_with_its_title_and_place(self):
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener"),
+                         self.posting("3", location="Berlin, Germany")])
+        self.sweep()
+        rows = {row["source_id"]: (row["company"], row["title"], row["location"])
+                for row in self.conn.execute("SELECT * FROM rejected")}
+        self.assertEqual(rows, {"2": ("Acme", "Head Gardener", "Madison, WI"),
+                                "3": ("Acme", "Principal Firmware Engineer", "Berlin, Germany")})
+
+    def test_a_sample_of_whats_left_out_says_what_other_settings_would_let_in(self):
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener"), self.posting("4", title="Pastry Chef"),
+                         self.posting("3", location="Berlin, Germany")])
+        self.sweep()
+        found = discover.left_out_sample(self.conn, "title", self.cfg)
+        self.assertEqual((found["total"], found["let_in_count"], found["let_in"]), (2, 0, []))
+        self.assertEqual(sorted(row["title"] for row in found["sample"]), ["Head Gardener", "Pastry Chef"])
+        gardens = {**self.cfg, "track": [*self.cfg["track"], {"name": "Gardens", "titles": ["gardener"]}]}
+        found = discover.left_out_sample(self.conn, "title", gardens)
+        self.assertEqual((found["let_in_count"], [row["title"] for row in found["let_in"]]), (1, ["Head Gardener"]))
+        berlin = {**self.cfg, "location": {**self.cfg["location"], "places": ["Berlin, Germany"]}}
+        self.assertEqual(discover.left_out_sample(self.conn, "location", self.cfg)["let_in_count"], 0)
+        found = discover.left_out_sample(self.conn, "location", berlin)
+        self.assertEqual([(row["title"], row["location"]) for row in found["let_in"]],
+                         [("Principal Firmware Engineer", "Berlin, Germany")])
+
+    def test_a_posting_still_listed_counts_however_long_ago_it_was_first_left_out(self):
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
+        self.sweep()
+        self.conn.execute("UPDATE rejected SET ts = '2025-01-01T00:00:00+00:00', listed = '2025-01-01T00:00:00+00:00'")
+        self.assertEqual(discover.left_out_sample(self.conn, "title", self.cfg)["total"], 0)
+        self.sweep()  # The board still lists it.
+        self.assertEqual(discover.left_out_sample(self.conn, "title", self.cfg)["total"], 1)
+
+    def test_a_database_from_before_gets_the_columns_and_its_old_rows_are_passed_over(self):
+        self.conn.execute("DROP TABLE rejected")
+        self.conn.execute("CREATE TABLE rejected (source_key TEXT NOT NULL, source_id TEXT NOT NULL, reason TEXT, "
+                          "ts TEXT NOT NULL, PRIMARY KEY (source_key, source_id))")
+        self.conn.execute("INSERT INTO rejected VALUES ('greenhouse:acme', '9', 'title', '2026-01-01')")
+        store._migrate(self.conn)
+        self.assertLessEqual({"company", "title", "location", "workplace", "listed"},
+                             {row["name"] for row in self.conn.execute("PRAGMA table_info(rejected)")})
+        self.assertEqual(discover.left_out_sample(self.conn, "title", self.cfg)["total"], 0)
+
     def test_a_check_says_what_the_filters_leave_out_of_what_a_board_lists_now(self):
         berlin = self.posting("3", title="Principal Firmware Engineer", location="Berlin, Germany")
         stub_feed(None, [self.posting(), self.posting("2", title="Sales Lead"), berlin])

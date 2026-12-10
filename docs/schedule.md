@@ -70,7 +70,7 @@ A writing run gets everything it needs in its prompt: `profile/facts.md`, `profi
 
 A run checks `profile/` after each draft it writes. If any file there changed while Claude was writing, the run puts that draft back as it was and stops, since the draft was written against facts that no longer hold. The status line at the top says which files changed and, for `facts.md`, `approved-terms.txt` or `search.toml`, what the change lets drafts say that they couldn't before. The job's timeline keeps it too.
 
-An edit of your own on the Profile or Facts tab is the usual cause, so the status line offers two answers:
+An edit of your own on the Profile tab is the usual cause, so the status line offers two answers:
 
 - **I made this change** clears the warning. The job's timeline keeps that you said so.
 - **I made it, run Claude again** (or **I made it, tailor again** after a tailoring batch) clears it and starts the same run again. It waits while the other writing run is going.

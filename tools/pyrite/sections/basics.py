@@ -1,0 +1,121 @@
+"""Name and contact: the name and contact line, everywhere they appear."""
+import re
+from typing import Any
+
+from .. import factsdoc, profile, store, tomledit
+from ..steps import Draft, _keep_end, _list, _one_line, _written, contact_parts, drafter, view_part, with_contact
+
+SEP_CHARS = re.compile(r"[·|•]")
+
+
+def contact_source(cfg: dict[str, Any]) -> tuple[str, str] | None:
+    """The file the fact check takes the contact line from, and that line: the first "@ " line in the approved
+    sources, in the order search.toml lists them."""
+    for rel in cfg.get("guard", {}).get("approved_sources", []):
+        path = store.ROOT / rel
+        if path.is_file():
+            for row in path.read_text(encoding="utf-8").splitlines():
+                if row.startswith("@ "):
+                    return rel, row[2:].strip()
+    return None
+
+
+@drafter("basics")
+def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -> Draft:
+    out = dict(texts)
+    notes: list[str] = []
+    old_name = str(cfg.get("candidate", {}).get("name", "")).strip()
+    name = _one_line(edits.get("name", old_name), "Your name")
+    if not name:
+        raise ValueError("Your name can't be empty: every resume and letter opens with it.")
+    old_paper = cfg.get("documents", {}).get("paper")
+    paper = edits.get("paper", old_paper or "letter")
+    if paper not in ("letter", "a4"):
+        raise ValueError("Paper size is US Letter or A4.")
+    doc = factsdoc.Doc(texts["facts"])
+    found = doc.contact()
+    old_contact = found[1] if found else ""
+    _, sep = contact_parts(old_contact)
+    contact = old_contact
+    if "contact" in edits:
+        kept = []
+        for part in _list(edits["contact"], "The contact line"):
+            text = _one_line(part, "A contact detail")
+            if SEP_CHARS.search(text):
+                raise ValueError(f"“{text}” has a ·, | or • in it, which would split it in two on the contact line.")
+            if text:
+                kept.append(text)
+        contact = sep.join(kept)
+        if not contact:
+            raise ValueError("Add at least one way to reach you. It goes under your name on every resume and letter.")
+
+    config = texts["config"]
+    if name != old_name:
+        config = tomledit.set_value(config, "candidate", "name", name)
+    if paper != (old_paper or "letter"):
+        config = tomledit.set_value(config, "documents", "paper", paper)
+    out["config"] = config
+
+    if contact != old_contact:
+        if found:
+            doc.set_line(found[0], contact)
+        elif contact_section := doc.section("contact"):
+            doc.insert(contact_section.start + 1, [contact])
+        else:
+            sections = doc.sections()
+            doc.insert(sections[0].start if sections else len(doc.lines), ["## Contact", contact, ""])
+        out["facts"] = doc.render()
+
+    added = 0
+    for key in ("resume", "letter"):
+        if not texts[key]:
+            continue
+        lines = texts[key].splitlines(keepends=True)
+        path = profile.FILES[key]
+        if name != old_name:
+            at = next((i for i, row in enumerate(lines) if row.strip() == f"# {old_name}"), None)
+            if at is None:
+                notes.append(f"{path} has no “# {old_name}” line, so its name wasn't changed. Its first line should be “# {name}”.")
+            else:
+                lines[at] = _keep_end(lines[at], f"# {name}")
+        at = next((i for i, row in enumerate(lines) if row.startswith("@ ")), None)
+        if at is not None:
+            if contact != old_contact:
+                lines[at] = _keep_end(lines[at], f"@ {contact}")
+        elif contact:
+            # A blank workspace's master starts with only its name, so the line goes in here, or nothing could.
+            with_it = with_contact("".join(lines), contact)
+            if with_it is None:
+                notes.append(f"{path} has no “# {name}” line to put your contact line under, so it wasn't changed. "
+                             f"Add “# {name}” and then “@ {contact}” at its top.")
+            else:
+                lines = with_it.splitlines(keepends=True)
+                notes.append(f"{path} has no contact line yet, so saving puts “@ {contact}” under your name.")
+                added += 1
+        out[key] = "".join(lines)
+
+    source = contact_source(cfg)
+    if contact != old_contact and source and not _written(source[0]):
+        notes.append(f"The fact check takes the contact line from {source[0]}, which this section doesn't change. "
+                      "Change its “@ ” line to match, or drafts will still be checked against the old one.")
+    heading = str(cfg.get("guard", {}).get("heading_source", "") or "")
+    if name != old_name and heading and not _written(heading):
+        notes.append(f"Your master resume, {heading}, opens with your name. This section doesn't change it, so change "
+                     f"“# {old_name}” there too.")
+    count = (name != old_name) + (contact != old_contact) + (paper != (old_paper or "letter")) + added
+    return Draft(out, count, notes, {"name": name, "contact": contact, "paper": paper})
+
+
+@view_part("basics")
+def _basics_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any]:
+    """The contact line in parts, the masters' own lines, and where the check reads it."""
+    found = factsdoc.Doc(texts["facts"]).contact()
+    parts, sep = contact_parts(found[1] if found else "")
+    source = contact_source(cfg)
+    masters = {}
+    for key in ("resume", "letter"):
+        lines = [row.strip() for row in texts[key].splitlines()]
+        masters[key] = {"path": profile.FILES[key], "exists": bool(texts[key]),
+                        "contact": next((row[2:].strip() for row in lines if row.startswith("@ ")), None)}
+    return {"contact_parts": {"parts": parts, "sep": sep, "masters": masters,
+                              "checked_in": source[0] if source else None, "checked_line": source[1] if source else None}}

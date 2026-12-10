@@ -149,7 +149,8 @@ profileStep("achievements", {
           focus = section;
           draw();
         } }, "+ Add a section")),
-        review),
+        review,
+        profileTextEditor("facts")),
       aside: h("div", { class: "panel stack" }, h("h2", {}, "Wording rules"),
         h("p", { class: "muted" }, "From run-notes.md. Drafts keep this wording when they use these facts."), rules),
     };
