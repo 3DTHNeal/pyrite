@@ -39,6 +39,7 @@ from . import (
     discover,
     doctor,
     facts,
+    factsuggest,
     fill,
     gaps,
     guide,
@@ -1585,6 +1586,47 @@ def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
     return _profile_page()
 
 
+def _suggest_facts(body: dict[str, Any]) -> dict[str, Any]:
+    """Import facts and Interview me: one Claude run with no tools, whose JSON is checked before any line is shown.
+    Nothing is written: keeping lines is an ordinary save of facts.md."""
+    if store.IS_EXAMPLE:
+        raise ValueError("The demo doesn't run Claude. In your own workspace, this drafts facts for you to keep or drop.")
+    claude = claude_code.find_claude()
+    if not claude:
+        raise ValueError("Claude Code wasn't found on this computer, so it can't draft facts.")
+    if not claude_code.signed_in(claude):
+        raise ValueError(claude_code.sign_in_help(claude))
+    if body.get("kind") == "import" and body.get("data") is not None:
+        body = {**body, "text": _uploaded_text(body.get("name"), body.get("data"))}
+    with closing(connect()) as conn:
+        return factsuggest.suggest(conn, load_config(), str(body.get("kind") or ""), body, claude=claude,
+                                   facts=profile.read("facts"))
+
+
+def _uploaded_text(name, data) -> str:
+    """The text of a .docx, PDF or .txt sent base64 in the JSON, read as `pyrite import-resume` reads one. The bytes
+    are written to a folder of their own under a fixed name only while they're read."""
+    if not isinstance(name, str) or not isinstance(data, str) or not data:
+        raise ValueError("Pick the resume or letter to import.")
+    if len(data) > MAX_RESUME * 4 // 3 + 4:
+        raise ValueError(f"That file is too big: the most it reads is {MAX_RESUME // 1_000_000} MB.")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise ValueError("The file didn't arrive whole. Pick it again.") from None
+    file = re.split(r"[\\/]", name)[-1].strip()[-120:] or "document"
+    suffix = Path(file).suffix.lower()
+    stored = f"document{suffix}" if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix) else "document"
+    with tempfile.TemporaryDirectory(prefix=IMPORT_PREFIX, ignore_cleanup_errors=True) as folder:
+        path = Path(folder) / stored
+        path.write_bytes(raw)
+        try:
+            lines, _notes = resumeimport.read(path)
+        except resumeimport.Refused as err:
+            raise ValueError(str(err).replace(str(path), file).replace(stored, file).replace(" resume", " document")) from None
+    return "\n".join(line.text for line in lines)
+
+
 def _blocked_term(body: dict[str, Any]) -> dict[str, Any]:
     """Leave a blocked word blocked, or list it again. Neither changes a file the assay reads, so neither needs a code."""
     if store.IS_EXAMPLE:
@@ -1774,6 +1816,7 @@ PROFILE_WRITES = {
     "/api/profile/rescore": _rescore_now,
     "/api/gaps": _gap_question,
     "/api/blocked-terms": _blocked_term,
+    "/api/profile/suggest-facts": _suggest_facts,
     "/api/work-search/rule": worksearch.save_rule,
 }
 

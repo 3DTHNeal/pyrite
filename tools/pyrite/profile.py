@@ -60,6 +60,20 @@ STEPS: tuple[dict[str, Any], ...] = (
      "meanwhile": "By hand: the themed sections of profile/facts.md, one fact to a line.",
      "why": "Drafts may only claim what's here. A strong list is the biggest single thing you can do for draft quality.",
      "writes": ("facts.md › your themed sections", "run-notes.md › emphasis and wording rules")},
+    {"id": "import_facts", "group": "About you", "label": "Import facts", "required": False, "fallback": None,
+     "files": ("facts",),
+     "meanwhile": "By hand: copy what you can back up from your old resumes and letters into the themed sections of "
+                  "profile/facts.md, one fact to a line.",
+     "why": "Claude drafts fact lines from resumes and letters you already have. You keep, edit or drop each one, and "
+            "nothing is saved until you save.",
+     "writes": ("facts.md › the sections you choose",)},
+    {"id": "interview", "group": "About you", "label": "Interview me", "required": False, "fallback": None,
+     "files": ("facts",),
+     "meanwhile": "By hand: answer the questions for one role in a text editor and turn each answer into a line of "
+                  "profile/facts.md.",
+     "why": "A few questions about one role or kind of work, which Claude turns into fact lines in your own words for "
+            "you to keep, edit or drop.",
+     "writes": ("facts.md › the sections you choose",)},
     {"id": "offlimits", "group": "About you", "label": "Off limits", "required": False, "fallback": "facts",
      "files": ("facts", "config"),
      "meanwhile": "By hand: Do not use and Unsupported in profile/facts.md, and the patterns under [guard] in "
@@ -332,6 +346,8 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "achievements": (facts > 0, f"{_plural(facts, 'fact')} in {_plural(themes, 'section')}" if facts else "No facts yet"),
         "offlimits": (bool(never or not_done), f"{never} never mentioned, {not_done} not done"),
         "skills": (terms > 0, f"{_plural(terms, 'approved term')}" if terms else "No approved terms"),
+        "import_facts": (True, "From resumes and letters you have"),
+        "interview": (True, "A few questions about one role"),
         "blocked": _blocked_summary(cfg),
         "gaps": (True, _questions(found or gaps.view())),
         "coverage": _coverage_summary(cfg, texts["facts"]),

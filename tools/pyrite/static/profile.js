@@ -239,6 +239,82 @@ function profileField(label, input, help) {
   return h("label", { class: "profile-field" }, h("span", {}, label), input, help ? h("small", { class: "muted" }, help) : null);
 }
 
+// Fact lines Claude suggested, for Import facts and Interview me: each kept, edited or dropped on its own, with the
+// passage it quotes, and the section it goes in. `memo.suggested` holds them and `memo.kept` what's kept, keyed by
+// index, so drawing the section again keeps the choices. `send` previews the kept ones as a save would write them.
+function profileSuggestions(ctx, memo, send, off) {
+  const titles = ctx.data.sections.filter((s) => s.kind === "facts").map((s) => s.title);
+  const on = (el, type, handler) => { el.addEventListener(type, handler); return el; };
+  const wanted = () => Object.values(memo.kept).filter((k) => k.text.trim() && k.section.trim())
+    .map((k) => ({ text: k.text, section: k.section }));
+  const changed = (now) => send({ accept: wanted() }, now);
+  const box = h("div", { class: "stack" });
+  const draw = () => {
+    const found = memo.suggested;
+    if (!found) { fill(box); return; }
+    const dropped = found.dropped ? h("small", { class: "muted" },
+      `${profileCount(found.dropped, "line")} Claude offered ${found.dropped === 1 ? "was" : "were"} left out: ${found.dropped === 1 ? "it" : "each"} didn't quote your text word for word, or your fact bank has it already.`) : null;
+    if (!found.suggestions.length) {
+      fill(box, h("p", { class: "muted" }, "No lines to suggest from that."), dropped);
+      return;
+    }
+    fill(box, dropped, ...found.suggestions.map((s, i) => {
+      const kept = memo.kept[i];
+      const quote = h("small", { class: "muted" }, `From: “${s.quote}”`);
+      if (!kept) {
+        return h("section", { class: "panel stack", "aria-label": s.text }, h("p", {}, s.text), quote,
+          h("div", { class: "part-actions" },
+            h("button", { class: "btn small primary", type: "button", disabled: off, onclick: () => {
+              memo.kept[i] = { text: s.text, section: s.section || titles[0] || "" };
+              draw();
+              changed(true);
+            } }, "Keep"),
+            h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {
+              found.suggestions.splice(i, 1);
+              const shifted = {};
+              Object.entries(memo.kept).forEach(([k, v]) => { const n = Number(k); if (n !== i) shifted[n > i ? n - 1 : n] = v; });
+              memo.kept = shifted;
+              draw();
+              changed(true);
+            } }, "Drop")));
+      }
+      const text = on(h("input", { type: "text", value: kept.text, disabled: off, "aria-label": "The fact, as you'd keep it" }), "input",
+        (e) => { kept.text = e.target.value; changed(); });
+      const section = on(h("input", { type: "text", value: kept.section, disabled: off, list: "profile-fact-sections", "aria-label": "Section of facts.md" }),
+        "input", (e) => { kept.section = e.target.value; changed(); });
+      return h("section", { class: "panel stack going", "aria-label": s.text },
+        profileField("The fact, as you'd keep it", text, "Only what you could back up in an interview."), quote,
+        profileField("Section of facts.md", section, "One of yours, or a new title."),
+        h("div", { class: "part-actions" }, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => {
+          delete memo.kept[i];
+          draw();
+          changed(true);
+        } }, "Don't keep")));
+    }), h("datalist", { id: "profile-fact-sections" }, titles.map((t) => h("option", { value: t }))));
+  };
+  draw();
+  changed(true);
+  return { box, draw, changed };
+}
+
+// Asks Claude for fact lines, for Import facts and Interview me. The run takes a minute or two, and nothing is saved.
+async function profileAskForFacts(memo, body, button, status, done) {
+  button.disabled = true;
+  status.className = "muted";
+  status.textContent = "Claude is reading it. This takes a minute or two…";
+  try {
+    memo.suggested = await api("/api/profile/suggest-facts", body);
+    memo.kept = {};
+    status.textContent = "";
+    done();
+  } catch (err) {
+    status.className = "error";
+    status.textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 // Rescore now, for Roles you want and Where you'll work: once a save leaves prospects scored by settings that have
 // changed since, it says how many would move and offers to score them again as `pyrite rescore` does, backing up the
 // database first. It goes by the settings as saved, so a change waiting to be saved doesn't count yet.

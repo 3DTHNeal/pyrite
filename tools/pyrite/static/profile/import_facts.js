@@ -1,0 +1,48 @@
+"use strict";
+// Import facts: Claude drafts fact lines from a resume or letter you already have, with no tools, and the server shows
+// only lines that quote your document word for word. Each is kept, edited or dropped on its own, and the kept ones go
+// through the usual save, with its diff and History. Nothing is written until you save.
+
+profileStep("import_facts", {
+  render(ctx) {
+    const memo = ctx.memo;
+    if (!memo.kept) memo.kept = {};
+    const off = !ctx.editable;
+    const review = h("div", { class: "profile-review", "aria-live": "polite" }, profileReview(null));
+    const send = profileDrafter(ctx, (result, err) => profileShowReview(review, result, err));
+    const list = profileSuggestions(ctx, memo, send, off);
+    const status = h("p", { class: "muted", role: "status" });
+    const pasted = h("textarea", { rows: 8, disabled: off, placeholder: "Paste a resume or cover letter here", "aria-label": "A resume or letter to import" });
+    if (memo.pasted) pasted.value = memo.pasted;
+    pasted.addEventListener("input", () => { memo.pasted = pasted.value; });
+    const ask = (body, button) => profileAskForFacts(memo, { kind: "import", ...body }, button, status, list.draw);
+    const go = h("button", { class: "btn primary", type: "button", disabled: off, onclick: (e) => ask({ text: pasted.value }, e.currentTarget) }, "Draft facts from this");
+    const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt,.md", hidden: true });
+    const pick = h("button", { class: "btn", type: "button", disabled: off, onclick: () => picker.click() }, "Pick a file…");
+    picker.addEventListener("change", () => {
+      const file = picker.files && picker.files[0];
+      picker.value = "";
+      if (!file) return;
+      if (file.size > PROFILE_IMPORT_MAX) {
+        status.className = "error";
+        status.textContent = `${file.name} is too big: the most Pyrite reads is ${PROFILE_IMPORT_MAX / 1_000_000} MB.`;
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => { status.className = "error"; status.textContent = `${file.name} couldn't be read from this computer.`; };
+      reader.onload = () => ask({ name: file.name, data: String(reader.result).replace(/^data:[^,]*,/, "") }, pick);
+      reader.readAsDataURL(file);
+    });
+    return {
+      main: h("div", { class: "stack profile-form" },
+        h("section", { class: "panel stack", "aria-label": "What to import" },
+          h("p", { class: "muted" }, "Paste a resume or letter you wrote, or pick it as a .docx, PDF or .txt file. Claude reads only that, with no tools, and suggests lines for your fact bank."),
+          pasted, h("div", { class: "row" }, go, pick, picker), status),
+        list.box, review),
+      aside: h("div", { class: "panel stack" }, h("h2", {}, "How it works"),
+        h("p", {}, "Each suggestion quotes the words of your document it rests on. A line that doesn't is left out, so check the quote against the line before you keep it."),
+        h("p", {}, "Keep what you could back up in an interview, edit it into your own words, and drop the rest. Nothing is saved until you save."),
+        h("p", { class: "muted" }, "Each run is counted on the Claude usage panel. The document isn't kept.")),
+    };
+  },
+});
