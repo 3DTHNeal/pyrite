@@ -388,7 +388,7 @@ function tailoringNotices(ctx, line, settings, next, risky) {
   } else if (next && next.problem) {
     notices.push(h("div", { class: "callout" },
       h("strong", {}, next.problem === "off" ? "The daily run is turned off" : "No daily run is scheduled"),
-      h("p", {}, next.problem === "off" ? "Its task is disabled in Task Scheduler, so " : "So ",
+      h("p", {}, next.problem === "off" ? "Its scheduled task is turned off, so " : "So ",
         "nothing here is written until you use Tailor these now, or set a time for the daily run under ", toSettings, ".")));
   } else if (line.perDay === 0) {
     notices.push(h("div", { class: "callout" }, h("strong", {}, "The daily run writes no drafts"),

@@ -28,6 +28,17 @@ open_pyrite() {
 rm -rf .venv
 
 echo "Setting Pyrite up in this folder for the first time. This takes a minute or two, and only happens once."
+# Every draft's PDF comes from LibreOffice here, as Word makes it on Windows. Pyrite still sets up without it, so this
+# only says so, before anything else, with how to get it.
+if ! command -v soffice >/dev/null 2>&1 && [ ! -x /Applications/LibreOffice.app/Contents/MacOS/soffice ] \
+        && [ ! -x "$HOME/Applications/LibreOffice.app/Contents/MacOS/soffice" ]; then
+    echo "Note: LibreOffice isn't installed, and Pyrite needs it to make the PDF of each draft. Finding and scoring jobs work without it."
+    if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+        echo "  Get it from https://www.libreoffice.org/download/, or with Homebrew: brew install --cask libreoffice"
+    else
+        echo "  On Debian or Ubuntu: sudo apt install libreoffice-writer. Elsewhere, https://www.libreoffice.org/download/"
+    fi
+fi
 # The first new enough Python, newest by name first, since python3 can be an older one, as the stand-in on a new Mac is.
 python=""
 found=""

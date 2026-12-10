@@ -5,6 +5,7 @@ are cheap file reads, so the dashboard lists them on every refresh. The tools (t
 Claude Code, the mail login) take longer to look for, so only `pyrite doctor` checks them.
 """
 import importlib.util
+import json
 import re
 import shutil
 import sqlite3
@@ -19,6 +20,7 @@ from assay.factbank import uncommented
 from . import discover, factsdoc, inbox, mail, score
 from .checks import listed_terms, unenforced_claims
 from .claude_code import find_claude, signed_in
+from .office import find_soffice
 from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE
 
 # The profile files a new workspace copies from the example and must then make its own.
@@ -579,6 +581,30 @@ def claude_check() -> dict[str, Any]:
     return {"ok": True, "what": f"Claude Code, signed in, at {claude}", "fix": ""}
 
 
+def imap_place() -> str:
+    """The server and folders IMAP reads, never the login: the folders the last good check read, else the ones the
+    login file names, else what each check looks for."""
+    try:
+        creds = inbox.load_credentials(inbox.CREDENTIALS_PATH)
+    except (inbox.NotConfigured, inbox.UnsafeCredentials):
+        return "mail over IMAP"
+    folders = ""
+    if DB_PATH.exists():
+        try:
+            with closing(sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True)) as conn:
+                row = conn.execute("SELECT value FROM meta WHERE key = ?", (inbox.FOLDER_META,)).fetchone()
+            last = json.loads(row[0]) if row and row[0] else {}
+            # Only what was read at this server: after a move to another provider, the old one's folders mean nothing.
+            if isinstance(last, dict) and last.get("host") == creds.host:
+                folders = str(last.get("folders") or "").strip()
+        except (sqlite3.Error, ValueError):
+            pass
+    if creds.folder:
+        folders = ", ".join(inbox.named_folders(creds.folder))
+    where = f"the folder{'s' if ',' in folders else ''} {folders}" if folders else "All Mail, or the inbox and archive"
+    return f"{where} at {creds.host}"
+
+
 def mail_check(cfg: dict[str, Any] | None) -> dict[str, Any]:
     """Where replies are read from and whether the last read worked, as {"ok", "what", "fix"}. None means it's
     optional and not set up. A check that failed on the Gmail connector itself also has a "link" to where it's mended."""
@@ -597,7 +623,8 @@ def mail_check(cfg: dict[str, Any] | None) -> dict[str, Any]:
     if source == "gmail":
         return {"ok": True, "what": "Reply detection reads Gmail through Claude Code", "fix": "Test it with `pyrite inbox`."}
     if inbox.CREDENTIALS_PATH.exists():
-        return {"ok": True, "what": f"Reply detection reads mail with the login in {inbox.CREDENTIALS_PATH}", "fix": "Test it with `pyrite inbox`."}
+        return {"ok": True, "what": f"Reply detection reads {imap_place()}, with the login in {inbox.CREDENTIALS_PATH}",
+                "fix": "Test it with `pyrite inbox`."}
     return {"ok": None, "what": "Reply detection isn't set up", "fix": 'Optional. See docs/mail.md.'}
 
 
@@ -614,8 +641,9 @@ TOOLS_ABOUT: dict[str, dict[str, Any]] = {
                   "for": "Reads each PDF back as an applicant tracking system would, to catch text that comes out garbled.",
                   "without": "That one check is skipped. Everything else works."},
     "notify": {"name": "Notifications", "required": False,
-               "for": "Shows the confirmation code a change that lets drafts say more asks for.",
-               "without": "Run `pyrite code` in a terminal to see each code instead."},
+               "for": "Shows the confirmation code a change that lets drafts say more asks for, and the notifications "
+                      "turned on under Settings › Dashboard.",
+               "without": "Run `pyrite code` in a terminal to see each code instead, and open the dashboard to see what runs found."},
     "claude": {"name": "Claude Code", "required": False, "settings": "settings/claude",
                "for": "Writes the drafts in the daily run, and runs Refresh resume, Interview prep and reading Gmail.",
                "without": "Everything else: finding and scoring jobs, the fact check, building drafts you write, and "
@@ -630,19 +658,23 @@ TOOLS_ABOUT: dict[str, dict[str, Any]] = {
 }
 
 
+LIBREOFFICE_HELP = ("Install LibreOffice from https://www.libreoffice.org/download/, or on a Mac with Homebrew, "
+                    "`brew install --cask libreoffice`, or on Debian or Ubuntu, `sudo apt install libreoffice-writer`.")
+
+
 def program_checks() -> list[dict[str, Any]]:
     """The programs that build the documents, each as {"id", "ok": True | False | None, "what", "fix"} with what
     TOOLS_ABOUT says of it. None means optional and missing. Each is a quick look, so the Profile tab can ask often."""
     found: list[dict[str, Any]] = []
     has_docx = importlib.util.find_spec("docx") is not None
     found.append({"id": "docx", "ok": has_docx, "what": "python-docx, which builds the documents", "fix": "" if has_docx else install_fix()})
-    if shutil.which("soffice"):
+    if find_soffice():
         found.append({"id": "pdf", "ok": True, "what": "LibreOffice, which makes the PDFs", "fix": ""})
     elif _word_installed():
         found.append({"id": "pdf", "ok": True, "what": "Word, which makes the PDFs", "fix": "LibreOffice is used instead when `soffice` is on PATH."})
     else:
         found.append({"id": "pdf", "ok": False, "what": "Something to make PDFs: LibreOffice or Word",
-                      "fix": "Install LibreOffice and put `soffice` on PATH. Until then `pyrite finish` can't build a draft."})
+                      "fix": f"{LIBREOFFICE_HELP} Until then `pyrite finish` can't build a draft."})
     found.append({"id": "pdftotext", "ok": True if shutil.which("pdftotext") else None,
                   "what": "poppler's pdftotext, which reads each PDF back as a parser would",
                   "fix": "" if shutil.which("pdftotext") else "Optional. Git for Windows includes it. Without it that step is skipped."})

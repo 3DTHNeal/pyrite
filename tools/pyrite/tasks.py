@@ -5,10 +5,11 @@ Each runs in its own process, one of each kind at a time, and reports its progre
 drafts, so only one of those two goes at a time.
 """
 import json
+import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-from . import claude_code, discover, doctor, mail, words
+from . import backup, claude_code, discover, doctor, mail, notices, store, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
@@ -205,6 +206,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     except Exception as err:  # Trouble reading mail never fails a sweep. It shows on the Sources tab instead.
         conn.rollback()
         result = mail.failed(conn, cfg, f"The mail check stopped with {type(err).__name__}: {err}")
+    notices.mail_found(cfg, result)
+    notices.closing(conn, cfg)
     return f"{said} {mail.summary(result)}"
 
 
@@ -223,8 +226,17 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         conn.rollback()
         problem = getattr(err, "problem", None)  # one the dashboard offers a way past, such as daily.ProfileChanged
         _finish(conn, task_id, False, f"{err}" if str(err) else type(err).__name__, problem if isinstance(problem, dict) else None)
+        notices.after_task(conn, cfg, kind, ok=False)
         return False
     _finish(conn, task_id, True, said)
+    notices.after_task(conn, cfg, kind, ok=True)
+    if kind == SWEEP:
+        try:
+            # A copy a day, so there's one even if you never click Back up now. After the pan is marked finished, so
+            # putting the copy back doesn't show a pan that never ended.
+            backup.daily(store.ROOT)
+        except (OSError, ValueError, sqlite3.Error):
+            pass  # It never fails a pan. The Workspace section says when the newest copy was made.
     return True
 
 

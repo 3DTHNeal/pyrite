@@ -1486,18 +1486,18 @@ async function loadSettingsStatus(fresh = false) {
 }
 
 // ---- When the daily runs start ----
-// Asked of Task Scheduler when Daily run is drawn, since asking takes a second or two. Each change is confirmed here
+// Asked of Task Scheduler, launchd or systemd when Daily run is drawn, since asking takes a second or two. Each change is confirmed here
 // first: it adds or takes away a task on this computer, though it changes no file and lets no draft say more.
 
-function scheduleRun(run, redraw) {
+function scheduleRun(run, redraw, where) {
   const time = h("input", { type: "time", value: run.time || run.default, "aria-label": `Time for ${run.label.toLowerCase()}` });
   const error = h("p", { class: "error", role: "alert" });
   const send = async (action, button) => {
     const at = time.value;
     const asked = action === "remove"
-      ? `Remove “${run.name}” from Windows Task Scheduler? ${run.label} stops starting by itself until you set it up again.`
-      : run.set ? `Move “${run.name}” in Windows Task Scheduler to ${at} every day?`
-        : `Set up “${run.name}” in Windows Task Scheduler, to start every day at ${at}?`;
+      ? `Remove “${run.name}” from ${where}? ${run.label} stops starting by itself until you set it up again.`
+      : run.set ? `Move “${run.name}” in ${where} to ${at} every day?`
+        : `Set up “${run.name}” in ${where}, to start every day at ${at}?`;
     if (!window.confirm(asked)) return;
     error.textContent = "";
     button.disabled = true;
@@ -1524,16 +1524,16 @@ function scheduleRun(run, redraw) {
   if (remove) remove.addEventListener("click", () => send("remove", remove));
   const state = run.set ? (run.disabled ? pill("bad", "Turned off") : pill("good", "Set up")) : pill("", "Not set up");
   const said = run.set
-    ? (run.disabled ? "Turned off in Task Scheduler, so it doesn't start." : `Starts every day at ${run.time || "the time Task Scheduler has"}.`)
+    ? (run.disabled ? `Turned off in ${where}, so it doesn't start.` : `Starts every day at ${run.time || `the time ${where} has`}.`)
     : "Doesn't start by itself.";
   return h("div", { class: "schedule-run" },
     h("p", { class: "what" }, state, h("span", {}, run.label), h("span", { class: "muted" }, said)),
     h("p", { class: "muted hint" }, run.does),
     run.other_copy ? h("p", { class: "muted hint" }, "It runs another copy of Pyrite. Change time sets it up for this one.") : null,
     run.elsewhere.map((task) => h("p", { class: "fix muted" },
-      `Task Scheduler also has “${task.name}”${task.time ? ` at ${task.time}` : ""}, which does the same and wasn't set up `
+      `${task.name === "crontab" ? "Your crontab also has a line" : `${where} also has “${task.name}”`}${task.time ? ` at ${task.time}` : ""}, which does the same and wasn't set up `
       + `here, so Pyrite leaves it alone. ${run.set ? "With both, it runs twice" : "If you set it up here too, it runs "
-      + "twice"}: keep one, and delete the other in Task Scheduler itself.`)),
+      + "twice"}: keep one, and take the other away yourself.`)),
     h("div", { class: "part-actions" }, time, setUp, remove),
     error);
 }
@@ -1544,14 +1544,12 @@ function schedulePanel() {
   const draw = (found) => {
     fill(box,
       found.why_not ? h("p", { class: found.error ? "error" : "fix muted" }, withCode(found.why_not)) : null,
-      found.available ? found.runs.map((run) => scheduleRun(run, draw)) : null,
-      found.available ? h("p", { class: "muted hint" }, withDocs("Each runs as you, while you're signed in to Windows, "
-        + "with no window. A run missed while the computer was off or asleep starts once it's back. Pyrite changes only "
-        + "these two tasks. On another system, docs/schedule.md says how to schedule them.")) : null,
+      found.available ? found.runs.map((run) => scheduleRun(run, draw, found.scheduler || "the scheduler")) : null,
+      found.available ? h("p", { class: "muted hint" }, withDocs(`${found.note} docs/schedule.md says more.`)) : null,
       again());
   };
   const load = async () => {
-    fill(box, h("p", { class: "muted" }, "Asking Task Scheduler…"));
+    fill(box, h("p", { class: "muted" }, "Asking this computer's scheduler…"));
     try {
       draw(await api("/api/settings/schedule"));
     } catch (err) {

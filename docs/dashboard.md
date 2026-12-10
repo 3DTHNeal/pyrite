@@ -2,7 +2,7 @@
 
 [All of the guide](README.md)
 
-`tools/pyrite.py serve` runs it at <http://127.0.0.1:8787>. It only listens on this machine. `tools/pyrite.py open` opens it in your browser, starting it in the background first if it isn't running, and replacing it if it holds the port but has stopped answering. If another program holds the port, it says so and closes nothing. On Windows, double-click `Pyrite.cmd`, which runs `open`, and on a Mac `Pyrite.command`, or on Linux `Pyrite.desktop`, which do the same. To start it at login, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` in your Startup folder, with this folder as its working directory, or on Linux use `tools/pyrite/systemd/pyrite-dashboard.service`.
+`tools/pyrite.py serve` runs it at <http://127.0.0.1:8787>. It only listens on this machine. `tools/pyrite.py open` opens it in your browser, starting it in the background first if it isn't running, and replacing it if it holds the port but has stopped answering. If another program holds the port, it says so and closes nothing. On Windows, double-click `Pyrite.cmd`, which runs `open`, and on a Mac `Pyrite.command`, or on Linux `Pyrite.desktop`, which do the same. To start it at login, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` in your Startup folder, with this folder as its working directory, or on Linux use `tools/pyrite/systemd/pyrite-dashboard.service`. To stop it, `tools/pyrite.py stop`, or **Stop the dashboard** on the Profile tab. [Looking after Pyrite](upkeep.md) covers stopping, backups, moving and troubleshooting.
 
 To use another port, such as for a second copy of Pyrite with its own workspace, set it under `[dashboard]` in `search.toml`. `serve`, `open`, the launchers and the systemd unit all use it, and `serve --port` overrides it for one run:
 
@@ -215,8 +215,8 @@ The price levels don't ship with Pyrite. The first comparison downloads them fro
 |---|---|---|
 | **Claude** | Which model judges postings and writes drafts, and how hard it thinks. The models for the smaller jobs: reading mail, industry outlooks, skill ages, employer research, local tax research and your state's work search rule | `[claude]` `model` and `effort`; `model` under `[inbox]`, `[market]`, `[skills]`, `[culture]`, `[relocation]` and `[work_search]` |
 | **Mail** | Whether replies are read over IMAP or through the Gmail connector, and how many days back | `[inbox]` `source` and `lookback_days` |
-| **Daily run** | When the pan and the daily run start, on Windows. How many postings are judged and resumes written each morning, how many tries a draft gets, and whether a cover letter is written | Task Scheduler, for when. `[run]` `triage_per_day`, `tailor_per_day`, `fix_attempts` and `cover_letters` |
-| **Dashboard** | When the to-do list reminds you to follow up, calls an application ghosted or a deadline close, whether it reminds you to reach out, whether it asks GitHub for updates, and whether it installs them automatically | `[run]` `follow_up_days`, `quiet_days` and `decide_days`; `[dashboard]` `reach_out`, `check_updates` and `auto_update` |
+| **Daily run** | When the pan and the daily run start, in Task Scheduler, launchd or systemd. How many postings are judged and resumes written each morning, how many tries a draft gets, and whether a cover letter is written | The scheduler, for when. `[run]` `triage_per_day`, `tailor_per_day`, `fix_attempts` and `cover_letters` |
+| **Dashboard** | When the to-do list reminds you to follow up, calls an application ghosted or a deadline close, whether it reminds you to reach out, which [notifications](#notifications) it sends, whether it asks GitHub for updates, and whether it installs them automatically | `[run]` `follow_up_days`, `quiet_days` and `decide_days`; `[dashboard]` `reach_out`, `notify_run`, `notify_mail`, `notify_closing`, `check_updates` and `auto_update` |
 | **Relocation** | Your pay now, filing status, whether you rent or own, your share of spending on housing, and your local taxes at home, for [Moving for a job](#moving-for-a-job) | `[relocation]` `current_pay`, `filing`, `housing`, `housing_share`, `home_local_taxes` and `own_local_taxes` |
 | **Cities and industries** | The places and industries to see first. [Preferred cities and industries](prospects.md#preferred-cities-and-industries) covers it | `[promote]` |
 | **Dealbreakers** | What you'd rather not apply to: places, employers, words, possible ghost jobs, old postings, low pay, contract roles and flags. A job with one isn't judged or tailored unless you pick it. [Dealbreakers](prospects.md#dealbreakers) covers it | `[dealbreakers]` |
@@ -228,6 +228,16 @@ Daily run opens with **When it runs**, which sets the pan and the daily run up i
 Each panel has its own **Save**, which writes only the settings you changed in that panel. A setting is one key in `search.toml`: the save sets that key where it is, or adds it to its table, and every other line and comment stays as it was. Emptying a box takes the key out, so Pyrite's default applies again, and the box names that default. The file from before each save is kept in the Profile tab's History, where **Put back** restores it.
 
 The model and effort apply to judging, tailoring, Refresh resume and Interview prep. Left empty, Claude Code uses its own default for each, and your own Claude Code settings don't decide it, since a run reads only the workspace's. A model is a name or alias Claude Code knows, such as `opus`, `sonnet` or `claude-sonnet-5-5`. A name other than one of Claude Code's aliases (`opus`, `sonnet`, `haiku`, `opusplan` and `default`) is checked when you save it, with one turn that has no tools and a one-word prompt, since only a request to the model says whether it exists and your plan may use it. A name Claude Code doesn't know is refused there, rather than failing every run of the next morning, and that turn is counted with the rest of the Claude usage. A run that still fails on its model says to change it here.
+
+### Notifications
+
+The pan and the daily run happen with no window, so what they find waits until you open the dashboard. Under **Settings › Dashboard**, **Notifications** has three switches, each off until you turn it on:
+
+- **When a run finishes or fails**: after the daily run or a tailoring batch, how many drafts are ready to send and how many are blocked, and after any run that failed or stopped, that it did.
+- **When mail looks like a reply or a scam**: after a mail check that finds one, how many of each.
+- **When a job closes within two days**: once a day, after the pan, how many jobs you've shortlisted, drafted or are fixing close that soon.
+
+Each says how many and never which employer or why, so nothing about your search shows on a lock screen. A click doesn't open the page, so open Pyrite yourself. They're shown the way the confirmation code is: a toast on Windows, Notification Center on a Mac, and `notify-send` on Linux, which the Profile tab's **Tools** check looks for. The demo never sends one.
 
 Nothing in Settings can let drafts say more. The patterns under `[guard]`, the filters, the port and the names under `allowed_hosts` aren't there, because the dashboard has no login. The demo can't save settings.
 

@@ -4,7 +4,7 @@
 
 Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
 
-`pyrite inbox` runs after each morning pan. It reads the sender, subject and date of recent Gmail messages and compares them with every active job you've applied to. A match appears as **Possible reply** on the job's card, in the to-do list and on its timeline.
+`pyrite inbox` runs after each morning pan. It reads the sender, subject and date of recent mail and compares them with every active job you've applied to. A match appears as **Possible reply** on the job's card, in the to-do list and on its timeline.
 
 A match never changes a status, so a wrong one can't affect the response rate. Read the email, then use the usual buttons if it's real, or **Dismiss** if it isn't.
 
@@ -87,5 +87,27 @@ An app password opens the whole mailbox as far as Google is concerned. The read-
 - Automatic mail isn't a reply, so it's left out: "thanks for applying" receipts, password resets and sign-in codes, and mail from an employer's shop, such as an order, a delivery or a return. Mailing-list mail is skipped unless its subject is about hiring. "Thank you for your interest" is a receipt as often as a rejection, so it's left out only when its text says neither. When the text couldn't be read, it's flagged.
 - If you've applied to two roles at one company, a match appears on both, unless its subject names one of their titles. A subject that names another job there, such as one already closed, goes on none of them.
 - Sender names can be forged. Treat a match as a prompt to open your mailbox. The text the dashboard shows has no links to follow, by design: go to the employer's site yourself.
+
+## Mail that isn't Gmail
+
+IMAP works with any provider that lets a program sign in with a password of its own, which most call an app password. Beside `IMAP_USER` and `IMAP_PASSWORD`, `~/.config/pyrite/imap.env` takes three optional lines:
+
+- `IMAP_HOST`: the provider's IMAP server. It's `imap.gmail.com` when unset.
+- `IMAP_PORT`: 993 when unset, which is right almost everywhere. Pyrite only connects over TLS and checks the certificate.
+- `IMAP_FOLDER`: the folders to read, separated by commas, such as `INBOX, Archive`. Leave it out and Pyrite chooses: Gmail's All Mail where there is one, or the folder the server marks as all mail under another name; otherwise the inbox and the folder the server marks as the archive, so a reply you read and archived before the morning check still counts. Unless you name them, Spam, Sent and Trash are never read. Mail from your own address is skipped wherever it's found.
+
+**Settings** shows the server and folders in use under **Mail**: the ones `IMAP_FOLDER` names, or else the ones the last check that worked read at that server. It never shows the login.
+
+| Provider | `IMAP_HOST` | Password | Folders |
+|---|---|---|---|
+| Gmail | unset | An app password, at <https://myaccount.google.com/apppasswords> | All Mail, found by itself |
+| iCloud Mail | `imap.mail.me.com` | An app-specific password from your Apple Account's Sign-In and Security page | Inbox and Archive, found by themselves |
+| Fastmail | `imap.fastmail.com` | An app password from Settings › Privacy & Security, with IMAP access | Inbox and Archive, found by themselves |
+| Yahoo Mail | `imap.mail.yahoo.com` | An app password from Account Security | Inbox and Archive, found by themselves |
+| A domain of your own | Ask your host | Often your mail password, or an app password if it offers one | Set `IMAP_FOLDER` if your archive isn't marked |
+
+Only Gmail has been tested against a real mailbox. The others are tested against a stand-in server with their folder names and none of Gmail's extensions, which Pyrite doesn't use. If one works, or doesn't, for you, say so in an issue.
+
+**Where it can't work.** Outlook.com, Hotmail and Live accounts stopped taking passwords from other programs in 2024 and need a Microsoft sign-in that Pyrite doesn't have, so reply detection can't read them yet. The same goes for a work account whose administrator has turned passwords for IMAP off, and for any provider without IMAP. Forwarding a copy of your mail to a Gmail or Fastmail address you set up for this works around it. Without that, mark replies with each job's buttons.
 
 If the login or connection fails, the pan still succeeds and **Email replies** shows as failing on the Sources tab.

@@ -26,7 +26,8 @@ How to set Pyrite up and use it day to day. The [project README](../README.md) s
 | Page | What's in it |
 |---|---|
 | [Scheduling and Claude runs](schedule.md) | The morning pan and the daily run, what the run judges and tailors and in what order, how it's locked down, a run stopped by a change to your profile, and what Claude usage counts |
-| [Reply detection](mail.md) | Reading Gmail through the connector or IMAP, what counts as a reply, and scam warnings |
+| [Reply detection](mail.md) | Reading Gmail through the connector, or any mailbox over IMAP, what counts as a reply, and scam warnings |
+| [Looking after Pyrite](upkeep.md) | Stopping the dashboard, starting it at sign-in, backups and **Put back**, moving to another computer, taking your data out, uninstalling, and what to do when a run didn't happen or the dashboard won't open |
 | [Common commands](commands.md) | `sweep`, `run`, `discover`, `sources`, `rescore`, `queue`, `gaps`, `status` and `refresh`, their JSON output, and where every other command is covered |
 
 [Keeping an agent honest on hard data](technique.md) sets out the technique behind the assay as rules you could use on another agent, and shows how its catch rate is measured.
