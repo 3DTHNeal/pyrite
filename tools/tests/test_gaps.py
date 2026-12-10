@@ -178,6 +178,16 @@ class Answering(Workspace):
         titles = [s.title for s in factsdoc.Doc(result["changes"]["facts"]).sections()]
         self.assertLess(titles.index("Languages"), titles.index("Do not use"))
 
+    def test_a_yes_gets_an_id_once_the_bank_cites_facts_by_id_and_is_still_recorded(self):
+        path = self.root / "profile" / "facts.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("- Hired 4 engineers; 2 promoted", "- Hired 4 engineers; 2 promoted {#hired-4}"),
+                        encoding="utf-8")
+        answer = {"id": "rust", "answer": "yes", "text": "Wrote a CAN driver in Rust for the test bench", "section": "Robotics and firmware"}
+        result = self.draft(answer)
+        self.assertIn("- Wrote a CAN driver in Rust for the test bench {#wrote-can-driver}\n", result["changes"]["facts"])
+        self.save(answer)
+        self.assertEqual([row["id"] for row in gaps.answers()], ["rust"], "the line with its id counts as the answer's")
+
     def test_a_no_goes_under_unsupported_in_the_gaps_words_or_yours(self):
         result = self.draft({"id": "team-size", "answer": "no"})
         doc = factsdoc.Doc(result["changes"]["facts"])
