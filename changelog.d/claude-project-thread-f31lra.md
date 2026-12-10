@@ -10,14 +10,14 @@
 
 ### Changed
 
-- A board's failure says what it means in plain words, such as "The board's address wasn't found", rather than "HTTPError: HTTP Error 404: Not Found", in the status line, on Sources and in `pyrite sources`. The same for 403, 429 and a timeout.
+- A board's failure says what it means in plain words, such as "The board's address wasn't found", rather than "HTTPError: HTTP Error 404: Not Found", in the status line, on Sources and in `pyrite sources`. The same for 403, 429, a timeout and the board's own site failing, and only a failure you can mend there links to Companies to watch.
 - Work history takes dates as `import-resume` does, such as 3/2020 and March 2020.
 - `pyrite init` ends by saying `pyrite open` walks through the same setup on the Profile tab, `pyrite seed` with no `seed.toml` says what goes in one and where the example is, and `doctor` says where Claude Code comes from and how to sign in.
 - **Why its priority is** says "Posted today" and "Posted yesterday" rather than "Posted 0 days ago" and "Posted 1 days ago".
 - **Interview prep** on a job with no application folder is greyed, saying why, rather than refusing once pressed.
 - Pipeline's six columns fit a laptop's window, from 1280 pixels wide, and wrap in a narrower one rather than run off the right edge.
 - The Industries tab names each place as its own: "in Springfield, IL, in Illinois and in the United States".
-- `pyrite job` on a terminal prints the posting as words, with its notes, next step and timeline. Through a pipe or with `--json` it's the fenced JSON as before.
+- `pyrite job` on a terminal prints the posting as words, with your notes, its next step and its timeline. Through a pipe or with `--json` it's the fenced JSON as before.
 - `pyrite status <id> applied` says whether it kept a copy of what was sent, and when to follow up.
 - `pyrite queue` on a terminal no longer ends a line with "new", which read as the status.
 - `pyrite help` explains `triage --fit` and `--reason`, `status`'s status and `--note`, and `demo --port`.

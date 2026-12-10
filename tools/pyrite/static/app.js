@@ -1195,7 +1195,7 @@ function renderSources() {
         r.last_error ? `${r.source_key}: ${r.said || r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
         r.gone ? boardGone(r.gone) : null, r.unreachable ? h("p", { class: "source-help" }, r.unreachable) : null,
         // Every failing board is mended where it's watched. Mail's way to its fix is its own help.
-        r.last_error && !isMail(r) && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
+        r.last_error && r.mend_in_companies && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),
       h("td", {}, ago(r.last_ok) || "Never")))));
   renderUsage();
@@ -4078,18 +4078,21 @@ document.addEventListener("click", (e) => { if (!$("status-pop").hidden && !e.ta
 // #job-56 opens job 56's panel over the tab you're on. Anything else is a tab.
 const jobInAddress = () => Number((location.hash.match(/^#job-(\d+)$/) || [])[1]) || null;
 
+// What the address names after its #. Typed in the address bar, "#Work search" arrives as "#Work%20search".
+function addressNamed() {
+  const named = location.hash.slice(1);
+  try {
+    return decodeURIComponent(named);
+  } catch {
+    return named;  // A stray % that isn't an escape: taken as it is.
+  }
+}
+
 async function followAddress() {
   const id = jobInAddress();
   if (!id) {
     if (openJobId) closeDrawer();
-    // Typed in the address bar, "#Work search" arrives as "#Work%20search".
-    let named = location.hash.slice(1);
-    try {
-      named = decodeURIComponent(named);
-    } catch {
-      // A stray % that isn't an escape: taken as it is.
-    }
-    showTab(named);
+    showTab(addressNamed());
   } else if (id !== openJobId && !await openJob(id)) {
     showTab("");  // No such job, so the address goes back to the first tab rather than naming it.
   }
@@ -4570,7 +4573,7 @@ checkUpdate();
 setInterval(() => { if (!document.hidden) checkUpdate(); }, 3600000);
 // A job's address opens its panel once the page has loaded what the panel needs, over the first tab.
 const startJob = jobInAddress();
-if (!startJob) showTab(location.hash.slice(1));
+if (!startJob) showTab(addressNamed());
 showKept();
 refresh().then(() => (startJob ? followAddress() : null));
 // Pick up what the morning run does while the page sits open, and catch up at once when you come back to the tab.

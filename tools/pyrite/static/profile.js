@@ -270,6 +270,8 @@ function renderProfile() {
     renderProfileHub(root);
   }
   addressSettle("profile", profileAt);
+  // A message shown as this section replaced the last one keeps clear of this one's buttons, which may wrap differently.
+  if (!$("toast").hidden) toastClear();
 }
 
 // ---- The hub ----

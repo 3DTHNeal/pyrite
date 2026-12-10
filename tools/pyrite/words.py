@@ -103,7 +103,8 @@ def _queue_line(job: dict[str, Any]) -> str:
     where = f", {plain(job['location'])}" if job.get("location") else ""
     said = [f"score {job['score']}"]
     if job.get("age_days") is not None:
-        said.append(f"posted {plural(job['age_days'], 'day')} ago")
+        age = job["age_days"]
+        said.append("posted today" if age == 0 else "posted yesterday" if age == 1 else f"posted {plural(age, 'day')} ago")
     if job.get("priority"):
         said.append("your pick")
     if job.get("fit"):
@@ -156,7 +157,7 @@ EVENT_NAMES = {
     "new": "Back among prospects", "found": "Found", "shortlisted": "Picked to tailor", "needs_fix": "Needs a fix",
     "ready": "Ready to send", "applied": "Applied", "responded": "Replied", "interviewing": "Interviewing", "offer": "Offer",
     "accepted": "Accepted", "rejected": "Rejected", "ghosted": "Ghosted", "withdrawn": "Withdrew", "passed": "Passed",
-    "closed": "Closed", "sent_copy": "Kept a copy of what was sent", "sent_changes_acknowledged": "Said the changed files are fine",
+    "closed": "Closed", "sent_copy": "Sent copy", "sent_changes_acknowledged": "Said the changed files are fine",
     "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
     "posting_down": "Posting came down", "offer_terms": "Offer terms", "next_action": "Next step", "fill_sheet": "Wrote the fill sheet",

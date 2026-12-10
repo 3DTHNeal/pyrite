@@ -171,7 +171,7 @@ class EventNames204(unittest.TestCase):
         names = [words.event_name(kind) for kind in ("responded", "shortlisted", "needs_fix", "ready", "reply_detected",
                                                      "sent_copy", "refresh_failed", "something_new")]
         self.assertEqual(names, ["Replied", "Picked to tailor", "Needs a fix", "Ready to send", "Possible reply in your mail",
-                                 "Kept a copy of what was sent", "Rewrite failed", "Something new"])
+                                 "Sent copy", "Rewrite failed", "Something new"])
         for status in store.STATUSES:
             self.assertIn(status, words.EVENT_NAMES)
 
@@ -327,6 +327,8 @@ class CommandLine185(Command):
     def test_queue_on_a_terminal_doesnt_call_a_posting_new_beside_its_age(self):
         said = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": 2, "is_new": True, "fit": "good"})
         self.assertEqual(said, "  #4 Acme, Lead. Score 60; posted 2 days ago; fit good.")
+        today = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": 0})
+        self.assertEqual(today, "  #4 Acme, Lead. Score 60; posted today.")
         undated = words._queue_line({"id": 4, "company": "Acme", "title": "Lead", "score": 60, "age_days": None, "is_new": True})
         self.assertEqual(undated, "  #4 Acme, Lead. Score 60; posted recently.")
 
@@ -400,6 +402,13 @@ class Sources156(Base):
         self.assertIn("slow down", said[429])
         self.assertIn("took too long", discover.error_words("TimeoutError: The read operation timed out"))
         self.assertIn("took too long", discover.error_words("URLError: <urlopen error timed out>"))
+        self.assertIn("own site had a problem", discover.error_words("HTTPError: HTTP Error 503: Service Unavailable"))
+        mend = {error: discover.mended_in_companies("greenhouse", error) for error in (
+            "HTTPError: HTTP Error 404: Not Found", "HTTPError: HTTP Error 403: Forbidden", "ValueError: odd feed",
+            "HTTPError: HTTP Error 429: Too Many", "HTTPError: HTTP Error 503: Down", "TimeoutError: timed out",
+            "URLError: <urlopen error [Errno -2] Name or service not known>")}
+        self.assertEqual(list(mend.values()), [True, True, True, False, False, False, False])
+        self.assertFalse(discover.mended_in_companies("inbox", "anything"))
         for raw in ("ValueError: something odd", ""):
             self.assertEqual(discover.error_words(raw), raw)
         self.assertNotIn("HTTPError", words.sources([{"ok": False, "source": "greenhouse:acme", "company": "Acme",
@@ -424,6 +433,15 @@ class Addresses156(Dashboard):
         self.page.wait_for_selector("#settings-form .settings-section", state="attached")
         self.assertEqual(self.go("#settings/daily"), ["#settings/run", ""])
 
+    def test_an_address_typed_with_a_space_works_on_opening_the_page_too(self):
+        page = self.context.new_page()
+        try:
+            page.goto(f"{self.base}/#Work%20search")
+            page.wait_for_function("() => location.hash === '#worksearch'")
+            self.assertTrue(page.evaluate("() => document.getElementById('toast').hidden"))
+        finally:
+            page.close()
+
     def test_an_address_naming_nothing_here_says_so(self):
         found = self.go("#nowhere")
         self.assertEqual(found[0], "")
@@ -436,13 +454,16 @@ class Addresses156(Dashboard):
 
     def test_a_failing_board_on_sources_links_to_companies_to_watch(self):
         rows = self.js("""() => { state.sources = [
-            { source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: HTTP Error 403: Forbidden', said: 'Refused.', last_count: 0, last_ok: null },
+            { source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: HTTP Error 403: Forbidden', said: 'Refused.', last_count: 0, last_ok: null, mend_in_companies: true },
+            { source_key: 'lever:busy', company: 'Busy', last_error: 'HTTPError: HTTP Error 503: Unavailable', said: 'Down.', last_count: 0, last_ok: null, mend_in_companies: false },
             { source_key: 'lever:globex', company: 'Globex', last_error: '', last_count: 3, last_ok: new Date().toISOString() }];
           renderSources();
           return [...document.querySelectorAll('#sources tbody tr')].map((tr) => [tr.children[2].textContent,
             [...tr.querySelectorAll('button')].map((b) => b.textContent)]); }""")
         self.assertEqual(rows[0], ["greenhouse:acme: Refused.Open Companies to watch", ["Open Companies to watch"]])
-        self.assertEqual(rows[1][1], [])
+        # A board that's down mends itself, so it isn't sent to Companies to watch.
+        self.assertEqual(rows[1], ["lever:busy: Down.", []])
+        self.assertEqual(rows[2][1], [])
         self.assertEqual(self.js("() => sourceLabel({ source_key: 'greenhouse:acme', company: 'Acme', last_error: 'HTTPError: x', said: 'Refused.' })"),
                          "Acme (Greenhouse): Refused.")
 
@@ -452,15 +473,22 @@ class Addresses156(Dashboard):
             page.set_viewport_size({"width": 1024, "height": 700})
             page.goto(f"{self.base}/#profile/basics")
             page.wait_for_selector(".profile-foot button", state="visible")
-            page.evaluate("() => toast('Saved. The files as they were before are in History.')")
-            page.wait_for_timeout(200)
-            hits = page.evaluate("""() => { const t = document.getElementById('toast').getBoundingClientRect();
+            covered = """() => { const t = document.getElementById('toast').getBoundingClientRect();
               return [...document.querySelectorAll('.profile-foot button')].filter((b) => b.getClientRects().length).filter((b) => {
                 const r = b.getBoundingClientRect();
-                return r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom; }).map((b) => b.textContent); }""")
+                return r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom; }).map((b) => b.textContent); }"""
+            page.evaluate("() => toast('Saved. The files as they were before are in History.')")
+            page.wait_for_timeout(200)
+            hits = page.evaluate(covered)
+            # As Save and continue does: the message, then the next section, whose bar can wrap differently.
+            page.evaluate("() => { toast('Saved. The files as they were before are in History.'); location.hash = '#profile/history'; }")
+            page.wait_for_function("() => location.hash === '#profile/history' && document.querySelector('.profile-foot button') !== null")
+            page.wait_for_timeout(300)
+            after = page.evaluate(covered)
         finally:
             page.close()
         self.assertEqual(hits, [])
+        self.assertEqual(after, [])
 
 
 class Server156(Base):
