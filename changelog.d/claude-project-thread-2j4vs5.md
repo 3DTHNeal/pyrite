@@ -10,3 +10,7 @@
 ### Changed
 
 - The assay is mirrored at 1.7.0 (from 1.3.0). It now stops a confidential name respelled with digits and `212 K` read as 212 thousand, so a draft that passed before can be blocked; a ready draft shows **Changed since checked** until it's checked again. The probe now stops all 97 fabricated lines in the classes it promises.
+
+### Fixed
+
+- A job's timeline names a cover letter rewrite, Draft again, an edit by hand and drafting answers to a form's questions in words, and a rewrite that passed reads "Rewrite kept" rather than "Rewrote the resume" whichever document it was.
