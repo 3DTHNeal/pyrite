@@ -1553,7 +1553,35 @@ function schedulePanel() {
     }
   };
   load();
-  return h("div", { class: "panel" }, h("h2", {}, "When it runs"), box);
+  return [h("div", { class: "panel" }, h("h2", {}, "When it runs"), box), pausePanel()];
+}
+
+// Pause holds the scheduled pan and daily run, such as after taking an offer or over a holiday, until a day or until
+// you start them again. The buttons on the dashboard still run them on demand.
+function pausePanel() {
+  const box = h("div", { class: "stack pause", "aria-live": "polite" });
+  const draw = (paused, error = "") => {
+    const day = h("input", { type: "date", "aria-label": "Start again on", min: localToday(1) });
+    const send = async (body) => {
+      try {
+        draw((await api("/api/settings/pause", body)).paused);
+        await refresh();
+      } catch (err) {
+        draw(paused, err.message);
+      }
+    };
+    fill(box,
+      paused ? h("p", {}, h("strong", {}, "Paused"), paused.until ? ` until ${dayName(paused.until)}, when they start again.` : " until you start them again.")
+        : h("p", { class: "muted" }, "Hold the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't use your Claude plan. Run now on the dashboard still works."),
+      h("div", { class: "row" },
+        paused ? h("button", { class: "btn primary", type: "button", onclick: () => send({ resume: true }) }, "Start them again") : null,
+        h("label", {}, paused ? "Or pause until " : "Pause until ", day),
+        h("button", { class: "btn", type: "button", onclick: () => send({ until: day.value }) }, "Pause"),
+        paused ? null : h("span", { class: "muted" }, "Leave the day empty to pause until you start them again.")),
+      error ? h("p", { class: "error", role: "alert" }, error) : null);
+  };
+  draw(state && state.paused);
+  return h("div", { class: "panel", id: "pause-panel" }, h("h2", {}, "Pause"), box);
 }
 
 // ---- Local taxes at home, for Relocation ----
@@ -3295,7 +3323,10 @@ async function openJob(id, list, advance = false) {
       h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
           onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value }, undefined, ["nextText", "nextDate"]) }, "Save"),
+        job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
         nextStatus))),
+      roundsBlock(job),
+      peopleBlock(job),
       outreachBlock(job),
       h("div", {}, h("h3", {}, "Your notes"), h("div", { class: "stack" }, notesEl, h("div", { class: "row" },
         h("button", { class: "btn", type: "button", onclick: () => tryAct(job.id, { action: "note", notes: notesEl.value }, undefined, ["notes"]) }, "Save notes"),
@@ -3345,6 +3376,65 @@ async function openJob(id, list, advance = false) {
   // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it.
   if (!wasOpen || !$("drawer").contains(document.activeElement)) $("drawer").focus();
   return true;
+}
+
+// ---- After the reply: interview rounds and the people on a job ----
+
+// A calendar file to open in your own calendar. Nothing is sent anywhere.
+const calendarLink = (href, title) => h("a", { class: "btn small", href, download: "", title }, "Calendar");
+
+const roundWhen = (at) => (at.includes("T")
+  ? `${dayName(at.slice(0, 10))}, ${toDate(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
+  : dayName(at));
+
+function roundsBlock(job) {
+  if (!job.applied_at) return null;
+  const kinds = job.round_kinds || {};
+  const list = (job.rounds || []).map((r) => {
+    const notes = h("textarea", { rows: 3, maxlength: "5000", "aria-label": "What was asked and how it went",
+      placeholder: "What was asked, and how it went" });
+    notes.value = r.notes || "";
+    const editor = h("div", { class: "stack", hidden: true }, notes, h("div", { class: "row" },
+      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value } }, "Couldn't save the notes") }, "Save notes"),
+      h("button", { class: "btn small", type: "button", onclick: () => { editor.hidden = true; } }, "Cancel")));
+    return h("li", { class: "round", "data-round": r.id },
+      h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
+        r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
+      r.notes ? h("p", { class: "round-notes" }, r.notes) : null,
+      h("div", { class: "row" },
+        h("button", { class: "btn small", type: "button", onclick: () => { editor.hidden = false; notes.focus(); } }, r.notes ? "Edit notes" : "How it went"),
+        calendarLink(`/api/job/${job.id}/round-${r.id}.ics`, "Add this round to your calendar"),
+        h("button", { class: "btn small danger", type: "button", onclick: () => tryAct(job.id, { action: "delete_round", id: r.id }, "Couldn't take it off") }, "Remove")),
+      editor);
+  });
+  const day = h("input", { type: "date", "aria-label": "Round's day" });
+  const time = h("input", { type: "time", "aria-label": "Round's time (optional)" });
+  const kind = h("select", { "aria-label": "Kind of round" }, Object.entries(kinds).map(([key, name]) => h("option", { value: key }, name)));
+  const who = h("input", { placeholder: "With whom (optional)", "aria-label": "Who it's with", maxlength: "300" });
+  const add = () => tryAct(job.id, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } }, "Couldn't add the round");
+  return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
+    list.length ? h("ol", { class: "rounds" }, list) : h("p", { class: "muted" }, "No rounds yet. The next one you add becomes the next step, unless you've written one of your own."),
+    h("details", { class: "add-round" }, h("summary", {}, "Add a round"),
+      h("div", { class: "stack" }, h("div", { class: "row" }, day, time, kind), who,
+        h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")))));
+}
+
+function peopleBlock(job) {
+  if (!job.applied_at) return null;
+  const roles = job.person_roles || {};
+  const list = (job.people || []).map((p) => h("li", { "data-person": p.id },
+    h("strong", {}, p.name), " ", h("span", { class: "muted" }, roles[p.role] || ""), p.email ? [" · ", h("span", { class: "mono" }, p.email)] : null, " ",
+    h("button", { class: "btn small danger", type: "button", onclick: () => tryAct(job.id, { action: "delete_person", id: p.id }, "Couldn't take them off") }, "Remove")));
+  const name = h("input", { placeholder: "Name", "aria-label": "Their name", maxlength: "120" });
+  const role = h("select", { "aria-label": "Their role" }, Object.entries(roles).map(([key, label]) => h("option", { value: key }, label)));
+  const email = h("input", { type: "email", placeholder: "Email (optional)", "aria-label": "Their email" });
+  return h("div", { class: "people-block" }, h("h3", {}, "People"),
+    list.length ? h("ul", { class: "people" }, list) : null,
+    h("p", { class: "muted" }, "Mail from an address here counts as about this employer's applications when Pyrite looks for replies, so add outside recruiters and personal addresses."),
+    h("details", { class: "add-person" }, h("summary", {}, "Add a person"),
+      h("div", { class: "stack" }, h("div", { class: "row" }, name, role), email,
+        h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button",
+          onclick: () => tryAct(job.id, { action: "add_person", fields: { name: name.value, role: role.value, email: email.value } }, "Couldn't add them") }, "Add person")))));
 }
 
 // ---- The panel's layout: pinned beside the list on a wide screen, a dialog over it on a narrow one ----

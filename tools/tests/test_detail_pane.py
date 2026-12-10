@@ -320,3 +320,61 @@ class ManyProspects(Browsing):
         said = self.browse(look)
         self.assertIn(f"from {company}", said)
         self.assertEqual({store.get_job(self.conn, j)["status"] for j in (job, twin)}, {"passed"})
+
+
+class AfterTheReply(Browsing):
+    def test_a_round_and_a_person_go_on_the_job_and_the_round_is_the_next_step(self):
+        job = self.job_at("interviewing")
+        self.conn.execute("UPDATE jobs SET next_action = 'Follow up' WHERE id = ?", (job,))
+        self.conn.commit()
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#job-{job}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.click("#drawer [role=tab]:text-is('Overview')")
+            page.click("#drawer .add-round summary")
+            page.fill("#drawer .add-round input[type=date]", "2099-01-05")
+            page.fill("#drawer .add-round input[type=time]", "14:30")
+            page.select_option("#drawer .add-round select", "onsite")
+            page.fill("#drawer .add-round input[placeholder^='With whom']", "the firmware team")
+            page.click("#drawer .add-round button:text-is('Add round')")
+            page.wait_for_selector("#drawer .round")
+            page.click("#drawer .round button:text-is('How it went')")
+            page.fill("#drawer .round textarea", "Asked about bootloaders.")
+            page.click("#drawer .round button:text-is('Save notes')")
+            page.wait_for_selector("#drawer .round-notes")
+            page.click("#drawer .add-person summary")
+            page.fill("#drawer .add-person input[placeholder=Name]", "Ana Ruiz")
+            page.select_option("#drawer .add-person select", "outside_recruiter")
+            page.fill("#drawer .add-person input[type=email]", "ana@talent.example")
+            page.click("#drawer .add-person button:text-is('Add person')")
+            page.wait_for_selector("#drawer .people li")
+            href = page.get_attribute("#drawer .round a:text-is('Calendar')", "href")
+            ics = page.evaluate("(href) => fetch(href).then((r) => r.text())", href)
+            return page.input_value("#drawer input[aria-label='Next step']"), ics
+
+        step, ics = self.browse(look)
+        self.assertEqual(step, "Onsite with the firmware team, 2:30 PM")
+        self.assertIn("DTSTART:20990105T143000", ics)
+        from pyrite import interviews
+        self.assertEqual(interviews.rounds(self.conn, job)[0]["notes"], "Asked about bootloaders.")
+        self.assertEqual(interviews.addresses(self.conn)[store.get_job(self.conn, job)["company"].lower()], {"ana@talent.example"})
+
+    def test_settings_pause_the_daily_runs_and_start_them_again(self):
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#settings/run")
+            page.wait_for_selector("#pause-panel")
+            page.fill("#pause-panel input[type=date]", "2099-01-01")
+            page.click("#pause-panel button:text-is('Pause')")
+            page.wait_for_selector("#pause-panel button:text-is('Start them again')")
+            said = page.text_content("#pause-panel")
+            page.click("#pause-panel button:text-is('Start them again')")
+            page.wait_for_selector("#pause-panel button:text-is('Start them again')", state="detached")
+            return said
+
+        said = self.browse(look)
+        self.assertIn("Paused", said)
+        from pyrite import interviews
+        self.assertIsNone(interviews.paused(self.conn))

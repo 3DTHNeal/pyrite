@@ -41,6 +41,7 @@ from . import (
     fill,
     gaps,
     guide,
+    interviews,
     launch,
     link,
     mail,
@@ -835,6 +836,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # Runs this workspace can't start at all yet, with why, so their buttons say so instead of being pressed.
         "not_ready": {kind: why for kind in tasks.LABELS if (why := tasks.not_ready(kind))},
         "demo": IS_EXAMPLE,
+        # Whether Settings › Daily run has the scheduled runs paused, and till when (interviews.py).
+        "paused": interviews.paused(conn),
         "setup": setup_info(),
         # How far a new workspace's guided setup has got, for the rail. None when no setup is going.
         "guide": profile.progress(),
@@ -937,6 +940,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["can_remove"] = job["added_by_you"] and not job["applied_at"] and not job["app_folder"]
     job["can_go_back"] = job["status"] in tracking.AFTER_REPLY
     job["pay_editable"] = job["added_by_you"] or tracking.pay_is_yours(conn, store.get_job(conn, job_id))
+    # Interview rounds and the people on it, once it's sent (interviews.py).
+    job["rounds"] = interviews.rounds(conn, job_id)
+    job["people"] = interviews.people(conn, job_id)
+    job["round_kinds"], job["person_roles"] = interviews.KINDS, interviews.ROLES
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)
     job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"])
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
@@ -1025,6 +1032,24 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         offers.save(conn, job_id, body.get("terms"), cfg)
     elif action == "wrap_up":
         offers.wrap_up(conn, job_id, body.get("which"), follow_up)
+    elif action in ("add_round", "update_round", "delete_round", "add_person", "delete_person"):
+        fields = body.get("fields") or {}
+        if not isinstance(fields, dict):
+            raise ValueError("Say what to record.")
+        raw = body.get("id")
+        if action not in ("add_round", "add_person") and (not isinstance(raw, int) or isinstance(raw, bool)):
+            raise ValueError("Say which one.")
+        which = int(raw or 0)
+        if action == "add_round":
+            interviews.add_round(conn, job_id, fields)
+        elif action == "update_round":
+            interviews.update_round(conn, job_id, which, fields)
+        elif action == "delete_round":
+            interviews.delete_round(conn, job_id, which)
+        elif action == "add_person":
+            interviews.add_person(conn, job_id, fields)
+        else:
+            interviews.delete_person(conn, job_id, which)
     elif action == "undo":
         tracking.undo(conn, job_id)
     elif action == "back_a_stage":
@@ -1307,6 +1332,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(job_detail(conn, int(match.group(1)), load_config()))
                 finally:
                     conn.close()
+            match = re.fullmatch(rf"/api/job/{JOB_ID}/(?:round-(\d+)|next-step)\.ics", path)
+            if match:
+                conn = connect()
+                try:
+                    text = interviews.calendar(conn, int(match.group(1)), int(match.group(2)) if match.group(2) else None)
+                except ValueError as err:
+                    return self._json({"error": str(err)}, 404)
+                finally:
+                    conn.close()
+                name = f"pyrite-job-{match.group(1)}.ics"
+                return self._send(200, text.encode(), "text/calendar; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
+            if path == "/api/settings/pause":
+                with closing(connect()) as conn:
+                    return self._json({"paused": interviews.paused(conn)})
             if path.startswith("/files/"):
                 target = resolve_file(unquote(path[len("/files/"):]))
                 if not target:
@@ -1615,6 +1654,20 @@ def _save_options(body: dict[str, Any]) -> dict[str, Any]:
     return _settings_page()
 
 
+def _pause(body: dict[str, Any]) -> dict[str, Any]:
+    """Pause the scheduled pan and daily run until a day, or until you start them again, or start them again now."""
+    with closing(connect()) as conn:
+        if body.get("resume") is True:
+            interviews.resume(conn)
+        else:
+            until = body.get("until") or ""
+            if not isinstance(until, str):
+                raise ValueError("Give the day to start again as YYYY-MM-DD.")
+            interviews.pause(conn, until)
+        conn.commit()
+        return {"paused": interviews.paused(conn)}
+
+
 def _change_schedule(body: dict[str, Any]) -> dict[str, Any]:
     """Set up, move or remove one of the daily runs in Task Scheduler. It changes no file, and no run can say more
     than it could, so it needs no code: the page asks you to confirm before it sends."""
@@ -1826,6 +1879,7 @@ PROFILE_WRITES = {
     "/api/settings": _save_settings,
     "/api/settings/options": _save_options,
     "/api/settings/schedule": _change_schedule,
+    "/api/settings/pause": lambda body: _pause(body),
     "/api/settings/local-taxes": lambda body: options.save_local_taxes(body),
     "/api/settings/local-taxes/research": lambda body: options.research_local_taxes(body),
     "/api/settings/dealbreakers": _save_dealbreakers,

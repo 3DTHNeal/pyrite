@@ -300,6 +300,26 @@ CREATE INDEX IF NOT EXISTS work_search_day ON work_search (day);
 -- Activities Pyrite counted from a job that you took off the work search record, such as an application marked sent by
 -- mistake, by their name on the record ("applied-12") and day. Putting one back deletes its row. The day is part of the
 -- key, so a later activity under the same name, such as an interview on another day, still counts.
+-- Interview rounds and the people on a job (interviews.py).
+CREATE TABLE IF NOT EXISTS rounds (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id),
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    with_whom TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rounds_job ON rounds (job_id);
+CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id),
+    name TEXT NOT NULL,
+    role TEXT DEFAULT '',
+    email TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS people_job ON people (job_id);
 CREATE TABLE IF NOT EXISTS work_search_off (
     activity TEXT NOT NULL,
     day TEXT NOT NULL,

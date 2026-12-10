@@ -5,6 +5,8 @@
 
 ### Added
 
+- **Interviews** on a sent job's panel: each round's day, time, kind and who it's with, the next one shown as the job's next step, and notes on how it went, which the next interview prep brief for that employer reads. **People** keeps the recruiter, the hiring manager and others on a job, and reply detection takes mail from their addresses as about that employer. **Calendar** downloads a calendar file for a round or a next step.
+- **Pause** under Settings › Daily run holds the scheduled pan and daily run until a day you pick or until you start them again, and the Offer page offers it once you've taken an offer. `pyrite sweep` and `pyrite run` take `--anyway`.
 - Ticks on Prospects, with **Tailor these next** and **Pass on these** for the ticked postings and one **Undo** for the lot, and **Pass on all from** an employer under **More** on a job's panel. `pyrite status` takes more than one job number, as in `pyrite status 12 13 15 passed`.
 - **Undo** after every status button on a job's panel, as **Pass** has, and **Back a stage** under **More** for a job moved forward by mistake.
 - **Edit** under **More** corrects a posting you added, each change logged in its timeline, and adds a closing date or missing pay to a board's posting. **Remove** deletes a posting you added by mistake that has no folder and was never sent.

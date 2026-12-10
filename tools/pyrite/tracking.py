@@ -166,7 +166,7 @@ def remove(conn, job_id: int) -> None:
         raise ValueError("This one has an application folder, so it can't be removed from here. Pass on it instead.")
     conn.execute("UPDATE claude_runs SET job_id = NULL WHERE job_id = ?", (job_id,))
     conn.execute("UPDATE mail_alerts SET job_id = NULL WHERE job_id = ?", (job_id,))
-    for table in ("events", "listings"):
+    for table in ("events", "listings", "rounds", "people"):
         conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
     conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
 

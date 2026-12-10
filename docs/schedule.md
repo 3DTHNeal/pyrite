@@ -34,6 +34,10 @@ model = "opus"   # a name or alias Claude Code knows
 effort = "high"  # low, medium, high, xhigh or max
 ```
 
+## Pausing the daily runs
+
+**Pause** under Settings › Daily run holds the pan and the daily run, such as once you've taken an offer or over a holiday, so they don't read the boards or use your Claude plan. Give the day to start again, or leave it empty to pause until you press **Start them again**. While they're paused, `pyrite sweep` and `pyrite run` say so and do nothing, which is what a scheduled task, timer or cron job runs into, so nothing about the schedule itself changes. `--anyway` runs one once from a terminal, and the dashboard's own run buttons still work. The Offer page offers it once you've taken an offer.
+
 ## What the daily run judges and tailors
 
 Two scores under `[run]` in `search.toml` bound what Claude sees. A posting the pan scores under `min_score` isn't stored at all, so it never reaches Prospects. A judged posting is tailored only if it scores `tailor_min_score` or more, unless you picked it. Neither is on the Settings tab, since both change what's kept.

@@ -720,14 +720,32 @@ def cmd_gaps(args):
                   f"flags {'it' if one else 'them'} for rework.")
 
 
+def _held(args) -> bool:
+    """Whether the daily runs are paused, from Settings › Daily run, which is what the schedule's own call runs into.
+    `--anyway` runs regardless, as the dashboard's buttons do."""
+    from . import interviews
+
+    if getattr(args, "anyway", False):
+        return False
+    with closing(_open_db()) as conn:
+        held = interviews.paused(conn)
+    if held is None:
+        return False
+    until = f"until {held['until']}" if held["until"] else "until you start them again"
+    print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once.")
+    return True
+
+
 def cmd_sweep(args):
     """Read the job boards, then check mail for replies. What the Sweep now button does."""
-    _run_task("sweep")
+    if not _held(args):
+        _run_task("sweep")
 
 
 def cmd_run(args):
     """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
-    _run_task("claude")
+    if not _held(args):
+        _run_task("claude")
 
 
 @_with_db
@@ -1494,14 +1512,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("usage", "show what the Claude runs started from here have used")
     _json_flag(p)
     p.set_defaults(func=cmd_usage)
-    command("sweep", "read the job boards, then check mail for replies",
+    p = command("sweep", "read the job boards, then check mail for replies",
             description="Read the job boards in your watchlist and update prospects in your workspace. If reply "
                         "detection is set up, also check mail for replies.",
-            epilog="See docs/schedule.md for how to set up the board and mail sweep.").set_defaults(func=cmd_sweep)
-    command("run", "judge new postings and tailor the best, with Claude given no shell",
+            epilog="See docs/schedule.md for how to set up the board and mail sweep.")
+    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
+    p.set_defaults(func=cmd_sweep)
+    p = command("run", "judge new postings and tailor the best, with Claude given no shell",
             description="Judge postings from your workspace, draft applications for the best matches, and write a field report. "
                         "Run the sweep first and have Claude Code installed and signed in.",
-            epilog="See docs/schedule.md for the daily run and its settings.").set_defaults(func=cmd_run)
+            epilog="See docs/schedule.md for the daily run and its settings.")
+    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
+    p.set_defaults(func=cmd_run)
 
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
     p = sub.add_parser("task")
