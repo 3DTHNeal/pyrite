@@ -527,6 +527,22 @@ class Addresses156(Dashboard):
         self.assertNotIn("..", said)
         self.assertNotIn("URLError", said)
 
+    def test_a_board_failure_reads_the_same_on_sources_as_on_the_status_line(self):
+        raw = "URLError: <urlopen error Tunnel connection failed: 403 Forbidden>"
+        words_for = discover.error_words(raw)
+        found = self.js("""(args) => { const [raw, said] = args; const was = [state.sources, state.last_run];
+          state.sources = [{ source_key: 'greenhouse:acme', company: 'Acme', last_error: raw, said, last_count: 0, last_ok: null,
+                             unreachable: 'A hint that says the same.', mend_in_companies: false }];
+          state.last_run = null;
+          renderSweep(); renderSources();
+          const row = document.querySelector('#sources tbody tr').children[2].textContent;
+          const line = document.getElementById('sweep').textContent;
+          [state.sources, state.last_run] = was;
+          renderSweep(); renderSources();
+          return [row, line]; }""", [raw, words_for])
+        self.assertEqual(found[0], f"greenhouse:acme: {words_for}")
+        self.assertIn(words_for[:100], found[1])
+
     def test_a_saved_message_never_covers_setups_buttons(self):
         page = self.context.new_page()
         try:

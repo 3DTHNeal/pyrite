@@ -1285,9 +1285,10 @@ function renderSources() {
         : h("span", { class: `pill ${r.last_error ? "bad" : "good"}` }, r.last_error ? "Failing" : "Working")),
       h("td", {}, r.company),
       h("td", { title: r.last_error && r.said !== r.last_error ? r.last_error : null },
-        // A connection that failed is said by its fuller hint below, so it isn't said twice.
-        r.last_error && !r.unreachable ? `${r.source_key}: ${r.said || r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
-        r.gone ? boardGone(r.gone) : null, r.unreachable ? h("p", { class: "source-help" }, r.unreachable) : null,
+        // Said in the same words as the status line and Companies to watch, which for a connection that failed already
+        // hold what to check, so its hint isn't added below.
+        r.last_error ? `${r.source_key}: ${r.said || r.last_error}` : r.source_key, leftOut(r), r.help ? connectorHelp(r.help) : null,
+        r.gone ? boardGone(r.gone) : null, r.unreachable && r.said === r.last_error ? h("p", { class: "source-help" }, r.unreachable) : null,
         // Every failing board is mended where it's watched. Mail's way to its fix is its own help.
         r.last_error && r.mend_in_companies && !r.gone ? h("div", { class: "source-help" }, toCompanies()) : null),
       h("td", { class: "num" }, r.last_count),

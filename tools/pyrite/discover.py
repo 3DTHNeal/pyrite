@@ -281,8 +281,8 @@ ERROR_WORDS = (
     (re.compile(r"\bHTTP Error 429\b"), "The board asked Pyrite to slow down, so it answered nothing this time. The next board "
                                         "check tries again."),
     (re.compile(r"\btimed out\b|\bTimeoutError\b", re.I), "The board took too long to answer. The next board check tries again."),
-    (BOARD_UNREACHED, "Pyrite couldn't reach the board: the connection failed before it answered. The next board check "
-                      "tries again."),
+    (BOARD_UNREACHED, "Pyrite couldn't reach the board: the connection failed before it answered. Check that this "
+                      "computer is online and that no firewall, VPN or proxy blocks it. The next board check tries again."),
     (re.compile(r"\bHTTP Error 5\d\d\b"), "The board's own site had a problem, so it answered nothing this time. The next board "
                                            "check tries again."),
 )
