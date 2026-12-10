@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, blocked, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
+from . import backup, blocked, coverage, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
 
 # What may be written, by key. The paths are fixed here and never come from a request.
 FILES = {
@@ -84,6 +84,13 @@ STEPS: tuple[dict[str, Any], ...] = (
      "why": "Requirements your drafts keep calling gaps. You may have done some of them: a yes adds a fact, and a no "
             "goes under Unsupported, so drafts stop guessing either way.",
      "writes": ("facts.md › a section of facts, or Unsupported", "data/gap-answers.json › which questions you've answered")},
+    {"id": "coverage", "group": "About you", "label": "Coverage by role", "required": False, "fallback": None,
+     "files": (),
+     "meanwhile": "Compare the skill terms under [scoring] keywords in profile/search.toml with the lines of "
+                  "profile/facts.md.",
+     "why": "For each kind of role you want, what its postings ask for and how much of your fact bank speaks to it. "
+            "A thin spot that's true of you is worth a fact.",
+     "writes": ()},
     {"id": "masters", "group": "About you", "label": "Master resume", "required": True, "fallback": None,
      "files": ("resume", "letter"),
      "meanwhile": "By hand: profile/resume.md and profile/cover-letter.md in any text editor.",
@@ -327,6 +334,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "skills": (terms > 0, f"{_plural(terms, 'approved term')}" if terms else "No approved terms"),
         "blocked": _blocked_summary(cfg),
         "gaps": (True, _questions(found or gaps.view())),
+        "coverage": _coverage_summary(cfg, texts["facts"]),
         "masters": (has_master, master),
         "roles": (bool(tracks), roles_summary(tracks)),
         "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
@@ -344,9 +352,22 @@ def _blocked_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
     try:
         with closing(store.connect()) as conn:
             waiting = len(blocked.inbox(conn, cfg))
-    except (sqlite3.Error, store.Unusable):
+    except sqlite3.Error:  # Unusable, a read-only database, is one too.
         return True, "Can't read the database"
     return True, f"{_plural(waiting, 'word')} to look at" if waiting else "Nothing waiting"
+
+
+def _coverage_summary(cfg: dict[str, Any], facts: str) -> tuple[bool, str]:
+    """The track whose postings the fact bank backs least, by share. Only a summary: there's nothing to set."""
+    try:
+        with closing(store.connect()) as conn:
+            rows = [row for row in coverage.by_track(conn, cfg, facts) if row["pct"] is not None]
+    except sqlite3.Error:
+        return True, "Can't read the database"
+    if not rows:
+        return True, "No postings to compare yet"
+    low = min(rows, key=lambda row: row["pct"])
+    return True, f"{low['track']}: {low['pct']}% backed" if len(rows) == 1 else f"Lowest: {low['track']}, {low['pct']}% backed"
 
 
 def _schedule_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
