@@ -109,7 +109,7 @@ def lever_eu(spec) -> bool:
 
 
 def _read_feed(kind: str, ident: str, spec, company: str) -> list[sources.Posting]:
-    """One Greenhouse, Lever or Ashby board's listing, from the feed its entry names."""
+    """One board's listing, other than Workday's, from the feed its entry names."""
     if kind == "lever" and lever_eu(spec):
         return sources.FEEDS[kind](ident, company, eu=True)  # type: ignore[call-arg]
     return sources.FEEDS[kind](ident, company)
@@ -121,7 +121,12 @@ def watch_problems(cfg: dict[str, Any]) -> list[str]:
 
 
 # The boards Pyrite reads, as the Profile tab names them.
-BOARD_KINDS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workday": "Workday"}
+BOARD_KINDS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "smartrecruiters": "SmartRecruiters",
+               "recruitee": "Recruitee", "personio": "Personio", "teamtailor": "Teamtailor", "workable": "Workable",
+               "workday": "Workday"}
+# The boards whose key is the first label of their careers site's host, as acme in acme.recruitee.com. Their feed is on
+# that host too, so the key is a host label and no more: no dot, so it can't name some other host.
+SUBDOMAIN_KINDS = {"recruitee": "recruitee.com", "personio": "jobs.personio.de", "teamtailor": "teamtailor.com"}
 # What a board's key may be. Each one is put into the address of its board's own feed, so nothing in it may change
 # which site that address names: no slash, colon, at sign, question mark or anything else that ends a path segment.
 BOARD_KEY = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,78}[A-Za-z0-9])?")
@@ -152,7 +157,25 @@ BOARD_HOSTS = {
     "jobs.lever.co": ("lever", 0), "api.lever.co": ("lever", 2),  # /v0/postings/<board>
     "jobs.eu.lever.co": ("lever", 0), "api.eu.lever.co": ("lever", 2),
     "jobs.ashbyhq.com": ("ashby", 0), "api.ashbyhq.com": ("ashby", 2),  # /posting-api/job-board/<board>
+    "careers.smartrecruiters.com": ("smartrecruiters", 0), "jobs.smartrecruiters.com": ("smartrecruiters", 0),
+    "api.smartrecruiters.com": ("smartrecruiters", 2),  # /v1/companies/<company>/postings
+    "apply.workable.com": ("workable", 0),
 }
+# Other ways a board writes its key into a path: the path's first parts, then how many parts come before the key.
+BOARD_PATHS = {
+    "jobs.smartrecruiters.com": ("smartrecruiters", ["oneclick-ui", "company"], 2),
+    "apply.workable.com": ("workable", ["api", "v1", "widget", "accounts"], 4),
+    "www.workable.com": ("workable", ["api", "accounts"], 2),
+}
+# Careers sites on a subdomain of the board's own host, as acme.recruitee.com. Personio's are also on jobs.personio.com.
+SUBDOMAIN_HOSTS = (
+    (re.compile(r"([a-z0-9-]+)\.recruitee\.com"), "recruitee"),
+    (re.compile(r"([a-z0-9-]+)\.jobs\.personio\.(?:de|com)"), "personio"),
+    (re.compile(r"([a-z0-9-]+)\.teamtailor\.com"), "teamtailor"),
+    (re.compile(r"([a-z0-9-]+)\.workable\.com"), "workable"),
+)
+# Subdomains the boards keep for their own sites, which are never a company's careers site.
+BOARD_OWN_LABELS = {"www", "app", "api", "apply", "docs", "help", "support", "status", "blog", "partner", "jobs", "resources"}
 # Lever's EU site, whose boards are read from its EU feed.
 LEVER_EU_HOSTS = {"jobs.eu.lever.co", "api.eu.lever.co"}
 
@@ -162,7 +185,7 @@ def board_problem(kind: str, key: str, wd: str = "", site: str = "") -> str:
     "" if nothing is. Only these parts make up the address a board is read from, so a key that passes can only name
     that board's own site."""
     if kind not in BOARD_KINDS:
-        return "A board is Greenhouse, Lever, Ashby or Workday."
+        return f"A board is {_kinds_said('or')}."
     if kind == "workday":
         if not WORKDAY_TENANT.fullmatch(key):
             return (f"“{key}” isn't a Workday tenant. It's the first part of the careers page address, as acme in "
@@ -173,6 +196,11 @@ def board_problem(kind: str, key: str, wd: str = "", site: str = "") -> str:
             return (f"“{site}” isn't a Workday site. It's the part after the address's last slash, as External in "
                     "acme.wd1.myworkdayjobs.com/External.")
         return ""
+    if kind in SUBDOMAIN_KINDS:
+        if not WORKDAY_TENANT.fullmatch(key):
+            return (f"“{key}” isn't a {BOARD_KINDS[kind]} board. It's the first part of the careers page address, as acme "
+                    f"in {_example_address(kind)}.")
+        return ""
     if not (ASHBY_BOARD if kind == "ashby" else BOARD_KEY).fullmatch(key):
         return (f"“{key}” isn't {'an' if kind == 'ashby' else 'a'} {BOARD_KINDS[kind]} board. It's the part of the careers page address after the "
                 f"site's name, as acme in {_example_address(kind)}.")
@@ -181,7 +209,21 @@ def board_problem(kind: str, key: str, wd: str = "", site: str = "") -> str:
 
 def _example_address(kind: str) -> str:
     return {"greenhouse": "boards.greenhouse.io/acme", "lever": "jobs.lever.co/acme", "ashby": "jobs.ashbyhq.com/acme",
+            "smartrecruiters": "careers.smartrecruiters.com/acme", "recruitee": "acme.recruitee.com",
+            "personio": "acme.jobs.personio.de", "teamtailor": "acme.teamtailor.com", "workable": "apply.workable.com/acme",
             "workday": "acme.wd1.myworkdayjobs.com/External"}[kind]
+
+
+def _kinds_said(joined: str = "and") -> str:
+    """Every kind of board Pyrite reads, as Greenhouse, Lever, ... and Workday."""
+    names = list(BOARD_KINDS.values())
+    return f"{', '.join(names[:-1])} {joined} {names[-1]}"
+
+
+def watch_tables() -> str:
+    """The search.toml tables a company can be watched under, for a to-do that says where to add one."""
+    tables = [f"[watch.{kind}]" for kind in BOARD_KINDS]
+    return f"{', '.join(tables[:-1])} or {tables[-1]}"
 
 
 # A board's feed saying there's no board at its address: 404 Not Found, or 410 Gone, as urllib words them. A run keeps
@@ -264,6 +306,15 @@ def _workday_elsewhere(host: str, parts: list[str]) -> str:
             "address, which Pyrite can read. Otherwise add it under Check by hand.")
 
 
+def _subdomain_board(host: str) -> dict[str, Any] | None:
+    """The board a careers site on one of the boards' own subdomains names, as acme.recruitee.com, or None."""
+    for pattern, kind in SUBDOMAIN_HOSTS:
+        match = pattern.fullmatch(host)
+        if match and match.group(1) not in BOARD_OWN_LABELS:
+            return {"kind": kind, "key": match.group(1)}
+    return None
+
+
 def board_from_url(text: str) -> dict[str, Any]:
     """The board a careers page address names, as {kind, key, name}, with wd and site for Workday and eu for a Lever
     board on its EU site. The address may be a job's own page, or leave out https://. Raises ValueError, saying what
@@ -298,6 +349,15 @@ def board_from_url(text: str) -> dict[str, Any]:
             raise ValueError(f"That address has no Workday site after the slash. Open a job on it and paste that, or add the "
                              f"site's name, as {host}/External.")
         found = {"kind": "workday", "key": tenant, "wd": wd, "site": site}
+    elif host in BOARD_PATHS and parts[:len(BOARD_PATHS[host][1])] == BOARD_PATHS[host][1]:
+        kind, _, skip = BOARD_PATHS[host]
+        key = parts[skip] if len(parts) > skip else ""
+        if not key:
+            raise ValueError(f"That address has no board after the slash. It looks like {_example_address(kind)}.")
+        found = {"kind": kind, "key": key}
+    elif host == "apply.workable.com" and parts[:1] == ["j"]:
+        raise ValueError("That's one job's short link on Workable, which doesn't say whose board it is. Open the company's "
+                         "Workable careers page, apply.workable.com/<company>, and paste that.")
     elif host in BOARD_HOSTS:
         kind, skip = BOARD_HOSTS[host]
         key = parts[skip] if len(parts) > skip else ""
@@ -308,11 +368,13 @@ def board_from_url(text: str) -> dict[str, Any]:
         found = {"kind": kind, "key": key}
         if host in LEVER_EU_HOSTS:
             found["eu"] = True
+    elif sub := _subdomain_board(host):
+        found = sub
     else:
         said = _workday_elsewhere(host, parts)
         if said:
             raise ValueError(said)
-        raise ValueError(f"Pyrite reads Greenhouse, Lever, Ashby and Workday job boards, and {host} isn't one of them. "
+        raise ValueError(f"Pyrite reads {_kinds_said()} job boards, and {host} isn't one of them. "
                          "A company's own careers page often sends its Apply links to one: open a job there and paste "
                          "where its Apply button goes. Otherwise add it under Check by hand.")
     problem = board_problem(found["kind"], found["key"], found.get("wd", ""), found.get("site", ""))
@@ -423,6 +485,8 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             return result
 
         postings = _read_feed(kind, ident, spec, company)
+        # A board read short may still list what it didn't send, so only what it confirms counts as closed.
+        result["complete"] = getattr(postings, "complete", True)
         result["seen"] = [p.source_id for p in postings]
         # Greenhouse and Lever report the date a listing was first created, which never moves.
         if kind == "ashby":
@@ -432,9 +496,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
                 continue
             if posting.description or not _is_candidate(posting.title, posting.location, cfg, company=company):
                 result["postings"].append(posting)
-            elif kind == "greenhouse" and time.monotonic() < deadline:
+            elif kind in sources.DETAILS and time.monotonic() < deadline:
                 try:
-                    result["postings"].append(sources.greenhouse_detail(ident, company, posting.source_id))
+                    result["postings"].append(getattr(sources, sources.DETAILS[kind])(ident, company, posting.source_id))
                 except Exception:
                     pass  # Retried on the next sweep.
     except Exception as err:  # Reported on the dashboard, so a dead source is never silent.

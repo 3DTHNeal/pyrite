@@ -1,7 +1,8 @@
 """Public job listings. No logins, and no scraping of sites that forbid it.
 
-Greenhouse, Lever and Ashby publish these feeds. Workday has no published API, so
-its reader calls the same JSON endpoint its public careers pages use.
+Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor and Workable
+publish these listings for the public. Workday has no published API, so its reader calls
+the same JSON endpoint its public careers pages use.
 
 Written for a slow connection: everything is compressed, and where a board offers a
 light listing, full descriptions are fetched only for postings that pass the filters.
@@ -16,8 +17,11 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any, cast
 
@@ -218,9 +222,11 @@ def find_comp(text: str, title: str = "") -> str:
     return re.sub(r"^between\s+(.*?)\s+and\s+", r"\1 - ", words, flags=re.I)
 
 
-def _request(url: str, payload: dict[str, Any] | None = None, retries: int = 3) -> dict[str, Any] | list[Any]:
+def _request_bytes(url: str, payload: dict[str, Any] | None = None, retries: int = 3,
+                   accept: str = "application/json") -> bytes:
+    """A board's answer, unzipped, retried while the board is busy or the connection drops."""
     data = json.dumps(payload).encode() if payload is not None else None
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json", "Accept-Encoding": "gzip"}
+    headers = {"User-Agent": USER_AGENT, "Accept": accept, "Accept-Encoding": "gzip"}
     if data:
         headers["Content-Type"] = "application/json"
     for attempt in range(retries + 1):
@@ -229,7 +235,7 @@ def _request(url: str, payload: dict[str, Any] | None = None, retries: int = 3) 
                 body = resp.read()
                 if resp.headers.get("Content-Encoding") == "gzip":
                     body = gzip.decompress(body)
-                return json.loads(body)
+                return cast(bytes, body)
         except urllib.error.HTTPError as err:
             if err.code not in (429, 500, 502, 503, 504) or attempt == retries:
                 raise
@@ -240,6 +246,49 @@ def _request(url: str, payload: dict[str, Any] | None = None, retries: int = 3) 
                 raise
         time.sleep(2 * (attempt + 1))
     raise RuntimeError("unreachable")
+
+
+def _request(url: str, payload: dict[str, Any] | None = None, retries: int = 3) -> dict[str, Any] | list[Any]:
+    return cast(dict[str, Any] | list[Any], json.loads(_request_bytes(url, payload, retries)))
+
+
+def _xml(url: str) -> ET.Element:
+    """A board's XML feed. It's read as UTF-8 text, whatever its first line says, so no other encoding can hide what
+    follows from the check below. One that declares a document type or its own entities is refused unread: a few lines
+    of them can expand to gigabytes, and no job feed needs them. ElementTree never fetches anything a feed names."""
+    try:
+        text = _request_bytes(url, accept="application/xml, application/rss+xml, text/xml").decode("utf-8-sig")
+    except UnicodeDecodeError as err:
+        raise ValueError(f"The feed at {url} isn't UTF-8, which Pyrite reads.") from err
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", text, re.I):
+        raise ValueError(f"The feed at {url} declares its own entities, which Pyrite doesn't read.")
+    return ET.fromstring(text)  # noqa: S314  Refused above: what defusedxml refuses, entities and a DTD.
+
+
+def _local(tag: str) -> str:
+    """An XML tag's name without its namespace, as location for {https://teamtailor.com/locations}location."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _child_text(element: ET.Element, name: str) -> str:
+    """The text of an element's first child called `name`, in any namespace, or ""."""
+    for child in element:
+        if _local(child.tag) == name:
+            return (child.text or "").strip()
+    return ""
+
+
+class Listing(list[Posting]):
+    """A board's postings. `complete` is false when the board listed more than Pyrite reads in one go, so a posting it
+    didn't list may still be up and isn't taken as closed."""
+
+    def __init__(self, postings: Iterable[Posting] = (), complete: bool = True):
+        super().__init__(postings)
+        self.complete = complete
+
+
+# How many pages of a paged listing are read, at 100 postings a page. A board with more stops there, read short.
+MAX_PAGES = 20
 
 
 def fetch_greenhouse(board: str, company: str) -> list[Posting]:
@@ -401,4 +450,168 @@ def is_workday_closed(spec: dict[str, Any], path: str) -> bool | None:
     return "jobPostingInfo" not in info
 
 
-FEEDS = {"greenhouse": fetch_greenhouse, "lever": fetch_lever, "ashby": fetch_ashby}
+def _segment(key: str) -> str:
+    """A board's key as one path segment of its feed's address, every character but a letter, digit, _ . - or ~ encoded."""
+    return urllib.parse.quote(key, safe="")
+
+
+def _place(*parts: Any) -> str:
+    return ", ".join(str(part).strip() for part in parts if part and str(part).strip())
+
+
+def _sr_location(location: dict[str, Any]) -> str:
+    return str(location.get("fullLocation") or "").strip() or _place(
+        location.get("city"), location.get("region"), str(location.get("country") or "").upper())
+
+
+def _sr_workplace(location: dict[str, Any]) -> str:
+    return "remote" if location.get("remote") else "hybrid" if location.get("hybrid") else ""
+
+
+def fetch_smartrecruiters(company_id: str, company: str) -> Listing:
+    """The light listing from SmartRecruiters' public Posting API, a page of 100 at a time. Descriptions come from
+    smartrecruiters_detail, for candidates only."""
+    key = f"smartrecruiters:{company_id}"
+    base = f"https://api.smartrecruiters.com/v1/companies/{_segment(company_id)}/postings"
+    postings: list[Posting] = []
+    offset = 0
+    for _ in range(MAX_PAGES):
+        data = cast(dict[str, Any], _request(f"{base}?limit=100&offset={offset}"))
+        content = data.get("content") or []
+        for job in content:
+            location = job.get("location") or {}
+            postings.append(Posting(
+                key, str(job["id"]), company, str(job.get("name") or "").strip(), _sr_location(location),
+                _sr_workplace(location), f"https://jobs.smartrecruiters.com/{_segment(company_id)}/{_segment(str(job['id']))}",
+                "", "", job.get("releasedDate"),
+            ))
+        offset += len(content)
+        if not content or offset >= int(data.get("totalFound") or 0):
+            return Listing(postings)
+    return Listing(postings, complete=False)
+
+
+def smartrecruiters_detail(company_id: str, company: str, job_id: str) -> Posting:
+    job = cast(dict[str, Any], _request(
+        f"https://api.smartrecruiters.com/v1/companies/{_segment(company_id)}/postings/{_segment(job_id)}", retries=1))
+    sections = ((job.get("jobAd") or {}).get("sections") or {})
+    description = "\n\n".join(filter(None, (
+        html_to_text((sections.get(name) or {}).get("text", ""))
+        for name in ("companyDescription", "jobDescription", "qualifications", "additionalInformation")
+    )))
+    location = job.get("location") or {}
+    title = str(job.get("name") or "").strip()
+    return Posting(
+        f"smartrecruiters:{company_id}", str(job["id"]), company, title, _sr_location(location), _sr_workplace(location),
+        f"https://jobs.smartrecruiters.com/{_segment(company_id)}/{_segment(str(job['id']))}",
+        description, find_comp(description, title), job.get("releasedDate"),
+    )
+
+
+def fetch_recruitee(subdomain: str, company: str) -> list[Posting]:
+    """A Recruitee careers site's published offers, from its public Careers Site API."""
+    key = f"recruitee:{subdomain}"
+    data = cast(dict[str, Any], _request(f"https://{subdomain}.recruitee.com/api/offers/"))
+    postings = []
+    for offer in data.get("offers") or []:
+        if offer.get("status") not in (None, "published"):
+            continue
+        location = str(offer.get("location") or "").strip() or _place(offer.get("city"), offer.get("country"))
+        workplace = "remote" if offer.get("remote") else "hybrid" if offer.get("hybrid") else ""
+        description = "\n\n".join(filter(None, (html_to_text(offer.get("description") or ""),
+                                                html_to_text(offer.get("requirements") or ""))))
+        title = str(offer.get("title") or "").strip()
+        postings.append(Posting(
+            key, str(offer["id"]), company, title, location, workplace, str(offer.get("careers_url") or ""),
+            description, find_comp(description, title), offer.get("published_at") or offer.get("created_at"),
+        ))
+    return postings
+
+
+def fetch_personio(subdomain: str, company: str) -> list[Posting]:
+    """A Personio careers site's open positions, from the XML feed it publishes for them."""
+    key = f"personio:{subdomain}"
+    root = _xml(f"https://{subdomain}.jobs.personio.de/xml?language=en")
+    postings = []
+    for position in root.iter("position"):
+        ident = _child_text(position, "id")
+        if not ident:
+            continue
+        offices = [_child_text(position, "office")] + [
+            (office.text or "").strip() for extra in position.iter("additionalOffices") for office in extra.iter("office")]
+        parts = []
+        for section in position.iter("jobDescription"):
+            body = html_to_text(_child_text(section, "value"))
+            if body:
+                parts.append(f"{plain_text(_child_text(section, 'name'))}\n{body}".strip())
+        description = "\n\n".join(parts)
+        title = _child_text(position, "name")
+        postings.append(Posting(
+            key, ident, company, title, " | ".join(dict.fromkeys(filter(None, offices))), "",
+            f"https://{subdomain}.jobs.personio.de/job/{_segment(ident)}?language=en",
+            description, find_comp(description, title), _child_text(position, "createdAt") or None,
+        ))
+    return postings
+
+
+def _rss_date(text: str) -> str | None:
+    try:
+        return parsedate_to_datetime(text).isoformat() if text else None
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_teamtailor(subdomain: str, company: str) -> Listing:
+    """A Teamtailor careers site's jobs, from the RSS feed it publishes for them, 100 at a time."""
+    key = f"teamtailor:{subdomain}"
+    postings: list[Posting] = []
+    for page in range(MAX_PAGES):
+        root = _xml(f"https://{subdomain}.teamtailor.com/jobs.rss?per_page=100&offset={page * 100}")
+        items = list(root.iter("item"))
+        for item in items:
+            link = _child_text(item, "link")
+            ident = _child_text(item, "guid") or link
+            places = [_place(_child_text(place, "city"), _child_text(place, "country"))
+                      for place in item.iter() if _local(place.tag) == "location"]
+            remote = _child_text(item, "remoteStatus").lower()
+            workplace = "remote" if remote in ("fully", "remote") else "hybrid" if remote == "hybrid" else ""
+            # RSS carries the description's HTML as text, which ElementTree has already unescaped once.
+            description = html_to_text(_child_text(item, "description"))
+            title = _child_text(item, "title")
+            postings.append(Posting(
+                key, ident, company, title, " | ".join(dict.fromkeys(filter(None, places))), workplace, link,
+                description, find_comp(description, title), _rss_date(_child_text(item, "pubDate")),
+            ))
+        if len(items) < 100:
+            return Listing(postings)
+    return Listing(postings, complete=False)
+
+
+def fetch_workable(slug: str, company: str) -> list[Posting]:
+    """A Workable account's public jobs, from the listing its careers page widget reads."""
+    key = f"workable:{slug}"
+    data = cast(dict[str, Any], _request(f"https://apply.workable.com/api/v1/widget/accounts/{_segment(slug)}?details=true"))
+    postings = []
+    for job in data.get("jobs") or []:
+        code = str(job.get("shortcode") or "")
+        if not code:
+            continue
+        places = [_place(place.get("city"), place.get("region"), place.get("country"))
+                  for place in job.get("locations") or [] if isinstance(place, dict) and not place.get("hidden")]
+        location = " | ".join(dict.fromkeys(filter(None, places))) or _place(job.get("city"), job.get("state"), job.get("country"))
+        kind = str(job.get("workplace_type") or "").lower().replace("_", "-")
+        workplace = kind if kind in ("remote", "hybrid") else "remote" if job.get("telecommuting") else ""
+        description = html_to_text(job.get("description") or "")
+        title = str(job.get("title") or "").strip()
+        postings.append(Posting(
+            key, code, company, title, location, workplace,
+            f"https://apply.workable.com/{_segment(slug)}/j/{_segment(code)}/",
+            description, find_comp(description, title), job.get("published_on") or job.get("created_at"),
+        ))
+    return postings
+
+
+FEEDS = {"greenhouse": fetch_greenhouse, "lever": fetch_lever, "ashby": fetch_ashby, "smartrecruiters": fetch_smartrecruiters,
+         "recruitee": fetch_recruitee, "personio": fetch_personio, "teamtailor": fetch_teamtailor, "workable": fetch_workable}
+# The boards whose listing is light, each with the name of the call that reads one posting's description.
+DETAILS = {"greenhouse": "greenhouse_detail", "smartrecruiters": "smartrecruiters_detail"}
