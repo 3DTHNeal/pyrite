@@ -423,3 +423,35 @@ class Hardening(unittest.TestCase):
         quoted = PERSONIO.replace(b"<p>C and Rust.</p>", b"<p>Write <!DOCTYPE html> pages.</p>")
         with mock.patch.object(sources, "_request_bytes", return_value=quoted):
             self.assertEqual(len(sources.fetch_personio("acme", "Acme")), 1)
+
+
+class DemoDrafting(ProfileSection):
+    """QA: the demo's Companies to watch drafts against the boards it shows, so a pasted address is still worked out."""
+
+    def test_the_demo_form_drafts_and_reads_a_pasted_address(self):
+        with mock.patch.object(store, "IS_EXAMPLE", True):
+            self.load()
+            companies = self.view["companies"]
+            form = {"boards": [{part: b[part] for part in ("was", "kind", "key", "name", "wd", "site")} for b in companies["boards"]],
+                    "manual": [dict(entry) for entry in companies["manual"]], "queries": list(companies["queries"]),
+                    "paste": "https://careers.smartrecruiters.com/AcmeRobotics"}
+            result = self.draft("companies", form)
+            self.assertEqual(result["changes"], {})
+            self.assertIn("smartrecruiters", str(result))
+            # Changing the demo's boards says why it can't, rather than that search.toml is written oddly.
+            form["boards"] = form["boards"][1:]
+            with self.assertRaisesRegex(ValueError, "This is the demo"):
+                self.draft("companies", form)
+
+
+class QaFindings(unittest.TestCase):
+    def test_a_web_page_in_place_of_a_feed_says_so(self):
+        page = b"<!DOCTYPE html><html><body>Not found</body></html>"
+        with mock.patch.object(sources, "_request_bytes", return_value=page):
+            with self.assertRaisesRegex(ValueError, "answered with a web page"):
+                sources.fetch_personio("acme", "Acme")
+
+    def test_a_bad_key_by_hand_names_its_table(self):
+        self.assertIn("[watch.recruitee] in profile/search.toml", discover.watch_problem("recruitee", "evil.com/x", "X"))
+        self.assertIn("isn't a SmartRecruiters board", discover.watch_problem("smartrecruiters", "Acme Robotics", "X"))
+        self.assertEqual(discover.watch_problem("greenhouse", "Acme Robotics", "X"), "")  # As it always was.

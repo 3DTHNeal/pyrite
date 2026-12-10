@@ -26,6 +26,12 @@ def _watching(cfg: dict[str, Any]) -> dict[tuple[str, str], Any]:
     return found
 
 
+def _shown(cfg: dict[str, Any]) -> dict[str, Any]:
+    """search.toml as the section reads it. The demo shows, and drafts against, the boards its Sources tab reads, which
+    the example's search.toml can't watch without asking real boards for companies that don't exist."""
+    return {**cfg, "watch": demo.WATCH} if store.IS_EXAMPLE else cfg
+
+
 def _board_form(kind: str, key: str, spec) -> dict[str, Any]:
     """A watched board as the section's form shows it: a Workday site is a table of name, wd and site, a Lever board on
     Lever's EU site a table of name and eu, and every other board its company's name."""
@@ -105,9 +111,7 @@ def _source_status() -> dict[str, dict[str, Any]]:
 def _companies_view(cfg: dict[str, Any]) -> dict[str, Any]:
     """The watched boards, the companies checked by hand and the Workday searches, as the section's form reads them."""
     status = _source_status()
-    if store.IS_EXAMPLE:
-        # The demo shows the boards its Sources tab reads, which the example's search.toml can't watch.
-        cfg = {**cfg, "watch": demo.WATCH}
+    cfg = _shown(cfg)
 
     def ran(kind: str, key: str) -> dict[str, Any] | None:
         """A board's last run, with what it means when its feed said there's no board there, as the Sources tab says it."""
@@ -355,6 +359,7 @@ def _companies(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
     config = texts["config"]
     notes: list[str] = []
     count = 0
+    cfg = _shown(cfg)
     watched = _watching(cfg)
     if "boards" in edits:
         config, changed, said, watched = _boards(config, cfg, edits["boards"])
@@ -385,7 +390,10 @@ def _companies(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]
                          f"up to {sites * len(queries) * edits['max_pages']} requests each run, before the postings "
                          "themselves are read. A site that's asked too often may stop answering for a while.")
     # tomledit changes a key it finds and passes over one it doesn't, such as a company written as a table of its own.
-    if _watching(_config(config)) != watched:
+    if store.IS_EXAMPLE and watched != _watching(cfg):
+        # The demo's boards aren't in its search.toml, and the demo saves nothing, so they're shown as they are.
+        raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
+    if not store.IS_EXAMPLE and _watching(_config(config)) != watched:
         raise ValueError("search.toml writes [watch] in a way this section can't change a key at a time, such as a "
                          "company as a table of its own, so nothing was changed. Change it in the file itself.")
     if config != texts["config"] and any(kind == "workday" for kind, _ in watched) and not queries:

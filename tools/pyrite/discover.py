@@ -88,8 +88,8 @@ def watch_problem(kind: str, ident: str, spec) -> str:
     """What's wrong with how one watched company is written in search.toml, or "" if nothing is. Workday needs a
     table of three settings, and the other boards a name, so the one written the other's way says which it needs."""
     # A key that would put another host into its feed's address is refused at every run, not only on the Profile tab.
-    if kind in SUBDOMAIN_KINDS and not WORKDAY_TENANT.fullmatch(ident):
-        return board_problem(kind, ident)
+    if kind in NEW_KINDS and board_problem(kind, ident):
+        return f"[watch.{kind}] in profile/search.toml: {board_problem(kind, ident)}"
     if kind == "workday":
         if isinstance(spec, dict) and all(isinstance(spec.get(key), str) and spec[key].strip() for key in ("name", "wd", "site")):
             if not WORKDAY_TENANT.fullmatch(ident) or not WORKDAY_WD.fullmatch(spec["wd"]):
@@ -131,6 +131,9 @@ BOARD_KINDS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "
                "workday": "Workday"}
 # The boards whose key is the first label of their careers site's host, as acme in acme.recruitee.com. Their feed is on
 # that host too, so the key is a host label and no more: no dot, so it can't name some other host.
+# The boards added in December 2026, whose keys are checked at every run as the Profile tab checks them. The older
+# boards' keys were never checked there, and a watchlist that works shouldn't start failing.
+NEW_KINDS = ("smartrecruiters", "recruitee", "personio", "teamtailor", "workable")
 SUBDOMAIN_KINDS = {"recruitee": "recruitee.com", "personio": "jobs.personio.de", "teamtailor": "teamtailor.com"}
 # What a board's key may be. Each one is put into the address of its board's own feed, so nothing in it may change
 # which site that address names: no slash, colon, at sign, question mark or anything else that ends a path segment.

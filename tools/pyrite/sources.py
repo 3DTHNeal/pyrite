@@ -271,8 +271,14 @@ def _refuse_declarations(text: str, url: str) -> None:
     def refuse(*_: Any) -> None:
         raise ValueError(f"The feed at {url} declares its own entities, which Pyrite doesn't read.")
 
+    def doctype(name: str, *_: Any) -> None:
+        if name.lower() == "html":
+            raise ValueError(f"{url} answered with a web page, not a job feed. Check the board's address against the "
+                             "company's careers page.")
+        refuse()
+
     check = expat.ParserCreate()
-    check.StartDoctypeDeclHandler = refuse
+    check.StartDoctypeDeclHandler = doctype
     check.EntityDeclHandler = refuse
     try:
         check.Parse(text, True)
