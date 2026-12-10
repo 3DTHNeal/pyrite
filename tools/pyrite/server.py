@@ -612,6 +612,7 @@ INBOX_CAUSES = {
     "Rework": "Drafts written before you answered a gap they list. Refresh resume or Tailor this one first, or Got it to keep one as it is.",
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
     "New listing": "Posted in the last few days and never reposted, best first.",
+    "Runs back on": "A pause you set in Settings has run out.",
 }
 
 
@@ -813,7 +814,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     orders = (_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
               + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                         bool(cfg.get("dashboard", {}).get("reach_out", True)))
-              + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg))
+              + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn))
     return {
         "jobs": jobs,
         "stats": stats,

@@ -2,13 +2,14 @@
 for the job's stage with the rest under More, and tabs that hold what the drawer once stacked in one long column."""
 import threading
 import unittest.mock as mock
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support
 from support import CFG, Base
 
-from pyrite import demo, server, store
+from pyrite import demo, interviews, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -400,3 +401,29 @@ class QAFindings(Browsing):
             return kept, menu_shut, panel_open
 
         self.assertEqual(self.browse(look), (True, True, True))
+
+
+class PausedRuns(Browsing):
+    def test_the_status_line_says_the_daily_runs_are_paused_and_till_when(self):
+        later = (date.today() + timedelta(days=10)).isoformat()
+
+        def look(browser, base):
+            said = []
+            for until in (later, interviews.FOREVER, None):
+                if until:
+                    store.set_meta(self.conn, interviews.PAUSE_KEY, until)
+                else:
+                    interviews.resume(self.conn)
+                self.conn.commit()
+                page = browser.new_page()
+                page.goto(f"{base}/#todo")
+                page.wait_for_selector("#orders")
+                page.wait_for_function("document.getElementById('status-text').textContent.startsWith('Boards checked')")
+                said.append(page.text_content("#status-text"))
+                page.close()
+            return said
+
+        till, open_ended, running = self.browse(look)
+        self.assertRegex(till, r"Daily runs paused until \w+, \w+ \d+$")
+        self.assertTrue(open_ended.endswith("Daily runs paused"), open_ended)
+        self.assertNotIn("paused", running)

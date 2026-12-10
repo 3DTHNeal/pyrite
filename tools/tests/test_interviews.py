@@ -185,6 +185,35 @@ class Pausing(Base):
             self.assertEqual(server._pause({"resume": True}), {"paused": None})
 
 
+class SayingItsPaused(Base):
+    """A pause is set in Settings, so the to-do list says on the day it ends that the runs are back on, for someone who
+    paused for a holiday and has forgotten."""
+
+    def items(self):
+        return [o for o in interviews.orders(self.conn)]
+
+    def test_the_day_a_pause_ends_puts_an_item_on_the_to_do_list(self):
+        store.set_meta(self.conn, interviews.PAUSE_KEY, TODAY.isoformat())
+        [item] = self.items()
+        self.assertEqual((item["kind"], item["job_id"], item["tab"]), ("Runs back on", None, "settings/run"))
+        self.assertIn("start again today", item["text"])
+
+    def test_no_item_while_paused_after_the_day_or_with_no_pause(self):
+        for value in (LATER, (TODAY - timedelta(days=1)).isoformat(), interviews.FOREVER, None):
+            with self.subTest(value):
+                if value:
+                    store.set_meta(self.conn, interviews.PAUSE_KEY, value)
+                else:
+                    interviews.resume(self.conn)
+                self.assertEqual(self.items(), [])
+
+    def test_the_item_reaches_the_dashboards_to_do_list(self):
+        store.set_meta(self.conn, interviews.PAUSE_KEY, TODAY.isoformat())
+        state = server.build_state(self.conn, CFG)
+        self.assertIn("Runs back on", [o["kind"] for o in state["orders"]])
+        self.assertIn("Runs back on", [g["kind"] for g in state["inbox"]])
+
+
 class ReviewFindings(Base):
     def setUp(self):
         super().setUp()

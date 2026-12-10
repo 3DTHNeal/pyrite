@@ -688,6 +688,9 @@ function renderStatus(error = "") {
   else if (busy) text = RUNS[busy].busy;
   else text = run ? `Boards checked ${ago(run.finished_at)}` : "Boards not checked yet";
   if (!error && !kept && !busy && problems) text += ` · ${plural(problems, "problem")}`;
+  // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
+  const paused = !error && !kept && state && state.paused;
+  if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
   $("status-text").textContent = text;
   $("status-icon").src = `/static/icons/${busy === "sweep" ? "pan" : busy ? "anvil" : problems ? "tarnished" : "pan"}-24.png`;
   $("status").classList.toggle("problem", Boolean(problems) && !busy);

@@ -295,3 +295,13 @@ def paused(conn) -> dict[str, Any] | None:
     if value <= datetime.now().astimezone().date().isoformat():
         return None
     return {"until": value}
+
+
+def orders(conn) -> list[dict[str, Any]]:
+    """A to-do item on the day a pause runs out, so someone who paused for a holiday knows the runs are back on."""
+    value = get_meta(conn, PAUSE_KEY)
+    if value != datetime.now().astimezone().date().isoformat():
+        return []
+    return [{"rank": 2, "kind": "Runs back on", "job_id": None, "tab": "settings/run",
+             "text": "The daily runs start again today, after your pause.",
+             "detail": "They run on their schedule from now on. Settings, Daily run pauses them again."}]
