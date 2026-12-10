@@ -251,3 +251,30 @@ def back_a_stage(conn, job_id: int, follow_up_days: int = 7) -> str:
             break
     set_status(conn, job_id, to, "Moved back a stage", follow_up_days)
     return to
+
+
+# ---- Many at once (#184) ----
+
+# Jobs Pass and Tailor take from the Prospects list's ticks, or from Pass on every posting from an employer. A draft
+# ready to send is left out of the employer's: passing on one is a call to make by hand.
+PASSABLE = ("new", "shortlisted", "needs_fix", "ready")
+BY_EMPLOYER = ("new", "shortlisted", "needs_fix")
+TAILORABLE = ("new", "shortlisted", "needs_fix", "passed", "closed")
+MOST_AT_ONCE = 500
+
+
+def employer_jobs(conn, company: str) -> list[int]:
+    """The jobs from this employer still waiting on a call from you: prospects and drafts not ready, none sent."""
+    marks = ",".join("?" * len(BY_EMPLOYER))
+    return [row[0] for row in conn.execute(
+        f"SELECT id FROM jobs WHERE lower(trim(company)) = lower(trim(?)) AND status IN ({marks}) AND applied_at IS NULL ORDER BY id",
+        (company, *BY_EMPLOYER))]
+
+
+def why_not(job, action: str) -> str | None:
+    """Why `action` can't be done to this job, or None when it can."""
+    if action == "pass" and (job["status"] not in PASSABLE or job["applied_at"]):
+        return "it isn't a prospect or a draft not sent"
+    if action == "tailor" and (job["status"] not in TAILORABLE or job["applied_at"]):
+        return "it was sent, or is ready to send"
+    return None

@@ -916,15 +916,19 @@ def cmd_sent(args, conn):
 @_with_db
 def cmd_status(args, conn):
     cfg = load_config()
-    job = get_job(conn, args.id)
-    if args.status in NOT_YET_SENT and job["applied_at"]:
-        # Back in those, the daily run would judge or tailor it again and rewrite the folder that's the record of what
-        # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
-        sys.exit(f"Job {args.id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
-                 f"`pyrite status {args.id} applied` reopens it as sent. {SECOND_APPLICATION}")
-    set_status(conn, args.id, args.status, args.note, cfg["run"]["follow_up_days"])
+    # Every job is checked before any moves, so a typo in one number leaves them all as they were.
+    for job_id in args.id:
+        job = get_job(conn, job_id)
+        if args.status in NOT_YET_SENT and job["applied_at"]:
+            # Back in those, the daily run would judge or tailor it again and rewrite the folder that's the record of what
+            # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
+            sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
+                     f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
+    for job_id in dict.fromkeys(args.id):
+        set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"])
     conn.commit()
-    print(f"{args.id} -> {args.status}")
+    for job_id in dict.fromkeys(args.id):
+        print(f"{job_id} -> {args.status}")
 
 
 @_with_db
@@ -1539,8 +1543,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from", dest="source", default="", help="a subfolder of the job's folder to copy from, for applications made before this existed")
     p.set_defaults(func=cmd_sent)
 
-    p = command("status", "move a job to a status. Ready and needs_fix come only from `finish`")
-    p.add_argument("id", type=int, help=JOB_ID)
+    p = command("status", "move a job, or several, to a status. Ready and needs_fix come only from `finish`")
+    p.add_argument("id", type=int, nargs="+", help=f"{JOB_ID}; give more than one to move them all, as in status 12 13 15 passed")
     p.add_argument("status", choices=[status for status in STATUSES if status not in store.CHECKER_ONLY])
     p.add_argument("--note", default="")
     p.set_defaults(func=cmd_status)
@@ -1716,6 +1720,6 @@ def main(argv=None):
         if typed is None:
             job = getattr(args, "job", None)
             typed = int(job) if isinstance(job, str) and job.isdigit() else job
-        if err.job_id != typed:
+        if err.job_id != typed and not (isinstance(typed, list) and err.job_id in typed):
             raise
         sys.exit(f"{str(err).capitalize()}. The dashboard lists every job; `pyrite queue` shows the ones waiting on a run.")

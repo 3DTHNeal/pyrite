@@ -2,6 +2,7 @@
 removed or a status undone (#158), and passing or tailoring many prospects at once (#184)."""
 import unittest.mock as mock
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import support
 from support import CFG, Base
@@ -277,3 +278,55 @@ class UndoAfterAnotherChange(Base):
         with self.assertRaisesRegex(ValueError, "changed since"):
             server.apply_action(self.conn, job, {"action": "undo"}, CFG)
         self.assertEqual(store.get_job(self.conn, job)["next_action"], "Panel")
+
+
+class ManyProspectsAtOnce(Base):
+    def setUp(self):
+        super().setUp()
+        self.jobs = [self.add(source_id=str(n), company="Acme" if n < 3 else "Initech") for n in range(4)]
+
+    def test_pass_on_the_ticked_ones_and_undo_the_lot(self):
+        done = server.bulk_action(self.conn, {"action": "pass", "ids": self.jobs[:3]}, CFG)
+        self.assertEqual(done["done"], self.jobs[:3])
+        self.assertEqual([store.get_job(self.conn, j)["status"] for j in self.jobs], ["passed"] * 3 + ["new"])
+        server.bulk_action(self.conn, {"action": "undo", "ids": done["done"]}, CFG)
+        self.assertEqual([store.get_job(self.conn, j)["status"] for j in self.jobs], ["new"] * 4)
+
+    def test_tailor_the_ticked_ones(self):
+        server.bulk_action(self.conn, {"action": "tailor", "ids": self.jobs[:2]}, CFG)
+        rows = [store.get_job(self.conn, j) for j in self.jobs[:2]]
+        self.assertEqual({(r["status"], r["priority"]) for r in rows}, {("shortlisted", 1)})
+
+    def test_a_job_already_sent_is_skipped_and_said_why(self):
+        store.set_status(self.conn, self.jobs[1], "applied")
+        done = server.bulk_action(self.conn, {"action": "pass", "ids": self.jobs[:2]}, CFG)
+        self.assertEqual(done["done"], [self.jobs[0]])
+        self.assertEqual([s["id"] for s in done["skipped"]], [self.jobs[1]])
+        self.assertEqual(store.get_job(self.conn, self.jobs[1])["status"], "applied")
+
+    def test_pass_on_every_posting_from_an_employer(self):
+        ready = self.add(source_id="r", company="Acme", status="ready")
+        done = server.bulk_action(self.conn, {"action": "pass", "company": "acme"}, CFG)
+        self.assertEqual(done["done"], self.jobs[:3])
+        self.assertEqual(store.get_job(self.conn, ready)["status"], "ready", "a draft ready to send is yours to pass on by hand")
+
+    def test_bad_requests_are_refused(self):
+        for body, said in (({"action": "pass"}, "Tick"), ({"action": "pass", "ids": ["1"]}, "Tick"),
+                           ({"action": "shred", "ids": [1]}, "Unknown"), ({"action": "pass", "ids": list(range(1000))}, "at once")):
+            with self.subTest(body=str(body)[:40]), self.assertRaisesRegex(ValueError, said):
+                server.bulk_action(self.conn, body, CFG)
+
+
+class StatusForManyFromTheCommandLine(Base):
+    def test_pyrite_status_takes_more_than_one_id(self):
+        import contextlib
+        import io
+
+        from pyrite import cli
+        jobs = [self.add(source_id=str(n)) for n in range(3)]
+        self.conn.commit()
+        with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["status", *map(str, jobs[:2]), "passed"])
+        self.conn.rollback()
+        self.assertEqual([store.get_job(self.conn, j)["status"] for j in jobs], ["passed", "passed", "new"])
+        self.assertIn(f"{jobs[1]} -> passed", out.getvalue())

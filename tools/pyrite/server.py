@@ -1111,6 +1111,45 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         raise ValueError(f"Unknown action {action!r}")
 
 
+def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """Pass, Tailor or Undo on many jobs at once: those ticked on Prospects (`ids`), or for Pass, every prospect and
+    unready draft from one employer (`company`). Each is done as its own button would do it, so Undo takes back each
+    one. A job the action doesn't fit is skipped and said why, and the rest go ahead."""
+    action, ids, company = body.get("action"), body.get("ids"), body.get("company")
+    if action not in ("pass", "tailor", "undo"):
+        raise ValueError(f"Unknown action {action!r}")
+    if isinstance(company, str) and company.strip() and action == "pass":
+        ids = tracking.employer_jobs(conn, company)
+    elif not isinstance(ids, list) or not ids or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise ValueError("Tick the jobs to do this to first.")
+    if len(ids) > tracking.MOST_AT_ONCE:
+        raise ValueError(f"That's more than {tracking.MOST_AT_ONCE} at once. Narrow the list with its filters first.")
+    note = _text(body, "note", "The note", MAX_NOTE)
+    done, skipped = [], []
+    for job_id in dict.fromkeys(ids):
+        try:
+            job = store.get_job(conn, job_id)
+        except store.JobNotFound:
+            skipped.append({"id": job_id, "why": "it isn't tracked any more"})
+            continue
+        why = tracking.why_not(job, action) if action != "undo" else None
+        if why:
+            skipped.append({"id": job_id, "why": why})
+            continue
+        try:
+            if action == "pass":
+                apply_action(conn, job_id, {"action": "status", "status": "passed", "note": note}, cfg)
+            elif action == "tailor":
+                apply_action(conn, job_id, {"action": "tailor_next", "note": note}, cfg)
+            else:
+                tracking.undo(conn, job_id)
+        except ValueError as err:
+            skipped.append({"id": job_id, "why": str(err)})
+            continue
+        done.append(job_id)
+    return {"done": done, "skipped": skipped}
+
+
 def allowed_hosts(cfg: dict[str, Any]) -> set[str]:
     """The extra names under [dashboard] allowed_hosts, in lower case. Only a list of names counts: a single string
     would let any piece of it match, so it allows nothing, and `pyrite doctor` says so."""
@@ -1386,6 +1425,10 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 culture.start(conn, int(match.group(1)))
                 return self._json({"ok": True}, 202)
+            if path == "/api/jobs/bulk":
+                done = bulk_action(conn, body, cfg)
+                conn.commit()
+                return self._json(done)
             match = re.fullmatch(rf"/api/job/{JOB_ID}/action", path)
             if match:
                 apply_action(conn, int(match.group(1)), body, cfg)

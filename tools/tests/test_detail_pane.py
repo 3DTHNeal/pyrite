@@ -267,3 +267,56 @@ class PuttingItRight(Browsing):
         labels, remove = self.browse(look)
         self.assertEqual(labels, ["Closing date"])
         self.assertFalse(remove)
+
+
+class ManyProspects(Browsing):
+    def test_tick_pass_and_undo_the_lot(self):
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#radar")
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            bar_hidden = page.is_hidden("#radar-bulk")
+            boxes = page.locator("#radar tbody tr[data-id] td.tick input")
+            boxes.nth(0).check()
+            boxes.nth(1).check()
+            ticked = [page.get_attribute(f"#radar tbody tr[data-id]:nth-child({n}) ", "data-id") for n in (1, 2)]
+            drawer_shut = page.evaluate("document.getElementById('drawer').hidden")
+            count = page.text_content("#radar-bulk strong")
+            page.click("#radar-bulk button:text-is('Pass on these')")
+            page.wait_for_selector("#toast:not([hidden]) button:text-is('Undo')")
+            passed = [store.get_job(self.conn, int(i))["status"] for i in ticked]
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_function("(ids) => ids.every((id) => document.querySelector(`#radar tr[data-id='${id}']`))", arg=ticked)
+            back = [store.get_job(self.conn, int(i))["status"] for i in ticked]
+            page.locator("#radar thead th.tick input").check()
+            all_ticked = page.text_content("#radar-bulk strong")
+            return bar_hidden, drawer_shut, count, passed, back, all_ticked
+
+        bar_hidden, drawer_shut, count, passed, back, all_ticked = self.browse(look)
+        shown = self.conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'new'").fetchone()[0]
+        self.assertTrue(bar_hidden)
+        self.assertTrue(drawer_shut, "a tick doesn't open the job")
+        self.assertEqual(count, "2 postings ticked")
+        self.assertEqual(passed, ["passed", "passed"])
+        self.assertEqual(back, ["new", "new"])
+        self.assertEqual(all_ticked, f"{shown} postings ticked")
+
+    def test_pass_on_every_posting_from_an_employer(self):
+        job = self.job_at("new")
+        company = store.get_job(self.conn, job)["company"]
+        twin = server.add_manual_job(self.conn, CFG, company, "Another Role Entirely")
+        self.conn.commit()
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(f"{base}/#job-{job}")
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.click("#drawer .job-actions summary:text-is('More')")
+            page.click("#drawer .more-menu button:has-text('Pass on all')")
+            page.wait_for_selector("#toast:not([hidden]) button:text-is('Undo')")
+            return page.text_content("#toast")
+
+        said = self.browse(look)
+        self.assertIn(f"from {company}", said)
+        self.assertEqual({store.get_job(self.conn, j)["status"] for j in (job, twin)}, {"passed"})

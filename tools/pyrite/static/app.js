@@ -1069,8 +1069,30 @@ function renderRadar() {
     } }, label);
   // What hid it comes first, since that's what the filtered-out list is for.
   const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), freshnessPills(j));
+  // Ticks outlive a redraw, but only for postings still in the list on show.
+  [...radarTicked].forEach((id) => { if (!ids.includes(id)) radarTicked.delete(id); });
+  const tickAll = h("input", { type: "checkbox", "aria-label": "Tick every posting on show" });
+  tickAll.checked = ids.length > 0 && ids.every((id) => radarTicked.has(id));
+  tickAll.indeterminate = !tickAll.checked && ids.some((id) => radarTicked.has(id));
+  tickAll.addEventListener("change", () => {
+    ids.forEach((id) => (tickAll.checked ? radarTicked.add(id) : radarTicked.delete(id)));
+    renderRadar();
+  });
+  const tick = (j) => {
+    const box = h("input", { type: "checkbox", "aria-label": `Tick ${j.company}: ${j.title}` });
+    box.checked = radarTicked.has(j.id);
+    box.addEventListener("click", (e) => e.stopPropagation());
+    box.addEventListener("change", () => {
+      if (box.checked) radarTicked.add(j.id);
+      else radarTicked.delete(j.id);
+      renderRadar();
+    });
+    return h("td", { class: "tick", onclick: (e) => e.stopPropagation() }, box);
+  };
+  renderRadarBulk();
   fill($("radar"),
     h("thead", {}, h("tr", {},
+      h("th", { class: "tick" }, tickAll),
       h("th", { class: "num", title: "Score plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost" }, "Priority"),
       h("th", { class: "num", title: "Filter score, out of 100" }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
@@ -1083,6 +1105,7 @@ function renderRadar() {
       const posted = daysAgo(j.age_days);
       const postedOn = shortDate(j.first_posted_at || j.posted_at);
       return h("tr", { "data-id": j.id, class: j.seen ? "" : "unseen", onclick: () => openJob(j.id, ids, true) },
+        tick(j),
         h("td", { class: "num" }, j.rank),
         h("td", { class: "num muted" }, j.score),
         h("td", {}, clamped(j.company)),
@@ -1099,8 +1122,65 @@ function renderRadar() {
         h("td", { class: "col-signals" }, signals(j, "signals")),
         h("td", { class: "row-actions" }, quick(j, "Tailor", "tailor_next", "btn small"), quick(j, "Pass", "pass", "btn small")));
     })
-      : h("tr", {}, emptyState("pan", out.length ? "Your filters hide every posting here." : "No prospects match.", "td", { colspan: 10 }))));
+      : h("tr", {}, emptyState("pan", out.length ? "Your filters hide every posting here." : "No prospects match.", "td", { colspan: 11 }))));
   fitRadar();
+}
+
+// ---- Many prospects at once ----
+
+// The postings ticked on Prospects. Pass and Tailor above the table act on all of them, with one Undo for the lot.
+const radarTicked = new Set();
+
+function renderRadarBulk() {
+  const bar = $("radar-bulk");
+  const count = radarTicked.size;
+  bar.hidden = count === 0;
+  if (!count) return;
+  const go = (label, action) => h("button", { class: "btn small", type: "button", onclick: (e) => manyAtOnce(action, [...radarTicked], e.currentTarget) }, label);
+  fill(bar, h("strong", {}, `${plural(count, "posting")} ticked`), go("Tailor these next", "tailor"), go("Pass on these", "pass"),
+    h("button", { class: "btn small", type: "button", onclick: () => { radarTicked.clear(); renderRadar(); } }, "Clear ticks"));
+}
+
+const SKIPPED_WHY = (skipped) => (skipped.length ? ` ${skipped.length} skipped, since ${skipped[0].why}.` : "");
+
+// Pass or Tailor on many jobs, by number or by employer, then one Undo puts every one of them back.
+async function manyAtOnce(action, ids, button, company = "") {
+  if (button) button.disabled = true;
+  let result;
+  try {
+    result = await api("/api/jobs/bulk", company ? { action, company } : { action, ids });
+  } catch (err) {
+    toast(err.message);
+    if (button) button.disabled = false;
+    return;
+  }
+  const { done, skipped } = result;
+  done.forEach((id) => radarTicked.delete(id));
+  const what = action === "pass" ? `Passed on ${plural(done.length, "posting")}` : `${plural(done.length, "posting")} queued for tailoring`;
+  toast(`${what}${company ? ` from ${company}` : ""}.${SKIPPED_WHY(skipped)}`, done.length ? async () => {
+    await api("/api/jobs/bulk", { action: "undo", ids: done });
+    if (openJobId && done.includes(openJobId)) {
+      await refresh();
+      await openJob(openJobId);
+    }
+  } : null);
+  await refresh();
+  if (openJobId && done.includes(openJobId)) await openJob(openJobId);
+}
+
+// Every prospect and unready draft from the job's employer, for Pass on all of them.
+const fromEmployer = (job) => state.jobs.filter((j) => j.company.trim().toLowerCase() === job.company.trim().toLowerCase()
+  && ["new", "shortlisted", "needs_fix"].includes(j.status) && !j.applied_at);
+
+function passEmployerButton(job) {
+  const count = fromEmployer(job).length;
+  if (count < 1 || job.applied_at) return null;
+  return h("button", { class: "btn", type: "button", title: "For an employer you've ruled out",
+    onclick: () => {
+      const question = `Pass on ${count === 1 ? "the 1 posting" : `all ${count} postings`} from ${job.company} that you haven't sent or got ready?\n\n`
+        + "To keep the daily run off their new postings too, add them to Employers under Settings › Dealbreakers.";
+      if (window.confirm(question)) manyAtOnce("pass", [], null, job.company);
+    } }, count === 1 ? `Pass on ${job.company}` : `Pass on all ${count} from ${job.company}`);
 }
 
 // Tailor and Pass are pinned to the frame's right edge, so a table too wide for its frame would run its last columns
@@ -2565,7 +2645,7 @@ function fixButtons(job) {
     onclick: () => moveWithUndo(job, { action: "back_a_stage" }) }, "Back a stage") : null;
   const edit = h("button", { class: "btn", type: "button", onclick: () => showEditForm(job) }, "Edit");
   const remove = job.can_remove ? h("button", { class: "btn danger", type: "button", onclick: () => removeJob(job) }, "Remove") : null;
-  return [back, edit, remove].filter(Boolean);
+  return [back, passEmployerButton(job), edit, remove].filter(Boolean);
 }
 
 async function removeJob(job) {
