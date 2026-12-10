@@ -52,7 +52,7 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 .venv/Scripts/python.exe tools/pyrite.py refresh 42
 ```
 
-`refresh <id>` is **Refresh resume** from the command line: Claude rewrites that draft's resume, and it's kept only if it passes the assay ([Refreshing a resume](assay.md#refreshing-a-resume)).
+`refresh <id>` is **Refresh resume** from the command line: Claude rewrites that draft's resume, and it's kept only if it passes the assay ([Refreshing a draft](assay.md#refreshing-a-draft)). `--letter` rewrites the cover letter instead, `--again` writes the whole draft again from your master files, and `--ask "lead with the test rig"` gives Claude a line of your own.
 
 `pyrite help` lists every command, and `pyrite help <command>` explains one. The rest are covered where they're used:
 

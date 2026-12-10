@@ -78,7 +78,7 @@ A pan that finds a sent application's posting gone shows **Posting down** on its
 
 **Interview prep** appears on a job once you've logged **Got a reply** or **Interview**. Claude Code writes `interview-prep.md` in that job's folder, in the background, from the posting, the resume you sent, your notes and `facts.md`. The brief covers what they're likely to ask and the true evidence to answer with, the resume lines to be ready for, each gap with an honest answer, questions to ask them, and anything odd in the posting. Open it with **Interview prep brief** on the job.
 
-It runs under the same limits as a [resume refresh](assay.md#refreshing-a-resume): no tools at all, with the files it needs in its prompt, and the brief handed back in its closing message for Pyrite to write. The assay, which uses no AI, runs afterward, and any errors go back to Claude, up to three tries. The brief is private notes, so the check differs from a resume's:
+It runs under the same limits as a [resume refresh](assay.md#refreshing-a-draft): no tools at all, with the files it needs in its prompt, and the brief handed back in its closing message for Pyrite to write. The assay, which uses no AI, runs afterward, and any errors go back to Claude, up to three tries. The brief is private notes, so the check differs from a resume's:
 
 - **Blocked:** confidential terms, unsupported claims, links, unfilled placeholders, and any number that's in neither your fact bank nor the posting.
 - **Flagged for you to read:** a term the posting uses that isn't in your fact bank, since the brief should treat it as a gap.

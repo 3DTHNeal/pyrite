@@ -870,3 +870,11 @@ textarea { width: 100%; resize: vertical; }
 .profile-by-itself li { gap: 8px; align-items: center; }
 .first-steps { align-items: flex-start; text-align: left; }
 .first-steps .row { gap: 8px; }
+
+/* A draft's own text on its panel, and the boxes that edit it. */
+.draft-text summary { cursor: pointer; padding: 4px 0; }
+.draft-pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono); background: var(--surface-2); padding: 8px 12px; border-radius: 4px; max-height: 420px; overflow: auto; }
+.draft-edit { width: 100%; font: 12.5px/1.5 var(--mono); }
+.draft-lines > li { margin-bottom: 6px; }
+.rewrite-row { flex-wrap: wrap; }
+.rewrite-ask { flex: 1 1 100%; min-width: 0; }

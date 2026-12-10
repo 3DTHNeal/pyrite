@@ -875,6 +875,51 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
     return {"pct": pct, "covered": covered, "missing": missing}
 
 
+def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
+                 title: str, posting: str = "", source_key: str = "", source_id: str = "") -> dict[str, tuple[list[str], list[str]]]:
+    """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
+    folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this."""
+    found: dict[str, tuple[list[str], list[str]]] = {}
+    if "resume.md" in drafts:
+        resume = drafts["resume.md"]
+        errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source)
+        more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source)
+        found["resume.md"] = (errors + more_errors, warnings + more_warnings)
+    if "cover-letter.md" in drafts:
+        found["cover-letter.md"] = check_text(drafts["cover-letter.md"], "letter", cfg, sources, company, title, posting=posting,
+                                              requisition=requisitions(posting, source_key, source_id), record=heading_source)
+    return found
+
+
+# What a finding quotes: a repr in quotes, or the list after its last colon. Words this short or this common would
+# mark lines that only happen to hold them.
+QUOTED = re.compile(r"'([^'\n]{2,})'|\"([^\"\n]{2,})\"")
+LISTED = re.compile(r":\s+([^:]+?)(?:\.\s|\.$|$)")
+LOCATE_MIN = 2
+LOCATE_WHOLE = 40
+
+
+def locate(text: str, errors: list[str]) -> list[dict[str, Any]]:
+    """Which lines of `text` each finding is about, as [{"line": n, "errors": [...]}], counting from 1. A finding is
+    placed by what it quotes from the draft, so one that quotes nothing, such as a missing section, is about the whole
+    document and marks no line. This only points: the verdict is check_text's, never this."""
+    lines = text.split("\n")
+    marks: dict[int, list[str]] = {}
+    for error in errors:
+        pieces = [a or b for a, b in QUOTED.findall(error)]
+        if not pieces:
+            listed = LISTED.findall(error)
+            pieces = [part.strip() for part in listed[-1].split(",")] if listed else []
+        # Whole words only, so the 12 of a finding doesn't mark the 2012 of a date. A long quote may be a line cut short
+        # mid-word, and is too long to turn up by chance.
+        patterns = [re.compile(re.escape(piece) if len(piece) >= LOCATE_WHOLE else rf"(?<!\w){re.escape(piece)}(?!\w)", re.I)
+                    for piece in (piece.strip() for piece in pieces) if len(piece) >= LOCATE_MIN]
+        for number, line in enumerate(lines, 1):
+            if any(pattern.search(line) for pattern in patterns) and error not in marks.setdefault(number, []):
+                marks[number].append(error)
+    return [{"line": number, "errors": found} for number, found in sorted(marks.items()) if found]
+
+
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "") -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
@@ -907,19 +952,10 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         except OSError as exc:
             return {"ok": False, "errors": [f"Couldn't read {name}: {exc.strerror or exc}."], "warnings": [], "overlap": None}
     resume = drafts["resume.md"]
-    new_errors, new_warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting,
-                                          record=heading_source)
-    errors += new_errors
-    warnings += new_warnings
-    new_errors, new_warnings = check_resume_structure(resume, cfg, heading_source)
-    errors += new_errors
-    warnings += new_warnings
-
-    if "cover-letter.md" in drafts:
-        new_errors, new_warnings = check_text(drafts["cover-letter.md"], "letter", cfg, sources, company, title, posting=posting,
-                                              requisition=requisitions(posting, source_key, source_id), record=heading_source)
-        errors += new_errors
-        warnings += new_warnings
+    for found_errors, found_warnings in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
+                                                     source_key, source_id).values():
+        errors += found_errors
+        warnings += found_warnings
 
     if not (folder / "notes.md").exists():
         warnings.append("notes.md is missing.")

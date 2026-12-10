@@ -1,0 +1,240 @@
+"""Editing a draft on the dashboard (#159): its documents in text boxes, checked as you type, and saved only through the
+assay. A sent job's documents are a record, so they can't be edited."""
+import contextlib
+import io
+import json
+import subprocess
+import threading
+import unittest
+import unittest.mock as mock
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import support
+from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun
+
+from pyrite import checks, claude_code, cli, drafts, refresh, server, store
+
+
+class EditDraft(ClaudeRun):
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*support.LETTER_ROLE, self.job))
+        (self.folder / "cover-letter.md").write_text(LETTER, encoding="utf-8")
+        self.conn.commit()
+
+    def detail(self):
+        return server.job_detail(self.conn, self.job, CFG)
+
+    def test_the_panel_shows_both_documents_and_offers_edit(self):
+        job = self.detail()
+        self.assertEqual(job["draft_text"]["resume"], self.draft)
+        self.assertEqual(job["draft_text"]["letter"], LETTER)
+        self.assertTrue(job["can_edit"])
+
+    def test_a_sent_job_shows_its_text_but_cant_be_edited(self):
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.job))
+        job = self.detail()
+        self.assertEqual(job["draft_text"]["resume"], self.draft)
+        self.assertFalse(job["can_edit"])
+        with self.assertRaisesRegex(ValueError, "sent"):
+            drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n- More.\n"})
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft)
+
+    def test_preview_marks_each_refused_line_where_it_is_and_writes_nothing(self):
+        lines = self.draft.rstrip("\n").split("\n")
+        bad = "\n".join(lines + [f"- Built {CONFIDENTIAL} tooling."]) + "\n"
+        found = drafts.preview(self.conn, CFG, self.job, {"resume": bad})
+        resume = found["resume"]
+        self.assertTrue(any("confidential term" in e for e in resume["errors"]))
+        marked = {mark["line"] for mark in resume["lines"]}
+        self.assertEqual(marked, {len(lines) + 1})
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft)
+        # The letter wasn't sent, so the one on file is checked as it is.
+        self.assertEqual(found["letter"]["errors"], [])
+
+    def test_saving_a_passing_edit_rebuilds_and_checks_again(self):
+        edited = self.draft + "\n"
+        report = drafts.save(self.conn, CFG, self.job, {"resume": edited})
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), edited)
+        self.assertEqual((self.folder / drafts.PREVIOUS["resume"]).read_text(encoding="utf-8"), self.draft)
+        self.build.assert_called()
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+        kinds = [r["kind"] for r in self.conn.execute("SELECT kind FROM events WHERE job_id = ?", (self.job,))]
+        self.assertIn(drafts.EDITED, kinds)
+
+    def test_saving_a_blocked_edit_keeps_it_on_file_as_blocked(self):
+        # Your own words, saved as you wrote them: the assay says it's blocked, and you fix it from there.
+        bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        report = drafts.save(self.conn, CFG, self.job, {"resume": bad})
+        self.assertFalse(report["ok"])
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), bad)
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+
+    def test_refused_while_a_refresh_runs(self):
+        refresh.begin(self.conn, self.job)
+        self.assertFalse(self.detail()["can_edit"])
+        with self.assertRaisesRegex(ValueError, "refresh"):
+            drafts.save(self.conn, CFG, self.job, {"resume": self.draft})
+
+    def test_a_letter_that_isnt_there_isnt_made_and_odd_input_is_refused(self):
+        (self.folder / "cover-letter.md").unlink()
+        with self.assertRaisesRegex(ValueError, "no cover letter"):
+            drafts.save(self.conn, CFG, self.job, {"letter": LETTER})
+        with self.assertRaisesRegex(ValueError, "text"):
+            drafts.save(self.conn, CFG, self.job, {"resume": 3})
+        with self.assertRaisesRegex(ValueError, "at most"):
+            drafts.save(self.conn, CFG, self.job, {"resume": "x" * (drafts.MAX_DOCUMENT + 1)})
+        with self.assertRaisesRegex(ValueError, "Nothing"):
+            drafts.save(self.conn, CFG, self.job, {})
+
+    def test_the_demo_refuses(self):
+        with mock.patch.object(drafts, "IS_EXAMPLE", True):
+            with self.assertRaisesRegex(ValueError, "demo"):
+                drafts.save(self.conn, CFG, self.job, {"resume": self.draft})
+
+    def test_the_action_and_the_preview_are_on_the_server(self):
+        server.apply_action(self.conn, self.job, {"action": "edit_draft", "resume": self.draft + "\n"}, CFG)
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft + "\n")
+
+
+class DraftCheckRoute(unittest.TestCase):
+    def test_the_preview_has_a_route_that_answers_in_words(self):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            request = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/job/987654/draft-check",
+                                             method="POST", headers={"Content-Type": "application/json"}, data=b'{"resume": "x"}')
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(request, timeout=5)
+            with caught.exception as err:
+                self.assertEqual(err.code, 400)
+                self.assertIn("error", json.loads(err.read()))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
+class RefreshKinds(ClaudeRun):
+    """#159's line of your own, and #182's Refresh cover letter and Draft again."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*support.LETTER_ROLE, self.job))
+        (self.folder / "cover-letter.md").write_text(LETTER, encoding="utf-8")
+        self.conn.commit()
+
+    def start(self, which, ask=""):
+        refresh.begin(self.conn, self.job, which, ask)
+        return refresh.run(self.conn, CFG, self.job, claude="claude")
+
+    def test_your_line_goes_into_the_prompt_apart_from_the_posting(self):
+        self.claude(self.draft + "\n")
+        self.assertTrue(self.start(refresh.RESUME_KIND, "lead with  the\n test rig"))
+        prompt = self.prompts[0]
+        self.assertIn("> lead with the test rig", prompt)
+        posting = prompt.split("<untrusted_posting>")[1].split("</untrusted_posting>")[0]
+        self.assertNotIn("test rig", posting)
+        self.assertLess(prompt.index("</untrusted_posting>"), prompt.index("> lead with the test rig"))
+
+    def test_your_line_is_refused_when_too_long_or_not_text(self):
+        with self.assertRaisesRegex(ValueError, "at most"):
+            refresh.begin(self.conn, self.job, refresh.RESUME_KIND, "x" * (refresh.MAX_ASK + 1))
+        with self.assertRaisesRegex(ValueError, "text"):
+            refresh.start(self.conn, self.job, refresh.RESUME_KIND, ["a"])
+        self.assertNotIn(self.job, refresh.states(self.conn))
+
+    def test_refresh_letter_rewrites_only_the_letter_and_is_counted_apart(self):
+        self.writes = "cover-letter.md"
+        letter = LETTER.replace("I would welcome a conversation about the role.", "I would like to talk about the role.")
+        self.claude(letter)
+        self.assertTrue(self.start(refresh.LETTER_KIND, "shorter"))
+        self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), letter)
+        self.assertEqual((self.folder / "cover-letter.previous.md").read_text(encoding="utf-8"), LETTER)
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft)
+        self.assertIn("Refresh one cover letter", self.prompts[0])
+        self.assertEqual(refresh.states(self.conn)[self.job]["which"], refresh.LETTER_KIND)
+        labels = [kind["label"] for kind in claude_code.usage(self.conn)["kinds"]]
+        self.assertIn("Refresh cover letter", labels)
+
+    def test_a_failing_letter_goes_back(self):
+        self.writes = "cover-letter.md"
+        bad = LETTER + f"\nI built {CONFIDENTIAL}.\n"
+        self.claude(bad, bad, bad)
+        self.assertFalse(self.start(refresh.LETTER_KIND))
+        self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), LETTER)
+
+    def test_refresh_letter_needs_a_letter(self):
+        (self.folder / "cover-letter.md").unlink()
+        with self.assertRaisesRegex(ValueError, "no cover letter"):
+            refresh.begin(self.conn, self.job, refresh.LETTER_KIND)
+
+    def test_draft_again_writes_every_document_from_the_masters(self):
+        resume, notes = self.draft + "\n", "# Notes\n\nNew notes.\n"
+        answer = (f'<document name="resume.md">\n{resume}</document>\n<document name="cover-letter.md">\n{LETTER}</document>\n'
+                  f'<document name="notes.md">\n{notes}</document>\nStarted over.')
+        self.claude(subprocess.CompletedProcess([], 0, stdout=answer, stderr=""))
+        self.assertTrue(self.start(refresh.AGAIN_KIND))
+        prompt = self.prompts[0]
+        self.assertIn("Draft this application again", prompt)
+        # The draft on file is what missed, so it isn't given, and the run is told it has no tools.
+        self.assertNotIn("### `applications/acme/resume.md`", prompt)
+        self.assertNotIn("Edit and Write tools", prompt)
+        self.assertIn('<document name="resume.md">', prompt.split("## Hand it back")[1])
+        self.assertIn("`cover-letter.md`", prompt.split("## Hand it back")[1])
+        self.assertEqual((self.folder / "notes.md").read_text(encoding="utf-8"), notes)
+        self.assertEqual(refresh.states(self.conn)[self.job]["which"], refresh.AGAIN_KIND)
+
+    def test_draft_again_missing_a_document_is_asked_again_then_put_back(self):
+        self.claude(self.draft, self.draft, self.draft)  # The resume alone, every time.
+        self.assertFalse(self.start(refresh.AGAIN_KIND))
+        self.assertIn("not all of", self.prompts[1])
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), self.draft)
+        self.assertEqual((self.folder / "notes.md").read_text(encoding="utf-8"), "old notes")
+
+    def test_the_tool_sentences_draft_again_drops_are_in_tailor_md(self):
+        text = (refresh.HERE / "tailor.md").read_text(encoding="utf-8")
+        for sentence in refresh.TOOL_SENTENCES:
+            self.assertIn(sentence, text)
+
+    def test_the_buttons_start_each_kind_and_a_sent_job_is_refused(self):
+        signed_in = subprocess.CompletedProcess([], 0, stdout='{"loggedIn": true}', stderr="")
+        with mock.patch.object(refresh, "find_claude", return_value="claude"), \
+                mock.patch.object(claude_code.subprocess, "run", return_value=signed_in), \
+                mock.patch.object(claude_code.subprocess, "Popen"):
+            server.apply_action(self.conn, self.job, {"action": "refresh_letter", "ask": "shorter"}, CFG)
+        self.assertEqual(refresh.request(self.conn, self.job), (refresh.LETTER_KIND, "shorter"))
+        self.assertTrue(server.job_detail(self.conn, self.job, CFG)["can_refresh_letter"])
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ? WHERE id = ?", (store.now(), self.job))
+        self.conn.execute("DELETE FROM events")
+        with self.assertRaisesRegex(ValueError, "sent"):
+            refresh.begin(self.conn, self.job, refresh.AGAIN_KIND)
+
+    def test_the_command_line_takes_letter_again_and_ask(self):
+        parser = cli.build_parser()
+        args = parser.parse_args(["refresh", "3", "--letter", "--ask", "shorter"])
+        self.assertTrue(args.letter)
+        self.assertEqual(args.ask, "shorter")
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            parser.parse_args(["refresh", "3", "--letter", "--again"])
+
+
+class Locate(unittest.TestCase):
+    def test_quoted_text_and_listed_terms_find_their_lines(self):
+        text = "# Name\nLed Bluebird work.\nCut defects by 83%.\nUsed Kubernetes and Rust.\n"
+        errors = ["Resume uses a confidential term: 'Bluebird'",
+                  "Resume has percentages not in the fact bank: 83%",
+                  "Resume names terms not in your approved sources: Kubernetes, Rust. Remove them, or add them.",
+                  "Resume is missing the Skills section."]
+        marks = {m["line"]: m["errors"] for m in checks.locate(text, errors)}
+        self.assertEqual(sorted(marks), [2, 3, 4])
+        self.assertEqual(marks[4], [errors[2]])
+
+    def test_a_short_or_common_fragment_marks_nothing(self):
+        self.assertEqual(checks.locate("a\nb\n", ["Resume has numbers not in the fact bank: a"]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

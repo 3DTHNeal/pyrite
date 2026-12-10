@@ -37,6 +37,7 @@ from . import (
     dealbreakers,
     discover,
     doctor,
+    drafts,
     facts,
     fill,
     gaps,
@@ -151,6 +152,8 @@ REPLY_LOOKS = {"rejection": "Looks like a rejection", "response": "Looks like a 
 # offer, with the accept action.
 USER_STATUSES = ("applied", "passed", "ghosted", "withdrawn")
 RECHECKABLE = ("ready", "needs_fix")
+# The buttons that have Claude rewrite a draft, and which kind of rewrite each is.
+REFRESH_ACTIONS = {"refresh_resume": refresh.RESUME_KIND, "refresh_letter": refresh.LETTER_KIND, "draft_again": refresh.AGAIN_KIND}
 # Logged the first time you open a prospect, so the Prospects tab can show what you haven't looked at yet.
 SEEN = "seen"
 # Jobs that haven't gone out, and so the statuses Pass can be undone back to. Anything further along is Reopen's job.
@@ -893,8 +896,12 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["reached_out"] = job_id in store.outreach(conn)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
     job["fix_limit"] = cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS)
-    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"])
+    job["can_refresh"] = job["status"] in refresh.REFRESHABLE and bool(job["app_folder"]) and not job["frozen"]
     job["can_recheck"] = job["status"] in RECHECKABLE and bool(job["app_folder"]) and not IS_EXAMPLE
+    # The draft's own text, so it can be read against the posting here, and edited while it's still a draft.
+    job["draft_text"] = drafts.texts(job)
+    job["can_edit"] = drafts.refusal(conn, job) is None
+    job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # Offered even without an application folder, so the button can say what's missing.
     job["can_prep"] = job["status"] in prep.PREPPABLE
     job["events"] =[dict(r) for r in conn.execute(
@@ -1002,8 +1009,10 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
         log_event(conn, job_id, "fill_sheet", fill.summary(report))
     elif action == "autofill":
         workday.start(conn, job_id, cfg)
-    elif action == "refresh_resume":
-        refresh.start(conn, job_id)
+    elif action == "edit_draft":
+        drafts.save(conn, cfg, job_id, body)
+    elif action in REFRESH_ACTIONS:
+        refresh.start(conn, job_id, REFRESH_ACTIONS[action], body.get("ask"))
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":
@@ -1325,6 +1334,10 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 culture.start(conn, int(match.group(1)))
                 return self._json({"ok": True}, 202)
+            match = re.fullmatch(rf"/api/job/{JOB_ID}/draft-check", path)
+            if match:
+                # The assay on an edit as it stands in the boxes. Nothing is written.
+                return self._json(drafts.preview(conn, cfg, int(match.group(1)), body))
             match = re.fullmatch(rf"/api/job/{JOB_ID}/action", path)
             if match:
                 apply_action(conn, int(match.group(1)), body, cfg)

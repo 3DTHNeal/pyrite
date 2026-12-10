@@ -457,8 +457,9 @@ def cmd_refresh(args, conn):
     from . import refresh
 
     if not args.worker:
+        which = refresh.LETTER_KIND if args.letter else refresh.AGAIN_KIND if args.again else refresh.RESUME_KIND
         try:
-            refresh.begin(conn, args.id)
+            refresh.begin(conn, args.id, which, args.ask or "")
         except ValueError as err:
             sys.exit(str(err))
     ok = refresh.run(conn, load_config(), args.id)
@@ -1424,8 +1425,13 @@ def build_parser() -> argparse.ArgumentParser:
     _json_flag(p)
     p.set_defaults(func=cmd_finish)
 
-    p = command("refresh", "have Claude rewrite a draft resume, kept only if it passes the assay")
+    p = command("refresh", "have Claude rewrite a draft resume, its cover letter or the whole draft, kept only if it passes the assay")
     p.add_argument("id", type=int, help=JOB_ID)
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--letter", action="store_true", help="rewrite the cover letter instead of the resume")
+    which.add_argument("--again", action="store_true",
+                       help="draft the resume, letter and notes again from your master files, as the daily run first did")
+    p.add_argument("--ask", metavar="TEXT", help='a line of your own for Claude, such as "lead with the test rig"')
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_refresh)
 

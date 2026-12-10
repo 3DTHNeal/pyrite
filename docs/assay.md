@@ -38,6 +38,12 @@ Some gaps changed what a draft may say, so each was decided before it was fixed.
 - **Binding numbers to claims** stays the largest gap: today a number in the fact bank approves that number anywhere. Closing it needs the drafter to cite the fact behind each number, which changes the fact bank's format and the drafter, so it's planned on its own.
 - **A model-based check that can only add blocks** waits on that. The false-alarm rate above is now measured, which is what it needed first: a reviewer that's wrong one time in five would cost more rewrites than the 0 of 16 the gate costs now.
 
-## Refreshing a resume
+## Refreshing a draft
 
 **Refresh resume** on a draft you haven't sent has Claude Code rewrite it for that posting, in the background. The assay and the build run afterward, and any errors go back to Claude, up to three tries. If it still fails, the earlier draft and its documents are restored. A rewrite that passes with a warning it can clear gets one more pass, as in the daily run, though the cover letter isn't this run's to change. Claude gets no tools at all: it hands the whole rewrite back in its closing message, with `notes.md` too if it changed them, and Pyrite writes the files. An answer with no resume in it is asked for again, and after three such answers the run fails and says so. While it runs, the previous draft is kept as `resume.previous.md` in the job's folder. It needs Claude Code installed and signed in. The demo refuses this, since a real run would spend your usage and overwrite the sample draft.
+
+**Refresh cover letter** does the same for `cover-letter.md`, under the same rules: the letter is kept only if it passes, the earlier one is kept as `cover-letter.previous.md`, and the resume isn't touched. **Draft again** writes the resume, the letter and the notes from your master files, as the daily run first wrote them, for when the first run misread the posting. Claude isn't shown the draft on file, and has to hand back every document; the earlier ones stay in place until the new ones pass, and are kept as `*.previous.md`. Each is counted on the Claude usage panel under its own name.
+
+Each takes an optional line of your own, typed beside the buttons, such as "lead with the test rig" or "shorter, three paragraphs". It goes into the prompt as your instruction, apart from the fenced posting, and is followed only as far as the hard rules allow: a line asking for a claim your fact bank doesn't support is still blocked by the assay. `pyrite refresh <id>` takes `--letter`, `--again` and `--ask`.
+
+A sent job's documents are the record of what went out, so none of these touch them.

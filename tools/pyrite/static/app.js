@@ -828,7 +828,7 @@ function cardMeta(job) {
   if (job.priority && !sent) meta.push(pill("info", "Your pick", "You asked for this one next"));
   if (job.score && !sent) meta.push(h("span", { class: "score", title: "Filter score, out of 100" }, `Score ${job.score}`));
   if (job.fit && !sent) meta.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, CARD_REASON)));
-  if (job.refresh && job.refresh.state === "running") meta.push(pill("info", "Refreshing resume"));
+  if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
   if (job.status === "needs_fix") meta.push(pill("bad", "Failed assay"));
   if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", "Its files changed after the assay passed it"));
@@ -1214,7 +1214,7 @@ function renderUsage() {
     h("td", { class: "num" }, tokens(t.input_tokens)),
     h("td", { class: "num" }, tokens(t.output_tokens)),
     h("td", { class: "num" }, cost(t)));
-  const counted = "Every Claude run Pyrite starts is counted: the daily run, judging postings, Refresh resume, Interview prep, checking mail, industry outlooks, employer research, skill ages, local tax research, your state's work search rule and checking a model's name. A Claude Code session of your own isn't.";
+  const counted = "Every Claude run Pyrite starts is counted: the daily run, judging postings, Refresh resume, Refresh cover letter, Draft again, Interview prep, checking mail, industry outlooks, employer research, skill ages, local tax research, your state's work search rule and checking a model's name. A Claude Code session of your own isn't.";
   $("usage-summary").textContent = usage.all.runs
     ? `${counted} Cost is Claude Code's own estimate at API prices, which isn't a bill if you're on a Claude plan.`
     : `No Claude runs have been started from here yet. ${counted}`;
@@ -2771,8 +2771,11 @@ function applyRow(job, href) {
 
 // The tools that rewrite or prepare, which cost a Claude run or change files, kept apart from the path to sending.
 function toolsRow(job) {
-  const tools = [refreshButton(job), prepButton(job), typeof fillButton === "function" ? fillButton(job) : null].filter(Boolean);
-  return tools.length ? h("div", {}, h("h3", {}, "Rewrite or prepare"), h("div", { class: "row" }, tools)) : null;
+  const rewrites = refreshButtons(job).filter(Boolean);
+  const tools = [prepButton(job), typeof fillButton === "function" ? fillButton(job) : null].filter(Boolean);
+  if (!rewrites.length && !tools.length) return null;
+  return h("div", {}, h("h3", {}, "Rewrite or prepare"), rewrites.length ? h("div", { class: "row rewrite-row" }, rewrites) : null,
+    tools.length ? h("div", { class: "row" }, tools) : null);
 }
 
 // A checklist you tick as you go. It isn't saved: it's there so nothing on it is skipped in a hurry.
@@ -2864,34 +2867,139 @@ const researching = (job) => Boolean(job.culture && job.culture.state === "runni
 const working = (job) => refreshing(job) || prepping(job) || researching(job);
 const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).join("/")}`;
 
-async function startRefresh(job) {
-  const question = "Have Claude rewrite this resume from the posting and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.";
+// The three rewrites Claude can do on a draft you haven't sent, and what each says. Each takes the optional line typed
+// beside the buttons, which goes into the prompt as your instruction, apart from the posting.
+const REWRITES = {
+  resume: { action: "refresh_resume", label: "Refresh resume", running: "Refreshing resume…", noun: "resume",
+    question: "Have Claude rewrite this resume from the posting and your fact bank?" },
+  letter: { action: "refresh_letter", label: "Refresh cover letter", running: "Refreshing letter…", noun: "cover letter",
+    question: "Have Claude rewrite this cover letter from the posting and your fact bank?" },
+  again: { action: "draft_again", label: "Draft again", running: "Drafting again…", noun: "draft",
+    question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?" },
+};
+const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
+
+async function startRefresh(job, which, askEl) {
+  const kind = REWRITES[which];
+  const ask = askEl ? askEl.value.trim() : "";
+  const said = ask ? `\n\nYour line for it: “${ask}”` : "";
+  const question = `${kind.question}${said}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.`;
   if (!window.confirm(question)) return;
   try {
-    await act(job.id, { action: "refresh_resume" });
+    await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't refresh this resume"), h("p", {}, err.message)));
+    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, err.message)));
   }
 }
 
-function refreshButton(job) {
-  if (!job.can_refresh) return null;
-  return h("button", { class: "btn", type: "button", disabled: refreshing(job) || inDemo(), title: demoTitle(), onclick: () => startRefresh(job) },
-    refreshing(job) ? "Refreshing resume…" : "Refresh resume");
+// The rewrite buttons, with the line of your own that goes with whichever you click.
+function refreshButtons(job) {
+  if (!job.can_refresh) return [];
+  const askEl = h("input", { type: "text", class: "rewrite-ask", maxlength: "300", disabled: refreshing(job) || inDemo(),
+    placeholder: "What to change (optional), e.g. lead with the test rig", "aria-label": "What to change in the rewrite (optional)" });
+  keepDraft(job.id, "rewriteAsk", askEl, "");
+  const button = (which) => h("button", { class: "btn", type: "button", disabled: refreshing(job) || inDemo(), title: demoTitle(),
+    onclick: () => startRefresh(job, which, askEl) }, refreshing(job) && rewriteOf(job) === REWRITES[which] ? REWRITES[which].running : REWRITES[which].label);
+  return [askEl, button("resume"), job.can_refresh_letter ? button("letter") : null, button("again")];
 }
 
 function refreshBlock(job) {
   const result = job.refresh;
   if (!result) return null;
+  const kind = rewriteOf(job);
   if (result.state === "running") {
-    return h("div", { class: "callout" }, h("strong", {}, "Claude is rewriting this resume"),
+    return h("div", { class: "callout" }, h("strong", {}, `Claude is rewriting this ${kind.noun}`),
       h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. The current version stays until the new one passes the assay."));
   }
   if (result.state === "failed") {
-    return h("div", { class: "callout bad" }, h("strong", {}, `Last refresh failed, ${ago(result.at)}`), h("p", {}, result.detail));
+    return h("div", { class: "callout bad" }, h("strong", {}, `Last ${kind.label} failed, ${ago(result.at)}`), h("p", {}, result.detail));
   }
-  return h("div", { class: "callout" }, h("strong", {}, `Resume refreshed ${ago(result.at)}`), h("p", {}, result.detail),
-    h("p", { class: "muted" }, "Read it through before you send it. The version before this one is in resume.previous.md in its folder."));
+  const kept = kind === REWRITES.letter ? "cover-letter.previous.md" : kind === REWRITES.again ? "resume.previous.md and cover-letter.previous.md" : "resume.previous.md";
+  return h("div", { class: "callout" }, h("strong", {}, `${kind.label} done ${ago(result.at)}`), h("p", {}, result.detail),
+    h("p", { class: "muted" }, `Read it through before you send it. The version before this one is in ${kept} in its folder.`));
+}
+
+// The draft's own text, so it can be read against the posting without opening the PDF, and edited while it's a draft.
+// Which panels are open for editing. It outlives a redraw of the panel, and the boxes' text is kept as drafts are.
+const editingDrafts = new Set();
+let draftCheckTimer = null;
+const DRAFT_FILES = { resume: "resume.md", letter: "cover-letter.md" };
+
+function draftBlock(job) {
+  const text = job.draft_text || {};
+  if (!text.resume && !text.letter) return null;
+  if (editingDrafts.has(job.id) && job.can_edit) return draftEditor(job);
+  const doc = (label, body) => (body ? h("details", { class: "draft-text" }, h("summary", {}, label), h("pre", { class: "draft-pre" }, body)) : null);
+  const edit = job.can_edit ? h("div", { class: "row" }, h("button", { class: "btn", type: "button",
+    title: "Change the resume or letter here. Saving rebuilds the documents and checks them again.",
+    onclick: () => { editingDrafts.add(job.id); openJob(job.id); } }, "Edit")) : null;
+  return h("div", {}, h("h3", {}, "The draft"), doc("Resume", text.resume), doc("Cover letter", text.letter), edit,
+    job.frozen ? h("p", { class: "muted" }, "Sent, so it can't be edited: these files are the record of what went out.") : null);
+}
+
+// Selects a line of a text box and scrolls it into view, for a finding's "Line n".
+function goToLine(box, number) {
+  const lines = box.value.split("\n");
+  const start = lines.slice(0, number - 1).reduce((sum, line) => sum + line.length + 1, 0);
+  box.focus();
+  box.setSelectionRange(start, start + (lines[number - 1] || "").length);
+  const height = parseFloat(getComputedStyle(box).lineHeight) || 18;
+  box.scrollTop = Math.max(0, (number - 3) * height);
+}
+
+function draftEditor(job) {
+  const text = job.draft_text;
+  const boxes = {};
+  const verdicts = {};
+  const parts = Object.keys(DRAFT_FILES).filter((kind) => typeof text[kind] === "string").map((kind) => {
+    const box = h("textarea", { rows: "18", class: "draft-edit", spellcheck: "true", "aria-label": `Edit ${DRAFT_FILES[kind]}` });
+    keepDraft(job.id, `${kind}Edit`, box, text[kind]);
+    box.addEventListener("input", () => { clearTimeout(draftCheckTimer); draftCheckTimer = setTimeout(check, 600); });
+    boxes[kind] = box;
+    verdicts[kind] = h("div", { class: "stack", "aria-live": "polite" }, h("p", { class: "muted" }, "Checking…"));
+    return h("div", { class: "stack" }, h("b", {}, DRAFT_FILES[kind]), box, verdicts[kind]);
+  });
+  const edits = () => Object.fromEntries(Object.entries(boxes).map(([kind, box]) => [kind, box.value]));
+  function show(kind, found) {
+    const lines = found.lines.map((mark) => h("li", {},
+      h("button", { class: "btn small", type: "button", onclick: () => goToLine(boxes[kind], mark.line) }, `Line ${mark.line}`), " ",
+      h("span", { class: "muted" }, (boxes[kind].value.split("\n")[mark.line - 1] || "").slice(0, 90)),
+      h("ul", {}, mark.errors.map((error) => h("li", {}, error)))));
+    const marked = new Set(found.lines.flatMap((mark) => mark.errors));
+    const whole = found.errors.filter((error) => !marked.has(error));
+    fill(verdicts[kind],
+      found.errors.length ? h("div", { class: "callout bad" }, h("strong", {}, "The assay would block this"),
+        lines.length ? h("ul", { class: "draft-lines" }, lines) : null,
+        whole.length ? h("ul", {}, whole.map((error) => h("li", {}, error))) : null)
+        : h("p", { class: "profile-ok" }, "Passes the fact check as it stands. Saving builds it and checks the page count too."),
+      found.warnings.length ? h("div", { class: "callout" }, h("strong", {}, "Worth a look"), h("ul", {}, found.warnings.map((w) => h("li", {}, w)))) : null);
+  }
+  async function check() {
+    try {
+      const found = await api(`/api/job/${job.id}/draft-check`, edits());
+      Object.entries(found).forEach(([kind, result]) => { if (verdicts[kind]) show(kind, result); });
+    } catch (err) {
+      Object.values(verdicts).forEach((el) => fill(el, h("div", { class: "callout bad" }, h("strong", {}, "Couldn't check the edit"), h("p", {}, err.message))));
+    }
+  }
+  const saves = Object.keys(boxes).map((kind) => `${kind}Edit`);
+  const save = async () => {
+    editingDrafts.delete(job.id);
+    try {
+      await act(job.id, { action: "edit_draft", ...edits() }, saves);
+    } catch (err) {
+      editingDrafts.add(job.id);
+      fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't save the draft"), h("p", {}, err.message)));
+      $("refresh-error").scrollIntoView({ block: "nearest" });
+    }
+  };
+  const cancel = () => { editingDrafts.delete(job.id); forgetDraft(job.id, saves); openJob(job.id); };
+  check();
+  return h("div", { class: "stack" }, h("h3", {}, "Edit the draft"),
+    h("p", { class: "muted" }, "In the form docs/documents.md describes. The fact check runs as you type. Saving keeps your edit whatever the verdict, rebuilds the documents and checks them again; the file from before is kept as resume.previous.md or cover-letter.previous.md."),
+    parts,
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: save }, "Save and check"),
+      h("button", { class: "btn", type: "button", onclick: cancel }, "Cancel")));
 }
 
 async function startPrep(job) {
@@ -3107,6 +3215,7 @@ async function openJob(id, list, advance = false) {
     checkBlock(job),
     toolsRow(job),
     refreshBlock(job),
+    draftBlock(job),
     prepBlock(job),
     job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
     freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,

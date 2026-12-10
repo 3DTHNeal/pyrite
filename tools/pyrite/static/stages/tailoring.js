@@ -270,7 +270,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     said = used + then;
   }
   const refreshFailed = job.refresh && job.refresh.state === "failed"
-    ? h("p", { class: "callout bad" }, `Refresh resume failed ${ago(job.refresh.at)}: ${job.refresh.detail}`) : null;
+    ? h("p", { class: "callout bad" }, `${rewriteOf(job).label} failed ${ago(job.refresh.at)}: ${job.refresh.detail}`) : null;
 
   const shown = allErrors.has(job.id) ? errors : errors.slice(0, TAILORING_ERRORS_SHOWN);
   const findings = errors.length ? [

@@ -1,0 +1,115 @@
+"""Edit a draft on the dashboard: its resume.md and cover-letter.md in text boxes, checked as you type.
+
+Nothing here decides a verdict. A preview runs the same text checks `pyrite finish` does on the text as it stands in
+the boxes, and points at the lines each finding quotes. Saving writes the files and runs `finish`, so a draft is ready
+only if what's on disk passes, as with every other way a draft changes. A sent job's documents are a record, so they
+can't be edited at all.
+"""
+from typing import Any
+
+from . import checks, refresh, tasks
+from .cli import finish_job
+from .daily import TAILORING
+from .store import IS_EXAMPLE, ROOT, get_job, log_event
+
+FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
+# The copy kept of each file from before a save, as Refresh resume keeps resume.previous.md.
+PREVIOUS = {"resume": "resume.previous.md", "letter": "cover-letter.previous.md"}
+EDITABLE = ("ready", "needs_fix")
+EDITED = "draft_edited"
+# A two-page resume is a few thousand characters. Anything near this was pasted into the wrong box.
+MAX_DOCUMENT = 100_000
+
+
+def texts(job) -> dict[str, str | None]:
+    """The draft's documents as they are on disk, by kind, with None for one that isn't there."""
+    found: dict[str, str | None] = {kind: None for kind in FILES}
+    if not job["app_folder"]:
+        return found
+    for kind, name in FILES.items():
+        path = ROOT / job["app_folder"] / name
+        if path.exists():
+            found[kind] = path.read_bytes().decode("utf-8", errors="replace")
+    return found
+
+
+def refusal(conn, job) -> str | None:
+    """Why this draft can't be edited now, if there's a reason."""
+    if IS_EXAMPLE:
+        return "The demo doesn't change drafts. In your own workspace, this saves your edit and checks it again."
+    if job["applied_at"] or job["status"] not in EDITABLE:
+        return "Only a draft you haven't sent can be edited. Once sent, its documents are the record of what went out."
+    if not job["app_folder"] or not (ROOT / job["app_folder"] / FILES["resume"]).exists():
+        return "There's no draft to edit yet. Use Tailor this one first."
+    if (refresh.states(conn).get(job["id"]) or {}).get("state") == "running":
+        return "Claude is rewriting this draft (a refresh is running), so it can't be edited until that's done."
+    running = [kind for kind, run in tasks.latest(conn).items() if kind in tasks.WRITERS and run["state"] == "running"]
+    if running and job["status"] in TAILORING:
+        return "The daily run may be rewriting this draft now. Edit it once that run is done."
+    return None
+
+
+def _given(job, body: dict[str, Any]) -> dict[str, str]:
+    """The documents in the request, by kind. Only a document the draft already has can be given."""
+    given = {}
+    on_file = texts(job)
+    for kind, name in FILES.items():
+        value = body.get(kind)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"{name} should be text.")
+        if len(value) > MAX_DOCUMENT:
+            raise ValueError(f"{name} can be at most {MAX_DOCUMENT:,} characters, and that's {len(value):,}, so nothing was saved.")
+        if on_file[kind] is None:
+            raise ValueError("This draft has no cover letter to edit." if kind == "letter" else "This draft has no resume to edit.")
+        given[kind] = value.replace("\r\n", "\n")
+    return given
+
+
+def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    """What the assay's text checks find in the documents as they stand in the boxes, with the lines each finding
+    quotes. A document not in the request is judged as it is on disk. Writes nothing.
+
+    The page limits and the build are left to saving, since they need the documents built."""
+    job = get_job(conn, job_id)
+    if not job["app_folder"]:
+        raise ValueError("There's no draft to check yet.")
+    documents = {kind: text for kind, text in texts(job).items() if text is not None}
+    documents.update(_given(job, body))
+    sources, heading_source, _ = checks._sealed_sources(cfg)
+    posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
+                                job["company"], job["title"], posting, job["source_key"], job["source_id"])
+    result: dict[str, Any] = {}
+    for kind, text in documents.items():
+        errors, warnings = found[FILES[kind]]
+        result[kind] = {"errors": errors, "warnings": warnings, "lines": checks.locate(text, errors)}
+    return result
+
+
+def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    """Write your edit and check the draft again, as `pyrite finish` does. The edit stays on file whatever the verdict,
+    since it's your own: a blocked one shows as blocked, with what to fix. The file from before is kept beside it."""
+    job = get_job(conn, job_id)
+    problem = refusal(conn, job)
+    if problem:
+        raise ValueError(problem)
+    given = _given(job, body)
+    if not given:
+        raise ValueError("Nothing to save: send the resume, the cover letter or both.")
+    folder = ROOT / job["app_folder"]
+    changed = []
+    for kind, text in given.items():
+        path = folder / FILES[kind]
+        before = path.read_bytes()
+        if before == text.encode("utf-8"):
+            continue
+        (folder / PREVIOUS[kind]).write_bytes(before)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        changed.append(FILES[kind])
+    if changed:
+        log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
+    report = finish_job(conn, cfg, job_id)
+    conn.commit()
+    return report
