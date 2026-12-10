@@ -119,7 +119,7 @@ def vet(answer: str, source: str, facts: str) -> dict[str, Any]:
     items = _parse(answer)
     haystack = _plain(source)
     doc = factsdoc.Doc(facts)
-    have = {_plain(item.text) for section in doc.sections() for item in doc.items(section)}
+    have = {_plain(factsdoc.split_id(item.text)[0]) for section in doc.sections() for item in doc.items(section)}
     kept: list[dict[str, Any]] = []
     dropped = 0
     for item in items:
@@ -259,9 +259,12 @@ def add(facts: str, accepted) -> tuple[str, list[str], list[str]]:
     if not isinstance(accepted, list):
         raise ValueError("The facts to keep should be a list.")
     doc = factsdoc.Doc(facts)
-    have = {_plain(item.text) for section in doc.sections() for item in doc.items(section)}
+    have = {_plain(factsdoc.split_id(item.text)[0]) for section in doc.sections() for item in doc.items(section)}
     added: list[str] = []
     skipped: list[str] = []
+    # Once the bank cites facts by id, a new fact gets one too, as Achievements gives one, so a draft can cite it.
+    taken = factsdoc.ids_in(facts)
+    using = bool(taken)
     for raw in accepted:
         if not isinstance(raw, dict):
             raise ValueError("Each fact to keep names its line and its section.")
@@ -282,11 +285,12 @@ def add(facts: str, accepted) -> tuple[str, list[str], list[str]]:
             skipped.append(text)
             continue
         have.add(_plain(text))
+        line = f"{text} {{#{factsdoc.new_id(text, taken)}}}" if using else text
         home = next((s for s in doc.sections() if s.title.lower() == title.lower()), None)
         if home is None:
-            doc.add_section(title, [text])
+            doc.add_section(title, [line])
         else:
-            doc.add_item(home, text)
+            doc.add_item(home, line)
         doc = factsdoc.Doc(doc.render())
         added.append(text)
     return doc.render(), added, skipped

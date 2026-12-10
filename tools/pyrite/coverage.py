@@ -29,7 +29,8 @@ _last: tuple[tuple[Any, ...], list[dict[str, Any]]] | None = None
 def fact_lines(facts: str) -> list[tuple[str, str]]:
     """Each fact the drafts may use, as (section title, text). Contact, Timeline and the excluded sections aren't facts."""
     doc = factsdoc.Doc(facts)
-    return [(section.title, item.text) for section in doc.sections() if section.kind == "facts" for item in doc.items(section)]
+    return [(section.title, factsdoc.split_id(item.text)[0]) for section in doc.sections() if section.kind == "facts"
+            for item in doc.items(section)]
 
 
 def _patterns(cfg: dict[str, Any]) -> list[re.Pattern[str]]:

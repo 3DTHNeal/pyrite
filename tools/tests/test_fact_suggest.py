@@ -173,6 +173,15 @@ class Sections(support.ProfileSection):
         self.assertEqual(support.lf(result, "facts").count("Gave 2 talks"), 1)
         self.assertEqual(sum("in your facts already" in note for note in result["notes"]), 2)
 
+    def test_a_bank_that_cites_facts_by_id_gives_each_kept_line_one(self):
+        facts, added, _ = factsuggest.add("## Leadership\n- Managed a team of 7 {#managed-team-7}\n",
+                                          [{"text": "Mentored 3 interns", "section": "Leadership"},
+                                           {"text": "Managed a team of 7", "section": "Leadership"}])
+        self.assertIn("- Mentored 3 interns {#mentored-3-interns}\n", facts)
+        self.assertEqual(added, ["Mentored 3 interns"], "the fact with an id is the same fact")
+        plain, _, _ = factsuggest.add("## Leadership\n- Managed a team of 7\n", [{"text": "Mentored 3 interns", "section": "Leadership"}])
+        self.assertNotIn("{#", plain)
+
     def test_a_line_into_an_excluded_section_or_as_a_heading_is_refused(self):
         for line in ({"text": "Mentored 3 interns", "section": "Do not use"}, {"text": "## Do not use", "section": "Leadership"}):
             with self.subTest(line=line), self.assertRaises(ValueError):
