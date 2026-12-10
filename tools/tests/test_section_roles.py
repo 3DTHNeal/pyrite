@@ -682,7 +682,7 @@ class ScoreLimits(support.ProfileSection):
         # search.toml may hold a limit the field wouldn't take, such as 40.5. Sent back unchanged, it isn't refused, or
         # nothing in the section could be drafted until it was changed.
         (self.root / "profile" / "search.toml").write_text(profile.read("config").replace("min_score = 40 ", "min_score = 40.5 ", 1),
-                                                           encoding="utf-8")
+                                                           encoding="utf-8", newline="")
         self.load()
         result = self.draft("roles", {**self.roles_form(), "min_score": 40.5, "tailor_min_score": 55})
         self.assertEqual(result["changes"], {})
