@@ -141,7 +141,7 @@ profileStep("companies", {
         const same = was && was.kind === b.kind && was.key === b.key && was.wd === b.wd && was.site === b.site && was.eu === Boolean(b.eu);
         // A board whose feed said there's no board there also says what that means, as the Sources tab does.
         const status = same && was.status
-          ? (was.status.error ? [h("small", { class: "error" }, `Failing at the last run: ${was.status.error}`),
+          ? (was.status.error ? [h("small", { class: "error" }, `Failing at the last run: ${was.status.said || was.status.error}`),
             was.status.gone ? h("small", {}, `${was.status.gone} Change the board, or stop watching it with ✕.`) : null]
             : h("small", { class: "muted" }, `${profileCount(was.status.count || 0, "posting")} at the last run.`))
           : null;

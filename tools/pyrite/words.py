@@ -162,7 +162,11 @@ EVENT_NAMES = {
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
     "posting_down": "Posting came down", "offer_terms": "Offer terms", "next_action": "Next step", "fill_sheet": "Wrote the fill sheet",
     "polished": "Polished", "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
-    "refresh_started": "Rewrite started", "refresh_done": "Rewrote the resume", "refresh_failed": "Rewrite failed",
+    # A rewrite's done and failed kinds are shared by all three; the detail says which document it was.
+    "refresh_started": "Resume rewrite started", "refresh_letter_started": "Cover letter rewrite started",
+    "draft_again_started": "Draft again started", "refresh_done": "Rewrite kept", "refresh_failed": "Rewrite failed",
+    "draft_edited": "Edited the draft by hand", "answers_started": "Drafting answers to the form's questions",
+    "answers_done": "Answers to the form's questions drafted", "answers_failed": "Answers to the form's questions failed",
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
     "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
     "gap_answered": "Answered a gap", "terms_blocked": "The assay blocked terms", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",
