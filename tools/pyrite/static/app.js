@@ -2807,6 +2807,17 @@ function mailFold(text) {
 const REPLY_LOOKS = { rejection: "looks like a rejection", response: "looks like a response" };
 
 // The sender and subject come from whoever sent the mail, so they stay plain text.
+// A matched email's line as inbox.py stores it ends "Date: 2026-12-08 10:18 UTC". The line is also what a later match
+// is told apart by, so it's stored as it is and only shown with the time where you are, as every other date here is.
+function replyDetailShown(line) {
+  const found = /^(.*\| Date: )(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC$/s.exec(line || "");
+  if (!found) return line || "";
+  const when = new Date(`${found[2]}T${found[3]}:00Z`);
+  if (Number.isNaN(when.getTime())) return line;
+  const year = when.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return found[1] + when.toLocaleString(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
+}
+
 function replyBlock(job) {
   const reply = job.possible_reply;
   if (!reply) return null;
@@ -2819,7 +2830,7 @@ function replyBlock(job) {
     : reply.kind === "response" && job.status === "applied" ? log("Log the reply", "reply") : null;
   return h("div", { class: "callout" },
     h("strong", {}, looks ? `Possible reply: ${looks}` : "Possible reply"),
-    h("p", { class: "reply-detail" }, reply.detail),
+    h("p", { class: "reply-detail" }, replyDetailShown(reply.detail)),
     reply.excerpt ? [h("p", { class: "muted mail-note" }, MAIL_TEXT_NOTE), mailText(reply.excerpt)] : null,
     h("p", {}, `An automatic match on the sender and company${looks ? ", and a guess at what it says from its words" : ""}, which changes nothing by itself. `
       + `Read the email, then update the status if it's real.${more}`),
@@ -2849,11 +2860,9 @@ function checkBlock(job) {
     const uses = job.frozen ? "The resume sent uses" : "The resume uses";
     blocks.push(h("p", { class: "muted" }, `${uses} ${pct}% of the skill terms in this posting.${job.frozen ? "" : missing}${band}`));
   }
-  const built = result.sent_drafter || result.drafter;
-  if (built && Object.keys(built).length) {
-    const versions = [...new Set(Object.values(built))].sort().join(" and ");
-    blocks.push(h("p", { class: "muted" }, job.frozen ? `Sent with drafter ${versions}. What was sent is the record, so it isn't rebuilt.`
-      : `Documents built by drafter ${versions}.`));
+  // The drafter is worth naming only when it's an older one. Before sending, the warning to rebuild already says so.
+  if (job.frozen && (job.older_drafter || []).length) {
+    blocks.push(h("p", { class: "muted" }, `Sent with drafter ${job.older_drafter.join(" and ")}. What was sent is the record, so it isn't rebuilt.`));
   }
   return blocks;
 }
@@ -3070,7 +3079,7 @@ async function openJob(id, list, advance = false) {
   nextUnsaved();
   const href = safeHref(job.url);
 
-  const facts = [["Status", job.status.replaceAll("_", " ")], ["Location", job.location || "Not stated"], ["Pay", job.comp],
+  const facts = [["Status", statusName(job.status)], ["Location", job.location || "Not stated"], ["Pay", job.comp],
     ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], ["Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
@@ -3128,7 +3137,7 @@ async function openJob(id, list, advance = false) {
     job.freshness_reasons.length ? h("div", {}, h("h3", {}, `Why its priority is ${job.rank}`), h("p", { class: "muted" }, [`Score ${job.score}`, ...job.freshness_reasons].join(" · "))) : null,
     job.description ? h("div", {}, h("h3", {}, "Posting"), h("div", { class: "prose" }, job.description)) : null,
     h("div", {}, h("h3", {}, "Timeline"), h("ul", { class: "timeline" }, job.events.map((e) => h("li", {},
-      h("time", {}, shortDate(e.ts)), e.kind.replaceAll("_", " "), e.detail ? h("span", { class: "detail" }, e.detail) : null)))),
+      h("time", {}, shortDate(e.ts)), eventName(e.kind), e.detail ? h("span", { class: "detail" }, e.kind === "reply_detected" ? replyDetailShown(e.detail) : e.detail) : null)))),
   );
   $("drawer").hidden = false;
   $("scrim").hidden = false;
@@ -3212,6 +3221,24 @@ const statusName = (status) => {
   if (column) return column.title;
   return status === "new" ? "Prospect" : capitalized(String(status || "").replaceAll("_", " "));
 };
+
+// What each kind of event in a job's timeline was, in words. A move to a status says it by the name the rail and the
+// board use. A kind not here yet reads as its own name, without the underscores.
+const EVENT_NAMES = {
+  new: "Back among prospects", found: "Found", shortlisted: "Picked to tailor", needs_fix: "Needs a fix", ready: "Ready to send",
+  applied: "Applied", responded: "Replied", interviewing: "Interviewing", offer: "Offer", accepted: "Accepted",
+  rejected: "Rejected", ghosted: "Ghosted", withdrawn: "Withdrew", passed: "Passed", closed: "Closed",
+  sent_copy: "Kept a copy of what was sent", sent_changes_acknowledged: "Said the changed files are fine",
+  reply_detected: "Possible reply in your mail", reply_dismissed: "Dismissed a possible reply", reached_out: "Reached out",
+  tailor_requested: "Asked to tailor it next", reposted: "Reposted", redated: "Re-dated", linked: "Linked to the live posting",
+  posting_down: "Posting came down", offer_terms: "Offer terms", next_action: "Next step", fill_sheet: "Wrote the fill sheet",
+  polished: "Polished", profile_change_accepted: "Took a change to your profile", profile_changed: "Profile changed during a run",
+  refresh_started: "Rewrite started", refresh_done: "Rewrote the resume", refresh_failed: "Rewrite failed",
+  prep_started: "Interview prep started", prep_done: "Interview prep written", prep_failed: "Interview prep failed",
+  autofill_started: "Autofill started", autofill_done: "Autofill done", autofill_failed: "Autofill failed",
+  gap_answered: "Answered a gap", gap_seen: "Kept the draft after a gap", work_search: "Work search record",
+};
+const eventName = (kind) => EVENT_NAMES[kind] || capitalized(String(kind || "").replaceAll("_", " "));
 
 // Everything the box can go to. A button the top bar can't press now, such as a run that's going, is left out.
 function paletteEntries() {
@@ -3550,11 +3577,13 @@ async function loadWorkSearch() {
 const activities = (n) => `${n} ${n === 1 ? "activity" : "activities"}`;
 const weekRange = (w) => `${dayName(w.start)} to ${dayName(w.end)}`;
 
-// How a week stands, as a few words: "3 of 5 activities, 1 of 2 with employers, 2 of 1 not with employers".
+// How a week stands, as a few words: "3 of 5 activities, 1 of 2 with employers, 0 of 1 not with employers". Past what
+// the rule asks, "6 of 5" would read as a mistake, so it says "6 activities (5 needed)", as worksearch.week_line does.
 function weekLine(w) {
-  const done = w.needed ? `${w.count} of ${activities(w.needed)}` : activities(w.count);
-  return done + (w.contacts_needed ? `, ${w.contacts} of ${w.contacts_needed} with employers` : "")
-    + (w.others_needed ? `, ${w.others} of ${w.others_needed} not with employers` : "");
+  const part = (count, needed, what) => (count > needed ? `${count} ${what} (${needed} needed)` : `${count} of ${needed} ${what}`);
+  const done = !w.needed ? activities(w.count) : w.count > w.needed ? `${activities(w.count)} (${w.needed} needed)` : `${w.count} of ${activities(w.needed)}`;
+  return done + (w.contacts_needed ? `, ${part(w.contacts, w.contacts_needed, "with employers")}` : "")
+    + (w.others_needed ? `, ${part(w.others, w.others_needed, "not with employers")}` : "");
 }
 
 // How the rule splits the week's activities: ", 2 of them with employers and 1 not".

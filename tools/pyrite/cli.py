@@ -1045,7 +1045,9 @@ def cmd_add(args, conn):
     description = ""
     if args.url and not args.anyway and not tracked_by_url(conn, args.url) and (same := tracked_by_role(conn, args.company, args.title)):
         same_role(same)  # Before the link is read, which would be for nothing.
-    if args.description_file:
+    if args.description is not None:
+        description = args.description
+    elif args.description_file:
         try:
             description = Path(args.description_file).read_text(encoding="utf-8")
         except OSError as err:
@@ -1360,13 +1362,27 @@ def _whole_number(low: int, high: int | None = None) -> Callable[[str], int]:
 PORT = _whole_number(1, 65535)
 
 
+# The statuses `pyrite status` sets. Ready and needs_fix come only from the fact checker, through `finish`.
+SETTABLE = [status for status in STATUSES if status not in store.CHECKER_ONLY]
+# The dashboard's names for the stages whose own names differ, as its board and its addresses write them.
+STATUS_NAMES = {"prospect": "new", "tailoring": "shortlisted", "being-tailored": "shortlisted", "waiting": "applied",
+                "replied": "responded"}
+
+
+def _status_name(text: str) -> str:
+    """A status by Pyrite's name or the dashboard's, in any case, with a space or a dash: Replied is responded."""
+    word = text.strip().lower().replace(" ", "-").replace("_", "-")
+    return STATUS_NAMES.get(word, word.replace("-", "_"))
+
+
 def _json_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="print JSON, as it does whenever its output isn't a terminal")
 
 
 def build_parser() -> argparse.ArgumentParser:
+    # No option is taken for a longer one it starts: argparse would read --description as --description-file.
     parser = argparse.ArgumentParser(prog="pyrite", description=__doc__, epilog=START_HERE,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     # A metavar of its own, or the list of choices in the usage line would show the hidden `task` worker too.
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
@@ -1374,7 +1390,7 @@ def build_parser() -> argparse.ArgumentParser:
     def command(name: str, summary: str, *, description: str | None = None, epilog: str | None = None,
                 formatter_class: type[argparse.HelpFormatter] = argparse.HelpFormatter) -> argparse.ArgumentParser:
         return sub.add_parser(name, help=summary, description=description or summary,
-                              epilog=epilog, formatter_class=formatter_class)
+                              epilog=epilog, formatter_class=formatter_class, allow_abbrev=False)
 
     p = command("discover", "pull new postings from the watchlist")
     p.add_argument("--only", help="only sources whose name contains this")
@@ -1500,7 +1516,7 @@ def build_parser() -> argparse.ArgumentParser:
             epilog="See docs/schedule.md for the daily run and its settings.").set_defaults(func=cmd_run)
 
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
-    p = sub.add_parser("task")
+    p = sub.add_parser("task", allow_abbrev=False)
     p.add_argument("id", type=int)
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_task)
@@ -1541,8 +1557,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("status", "move a job to a status. Ready and needs_fix come only from `finish`")
     p.add_argument("id", type=int, help=JOB_ID)
-    p.add_argument("status", choices=[status for status in STATUSES if status not in store.CHECKER_ONLY])
-    p.add_argument("--note", default="")
+    p.add_argument("status", type=_status_name, choices=SETTABLE, metavar="status",
+                   help=f"one of {', '.join(SETTABLE)}, or the dashboard's name for it: "
+                        + ", ".join(f"{name} ({status})" for name, status in STATUS_NAMES.items()))
+    p.add_argument("--note", default="", help="a note for the job's timeline, in quotes")
     p.set_defaults(func=cmd_status)
 
     p = command("outreach", "log reaching out about an application you've sent, such as a note to the hiring manager")
@@ -1554,13 +1572,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("add", "add a posting by hand", formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='for example:\n  pyrite add --company "Acme Robotics" --title "Firmware Engineer" '
-                              '--url https://example.com/jobs/1\n\nWith --url and no --description-file, the posting\'s text, and its '
+                              '--url https://example.com/jobs/1\n\nWith --url and no --description or --description-file, the posting\'s text, and its '
                               'location if you gave none, are read from the link.')
     p.add_argument("--company", required=True, help="the employer, in quotes if it has a space")
     p.add_argument("--title", required=True, help="the job title, in quotes if it has a space")
     p.add_argument("--url", default="", help="the posting's web address")
     p.add_argument("--location", default="", help="where the job is, such as Remote")
-    p.add_argument("--description-file", help="a text file holding the posting, which the assay and tailoring read, for a link that can't be read")
+    posting = p.add_mutually_exclusive_group()
+    posting.add_argument("--description", metavar="TEXT", help="the posting's text, in quotes, which the assay and tailoring read")
+    posting.add_argument("--description-file", help="a text file holding the posting, for a link that can't be read")
     p.add_argument("--anyway", action="store_true",
                    help="add it even though a job with the same company and title is tracked already, as another opening")
     p.set_defaults(func=cmd_add)

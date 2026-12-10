@@ -294,6 +294,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["frozen"] = bool(job["applied_at"])
     if job["frozen"]:
         job["check_result"] = checks.as_sent(job["check_result"])
+    # Which drafter built the documents is worth a word only when it's an older one.
+    job["older_drafter"] = checks.older_drafters(job["check_result"])
     changed, acknowledged = sent_changes(row) if job["frozen"] else ([], False)
     job["changed_after_sending"] = [] if acknowledged else changed
     # Changes you've said are fine. They show again, as changed_after_sending, if the folder changes after that.

@@ -8,6 +8,8 @@ Text from a job board can carry terminal control codes, so every string that cam
 import re
 from typing import Any
 
+from . import checks
+
 # Everything below a space except tab and newline, and DEL with the C1 codes after it. That covers ESC and CSI,
 # which start the sequences that move the cursor, clear the screen or retitle the window.
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -178,13 +180,13 @@ def check(report: dict[str, Any]) -> str:
     if overlap.get("pct") is not None:
         wanted = len(overlap["covered"]) + len(overlap["missing"])
         lines.append(f"The resume uses {len(overlap['covered'])} of the posting's {wanted} skill terms ({overlap['pct']}%).")
+    # The drafter is worth naming only when it's an older one. Before sending, the warning to rebuild already says so.
+    older = checks.older_drafters(report)
     if "sent_drafter" in report:
-        versions = sorted(set(report["sent_drafter"].values()))
-        lines.append(f"Sent with drafter {' and '.join(versions)}. What was sent is the record, so it isn't rebuilt."
-                     if versions else "A copy of what was sent is kept in its sent folder, so it isn't rebuilt.")
-    elif report.get("drafter"):
-        versions = sorted(set(report["drafter"].values()))
-        lines.append(f"Documents built by drafter {' and '.join(versions)}.")
+        if older:
+            lines.append(f"Sent with drafter {' and '.join(older)}. What was sent is the record, so it isn't rebuilt.")
+        elif not report["sent_drafter"]:
+            lines.append("A copy of what was sent is kept in its sent folder, so it isn't rebuilt.")
     return "\n".join(lines)
 
 
