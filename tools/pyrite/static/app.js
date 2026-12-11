@@ -324,16 +324,20 @@ function codePrompt(first, send, cancelled) {
   const where = /Windows/.test(navigator.userAgent)
     ? " It pops up in the corner of the screen, from Windows PowerShell. If it's gone, Windows key + N shows it again."
     : "";
+  const label = h("label", { class: "code-label", for: id });
   const show = (fresh) => {
     current = fresh;
     fill(list, current.changes.map((change) => h("li", {}, `It will ${change}.`)));
-    // On Linux and macOS the notification only says a code is waiting, since other accounts can read what it says.
+    // On Linux the notification only says a code is waiting, since other accounts can read what it says.
     const inNotification = current.sent && current.shows_code !== false;
+    // No `pyrite` command is on the PATH of someone who starts Pyrite from its launcher, so the server says what runs it.
+    const run = `Run \`${current.code_command || "pyrite code"}\` in a terminal on this computer to see the code`;
     note.textContent = inNotification
       ? `Pyrite just sent a 6-digit code to this computer's notifications.${where} Type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.`
-      : `${current.sent ? "Pyrite has a 6-digit code waiting." : "The notification didn't go through."} Run \`pyrite code\` in a terminal on this computer to see the code, then type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.`;
-    fallback.textContent = inNotification ? "No notification? Run `pyrite code` in a terminal on this computer to see the code." : "";
+      : `${current.sent ? "Pyrite has a 6-digit code waiting." : "The notification didn't go through."} ${run}, then type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.`;
+    fallback.textContent = inNotification ? `No notification? ${run}.` : "";
     fallback.hidden = !inNotification;
+    label.textContent = inNotification ? "Code from the notification" : "Code from the terminal";
     input.value = "";
     ok.disabled = true;
   };
@@ -388,7 +392,7 @@ function codePrompt(first, send, cancelled) {
   setTimeout(() => input.focus(), 0);
   return h("div", { class: "code-prompt", role: "group", "aria-label": "Confirm with a code" },
     h("p", { class: "code-title" }, "This change lets drafts say more, so it needs a code"), list, note,
-    h("label", { class: "code-label", for: id }, "Code from the notification"),
+    label,
     h("div", { class: "part-actions" }, input, ok, resend, cancel), fallback, error);
 }
 

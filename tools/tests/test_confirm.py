@@ -5,7 +5,9 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import tempfile
 import threading
 import tomllib
@@ -334,7 +336,13 @@ class Codes(Workspace):
         shown = self.titles[0] + "\n" + self.sent[0]
         for secret in (code, f"{code[:3]} {code[3:]}", "Kubernetes"):
             self.assertNotIn(secret, shown)
-        self.assertIn("pyrite code", self.sent[0])
+        # No `pyrite` command is on the PATH of someone who starts Pyrite from its launcher, so both the notification
+        # and the page give the command that runs this copy (#299).
+        self.assertIn(f"Run `{store.command_line('code')}` in a terminal", self.sent[0])
+        self.assertEqual(payload["code_command"], store.command_line("code"))
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn('current.code_command || "pyrite code"', script)
+        self.assertIn('inNotification ? "Code from the notification" : "Code from the terminal"', script)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cli.main(["code"])
         self.assertIn(f"{code[:3]} {code[3:]}", out.getvalue())
@@ -390,18 +398,38 @@ class Notification(unittest.TestCase):
         self.assertIn("content='$close' arguments='dismiss' activationType='system'", notify.WINDOWS_SCRIPT)
         self.assertNotIn("Dismiss", notify.WINDOWS_SCRIPT)
 
-    def test_elsewhere_the_text_is_an_argument_after_the_options_end(self):
+    def test_on_linux_the_text_is_an_argument_after_the_options_end(self):
         with mock.patch.object(notify.sys, "platform", "linux"), mock.patch.object(notify.shutil, "which", return_value="/usr/bin/notify-send"):
             command, _ = notify._command("Pyrite", self.BODY)
         self.assertEqual(command[-3:], ["--", "Pyrite", self.BODY])
-        with mock.patch.object(notify.sys, "platform", "darwin"), mock.patch.object(notify.shutil, "which", return_value="/usr/bin/osascript"):
-            command, _ = notify._command("Pyrite", self.BODY)
-        self.assertEqual(command[-2:], ["Pyrite", self.BODY])
 
-    def test_only_windows_keeps_the_text_off_the_command_line(self):
-        for platform, private in (("win32", True), ("linux", False), ("darwin", False)):
+    def test_on_macos_the_text_travels_in_the_environment_not_the_command(self):
+        # So the code can go in the notification there too (#299).
+        with mock.patch.object(notify.sys, "platform", "darwin"), mock.patch.object(notify.shutil, "which", return_value="/usr/bin/osascript"):
+            command, env = notify._command("Pyrite code: 123 456", self.BODY)
+        self.assertEqual(command, ["/usr/bin/osascript", "-e", notify.MAC_SCRIPT])
+        self.assertEqual((env["PYRITE_NOTIFY_TITLE"], env["PYRITE_NOTIFY_BODY"]), ("Pyrite code: 123 456", self.BODY))
+        for name in ("TITLE", "BODY"):
+            read = notify.MAC_READ.format(name)
+            # The script asks a shell for each, as an AppleScript string, and nothing of the text is in it.
+            self.assertIn('do shell script "' + read.replace('"', '\\"') + '"', notify.MAC_SCRIPT)
+            if shutil.which("sh"):
+                # The shell hands the text over as it is, without running anything in it.
+                shown = subprocess.run(["sh", "-c", read], env=env, capture_output=True, text=True, check=True).stdout
+                self.assertEqual(shown, env[f"PYRITE_NOTIFY_{name}"])
+        self.assertNotIn("123 456", notify.MAC_SCRIPT)
+
+    def test_only_linux_puts_the_text_on_the_command_line(self):
+        for platform, private in (("win32", True), ("linux", False), ("darwin", True)):
             with mock.patch.object(notify.sys, "platform", platform):
                 self.assertEqual(notify.private(), private, platform)
+
+    @unittest.skipIf(os.name == "nt", "Quoted for the Command Prompt there")
+    def test_the_command_to_type_runs_this_copy_and_survives_the_shell(self):
+        python, code_root = "/opt/my tools/bin/python3", Path("/srv/it's pyrite")
+        with mock.patch.object(store.sys, "executable", python), mock.patch.object(store, "CODE_ROOT", code_root):
+            typed = store.command_line("code")
+        self.assertEqual(shlex.split(typed), [python, str(code_root / "tools" / "pyrite.py"), "code"])
 
     def test_with_no_way_to_notify_it_reports_false(self):
         with mock.patch.object(notify.shutil, "which", return_value=None):

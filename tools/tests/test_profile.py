@@ -641,7 +641,7 @@ class ToolsAndWorkspace(Profile):
             notify = next(t for t in doctor.tool_checks({}, {"ok": True, "what": "", "fix": ""}) if t["id"] == "notify")
         self.assertIsNone(notify["ok"])  # Optional: `pyrite code` shows the code instead.
         self.assertIn("notify-send", notify["what"])
-        self.assertIn("pyrite code", notify["fix"])
+        self.assertIn(f"run `{store.command_line('code')}` in a terminal", notify["fix"])  # No `pyrite` is on PATH (#299).
         self.assertTrue(notify["for"] and notify["without"])
         with mock.patch.object(doctor.sys, "platform", "linux"), \
                 mock.patch.object(doctor.shutil, "which", lambda name: which(name)):

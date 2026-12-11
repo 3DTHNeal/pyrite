@@ -3,7 +3,7 @@
 The dashboard has no login, so a request can't show who sent it. Tightening a check is always safe and needs nothing.
 A change that lets drafts say more (approving a term, unblocking a confidential name or an unsupported claim, trusting
 another source) needs a six-digit code that Pyrite sends to this computer's notifications, naming the change, or on
-Linux and macOS, where a notification's text can be listed by any account, a notification that says `pyrite code` shows it. The
+Linux, where a notification's text can be listed by any account, a notification that gives the command that shows it. The
 server decides what counts as loosening by comparing the files before and after, so the page can't talk its way out of
 it, and a code works once, for that exact change, for two minutes.
 
@@ -243,8 +243,8 @@ def message(code: str, summary: list[str], private: bool = True) -> tuple[str, s
     computer can list, it says only that a code is waiting: neither the code nor what it's for."""
     if not private:
         return ("Pyrite is waiting for a code",
-                "Run `pyrite code` in a terminal on this computer to see it and what it's for, then type it into the "
-                f"Pyrite dashboard. It works once and expires in {LIFETIME_SECONDS // 60} minutes. "
+                f"Run `{store.command_line('code')}` in a terminal on this computer to see it and what it's for, then "
+                f"type it into the Pyrite dashboard. It works once and expires in {LIFETIME_SECONDS // 60} minutes. "
                 "Didn't ask for it? Close this, and nothing changes.")
     title = f"Pyrite code: {code[:3]} {code[3:]}"
     body = (f"Type it into the Pyrite dashboard, where it's asking for a code, to {_purpose(summary)}. "
@@ -276,7 +276,7 @@ def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:
     shows_code = notify.private()
     sent = notify.send(*message(code, summary, shows_code))
     return {"needs_code": True, "request_id": _pending["id"], "changes": summary, "sent": sent,
-            "shows_code": shows_code, "expires_in": LIFETIME_SECONDS}
+            "shows_code": shows_code, "code_command": store.command_line("code"), "expires_in": LIFETIME_SECONDS}
 
 
 def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str, Any], request_id=None, code=None) -> None:

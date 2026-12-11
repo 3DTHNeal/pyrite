@@ -23,7 +23,7 @@ from . import discover, factsdoc, inbox, mail, score
 from .checks import listed_terms, unenforced_claims
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
-from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE
+from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, command_line
 
 # The profile files a new workspace copies from the example and must then make its own.
 OWN_FILES = ("profile/facts.md", "profile/approved-terms.txt", "profile/run-notes.md", "profile/resume.md", "profile/cover-letter.md")
@@ -751,7 +751,7 @@ def notify_check() -> list[dict[str, Any]]:
         return [{"id": "notify", "ok": True, "what": "notify-send, which shows confirmation codes", "fix": "", **TOOLS_ABOUT["notify"]}]
     return [{"id": "notify", "ok": None, "what": "notify-send isn't here, so a confirmation code can't pop up",
              "fix": "Optional. Install it with your desktop's notifications package, such as `sudo apt install "
-                    "libnotify-bin`. Until then, run `pyrite code` in a terminal to see a code.",
+                    f"libnotify-bin`. Until then, run `{command_line('code')}` in a terminal to see a code.",
              **TOOLS_ABOUT["notify"]}]
 
 

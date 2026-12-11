@@ -3,7 +3,10 @@ import json
 import os
 import re
 import secrets
+import shlex
 import sqlite3
+import subprocess
+import sys
 import tomllib
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -16,6 +19,14 @@ HOME_POINTER = CODE_ROOT / ".pyrite-home"
 # Set by the entry point for `init` and help, which a workspace that's named but not made yet mustn't stop: `init` is
 # how it gets made. They then see the example, and nothing else is allowed to.
 MAY_BE_MISSING = "PYRITE_WORKSPACE_MAY_BE_MISSING"
+
+
+def command_line(*args: str) -> str:
+    """What to type in a terminal on this computer to run this copy of Pyrite with `args`. Its launchers put no
+    `pyrite` command on the PATH, so it's this Python and tools/pyrite.py by their full paths, quoted for the shell:
+    a POSIX one, or on Windows the Command Prompt."""
+    words = [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *args]
+    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
 
 
 def _read_pointer(path: Path) -> str:

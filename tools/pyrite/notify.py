@@ -2,9 +2,9 @@
 
 The dashboard runs without a window of its own, so a notification is the one place it can show something only the
 person at this computer sees. Each system has a built-in way to raise one: a toast through Windows PowerShell, AppleScript
-on macOS, and notify-send on Linux. The text travels as data, in an environment variable or an argument, and is never
-spliced into a script, so nothing in it can run. An argument can be listed by any account on this computer, so
-`private` says whether a secret may go in. A failure returns False rather than raising, and the caller offers another
+on macOS, and notify-send on Linux. The text travels as data, in environment variables or, on Linux, as arguments, and
+is never spliced into a script, so nothing in it can run. An argument can be listed by any account on this computer,
+so `private` says whether a secret may go in. A failure returns False rather than raising, and the caller offers another
 way to get the same information.
 """
 import base64
@@ -33,7 +33,12 @@ $actions = "<actions><action content='$close' arguments='dismiss' activationType
 $xml.LoadXml("<toast scenario='reminder'>$text$actions</toast>")
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:PYRITE_NOTIFY_APP).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
 """
-MAC_SCRIPT = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+# osascript's arguments can be listed by any account, so on macOS the text travels in the environment too. The script
+# asks a shell for each part: a quoted variable is expanded as data, never run, printf is a builtin, so it starts no
+# process whose arguments could be listed, and `do shell script` reads what it prints as UTF-8.
+MAC_READ = 'printf %s "$PYRITE_NOTIFY_{}"'
+MAC_SCRIPT = "display notification (do shell script \"{}\") with title (do shell script \"{}\")".format(
+    MAC_READ.format("BODY").replace('"', '\\"'), MAC_READ.format("TITLE").replace('"', '\\"'))
 
 
 def _command(title: str, body: str) -> tuple[list[str], dict[str, str]] | None:
@@ -49,7 +54,8 @@ def _command(title: str, body: str) -> tuple[list[str], dict[str, str]] | None:
         return [exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], env
     if sys.platform == "darwin":
         exe = shutil.which("osascript")
-        return ([exe, "-e", MAC_SCRIPT, title, body], env) if exe else None
+        env.update(PYRITE_NOTIFY_TITLE=title, PYRITE_NOTIFY_BODY=body)
+        return ([exe, "-e", MAC_SCRIPT], env) if exe else None
     exe = shutil.which("notify-send")
     # "--" ends the options, so a message that starts with a dash is still a message.
     return ([exe, "--app-name=Pyrite", "--urgency=critical", "--", title, body], env) if exe else None
@@ -57,9 +63,9 @@ def _command(title: str, body: str) -> tuple[list[str], dict[str, str]] | None:
 
 def private() -> bool:
     """Whether the text reaches the notification without passing through a command line, which any account on this
-    computer can list. On Windows it travels in the environment, which only this account can read. notify-send and
-    osascript take it as arguments, so a secret mustn't go in a notification there."""
-    return sys.platform == "win32"
+    computer can list. On Windows and macOS it travels in the environment, which only this account can read.
+    notify-send takes it as arguments, so a secret mustn't go in a notification on Linux."""
+    return sys.platform in ("win32", "darwin")
 
 
 def send(title: str, body: str) -> bool:
