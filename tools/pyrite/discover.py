@@ -1177,7 +1177,7 @@ def _backup_first(conn) -> str | None:
     path = row[2] if row else ""
     if store.IS_EXAMPLE or not path or Path(path).resolve() != store.DB_PATH.resolve():
         return None
-    return str(backup.make(store.ROOT)["name"])
+    return str(backup.make(store.ROOT, "auto")["name"])
 
 
 def rescore_summary(result: dict[str, Any], names: int = 10) -> str:

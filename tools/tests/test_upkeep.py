@@ -16,7 +16,7 @@ from pathlib import Path
 
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 
-from pyrite import backup, cli, launch, server, store, tasks
+from pyrite import backup, cli, discover, launch, server, store, tasks
 
 
 class Workspace(unittest.TestCase):
@@ -269,6 +269,33 @@ class DamagedOrUnfinished(Workspace):
             with self.assertRaisesRegex(ValueError, "couldn't be copied"):
                 backup.make(self.root)
         self.assertEqual(self.names(), [])
+
+
+class CopiesPyriteMakes(Workspace):
+    """The copies Pyrite makes itself, before a pan's rescore and before a Put back, are kept apart from yours (#279)."""
+
+    def names(self):
+        return [copy["name"] for copy in backup.copies(self.root)]
+
+    def test_they_never_push_out_a_copy_you_made(self):
+        mine = [backup.make(self.root)["name"] for _ in range(backup.KEEP)]
+        backup.restore(self.root, mine[-1])
+        with closing(store.connect()) as conn:
+            self.assertTrue(discover._backup_first(conn))
+        self.assertTrue(set(mine) <= set(self.names()))
+        self.assertEqual(len(self.names()), backup.KEEP + 2)
+
+    def test_putting_back_the_oldest_copy_keeps_that_copy(self):
+        mine = [backup.make(self.root)["name"] for _ in range(backup.KEEP)]
+        backup.restore(self.root, mine[0])
+        self.assertIn(mine[0], self.names())
+
+    def test_putting_back_the_oldest_of_its_own_keeps_that_copy_too(self):
+        old = backup.make(self.root)["name"]
+        made = [backup.restore(self.root, old)["saved_first"]["name"] for _ in range(backup.KEEP_AUTO)]
+        backup.restore(self.root, made[0])
+        self.assertIn(made[0], self.names())
+        self.assertEqual(sum(copy["auto"] for copy in backup.copies(self.root)), backup.KEEP_AUTO + 1)
 
 
 class Commands(Workspace):

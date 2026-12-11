@@ -16,13 +16,15 @@ from . import store
 from .workspace import _git
 
 FOLDER = Path("data") / "backups"
-# Copies kept in data/backups. Older ones are deleted as new ones are made. The pan's daily copies are counted apart,
+# Copies kept in data/backups. Older ones are deleted as new ones are made. The pan's daily copies, and those Pyrite
+# makes itself before a change it can't undo otherwise, such as a Put back or a pan's rescore, are each counted apart,
 # so they never push out a copy you made.
 KEEP = 10
 KEEP_DAILY = 7
+KEEP_AUTO = 10
 # A copy older than this many days counts as no recent backup.
 FRESH_DAYS = 14
-NAME = re.compile(r"pyrite-(\d{8}-\d{6}-\d{6})(-daily)?\.db")
+NAME = re.compile(r"pyrite-(\d{8}-\d{6}-\d{6})(?:-(daily|auto))?\.db")
 STAMP = "%Y%m%d-%H%M%S-%f"
 # A copy is written as <name>.partial and renamed once it's whole. One older than this was left by a copy that was
 # stopped partway, such as by the computer shutting down, and is cleared by the next.
@@ -45,8 +47,15 @@ def copies(root: Path) -> list[dict[str, Any]]:
         match = NAME.fullmatch(path.name)
         if match and path.is_file():
             at = datetime.strptime(match[1], STAMP).astimezone()
-            found.append({"name": path.name, "at": at.isoformat(), "bytes": path.stat().st_size, "daily": bool(match[2])})
+            found.append({"name": path.name, "at": at.isoformat(), "bytes": path.stat().st_size,
+                          "daily": match[2] == "daily", "auto": match[2] == "auto"})
     return sorted(found, key=lambda copy: copy["at"], reverse=True)
+
+
+def _kind(name: str) -> str:
+    """Who made a copy, by its name: "" for you, "daily" for the pan's daily one, "auto" for Pyrite before a change."""
+    match = NAME.fullmatch(name)
+    return (match[2] or "") if match else ""
 
 
 def latest(root: Path) -> datetime | None:
@@ -81,8 +90,10 @@ def _clear_unfinished(folder: Path) -> None:
             pass  # Gone already, or in use: the next copy tries again.
 
 
-def make(root: Path, daily: bool = False) -> dict[str, Any]:
-    """Copy data/pyrite.db into data/backups, and delete the copies beyond the newest KEEP. Returns the new copy.
+def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
+    """Copy data/pyrite.db into data/backups, and delete the copies of the same kind beyond the newest it keeps: KEEP of
+    yours, KEEP_DAILY of the pan's daily ones ("daily"), KEEP_AUTO of those Pyrite makes before a change ("auto").
+    `spare` names a copy that's never deleted, such as the one being put back. Returns the new copy.
 
     SQLite's own backup copies the database as it stands at one moment, even while a run is writing to it, which
     copying the file wouldn't: a copy taken halfway through a write can't be opened. The copy is written under a
@@ -98,7 +109,7 @@ def make(root: Path, daily: bool = False) -> dict[str, Any]:
     folder.mkdir(parents=True, exist_ok=True)
     _clear_unfinished(folder)
     now = datetime.now()
-    suffix = "-daily" if daily else ""
+    suffix = f"-{kind}" if kind else ""
     while (target := folder / f"pyrite-{now.strftime(STAMP)}{suffix}.db").exists():
         now += timedelta(microseconds=1)
     partial = target.with_name(target.name + ".partial")
@@ -117,8 +128,9 @@ def make(root: Path, daily: bool = False) -> dict[str, Any]:
     finally:
         partial.unlink(missing_ok=True)
     made = copies(root)
-    keep = KEEP_DAILY if daily else KEEP
-    for old in [copy for copy in made if copy["daily"] == daily][keep:]:
+    keep = {"daily": KEEP_DAILY, "auto": KEEP_AUTO}.get(kind, KEEP)
+    alike = [copy for copy in made if _kind(copy["name"]) == kind and copy["name"] != spare]
+    for old in alike[keep:]:
         for extra in ("", "-wal", "-shm"):
             (folder / (old["name"] + extra)).unlink(missing_ok=True)
     return next(copy for copy in made if copy["name"] == target.name)
@@ -134,7 +146,7 @@ def daily(root: Path, now: datetime | None = None) -> bool:
     moment = (now or datetime.now()).astimezone()
     if made is not None and moment - made < timedelta(hours=DAILY_HOURS):
         return False
-    make(root, daily=True)
+    make(root, "daily")
     return True
 
 
@@ -239,7 +251,7 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
             running = tasks.going(conn)  # Asked again, in case one started before the database was held.
         if running:
             raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
-        saved.update(make(root))
+        saved.update(make(root, "auto", spare=name))
 
     try:
         with closing(sqlite3.connect(database, timeout=WAIT)) as target:
@@ -294,5 +306,6 @@ def about(root: Path) -> dict[str, Any]:
             "path": "data/pyrite.db", "exists": stat is not None, "bytes": stat.st_size if stat else 0,
             "changed": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat() if stat else "",
         },
-        "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "keep_daily": KEEP_DAILY, "fresh_days": FRESH_DAYS, "copies": copies(root)},
+        "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "keep_daily": KEEP_DAILY, "keep_auto": KEEP_AUTO,
+                    "fresh_days": FRESH_DAYS, "copies": copies(root)},
     }
