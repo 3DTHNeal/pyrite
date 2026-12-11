@@ -158,9 +158,10 @@ class CalendarFile(Base):
         lines = interviews.calendar(self.conn, job, None).split("\r\n")
         self.assertTrue(all(len(line.encode()) <= 75 for line in lines))
         self.assertIn("Ingénieur é" * 30, "".join(line[1:] if line.startswith(" ") else line for line in lines))
-        for text in ("é" * 200, "a" + "€" * 100, "😀" * 80):
+        # The last two leave exactly 75 bytes after the first line: with its leading space, that's one line too long.
+        for text in ("é" * 200, "a" + "€" * 100, "😀" * 80, "a" * 150, "a" * 75 + "é" * 37 + "a"):
             parts = interviews._fold(text)
-            self.assertTrue(all(len(part.encode()) <= 75 for part in parts))
+            self.assertTrue(all(len(part.encode()) <= 75 for part in parts), [len(part.encode()) for part in parts])
             self.assertEqual(parts[0] + "".join(part[1:] for part in parts[1:]), text)
 
 

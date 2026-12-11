@@ -232,8 +232,8 @@ def _fold(line: str) -> list[str]:
     """Lines of at most 75 bytes, each after the first starting with a space, as calendar files need."""
     out: list[str] = []
     rest = line
-    while len(rest.encode()) > 75:
-        limit = 75 if not out else 74
+    # A line after the first has room for 74, since its leading space is the 75th.
+    while len(rest.encode()) > (limit := 75 if not out else 74):
         cut = limit
         while len(rest[:cut].encode()) > limit:
             cut -= 1
