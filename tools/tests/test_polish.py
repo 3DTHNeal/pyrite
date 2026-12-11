@@ -65,7 +65,7 @@ class Dashboard(unittest.TestCase):
         for patch in cls.patches:
             patch.start()
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
         cls.pw = sync_playwright().start()
         if not Path(cls.pw.chromium.executable_path).exists():

@@ -379,7 +379,7 @@ class Endpoints(unittest.TestCase):
     def setUpClass(cls):
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
@@ -616,7 +616,7 @@ class AutoUpdate(unittest.TestCase):
 class Restart(unittest.TestCase):
     def test_the_dashboard_stops_serving_and_marks_itself_for_a_restart(self):
         httpd = server.make_server(0)
-        serving = threading.Thread(target=httpd.serve_forever)
+        serving = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05})
         serving.start()
         try:
             httpd.restart_soon()

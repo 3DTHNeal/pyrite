@@ -22,6 +22,9 @@ class Unix(unittest.TestCase):
         self.calls: list[list[str]] = []
         self.refuse: set[str] = set()
         self.enabled: set[str] = set()
+        # What launchd holds, as gui/501/<label>, and how many more times `print` finds one after its bootout.
+        self.loaded: set[str] = set()
+        self.lingers = 0
         for patcher in (mock.patch.object(schedule.Path, "home", return_value=self.dir),
                         mock.patch.object(schedule, "WINDOWS", False),
                         mock.patch.object(schedule, "_system", return_value=self.system),
@@ -46,7 +49,18 @@ class Unix(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0 if cmd[-1] in self.enabled else 1, stdout=b"", stderr=b"")
         if "enable" in cmd:
             self.enabled.add(cmd[-1])
+        if cmd[:2] == ["launchctl", "bootstrap"]:
+            self.loaded.add(f"{cmd[2]}/{Path(cmd[3]).stem}")
+        if cmd[:2] == ["launchctl", "bootout"]:
+            self.loaded.discard(cmd[2])
+        if cmd[:2] == ["launchctl", "print"] and cmd[2] not in self.loaded:
+            if not self.lingers:
+                return subprocess.CompletedProcess(cmd, 113, stdout=b"", stderr=b"Could not find service")
+            self.lingers -= 1
         return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr=b"")
+
+    def launchctl(self):
+        return [call[1] for call in self.calls if call[0] == "launchctl"]
 
     def runs(self):
         return {run["id"]: run for run in schedule.view()["runs"]}
@@ -81,6 +95,19 @@ class Launchd(Unix):
         self.assertIn(["launchctl", "bootout", "gui/501/local.pyrite.run"], self.calls)
         self.assertFalse(self.runs()["run"]["set"])
 
+    def test_changing_one_unloads_it_and_waits_until_launchd_lets_go(self):
+        schedule.change({"run": "pan", "action": "set", "time": "05:15"})
+        # Nothing was loaded, so nothing was unloaded first. The last is the page's view asking whether it's on.
+        self.assertEqual(self.launchctl(), ["print", "bootstrap", "print"])
+        self.calls.clear()
+        self.lingers = 2
+        with mock.patch.object(schedule.time, "sleep") as slept:
+            schedule.change({"run": "pan", "action": "set", "time": "06:00"})
+        # Asked again after the bootout until it's gone, then loaded afresh.
+        self.assertEqual(self.launchctl(), ["print", "bootout", "print", "print", "print", "bootstrap", "print"])
+        self.assertEqual(slept.call_count, 2)
+        self.assertEqual(self.loaded, {"gui/501/local.pyrite.pan"})
+
     def test_one_made_by_hand_is_named_and_left_alone(self):
         hand = self.dir / "me.pyrite.plist"
         hand.write_bytes(plistlib.dumps({"Label": "me.pyrite", "ProgramArguments": ["/x/python", "/x/tools/pyrite.py", "run"],
@@ -109,8 +136,11 @@ class Launchd(Unix):
 
     def test_launchctl_refusing_is_said_plainly(self):
         self.refuse = {"bootstrap"}
-        with self.assertRaisesRegex(ValueError, "refused here"):
+        with mock.patch.object(schedule.time, "sleep") as slept, self.assertRaisesRegex(ValueError, "refused here"):
             schedule.change({"run": "pan", "action": "set", "time": "05:15"})
+        # Asked once more after a moment, in case launchd was still letting go of the old one.
+        self.assertEqual(self.launchctl().count("bootstrap"), 2)
+        slept.assert_called_once_with(1)
 
     def test_the_profile_tab_reads_the_files(self):
         schedule.change({"run": "pan", "action": "set", "time": "05:15"})

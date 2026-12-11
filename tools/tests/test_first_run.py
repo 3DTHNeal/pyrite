@@ -43,7 +43,7 @@ class FirstRun(unittest.TestCase):
         except ImportError:
             self.skipTest("Playwright isn't installed")
         httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         with sync_playwright() as pw:

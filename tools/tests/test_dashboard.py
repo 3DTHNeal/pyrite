@@ -476,7 +476,7 @@ class Security(unittest.TestCase):
     def setUpClass(cls):
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
@@ -1077,7 +1077,7 @@ class ProspectsInALaptopWindow(Base):
         demo.load(self.conn, CFG)
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         # The page asks whether there's an update as it opens, which would have the server fetch from GitHub.
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
@@ -1118,7 +1118,7 @@ class FoldedToDoGroups(Base):
         demo.load(self.conn, CFG)
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         setup = mock.patch.object(doctor, "workspace_todos", return_value=todos)
         try:
@@ -1164,7 +1164,7 @@ class StagePages(Base):
         demo.load(self.conn, CFG)
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
             with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:

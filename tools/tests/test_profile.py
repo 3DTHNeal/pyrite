@@ -762,7 +762,7 @@ class PageScripts(unittest.TestCase):
 
     def test_the_page_served_is_the_one_with_the_section_scripts(self):
         httpd = server.make_server(0)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=5) as resp:
                 self.assertEqual(resp.read(), server.page())

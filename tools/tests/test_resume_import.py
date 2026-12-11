@@ -775,7 +775,7 @@ class FromTheDashboard(Tmp):
     def test_the_server_takes_a_resume_bigger_than_other_posts(self):
         self.workspace()
         httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
 
@@ -821,7 +821,7 @@ class InTheBrowser(Tmp):
         (root / "data").mkdir(exist_ok=True)
         store.connect(root / "data" / "pyrite.db").close()
         httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         with sync_playwright() as pw:
