@@ -25,7 +25,8 @@ function h(tag, attrs = {}, ...children) {
     if (value === null || value === undefined || value === false) continue;
     if (key === "class") el.className = value;
     else if (key === "onclick") el.addEventListener("click", value);
-    else if (key === "style") el.setAttribute("style", value);
+    // Through the CSSOM, which the page's CSP allows; a style attribute would need 'unsafe-inline'.
+    else if (key === "style") el.style.cssText = value;
     else el.setAttribute(key, value === true ? "" : value);
   }
   for (const child of children.flat(Infinity)) {

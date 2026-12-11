@@ -148,7 +148,7 @@ def page() -> bytes:
     script = '<script src="{}"></script>'
     text = text.replace(SECTIONS_MARK, _tags("profile", ".js", script), 1).replace(STAGES_MARK, _tags("stages", ".js", script), 1)
     return text.replace(STAGE_STYLES_MARK, _tags("stages", ".css", '<link rel="stylesheet" href="{}">'), 1).encode()
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 HEARD_BACK = {"reply": "responded", "interview": "interviewing", "offer": "offer", "rejected": "rejected"}
 # What a possible reply looks like, from `mailtext.reply_kind`, as the to-do list says it. A receipt is never listed.
@@ -1241,6 +1241,9 @@ def resolve_file(rel: str) -> Path | None:
 class Handler(BaseHTTPRequestHandler):
     server_version = "Pyrite"
     sys_version = ""
+    # Seconds a connection may sit between bytes. Past this a client that stalls mid-request is dropped, rather than
+    # holding one of the server's threads for good.
+    timeout = 30
 
     def log_message(self, *args):
         pass
@@ -1257,6 +1260,12 @@ class Handler(BaseHTTPRequestHandler):
             extra = set()  # Localhost still gets through, so the page can say what's wrong with the file.
         return host in ALLOWED_HOSTS or host in extra
 
+    def _site_ok(self) -> bool:
+        """Whether the browser says this request came from this page, a typed address or a bookmark. Another website,
+        even one on this computer at another port, gets 'cross-site' or 'same-site', and is refused: an <img> pointing
+        here would otherwise start work or fetch a document. A client that sends no such header isn't a browser."""
+        return self.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
+
     def _guarded(self, handle) -> None:
         """Answer every request, even a failed one. A dropped connection tells the page nothing."""
         try:
@@ -1269,7 +1278,10 @@ class Handler(BaseHTTPRequestHandler):
             if "locked" in str(err) or "busy" in str(err):
                 self._json({"error": "The database is busy, probably with a sweep. Try again in a moment."}, 503)
             else:
-                self._json({"error": f"Database error: {err}"}, 500)
+                # The details go to the window, as below: an error's text can quote the query that failed.
+                traceback.print_exc()
+                self._json({"error": "The database couldn't do that. The details are in the window the dashboard is "
+                                     "running in."}, 500)
         except ConnectionError:
             pass  # The browser went away mid-answer.
         except Exception:
@@ -1305,6 +1317,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._json({"error": "bad host"}, 403)
         path = urlparse(self.path).path
+        if path.startswith(("/api/", "/files/")) and not self._site_ok():
+            return self._json({"error": "bad site"}, 403)
         try:
             if path in STATIC_FILES:
                 name, mime = STATIC_FILES[path]
@@ -1400,6 +1414,8 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self):
         if not self._host_ok():
             return self._json({"error": "bad host"}, 403)
+        if not self._site_ok():
+            return self._json({"error": "bad site"}, 403)
         # A website can't send JSON here without a preflight this server never approves.
         origin = self.headers.get("Origin")
         if origin and urlparse(origin).netloc != self.headers.get("Host"):

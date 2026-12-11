@@ -539,6 +539,37 @@ class Security(unittest.TestCase):
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
         self.assertNotIn("unsafe-inline'; connect", headers["Content-Security-Policy"].split("script-src")[1].split(";")[0])
 
+    def test_page_allows_no_inline_style_either(self):
+        # The page sets styles through the CSSOM (el.style), which a CSP doesn't govern, so it needs no exception.
+        _, _, headers = self.call("/")
+        self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"])
+        self.assertNotIn('setAttribute("style"', (server.STATIC / "app.js").read_text(encoding="utf-8"))
+
+    def test_another_site_cannot_make_the_browser_fetch_data_or_start_work(self):
+        # An <img> or a link on any website reaches 127.0.0.1 with this server's own Host. The browser says where it
+        # came from in Sec-Fetch-Site, and anything but this page, a typed address or no header at all is refused.
+        for path in ("/api/state", "/api/update", "/api/settings/status?fresh=1",
+                     "/files/applications/2026-11-acme-principal-robotics-software-engineer/notes.md"):
+            for site, expected in (("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200)):
+                with self.subTest(path=path, site=site), mock.patch.object(server, "update_state", return_value={}), \
+                        mock.patch.object(server.options, "status", return_value={}):
+                    self.assertEqual(self.call(path, headers={"Sec-Fetch-Site": site})[0], expected)
+
+    def test_a_post_from_another_site_is_refused_by_its_fetch_metadata_too(self):
+        status, _, _ = self.call("/api/jobs", "POST", {"Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"}, b"{}")
+        self.assertEqual(status, 403)
+
+    def test_a_client_that_stalls_mid_request_is_dropped(self):
+        self.assertGreater(server.Handler.timeout or 0, 0)
+        self.assertLessEqual(server.Handler.timeout, 120)
+
+    def test_a_database_error_is_not_sent_to_the_page(self):
+        with mock.patch.object(server.Handler, "_get", side_effect=server.sqlite3.OperationalError("no such column: secret_col")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            status, body, _ = self.call("/api/state")
+        self.assertEqual(status, 500)
+        self.assertNotIn("secret_col", body.decode())
+
     def test_javascript_url_dropped(self):
         self.assertEqual(server.safe_url("javascript:alert(1)"), "")
         self.assertEqual(server.safe_url("https://x.test/a"), "https://x.test/a")
