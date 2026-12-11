@@ -179,9 +179,13 @@ def save(conn, job_id: int, raw: Any, cfg: dict[str, Any]) -> dict[str, Any] | N
 
 
 def accept(conn, job_id: int, note: str = "", follow_up_days: int = 7) -> None:
-    """Take an offer. Only an offer can be taken, and nothing else changes: `wrap_up` closes the rest when you say so."""
+    """Take an offer. Only an offer can be taken, and not while another you took stands, and nothing else changes:
+    `wrap_up` closes the rest when you say so."""
     if get_job(conn, job_id)["status"] != "offer":
         raise ValueError("Only an offer can be accepted. Log the offer first, with Offer on the job's panel.")
+    taken = standing(conn.execute("SELECT id, company, status, status_changed_at, closed_out_at, applied_at FROM jobs").fetchall())
+    if taken:
+        raise ValueError(f"You already took the offer from {taken['company']}. Reopen that one first if you're taking this one instead.")
     set_status(conn, job_id, ACCEPTED, note, follow_up_days)
 
 

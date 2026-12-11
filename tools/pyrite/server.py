@@ -293,8 +293,8 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
 def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
     """The Add a posting form: a posting you found, or with a day applied, one you've already sent, and with an outcome,
     an earlier application and what came of it, as `profile/seed.toml` has them. Nothing is added unless all of it
-    goes in. Answers the job's number, with `existing` and its status for one already tracked at that link, or `same`
-    for a company and title already tracked, which the form asks about before adding."""
+    goes in. Answers the job's number, with `existing` and its status for one already tracked, at that link or with all
+    the same details, or `same` for a company and title already tracked, which the form asks about before adding."""
     applied_on, outcome = str(body.get("applied_on") or ""), str(body.get("outcome") or "")
     if outcome and not applied_on:
         raise ValueError("An outcome goes with the day you applied. Give that day too.")
@@ -302,7 +302,6 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Pick one of the outcomes listed.")
     if applied_on:
         tracking.past_day(applied_on, "The day you applied")
-    known = tracked_by_url(conn, str(body.get("url", "")))
     newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
     conn.execute("SAVEPOINT add_posting")
     try:
@@ -326,8 +325,8 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
         conn.execute("RELEASE add_posting")
         raise
     conn.execute("RELEASE add_posting")
-    if known:
-        return {"id": job_id, "existing": True, "status": known["status"]}
+    if job_id <= newest:
+        return {"id": job_id, "existing": True, "status": store.get_job(conn, job_id)["status"]}
     return {"id": job_id}
 
 
@@ -1033,6 +1032,8 @@ UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass",
 
 def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
     action = body.get("action")
+    if not isinstance(action, str):
+        raise ValueError(f"Unknown action {action!r}")
     if action in UNDOABLE:
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
@@ -1050,7 +1051,9 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     if action == "status":
         if body.get("status") not in USER_STATUSES:
             raise ValueError("That status can't be set from the dashboard. A draft becomes ready only by passing the assay.")
-        set_status(conn, job_id, body["status"], note, follow_up)
+        # One already there is left alone, as `pyrite status` leaves it, so a stale second tab doesn't log it again.
+        if job["status"] != body["status"]:
+            set_status(conn, job_id, body["status"], note, follow_up)
     elif action == "heard_back":
         kind = body.get("kind")
         if not isinstance(kind, str) or kind not in HEARD_BACK:
@@ -1058,7 +1061,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         # Hearing back is about an application, and the reply rate counts it against one.
         if not job["applied_at"]:
             raise ValueError("This one hasn't been sent, so there's no reply to log. Mark it applied first if you did apply.")
-        set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
+        if job["status"] != HEARD_BACK[kind]:
+            set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
     elif action == "accept":
         offers.accept(conn, job_id, note, follow_up)
     elif action == "offer_terms":

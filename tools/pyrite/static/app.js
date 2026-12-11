@@ -2570,8 +2570,10 @@ function actionButtons(job, noteEl) {
     case "interviewing":
       return [button("Offer", heard("offer"), "btn primary"), button("Rejected", heard("rejected")), button("Withdraw", status("withdrawn"))];
     case "offer":
-      return [h("button", { class: "btn primary", type: "button", onclick: () => confirmAccept(job, note()) }, "Accept"),
-        button("Withdraw or decline", status("withdrawn"))];
+      // While an offer you took stands, another can't be taken, as the Offer page has it: reopen that one first.
+      return [state.taken && state.taken !== job.id ? null
+        : h("button", { class: "btn primary", type: "button", onclick: () => confirmAccept(job, note()) }, "Accept"),
+        button("Withdraw or decline", status("withdrawn"))].filter(Boolean);
     default:
       return [job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary")];
   }
@@ -4782,9 +4784,9 @@ $("add-form").addEventListener("submit", async (e) => {
     $("add-dialog").close();
     await refresh();
     await openJob(id);
-    // A link already tracked opens that job rather than adding it again, which would tailor it a second time.
-    if (existing) toast(applied ? `Already tracked at that link (${statusName(status)}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
-      : `Already tracked at that link (${statusName(status)}), so it wasn't added again. Here it is.`);
+    // A posting already tracked opens that job rather than adding it again, which would tailor it a second time.
+    if (existing) toast(applied ? `Already tracked (${statusName(status)}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
+      : `Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {
     $("add-error").textContent = err.message;
   } finally {

@@ -520,3 +520,38 @@ class StatusFromTheCommandLineAgain(Base):
         job = self.add(status="applied", applied_at=store.now())
         code, said = self.status(str(job), "applied", "--note", "Called them")
         self.assertIn("wasn't saved", said)
+
+
+class JobActionFindings(Base):
+    """What the QA pass of 2026-12-11 found in the job actions (#302)."""
+
+    def act(self, job, **body):
+        server.apply_action(self.conn, job, body, CFG)
+
+    def test_setting_the_status_a_job_already_has_changes_nothing(self):
+        job = self.add(status="ready")
+        self.act(job, action="status", status="applied")
+        before = store.get_job(self.conn, job)
+        self.conn.execute("UPDATE jobs SET next_action_date = '2026-01-01' WHERE id = ?", (job,))
+        # A stale second tab's I applied, and the same reply logged twice.
+        self.act(job, action="status", status="applied", note="Again")
+        self.assertEqual(len(events(self.conn, job, "applied")), 1)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["applied_at"], row["status_changed_at"], row["next_action_date"]),
+                         ("applied", before["applied_at"], before["status_changed_at"], "2026-01-01"))
+        self.act(job, action="heard_back", kind="interview")
+        self.act(job, action="heard_back", kind="interview")
+        self.assertEqual(len(events(self.conn, job, "interviewing")), 1)
+
+    def test_a_posting_added_again_without_a_link_says_its_already_tracked(self):
+        first = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead"})
+        again = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead", "applied_on": YESTERDAY})
+        self.assertEqual(again, {"id": first["id"], "existing": True, "status": "new"})
+        # As for one at a link already tracked, it's marked on its own panel, where Undo can take it back.
+        self.assertIsNone(store.get_job(self.conn, first["id"])["applied_at"])
+
+    def test_an_action_that_isnt_text_is_refused(self):
+        job = self.add()
+        for action in (["pass"], {"a": 1}, 3, None):
+            with self.assertRaisesRegex(ValueError, "Unknown action"):
+                self.act(job, action=action)
