@@ -2239,7 +2239,7 @@ function renderRuns() {
     const ended = task.finished_at || task.started_at;
     if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail}`));
     else if (task.state === "failed") {
-      lines.push(h("span", { class: "alert" }, `${run.name} failed ${ago(ended)}: ${task.detail}`));
+      lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${task.detail}`));
       if (task.problem && task.problem.kind === "profile_changed") lines.push(profileChangeAnswers(kind, task, tasks));
     } else if (task.state === "cleared") {
       if (Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {

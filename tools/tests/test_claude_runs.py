@@ -1223,7 +1223,8 @@ class RunClaudeNow(ClaudeRun):
             self.assertFalse(tasks.run(self.conn, CFG, task))
         state = tasks.latest(self.conn)[tasks.TAILOR]
         self.assertEqual(state["state"], "failed")
-        self.assertIn("Tailored 1 of 1 waiting draft: 0 ready, 1 not written since Claude failed (Acme", state["detail"])
+        # Nothing was tailored, so it doesn't say one was.
+        self.assertIn("Tailored 0 of 1 waiting draft: 1 not written since Claude failed (Acme", state["detail"])
         self.assertIn(self.OVERLOADED, state["detail"])
         self.assertIn(self.OVERLOADED, self.events("tailor_failed")[0])
 
@@ -1283,6 +1284,7 @@ class RunsYouStart(Base):
         self.assertFalse(tasks.run(self.conn, CFG, task))
         state = self.state(tasks.SWEEP)
         self.assertEqual((state["state"], state["detail"]), ("failed", "search.toml has no watchlist"))
+        self.assertFalse(state["stopped"])
 
     def test_only_one_of_each_kind_runs_at_a_time(self):
         tasks.begin(self.conn, tasks.SWEEP)
@@ -1306,7 +1308,10 @@ class RunsYouStart(Base):
                     tasks.run(self.conn, CFG, task)
                 state = self.state(tasks.CLAUDE)
                 self.assertEqual((state["state"], state["detail"]), ("failed", tasks.STOPPED))
+                self.assertTrue(state["stopped"])  # So the dashboard says it was stopped, not that it failed.
         tasks.begin(self.conn, tasks.CLAUDE)  # Nothing is left looking as if it's still going.
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn('${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}', script)
 
     def going_quiet_since(self, pid, minutes):
         """A Claude run that recorded its worker as tasks.run does, then went quiet. Returns its id."""

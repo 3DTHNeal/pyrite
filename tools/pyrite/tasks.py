@@ -103,7 +103,7 @@ def latest(conn) -> dict[str, dict[str, Any]]:
             state, detail = "failed", DIED
         found[row["kind"]] = {"id": row["id"], "state": state, "started_at": row["started_at"],
                               "finished_at": row["finished_at"], "detail": detail, "problem": _problem(row),
-                              "cleared_at": row["cleared_at"]}
+                              "cleared_at": row["cleared_at"], "stopped": state == "failed" and detail == STOPPED}
     return found
 
 

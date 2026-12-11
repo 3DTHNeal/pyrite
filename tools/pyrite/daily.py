@@ -462,14 +462,16 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
             ready.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             blocked.append(name)
-    said = f"Tailored {len(drafts) - left} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}: {len(ready)} ready"
+    # Only drafts Claude wrote count as tailored. "0 ready" is said only when there's nothing else to say.
+    parts = [f"{len(ready)} ready"] if ready or not (blocked or not_written or left) else []
     if blocked:
-        said += f", {len(blocked)} blocked by the assay ({', '.join(blocked)})"
+        parts.append(f"{len(blocked)} blocked by the assay ({', '.join(blocked)})")
     if not_written:
-        said += f", {len(not_written)} not written since Claude failed ({', '.join(not_written)})"
+        parts.append(f"{len(not_written)} not written since Claude failed ({', '.join(not_written)})")
     if left:
-        said += f", {left} not reached before the time limit"
-    said += "." + (f" {first_failure(errors)}" if errors else "") + skipped
+        parts.append(f"{left} not reached before the time limit")
+    said = (f"Tailored {len(drafts) - left - len(not_written)} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}: "
+            + ", ".join(parts) + "." + (f" {first_failure(errors)}" if errors else "") + skipped)
     if not_written and len(not_written) == len(drafts) - left:
         raise ClaudeFailed(said)  # Claude failed on every draft it was asked for, so the batch did none of its work.
     return said
