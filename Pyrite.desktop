@@ -2,7 +2,7 @@
 Type=Application
 Name=Pyrite
 Comment=Open the Pyrite dashboard
-Exec=sh -c 'exec "$(dirname "$1")/Pyrite.sh"' sh %k
+Exec=sh -c 'exec "$(dirname "$(readlink -f "$1")")/Pyrite.sh"' sh %k
 Icon=applications-office
 Terminal=true
 Categories=Office;
