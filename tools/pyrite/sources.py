@@ -7,7 +7,6 @@ the same JSON endpoint its public careers pages use.
 Written for a slow connection: everything is compressed, and where a board offers a
 light listing, full descriptions are fetched only for postings that pass the filters.
 """
-import gzip
 import html
 import http.client
 import json
@@ -16,7 +15,6 @@ import time
 import unicodedata
 import urllib.error
 import urllib.parse
-import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -26,7 +24,10 @@ from html.parser import HTMLParser
 from typing import Any, cast
 from xml.parsers import expat
 
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) job-search-pyrite/1.0"
+from . import net
+
+# The most a board's answer may be, unzipped. The biggest boards list thousands of postings in a few megabytes.
+MAX_FEED_BYTES = 50_000_000
 TIMEOUT = 60  # Per socket read, so slow but steady downloads still finish.
 _DOLLARS = r"(?<![A-Za-z])(?:US|CA|C|AU|A|NZ|S|MX|HK|R)?\$\s?"
 _FIGURE = r"\d{2,3}(?:,\d{3})?(?:\.\d+)?\s?[kK]?"
@@ -227,16 +228,14 @@ def _request_bytes(url: str, payload: dict[str, Any] | None = None, retries: int
                    accept: str = "application/json") -> bytes:
     """A board's answer, unzipped, retried while the board is busy or the connection drops."""
     data = json.dumps(payload).encode() if payload is not None else None
-    headers = {"User-Agent": USER_AGENT, "Accept": accept, "Accept-Encoding": "gzip"}
+    headers = {"Accept": accept}
     if data:
         headers["Content-Type"] = "application/json"
     for attempt in range(retries + 1):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=TIMEOUT) as resp:
-                body = resp.read()
-                if resp.headers.get("Content-Encoding") == "gzip":
-                    body = gzip.decompress(body)
-                return cast(bytes, body)
+            return net.fetch(url, max_bytes=MAX_FEED_BYTES, timeout=TIMEOUT, data=data, headers=headers).body
+        except net.TooLarge:
+            raise  # Asking again would only read it again.
         except urllib.error.HTTPError as err:
             if err.code not in (429, 500, 502, 503, 504) or attempt == retries:
                 raise

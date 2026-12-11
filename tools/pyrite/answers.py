@@ -18,7 +18,7 @@ from typing import Any
 
 from . import checks, claude_code
 from .claude_code import ClaudeFailed, find_claude
-from .cli import write_posting
+from .pipeline import write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 DATA, RECORD = "answers.json", "answers.md"

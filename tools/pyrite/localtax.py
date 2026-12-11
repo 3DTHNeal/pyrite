@@ -12,15 +12,13 @@ is written to search.toml until you add a proposal on the Settings tab, so read 
 """
 import json
 import re
-import subprocess
-import sys
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, outlook, taxes, tomledit
-from .claude_code import NEW_GROUP, NO_WINDOW, ClaudeFailed, find_claude, sign_in_help
-from .store import CODE_ROOT, IS_EXAMPLE, ROOT, now
+from . import claude_code, outlook, research, taxes, tomledit
+from .claude_code import ClaudeFailed, find_claude
+from .store import IS_EXAMPLE, ROOT, now
 
 KIND = "localtax"
 TIME_LIMIT_MINUTES = 10
@@ -34,42 +32,21 @@ def path() -> Path:
     return ROOT / "data" / "local-taxes.json"
 
 
-def _load() -> dict[str, Any]:
-    try:
-        loaded = json.loads(path().read_text(encoding="utf-8")) if path().exists() else {}
-    except ValueError:
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
-def _save(record: dict[str, Any]) -> None:
-    file = path()
-    file.parent.mkdir(parents=True, exist_ok=True)
-    temporary = file.with_name(file.name + ".tmp")
-    temporary.write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(file)
+def _record(place: str = "") -> research.Record:
+    return research.Record(path(), {"place": place}, TIME_LIMIT_MINUTES)
 
 
 def status() -> dict[str, Any]:
     """The latest run's state, and the last proposals that came through, which a failed redo leaves in place."""
-    record = _load()
-    state, detail = record.get("state"), record.get("detail", "")
-    if state == "running" and record.get("started_at"):
-        minutes = (datetime.now(UTC) - datetime.fromisoformat(record["started_at"])).total_seconds() / 60
-        if minutes > TIME_LIMIT_MINUTES + 5:
-            state, detail = "failed", outlook.DIED
-    return {"state": state, "detail": detail, "place": record.get("place", ""), "started_at": record.get("started_at"),
-            "report": record.get("report")}
+    return _record().status()
 
 
 def begin(place: str) -> None:
-    _save({"state": "running", "place": place, "started_at": now(), "detail": "Searching the web", "report": _load().get("report")})
+    _record(place).begin()
 
 
 def finish(place: str, ok: bool, detail: str, report: dict[str, Any] | None = None) -> None:
-    record = _load()
-    _save({"state": "done" if ok else "failed", "place": place, "started_at": record.get("started_at") or now(),
-           "finished_at": now(), "detail": detail, "report": report if ok else record.get("report")})
+    _record(place).finish(ok, detail, report)
 
 
 def checked_place(place: str) -> str:
@@ -87,21 +64,7 @@ def start(place: str) -> None:
     place = checked_place(place)
     if status()["state"] == "running":
         raise ValueError("Local taxes are already being looked up.")
-    claude = find_claude()
-    if not claude:
-        raise ValueError("Claude Code wasn't found on this PC, so local taxes can't be looked up.")
-    if not claude_code.signed_in(claude):
-        raise ValueError(sign_in_help(claude))
-    begin(place)
-    try:
-        subprocess.Popen(
-            [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), "relocate", "--research-taxes", place, "--worker"],
-            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=NO_WINDOW | NEW_GROUP,
-        )
-    except OSError as err:
-        finish(place, False, f"Couldn't start: {err}")
-        raise ValueError(f"Couldn't start the lookup: {err}") from err
+    research.launch(_record(place), ["relocate", "--research-taxes", place], cant="local taxes can't be looked up", what="lookup")
 
 
 def prompt(place: str, today: str) -> str:
@@ -187,7 +150,7 @@ def vet(answer: str, seen: set[str]) -> dict[str, Any]:
 def run(conn, cfg: dict[str, Any], place: str, claude: str | None = None) -> dict[str, Any]:
     """Look up the local taxes where you live and keep what survives the source check."""
     place = checked_place(place)
-    if _load().get("state") != "running":
+    if _record().load().get("state") != "running":
         begin(place)
     try:
         claude = claude or find_claude()

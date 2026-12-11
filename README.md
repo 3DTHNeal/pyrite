@@ -186,7 +186,7 @@ Tests that need an optional package skip without it and say which. CI runs them 
 - The assay works from patterns and from what's in your fact bank. It catches invented numbers and terms, not misleading framing or a real number moved to a different claim. It can also miss an invented skill written in lowercase, one that opens a sentence without being named in the posting, and a number from one to ten written as a word.
 - The location filters assume a search based in the US unless you set your own lists, and documents are US Letter unless you choose A4.
 - Reply detection misses outside recruiters, LinkedIn messages and anything in Spam. The scam rules work from patterns, so they can miss a careful scam and flag a blunt recruiter.
-- It's built for one person on one machine, and the dashboard has no login.
+- It's built for one person on one machine. The dashboard answers only a browser holding its key, which the launcher hands over; it has no accounts.
 
 ## Built with Claude Code
 

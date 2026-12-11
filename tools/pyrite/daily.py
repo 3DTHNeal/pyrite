@@ -14,7 +14,7 @@ from typing import Any
 
 from . import checks, claude_code, confirm, culture, discover, outcomes, signals, skillage
 from .claude_code import ClaudeFailed, find_claude
-from .cli import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue
+from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue
 from .store import ROOT, get_job, log_event, now, shorten
 
 FITS = ("strong", "good", "stretch", "skip")

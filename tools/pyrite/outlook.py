@@ -11,18 +11,17 @@ import hashlib
 import json
 import re
 import subprocess
-import sys
 import tempfile
 import time
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import claude_code
-from .claude_code import NEW_GROUP, NO_WINDOW, ClaudeFailed, find_claude, sign_in_help
-from .store import CODE_ROOT, IS_EXAMPLE, ROOT, now
+from . import claude_code, research
+from .claude_code import ClaudeFailed, find_claude
+from .store import IS_EXAMPLE, ROOT, now
 
 KIND = "outlook"
 DEFAULT_MODEL = "claude-sonnet-5-5"
@@ -32,7 +31,7 @@ SCOPES = ("metro", "state", "national", "global")
 MAX_POINTS = 8
 MAX_SOURCES = 40
 MAX_TEXT = 600
-DIED = "The research stopped without finishing."
+DIED = research.DIED
 CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 DATE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
 
@@ -46,33 +45,13 @@ def _path(name: str) -> Path:
     return folder() / f"{slug}-{hashlib.sha256(name.encode()).hexdigest()[:8]}.json"
 
 
-def _load(name: str) -> dict[str, Any]:
-    path = _path(name)
-    try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except ValueError:
-        return {}
-
-
-def _save(name: str, record: dict[str, Any]) -> None:
-    path = _path(name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(path)
+def _record(name: str) -> research.Record:
+    return research.Record(_path(name), {"name": name}, TIME_LIMIT_MINUTES)
 
 
 def status(name: str) -> dict[str, Any]:
     """The latest run's state, and the last outlook that came through, which a failed redo leaves in place."""
-    record = _load(name)
-    state = record.get("state")
-    detail = record.get("detail", "")
-    if state == "running":
-        minutes = (datetime.now(UTC) - datetime.fromisoformat(record["started_at"])).total_seconds() / 60
-        if minutes > TIME_LIMIT_MINUTES + 5:
-            state, detail = "failed", DIED
-    return {"state": state, "detail": detail, "started_at": record.get("started_at"),
-            "finished_at": record.get("finished_at"), "report": record.get("report")}
+    return _record(name).status()
 
 
 def _industry(cfg: dict[str, Any], name: str) -> dict[str, Any]:
@@ -89,32 +68,15 @@ def start(cfg: dict[str, Any], name: str) -> None:
     _industry(cfg, name)
     if status(name)["state"] == "running":
         raise ValueError(f"{name} is already being researched.")
-    claude = find_claude()
-    if not claude:
-        raise ValueError("Claude Code wasn't found on this PC, so the outlook can't be written.")
-    if not claude_code.signed_in(claude):
-        raise ValueError(sign_in_help(claude))
-    begin(name)
-    try:
-        subprocess.Popen(
-            [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), "outlook", name, "--worker"],
-            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=NO_WINDOW | NEW_GROUP,
-        )
-    except OSError as err:
-        finish(name, False, f"Couldn't start: {err}")
-        raise ValueError(f"Couldn't start the research: {err}") from err
+    research.launch(_record(name), ["outlook", name], cant="the outlook can't be written")
 
 
 def begin(name: str) -> None:
-    record = _load(name)
-    _save(name, {"name": name, "state": "running", "started_at": now(), "detail": "Searching the web", "report": record.get("report")})
+    _record(name).begin()
 
 
 def finish(name: str, ok: bool, detail: str, report: dict[str, Any] | None = None) -> None:
-    record = _load(name)
-    _save(name, {"name": name, "state": "done" if ok else "failed", "started_at": record.get("started_at") or now(),
-                 "finished_at": now(), "detail": detail, "report": report if ok else record.get("report")})
+    _record(name).finish(ok, detail, report)
 
 
 def command(claude: str, model: str) -> list[str]:
@@ -384,7 +346,7 @@ def run(conn, cfg: dict[str, Any], name: str, claude: str | None = None) -> dict
     from . import market  # market lists each industry's outlook, so it imports this module first
 
     industry = _industry(cfg, name)
-    if _load(name).get("state") != "running":
+    if _record(name).load().get("state") != "running":
         begin(name)
     try:
         claude = claude or find_claude()

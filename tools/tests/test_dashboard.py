@@ -20,7 +20,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, refresh, server, store
+from pyrite import checks, claude_code, cli, demo, discover, doctor, pipeline, postings, refresh, server, store
 from pyrite import score as scoring
 
 
@@ -463,12 +463,12 @@ class WhatTheBoxesTake(Base):
 
     def test_a_posting_added_by_hand_has_a_name_and_title_of_sensible_length(self):
         for field in ("company", "title", "location"):
-            fields = {"company": "Acme", "title": "Engineer", "location": "", field: "x" * (server.MAX_NAME + 1)}
+            fields = {"company": "Acme", "title": "Engineer", "location": "", field: "x" * (postings.MAX_NAME + 1)}
             with self.subTest(field), self.assertRaisesRegex(ValueError, "over 200 characters"):
                 server.add_manual_job(self.conn, CFG, **fields)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
-        job = server.add_manual_job(self.conn, CFG, "Acme", "x" * server.MAX_NAME)
-        self.assertEqual(store.get_job(self.conn, job)["title"], "x" * server.MAX_NAME)
+        job = server.add_manual_job(self.conn, CFG, "Acme", "x" * postings.MAX_NAME)
+        self.assertEqual(store.get_job(self.conn, job)["title"], "x" * postings.MAX_NAME)
 
 
 class Security(unittest.TestCase):
@@ -539,6 +539,37 @@ class Security(unittest.TestCase):
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
         self.assertNotIn("unsafe-inline'; connect", headers["Content-Security-Policy"].split("script-src")[1].split(";")[0])
 
+    def test_page_allows_no_inline_style_either(self):
+        # The page sets styles through the CSSOM (el.style), which a CSP doesn't govern, so it needs no exception.
+        _, _, headers = self.call("/")
+        self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"])
+        self.assertNotIn('setAttribute("style"', (server.STATIC / "app.js").read_text(encoding="utf-8"))
+
+    def test_another_site_cannot_make_the_browser_fetch_data_or_start_work(self):
+        # An <img> or a link on any website reaches 127.0.0.1 with this server's own Host. The browser says where it
+        # came from in Sec-Fetch-Site, and anything but this page, a typed address or no header at all is refused.
+        for path in ("/api/state", "/api/update", "/api/settings/status?fresh=1",
+                     "/files/applications/2026-11-acme-principal-robotics-software-engineer/notes.md"):
+            for site, expected in (("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200)):
+                with self.subTest(path=path, site=site), mock.patch.object(server, "update_state", return_value={}), \
+                        mock.patch.object(server.options, "status", return_value={}):
+                    self.assertEqual(self.call(path, headers={"Sec-Fetch-Site": site})[0], expected)
+
+    def test_a_post_from_another_site_is_refused_by_its_fetch_metadata_too(self):
+        status, _, _ = self.call("/api/jobs", "POST", {"Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"}, b"{}")
+        self.assertEqual(status, 403)
+
+    def test_a_client_that_stalls_mid_request_is_dropped(self):
+        self.assertGreater(server.Handler.timeout or 0, 0)
+        self.assertLessEqual(server.Handler.timeout, 120)
+
+    def test_a_database_error_is_not_sent_to_the_page(self):
+        with mock.patch.object(server.Handler, "_get", side_effect=server.sqlite3.OperationalError("no such column: secret_col")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            status, body, _ = self.call("/api/state")
+        self.assertEqual(status, 500)
+        self.assertNotIn("secret_col", body.decode())
+
     def test_javascript_url_dropped(self):
         self.assertEqual(server.safe_url("javascript:alert(1)"), "")
         self.assertEqual(server.safe_url("https://x.test/a"), "https://x.test/a")
@@ -602,7 +633,7 @@ class Security(unittest.TestCase):
 
     def test_reading_a_link_gives_the_form_its_posting_and_saves_nothing(self):
         found = {"company": "Acme Robotics", "title": "Firmware Engineer", "location": "Madison, WI", "description": "Builds."}
-        with mock.patch.object(server.link, "read", return_value=found) as read, mock.patch.object(server, "add_manual_job") as added:
+        with mock.patch.object(server.link, "read", return_value=found) as read, mock.patch.object(postings, "add_manual_job") as added:
             status, body, _ = self.post("/api/jobs/read", b'{"url": " https://jobs.example.com/1 "}')
         self.assertEqual((status, json.loads(body)), (200, found))
         read.assert_called_once_with("https://jobs.example.com/1")
@@ -837,7 +868,7 @@ class TailoringLine(Base):
         for _ in range(CFG["run"].get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)):
             store.log_event(self.conn, stuck, "needs_fix", "Failed the assay")
         jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
-        line = [job["id"] for job in cli.queue(self.conn, CFG, limit=100)["to_tailor"]]
+        line = [job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]]
         self.assertEqual(line, [picked_low, strong, good])
         self.assertEqual([jobs[i]["queue_place"] for i in line], [1, 2, 3])
         self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (low, stuck)}, {low: (None, "score"), stuck: (None, "stuck")})
@@ -849,11 +880,11 @@ class TailoringLine(Base):
         # Under the bar too, so Tailor these now leaves it as well, and that's the reason given.
         low = self.add(source_id="4", status="shortlisted", score=CFG["run"]["tailor_min_score"] - 1, fit="stretch")
         jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG, limit=100)["to_tailor"]], [picked, good])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [picked, good])
         self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (picked, good, stretch, low)},
                          {picked: (1, None), good: (2, None), stretch: (None, "stretch"), low: (None, "score")})
         # Tailor these now writes it after the fits a run writes first, as the line had it before it was left out.
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG, limit=100, stretch=True)["to_tailor"]], [picked, good, stretch])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100, stretch=True)["to_tailor"]], [picked, good, stretch])
 
 
 class StagePageFiles(unittest.TestCase):

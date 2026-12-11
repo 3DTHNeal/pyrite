@@ -19,7 +19,7 @@ import assay
 from assay import factbank, links, names, terms
 from assay import numbers as number_checks
 from assay import text as reading
-from pyrite import checks, cli, store
+from pyrite import checks, pipeline, store
 
 MASTER = (store.ROOT / "profile" / "resume.md").read_text(encoding="utf-8")
 
@@ -969,9 +969,9 @@ class LeftoverDocuments(ClaudeRun):
         self.assertEqual(len(built), 3)
         for name in built:
             shutil.copy(MODEL / name, self.folder / name)
-        self.assertTrue(cli.finish_job(self.conn, CFG, self.job)["ok"])
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         (self.folder / "cover-letter.md").unlink()
-        report = cli.finish_job(self.conn, CFG, self.job)
+        report = pipeline.finish_job(self.conn, CFG, self.job)
         self.assertFalse(report["ok"])
         self.assertNotIn("checked", report)
         for name in built:
@@ -979,7 +979,7 @@ class LeftoverDocuments(ClaudeRun):
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
         for name in built:
             (self.folder / name).unlink()
-        report = cli.finish_job(self.conn, CFG, self.job)
+        report = pipeline.finish_job(self.conn, CFG, self.job)
         self.assertTrue(report["ok"], report["errors"])
         self.assertFalse([name for name in report["checked"] if "Cover_Letter" in name])
 

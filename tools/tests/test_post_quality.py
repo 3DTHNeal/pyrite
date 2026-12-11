@@ -194,8 +194,8 @@ class Requisitions(Base):
         self.assertEqual(len(self.jobs()), 2)
 
     def test_short_forms_in_titles_read_as_the_words(self):
-        self.assertEqual(discover._norm_title("Sr. Firmware Engr"), discover._norm_title("Senior Firmware Engineer"))
-        self.assertEqual(discover._norm_title("TPM, Platform"), discover._norm_title("Technical Program Manager - Platform"))
+        self.assertEqual(discover.norm_title("Sr. Firmware Engr"), discover.norm_title("Senior Firmware Engineer"))
+        self.assertEqual(discover.norm_title("TPM, Platform"), discover.norm_title("Technical Program Manager - Platform"))
 
 
 class LateDates(Base):

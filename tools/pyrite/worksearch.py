@@ -15,19 +15,16 @@ every point must cite a page the run opened or its searches listed. Nothing is s
 to use what it found. Pyrite never files anything with the state and never certifies a week for you.
 """
 import csv
-import hashlib
 import io
 import json
 import re
-import subprocess
-import sys
 import tomllib
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, nearby, outlook, score, store
-from .claude_code import NEW_GROUP, NO_WINDOW, ClaudeFailed, find_claude, sign_in_help
+from . import claude_code, nearby, outlook, research, score, store, util
+from .claude_code import ClaudeFailed, find_claude
 
 TABLE = "work_search"
 # Pyrite's own activities you took off the record, by name and day.
@@ -525,7 +522,7 @@ def _cell(value: str) -> str:
 
 
 def _version(cfg: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(_section(cfg), sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return util.version(_section(cfg))
 
 
 def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]:
@@ -636,43 +633,21 @@ def research_path() -> Path:
     return store.ROOT / "data" / "work-search-rules.json"
 
 
-def _load() -> dict[str, Any]:
-    try:
-        loaded = json.loads(research_path().read_text(encoding="utf-8")) if research_path().exists() else {}
-    except ValueError:
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
-def _save(record: dict[str, Any]) -> None:
-    file = research_path()
-    file.parent.mkdir(parents=True, exist_ok=True)
-    temporary = file.with_name(file.name + ".tmp")
-    temporary.write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(file)
+def _record(state: str = "") -> research.Record:
+    return research.Record(research_path(), {"for": state}, TIME_LIMIT_MINUTES)
 
 
 def status() -> dict[str, Any]:
     """The latest lookup's state, and the last rule that came through, which a failed redo leaves in place."""
-    record = _load()
-    state, detail = record.get("state"), record.get("detail", "")
-    if state == "running" and record.get("started_at"):
-        minutes = (datetime.now(UTC) - datetime.fromisoformat(record["started_at"])).total_seconds() / 60
-        if minutes > TIME_LIMIT_MINUTES + 5:
-            state, detail = "failed", outlook.DIED
-    return {"state": state, "detail": detail, "for": record.get("for", ""), "started_at": record.get("started_at"),
-            "report": record.get("report")}
+    return _record().status()
 
 
 def _begin(state: str) -> None:
-    _save({"state": "running", "for": state, "started_at": store.now(), "detail": "Searching the web",
-           "report": _load().get("report")})
+    _record(state).begin()
 
 
 def _finish(state: str, ok: bool, detail: str, report: dict[str, Any] | None = None) -> None:
-    record = _load()
-    _save({"state": "done" if ok else "failed", "for": state, "started_at": record.get("started_at") or store.now(),
-           "finished_at": store.now(), "detail": detail, "report": report if ok else record.get("report")})
+    _record(state).finish(ok, detail, report)
 
 
 def checked_state(text: str) -> str:
@@ -690,21 +665,7 @@ def start(state: str) -> None:
     state = checked_state(state)
     if status()["state"] == "running":
         raise ValueError("The work search rule is already being looked up.")
-    claude = find_claude()
-    if not claude:
-        raise ValueError("Claude Code wasn't found on this PC, so the rule can't be looked up.")
-    if not claude_code.signed_in(claude):
-        raise ValueError(sign_in_help(claude))
-    _begin(state)
-    try:
-        subprocess.Popen(
-            [sys.executable, str(store.CODE_ROOT / "tools" / "pyrite.py"), "worksearch", "rules", state, "--worker"],
-            cwd=store.ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=NO_WINDOW | NEW_GROUP,
-        )
-    except OSError as err:
-        _finish(state, False, f"Couldn't start: {err}")
-        raise ValueError(f"Couldn't start the lookup: {err}") from err
+    research.launch(_record(state), ["worksearch", "rules", state], cant="the rule can't be looked up", what="lookup")
 
 
 def prompt(state: str, today: str) -> str:
@@ -782,7 +743,7 @@ def vet(answer: str, seen: set[str]) -> dict[str, Any]:
 def run(conn, cfg: dict[str, Any], state: str, claude: str | None = None) -> dict[str, Any]:
     """Look up a state's work search rule and keep what survives the source check."""
     state = checked_state(state)
-    if _load().get("state") != "running":
+    if _record().load().get("state") != "running":
         _begin(state)
     try:
         claude = claude or find_claude()

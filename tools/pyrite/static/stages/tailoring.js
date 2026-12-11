@@ -3,7 +3,7 @@
 // letter and the assay passes them. So the page answers what this stage asks of you: what Claude writes next and in
 // what order, which drafts failed the fact check and why, and whether any posting closes before its turn comes.
 //
-// The order is the run's own: the server sends each job's place in the line cli.tailor_line() makes, your picks, then
+// The order is the run's own: the server sends each job's place in the line pipeline.tailor_line() makes, your picks, then
 // any closing within decide_days, then strong fits before good, then by priority, or why it has none, such as a stretch
 // fit you haven't picked. A run writes the first tailor_per_day of that line, so the page lays it out a run at a
 // time. A run stopping at its time limit is the one thing it can't foresee, and it says so.

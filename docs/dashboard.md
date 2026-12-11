@@ -4,6 +4,14 @@
 
 `tools/pyrite.py serve` runs it at <http://127.0.0.1:8787>. It only listens on this machine. `tools/pyrite.py open` opens it in your browser, starting it in the background first if it isn't running, and replacing it if it holds the port but has stopped answering. If another program holds the port, it says so and closes nothing. On Windows, double-click `Pyrite.cmd`, which runs `open`, and on a Mac `Pyrite.command`, or on Linux `Pyrite.desktop`, which do the same. To start it at login, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` in your Startup folder, with this folder as its working directory, or on Linux use `tools/pyrite/systemd/pyrite-dashboard.service`. To stop it, `tools/pyrite.py stop`, or **Stop the dashboard** on the Profile tab. [Looking after Pyrite](upkeep.md) covers stopping, backups, moving and troubleshooting.
 
+### The dashboard's key
+
+Only a browser that holds Pyrite's key gets anything from the dashboard. Without it, the page loads but says how to get the key, and nothing is shown or changed. That keeps out other programs and other people's accounts on this computer, and any web page a research run is steered to.
+
+The launchers and `pyrite open` hand your browser the key the first time they open the page, and the browser keeps it for about a year, so a bookmark to <http://127.0.0.1:8787> works after that. `pyrite serve` prints the link with the key in it.
+
+For a phone or another computer that reaches the dashboard by a name under `allowed_hosts`, run `pyrite key` here. Open the link it prints once on that device, with the name it reaches this computer by in place of `127.0.0.1`. Keep that link to yourself, because whoever has it can use the dashboard. If it gets out, `pyrite key --new` makes a new key, and every browser then needs the launcher or the new link again. The key is kept in `~/.config/pyrite/dashboard-key`, outside your workspace, so no Claude run can read it.
+
 To use another port, such as for a second copy of Pyrite with its own workspace, set it under `[dashboard]` in `search.toml`. `serve`, `open`, the launchers and the systemd unit all use it, and `serve --port` overrides it for one run:
 
 ```toml
@@ -239,7 +247,7 @@ The pan and the daily run happen with no window, so what they find waits until y
 
 Each says how many and never which employer or why, so nothing about your search shows on a lock screen. A click doesn't open the page, so open Pyrite yourself. They're shown the way the confirmation code is: a toast on Windows, Notification Center on a Mac, and `notify-send` on Linux, which the Profile tab's **Tools** check looks for. The demo never sends one.
 
-Nothing in Settings can let drafts say more. The patterns under `[guard]`, the filters, the port and the names under `allowed_hosts` aren't there, because the dashboard has no login. The demo can't save settings.
+Nothing in Settings can let drafts say more. The patterns under `[guard]`, the filters, the port and the names under `allowed_hosts` aren't there, because anyone at a browser that holds the dashboard's key could change them. The demo can't save settings.
 
 ## Updating Pyrite
 

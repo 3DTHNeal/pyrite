@@ -123,7 +123,27 @@ ZIPS = """\
 
 sys.path.insert(0, str(CODE_ROOT / "tools"))
 
-from pyrite import answers, checks, claude_code, cli, daily, doctor, drafts, nearby, prep, profile, refresh, schedule, server, sources, steps, store, tasks  # noqa: E402
+from pyrite import (  # noqa: E402
+    answers,
+    checks,
+    claude_code,
+    cli,
+    daily,
+    dashkey,
+    doctor,
+    drafts,
+    nearby,
+    pipeline,
+    prep,
+    profile,
+    refresh,
+    schedule,
+    server,
+    sources,
+    steps,
+    store,
+    tasks,
+)
 
 # No test reaches the Census Bureau: a list that isn't here can't be downloaded, as when it's out of reach. The tests of
 # the download call the original kept here, with urlopen stood in for.
@@ -135,6 +155,12 @@ def _no_download(url):
 
 
 nearby._download = _no_download
+
+# The dashboard's key lives in a throwaway folder, never the real ~/.config/pyrite. The suite's own servers answer
+# without it, since a request helper in every test module would otherwise carry it; test_login_key tests the key on a
+# server that asks for it.
+dashkey.PATH = Path(tempfile.mkdtemp(prefix="pyrite-key-")) / "dashboard-key"
+server.Handler.require_key = False
 
 # This suite's workspace is an unedited copy of the example, which a real workspace mustn't be: the dashboard would put
 # "Finish setup" items at the top of every to-do list, and the Claude runs would refuse to start. Here the copy stands in
@@ -293,7 +319,7 @@ class ClaudeRun(Base):
             patcher = mock.patch.object(target, name, self.root)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(cli, "_build", return_value="")  # The real one prints the files it made, which a test run needn't.
+        patcher = mock.patch.object(pipeline, "_build", return_value="")  # The real one prints the files it made, which a test run needn't.
         self.build = patcher.start()
         self.addCleanup(patcher.stop)
 

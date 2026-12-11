@@ -26,6 +26,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from . import util
 from .store import ROOT, now
 
 BUILT_IN = Path(__file__).with_name("skill_ages.toml")
@@ -405,10 +406,7 @@ def research(conn, cfg: dict[str, Any], phrases: list[str], claude: str | None =
     data = _load_learned() or {"phrases": {}}
     data["phrases"].update(kept)
     path = learned_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-    temporary.replace(path)
+    util.write_atomic(path, json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True))
     counts = {"dated": 0, "general": 0, "unknown": 0}
     for entry in kept.values():
         counts[entry["kind"]] += 1

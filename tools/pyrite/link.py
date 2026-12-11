@@ -8,19 +8,16 @@ or sits behind a sign-in is reported as unreadable rather than guessed at.
 The address comes from whoever is using the dashboard, so only public web addresses are fetched: a link to this
 computer or the network it's on is refused, on the first request and on every redirect.
 """
-import gzip
 import http.client
-import ipaddress
 import json
 import re
-import socket
 import urllib.error
-import urllib.request
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
-from .sources import USER_AGENT, Posting, _Text, find_comp, html_to_text, strip_invisible, workday_detail
+from . import net
+from .sources import Posting, _Text, find_comp, html_to_text, strip_invisible, workday_detail
 
 TIMEOUT = 20  # Seconds per connection and per read. Someone is waiting on the dialog.
 MAX_BYTES = 3_000_000  # A posting page is tens of kilobytes. Past this it's something else.
@@ -28,6 +25,8 @@ MAX_DESCRIPTION = 60_000  # Characters kept. Longer text is the page's furniture
 MIN_PAGE_TEXT = 400  # Visible text shorter than this is a shell the browser fills in, not a posting.
 MAX_FIELD = 200  # The dashboard's limit on a company, title or location.
 PASTE = "Paste the description in yourself."
+PAGE_TYPES = ("text/html", "application/xhtml+xml")
+PRIVATE = "That link points at this computer or a private network, so Pyrite won't read it."
 # Parts of a page that are never the posting.
 FURNITURE = {"nav", "header", "footer", "aside", "form", "button", "select", "svg", "dialog", "iframe"}
 JSON_LD = re.compile(r"<script\b[^>]*\btype\s*=\s*[\"']?application/ld\+json[\"']?[^>]*>(.*?)</script>", re.S | re.I)
@@ -41,42 +40,23 @@ class Unreadable(ValueError):
 
 
 def _check_public(url: str) -> None:
-    """Refuse an address that isn't a web page on the public internet."""
-    parts = urlparse(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise Unreadable("That isn't a web address. A link starts with https://.")
+    """Refuse an address that isn't a web page on the public internet, in words the dashboard can show."""
     try:
-        found = socket.getaddrinfo(parts.hostname, None)
+        net.check_public(url)
+    except net.NotWeb:
+        raise Unreadable("That isn't a web address. A link starts with https://.") from None
+    except net.NotPublic:
+        raise Unreadable(PRIVATE) from None
     except OSError:
-        raise Unreadable(f"Couldn't find the site {parts.hostname}. Check the link, or your connection.") from None
-    for info in found:
-        if not ipaddress.ip_address(str(info[4][0]).split("%")[0]).is_global:
-            raise Unreadable("That link points at this computer or a private network, so Pyrite won't read it.")
-
-
-class _PublicRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _check_public(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        raise Unreadable(f"Couldn't find the site {urlparse(url).hostname}. Check the link, or your connection.") from None
 
 
 def fetch_page(url: str) -> str:
-    """The HTML at a public web address."""
+    """The HTML at a public web address. net.fetch holds the connection, and every redirect, to public addresses."""
     _check_public(url)
-    request = urllib.request.Request(url, headers={
-        "User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml", "Accept-Encoding": "gzip",
-    })
     try:
-        with urllib.request.build_opener(_PublicRedirects).open(request, timeout=TIMEOUT) as resp:
-            kind = resp.headers.get_content_type()
-            if kind not in ("text/html", "application/xhtml+xml"):
-                raise Unreadable(f"That link is a file ({kind}), not a web page. {PASTE}")
-            body = resp.read(MAX_BYTES + 1)
-            if len(body) > MAX_BYTES:
-                raise Unreadable(f"That page is too large to be one posting. {PASTE}")
-            if resp.headers.get("Content-Encoding") == "gzip":
-                body = gzip.decompress(body)
-            charset = resp.headers.get_content_charset() or "utf-8"
+        page = net.fetch(url, max_bytes=MAX_BYTES, timeout=TIMEOUT, public_only=True, types=PAGE_TYPES,
+                         headers={"Accept": "text/html,application/xhtml+xml"})
     except urllib.error.HTTPError as err:
         err.close()
         if err.code in (401, 403):
@@ -84,12 +64,20 @@ def fetch_page(url: str) -> str:
         if err.code in (404, 410):
             raise Unreadable(f"The site has no page at that link ({err.code}). The posting may be closed.") from None
         raise Unreadable(f"The site answered with an error ({err.code}). Try again, or paste the description in.") from None
+    except net.NotPublic:
+        raise Unreadable(PRIVATE) from None
+    except net.NotWeb:  # A redirect to ftp: or the like.
+        raise Unreadable("That link leads somewhere that isn't a web address. Paste the description in yourself.") from None
+    except net.WrongType as err:
+        raise Unreadable(f"That link is a file ({err.content_type}), not a web page. {PASTE}") from None
+    except net.TooLarge:
+        raise Unreadable(f"That page is too large to be one posting. {PASTE}") from None
     except (OSError, http.client.HTTPException, EOFError):
         raise Unreadable(f"Couldn't reach {urlparse(url).hostname}. Check your connection, or paste the description in.") from None
     try:
-        return body.decode(charset, "replace")
+        return page.body.decode(page.charset or "utf-8", "replace")
     except LookupError:  # A character set Python hasn't heard of.
-        return body.decode("utf-8", "replace")
+        return page.body.decode("utf-8", "replace")
 
 
 def _line(value: object) -> str:

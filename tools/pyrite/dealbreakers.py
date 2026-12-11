@@ -19,7 +19,6 @@ undo. The filters under [location], [[track]] and [scoring] still decide what's 
 - contract: contract, temporary, part-time and freelance roles, by the title or the posting's own words.
 - flags: the [scoring] flags, by label, that rule a job out rather than only cost it points.
 """
-import hashlib
 import json
 import re
 import tomllib
@@ -27,7 +26,7 @@ from datetime import date
 from functools import lru_cache
 from typing import Any
 
-from . import confirm, pay, score, settings, signals, store, tomledit
+from . import confirm, pay, score, settings, signals, store, tomledit, util
 
 TABLE = "dealbreakers"
 LISTS = ("places", "companies", "words")
@@ -199,7 +198,7 @@ def _held(cfg: dict[str, Any]) -> dict[str, Any]:
 def _version(cfg: dict[str, Any]) -> str:
     # The flags you can pick from are part of what the page shows, so a change to them is a change here too.
     shown = {"held": _held(cfg), "flags": flag_labels(cfg)}
-    return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return util.version(shown)
 
 
 def view() -> dict[str, Any]:

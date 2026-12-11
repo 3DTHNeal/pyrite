@@ -74,7 +74,6 @@ ignore = [
     "SIM108",   # A nested conditional expression is harder to read than the if/else it would replace.
     "SIM117",   # Nested `with` blocks in tests keep each patch on its own line.
     "S101",     # assert is fine in tests and type narrowing.
-    "S310",     # urllib opens only https feeds the user configured; sources.py checks the scheme.
     "S603",     # subprocess calls pass argument lists, never a shell.
     "S607",     # Partial paths for soffice, claude and pdftotext are found on PATH by design.
     "S608",     # SQL strings are built from fixed column names; values always go through placeholders.
@@ -84,7 +83,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # Fixtures quote whole postings, form labels and mail headers on one line, so they can be compared to what boards send.
-"tools/tests/**" = ["E501", "S105", "S106", "S108", "S311", "S324"]
+"tools/tests/**" = ["E501", "S105", "S106", "S108", "S310", "S311", "S324"]
 # The daily run's instructions are prose, one paragraph to a line, as Claude reads them.
 "tools/pyrite/daily.py" = ["E501"]
 

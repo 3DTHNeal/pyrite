@@ -134,7 +134,7 @@ Three sections show what they find and save nothing:
 - If the file changed on disk after it was opened, the save is refused and nothing is written.
 - To block a term by name, it also has to be listed under `[guard]` in `search.toml`. That can't be done from the dashboard.
 
-The dashboard has no login, so anyone who can open it can change these two files. It only listens on this machine unless you add names under `allowed_hosts`, written as a list such as `['workstation']`. Anything else there is ignored, and `pyrite doctor` says so. The demo's facts can't be changed.
+Anyone at a browser that holds the dashboard's key can change these two files (see [The dashboard's key](dashboard.md#the-dashboards-key)). It only listens on this machine unless you add names under `allowed_hosts`, written as a list such as `['workstation']`. Anything else there is ignored, and `pyrite doctor` says so. The demo's facts can't be changed.
 
 ### Confirming with a code
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from support import Base
 
-from pyrite import cli, link, sources, store
+from pyrite import cli, link, net, sources, store
 
 POSTING = {
     "@context": "https://schema.org/",
@@ -135,8 +135,20 @@ class PublicAddressesOnly(unittest.TestCase):
 
     def test_a_redirect_to_a_private_address_is_refused(self):
         request = urllib.request.Request("https://jobs.example.com/1")
-        with self.assertRaises(link.Unreadable):
-            link._PublicRedirects().redirect_request(request, None, 302, "Found", {}, "http://127.0.0.1:8787/api/state")
+        with self.assertRaises(net.NotPublic):
+            net._PublicRedirects().redirect_request(request, None, 302, "Found", {}, "http://127.0.0.1:8787/api/state")
+
+    def test_a_redirect_to_something_that_is_not_a_web_address_is_unreadable(self):
+        with mock.patch.object(net, "fetch", side_effect=net.NotWeb("ftp://example.com/x")), addresses("93.184.216.34"), \
+                self.assertRaises(link.Unreadable) as caught:
+            link.fetch_page("https://jobs.example.com/1")
+        self.assertIn("isn't a web address", str(caught.exception))
+
+    def test_a_file_is_named_as_a_file_whatever_its_size(self):
+        with mock.patch.object(net, "fetch", side_effect=net.WrongType("application/pdf")), addresses("93.184.216.34"), \
+                self.assertRaises(link.Unreadable) as caught:
+            link.fetch_page("https://jobs.example.com/1.pdf")
+        self.assertIn("is a file (application/pdf)", str(caught.exception))
 
     def test_a_site_that_cannot_be_found_says_so(self):
         with mock.patch.object(socket, "getaddrinfo", side_effect=socket.gaierror), self.assertRaises(link.Unreadable) as caught:

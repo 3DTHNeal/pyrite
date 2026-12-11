@@ -975,7 +975,7 @@ def _fill_in_existing(conn, cfg: dict[str, Any]) -> None:
         _fill_in(conn, row, cfg)
 
 
-def _norm_title(title: str) -> str:
+def norm_title(title: str) -> str:
     words = re.sub(r"\W+", " ", title).strip().lower().split()
     return " ".join(TITLE_WORDS.get(word, word) for word in words)
 
@@ -995,14 +995,14 @@ def _requisition_twin(conn, key: str, posting):
     wanted = requisition(key, posting.source_id)
     if not wanted:
         return None
-    words = set(_norm_title(posting.title).split())
+    words = set(norm_title(posting.title).split())
     for row in conn.execute(
         "SELECT jobs.*, listings.source_id AS listed_id FROM listings JOIN jobs ON jobs.id = listings.job_id WHERE listings.source_key = ?",
         (key,),
     ).fetchall():
         if row["listed_id"] == posting.source_id or requisition(key, row["listed_id"]) != wanted:
             continue
-        others = set(_norm_title(row["title"]).split())
+        others = set(norm_title(row["title"]).split())
         if words and others and len(words & others) / len(words | others) >= SAME_REQUISITION_TITLE_OVERLAP:
             return get_job(conn, row["id"])
     return None
@@ -1021,7 +1021,7 @@ def _attach_to_existing(conn, posting, ts, key, cfg) -> bool:
         f"SELECT * FROM jobs WHERE company = ? AND source_key IN ('seed', 'manual') AND status IN ({','.join('?' * len(ACTIVE))})",
         (posting.company, *ACTIVE),
     ).fetchall():
-        if _norm_title(row["title"]) != _norm_title(posting.title):
+        if norm_title(row["title"]) != norm_title(posting.title):
             continue
         posted = row["posted_at"] or posting.posted_at
         conn.execute(
@@ -1062,7 +1062,7 @@ def _near_twin(conn, posting, started: str):
         f"SELECT * FROM jobs WHERE company = ? AND last_seen < ? AND description != '' AND NOT ({_ADDED_AND_OVER})",
         (posting.company, started),
     ).fetchall():
-        if _norm_title(row["title"]) == _norm_title(posting.title) and _same_text(posting.description, row["description"]):
+        if norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, row["description"]):
             return row
     return None
 
