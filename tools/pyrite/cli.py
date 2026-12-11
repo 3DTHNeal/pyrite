@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, NoReturn, cast
 
 from . import __version__, blocked, checks, claude_code, dealbreakers, demo, discover, fill, outcomes, score, signals, store, words, worksearch, workspace
+from .offers import ACCEPTED, taken_now
 from .store import CODE_ROOT, ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
 # The tests and anything else that read these from here still find them.
@@ -1024,6 +1025,15 @@ def cmd_status(args, conn):
             # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
             sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
                      f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
+    if args.status == ACCEPTED:
+        # One offer taken at a time, as Accept this offer has it, so the one you took stays on the Offer page.
+        taking = [job_id for job_id in dict.fromkeys(args.id) if before[job_id]["status"] != ACCEPTED]
+        taken = taken_now(conn) if taking else None
+        if taken:
+            sys.exit(f"You already took the offer from {words.plain(taken['company'])}, job {taken['id']}. If you're taking "
+                     f"this one instead, `pyrite status {taken['id']} offer` reopens that one first.")
+        if len(taking) > 1:
+            sys.exit("You can take only one offer. Give the number of the one you took.")
     # One already there is said and left alone, so a second run doesn't log the move again or move its dates.
     there = {job_id for job_id, job in before.items() if job["status"] == args.status}
     for job_id in dict.fromkeys(args.id):
