@@ -48,7 +48,8 @@ DRAFTER_VERSION = "3"
 # a change here could turn a pass into a block or back. A pass records it with the package's version, so a ready draft
 # passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to,
 # 3 binds each number to the fact a sentence cites, once the fact bank gives its facts ids, and 4 reads a draft's notes
-# and citations in the order the builder takes them out.
+# and citations in the order the builder takes them out, checks titles in headings, and holds a letter's roles, and
+# role lines set apart by commas or dashes, to the record.
 CHECKS_VERSION = "4"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -101,7 +102,13 @@ CLAIM_CUES = {"as", "was", "became", "named", "is", "been"}
 # Titles a resume or letter names without claiming them.
 ORDINARY_TITLES = (("hiring", "manager"), ("hiring", "team"), ("recruiting", "manager"))
 # A line shaped like a role heading, "Title | place | dates", printed as plain or bold text instead of as a heading.
+# Its parts may be set apart by any of | · • , — or a dash with spaces round it: "Title, Employer, Aug 2012 – Jun 2017".
 ROLE_LINE = re.compile(r"^[^#@|][^|]*\|[^|]*\|.*\b(?:19|20)\d\d\b")
+ROLE_FIELD_BREAK = re.compile(r"\s*(?:[|·•,—]|\s[–‐‑-]\s)\s*")
+# The dash of a date range, "Aug 2012 – Jun 2017", which joins its two ends rather than setting parts apart.
+RANGE_DASH = re.compile(r"(?<=\d{4})\s*[–—‐‑-]\s*(?=(?:[A-Za-z]{3,9}\.?\s+)?\d{4}\b|present\b|now\b|current\b|today\b)", re.I)
+_YEAR = r"(?:19|20)\d\d"
+DATE_FIELD = re.compile(rf"(?:{_MONTH}\s+)?{_YEAR}(?:–(?:(?:{_MONTH}\s+)?{_YEAR}|present|now|current|today))?", re.I)
 # Capitalized words a resume or letter uses anyway, which name no skill.
 ORDINARY_CAPS = CALENDAR_WORDS | {
     "i", "dear", "sincerely", "hiring", "manager", "team", "summary",
@@ -687,9 +694,12 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
     headline = {_title_key(_title_line(str(title)).split()) for title in approved}
     role = _title_key(_title_line(target).split()) if target.strip() else None
     errors: list[str] = []
+    # A heading the sources write as it is, such as the name line or "## Experience", claims nothing new. A resume's
+    # role headings are compared with the record whole, by check_resume_structure. Any other heading is a claim (#282).
+    sourced = {row.strip() for row in sources.splitlines() if row.strip().startswith("#")}
     for row in body.splitlines():
         row = row.strip()
-        if row.startswith("#") or GREETING.match(row):
+        if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
             continue
         on_headline = row.startswith("= ")
         allowed = known | headline if on_headline else set(known)
@@ -827,26 +837,9 @@ def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None
         # Nothing to compare the employers, titles and dates with, so nothing can pass that check.
         return [f"heading_source under [guard] in profile/search.toml is {cfg['guard']['heading_source']!r}, which isn't in "
                 "your workspace. Point it at your own master resume."], warnings
-    # Stripped first, as the builder does: an indented heading still prints as a heading.
-    headings = lambda doc: {row.strip() for row in doc.splitlines() if row.strip().startswith(("### ", "#### "))}
-    approved, present = headings(reference), headings(text)
-    for heading in sorted(present - approved):
-        errors.append(f"Employer, title or dates differ from your record: {heading!r}")
-    for heading in sorted(approved - present):
+    errors += role_errors(text, reference)
+    for heading in sorted(_role_headings(reference) - _role_headings(text)):
         warnings.append(f"Left out of the timeline: {heading.lstrip('# ')}")
-    # The builder prints each role with the employer above it, so a role moved under another employer is a false claim
-    # even though both headings are on record.
-    record = _employers(reference)
-    for role, employer in _employers(text).items():
-        if role in approved and role in record and employer != record[role]:
-            errors.append(f"{role.lstrip('# ')!r} sits under {(employer or 'no employer').lstrip('# ')!r}, but your record "
-                          f"has it under {(record[role] or 'no employer').lstrip('# ')!r}.")
-    # A line shaped like a role heading, written as plain or bold text, reads as one on the page.
-    on_record = {_role_key(row) for row in reference.splitlines() if row.strip()}
-    for row in text.splitlines():
-        line = row.strip()
-        if not line.startswith("#") and ROLE_LINE.match(line.replace("*", "")) and _role_key(line) not in on_record:
-            errors.append(f"Employer, title or dates differ from your record: {line!r}")
     for needed in ("## Experience", "## Education"):
         if not any(row.strip().startswith(needed) for row in text.splitlines()):
             errors.append(f"Resume is missing the {needed[3:]} section.")
@@ -854,6 +847,80 @@ def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None
         if item["text"] not in text:
             warnings.append(f"{item['label']} isn't on this resume.")
     return errors, warnings
+
+
+def _role_headings(doc: str) -> set[str]:
+    """A document's employer and role headings, stripped first, as the builder does: an indented heading still prints
+    as a heading."""
+    return {row.strip() for row in doc.splitlines() if row.strip().startswith(("### ", "#### "))}
+
+
+def role_errors(text: str, reference: str) -> list[str]:
+    """The employers, titles and dates a resume or letter prints that the heading source doesn't hold as written. The
+    builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282)."""
+    errors: list[str] = []
+    text, reference = printed(text), printed(reference)
+    approved = _role_headings(reference)
+    for heading in sorted(_role_headings(text) - approved):
+        errors.append(f"Employer, title or dates differ from your record: {heading!r}")
+    # The builder prints each role with the employer above it, so a role moved under another employer is a false claim
+    # even though both headings are on record.
+    record = _employers(reference)
+    for role, employer in _employers(text).items():
+        if role in approved and role in record and employer != record[role]:
+            errors.append(f"{role.lstrip('# ')!r} sits under {(employer or 'no employer').lstrip('# ')!r}, but your record "
+                          f"has it under {(record[role] or 'no employer').lstrip('# ')!r}.")
+    # A line shaped like a role heading, written as plain or bold text, reads as one on the page. Each of its parts has
+    # to belong to one role on record: its title, place and dates, and its employer's name.
+    held = _held_roles(reference)
+    for row in text.splitlines():
+        line = row.strip()
+        fields = _role_line(line)
+        if fields is not None and not any(fields <= role for role in held):
+            errors.append(f"Employer, title or dates differ from your record: {line!r}")
+    return errors
+
+
+def _role_fields(line: str) -> list[str]:
+    """The parts of a line shaped like a role heading, each as compared: "**Title**, Employer, Aug 2012 – Jun 2017" is
+    title, employer and one date range."""
+    line = re.sub(r"^(?:#{1,6}|[-+~=])\s+", "", line.replace("*", "").strip())
+    line = RANGE_DASH.sub("–", line)
+    return [" ".join(part.split()).lower() for part in ROLE_FIELD_BREAK.split(line) if part.strip()]
+
+
+def _role_line(line: str) -> set[str] | None:
+    """The parts of a line that isn't a heading but is shaped like a role heading, or None. A line with two pipes and a
+    year is one, as before. Otherwise it opens with a title, as "Director" or "Principal Firmware Engineer", and one of
+    its other parts is a date or a date range, so a sentence with commas and a year isn't one."""
+    if not line or line.startswith(("#", "@")):
+        return None
+    fields = _role_fields(line)
+    if ROLE_LINE.match(line.replace("*", "")):
+        return set(fields)
+    if len(fields) < 2 or not any(DATE_FIELD.fullmatch(field) for field in fields[1:]):
+        return None
+    first = re.sub(r"^(?:[-+~]\s+)", "", line.replace("*", "").strip())
+    first = ROLE_FIELD_BREAK.split(RANGE_DASH.sub("–", first))[0]
+    return set(fields) if _titles_in(first) or _title_word(first.strip()) in ROLE_NOUNS else None
+
+
+def _held_roles(reference: str) -> list[set[str]]:
+    """Each role on record as the parts a line may give it: a role heading's title, place and dates with its employer's
+    name, and an employer heading's own parts. The employer's dates aren't the role's."""
+    held: list[set[str]] = []
+    employer: str | None = None
+    for row in reference.splitlines():
+        line = row.strip()
+        if line.startswith("## "):
+            employer = None
+        elif line.startswith("### "):
+            fields = _role_fields(line)
+            employer = fields[0] if fields else None
+            held.append(set(fields))
+        elif line.startswith("#### "):
+            held.append(set(_role_fields(line)) | ({employer} if employer else set()))
+    return held
 
 
 def _employers(doc: str) -> dict[str, str | None]:
@@ -869,11 +936,6 @@ def _employers(doc: str) -> dict[str, str | None]:
         elif line.startswith("#### "):
             pairs.setdefault(line, employer)
     return pairs
-
-
-def _role_key(line: str) -> str:
-    """A line as a role heading reads, whether it's written as a heading, bold or plain text."""
-    return re.sub(r"\s+", " ", line.replace("*", "").lstrip("#").strip())
 
 
 def drafter_versions(folder: Path) -> dict[str, str]:
@@ -1016,8 +1078,13 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source)
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
-        found["cover-letter.md"] = check_text(drafts["cover-letter.md"], "letter", cfg, sources, company, title, posting=posting,
-                                              requisition=requisitions(posting, source_key, source_id), record=heading_source)
+        letter = drafts["cover-letter.md"]
+        errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
+                                      requisition=requisitions(posting, source_key, source_id), record=heading_source)
+        # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
+        # heading source the resume is blocked for it already.
+        reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
+        found["cover-letter.md"] = (errors + (role_errors(letter, reference) if reference is not None else []), warnings)
     return found
 
 
