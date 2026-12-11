@@ -130,6 +130,89 @@ class PutBack(Workspace):
         with self.assertRaisesRegex(ValueError, "pan"):
             backup.restore(self.root, old["name"])
 
+    def test_a_run_that_starts_after_the_first_check_is_caught_by_the_second(self):
+        old = backup.make(self.root)
+        real = tasks.going
+        checks = []
+
+        def going(conn):
+            checks.append(1)
+            if len(checks) == 1:  # The pan starts just after the first look.
+                with closing(store.connect()) as other:
+                    tasks.begin(other, tasks.SWEEP)
+                    other.commit()
+                return None
+            return real(conn)
+
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        with mock.patch.object(tasks, "going", side_effect=going):
+            with self.assertRaisesRegex(ValueError, "started"):
+                backup.restore(self.root, old["name"])
+        self.assertEqual(self.ids(), ["1", "2"])
+
+    def test_a_locked_database_is_never_set_aside(self):
+        # A run writing in a database that isn't yet in WAL mode keeps Pyrite from even opening it (#277).
+        old = backup.make(self.root)
+        with mock.patch.object(backup.store, "connect", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertRaisesRegex(ValueError, "Try again"):
+                backup.restore(self.root, old["name"])
+        self.assertEqual(sorted(path.name for path in self.db.parent.glob("pyrite-broken-*")), [])
+        self.assertEqual(self.ids(), ["1"])
+
+    def test_a_whole_database_pyrite_cant_use_for_another_reason_isnt_set_aside(self):
+        old = backup.make(self.root)
+        with mock.patch.object(backup.store, "connect", side_effect=store.Unusable(f"{self.db} is read-only.")):
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                backup.restore(self.root, old["name"])
+        self.assertEqual(sorted(path.name for path in self.db.parent.glob("pyrite-broken-*")), [])
+
+    def test_a_write_held_by_another_connection_says_try_again_rather_than_waiting_for_ever(self):
+        old = backup.make(self.root)
+        held = sqlite3.connect(self.db, isolation_level=None)
+        self.addCleanup(held.close)
+        held.execute("BEGIN IMMEDIATE")
+        held.execute("INSERT INTO meta (key, value) VALUES ('held', '1')")
+        said = []
+
+        def put_back():
+            try:
+                backup.restore(self.root, old["name"])
+            except ValueError as err:
+                said.append(str(err))
+
+        with mock.patch.object(backup, "WAIT", 0.2):
+            thread = threading.Thread(target=put_back, daemon=True)
+            thread.start()
+            thread.join(10)
+        self.assertFalse(thread.is_alive(), "Put back is still waiting")
+        self.assertRegex(said[0], "Try again")
+        held.execute("COMMIT")
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'held'").fetchone(), ("1",))
+
+    def test_nothing_can_write_between_the_copy_saved_first_and_the_put_back(self):
+        old = backup.make(self.root)
+        real = backup.make
+        wrote = []
+
+        def make(*args, **kwargs):
+            made = real(*args, **kwargs)
+            try:
+                with closing(sqlite3.connect(self.db, timeout=0.1)) as other:
+                    self.add(other, "late")
+                    other.commit()
+                wrote.append("written")
+            except sqlite3.OperationalError as err:
+                wrote.append(str(err))
+            return made
+
+        with mock.patch.object(backup, "make", side_effect=make):
+            backup.restore(self.root, old["name"])
+        # Had it gone in, it would be in neither the copy saved first nor the database put back.
+        self.assertEqual(wrote, ["database is locked"])
+
     def test_the_demo_has_nothing_to_put_back(self):
         with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root.resolve()):
             with self.assertRaisesRegex(ValueError, "demo"):
