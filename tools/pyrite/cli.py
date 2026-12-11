@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, checks, claude_code, demo, discover, fill, outcomes, pipeline, store, words, worksearch, workspace
+from . import __version__, checks, claude_code, demo, discover, fill, outcomes, pipeline, store, util, words, worksearch, workspace
 from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
 # The tests and anything else that read these from here still find them.
@@ -72,10 +72,6 @@ def _as_json(args: argparse.Namespace) -> bool:
         return not sys.stdout.isatty()
     except (AttributeError, ValueError):  # No stdout at all under pythonw, or one already closed.
         return True
-
-
-def _plural(count: int, word: str) -> str:
-    return f"{count} {word}{'' if count == 1 else 's'}"
 
 
 @_with_db
@@ -456,13 +452,13 @@ def _gaps_words(found: dict[str, Any], shown: list[dict[str, Any]], least: int, 
               else "No application has notes yet, so there are no gaps to count.")
     else:
         what = "gaps" if every else f"requirement{'s keep' if len(shown) > 1 else ' keeps'} coming up as gaps"
-        print(f"{len(shown)} {what}, from {_plural(found['applications'], 'application')}' notes:")
+        print(f"{len(shown)} {what}, from {util.plural(found['applications'], 'application')}' notes:")
     for group in shown:
         silent = group["kinds"].get("silent", 0)
         answer = group["answer"] or {}
         state = {"answered": f"answered {str(answer.get('at', ''))[:10]}: {answer.get('answer')}",
                  "unsupported": "already under Unsupported", "known": "already settled in your record"}.get(group["state"], "")
-        more = [_plural(group["count"], "application")] + ([f"the record is silent in {silent}"] if silent else []) + ([state] if state else [])
+        more = [util.plural(group["count"], "application")] + ([f"the record is silent in {silent}"] if silent else []) + ([state] if state else [])
         print(f"\n  {group['id']}  {group['label']}  ({', '.join(more)})")
         titles = list(dict.fromkeys(m["title"] for m in group["members"]))
         print(f"      {'; '.join(titles[:3])}{f'; and {len(titles) - 3} more' if len(titles) > 3 else ''}")
@@ -471,7 +467,7 @@ def _gaps_words(found: dict[str, Any], shown: list[dict[str, Any]], least: int, 
         if group.get("raised_again"):
             print("      Raised again by notes written after your answer.")
     if not every and len(open_) > len(shown):
-        print(f"\n{_plural(len(open_) - len(shown), 'more gap')} came up in fewer applications: `pyrite gaps --min 1` lists them.")
+        print(f"\n{util.plural(len(open_) - len(shown), 'more gap')} came up in fewer applications: `pyrite gaps --min 1` lists them.")
     if shown:
         print('\nAnswer one: pyrite gaps answer <name> --yes "what you did" --section "Section", or --no, or --dismiss.')
 
@@ -532,7 +528,7 @@ def cmd_gaps(args):
         flagged = kept[0].get("flagged", []) if kept else []
         if flagged:
             one = len(flagged) == 1
-            print(f"{_plural(len(flagged), 'draft')} you haven't sent {'lists' if one else 'list'} this gap, so the dashboard "
+            print(f"{util.plural(len(flagged), 'draft')} you haven't sent {'lists' if one else 'list'} this gap, so the dashboard "
                   f"flags {'it' if one else 'them'} for rework.")
 
 
@@ -1203,7 +1199,7 @@ def cmd_seed(args, conn):
             log_event(conn, job_id, "applied", note)
         added += 1
     conn.commit()
-    print(f"Added {_plural(added, 'existing application')}.")
+    print(f"Added {util.plural(added, 'existing application')}.")
     for line in skipped:
         print(f"Skipped {line}. Fix its path in profile/seed.toml, or remove `folder`, and run this again.")
     if skipped:
@@ -1246,7 +1242,7 @@ def cmd_doctor(args):
         print(_doctor_line({True: "ok   ", False: "TO DO", None: "note "}[tool["ok"]], tool["what"], fix))
     left = len(todos) + sum(tool["ok"] is False for tool in tools)
     if left:
-        print(f"\n{_plural(left, 'thing')} to do. Work down the TO DO lines from the top, and run `pyrite doctor` again "
+        print(f"\n{util.plural(left, 'thing')} to do. Work down the TO DO lines from the top, and run `pyrite doctor` again "
               "to see what's left.")
         sys.exit(1)
     print("Ready. `pyrite sources` tests the job boards you watch.")

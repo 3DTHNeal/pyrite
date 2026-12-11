@@ -1,0 +1,53 @@
+"""Small helpers that many modules need and none owns."""
+import hashlib
+import json
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+
+def version(value: Any) -> str:
+    """A short fingerprint of what a page was shown, so a save based on something since changed can be refused. Text is
+    fingerprinted as it is; anything else as JSON with its keys in order, so the same content always matches."""
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def plural(count: int, one: str, many: str = "") -> str:
+    """'1 source', '2 sources', or with `many`, '2 companies'."""
+    return f"{count} {one if count == 1 else many or one + 's'}"
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write a whole file or nothing: to a temporary file of its own beside it, then moved over it in one step. A reader
+    never sees half a file, and two writers at once never share a temporary name, so one never moves the other's.
+    Windows refuses the move while something is reading the file, which only lasts a moment, so it's tried for a second
+    before PermissionError is raised."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as file:
+            file.write(text)
+        for attempt in range(10):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.1)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+_METRO_SUFFIX = re.compile(r"\s+(msa|micro\s?sa|metropolitan statistical area|\(metropolitan statistical area\))$")
+
+
+def plain_metro_name(name: str) -> str:
+    """A metro area's name as the BLS, BEA and Census lists can all be matched on: lower case, single-spaced, and
+    without the 'MSA' or 'Metropolitan Statistical Area' each list writes after it in its own way."""
+    return _METRO_SUFFIX.sub("", " ".join(name.lower().split()))

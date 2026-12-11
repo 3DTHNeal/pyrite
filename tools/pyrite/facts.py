@@ -6,10 +6,9 @@ never a path the page supplies. A save is refused if the file changed since the 
 the file from before each save is kept in History on the Profile tab, where it can be put back. The
 patterns that block a term by name, under [guard] in search.toml, still can't be changed from the browser.
 """
-import hashlib
 from typing import Any
 
-from . import profile, settings, store
+from . import profile, settings, store, util
 
 # What the page may ask for, by key. The file names are fixed here and never come from a request.
 FILES = {
@@ -35,7 +34,7 @@ def _read(key: str) -> str:
 
 
 def _version(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    return util.version(text)
 
 
 def view() -> dict[str, Any]:

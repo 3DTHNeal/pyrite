@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, blocked, coverage, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, workspace
+from . import backup, blocked, coverage, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, util, workspace
 
 # What may be written, by key. The paths are fixed here and never come from a request.
 FILES = {
@@ -263,10 +263,6 @@ def view() -> dict[str, Any]:
 
 # ---------- the hub: each section's state, and what needs you ----------
 
-def _plural(count: int, one: str, many: str = "") -> str:
-    return f"{count} {one if count == 1 else many or one + 's'}"
-
-
 def _first_up(text: str) -> str:
     """A capital first letter, leaving the rest as it was: str.capitalize would lowercase a place's name in it."""
     return text[:1].upper() + text[1:]
@@ -279,7 +275,7 @@ def _watched(cfg: dict[str, Any]) -> int:
 def _questions(found: dict[str, Any]) -> str:
     asked = gaps.questions(found)
     if asked:
-        return f"{_plural(len(asked), 'question')} from {_plural(found['applications'], 'application')}"
+        return f"{util.plural(len(asked), 'question')} from {util.plural(found['applications'], 'application')}"
     return "Nothing keeps coming up" if found["applications"] else "No applications yet"
 
 
@@ -288,7 +284,7 @@ def roles_summary(tracks: list[str]) -> str:
     so they're kept apart with " · ", as the job panel does."""
     if not tracks:
         return "No role types yet"
-    return f"{_plural(len(tracks), 'role type')}: {' · '.join(tracks[:3])}{'…' if len(tracks) > 3 else ''}"
+    return f"{util.plural(len(tracks), 'role type')}: {' · '.join(tracks[:3])}{'…' if len(tracks) > 3 else ''}"
 
 
 def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: list[dict[str, Any]],
@@ -330,8 +326,8 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     named = len(score._plain(location.get("places")))
     patterns = len(location.get("local", [])) + len(location.get("local_exact", []))
     places = named + patterns
-    counted = ([_plural(named, "place")] if named else []) + \
-        ([_plural(patterns, "pattern" if named else "location pattern")] if patterns else [])
+    counted = ([util.plural(named, "place")] if named else []) + \
+        ([util.plural(patterns, "pattern" if named else "location pattern")] if patterns else [])
     where = [" and ".join(counted)] if counted else []
     reach, home = location.get("radius_miles"), str(location.get("home") or "").strip()
     within = f"within {reach:g} miles of {home}" if home and isinstance(reach, int | float) and not isinstance(reach, bool) else ""
@@ -343,11 +339,11 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     cities, industries = len(promote.get("cities", [])), len(promote.get("industry", []))
     return {
         "basics": (bool(name and contact), ", ".join(part for part in (name or "No name yet", place) if part)),
-        "history": (bool(employers), f"{_plural(roles, 'role')} at {_plural(len(employers), 'employer')}" if employers
+        "history": (bool(employers), f"{util.plural(roles, 'role')} at {util.plural(len(employers), 'employer')}" if employers
                     else "No employers yet"),
-        "achievements": (facts > 0, f"{_plural(facts, 'fact')} in {_plural(themes, 'section')}" if facts else "No facts yet"),
+        "achievements": (facts > 0, f"{util.plural(facts, 'fact')} in {util.plural(themes, 'section')}" if facts else "No facts yet"),
         "offlimits": (bool(never or not_done), f"{never} never mentioned, {not_done} not done"),
-        "skills": (terms > 0, f"{_plural(terms, 'approved term')}" if terms else "No approved terms"),
+        "skills": (terms > 0, f"{util.plural(terms, 'approved term')}" if terms else "No approved terms"),
         "import_facts": (True, "From resumes and letters you have"),
         "interview": (True, "A few questions about one role"),
         "blocked": _blocked_summary(cfg),
@@ -357,7 +353,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "roles": (bool(tracks), roles_summary(tracks)),
         "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
         "companies": (bool(watched or by_hand), f"{watched} watched, {by_hand} by hand"),
-        "priorities": (bool(cities or industries), f"{_plural(cities, 'city', 'cities')}, {_plural(industries, 'industry', 'industries')}"),
+        "priorities": (bool(cities or industries), f"{util.plural(cities, 'city', 'cities')}, {util.plural(industries, 'industry', 'industries')}"),
         "avoid": dealbreakers.summary(cfg),
         "tools": _tools_summary(),
         "schedule": _schedule_summary(cfg),
@@ -375,7 +371,7 @@ def _blocked_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
             waiting = len(blocked.inbox(conn, cfg))
     except sqlite3.Error:
         return True, "Can't read the database"
-    return True, f"{_plural(waiting, 'word')} to look at" if waiting else "Nothing waiting"
+    return True, f"{util.plural(waiting, 'word')} to look at" if waiting else "Nothing waiting"
 
 
 def _coverage_summary(cfg: dict[str, Any], facts: str) -> tuple[bool, str]:
@@ -457,12 +453,12 @@ def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusabl
             found.append({"severity": todo.get("severity", "warn"), "title": todo.get("title", todo["what"]),
                           "detail": todo.get("detail", todo["fix"]), "step": step})
     if unread:
-        found.append({"severity": "info", "title": f"{_plural(len(unread), 'line')} in the Timeline in facts.md "
+        found.append({"severity": "info", "title": f"{util.plural(len(unread), 'line')} in the Timeline in facts.md "
                                                    f"{'reads' if len(unread) == 1 else 'read'} as neither an employer nor a labeled line.",
                       "detail": "Drafts can still use them. Work history shows them as plain text until they're in that form.",
                       "step": "history"})
     if asked:
-        found.append({"severity": "info", "title": f"{_plural(asked, 'requirement')} {'keeps' if asked == 1 else 'keep'} coming up as gaps in your drafts.",
+        found.append({"severity": "info", "title": f"{util.plural(asked, 'requirement')} {'keeps' if asked == 1 else 'keep'} coming up as gaps in your drafts.",
                       "detail": "You may have done some of them. Answer them so drafts stop guessing.", "step": "gaps"})
     rank = {"bad": 0, "warn": 1, "info": 2}
     return sorted(found, key=lambda item: rank.get(item["severity"], 1))

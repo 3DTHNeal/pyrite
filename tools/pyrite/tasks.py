@@ -184,7 +184,7 @@ def start(conn, kind: str) -> None:
             raise ValueError(sign_in_help(claude))
     task_id = begin(conn, kind)
     try:
-        claude_code.spawn_worker("task", task_id, ROOT)
+        claude_code.spawn_worker("task", task_id, cwd=ROOT)
     except OSError as err:
         _finish(conn, task_id, False, f"Couldn't start: {err}")
         raise ValueError(f"Couldn't start the {LABELS[kind]}: {err}") from err

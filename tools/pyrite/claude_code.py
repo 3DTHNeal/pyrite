@@ -125,6 +125,17 @@ def find_claude() -> str | None:
     return str(installs[-1]) if installs else None
 
 
+def require_ready(cant: str) -> str:
+    """Claude Code's path, or ValueError saying it isn't here or isn't signed in. `cant` finishes "Claude Code wasn't
+    found on this PC, so ...", saying what can't be done without it."""
+    claude = find_claude()
+    if not claude:
+        raise ValueError(f"Claude Code wasn't found on this PC, so {cant}.")
+    if not signed_in(claude):
+        raise ValueError(sign_in_help(claude))
+    return claude
+
+
 def signed_in(claude: str) -> bool:
     try:
         out = subprocess.run([claude, "auth", "status"], capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
@@ -443,10 +454,10 @@ def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -
     return found
 
 
-def spawn_worker(subcommand: str, job_id: int, cwd: Path) -> None:
-    """Its own process, so restarting the dashboard doesn't kill a run halfway through."""
+def spawn_worker(*argv: object, cwd: Path) -> None:
+    """`pyrite <argv> --worker` in its own process, so restarting the dashboard doesn't kill a run halfway through."""
     subprocess.Popen(
-        [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), subcommand, str(job_id), "--worker"],
+        [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *map(str, argv), "--worker"],
         cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=NO_WINDOW | NEW_GROUP,
     )
@@ -487,7 +498,7 @@ def start_run(conn, job_id: int, worker: str, *, refusal: Refusal, begin: Callab
         raise ValueError(sign_in_help(claude))
     begin(conn, job_id)
     try:
-        spawn_worker(worker, job_id, cwd)
+        spawn_worker(worker, job_id, cwd=cwd)
     except OSError as err:
         log_event(conn, job_id, failed, f"Couldn't start: {err}")
         conn.commit()

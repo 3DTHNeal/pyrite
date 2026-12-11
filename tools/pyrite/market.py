@@ -23,7 +23,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import net, outlook, score
+from . import net, outlook, score, util
 from .store import ROOT
 
 QCEW = "https://data.bls.gov/cew/data/api/{year}/{quarter}/area/{area}.csv"
@@ -73,10 +73,7 @@ def _fresh(path: Path, days: int) -> bool:
 
 
 def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
+    util.write_atomic(path, text)
 
 
 def _titles(url: str, name: str, key: str) -> dict[str, str]:
@@ -113,10 +110,6 @@ def code_title(titles: dict[str, str], code: str) -> str:
     return re.sub(rf"^NAICS\s+{re.escape(code)}\s+", "", titles.get(code, "")) or "Not a code the BLS publishes"
 
 
-def _plain(text: str) -> str:
-    return re.sub(r"\s+(msa|micro\s?sa|metropolitan statistical area)$", "", " ".join(text.lower().split()))
-
-
 def find_state(titles: dict[str, str], wanted: str) -> str:
     """A state by its full name or FIPS code."""
     wanted = wanted.strip()
@@ -138,9 +131,9 @@ def find_metro(titles: dict[str, str], wanted: str) -> str:
         return wanted.upper()
     if re.fullmatch(r"\d{5}", wanted) and f"C{wanted[:4]}" in metros:
         return f"C{wanted[:4]}"
-    plain = _plain(wanted)
-    exact = [code for code, title in metros.items() if _plain(title) == plain]
-    found = exact or [code for code, title in metros.items() if _plain(title).startswith(plain)]
+    plain = util.plain_metro_name(wanted)
+    exact = [code for code, title in metros.items() if util.plain_metro_name(title) == plain]
+    found = exact or [code for code, title in metros.items() if util.plain_metro_name(title).startswith(plain)]
     if len(found) == 1:
         return found[0]
     if found:

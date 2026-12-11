@@ -11,7 +11,7 @@ from pathlib import Path
 
 from support import CFG, Base
 
-from pyrite import market, outlook, settings, store
+from pyrite import claude_code, market, outlook, settings, store
 from test_settings import SettingsBase
 
 HEADER = ("area_fips,own_code,industry_code,agglvl_code,size_code,year,qtr,disclosure_code,qtrly_estabs,month1_emplvl,month2_emplvl,"
@@ -382,9 +382,9 @@ class Research(Base):
             outlook.start(CFG, "Robotics")
 
     def test_the_dashboard_starts_it_in_the_background(self):
-        with mock.patch.object(outlook, "find_claude", return_value="claude"), \
-                mock.patch.object(outlook.claude_code, "signed_in", return_value=True), \
-                mock.patch.object(outlook.subprocess, "Popen") as popen:
+        with mock.patch.object(claude_code, "find_claude", return_value="claude"), \
+                mock.patch.object(claude_code, "signed_in", return_value=True), \
+                mock.patch.object(claude_code.subprocess, "Popen") as popen:
             outlook.start(CFG, "Robotics")
         args = popen.call_args.args[0]
         self.assertEqual(args[-3:], ["outlook", "Robotics", "--worker"])

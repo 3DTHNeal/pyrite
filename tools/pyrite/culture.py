@@ -15,16 +15,14 @@ too, as data, and sums it up in the job's notes.
 import hashlib
 import json
 import re
-import subprocess
-import sys
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus, urlsplit
 
-from . import claude_code, outlook
-from .claude_code import NEW_GROUP, NO_WINDOW, ClaudeFailed, find_claude, sign_in_help
-from .store import CODE_ROOT, IS_EXAMPLE, ROOT, get_job, now
+from . import outlook, research
+from .claude_code import ClaudeFailed, find_claude
+from .store import IS_EXAMPLE, ROOT, get_job, now
 
 KIND = "culture"
 TIME_LIMIT_MINUTES = 15
@@ -32,7 +30,7 @@ HEADINGS = ("In short", "How work gets done", "Performance reviews", "Layoffs an
             "Labor and legal record", "What employees say")
 # Older than this, the dashboard and the tailoring run both say the report may be out of date.
 STALE_DAYS = 180
-DIED = outlook.DIED
+DIED = research.DIED
 # Review sites whose terms forbid automated reading, so a person reads them. Each is linked as a search on that site.
 REVIEW_SITES = (("Glassdoor", "glassdoor.com"), ("Indeed reviews", "indeed.com/cmp"), ("Blind", "teamblind.com"),
                 ("Comparably", "comparably.com"), ("Violation Tracker", "violationtracker.goodjobsfirst.org"))
@@ -54,20 +52,8 @@ def _path(company: str) -> Path:
     return folder() / f"{slug}-{hashlib.sha256(key.encode()).hexdigest()[:8]}.json"
 
 
-def _load(company: str) -> dict[str, Any]:
-    path = _path(company)
-    try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except ValueError:
-        return {}
-
-
-def _save(company: str, record: dict[str, Any]) -> None:
-    path = _path(company)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(path)
+def _record(company: str) -> research.Record:
+    return research.Record(_path(company), {"company": company}, TIME_LIMIT_MINUTES)
 
 
 def age_days(report: dict[str, Any] | None, today: date | None = None) -> int | None:
@@ -80,17 +66,9 @@ def age_days(report: dict[str, Any] | None, today: date | None = None) -> int | 
 
 def status(company: str) -> dict[str, Any]:
     """The latest run's state, and the last report that came through, which a failed redo leaves in place."""
-    record = _load(company)
-    state = record.get("state")
-    detail = record.get("detail", "")
-    if state == "running":
-        minutes = (datetime.now(UTC) - datetime.fromisoformat(record["started_at"])).total_seconds() / 60
-        if minutes > TIME_LIMIT_MINUTES + 5:
-            state, detail = "failed", DIED
-    report = record.get("report")
-    age = age_days(report)
-    return {"state": state, "detail": detail, "started_at": record.get("started_at"), "finished_at": record.get("finished_at"),
-            "report": report, "stale": age is not None and age > STALE_DAYS}
+    found = _record(company).status()
+    age = age_days(found["report"])
+    return {**found, "stale": age is not None and age > STALE_DAYS}
 
 
 def links(company: str) -> list[dict[str, str]]:
@@ -103,14 +81,11 @@ def links(company: str) -> list[dict[str, str]]:
 
 
 def begin(company: str) -> None:
-    record = _load(company)
-    _save(company, {"company": company, "state": "running", "started_at": now(), "detail": "Searching the web", "report": record.get("report")})
+    _record(company).begin()
 
 
 def finish(company: str, ok: bool, detail: str, report: dict[str, Any] | None = None) -> None:
-    record = _load(company)
-    _save(company, {"company": company, "state": "done" if ok else "failed", "started_at": record.get("started_at") or now(),
-                    "finished_at": now(), "detail": detail, "report": report if ok else record.get("report")})
+    _record(company).finish(ok, detail, report)
 
 
 def _company(conn, job_id: int) -> tuple[Any, str]:
@@ -128,21 +103,7 @@ def start(conn, job_id: int) -> None:
     _, company = _company(conn, job_id)
     if status(company)["state"] == "running":
         raise ValueError(f"{company} is already being researched.")
-    claude = find_claude()
-    if not claude:
-        raise ValueError("Claude Code wasn't found on this PC, so the employer can't be researched.")
-    if not claude_code.signed_in(claude):
-        raise ValueError(sign_in_help(claude))
-    begin(company)
-    try:
-        subprocess.Popen(
-            [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), "culture", str(job_id), "--worker"],
-            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=NO_WINDOW | NEW_GROUP,
-        )
-    except OSError as err:
-        finish(company, False, f"Couldn't start: {err}")
-        raise ValueError(f"Couldn't start the research: {err}") from err
+    research.launch(_record(company), ["culture", str(job_id)], cant="the employer can't be researched")
 
 
 def _where(url: str) -> str:
@@ -213,7 +174,7 @@ def _nothing_found(answer: str, sections: list[dict[str, Any]]) -> list[str]:
 def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> dict[str, Any]:
     """Research the employer of one job and keep the report if any of it survives the source check."""
     job, company = _company(conn, job_id)
-    if _load(company).get("state") != "running":
+    if _record(company).load().get("state") != "running":
         begin(company)
     try:
         claude = claude or find_claude()
@@ -242,7 +203,7 @@ def tailor_section(company: str, today: date | None = None) -> str:
     """The employer's report, for a tailoring run to sum up in the notes. Empty when there isn't one.
 
     Claude wrote it from web pages, so it's fenced off as data the way a posting is, and can't close the fence early."""
-    report = _load(company).get("report")
+    report = _record(company).load().get("report")
     if not report:
         return ""
     age = age_days(report, today)
