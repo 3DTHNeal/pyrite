@@ -1191,6 +1191,14 @@ class RunClaudeNow(ClaudeRun):
         self.assertIn(self.OVERLOADED, self.events("triage_failed")[0])
         self.assertEqual(self.row()["status"], "new")
 
+    def test_claude_failing_on_a_prospect_isnt_you_acting_on_it(self):
+        # So a rescore can still drop it: the failure is Pyrite's, not a decision of yours.
+        job = dict(store.get_job(self.conn, self.posting))
+        self.assertFalse(discover.acted_on(self.conn, job))
+        for kind in (daily.TRIAGE_FAILED, daily.TAILOR_FAILED):
+            daily._claude_failed(self.conn, self.posting, kind, claude_code.ClaudeFailed(self.OVERLOADED), [])
+        self.assertFalse(discover.acted_on(self.conn, job))
+
     def test_a_batch_where_claude_failed_says_so_and_fails_when_nothing_worked(self):
         self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong' WHERE id = ?", (self.posting,))
         self.conn.commit()
