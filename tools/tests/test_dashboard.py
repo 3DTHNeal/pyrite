@@ -20,7 +20,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, refresh, server, store
+from pyrite import checks, claude_code, cli, demo, discover, doctor, pipeline, postings, refresh, server, store
 from pyrite import score as scoring
 
 
@@ -463,12 +463,12 @@ class WhatTheBoxesTake(Base):
 
     def test_a_posting_added_by_hand_has_a_name_and_title_of_sensible_length(self):
         for field in ("company", "title", "location"):
-            fields = {"company": "Acme", "title": "Engineer", "location": "", field: "x" * (server.MAX_NAME + 1)}
+            fields = {"company": "Acme", "title": "Engineer", "location": "", field: "x" * (postings.MAX_NAME + 1)}
             with self.subTest(field), self.assertRaisesRegex(ValueError, "over 200 characters"):
                 server.add_manual_job(self.conn, CFG, **fields)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
-        job = server.add_manual_job(self.conn, CFG, "Acme", "x" * server.MAX_NAME)
-        self.assertEqual(store.get_job(self.conn, job)["title"], "x" * server.MAX_NAME)
+        job = server.add_manual_job(self.conn, CFG, "Acme", "x" * postings.MAX_NAME)
+        self.assertEqual(store.get_job(self.conn, job)["title"], "x" * postings.MAX_NAME)
 
 
 class Security(unittest.TestCase):
@@ -846,7 +846,7 @@ class TailoringLine(Base):
         for _ in range(CFG["run"].get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)):
             store.log_event(self.conn, stuck, "needs_fix", "Failed the assay")
         jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
-        line = [job["id"] for job in cli.queue(self.conn, CFG, limit=100)["to_tailor"]]
+        line = [job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]]
         self.assertEqual(line, [picked_low, strong, good])
         self.assertEqual([jobs[i]["queue_place"] for i in line], [1, 2, 3])
         self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (low, stuck)}, {low: (None, "score"), stuck: (None, "stuck")})
@@ -858,11 +858,11 @@ class TailoringLine(Base):
         # Under the bar too, so Tailor these now leaves it as well, and that's the reason given.
         low = self.add(source_id="4", status="shortlisted", score=CFG["run"]["tailor_min_score"] - 1, fit="stretch")
         jobs = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG, limit=100)["to_tailor"]], [picked, good])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [picked, good])
         self.assertEqual({i: (jobs[i]["queue_place"], jobs[i]["queue_skip"]) for i in (picked, good, stretch, low)},
                          {picked: (1, None), good: (2, None), stretch: (None, "stretch"), low: (None, "score")})
         # Tailor these now writes it after the fits a run writes first, as the line had it before it was left out.
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG, limit=100, stretch=True)["to_tailor"]], [picked, good, stretch])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100, stretch=True)["to_tailor"]], [picked, good, stretch])
 
 
 class StagePageFiles(unittest.TestCase):

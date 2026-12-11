@@ -124,8 +124,8 @@ def pay_is_yours(conn, job) -> bool:
 def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
     """Change what a job is: on one you added, any of EDITABLE; on a board's, only its closing date, and its pay when
     the posting gave none. Each change goes in the timeline. Answers the timeline lines, none if nothing changed."""
+    from . import postings  # Here, since postings records what it adds through this module.
     from . import score as scoring
-    from . import server
 
     job = get_job(conn, job_id)
     unknown = sorted(set(fields) - set(EDITABLE))
@@ -140,11 +140,11 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
             raise ValueError(f"{EDITABLE[field]} comes from the board's posting, so it can't be changed here. "
                              "A board's posting takes only what the board left out, such as a closing date.")
         if field == "url" and value:
-            safe = server.safe_url(value)
+            safe = postings.safe_url(value)
             if not safe:
                 raise ValueError("The link isn't a web address. Give one that starts with https://.")
             value = safe
-            taken = server.tracked_by_url(conn, value)
+            taken = postings.tracked_by_url(conn, value)
             if taken and taken["id"] != job_id:
                 raise ValueError(f"That link is already job {taken['id']}, {taken['company']}: {taken['title']}.")
         changes[field] = value

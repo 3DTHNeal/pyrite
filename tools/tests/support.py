@@ -123,7 +123,26 @@ ZIPS = """\
 
 sys.path.insert(0, str(CODE_ROOT / "tools"))
 
-from pyrite import answers, checks, claude_code, cli, daily, doctor, drafts, nearby, prep, profile, refresh, schedule, server, sources, steps, store, tasks  # noqa: E402
+from pyrite import (  # noqa: E402
+    answers,
+    checks,
+    claude_code,
+    cli,
+    daily,
+    doctor,
+    drafts,
+    nearby,
+    pipeline,
+    prep,
+    profile,
+    refresh,
+    schedule,
+    server,
+    sources,
+    steps,
+    store,
+    tasks,
+)
 
 # No test reaches the Census Bureau: a list that isn't here can't be downloaded, as when it's out of reach. The tests of
 # the download call the original kept here, with urlopen stood in for.
@@ -286,7 +305,7 @@ class ClaudeRun(Base):
             patcher = mock.patch.object(target, name, self.root)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(cli, "_build", return_value="")  # The real one prints the files it made, which a test run needn't.
+        patcher = mock.patch.object(pipeline, "_build", return_value="")  # The real one prints the files it made, which a test run needn't.
         self.build = patcher.start()
         self.addCleanup(patcher.stop)
 

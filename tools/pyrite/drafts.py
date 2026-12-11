@@ -9,8 +9,8 @@ import hashlib
 from typing import Any
 
 from . import checks, refresh, tasks
-from .cli import finish_job
 from .daily import TAILORING
+from .pipeline import finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}

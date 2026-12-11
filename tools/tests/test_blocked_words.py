@@ -7,7 +7,7 @@ from contextlib import closing
 import support
 from support import CFG, ClaudeRun
 
-from pyrite import blocked, checks, cli, profile, server, steps, store
+from pyrite import blocked, checks, pipeline, profile, server, steps, store
 from pyrite.sections import blocked as blocked_section
 
 INVENTED = "- Ran Kubernetes clusters on Zephyrine controllers."
@@ -38,18 +38,18 @@ class Logged(ClaudeRun):
 
     def test_checking_the_same_draft_again_logs_nothing_new(self):
         self.write(INVENTED)
-        cli.finish_job(self.conn, CFG, self.job)
-        cli.finish_job(self.conn, CFG, self.job)
+        pipeline.finish_job(self.conn, CFG, self.job)
+        pipeline.finish_job(self.conn, CFG, self.job)
         count = self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = ?", (blocked.EVENT,)).fetchone()[0]
         self.assertEqual(count, 1)
 
     def test_each_finish_logs_an_event_even_when_the_next_check_overwrites_the_result(self):
         self.write(INVENTED)
-        cli.finish_job(self.conn, CFG, self.job)
+        pipeline.finish_job(self.conn, CFG, self.job)
         self.write("- Ran Kubernetes clusters.")
-        cli.finish_job(self.conn, CFG, self.job)
+        pipeline.finish_job(self.conn, CFG, self.job)
         (self.folder / "resume.md").write_text(self.draft, encoding="utf-8")
-        self.assertTrue(cli.finish_job(self.conn, CFG, self.job)["ok"])
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         logged = [row["detail"] for row in self.conn.execute(
             "SELECT detail FROM events WHERE job_id = ? AND kind = ? ORDER BY id", (self.job, blocked.EVENT))]
         self.assertEqual(logged, ["Kubernetes, Zephyrine", "Kubernetes"])

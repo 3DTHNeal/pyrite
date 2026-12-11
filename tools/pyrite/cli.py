@@ -4,32 +4,23 @@ import codecs
 import difflib
 import functools
 import json
-import re
 import shutil
 import sqlite3
-import subprocess
 import sys
 import textwrap
 import tomllib
-import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, blocked, checks, claude_code, dealbreakers, demo, discover, fill, outcomes, score, signals, store, words, worksearch, workspace
-from .store import CODE_ROOT, ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
+from . import __version__, checks, claude_code, demo, discover, fill, outcomes, pipeline, store, words, worksearch, workspace
+from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
 # The tests and anything else that read these from here still find them.
 from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT_SKIP, INIT_YOURS  # noqa: F401
 
-# The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
-# of its own unless told not to.
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-
-BUILD = CODE_ROOT / "tools" / "build_resume.py"
-BUILD_TIMEOUT_SECONDS = 300
 # With no workspace set, these would write into the fictional example inside this repository.
 NEEDS_WORKSPACE = {"answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
                    "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore"}
@@ -47,23 +38,6 @@ def quiet_hours(iso: str) -> float:
 def _local_day(iso: str) -> str:
     """The day a stored time fell on here. Times are kept in UTC, where an evening application is already tomorrow."""
     return datetime.fromisoformat(iso).astimezone().date().isoformat()
-
-
-def _slug(text: str, words: int = 6) -> str:
-    # Accents folded first, so "Acmé" is "acme" rather than "acm". A name with no Latin letters at all keeps its own
-    # words, as _file_token does, rather than leaving the folder name a run of dashes.
-    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").lower()
-    found = re.findall(r"[a-z0-9]+", folded) or re.findall(r"[^\W_]+", text.lower())
-    return "-".join(found[:words])
-
-
-def _file_token(company: str) -> str:
-    # Letters and digits in any script, so a name outside ASCII still makes a file name.
-    return "_".join(re.findall(r"[^\W_]+", company))[:40] or "Company"
-
-
-def _file_prefix(cfg: dict[str, Any]) -> str:
-    return "_".join(re.findall(r"[^\W_]+", cfg["candidate"]["name"])) or "Candidate"
 
 
 def _open_db() -> sqlite3.Connection:
@@ -164,82 +138,11 @@ def cmd_sources(args):
         print(words.sources(report))
 
 
-def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
-    """What a run should work on, best first: the postings to judge and the drafts to write. With `stretch`, the drafts
-    take in the stretch fits you haven't picked too, as Tailor these now does."""
-    run_cfg = cfg["run"]
-    today = date.today()
-    last = discover.last_full_sweep(conn)
-    swept_at = last["started_at"] if last else None
-    context = signals.context(conn, cfg, today)
-
-    def ranked(row) -> dict[str, Any]:
-        folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
-        job = {**job_dict(row), **score.freshness(dict(row), cfg, today, swept_at)}
-        signals.apply(job, signals.read(dict(row), cfg, context, folder))
-        job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
-        return job
-
-    # Your own picks first, then any whose deadline leaves just enough time to tailor, then the best of the rest.
-    # One whose firm deadline has passed waits for the sweep to pass on it, and one paying too little for the role to
-    # bother with, or with one of your dealbreakers, isn't judged, unless you picked it. Never a job you've sent,
-    # whatever its status says: a run would rewrite the folder that's the record of it.
-    current = lambda job: job["priority"] or not job["deadline_expired"]
-    worth = lambda job: current(job) and (job["priority"] or not job["pay_too_low"]) and not dealbreakers.holds(job)
-    prospects = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL")))
-    triage = sorted(filter(worth, prospects), key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
-    held = [job["id"] for job in prospects if current(job) and dealbreakers.holds(job)]
-    waiting = map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL"))
-    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch)
-    # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.
-    failing = [{key: row[key] for key in ("company", "source_key", "last_error")}
-               for row in discover.watched_status(conn, cfg) if row["last_error"]]
-    stuck = [job_id for job_id, why in left.items() if why == "stuck"]
-    # What your dealbreakers keep from this run: prospects it won't judge, and drafts it won't write.
-    held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
-    return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage,
-            "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
-
-
-# The fits a run writes first. Anything else, a stretch or no verdict yet, comes after them.
-TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
-
-
-def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool = False) -> tuple[list[dict[str, Any]], dict[int, str]]:
-    """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
-    own picks first, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
-    best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
-    `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
-    which waits for the sweep to pass on it; "dealbreaker", one of yours under [dealbreakers]; "score", under
-    `tailor_min_score`; or "stretch", a stretch fit, which the daily run writes only once you pick it. A job you picked
-    is never left out for any of the last four. The daily run takes the first `tailor_per_day`, so every place it counts
-    is one it writes. Tailor these now takes them all, and asks for the stretch fits too with `stretch`, in their place
-    by the same order, but never one your dealbreakers hold back."""
-    run_cfg = cfg["run"]
-    fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
-    line, left = [], {}
-    for job in jobs:
-        if job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
-            left[job["id"]] = "stuck"
-        elif not job["priority"] and job["deadline_expired"]:
-            left[job["id"]] = "expired"
-        elif dealbreakers.holds(job):
-            left[job["id"]] = "dealbreaker"
-        elif not job["priority"] and job["score"] < run_cfg["tailor_min_score"]:
-            left[job["id"]] = "score"
-        elif not job["priority"] and job["fit"] == "stretch" and not stretch:
-            left[job["id"]] = "stretch"
-        else:
-            line.append(job)
-    line.sort(key=lambda j: (-j["priority"], not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
-    return line, left
-
-
 @_with_db
 def cmd_queue(args, conn):
     """What the daily run should work on, best first."""
     cfg = load_config()
-    found = queue(conn, cfg, args.limit)
+    found = pipeline.queue(conn, cfg, args.limit)
     keep = ("id", "company", "title", "location", "location_kind", "score", "rank", "promoted", "age_days", "reposts", "redates",
             "is_new", "ghost_risk", "ghost_reason", "unconfirmed", "scam_signs", "track", "flags", "fit", "priority", "status", "comp", "url",
             "deadline", "days_to_deadline", "decide_soon", "pay_low", "pay_high", "pay_too_low", "pay_signs", "rare", "rare_reason", "impossible_asks",
@@ -265,10 +168,6 @@ def cmd_queue(args, conn):
         print(words.queue(data))
 
 
-# What a job board supplied, as opposed to what you or the filters added.
-BOARD_FIELDS = ("title", "location", "workplace", "comp", "url", "posted_at", "first_posted_at")
-
-
 @_with_db
 def cmd_job(args, conn):
     """Print one posting. Everything a job board supplied is untrusted, and marked as such."""
@@ -277,7 +176,7 @@ def cmd_job(args, conn):
     for key in ("source_key", "source_id", "dedupe_key"):
         job.pop(key, None)
     # The company's name came from the board as well, so it's inside the fence with the rest.
-    board = {key: job.pop(key, "") for key in ("company", *BOARD_FIELDS)}
+    board = {key: job.pop(key, "") for key in ("company", *pipeline.BOARD_FIELDS)}
     if _as_json(args):
         # The fenced block goes inside the JSON whole, markers and all, so stdout is one document a script can parse.
         _print_json({**job, "untrusted_posting": claude_code.posting_block(board, description)})
@@ -288,69 +187,22 @@ def cmd_job(args, conn):
     print(words.job({**job, **board}, description, events))
 
 
-def apply_triage(conn, job_id: int, fit: str, reason: str) -> None:
-    """Record a verdict on a posting that's still being weighed. Skip passes on it, and anything else shortlists it."""
-    job = get_job(conn, job_id)
-    if job["status"] not in ("new", "shortlisted", "needs_fix", "passed"):
-        # A wrong id must not close out a job you've applied to.
-        raise ValueError(f"{job_id} {job['company']} - {job['title']} is already {job['status'].replace('_', ' ')}, so triage left it alone.")
-    if job["applied_at"]:
-        # Sent once, it stays sent, whatever its status was set back to since.
-        raise ValueError(f"{job_id} {job['company']} - {job['title']} was sent on {_local_day(job['applied_at'])}, so triage left it alone.")
-    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ? WHERE id = ?", (fit, reason, job_id))
-    if fit == "skip":
-        set_status(conn, job_id, "passed", f"Triage: {reason}")
-    elif job["status"] == "new":
-        set_status(conn, job_id, "shortlisted", f"Triage {fit}: {reason}")
-
-
 @_with_db
 def cmd_triage(args, conn):
     job = get_job(conn, args.id)
     try:
-        apply_triage(conn, args.id, args.fit, args.reason)
+        pipeline.apply_triage(conn, args.id, args.fit, args.reason)
     except ValueError as err:
         sys.exit(str(err))
     conn.commit()
     print(f"{args.id} {job['company']} - {job['title']}: {args.fit}")
 
 
-def write_posting(folder: Path, job, overwrite: bool = True) -> None:
-    path = folder / "posting.md"
-    if overwrite or not path.exists():
-        path.write_text(
-            f"# {job['company']}: {job['title']}\n\n"
-            f"- **Link:** {job['url']}\n- **Location:** {job['location']}\n- **Saved:** {date.today()}\n\n"
-            f"{job['description']}\n",
-            encoding="utf-8",
-        )
-
-
-def ensure_folder(conn, job_id: int) -> str:
-    """The job's application folder, relative to the workspace. Made on first use, with a copy of the posting, since postings vanish."""
-    job = get_job(conn, job_id)
-    if job["app_folder"]:
-        return job["app_folder"]
-    month = date.today().strftime("%Y-%m")
-    base = f"{month}-{_slug(job['company'], 3)}-{_slug(job['title'])}"
-    folder = ROOT / "applications" / base
-    suffix = 2
-    while folder.exists():
-        folder = ROOT / "applications" / f"{base}-{suffix}"
-        suffix += 1
-    folder.mkdir(parents=True)
-    write_posting(folder, job)
-    rel = folder.relative_to(ROOT).as_posix()
-    conn.execute("UPDATE jobs SET app_folder = ? WHERE id = ?", (rel, job_id))
-    conn.commit()
-    return rel
-
-
 @_with_db
 def cmd_folder(args, conn):
     """Create the application folder for a job, save a copy of the posting, and start the drafts from your masters.
     The daily run makes its folders with ensure_folder and writes its own drafts, so only this command copies them."""
-    folder = ROOT / ensure_folder(conn, args.id)
+    folder = ROOT / pipeline.ensure_folder(conn, args.id)
     masters = {"resume.md": load_config()["guard"]["heading_source"], "cover-letter.md": "profile/cover-letter.md"}
     copied = []
     for name, rel in masters.items():
@@ -363,28 +215,12 @@ def cmd_folder(args, conn):
               f"then `pyrite finish {args.id}` builds and checks them.", file=sys.stderr)
 
 
-def _build(source: Path, name: str, author: str, paper: str = "letter", letter: tuple[Path, str] | None = None) -> str:
-    """Build a resume, and its cover letter with it when there is one: Word's first PDF export in a process is the slow one."""
-    cmd = [sys.executable, str(BUILD), str(source), "--name", name, "--author", author, "--paper", paper]
-    if letter:
-        cmd += ["--letter-source", str(letter[0]), "--letter-name", letter[1]]
-    # A stuck PDF export, such as Word waiting on a dialog nobody can see, must not hang a run for good.
-    return subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=ROOT, timeout=BUILD_TIMEOUT_SECONDS,
-                          creationflags=NO_WINDOW).stdout.strip()
-
-
-def _collect_files(folder: Path) -> list[str]:
-    wanted = [p for p in sorted(folder.iterdir()) if p.suffix in (".pdf", ".docx", ".txt", ".md")]
-    # Forward slashes on every system, since the dashboard builds its document links from these.
-    return [p.relative_to(ROOT).as_posix() for p in wanted]
-
-
 @_with_db
 def cmd_finish(args, conn):
     """Build the documents, run the fact checker, and only then mark a job ready."""
     if not get_job(conn, args.id)["app_folder"]:
         sys.exit("No application folder. Run `pyrite folder <id>` first.")
-    report = finish_job(conn, load_config(), args.id, say_building=True)
+    report = pipeline.finish_job(conn, load_config(), args.id, say_building=True)
     if _as_json(args):
         _print_json(report)
     else:
@@ -402,62 +238,6 @@ def _overlap_note(report: dict[str, Any]) -> None:
     copied = checks.reads_as_copied(report.get("overlap"))
     if copied:
         print(f"Note: {copied} Screeners mark that down, so aim for {checks.OVERLAP_TARGET}.", file=sys.stderr)
-
-
-def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False) -> dict[str, Any]:
-    job = get_job(conn, job_id)
-    folder = ROOT / job["app_folder"]
-
-    if job["applied_at"]:
-        # Sent documents are a record. Rebuilding them would replace what the company has with something else.
-        return {"ok": False, "warnings": [], "overlap": None, "errors": [
-            f"Applied on {_local_day(job['applied_at'])}, so this job's documents are frozen and won't be rebuilt. "
-            "A new application is a new job with its own folder."]}
-
-    # Check the text first: nothing confidential should be built into a .docx, even briefly.
-    report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                      job["source_key"], job["source_id"])
-    if report["ok"]:
-        token = _file_token(job["company"])
-        prefix, author = _file_prefix(cfg), cfg["candidate"]["name"]
-        paper = cfg.get("documents", {}).get("paper", "letter")
-        letter = folder / "cover-letter.md"
-        if say_building:
-            # Word's first PDF export in a process takes most of a minute, which looks like a hang with nothing said.
-            print("Building the documents. With Word, the first PDF takes most of a minute.", file=sys.stderr, flush=True)
-        try:
-            built = _build(folder / "resume.md", f"{prefix}_Resume_{token}", author, paper,
-                           (letter, f"{prefix}_Cover_Letter_{token}") if letter.exists() else None)
-            if built:
-                # The files it made, beside the note above. Stdout is left to the verdict, which `finish --json` prints alone.
-                print(built, file=sys.stderr)
-        except subprocess.CalledProcessError as err:
-            report["ok"] = False
-            # The end, where the builder says what went wrong: a traceback's first lines say only where it started.
-            said = (err.stderr or err.stdout or "").strip()
-            report["errors"].append(f"Build failed: {said if len(said) <= 300 else '...' + said[-300:]}")
-        except subprocess.TimeoutExpired:
-            report["ok"] = False
-            report["errors"].append(f"Build failed: making the documents took over {BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
-        else:
-            # Page counts only exist once the PDFs do.
-            report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                              job["source_key"], job["source_id"])
-    # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows.
-    conn.execute(
-        "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
-        (json.dumps(report), json.dumps(_collect_files(folder)), job_id),
-    )
-    # The result above is replaced by the next check, so what it blocked is logged where a retry can't overwrite it.
-    blocked.record(conn, job_id, report)
-    if report["ok"]:
-        if job["status"] in ("new", "shortlisted", "needs_fix"):
-            set_status(conn, job_id, "ready", "Tailored and passed the assay")
-    elif job["status"] in ("new", "shortlisted", "needs_fix", "ready"):
-        # Ready means the draft on disk passes. One that was ready and no longer passes isn't.
-        set_status(conn, job_id, "needs_fix", "; ".join(report["errors"])[:500])
-    conn.commit()
-    return report
 
 
 @_with_db
@@ -617,7 +397,7 @@ def cmd_skills(args, conn):
     cfg = load_config()
     phrases = [" ".join(phrase.lower().split()) for phrase in args.phrases]
     if args.research and not phrases:
-        phrases = skillage.waiting_to_research(conn, queue(conn, cfg, limit=1000)["to_triage"])
+        phrases = skillage.waiting_to_research(conn, pipeline.queue(conn, cfg, limit=1000)["to_triage"])
         if not phrases:
             print("Every skill the waiting postings ask years of is already known or was looked up before.")
             return
@@ -1138,7 +918,7 @@ def cmd_worksearch(args, conn):
 def cmd_add(args, conn):
     """Add a posting you found yourself, such as one from LinkedIn."""
     from . import link
-    from .server import SameRole, add_manual_job, tracked_by_role, tracked_by_url
+    from .postings import SameRole, add_manual_job, tracked_by_role, tracked_by_url
 
     def same_role(job) -> NoReturn:
         sys.exit(f"{SameRole(job)} Nothing was added. If this is another opening, such as one in another place or on "
@@ -1389,7 +1169,7 @@ def cmd_seed(args, conn):
         company, title = seed["company"], seed["title"]
         location, url, note = seed.get("location", ""), seed.get("url", ""), seed.get("note", "")
         folder, pattern, applied_on = seed.get("folder", ""), seed.get("pattern", ""), seed.get("applied_on")
-        source_id = _slug(f"{company} {title}", 10)
+        source_id = pipeline.slug(f"{company} {title}", 10)
         # By name, because a sweep that links a job to its live posting replaces the seed's source key.
         if conn.execute("SELECT 1 FROM jobs WHERE company = ? AND title = ?", (company, title)).fetchone():
             continue
@@ -1398,7 +1178,7 @@ def cmd_seed(args, conn):
             skipped.append(f"{company}: {title}, since its folder {folder} isn't in your workspace")
             continue
         if folder:
-            files = _collect_files(ROOT / folder)
+            files = pipeline.collect_files(ROOT / folder)
         else:
             files = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern)) if pattern else []
         # Not ready: only the assay makes a draft ready, and nothing here has been through it. One with no record of being

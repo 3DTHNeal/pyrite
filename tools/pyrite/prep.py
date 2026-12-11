@@ -12,7 +12,7 @@ from typing import Any
 
 from . import checks, claude_code, interviews
 from .claude_code import ClaudeFailed, NoDocument, find_claude
-from .cli import _collect_files, write_posting
+from .pipeline import collect_files, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 STARTED, DONE, FAILED = "prep_started", "prep_done", "prep_failed"
@@ -139,7 +139,7 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
         log_event(conn, job_id, FAILED, f"{err} {left}"[:1500])
         conn.commit()
         return False
-    conn.execute("UPDATE jobs SET files = ? WHERE id = ?", (json.dumps(_collect_files(ROOT / folder)), job_id))
+    conn.execute("UPDATE jobs SET files = ? WHERE id = ?", (json.dumps(collect_files(ROOT / folder)), job_id))
     detail = summary[:500] or "Wrote the brief."
     if warnings:
         detail += "\nWorth a look: " + " ".join(warnings)[:800]

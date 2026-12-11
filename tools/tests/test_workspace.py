@@ -15,7 +15,7 @@ from support import CFG, CODE_ROOT, FACTS_STILL_EXAMPLE, WORKSPACE, WORKSPACE_TO
 
 import pyrite
 from assay import factbank
-from pyrite import checks, cli, doctor, launch, score, server, store, tasks, workspace
+from pyrite import checks, cli, doctor, launch, pipeline, score, server, store, tasks, workspace
 from pyrite.workspace import INIT_EXAMPLE_HEADER, INIT_NAMED_FILES
 
 SEED = ('[[application]]\ncompany = "Acme Robotics"\ntitle = "Principal Engineer"\napplied_on = "2026-11-02"\n\n'
@@ -1233,9 +1233,10 @@ class CommandOutput(Base):
     def test_folder_starts_the_drafts_from_the_masters_and_never_overwrites_one(self):
         self.root = Path(self.tmp.name) / "mine"
         shutil.copytree(WORKSPACE / "profile", self.root / "profile")
-        patcher = mock.patch.object(cli, "ROOT", self.root)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for target in (cli, store):
+            patcher = mock.patch.object(target, "ROOT", self.root)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["add", "--company", "Initech", "--title", "Firmware Lead"])
         job_id = self.conn.execute("SELECT MAX(id) FROM jobs").fetchone()[0]
@@ -1291,9 +1292,9 @@ class CommandOutput(Base):
 
 class Generalized(unittest.TestCase):
     def test_file_names_come_from_the_candidate(self):
-        self.assertEqual(cli._file_prefix({"candidate": {"name": "Alex Q. Rivera-Smith"}}), "Alex_Q_Rivera_Smith")
-        self.assertEqual(cli._file_prefix({"candidate": {"name": "José Núñez"}}), "José_Núñez")
-        self.assertEqual(cli._file_prefix({"candidate": {"name": "李雷"}}), "李雷")
+        self.assertEqual(pipeline.file_prefix({"candidate": {"name": "Alex Q. Rivera-Smith"}}), "Alex_Q_Rivera_Smith")
+        self.assertEqual(pipeline.file_prefix({"candidate": {"name": "José Núñez"}}), "José_Núñez")
+        self.assertEqual(pipeline.file_prefix({"candidate": {"name": "李雷"}}), "李雷")
 
     def test_remote_rules_can_be_set_for_another_country(self):
         here = {**CFG, "location": {**CFG["location"], "remote_home": [r"\buk\b", "united kingdom"],

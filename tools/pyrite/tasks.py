@@ -218,7 +218,7 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         if kind == SWEEP:
             said = _sweep(conn, cfg, task_id)
         else:
-            from . import daily  # Here, because daily needs cli and cli offers this module's commands.
+            from . import daily  # Here, because daily needs pipeline, and through it much of the package.
 
             work = daily.tailor_batch if kind == TAILOR else daily.run
             said = work(conn, cfg, lambda text: progress(conn, task_id, text))
