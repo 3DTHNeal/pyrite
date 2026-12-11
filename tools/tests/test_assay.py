@@ -13,13 +13,13 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from support import BAD_DRAFT, BRIEF, CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, MODEL, RESUME, SOURCES, resume_errors
+from support import BAD_DRAFT, BRIEF, CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, MODEL, RESUME, SOURCES, ClaudeRun, resume_errors
 
 import assay
 from assay import factbank, links, names, terms
 from assay import numbers as number_checks
 from assay import text as reading
-from pyrite import checks, store
+from pyrite import checks, cli, store
 
 MASTER = (store.ROOT / "profile" / "resume.md").read_text(encoding="utf-8")
 
@@ -956,6 +956,32 @@ class PassRecord(unittest.TestCase):
             before = {k: v for k, v in report["checked_sources"].items() if k != checks.CHECKER_KEY}
             self.assertEqual(checks.sources_changed(CFG, before), [checks.CHECKER_KEY])
             self.assertIn("assay was updated", checks.not_covered(folder, CFG, {**report, "checked_sources": before}))
+
+
+class LeftoverDocuments(ClaudeRun):
+    def test_a_letter_built_from_a_draft_since_deleted_is_never_sealed(self):
+        # Finish builds only from the drafts there are, so a letter's documents outlive its cover-letter.md. They aren't
+        # what the assay read, so they block until they're deleted, rather than passing as checked (#281).
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*LETTER_ROLE, self.job))
+        shutil.copy(MODEL / "resume.md", self.folder / "resume.md")
+        shutil.copy(MODEL / "cover-letter.md", self.folder / "cover-letter.md")
+        built = sorted(path.name for path in MODEL.glob("*_Cover_Letter_*"))
+        self.assertEqual(len(built), 3)
+        for name in built:
+            shutil.copy(MODEL / name, self.folder / name)
+        self.assertTrue(cli.finish_job(self.conn, CFG, self.job)["ok"])
+        (self.folder / "cover-letter.md").unlink()
+        report = cli.finish_job(self.conn, CFG, self.job)
+        self.assertFalse(report["ok"])
+        self.assertNotIn("checked", report)
+        for name in built:
+            self.assertTrue(any(name in error for error in report["errors"]), report["errors"])
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+        for name in built:
+            (self.folder / name).unlink()
+        report = cli.finish_job(self.conn, CFG, self.job)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertFalse([name for name in report["checked"] if "Cover_Letter" in name])
 
 
 if __name__ == "__main__":

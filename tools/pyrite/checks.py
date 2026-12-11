@@ -892,9 +892,13 @@ def drafter_versions(folder: Path) -> dict[str, str]:
     return versions
 
 
+# What the builder puts in the name of each document it builds from cover-letter.md.
+LETTER_DOCUMENT = "_Cover_Letter_"
+
+
 def _built(path: Path) -> bool:
     """Whether a file is a document built from the drafts: a .docx, .pdf, or the .txt the fill sheet points paste boxes at."""
-    return path.suffix in (".pdf", ".docx") or (path.suffix == ".txt" and ("_Resume_" in path.name or "_Cover_Letter_" in path.name))
+    return path.suffix in (".pdf", ".docx") or (path.suffix == ".txt" and ("_Resume_" in path.name or LETTER_DOCUMENT in path.name))
 
 
 def fingerprints(folder: Path) -> dict[str, str]:
@@ -1095,6 +1099,11 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
                 checked[path.name] = seal.digest(path.read_bytes())
             except OSError as exc:
                 errors.append(f"Couldn't read {path.name}: {exc.strerror or exc}.")
+            # Finish builds only from the drafts there are, so a letter built before its draft was deleted is still
+            # here, saying what no check has read (#281).
+            if LETTER_DOCUMENT in path.name and "cover-letter.md" not in drafts:
+                errors.append(f"{path.name} was built from a cover-letter.md that isn't here any more, so the assay can't "
+                              "vouch for it. Delete it, or put the letter back.")
 
     guard = cfg["guard"]
     for pdf in folder.glob("*.pdf"):
