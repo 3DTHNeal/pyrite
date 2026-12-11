@@ -6,18 +6,15 @@ that everything else in the file still reads the same. The settings for how Pyri
 single keys elsewhere in the file, handled in options.py, and the candidate's own facts are
 handled in facts.py.
 """
-import hashlib
 import json
-import os
 import re
 import threading
-import time
 import tomllib
 from typing import Any
 
 from assay.factbank import claimable
 
-from . import score, store
+from . import score, store, util
 
 MAX_NAME = 80
 MAX_PATTERN = 300
@@ -43,7 +40,7 @@ def _read() -> str:
 
 
 def _version(promote: dict[str, Any] | None) -> str:
-    return hashlib.sha256(json.dumps(promote or {}, sort_keys=True).encode()).hexdigest()[:16]
+    return util.version(promote or {})
 
 
 def _claimable_facts() -> str:
@@ -321,19 +318,10 @@ def _replace_section(text: str, block: str) -> str:
 
 
 def _write(path, text: str) -> None:
-    temporary = path.with_name(path.name + ".tmp")
-    with open(temporary, "w", encoding="utf-8", newline="") as handle:
-        handle.write(text)
-    # Windows refuses the swap while something is reading the file, which only lasts a moment.
-    for attempt in range(10):
-        try:
-            os.replace(temporary, path)
-            return
-        except PermissionError:
-            if attempt == 9:
-                temporary.unlink(missing_ok=True)
-                raise ValueError(f"{path.name} is busy, so nothing was saved. Try again.") from None
-            time.sleep(0.1)
+    try:
+        util.write_atomic(path, text)
+    except util.Busy:
+        raise ValueError(f"{path.name} is busy, so nothing was saved. Try again.") from None
 
 
 def save(body: dict[str, Any]) -> dict[str, Any]:

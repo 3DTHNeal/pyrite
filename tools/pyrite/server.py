@@ -4,7 +4,7 @@ Posting text comes from the internet, so the page never treats it as HTML, and
 requests from other websites can neither read this data nor change it.
 """
 import base64
-import hashlib
+import http.cookies
 import json
 import os
 import re
@@ -35,6 +35,7 @@ from . import (
     claude_code,
     confirm,
     culture,
+    dashkey,
     deadline,
     dealbreakers,
     discover,
@@ -75,9 +76,9 @@ from . import (
     workspace,
 )
 from . import score as scoring
-from .cli import finish_job, tailor_line
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
-from .sources import find_comp
+from .pipeline import finish_job, tailor_line
+from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
     ACTIVE,
     DEFAULT_FIX_ATTEMPTS,
@@ -93,7 +94,6 @@ from .store import (
     load_config,
     local_day,
     log_event,
-    now,
     possible_replies,
     quiet_days_since,
     sent_changes,
@@ -148,7 +148,7 @@ def page() -> bytes:
     script = '<script src="{}"></script>'
     text = text.replace(SECTIONS_MARK, _tags("profile", ".js", script), 1).replace(STAGES_MARK, _tags("stages", ".js", script), 1)
     return text.replace(STAGE_STYLES_MARK, _tags("stages", ".css", '<link rel="stylesheet" href="{}">'), 1).encode()
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 HEARD_BACK = {"reply": "responded", "interview": "interviewing", "offer": "offer", "rejected": "rejected"}
 # What a possible reply looks like, from `mailtext.reply_kind`, as the to-do list says it. A receipt is never listed.
@@ -178,7 +178,6 @@ REACH_OUT_DAYS = range(1, 4)
 MAX_NOTE = 2000  # The note that goes with a status change.
 MAX_NOTES = 5000  # Your notes on a job.
 MAX_NEXT_STEP = 300
-MAX_NAME = 200  # A company, title or location you add by hand.
 MAX_LINK = 2000  # A posting's web address. Anything longer was pasted into the wrong box.
 MAX_RESUME = 5_000_000  # A resume to import, in bytes. A PDF with a photo in it still fits.
 # How much of a post that's too large is read and dropped, so its sender still sees the answer.
@@ -191,45 +190,8 @@ IMPORT_PREFIX = "pyrite-import-"  # The folder a resume is read in, gone once it
 JOB_ID = r"(\d{1,18})"
 # Tells this server from the one that replaces it after an update, so the page knows when to reload.
 SERVER_ID = f"{os.getpid()}-{time.time_ns()}"
-
-
-def safe_url(url: str) -> str:
-    url = (url or "").strip()
-    return url if urlparse(url).scheme in ("http", "https") else ""
-
-
-def _same_posting(url: str) -> str:
-    """A link in the form two copies of it share: no fragment, no trailing slash, and the host in lower case."""
-    parts = urlparse(url.strip())
-    return f"{parts.netloc.lower()}{parts.path.rstrip('/')}?{parts.query}" if parts.netloc else ""
-
-
-def tracked_by_url(conn, url: str):
-    """The job already tracked at this link, whoever found it, or None. Two postings can share a title, but not a link."""
-    wanted = _same_posting(safe_url(url))
-    if not wanted:
-        return None
-    rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' ORDER BY id").fetchall()
-    return next((row for row in rows if _same_posting(row["url"]) == wanted), None)
-
-
-def tracked_by_role(conn, company: str, title: str):
-    """The newest job already tracked with this company and title, in any status, or None. Titles are compared as the
-    sweep compares a repost's. Another link to the same role, such as an aggregator's copy of a board's posting, would
-    otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a second time."""
-    wanted = discover._norm_title(title)
-    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) ORDER BY id DESC",
-                        (company.strip(),)).fetchall()
-    return next((row for row in rows if discover._norm_title(row["title"]) == wanted), None)
-
-
-class SameRole(ValueError):
-    """A posting being added has the company and title of a job already tracked, and wasn't asked for anyway. Another
-    place or another team can be another opening, so it's a question for you, not a refusal."""
-
-    def __init__(self, job) -> None:
-        super().__init__(f"You already have {job['company']}: {job['title']}, as job {job['id']} ({words.status_name(job['status'])}).")
-        self.job = job
+# How long a browser keeps the key: 400 days, the most a browser will keep a cookie.
+KEY_COOKIE_SECONDS = 400 * 86400
 
 
 def _text(body: dict[str, Any], key: str, label: str, limit: int) -> str:
@@ -244,91 +206,6 @@ def _text(body: dict[str, Any], key: str, label: str, limit: int) -> str:
     if len(value) > limit:
         raise ValueError(f"{label} can be at most {limit:,} characters, and that's {len(value):,}, so nothing was saved. Shorten it and try again.")
     return value
-
-
-def add_manual_job(conn, cfg, company, title, url="", location="", description="", anyway=False) -> int:
-    """A posting you found yourself always goes in, whatever the filters think, at the front of the line. One already
-    tracked at the same link isn't added twice: that job's number comes back instead. Without a link, the same company,
-    title, place and text is the same posting. Another link, place or text with a company and title already tracked
-    raises SameRole unless `anyway`, since it may be the same job listed twice, or may be another opening."""
-    company, title = company.strip(), title.strip()
-    if not company or not title:
-        raise ValueError("Company and title are required.")
-    for label, value in (("Company", company), ("Title", title), ("Location", location.strip())):
-        if len(value) > MAX_NAME:
-            raise ValueError(f"{label} is over {MAX_NAME} characters. Shorten it, and paste the rest into the description.")
-    url = safe_url(url)
-    known = tracked_by_url(conn, url)
-    if known:
-        return known["id"]
-    text = hashlib.sha1(description.encode(), usedforsecurity=False).hexdigest()
-    source_id = hashlib.sha1(f"{company}|{title}|{url}|{location}|{text}".encode(), usedforsecurity=False).hexdigest()[:16]
-    existing = conn.execute(
-        """SELECT id FROM jobs WHERE source_key = 'manual' AND (source_id = ?
-               OR (company = ? AND title = ? AND url = ? AND location = ? AND description = ?))""",
-        (source_id, company, title, url, location, description),
-    ).fetchone()
-    if existing:
-        return existing["id"]
-    same = tracked_by_role(conn, company, title)
-    if same and not anyway:
-        raise SameRole(same)
-    # Scored in full even where a filter would refuse it, so the score says how it compares rather than a flat 0.
-    verdict = scoring.evaluate(title, location, "", description, cfg, company, added=True)
-    ts = now()
-    cursor = conn.execute(
-        f"""INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,
-               first_seen, last_seen, score, score_reasons, track, flags, status, status_changed_at, priority)
-           VALUES ({store.NEW_JOB_ID}, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
-        (source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
-         verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK,
-         json.dumps(verdict.flags), ts),
-    )
-    # Added beside a job with the same company and title, its timeline says which, so the two are easy to tell apart.
-    log_event(conn, cursor.lastrowid, "found", f"Added by you, beside job {same['id']}, which has the same company and title"
-              if same else "Added by you")
-    return cursor.lastrowid
-
-
-def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
-    """The Add a posting form: a posting you found, or with a day applied, one you've already sent, and with an outcome,
-    an earlier application and what came of it, as `profile/seed.toml` has them. Nothing is added unless all of it
-    goes in. Answers the job's number, with `existing` and its status for one already tracked at that link, or `same`
-    for a company and title already tracked, which the form asks about before adding."""
-    applied_on, outcome = str(body.get("applied_on") or ""), str(body.get("outcome") or "")
-    if outcome and not applied_on:
-        raise ValueError("An outcome goes with the day you applied. Give that day too.")
-    if outcome and outcome not in tracking.OUTCOMES:
-        raise ValueError("Pick one of the outcomes listed.")
-    if applied_on:
-        tracking.past_day(applied_on, "The day you applied")
-    known = tracked_by_url(conn, str(body.get("url", "")))
-    newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
-    conn.execute("SAVEPOINT add_posting")
-    try:
-        job_id = add_manual_job(
-            conn, cfg, str(body.get("company", "")), str(body.get("title", "")),
-            str(body.get("url", "")), str(body.get("location", "")), str(body.get("description", "")),
-            anyway=body.get("anyway") is True,
-        )
-        # Only a job this added: one already tracked is yours to mark on its own panel, where Undo can take it back.
-        if applied_on and job_id > newest:
-            follow_up = cfg["run"]["follow_up_days"]
-            tracking.record_applied(conn, job_id, applied_on, "", follow_up)
-            tracking.record_outcome(conn, job_id, outcome or "applied", follow_up)
-    except SameRole as same:
-        conn.execute("ROLLBACK TO add_posting")
-        conn.execute("RELEASE add_posting")
-        # Nothing was added. The form asks whether to open that job or add this one anyway.
-        return {"same": {key: same.job[key] for key in ("id", "company", "title", "status")}}
-    except BaseException:
-        conn.execute("ROLLBACK TO add_posting")
-        conn.execute("RELEASE add_posting")
-        raise
-    conn.execute("RELEASE add_posting")
-    if known:
-        return {"id": job_id, "existing": True, "status": known["status"]}
-    return {"id": job_id}
 
 
 def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = False, swept_at: str | None = None,
@@ -1241,6 +1118,12 @@ def resolve_file(rel: str) -> Path | None:
 class Handler(BaseHTTPRequestHandler):
     server_version = "Pyrite"
     sys_version = ""
+    # Whether /api/ and /files/ answer only a browser holding the key (see dashkey). The test suite turns it off for its
+    # own servers, and tests it on a server of its own.
+    require_key = True
+    # Seconds a connection may sit between bytes. Past this a client that stalls mid-request is dropped, rather than
+    # holding one of the server's threads for good.
+    timeout = 30
 
     def log_message(self, *args):
         pass
@@ -1257,6 +1140,38 @@ class Handler(BaseHTTPRequestHandler):
             extra = set()  # Localhost still gets through, so the page can say what's wrong with the file.
         return host in ALLOWED_HOSTS or host in extra
 
+    def _key_ok(self) -> bool:
+        if not self.require_key:
+            return True
+        cookies = http.cookies.SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except http.cookies.CookieError:
+            return False
+        morsel = cookies.get(dashkey.COOKIE)
+        return dashkey.matches(morsel.value if morsel else None)
+
+    def _key_needed(self) -> None:
+        self._json({"error": "This browser doesn't have Pyrite's key yet, so nothing can be shown or changed. Open Pyrite "
+                             "from its launcher, or run `pyrite open`. On another device, open the link `pyrite key` prints.",
+                    "key_needed": True}, 401)
+
+    def _take_key(self) -> bool:
+        """The launcher's link, /?key=…: keep the key in a cookie the page's scripts can't read, and send the browser on
+        to the page without it in the address. A wrong key sets nothing, and the page says how to get the right one."""
+        given = parse_qs(urlparse(self.path).query).get("key", [""])[0]
+        if not dashkey.matches(given):
+            return False
+        cookie = f"{dashkey.COOKIE}={given}; Path=/; Max-Age={KEY_COOKIE_SECONDS}; HttpOnly; SameSite=Strict"
+        self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/", "Set-Cookie": cookie})
+        return True
+
+    def _site_ok(self) -> bool:
+        """Whether the browser says this request came from this page, a typed address or a bookmark. Another website,
+        even one on this computer at another port, gets 'cross-site' or 'same-site', and is refused: an <img> pointing
+        here would otherwise start work or fetch a document. A client that sends no such header isn't a browser."""
+        return self.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
+
     def _guarded(self, handle) -> None:
         """Answer every request, even a failed one. A dropped connection tells the page nothing."""
         try:
@@ -1269,7 +1184,10 @@ class Handler(BaseHTTPRequestHandler):
             if "locked" in str(err) or "busy" in str(err):
                 self._json({"error": "The database is busy, probably with a sweep. Try again in a moment."}, 503)
             else:
-                self._json({"error": f"Database error: {err}"}, 500)
+                # The details go to the window, as below: an error's text can quote the query that failed.
+                traceback.print_exc()
+                self._json({"error": "The database couldn't do that. The details are in the window the dashboard is "
+                                     "running in."}, 500)
         except ConnectionError:
             pass  # The browser went away mid-answer.
         except Exception:
@@ -1305,6 +1223,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._json({"error": "bad host"}, 403)
         path = urlparse(self.path).path
+        if path.startswith(("/api/", "/files/")) and not self._site_ok():
+            return self._json({"error": "bad site"}, 403)
+        if path == "/" and "key=" in urlparse(self.path).query and self._take_key():
+            return None
+        if path.startswith(("/api/", "/files/")) and not self._key_ok():
+            return self._key_needed()
         try:
             if path in STATIC_FILES:
                 name, mime = STATIC_FILES[path]
@@ -1400,6 +1324,10 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self):
         if not self._host_ok():
             return self._json({"error": "bad host"}, 403)
+        if not self._site_ok():
+            return self._json({"error": "bad site"}, 403)
+        if not self._key_ok():
+            return self._key_needed()
         # A website can't send JSON here without a preflight this server never approves.
         origin = self.headers.get("Origin")
         if origin and urlparse(origin).netloc != self.headers.get("Host"):
@@ -2072,8 +2000,8 @@ def serve(port: int = 8787) -> None:
     connect().close()
     server = make_server(port)
     STATE.warm()
-    print(f"Pyrite: http://127.0.0.1:{port}\nOpen that in your browser. The dashboard runs while this window is open, "
-          "and Ctrl+C stops it.", flush=True)
+    print(f"Pyrite: {dashkey.link(launch.url(port))}\nOpen that in your browser. The dashboard runs while this window is "
+          "open, and Ctrl+C stops it.", flush=True)
     stop = threading.Event()
     if not IS_EXAMPLE:
         threading.Thread(target=_auto_updates, args=(server, stop), name="pyrite-auto-update", daemon=True).start()

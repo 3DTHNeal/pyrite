@@ -16,7 +16,7 @@ from pathlib import Path
 
 from support import BAD_DRAFT, CFG, MODEL, Base, ClaudeRun  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import checks, cli, discover, store, words, workday
+from pyrite import checks, cli, discover, pipeline, store, words, workday
 
 MESSAGE = "No job 999. The dashboard lists every job; `pyrite queue` shows the ones waiting on a run."
 
@@ -346,7 +346,7 @@ class SentJob(ClaudeRun):
         self.addCleanup(patcher.stop)
 
     def send(self):
-        self.assertTrue(cli.finish_job(self.conn, CFG, self.job)["ok"])
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         store.set_status(self.conn, self.job, "applied")
         self.conn.commit()
 
@@ -374,14 +374,14 @@ class SentJob(ClaudeRun):
         # As an older version could leave one: sent, and back among the jobs waiting on a run.
         waiting = self.add(source_id="2", status="shortlisted", priority=1)
         self.conn.execute("UPDATE jobs SET status = 'shortlisted', priority = 1 WHERE id = ?", (self.job,))
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG)["to_tailor"]], [waiting])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG)["to_tailor"]], [waiting])
         with self.assertRaisesRegex(ValueError, "was sent on"):
-            cli.apply_triage(self.conn, self.job, "skip", "Not a fit")
+            pipeline.apply_triage(self.conn, self.job, "skip", "Not a fit")
         with mock.patch.object(daily, "_ask", side_effect=AssertionError("Claude was asked to rewrite a sent application")):
             self.assertFalse(daily.tailor(self.conn, CFG, self.job, "claude", deadline=float("inf")))
         fresh = self.add(source_id="3")
         self.conn.execute("UPDATE jobs SET status = 'new' WHERE id = ?", (self.job,))
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG)["to_triage"]], [fresh])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG)["to_triage"]], [fresh])
 
     def test_the_queue_names_only_failing_sources_still_watched(self):
         # The morning briefing names the queue's failing sources, so it leaves the same ones out.
@@ -390,7 +390,7 @@ class SentJob(ClaudeRun):
             self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) "
                               "VALUES (?, ?, ?, ?, 'HTTPError: 503', 1)", (key, company, ts, ts))
         # The Workday board was taken off the watchlist, so nothing reads it again, and its last error would stay for good.
-        failing = cli.queue(self.conn, CFG)["failing"]
+        failing = pipeline.queue(self.conn, CFG)["failing"]
         self.assertEqual(sorted(row["source_key"] for row in failing), ["greenhouse:anthropic", "inbox:imap"])
         self.assertEqual(set(failing[0]), {"company", "source_key", "last_error"})
 
@@ -413,7 +413,7 @@ class SentJob(ClaudeRun):
         late = "2026-11-09T02:08:21+00:00"  # The evening of the 8th, in the Americas.
         self.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (late, self.job))
         local = datetime.fromisoformat(late).astimezone().date().isoformat()
-        self.assertIn(f"Applied on {local},", cli.finish_job(self.conn, CFG, self.job)["errors"][0])
+        self.assertIn(f"Applied on {local},", pipeline.finish_job(self.conn, CFG, self.job)["errors"][0])
 
 
 class Arguments(unittest.TestCase):
@@ -509,10 +509,10 @@ class Database(unittest.TestCase):
 
 class FolderNames(unittest.TestCase):
     def test_accents_are_folded_and_a_name_with_no_latin_letters_keeps_its_own(self):
-        self.assertEqual(cli._slug("Acmé Robotics", 3), "acme-robotics")
-        self.assertEqual(cli._slug("Société Générale, Zürich"), "societe-generale-zurich")
-        self.assertEqual(cli._slug("李雷 机器人"), "李雷-机器人")
-        self.assertEqual(cli._slug("Firmware Engineer II"), "firmware-engineer-ii")
+        self.assertEqual(pipeline.slug("Acmé Robotics", 3), "acme-robotics")
+        self.assertEqual(pipeline.slug("Société Générale, Zürich"), "societe-generale-zurich")
+        self.assertEqual(pipeline.slug("李雷 机器人"), "李雷-机器人")
+        self.assertEqual(pipeline.slug("Firmware Engineer II"), "firmware-engineer-ii")
 
 
 class Bytes(io.TextIOWrapper):

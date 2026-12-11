@@ -16,7 +16,7 @@ import tomllib
 from contextlib import closing
 from typing import Any
 
-from . import claude_code, confirm, deadline, discover, doctor, inbox, localtax, mail, outlook, profile, relocate, settings, store, taxes, tomledit
+from . import claude_code, confirm, deadline, discover, doctor, inbox, localtax, mail, outlook, profile, relocate, settings, store, taxes, tomledit, util
 
 CLAUDE_DEFAULT = "Claude Code's default"
 # Claude Code is asked whether it's signed in at most this often, since asking starts it.
@@ -184,7 +184,7 @@ def _in_use(cfg: dict[str, Any], field: dict[str, Any]) -> Any:
 
 def _version(cfg: dict[str, Any]) -> str:
     held = {name: _held(cfg, field) for name, field in FIELDS.items()}
-    return hashlib.sha256(json.dumps(held, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return util.version(held)
 
 
 def view() -> dict[str, Any]:

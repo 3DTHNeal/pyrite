@@ -23,7 +23,6 @@ import re
 import threading
 import time
 import urllib.error
-import urllib.request
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -34,9 +33,8 @@ from typing import Any
 # Government files over https, and Python's parser resolves no entities, so the standard library's will do.
 from xml.etree import ElementTree
 
-from . import store
+from . import net, store, util
 from .score import US_STATES
-from .sources import USER_AGENT
 
 BEA = "https://apps.bea.gov/regional/zip/{table}.zip"
 BEA_ABOUT = "https://www.bea.gov/data/prices-inflation/regional-price-parities-state-and-metro-area"
@@ -108,11 +106,8 @@ def path() -> Path:
 
 def _download(url: str) -> bytes:
     host = url.split("/")[2]
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            body: bytes = response.read()
-            return body
+        return net.fetch(url, max_bytes=net.MAX_DATA_FILE, timeout=TIMEOUT).body
     except urllib.error.HTTPError as err:
         err.close()
         raise Unavailable(f"{host} answered {err.code}.") from err
@@ -225,10 +220,7 @@ def build(fetch: Callable[[str], bytes] | None = None) -> dict[str, Any]:
 
 
 def _write(file: Path, found: dict[str, Any]) -> None:
-    file.parent.mkdir(parents=True, exist_ok=True)
-    temporary = file.with_name(file.name + ".tmp")
-    temporary.write_text(json.dumps(found, indent=0), encoding="utf-8")
-    temporary.replace(file)
+    util.write_atomic(file, json.dumps(found, indent=0))
 
 
 def refresh() -> dict[str, Any]:
@@ -402,10 +394,6 @@ def find(location: str) -> Found | None:
     return next((f for f in placed if f.area.kind == "metro"), placed[0] if placed else None)
 
 
-def _plain(name: str) -> str:
-    return re.sub(r"\s+(msa|metropolitan statistical area|\(metropolitan statistical area\))$", "", " ".join(name.lower().split()))
-
-
 def find_metro(wanted: str) -> Area | None:
     """A metro area by its name as BEA or the BLS writes it ("Madison, WI" or "Madison, WI MSA"), the start of that
     name, its CBSA code, or a principal city and state ("Sunnyvale, CA")."""
@@ -416,9 +404,9 @@ def find_metro(wanted: str) -> Area | None:
         digits = code.group(1)
         found = [area for c, area in metros_by_code.items() if c == digits or (len(digits) == 4 and c.startswith(digits))]
         return found[0] if len(found) == 1 else None
-    plain = _plain(wanted)
-    exact = [area for area in metros_by_code.values() if _plain(area.name) == plain]
-    starts = exact or [area for area in metros_by_code.values() if _plain(area.name).startswith(plain)]
+    plain = util.plain_metro_name(wanted)
+    exact = [area for area in metros_by_code.values() if util.plain_metro_name(area.name) == plain]
+    starts = exact or [area for area in metros_by_code.values() if util.plain_metro_name(area.name).startswith(plain)]
     if len(starts) == 1:
         return starts[0]
     placed = find(wanted)

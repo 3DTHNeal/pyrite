@@ -9,7 +9,7 @@ from pathlib import Path
 
 from support import CFG, Base
 
-from pyrite import culture, daily, server, store
+from pyrite import claude_code, culture, daily, server, store
 
 SOURCES = [
     {"id": 1, "title": "Memo sets rating curve", "publisher": "Gazette", "url": "https://www.example-news.com/acme-curve/", "date": "2026-05-01"},
@@ -49,7 +49,7 @@ class Research(Base):
         self.job = self.add(company="Acme, Inc.", title="Staff Firmware Engineer", url="https://boards.example.com/acme/jobs/42?src=feed")
 
     def research(self, final=None, seen=SEARCH_RESULT):
-        with mock.patch.object(culture.claude_code, "run_process", return_value=stream(answer() if final is None else final, seen)) as ran:
+        with mock.patch.object(claude_code, "run_process", return_value=stream(answer() if final is None else final, seen)) as ran:
             report = culture.run(self.conn, CFG, self.job, claude="claude")
         return report, ran
 
@@ -103,9 +103,9 @@ class Research(Base):
         self.assertEqual(len(status["report"]["sections"]), 2)
 
     def test_the_button_starts_it_in_the_background_once(self):
-        with mock.patch.object(culture, "find_claude", return_value="claude"), \
-                mock.patch.object(culture.claude_code, "signed_in", return_value=True), \
-                mock.patch.object(culture.subprocess, "Popen") as popen:
+        with mock.patch.object(claude_code, "find_claude", return_value="claude"), \
+                mock.patch.object(claude_code, "signed_in", return_value=True), \
+                mock.patch.object(claude_code.subprocess, "Popen") as popen:
             culture.start(self.conn, self.job)
             with self.assertRaisesRegex(ValueError, "already"):
                 culture.start(self.conn, self.job)

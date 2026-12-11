@@ -1,0 +1,140 @@
+"""Postings you add yourself, and finding one already tracked.
+
+The dashboard's Add a posting form and `pyrite add` both come here, so a posting goes in the same way from either: at the
+front of the line, scored in full, and never twice under the same link.
+"""
+import hashlib
+import json
+from typing import Any
+from urllib.parse import urlparse
+
+from . import discover, store, tracking, words
+from . import score as scoring
+from .sources import find_comp
+from .store import log_event, now
+
+MAX_NAME = 200  # A company, title or location you add by hand.
+
+
+def safe_url(url: str) -> str:
+    url = (url or "").strip()
+    return url if urlparse(url).scheme in ("http", "https") else ""
+
+
+def _same_posting(url: str) -> str:
+    """A link in the form two copies of it share: no fragment, no trailing slash, and the host in lower case."""
+    parts = urlparse(url.strip())
+    return f"{parts.netloc.lower()}{parts.path.rstrip('/')}?{parts.query}" if parts.netloc else ""
+
+
+def tracked_by_url(conn, url: str):
+    """The job already tracked at this link, whoever found it, or None. Two postings can share a title, but not a link."""
+    wanted = _same_posting(safe_url(url))
+    if not wanted:
+        return None
+    rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' ORDER BY id").fetchall()
+    return next((row for row in rows if _same_posting(row["url"]) == wanted), None)
+
+
+def tracked_by_role(conn, company: str, title: str):
+    """The newest job already tracked with this company and title, in any status, or None. Titles are compared as the
+    sweep compares a repost's. Another link to the same role, such as an aggregator's copy of a board's posting, would
+    otherwise go in as a second job at the front of the line, to be tailored, and maybe sent, a second time."""
+    wanted = discover.norm_title(title)
+    rows = conn.execute("SELECT id, company, title, status FROM jobs WHERE lower(trim(company)) = lower(?) ORDER BY id DESC",
+                        (company.strip(),)).fetchall()
+    return next((row for row in rows if discover.norm_title(row["title"]) == wanted), None)
+
+
+class SameRole(ValueError):
+    """A posting being added has the company and title of a job already tracked, and wasn't asked for anyway. Another
+    place or another team can be another opening, so it's a question for you, not a refusal."""
+
+    def __init__(self, job) -> None:
+        super().__init__(f"You already have {job['company']}: {job['title']}, as job {job['id']} ({words.status_name(job['status'])}).")
+        self.job = job
+
+
+def add_manual_job(conn, cfg, company, title, url="", location="", description="", anyway=False) -> int:
+    """A posting you found yourself always goes in, whatever the filters think, at the front of the line. One already
+    tracked at the same link isn't added twice: that job's number comes back instead. Without a link, the same company,
+    title, place and text is the same posting. Another link, place or text with a company and title already tracked
+    raises SameRole unless `anyway`, since it may be the same job listed twice, or may be another opening."""
+    company, title = company.strip(), title.strip()
+    if not company or not title:
+        raise ValueError("Company and title are required.")
+    for label, value in (("Company", company), ("Title", title), ("Location", location.strip())):
+        if len(value) > MAX_NAME:
+            raise ValueError(f"{label} is over {MAX_NAME} characters. Shorten it, and paste the rest into the description.")
+    url = safe_url(url)
+    known = tracked_by_url(conn, url)
+    if known:
+        return known["id"]
+    text = hashlib.sha1(description.encode(), usedforsecurity=False).hexdigest()
+    source_id = hashlib.sha1(f"{company}|{title}|{url}|{location}|{text}".encode(), usedforsecurity=False).hexdigest()[:16]
+    existing = conn.execute(
+        """SELECT id FROM jobs WHERE source_key = 'manual' AND (source_id = ?
+               OR (company = ? AND title = ? AND url = ? AND location = ? AND description = ?))""",
+        (source_id, company, title, url, location, description),
+    ).fetchone()
+    if existing:
+        return existing["id"]
+    same = tracked_by_role(conn, company, title)
+    if same and not anyway:
+        raise SameRole(same)
+    # Scored in full even where a filter would refuse it, so the score says how it compares rather than a flat 0.
+    verdict = scoring.evaluate(title, location, "", description, cfg, company, added=True)
+    ts = now()
+    cursor = conn.execute(
+        f"""INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,
+               first_seen, last_seen, score, score_reasons, track, flags, status, status_changed_at, priority)
+           VALUES ({store.NEW_JOB_ID}, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
+        (source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
+         verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK,
+         json.dumps(verdict.flags), ts),
+    )
+    # Added beside a job with the same company and title, its timeline says which, so the two are easy to tell apart.
+    log_event(conn, cursor.lastrowid, "found", f"Added by you, beside job {same['id']}, which has the same company and title"
+              if same else "Added by you")
+    return cursor.lastrowid
+
+
+def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
+    """The Add a posting form: a posting you found, or with a day applied, one you've already sent, and with an outcome,
+    an earlier application and what came of it, as `profile/seed.toml` has them. Nothing is added unless all of it
+    goes in. Answers the job's number, with `existing` and its status for one already tracked at that link, or `same`
+    for a company and title already tracked, which the form asks about before adding."""
+    applied_on, outcome = str(body.get("applied_on") or ""), str(body.get("outcome") or "")
+    if outcome and not applied_on:
+        raise ValueError("An outcome goes with the day you applied. Give that day too.")
+    if outcome and outcome not in tracking.OUTCOMES:
+        raise ValueError("Pick one of the outcomes listed.")
+    if applied_on:
+        tracking.past_day(applied_on, "The day you applied")
+    known = tracked_by_url(conn, str(body.get("url", "")))
+    newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
+    conn.execute("SAVEPOINT add_posting")
+    try:
+        job_id = add_manual_job(
+            conn, cfg, str(body.get("company", "")), str(body.get("title", "")),
+            str(body.get("url", "")), str(body.get("location", "")), str(body.get("description", "")),
+            anyway=body.get("anyway") is True,
+        )
+        # Only a job this added: one already tracked is yours to mark on its own panel, where Undo can take it back.
+        if applied_on and job_id > newest:
+            follow_up = cfg["run"]["follow_up_days"]
+            tracking.record_applied(conn, job_id, applied_on, "", follow_up)
+            tracking.record_outcome(conn, job_id, outcome or "applied", follow_up)
+    except SameRole as same:
+        conn.execute("ROLLBACK TO add_posting")
+        conn.execute("RELEASE add_posting")
+        # Nothing was added. The form asks whether to open that job or add this one anyway.
+        return {"same": {key: same.job[key] for key in ("id", "company", "title", "status")}}
+    except BaseException:
+        conn.execute("ROLLBACK TO add_posting")
+        conn.execute("RELEASE add_posting")
+        raise
+    conn.execute("RELEASE add_posting")
+    if known:
+        return {"id": job_id, "existing": True, "status": known["status"]}
+    return {"id": job_id}

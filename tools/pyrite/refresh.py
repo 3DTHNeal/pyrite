@@ -18,7 +18,7 @@ from typing import Any
 
 from . import checks, claude_code
 from .claude_code import ClaudeFailed, NoDocument, find_claude
-from .cli import finish_job, write_posting
+from .pipeline import finish_job, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 DRAFT, LETTER, NOTES = "resume.md", "cover-letter.md", "notes.md"

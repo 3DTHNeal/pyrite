@@ -1,0 +1,170 @@
+"""The dashboard's key: a secret only this computer's user can read, which the launcher hands the browser once and the
+browser keeps. Without it, nothing under /api/ or /files/ answers, so another program or another user on this computer,
+or a page a research run was steered to, can't read the search or change it."""
+import contextlib
+import io
+import json
+import stat
+import sys
+import tempfile
+import threading
+import unittest
+import unittest.mock as mock
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import support  # noqa: F401  Points the suite at its throwaway workspace before anything from pyrite loads.
+
+from pyrite import cli, dashkey, launch, server
+
+
+class KeyFile(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(dashkey, "PATH", Path(self.tmp.name) / "conf" / "dashboard-key")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_key_is_made_once_and_kept(self):
+        key = dashkey.get()
+        self.assertGreaterEqual(len(key), 40)
+        self.assertEqual(dashkey.get(), key)
+        self.assertTrue(dashkey.matches(key))
+        self.assertFalse(dashkey.matches(key[:-1] + ("A" if key[-1] != "A" else "B")))
+        self.assertFalse(dashkey.matches(""))
+        self.assertFalse(dashkey.matches(None))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows keeps a file in the user's own profile, readable by them alone.")
+    def test_only_this_user_can_read_it(self):
+        dashkey.get()
+        self.assertEqual(stat.S_IMODE(dashkey.PATH.stat().st_mode), 0o600)
+
+    def test_a_new_key_replaces_the_old_one(self):
+        old = dashkey.get()
+        new = dashkey.new()
+        self.assertNotEqual(old, new)
+        self.assertEqual(dashkey.get(), new)
+        self.assertFalse(dashkey.matches(old))
+
+    def test_a_damaged_file_is_replaced_by_a_good_key(self):
+        dashkey.PATH.parent.mkdir(parents=True)
+        dashkey.PATH.write_text("short\n", encoding="utf-8")
+        self.assertGreaterEqual(len(dashkey.get()), 40)
+
+    def test_the_link_carries_the_key(self):
+        self.assertEqual(dashkey.link("http://127.0.0.1:8787/"), f"http://127.0.0.1:8787/?key={dashkey.get()}")
+
+
+class Locked(server.Handler):
+    """The suite runs its other servers without the key, as support.py says. This one asks for it."""
+    require_key = True
+
+
+class Requests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.patcher = mock.patch.object(dashkey, "PATH", Path(cls.tmp.name) / "dashboard-key")
+        cls.patcher.start()
+        cls.key = dashkey.get()
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Locked)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.patcher.stop()
+        cls.tmp.cleanup()
+
+    def call(self, path, method="GET", headers=None, body=None):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method, headers=headers or {}, data=body)
+        try:
+            with opener.open(request, timeout=5) as resp:
+                return resp.status, resp.read(), resp.headers
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, err.read(), err.headers
+
+    def cookie(self, key=None):
+        return {"Cookie": f"{dashkey.COOKIE}={key or self.key}"}
+
+    def test_the_page_itself_needs_no_key_so_it_can_say_how_to_get_one(self):
+        self.assertEqual(self.call("/")[0], 200)
+        self.assertEqual(self.call("/static/app.js")[0], 200)
+
+    def test_data_and_documents_need_the_key(self):
+        for path in ("/api/state", "/api/alive", "/files/applications/2026-11-acme-principal-robotics-software-engineer/notes.md"):
+            with self.subTest(path):
+                status, body, _ = self.call(path)
+                self.assertEqual(status, 401)
+                self.assertTrue(json.loads(body)["key_needed"])
+                self.assertEqual(self.call(path, headers=self.cookie("wrong"))[0], 401)
+        self.assertEqual(self.call("/api/alive", headers=self.cookie())[0], 200)
+
+    def test_a_change_needs_the_key(self):
+        status, _, _ = self.call("/api/jobs", "POST", {"Content-Type": "application/json"}, b"{}")
+        self.assertEqual(status, 401)
+
+    def test_the_launchers_link_gives_the_browser_the_key_to_keep_and_takes_it_out_of_the_address(self):
+        status, _, headers = self.call(f"/?key={self.key}")
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/")
+        cookie = headers["Set-Cookie"]
+        self.assertIn(f"{dashkey.COOKIE}={self.key}", cookie)
+        for part in ("HttpOnly", "SameSite=Strict", "Path=/", "Max-Age="):
+            self.assertIn(part, cookie)
+
+    def test_a_wrong_key_in_the_link_sets_nothing(self):
+        status, _, headers = self.call("/?key=guess")
+        self.assertEqual(status, 200)
+        self.assertIsNone(headers["Set-Cookie"])
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class FrontEnds(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(dashkey, "PATH", Path(self.tmp.name) / "dashboard-key")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_pyrite_open_hands_the_browser_the_key(self):
+        opened = []
+        with mock.patch.object(launch, "answering", return_value=True), contextlib.redirect_stdout(io.StringIO()) as out:
+            launch.open_dashboard(8790, browse=opened.append)
+        self.assertEqual(opened, [f"http://127.0.0.1:8790/?key={dashkey.get()}"])
+        self.assertNotIn(dashkey.get(), out.getvalue())
+
+    def test_pyrite_key_prints_the_link_for_another_device_and_can_make_a_new_one(self):
+        with mock.patch.object(cli, "load_config", return_value={}), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["key"])
+        self.assertIn(f"/?key={dashkey.get()}", out.getvalue())
+        old = dashkey.get()
+        with mock.patch.object(cli, "load_config", return_value={}), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["key", "--new"])
+        self.assertNotEqual(dashkey.get(), old)
+        self.assertIn(dashkey.get(), out.getvalue())
+
+    def test_the_key_lives_outside_the_workspace_where_no_claude_run_can_read_it(self):
+        self.assertFalse(dashkey.DEFAULT_PATH.resolve().is_relative_to(server.ROOT.resolve()))
+        self.assertTrue(str(dashkey.DEFAULT_PATH).startswith(str(Path.home())))
+
+    def test_the_page_says_how_to_get_the_key(self):
+        text = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("key_needed", text)
+        self.assertIn("pyrite open", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

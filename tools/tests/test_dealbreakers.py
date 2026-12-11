@@ -10,7 +10,7 @@ from pathlib import Path
 
 from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import cli, dealbreakers, profile, server, settings, store, words
+from pyrite import dealbreakers, pipeline, profile, server, settings, store, words
 
 
 def with_rules(**rules):
@@ -116,32 +116,32 @@ class Queue(Base):
         cfg = with_rules(companies=["Initech"])
         kept = self.add(source_id="1", company="Acme", score=60)
         held = self.add(source_id="2", company="Initech Controls", score=90)
-        found = cli.queue(self.conn, cfg)
+        found = pipeline.queue(self.conn, cfg)
         self.assertEqual((self.ids(found["to_triage"]), found["held"]), ([kept], [held]))
         self.conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (held,))
-        found = cli.queue(self.conn, cfg)
+        found = pipeline.queue(self.conn, cfg)
         self.assertEqual((self.ids(found["to_triage"]), found["held"]), ([held, kept], []))
 
     def test_a_dealbreaker_leaves_a_draft_out_of_the_line_and_being_tailored_says_why(self):
         cfg = with_rules(words=["commission only"])
         good = self.add(source_id="1", status="shortlisted", score=90, fit="good")
         held = self.add(source_id="2", status="shortlisted", score=95, fit="strong", description="Pay is commission only.")
-        found = cli.queue(self.conn, cfg, limit=100)
+        found = pipeline.queue(self.conn, cfg, limit=100)
         self.assertEqual((self.ids(found["to_tailor"]), found["held"]), ([good], [held]))
         jobs = {job["id"]: job for job in server.build_state(self.conn, cfg)["jobs"]}
         self.assertEqual((jobs[held]["queue_place"], jobs[held]["queue_skip"]), (None, "dealbreaker"))
         self.assertEqual(jobs[held]["dealbreakers"], [{"rule": "words", "label": "Says “commission only”"}])
         # Picked, it goes to the front of the line, with its dealbreakers still on it for the page to show overridden.
         self.conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (held,))
-        self.assertEqual(self.ids(cli.queue(self.conn, cfg, limit=100)["to_tailor"]), [held, good])
+        self.assertEqual(self.ids(pipeline.queue(self.conn, cfg, limit=100)["to_tailor"]), [held, good])
         self.assertTrue(server.build_state(self.conn, cfg)["jobs"][0]["dealbreakers"])
 
     def test_tailor_these_now_takes_stretch_fits_but_not_held_ones(self):
         cfg = with_rules(companies=["Initech"])
         kept = self.add(source_id="1", status="shortlisted", score=90, fit="stretch")
         held = self.add(source_id="2", company="Initech", status="shortlisted", score=90, fit="stretch")
-        self.assertEqual(cli.queue(self.conn, cfg, limit=100)["to_tailor"], [])
-        found = cli.queue(self.conn, cfg, limit=100, stretch=True)
+        self.assertEqual(pipeline.queue(self.conn, cfg, limit=100)["to_tailor"], [])
+        found = pipeline.queue(self.conn, cfg, limit=100, stretch=True)
         self.assertEqual((self.ids(found["to_tailor"]), found["held"]), ([kept], [held]))
         jobs = {job["id"]: job for job in server.build_state(self.conn, cfg)["jobs"]}
         self.assertEqual((jobs[kept]["queue_skip"], jobs[held]["queue_skip"]), ("stretch", "dealbreaker"))

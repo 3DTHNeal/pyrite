@@ -10,7 +10,7 @@ from unittest import mock
 
 from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
 
-from pyrite import cli, daily, deadline, discover, pay, server, signals, skillage, sources, store
+from pyrite import daily, deadline, discover, pay, pipeline, server, signals, skillage, sources, store
 
 TODAY = date(2026, 11, 8)
 
@@ -109,16 +109,16 @@ class ExpiredJobs(Base):
         best = self.add(source_id="1", score=90, description="Plenty of time.")
         closing = self.add(source_id="2", score=50, description=self.posting(3))
         self.add(source_id="3", score=95, description=self.posting(-1))
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG)["to_triage"]], [closing, best])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG)["to_triage"]], [closing, best])
 
     def test_the_queue_doesnt_judge_a_job_paying_too_little_for_the_role_unless_you_picked_it(self):
         for n in range(6):
             self.add(source_id=f"peer{n}", status="passed", track="AI systems", title="Staff AI Engineer", comp="$240,000 - $280,000")
         fair = self.add(source_id="1", track="AI systems", title="Staff AI Engineer", comp="$230,000 - $270,000")
         low = self.add(source_id="2", track="AI systems", title="Staff AI Engineer", comp="$120,000 - $150,000")
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG)["to_triage"]], [fair])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG)["to_triage"]], [fair])
         self.conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (low,))
-        self.assertEqual([job["id"] for job in cli.queue(self.conn, CFG)["to_triage"]], [low, fair])
+        self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG)["to_triage"]], [low, fair])
 
 
 class Pay(unittest.TestCase):

@@ -184,7 +184,7 @@ def start(conn, kind: str) -> None:
             raise ValueError(sign_in_help(claude))
     task_id = begin(conn, kind)
     try:
-        claude_code.spawn_worker("task", task_id, ROOT)
+        claude_code.spawn_worker("task", task_id, cwd=ROOT)
     except OSError as err:
         _finish(conn, task_id, False, f"Couldn't start: {err}")
         raise ValueError(f"Couldn't start the {LABELS[kind]}: {err}") from err
@@ -218,7 +218,7 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         if kind == SWEEP:
             said = _sweep(conn, cfg, task_id)
         else:
-            from . import daily  # Here, because daily needs cli and cli offers this module's commands.
+            from . import daily  # Here, because daily needs pipeline, and through it much of the package.
 
             work = daily.tailor_batch if kind == TAILOR else daily.run
             said = work(conn, cfg, lambda text: progress(conn, task_id, text))
