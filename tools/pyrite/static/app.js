@@ -2742,6 +2742,8 @@ function toastClear() {
   box.style.bottom = top > 0 && top < window.innerHeight ? `${window.innerHeight - top + 12}px` : "";
 }
 
+// A toast with `undo` offers Undo for ten seconds. An Undo that's refused, such as one a change since has made stale,
+// says why in its place.
 function toast(text, undo) {
   const box = $("toast");
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
@@ -2749,7 +2751,7 @@ function toast(text, undo) {
     try {
       await undo();
     } catch (err) {
-      runError = err.message;
+      toast(`Couldn't undo that: ${err.message}`);
     }
     await refresh();
   } }, "Undo") : null);

@@ -378,10 +378,15 @@ class ReviewFindings(Base):
         server.apply_action(self.conn, job, {"action": "undo"}, CFG)
         self.assertEqual(store.get_job(self.conn, job)["status"], "passed")
 
-    def test_a_button_that_changed_nothing_clears_an_older_undo(self):
+    def test_a_button_that_changed_nothing_leaves_the_older_undo_as_it_was(self):
+        # The change before it is still the last one, so Undo takes that back, and only that (#302).
         job = self.add(status="shortlisted", priority=0)
         server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        kept = store.get_job(self.conn, job)["undo"]
         server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["undo"], kept)
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["priority"], 0)
         with self.assertRaisesRegex(ValueError, "Nothing to undo"):
             server.apply_action(self.conn, job, {"action": "undo"}, CFG)
 
@@ -549,6 +554,17 @@ class JobActionFindings(Base):
         self.assertEqual(again, {"id": first["id"], "existing": True, "status": "new"})
         # As for one at a link already tracked, it's marked on its own panel, where Undo can take it back.
         self.assertIsNone(store.get_job(self.conn, first["id"])["applied_at"])
+
+    def test_a_press_that_changes_nothing_leaves_undo_for_the_one_that_did(self):
+        # A stale second tab's I applied changes nothing, so the first tab's Undo still takes its own back.
+        job = self.add(status="ready")
+        self.act(job, action="status", status="applied")
+        self.act(job, action="status", status="applied")
+        self.act(job, action="undo")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "ready")
+        # An Undo refused after all says why where it was pressed, not only behind the status line.
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("toast(`Couldn't undo that: ${err.message}`);", script)
 
     def test_an_action_that_isnt_text_is_refused(self):
         job = self.add()

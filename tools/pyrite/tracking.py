@@ -218,8 +218,8 @@ def keep_undo(conn, job_id: int, before: dict[str, Any]) -> None:
     """Keep what `before_change` saw, if the button changed the job, along with the status it left it at."""
     job = get_job(conn, job_id)
     if all(job[key] == value for key, value in before["fields"].items()):
-        # Nothing moved, so an older change is no longer the last one, and Undo mustn't take that back instead.
-        conn.execute("UPDATE jobs SET undo = NULL WHERE id = ?", (job_id,))
+        # Nothing moved, as when a stale second tab presses what the first already did, so the last change is still
+        # the one Undo takes back, and the tab that made it can still undo it.
         return
     after = {key: job[key] for key in UNDO_FIELDS}
     conn.execute("UPDATE jobs SET undo = ? WHERE id = ?", (json.dumps({**before, "after": after, "to": job["status"]}), job_id))
