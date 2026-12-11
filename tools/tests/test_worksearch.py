@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
-from support import Base
+from support import Base, local_noon
 
 from pyrite import cli, outlook, server, settings, store, worksearch
 
@@ -27,11 +27,6 @@ THURSDAY = date(2026, 11, 19)  # In the week of Sunday, November 15, two days be
 
 def config(**rule):
     return {"location": {}, "work_search": {**RULE, **rule}}
-
-
-def noon(day: str) -> str:
-    """A stored time on that day, wherever the tests run."""
-    return f"{day}T12:00:00+00:00"
 
 
 class Rule(unittest.TestCase):
@@ -87,12 +82,12 @@ class Rule(unittest.TestCase):
 
 class Activities(Base):
     def applied(self, day: str, company="Acme", **kw):
-        return self.add(company=company, status="applied", applied_at=noon(day), url="https://jobs.example/1", **kw)
+        return self.add(company=company, status="applied", applied_at=local_noon(day), url="https://jobs.example/1", **kw)
 
     def test_an_application_sent_counts_by_itself(self):
         job = self.applied("2026-11-03")
         manual = self.add(company="Initech", source_key="manual", source_id="2", status="interviewing",
-                          applied_at=noon("2026-11-04"), interview_at=noon("2026-11-10"))
+                          applied_at=local_noon("2026-11-04"), interview_at=local_noon("2026-11-10"))
         found = {item["id"]: item for item in worksearch.activities(self.conn)}
         sent = found[f"applied-{job}"]
         self.assertEqual((sent["kind"], sent["day"], sent["employer"], sent["method"], sent["contact"], sent["result"]),
@@ -183,10 +178,10 @@ class Activities(Base):
             worksearch.remove(self.conn, name, undo=True)
 
     def test_an_interview_taken_off_leaves_one_on_another_day(self):
-        job = self.add(company="Initech", status="interviewing", applied_at=noon("2026-11-04"), interview_at=noon("2026-11-10"))
+        job = self.add(company="Initech", status="interviewing", applied_at=local_noon("2026-11-04"), interview_at=local_noon("2026-11-10"))
         worksearch.remove(self.conn, f"interview-{job}")
         self.assertEqual([item["kind"] for item in worksearch.activities(self.conn)], ["application"])
-        self.conn.execute("UPDATE jobs SET interview_at = ? WHERE id = ?", (noon("2026-11-17"), job))
+        self.conn.execute("UPDATE jobs SET interview_at = ? WHERE id = ?", (local_noon("2026-11-17"), job))
         self.assertEqual([(item["kind"], item["day"]) for item in worksearch.activities(self.conn)],
                          [("application", date(2026, 11, 4)), ("interview", date(2026, 11, 17))])
 
@@ -213,7 +208,7 @@ class Weeks(Base):
         return worksearch.add(self.conn, {"day": day, "kind": kind, "employer": employer}, today=THURSDAY)["id"]
 
     def test_each_week_from_the_claim_is_counted_against_the_rule(self):
-        self.add(status="applied", applied_at=noon("2026-11-02"))
+        self.add(status="applied", applied_at=local_noon("2026-11-02"))
         self.log("2026-11-03", "job_fair")
         self.log("2026-11-04", "workshop")
         self.log("2026-11-09")
@@ -322,7 +317,7 @@ class Reminders(Base):
 
 class Record(Base):
     def test_the_record_is_a_spreadsheet_oldest_first_that_runs_no_formula(self):
-        self.add(company="=HYPERLINK(\"https://evil.test\")", status="applied", applied_at=noon("2026-11-12"))
+        self.add(company="=HYPERLINK(\"https://evil.test\")", status="applied", applied_at=local_noon("2026-11-12"))
         worksearch.add(self.conn, {"day": "2026-11-03", "kind": "job_fair", "employer": "County tech job fair",
                                    "note": "-3 resumes left"}, today=THURSDAY)
         rows = list(csv.reader(io.StringIO(worksearch.csv_text(self.conn, config(), THURSDAY))))

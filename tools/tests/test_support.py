@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 from support import CODE_ROOT  # Points Pyrite at a throwaway workspace before it loads.
@@ -45,6 +46,30 @@ class TestTimeLimit(unittest.TestCase):
 
         self.assertGreater(support.TEST_LIMIT_SECONDS, 60)
         self.assertLessEqual(support.TEST_LIMIT_SECONDS, 10 * 60)
+
+
+# Tests that stamp a time on a day and read back the day. CI runs in UTC, where both are the same day.
+STAMP_DAYS = ["test_worksearch.Activities", "test_post_quality.FreshnessSignals", "test_outcomes.FromTheDatabase"]
+
+
+@unittest.skipUnless(hasattr(time, "tzset"), "Only POSIX can change the time zone of a running Python.")
+class FarFromUTC(unittest.TestCase):
+    # In POSIX's spelling, which needs no time zone database: XST-14 is 14 hours east of UTC, where noon in UTC is
+    # tomorrow's 2 a.m., and YST11 is 11 hours west.
+    ZONES = ("XST-14", "YST11")
+
+    def test_tests_that_stamp_days_pass_far_from_utc(self):
+        for zone in self.ZONES:
+            result = unittest.TestResult()
+            try:
+                with mock.patch.dict(os.environ, {"TZ": zone}):
+                    time.tzset()
+                    unittest.defaultTestLoader.loadTestsFromNames(STAMP_DAYS).run(result)
+            finally:
+                time.tzset()
+            with self.subTest(zone):
+                self.assertGreater(result.testsRun, 10)
+                self.assertEqual([f"{test.id()}\n{trace}" for test, trace in result.failures + result.errors], [])
 
 
 if __name__ == "__main__":

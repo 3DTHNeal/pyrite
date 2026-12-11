@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from support import CFG, Base  # Also sets up the throwaway workspace every path points into.
+from support import CFG, Base, local_noon  # Also sets up the throwaway workspace every path points into.
 
 from pyrite import daily, outcomes, server, signals, store
 
@@ -22,7 +22,7 @@ NOTES = """# Acme - Staff Firmware Engineer
 
 
 def day(days_ago: int) -> str:
-    return f"{date.today() - timedelta(days=days_ago):%Y-%m-%d}T12:00:00+00:00"
+    return local_noon(date.today() - timedelta(days=days_ago))
 
 
 class Employer(unittest.TestCase):
