@@ -2,8 +2,12 @@
 import contextlib
 import io
 import json
+import os
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import unittest.mock as mock
 from datetime import UTC, datetime, timedelta
@@ -468,6 +472,76 @@ class RunLimits(ClaudeRun):
                 ask()
         killpg.assert_called_once_with(4242, 9)
         self.assertTrue(made[1].kw["start_new_session"])
+
+    def test_stopping_pyrite_mid_run_ends_everything_the_run_started(self):
+        killed = []
+
+        class Process:
+            """A run going when Ctrl+C, or a signal turned into an exception, stops Pyrite."""
+            pid = 4242
+
+            def __init__(self, cmd, **kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def communicate(self, input=None, timeout=None):
+                raise KeyboardInterrupt
+
+            def kill(self):
+                killed.append(self.pid)
+
+        with mock.patch.object(claude_code.subprocess, "Popen", Process), \
+                mock.patch.object(claude_code.subprocess, "run") as run, \
+                mock.patch.object(claude_code, "sys", SimpleNamespace(platform="win32")), \
+                self.assertRaises(KeyboardInterrupt):
+            claude_code.run_process(["claude.cmd", "-p"], "Write it.", self.root, 90)
+        self.assertEqual(run.call_args.args[0], ["taskkill", "/T", "/F", "/PID", "4242"])
+        self.assertEqual(killed, [4242])
+
+    @unittest.skipIf(sys.platform == "win32", "a signal sent with kill, as systemd or launchd stops a run")
+    def test_a_terminated_run_ends_the_claude_it_started(self):
+        # A real Pyrite process with the handlers `pyrite run` sets, running a stand-in Claude that leaves a child of
+        # its own going, as Claude Code's node does. Terminating Pyrite must end both, not leave them running alone.
+        def end(pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+        with tempfile.TemporaryDirectory() as scratch:
+            pidfile = Path(scratch) / "child.pid"
+            script = ("import sys; from pathlib import Path; from pyrite import claude_code, cli; cli.stop_on_signals(); "
+                      "claude_code.run_process(['sh', '-c', 'sleep 300 & echo $! > \"$0\"; wait', sys.argv[1]], '', Path('.'), 600)")
+            pyrite = subprocess.Popen([sys.executable, "-c", script, str(pidfile)], cwd=support.CODE_ROOT / "tools",
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                for _ in range(200):
+                    if pidfile.exists() and pidfile.read_text().strip():
+                        break
+                    time.sleep(0.05)
+                child = int(pidfile.read_text())
+                self.addCleanup(end, child)  # Should the test fail, it leaves nothing running.
+                pyrite.send_signal(signal.SIGTERM)
+                self.assertEqual(pyrite.wait(timeout=30), 128 + signal.SIGTERM, pyrite.stderr.read() if pyrite.stderr else "")
+            finally:
+                pyrite.kill()
+                pyrite.wait()
+                if pyrite.stderr:
+                    pyrite.stderr.close()
+            for _ in range(100):
+                try:
+                    os.kill(child, 0)
+                except ProcessLookupError:
+                    break
+                stat = Path(f"/proc/{child}/stat")
+                if stat.is_file() and stat.read_text().rsplit(")", 1)[-1].split()[0] == "Z":
+                    break  # Ended, and waiting only to be reaped, which a container's first process may never do.
+                time.sleep(0.05)
+            else:
+                self.fail("The stand-in Claude's child was left running.")
 
 
 class HandedBack(unittest.TestCase):
@@ -1200,6 +1274,55 @@ class RunsYouStart(Base):
         self.conn.execute("UPDATE tasks SET updated_at = '2026-01-01T00:00:00+00:00'")
         self.assertEqual(self.state(tasks.SWEEP)["state"], "failed")
         tasks.begin(self.conn, tasks.SWEEP)
+
+    def test_a_run_stopped_by_ctrl_c_or_a_signal_is_marked_stopped_at_once(self):
+        for stop in (KeyboardInterrupt(), SystemExit(143)):
+            with self.subTest(stop), mock.patch.object(daily, "run", side_effect=stop):
+                task = tasks.begin(self.conn, tasks.CLAUDE)
+                with self.assertRaises(type(stop)):
+                    tasks.run(self.conn, CFG, task)
+                state = self.state(tasks.CLAUDE)
+                self.assertEqual((state["state"], state["detail"]), ("failed", tasks.STOPPED))
+        tasks.begin(self.conn, tasks.CLAUDE)  # Nothing is left looking as if it's still going.
+
+    def going_quiet_since(self, pid, minutes):
+        task = tasks.begin(self.conn, tasks.CLAUDE)
+        ts = (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        self.conn.execute("UPDATE tasks SET pid = ?, updated_at = ? WHERE id = ?", (pid, ts, task))
+        self.conn.commit()
+        return task
+
+    def dead_pid(self):
+        process = subprocess.Popen([sys.executable, "-c", ""])
+        process.wait()
+        return process.pid
+
+    def test_a_run_whose_worker_is_still_going_counts_as_running_after_a_long_sleep(self):
+        # A laptop that slept mid-run wakes to a run that's been quiet for longer than any step, and is still going.
+        with mock.patch.object(tasks.launch, "command_line", return_value="python tools/pyrite.py task 7 --worker"):
+            self.going_quiet_since(os.getpid(), 60)
+            self.assertEqual(self.state(tasks.CLAUDE)["state"], "running")
+            with self.assertRaisesRegex(ValueError, "already going"):
+                tasks.begin(self.conn, tasks.CLAUDE)
+        # Once its process id is some other program's, it's dead.
+        with mock.patch.object(tasks.launch, "command_line", return_value="/usr/bin/vim notes.txt"):
+            self.assertEqual(self.state(tasks.CLAUDE)["state"], "failed")
+
+    def test_a_run_whose_worker_is_gone_is_dead_at_once(self):
+        self.going_quiet_since(self.dead_pid(), 1)
+        state = self.state(tasks.CLAUDE)
+        self.assertEqual((state["state"], state["detail"]), ("failed", tasks.DIED))
+        tasks.begin(self.conn, tasks.CLAUDE)
+
+    def test_a_run_records_the_process_doing_it(self):
+        def look(conn, cfg, report):
+            seen.append(conn.execute("SELECT pid FROM tasks WHERE id = ?", (task,)).fetchone()[0])
+            return "Done."
+        seen = []
+        with mock.patch.object(daily, "run", side_effect=look):
+            task = tasks.begin(self.conn, tasks.CLAUDE)
+            self.assertTrue(tasks.run(self.conn, CFG, task))
+        self.assertEqual([int(pid) for pid in seen], [os.getpid()])
 
     def test_a_tailoring_batch_writes_the_waiting_drafts_and_says_how_it_went(self):
         with mock.patch.object(daily, "tailor_batch", return_value="Tailored 2 of 2 waiting drafts: 2 ready.") as batch:

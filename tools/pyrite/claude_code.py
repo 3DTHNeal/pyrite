@@ -628,6 +628,11 @@ def run_process(cmd: list[str], input: str, cwd: Path, timeout: float,
             except subprocess.TimeoutExpired:
                 pass  # Something outside the tree kept the pipes open. The run is over either way.
             raise err
+        except BaseException:
+            # Pyrite itself was stopped, by Ctrl+C or by a signal cli.stop_on_signals turned into an exception. The run
+            # has a session of its own, so it would go on alone, still writing, unless it's ended here.
+            _kill_tree(process)
+            raise
     return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
 
 

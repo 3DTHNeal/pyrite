@@ -5,28 +5,68 @@ Each runs in its own process, one of each kind at a time, and reports its progre
 drafts, so only one of those two goes at a time.
 """
 import json
+import os
 import sqlite3
+import sys
 from datetime import UTC, datetime
 from typing import Any
 
-from . import backup, claude_code, discover, doctor, mail, notices, store, words
+from . import backup, claude_code, discover, doctor, launch, mail, notices, store, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
 SWEEP, CLAUDE, TAILOR = "sweep", "claude", "tailor"
 LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch"}
 WRITERS = (CLAUDE, TAILOR)  # both write drafts, so they take turns
-# With no word from a run for this long it must have died, for instance when the PC went to sleep or restarted.
+# With no word from a run for this long, and no process of Pyrite's at the id it recorded, it must have died, for
+# instance when the PC restarted.
 # The Claude run and the tailoring batch say what they're doing before every step, and the longest step is one Claude
 # run or one build of the documents (five minutes at most), so their limit is that step with room to spare. A limit
 # for a whole job would let a long tailoring job look dead while it still writes, and a second writer start beside it.
 STEP_MINUTES = claude_code.ASK_MINUTES + 10
 STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES}
 DIED = "The run stopped without finishing."
+STOPPED = "The run was stopped before it finished, and so was the Claude run it had going."
 
 
 def _minutes_since(iso: str) -> float:
     return (datetime.now(UTC) - datetime.fromisoformat(iso)).total_seconds() / 60
+
+
+def _alive(pid: int) -> bool:
+    """Whether a process with this id is running on this computer."""
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return kernel32.GetLastError() == 5  # Access denied: it's there, as someone else's.
+        code = ctypes.c_ulong()
+        try:
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # Someone else's, so it can't be signalled, but it's there.
+    return True
+
+
+def _died(row) -> bool:
+    """Whether a run with no finish has stopped. Its worker's process says, once it has recorded one: gone means dead,
+    even moments after its last word, and still there means still going, even after a laptop slept through an hour of
+    it. Only after a long silence is the process asked what it is, in case its id now belongs to another program."""
+    silent = _minutes_since(row["updated_at"]) > STALE_MINUTES.get(row["kind"], 60)
+    if not row["pid"]:
+        return silent  # Not started yet, or started by an older Pyrite.
+    pid = int(row["pid"])
+    if not _alive(pid):
+        return True
+    return silent and "pyrite" not in launch.command_line(pid).lower()
 
 
 def _problem(row) -> dict[str, Any] | None:
@@ -49,7 +89,7 @@ def latest(conn) -> dict[str, dict[str, Any]]:
         state, detail = "running", row["detail"]
         if row["finished_at"]:
             state = "done" if row["ok"] else "cleared" if row["cleared_at"] else "failed"
-        elif _minutes_since(row["updated_at"]) > STALE_MINUTES.get(row["kind"], 60):
+        elif _died(row):
             state, detail = "failed", DIED
         found[row["kind"]] = {"id": row["id"], "state": state, "started_at": row["started_at"],
                               "finished_at": row["finished_at"], "detail": detail, "problem": _problem(row),
@@ -214,6 +254,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
 def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
     """Do the work of a claimed run, in this process. Returns whether it worked."""
     kind = conn.execute("SELECT kind FROM tasks WHERE id = ?", (task_id,)).fetchone()["kind"]
+    conn.execute("UPDATE tasks SET pid = ? WHERE id = ?", (os.getpid(), task_id))  # So it's told from one that died.
+    conn.commit()
     try:
         if kind == SWEEP:
             said = _sweep(conn, cfg, task_id)
@@ -228,6 +270,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         _finish(conn, task_id, False, f"{err}" if str(err) else type(err).__name__, problem if isinstance(problem, dict) else None)
         notices.after_task(conn, cfg, kind, ok=False)
         return False
+    except (KeyboardInterrupt, SystemExit):  # Stopped, by Ctrl+C or a signal: run_process has ended Claude already.
+        conn.rollback()
+        _finish(conn, task_id, False, STOPPED)
+        raise
     _finish(conn, task_id, True, said)
     notices.after_task(conn, cfg, kind, ok=True)
     if kind == SWEEP:

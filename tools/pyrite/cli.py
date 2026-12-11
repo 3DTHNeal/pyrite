@@ -6,10 +6,12 @@ import functools
 import json
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import textwrap
+import threading
 import tomllib
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -652,16 +654,35 @@ def cmd_prep(args, conn):
         sys.exit(1)
 
 
+def stop_on_signals() -> None:
+    """Have a signal that ends this process, as `kill`, systemd, launchd or a closed terminal send, stop it the way
+    Ctrl+C does: by an exception, so the Claude run it has going is ended with it and its row says it stopped, rather
+    than Claude going on alone and the dashboard saying the run is still going. Only for a run's own process: the
+    dashboard's threads mustn't be stopped this way."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stop)
+
+
 def _run_task(kind: str) -> None:
     """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there."""
     from . import tasks
 
+    stop_on_signals()
     with closing(_open_db()) as conn:
         try:
             task_id = tasks.begin(conn, kind)
         except ValueError as err:
             sys.exit(str(err))
-        ok = tasks.run(conn, load_config(), task_id)
+        try:
+            ok = tasks.run(conn, load_config(), task_id)
+        except KeyboardInterrupt:
+            sys.exit(tasks.STOPPED)
         print(tasks.result(conn, task_id))
     if not ok:
         sys.exit(1)
@@ -811,6 +832,7 @@ def cmd_task(args, conn):
     if not conn.execute("SELECT 1 FROM tasks WHERE id = ?", (args.id,)).fetchone():
         sys.exit(f"No run {args.id}. This is the worker the dashboard's buttons start; `pyrite sweep` and `pyrite run` "
                  "start one here.")
+    stop_on_signals()
     if not tasks.run(conn, load_config(), args.id):
         sys.exit(1)
 
