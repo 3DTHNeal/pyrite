@@ -430,9 +430,13 @@ def _tools_summary() -> tuple[bool, str]:
 
 
 def _workspace_summary() -> tuple[bool, str]:
-    """Whether data/pyrite.db has a recent copy in data/backups, and when the newest was made."""
+    """Whether data/pyrite.db has a recent copy in data/backups, and when the newest was made, or why the pan's daily
+    copy failed, as when the database is damaged."""
     if store.IS_EXAMPLE:
         return True, "The demo's fictional example"
+    failed = backup.daily_failed(store.ROOT)
+    if failed:
+        return False, f"The pan's daily backup failed: {failed.split('. ')[0].rstrip('.')}."
     made = backup.latest(store.ROOT)
     if made is None:
         return False, "No backup here yet"

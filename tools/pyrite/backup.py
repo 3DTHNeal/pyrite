@@ -7,7 +7,7 @@ tab's Workspace and backup section shows where it is and how it's kept, and can 
 import os
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,9 @@ STAMP = "%Y%m%d-%H%M%S-%f"
 PARTIAL_HOURS = 1
 # How long Put back waits on a write that holds the database before it says to try again.
 WAIT = 30
+# Why the pan's latest daily copy failed, kept until a copy is made, since a pan never fails for it. Beside the
+# database rather than among the copies.
+DAILY_FAILED = Path("data") / "daily-backup-failed.txt"
 
 
 def _folder(root: Path) -> Path:
@@ -127,6 +130,7 @@ def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
         raise ValueError(f"data/pyrite.db couldn't be copied: {err}. Nothing was changed.") from err
     finally:
         partial.unlink(missing_ok=True)
+    (root / DAILY_FAILED).unlink(missing_ok=True)
     made = copies(root)
     keep = {"daily": KEEP_DAILY, "auto": KEEP_AUTO}.get(kind, KEEP)
     alike = [copy for copy in made if _kind(copy["name"]) == kind and copy["name"] != spare]
@@ -146,8 +150,22 @@ def daily(root: Path, now: datetime | None = None) -> bool:
     moment = (now or datetime.now()).astimezone()
     if made is not None and moment - made < timedelta(hours=DAILY_HOURS):
         return False
-    make(root, "daily")
+    try:
+        make(root, "daily")
+    except (OSError, ValueError, sqlite3.Error) as err:
+        if root.resolve() != store.EXAMPLE_ROOT:
+            with suppress(OSError):
+                (root / DAILY_FAILED).write_text(str(err), encoding="utf-8")
+        raise
     return True
+
+
+def daily_failed(root: Path) -> str:
+    """Why the pan's latest daily copy failed, or "" if it didn't, or a copy has been made since."""
+    try:
+        return (root / DAILY_FAILED).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def _busy(err: sqlite3.Error) -> bool:

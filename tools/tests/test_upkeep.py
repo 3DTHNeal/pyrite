@@ -16,7 +16,7 @@ from pathlib import Path
 
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 
-from pyrite import backup, cli, discover, launch, server, store, tasks
+from pyrite import backup, cli, discover, launch, profile, server, store, tasks
 
 
 class Workspace(unittest.TestCase):
@@ -235,6 +235,19 @@ class DamagedOrUnfinished(Workspace):
         with self.assertRaisesRegex(ValueError, "damaged"):
             backup.daily(self.root, now=datetime.now() + timedelta(days=2))
         self.assertEqual(self.names(), good)
+
+    def test_a_daily_copy_refused_is_told_in_workspace_and_backup_until_a_copy_is_made(self):
+        # The pan never fails for its daily copy, so without this, a damaged database would go unseen.
+        whole = self.db.read_bytes()
+        damage(self.db)
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            backup.daily(self.root, now=datetime.now() + timedelta(days=2))
+        ok, said = profile._workspace_summary()
+        self.assertFalse(ok)
+        self.assertIn("The pan's daily backup failed: data/pyrite.db is damaged", said)
+        self.db.write_bytes(whole)  # Put back as the summary says, or fixed: the next copy is made, and it's cleared.
+        backup.make(self.root)
+        self.assertEqual(profile._workspace_summary(), (True, f"Last backup {datetime.now():%d %b %Y}"))
 
     def test_a_copy_left_unfinished_long_ago_is_cleared_and_one_being_made_is_left(self):
         folder = self.root / backup.FOLDER
