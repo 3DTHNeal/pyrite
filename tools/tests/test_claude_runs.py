@@ -1423,6 +1423,27 @@ class RunsYouStart(Base):
         with self.assertRaisesRegex(ValueError, "already going"):
             tasks.begin(self.conn, tasks.SWEEP)
 
+    def test_a_pan_that_ended_without_closing_its_record_doesnt_hold_up_the_next(self):
+        # Its row in `runs` left open, as by a pan killed outright, or one stopped before discover.run could close it.
+        def interrupted(**kw):
+            self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
+            self.conn.commit()
+            raise SystemExit(143)
+        discover.run.side_effect = interrupted
+        task = tasks.begin(self.conn, tasks.SWEEP)
+        with self.assertRaises(SystemExit):
+            tasks.run(self.conn, CFG, task)
+        self.assertIsNone(tasks.going(self.conn))
+        task = tasks.begin(self.conn, tasks.SWEEP)
+        # Killed outright: its worker is gone, so the row it left open counts for nothing either.
+        self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
+        self.conn.execute("UPDATE tasks SET pid = ? WHERE id = ?", (self.dead_pid(), task))
+        self.assertIsNone(tasks.going(self.conn))
+        self.assertIsNone(tasks.refusal(self.conn, tasks.SWEEP))
+        # One started after the pan ended is another's, such as `pyrite discover`'s, and still counts.
+        self.conn.execute("UPDATE tasks SET finished_at = '2026-01-01T00:00:00+00:00', ok = 1 WHERE id = ?", (task,))
+        self.assertEqual(tasks.going(self.conn), "pan")
+
     def test_the_buttons_start_a_background_worker(self):
         with mock.patch.object(claude_code.subprocess, "Popen") as popen, \
                 mock.patch.object(tasks, "find_claude", return_value="claude"), \

@@ -128,9 +128,15 @@ def accept_profile_change(conn, task_id: int) -> str:
 
 
 def _scheduled_sweep_running(conn) -> bool:
-    """A sweep started by the timer, which never made a row in `tasks`."""
+    """A sweep with no row in `tasks` of its own, as `pyrite discover` starts. A row in `runs` started while the latest
+    pan in `tasks` went is that pan's, so once that pan has ended, stopped or died, its row counts for nothing, even if
+    it was left open."""
     row = conn.execute("SELECT started_at, finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
-    return bool(row and not row["finished_at"] and _minutes_since(row["started_at"]) < STALE_MINUTES[SWEEP])
+    if not row or row["finished_at"] or _minutes_since(row["started_at"]) >= STALE_MINUTES[SWEEP]:
+        return False
+    pan = latest(conn).get(SWEEP)
+    return not (pan and pan["state"] != "running"
+                and pan["started_at"] <= row["started_at"] <= (pan["finished_at"] or row["started_at"]))
 
 
 def going(conn) -> str | None:
