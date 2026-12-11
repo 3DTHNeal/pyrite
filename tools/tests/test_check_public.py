@@ -100,6 +100,15 @@ class Builtin(unittest.TestCase):
                 self.assertFound(f"call {number} today", "phone")
         self.assertEqual(cp.builtin_findings("call (608)-555-0142 or 608–555–0142"), [])
 
+    def test_phone_numbers_with_unicode_dashes_or_spaced_separators_are_found(self):
+        # A non-breaking hyphen, a figure dash or a minus sign, as a word processor or a paste can leave them, and
+        # separators with spaces around them (#301).
+        for number in ("608\u2011867\u20115309", "608\u2012867\u20125309", "608\u2212867\u22125309", "608 - 867 - 5309",
+                       "608 / 867-5309", "(608) 867 \u2013 5309", "608 \u2014 867 \u2014 5309"):
+            with self.subTest(number):
+                self.assertFound(f"call {number} today", "phone")
+        self.assertEqual(cp.builtin_findings("call 608\u2011555\u20110142 or 608 - 555 - 0142"), [])
+
     def test_every_free_mail_domain_pyrite_knows_is_a_personal_one(self):
         for address in ("someone@ymail.com", "someone@mac.com", "someone@msn.com", "someone@gmx.com", "someone@sbcglobal.net",
                         *(f"someone@{domain}" for domain in mail.FREE_MAIL)):
@@ -113,7 +122,9 @@ class Builtin(unittest.TestCase):
 
     def test_every_match_holds_what_the_quick_check_looks_for(self):
         # A text without what MUST_CONTAIN names skips the pattern, so that has to be inside every match the pattern makes.
-        samples = ["call (312) 867-5309 or 312.867.5309, (608)-867-5309, 608–867–5309, 608/867-5309", "+44 20 7946 0958, +49 (30) 901820, +1.312.867.5309",
+        samples = ["call (312) 867-5309 or 312.867.5309, (608)-867-5309, 608–867–5309, 608/867-5309",
+                   "608\u2011867\u20115309, 608\u2012867\u20125309, 608\u2212867\u22125309, 608 - 867 - 5309, 608 / 867-5309",
+                   "+44 20 7946 0958, +49 (30) 901820, +1.312.867.5309",
                    "Phone: 13128675309, mobile | 3128675309", "someone@GMAIL.COM, a.b+c@mail.example.co.uk",
                    "box.tailabc123.ts.net, HOST.corp.TS.NET", "100.68.1.2, 100.127.255.1", r"C:\Users\somebody, c://USERS//x",
                    "/home/x, /Users/x", "sk-ant-api03-abcdefgh, sk-proj-" + "a1B2" * 8 + ", sk-" + "a" * 40,

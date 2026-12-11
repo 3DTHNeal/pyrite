@@ -74,9 +74,13 @@ BINARY_KINDS = {".docx", ".pdf", ".png"}
 MEMBER_LIMIT = 50 * 1024 * 1024
 UNREADABLE_ARCHIVE = "archive or document whose contents can't be read here, so nothing vouches for them"
 
-# North American numbers, written with dashes of any length, dots, spaces or a slash after the area code, and anything
-# written with a country code.
-PHONE = re.compile(r"(?<![\d.])(?:\(\d{3}\)(?:\s?[-\u2013\u2014.]\s?|\s)?|\b\d{3}[-\u2013\u2014./ ])\d{3}[-\u2013\u2014. ]\d{4}\b")
+# North American numbers, written with dashes of any length, dots, spaces or a slash after the area code, a separator
+# with a space each side, and anything written with a country code. The dashes include the non-breaking hyphen, the
+# figure dash and the minus sign a word processor or a paste can leave.
+DASHES = "-\u2010\u2011\u2012\u2013\u2014\u2212"  # The ASCII hyphen first, so it can't be read as a range.
+# A space goes each side of a separator or neither, since "628 -210 2000" is three numbers, as a PDF's drawing has them.
+PHONE = re.compile(rf"(?<![\d.])(?:\(\d{{3}}\)(?:\s?[{DASHES}.]\s?|\s)?|\b\d{{3}}(?:([ ]?)[{DASHES}./]\1| ))"
+                   rf"\d{{3}}(?:([ ]?)[{DASHES}.]\2| )\d{{4}}\b")
 INTERNATIONAL_PHONE = re.compile(r"(?<![\w+])\+\d[\d ().-]{7,18}\d\b")
 # Ten digits run together are a phone number only where something says so: a ten-digit order or build number isn't.
 BARE_PHONE = re.compile(r"\b(?:phone|tel|telephone|mobile|cell|call|text|sms|fax|whatsapp)\b[^\d\n]{0,25}(?<![\d.+-])(1?\d{10})(?!\d)",
@@ -124,7 +128,7 @@ APP_PASSWORD = re.compile(r"password\w*[\"']?\s*[=:]\s*[\"']?(?!abcd efgh ijkl m
 # since most of these start with a character it can skip ahead to. A text without it can't hold a match, so the pattern
 # isn't run there. The findings are the same, in under half the time over a history's tens of megabytes of text.
 MUST_CONTAIN = {
-    PHONE: re.compile(r"\d{3}[-\u2013\u2014. ]\d{4}"),
+    PHONE: re.compile(rf"\d{{3}}(?:([ ]?)[{DASHES}.]\1| )\d{{4}}"),
     INTERNATIONAL_PHONE: re.compile(r"\+\d"),
     BARE_PHONE: re.compile(r"\d{10}"),
     EMAIL: re.compile(r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"),
