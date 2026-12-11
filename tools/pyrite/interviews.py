@@ -233,8 +233,9 @@ def _fold(line: str) -> list[str]:
     out: list[str] = []
     rest = line
     while len(rest.encode()) > 75:
-        cut = 75 if not out else 74
-        while len(rest[:cut].encode()) > cut:
+        limit = 75 if not out else 74
+        cut = limit
+        while len(rest[:cut].encode()) > limit:
             cut -= 1
         out.append(rest[:cut])
         rest = rest[cut:]
