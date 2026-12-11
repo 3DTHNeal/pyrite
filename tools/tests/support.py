@@ -129,6 +129,7 @@ from pyrite import (  # noqa: E402
     claude_code,
     cli,
     daily,
+    dashkey,
     doctor,
     drafts,
     nearby,
@@ -154,6 +155,12 @@ def _no_download(url):
 
 
 nearby._download = _no_download
+
+# The dashboard's key lives in a throwaway folder, never the real ~/.config/pyrite. The suite's own servers answer
+# without it, since a request helper in every test module would otherwise carry it; test_login_key tests the key on a
+# server that asks for it.
+dashkey.PATH = Path(tempfile.mkdtemp(prefix="pyrite-key-")) / "dashboard-key"
+server.Handler.require_key = False
 
 # This suite's workspace is an unedited copy of the example, which a real workspace mustn't be: the dashboard would put
 # "Finish setup" items at the top of every to-do list, and the Claude runs would refuse to start. Here the copy stands in

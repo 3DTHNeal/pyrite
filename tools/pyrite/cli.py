@@ -984,6 +984,21 @@ def cmd_open(args):
     launch.open_dashboard(args.port or launch.dashboard_port(load_config()))
 
 
+def cmd_key(args):
+    """The link that gives a browser the dashboard's key, for a device the launcher doesn't open, such as a phone that
+    reaches the dashboard by a name under [dashboard] allowed_hosts. With --new, the old key stops working everywhere."""
+    from . import dashkey, launch
+
+    if args.new:
+        dashkey.new()
+    address = launch.url(args.port or launch.dashboard_port(load_config()))
+    print(dashkey.link(address))
+    print("Open that once in the browser you want to use; it keeps the key. On another device, put the name it reaches "
+          "this computer by in place of 127.0.0.1. Keep the link to yourself: whoever has it can use the dashboard. "
+          + ("Every browser that had the old key needs this link, or the launcher, again."
+             if args.new else "`pyrite key --new` makes a new key if it has got out."), file=sys.stderr)
+
+
 def cmd_stop(args):
     """Stop the dashboard, which otherwise runs until the computer restarts."""
     from . import launch
@@ -1542,6 +1557,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("open", "open the dashboard in your browser, starting it if it isn't running and replacing it if it has hung")
     p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")
     p.set_defaults(func=cmd_open)
+
+    p = command("key", "print the link that gives a browser the dashboard's key, for a device the launcher doesn't open")
+    p.add_argument("--new", action="store_true", help="make a new key, so the old one stops working in every browser")
+    p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")
+    p.set_defaults(func=cmd_key)
 
     p = command("stop", "stop the dashboard, which otherwise runs until the computer restarts")
     p.add_argument("--port", type=PORT, help="the port it runs on, instead of port under [dashboard] in search.toml (8787 if unset)")

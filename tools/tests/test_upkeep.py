@@ -4,6 +4,7 @@ import json
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -208,6 +209,10 @@ class OverHttp(Workspace):
     def test_quit_answers_then_stops(self):
         with mock.patch.object(self.httpd, "stop_soon", create=True) as stop:
             status, said = self.call("/api/quit", {})
+            # The server answers first and stops after, on its own thread, so the answer can arrive before the call.
+            deadline = time.monotonic() + 5
+            while not stop.called and time.monotonic() < deadline:
+                time.sleep(0.01)
         self.assertEqual((status, said["stopping"]), (200, True))
         stop.assert_called_once_with()
 

@@ -4,6 +4,7 @@ Posting text comes from the internet, so the page never treats it as HTML, and
 requests from other websites can neither read this data nor change it.
 """
 import base64
+import http.cookies
 import json
 import os
 import re
@@ -34,6 +35,7 @@ from . import (
     claude_code,
     confirm,
     culture,
+    dashkey,
     deadline,
     dealbreakers,
     discover,
@@ -188,6 +190,8 @@ IMPORT_PREFIX = "pyrite-import-"  # The folder a resume is read in, gone once it
 JOB_ID = r"(\d{1,18})"
 # Tells this server from the one that replaces it after an update, so the page knows when to reload.
 SERVER_ID = f"{os.getpid()}-{time.time_ns()}"
+# How long a browser keeps the key: 400 days, the most a browser will keep a cookie.
+KEY_COOKIE_SECONDS = 400 * 86400
 
 
 def _text(body: dict[str, Any], key: str, label: str, limit: int) -> str:
@@ -1114,6 +1118,9 @@ def resolve_file(rel: str) -> Path | None:
 class Handler(BaseHTTPRequestHandler):
     server_version = "Pyrite"
     sys_version = ""
+    # Whether /api/ and /files/ answer only a browser holding the key (see dashkey). The test suite turns it off for its
+    # own servers, and tests it on a server of its own.
+    require_key = True
     # Seconds a connection may sit between bytes. Past this a client that stalls mid-request is dropped, rather than
     # holding one of the server's threads for good.
     timeout = 30
@@ -1132,6 +1139,32 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, tomllib.TOMLDecodeError, store.ConfigError):
             extra = set()  # Localhost still gets through, so the page can say what's wrong with the file.
         return host in ALLOWED_HOSTS or host in extra
+
+    def _key_ok(self) -> bool:
+        if not self.require_key:
+            return True
+        cookies = http.cookies.SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except http.cookies.CookieError:
+            return False
+        morsel = cookies.get(dashkey.COOKIE)
+        return dashkey.matches(morsel.value if morsel else None)
+
+    def _key_needed(self) -> None:
+        self._json({"error": "This browser doesn't have Pyrite's key yet, so nothing can be shown or changed. Open Pyrite "
+                             "from its launcher, or run `pyrite open`. On another device, open the link `pyrite key` prints.",
+                    "key_needed": True}, 401)
+
+    def _take_key(self) -> bool:
+        """The launcher's link, /?key=…: keep the key in a cookie the page's scripts can't read, and send the browser on
+        to the page without it in the address. A wrong key sets nothing, and the page says how to get the right one."""
+        given = parse_qs(urlparse(self.path).query).get("key", [""])[0]
+        if not dashkey.matches(given):
+            return False
+        cookie = f"{dashkey.COOKIE}={given}; Path=/; Max-Age={KEY_COOKIE_SECONDS}; HttpOnly; SameSite=Strict"
+        self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/", "Set-Cookie": cookie})
+        return True
 
     def _site_ok(self) -> bool:
         """Whether the browser says this request came from this page, a typed address or a bookmark. Another website,
@@ -1192,6 +1225,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path.startswith(("/api/", "/files/")) and not self._site_ok():
             return self._json({"error": "bad site"}, 403)
+        if path == "/" and "key=" in urlparse(self.path).query and self._take_key():
+            return None
+        if path.startswith(("/api/", "/files/")) and not self._key_ok():
+            return self._key_needed()
         try:
             if path in STATIC_FILES:
                 name, mime = STATIC_FILES[path]
@@ -1289,6 +1326,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "bad host"}, 403)
         if not self._site_ok():
             return self._json({"error": "bad site"}, 403)
+        if not self._key_ok():
+            return self._key_needed()
         # A website can't send JSON here without a preflight this server never approves.
         origin = self.headers.get("Origin")
         if origin and urlparse(origin).netloc != self.headers.get("Host"):
@@ -1961,8 +2000,8 @@ def serve(port: int = 8787) -> None:
     connect().close()
     server = make_server(port)
     STATE.warm()
-    print(f"Pyrite: http://127.0.0.1:{port}\nOpen that in your browser. The dashboard runs while this window is open, "
-          "and Ctrl+C stops it.", flush=True)
+    print(f"Pyrite: {dashkey.link(launch.url(port))}\nOpen that in your browser. The dashboard runs while this window is "
+          "open, and Ctrl+C stops it.", flush=True)
     stop = threading.Event()
     if not IS_EXAMPLE:
         threading.Thread(target=_auto_updates, args=(server, stop), name="pyrite-auto-update", daemon=True).start()

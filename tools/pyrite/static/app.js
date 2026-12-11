@@ -232,6 +232,18 @@ let changesMade = 0;
 let stateAsked = 0;
 let stateDrawn = 0;
 
+// A browser that hasn't been given Pyrite's key gets nothing from the server, so the page says, once and over
+// everything, how to get it: the launcher or `pyrite open` on this computer, or the link `pyrite key` prints.
+function showKeyNeeded() {
+  if ($("key-needed")) return;
+  document.body.append(h("div", { id: "key-needed", class: "key-needed", role: "alertdialog", "aria-labelledby": "key-needed-title" },
+    h("div", { class: "panel" },
+      h("h2", { id: "key-needed-title" }, "This browser needs Pyrite's key"),
+      h("p", {}, "Nothing can be shown or changed until it has it. On this computer, open Pyrite from its launcher or run ",
+        h("code", {}, "pyrite open"), ". For a phone or another computer, run ", h("code", {}, "pyrite key"),
+        " on this computer and open the link it prints there, once."))));
+}
+
 async function api(path, body) {
   const res = await fetch(path, body ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -242,6 +254,7 @@ async function api(path, body) {
   } catch (err) {
     throw new Error(`The server gave no usable answer (${res.status}).`);
   }
+  if (res.status === 401 && data.key_needed) showKeyNeeded();
   if (!res.ok) {
     // 428 means the change needs a code: data says what for. The caller decides what to do with it.
     const err = new Error(data.error || (res.status === 428 ? "This change needs a code." : `Request failed (${res.status})`));

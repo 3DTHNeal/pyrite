@@ -15,7 +15,7 @@ from support import CFG, CODE_ROOT, FACTS_STILL_EXAMPLE, WORKSPACE, WORKSPACE_TO
 
 import pyrite
 from assay import factbank
-from pyrite import checks, cli, doctor, launch, pipeline, score, server, store, tasks, workspace
+from pyrite import checks, cli, dashkey, doctor, launch, pipeline, score, server, store, tasks, workspace
 from pyrite.workspace import INIT_EXAMPLE_HEADER, INIT_NAMED_FILES
 
 SEED = ('[[application]]\ncompany = "Acme Robotics"\ntitle = "Principal Engineer"\napplied_on = "2026-11-02"\n\n'
@@ -1121,13 +1121,13 @@ class Open(unittest.TestCase):
 
     def test_a_dashboard_already_answering_is_only_opened(self):
         self.run_open([True])
-        self.assertEqual(self.opened, ["http://127.0.0.1:8790/"])
+        self.assertEqual(self.opened, [dashkey.link("http://127.0.0.1:8790/")])
         self.start.assert_not_called()
 
     def test_with_nothing_on_the_port_it_starts_one_and_opens_it_once_it_answers(self):
         out = self.run_open([False, False, True])
         self.start.assert_called_once_with(8790)
-        self.assertEqual(self.opened, ["http://127.0.0.1:8790/"])
+        self.assertEqual(self.opened, [dashkey.link("http://127.0.0.1:8790/")])
         self.assertIn("keeps running", out)
 
     def test_a_hung_dashboard_is_replaced(self):

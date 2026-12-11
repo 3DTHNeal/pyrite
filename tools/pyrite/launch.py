@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import store
+from . import dashkey, store
 from .store import CODE_ROOT, NEEDS_SETUP, ROOT
 
 SET_BY_LAUNCH = store.HOME_SET_BY_LAUNCH
@@ -183,7 +183,8 @@ def open_dashboard(port: int, browse: Callable[[str], object] = webbrowser.open)
                 raise SystemExit(f"The dashboard started but hasn't answered at {address} after {WAIT_SECONDS} seconds. "
                                  "Try again in a minute, or run `pyrite serve` to see what it says.")
             time.sleep(1)
-    browse(address)
+    # The key goes to the browser once, and the page keeps it. It isn't printed: `pyrite key` shows it when it's wanted.
+    browse(dashkey.link(address))
     print(f"Pyrite is open at {address}. It keeps running after this window closes.")
 
 

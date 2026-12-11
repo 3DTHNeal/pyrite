@@ -919,3 +919,7 @@ textarea { width: 100%; resize: vertical; }
 .rewrite-row { flex-wrap: wrap; }
 .rewrite-ask { flex: 1 1 100%; min-width: 0; }
 .answer-text { white-space: pre-wrap; }
+
+/* The notice a browser without Pyrite's key gets, over everything, since nothing else on the page can work. */
+.key-needed { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: var(--bg); }
+.key-needed .panel { max-width: 34rem; }
