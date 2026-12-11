@@ -1488,7 +1488,9 @@ def cmd_doctor(args):
     if todos is None:
         todos = doctor.workspace_todos(ROOT, cfg)
     for todo in todos:
-        print(_doctor_line("TO DO", todo["what"], todo["fix"]))
+        print(_doctor_line("note " if todo.get("severity") == "info" else "TO DO", todo["what"], todo["fix"]))
+    # A note is worth knowing but nothing to do before Pyrite can work.
+    todos = [todo for todo in todos if todo.get("severity") != "info"]
     if not todos:
         print(_doctor_line("ok   ", "Nothing in it is still the example's, and every source it names is there."))
     print("Programs:")

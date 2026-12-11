@@ -10,6 +10,7 @@ refused by `is_safe_button`, and there is no code path that submits an applicati
 Needs Playwright: `python -m pip install playwright` and `python -m playwright install chromium`.
 The browser profile lives in the workspace's `data/browser/`, so a tenant's sign-in survives between runs.
 """
+import contextlib
 import importlib.util
 import json
 import os
@@ -1654,7 +1655,10 @@ def run(data: dict[str, Any], url: str, root: Path, pause: bool = True, report: 
     profile = root / PROFILE_DIR
     profile.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
-        profile.chmod(0o700)  # The browser's own sign-ins are kept here, as well as cookies.json.
+        # The browser's own sign-ins are kept here, as well as cookies.json. A drive that keeps no modes refuses, and
+        # the fill goes ahead all the same.
+        with contextlib.suppress(OSError):
+            profile.chmod(0o700)
     # Straight into the form, past the Apply menu: Workday's own address for "Apply Manually". A sign-in, if needed, comes first.
     if "/apply" not in url:
         url = url.rstrip("/") + "/apply/applyManually"

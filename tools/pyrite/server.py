@@ -666,11 +666,12 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """What a new workspace still has to change, first on the to-do list. The demo is the example on purpose, so it has none."""
     if IS_EXAMPLE:
         return []
-    # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does.
+    # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does. A note ("info"),
+    # such as a workspace other accounts can open, is for Profile's Needs you, not something setup must finish.
     return [{"rank": 0, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
              "detail": todo.get("detail", todo["fix"]),
              "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
-            for todo in doctor.workspace_todos(ROOT, cfg)]
+            for todo in doctor.workspace_todos(ROOT, cfg) if todo.get("severity") != "info"]
 
 
 def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | None) -> list[dict[str, Any]]:

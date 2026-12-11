@@ -534,7 +534,9 @@ def _unguarded_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _private_todos(root: Path) -> list[dict[str, Any]]:
     """A workspace other accounts on this computer can open, as a umask can leave one. It holds the database, its
-    backups and the kept Workday sign-ins. Windows has no such modes, so there's nothing to check there."""
+    backups and the kept Workday sign-ins. Windows has no such modes, so there's nothing to check there. It's a note,
+    "info", rather than something setup waits on: on a computer with one account it's nothing, and most workspaces
+    made before `pyrite init` made them private are open this way."""
     if os.name == "nt":
         return []
     try:
@@ -544,9 +546,13 @@ def _private_todos(root: Path) -> list[dict[str, Any]]:
     if not mode & 0o077:
         return []
     folder = root.resolve()
+    command = f"chmod 700 {shlex.quote(str(folder))}"
     return [{"what": f"Other accounts on this computer can open your workspace, {folder}, with your database, its backups "
                      "and your Workday sign-ins in it.",
-             "fix": f"Run `chmod 700 {shlex.quote(str(folder))}`, so only your account can."}]
+             "fix": f"Run `{command}`, so only your account can.", "severity": "info",
+             "title": "Other accounts on this computer can open your workspace folder.",
+             "detail": f"It holds your database, its backups and your Workday sign-ins. If others use this computer, run "
+                       f"`{command}` in a terminal, so only your account can."}]
 
 
 def seed_still_example(root: Path) -> bool:

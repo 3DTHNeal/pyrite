@@ -322,6 +322,23 @@ class NoCodesWhileSettingUp(unittest.TestCase):
         with self.assertRaises(confirm.CodeNeeded):
             confirm.require(self.change, self.current, self.based_on)
 
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_a_workspace_others_can_open_doesnt_hold_setup_open(self):
+        # It's noted, with the command that fixes it, but nothing about it is a section to set (#299).
+        self.root.chmod(0o755)
+        noted = profile.doctor._private_todos(self.root)
+        self.assertEqual(len(noted), 1)
+        workspace._start_setup(self.root)
+        finished = {step["id"]: (True, "") for step in profile.STEPS}
+        with mock.patch.object(profile.doctor, "workspace_todos", return_value=noted), \
+                mock.patch.object(profile.doctor, "program_todos", return_value=[]), \
+                mock.patch.object(profile, "_summaries", return_value=finished):
+            found = profile.view()
+        self.assertFalse(found["setting_up"])
+        self.assertEqual([(need["severity"], need["step"]) for need in found["needs"]], [("info", None)])
+        with self.assertRaises(confirm.CodeNeeded):
+            confirm.require(self.change, self.current, self.based_on)
+
     def test_a_blank_master_resume_isnt_set(self):
         # A blank workspace has resume.md from the start, as a form with nothing in it, which setup can't count as done.
         (self.root / "profile" / "resume.md").write_text("# \n\n## Experience\n\n<!-- Your roles go here. -->\n", encoding="utf-8")

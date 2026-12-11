@@ -9,7 +9,9 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
+import types
 import unittest
 import unittest.mock as mock
 from datetime import date
@@ -272,6 +274,19 @@ class AutofillSwitch(ClaudeRun):
         # The browser run checks too, before it opens anything, since the command line takes any --url.
         with self.assertRaisesRegex(ValueError, "Not a Workday page"):
             workday.run({}, "https://evil.example/?myworkday", self.root)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_a_drive_that_keeps_no_modes_doesnt_stop_a_fill(self):
+        # Making the browser's folder private is refused on some drives, and the fill goes on regardless (#299).
+        class Opened(Exception):
+            pass
+
+        browser = types.ModuleType("playwright.sync_api")
+        browser.sync_playwright = mock.Mock(side_effect=Opened)  # type: ignore[attr-defined]
+        with mock.patch.dict(sys.modules, {"playwright": types.ModuleType("playwright"), "playwright.sync_api": browser}), \
+                mock.patch.object(Path, "chmod", side_effect=PermissionError(1, "Operation not permitted")), \
+                self.assertRaises(Opened):
+            workday.run({}, "https://acme.wd5.myworkdayjobs.com/External/job/Role_R1", self.root)
 
     def test_only_workday_sign_ins_are_kept(self):
         class Context:

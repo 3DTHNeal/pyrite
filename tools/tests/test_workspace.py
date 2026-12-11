@@ -797,6 +797,30 @@ class Init(unittest.TestCase):
         self.assertIn("Other accounts on this computer", found[0]["what"])
         self.assertIn(f"chmod 700 {self.folder.resolve()}", found[0]["fix"])
 
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_a_folder_you_already_had_keeps_its_modes_and_doctor_only_notes_them(self):
+        # Only a folder init made is made private: one you named that was there already is yours to set (#299).
+        self.folder.mkdir()
+        self.folder.chmod(0o750)
+        self.init("--name", "Sam Doe")
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o750)
+        found = [todo for todo in WORKSPACE_TODOS(self.folder, self.cfg()) if "chmod" in todo["fix"]]
+        self.assertEqual(len(found), 1)
+        # A note, with the command that does it, and nothing for setup to wait on.
+        self.assertEqual((found[0]["severity"], found[0].get("step")), ("info", None))
+        self.assertIn(f"chmod 700 {self.folder.resolve()}", found[0]["detail"])
+        # Not a Finish setup item on To do, which would stand on every workspace made before this.
+        with mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.folder), \
+                mock.patch.object(doctor, "workspace_todos", return_value=found):
+            self.assertEqual(server._setup_orders(self.cfg()), [])
+        # `pyrite doctor` says it as a note, not a thing to do.
+        with mock.patch.object(doctor, "workspace_todos", return_value=found), \
+                mock.patch.object(doctor, "tool_checks", return_value=[]), mock.patch.object(cli, "ROOT", self.folder), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["doctor"])
+        self.assertIn("note   Other accounts on this computer", out.getvalue())
+        self.assertIn("Ready.", out.getvalue())
+
     def test_a_name_is_required_so_the_example_name_never_carries_over(self):
         with self.assertRaises(SystemExit) as caught:
             self.init()
