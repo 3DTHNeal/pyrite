@@ -20,14 +20,13 @@ import re
 import threading
 import unicodedata
 import urllib.error
-import urllib.request
 import zipfile
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import score, store
+from . import net, score, store
 
 GAZETTEER = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/{year}_Gazetteer/{year}_Gaz_{kind}_national.zip"
 ABOUT = "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html"
@@ -126,12 +125,8 @@ def names(raw: str) -> list[str]:
 
 def _download(url: str) -> bytes | None:
     """The file, or None when there's no such file, which is how a year not yet published looks."""
-    from .sources import USER_AGENT  # Here, since sources reads the boards and this only needs its name for itself.
-
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
-            return resp.read()
+        return net.fetch(url, max_bytes=net.MAX_DATA_FILE, timeout=TIMEOUT).body
     except urllib.error.HTTPError as err:
         err.close()
         if err.code == 404:

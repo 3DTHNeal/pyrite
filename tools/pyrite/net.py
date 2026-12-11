@@ -1,0 +1,163 @@
+"""The one way Pyrite reads the web.
+
+Every download goes through `fetch`, so three rules hold everywhere at once:
+
+- Nothing is read past a limit the caller names, and a gzip answer is unzipped only up to that same limit. A small
+  answer that would unzip to gigabytes is refused, not unzipped.
+- Every request says it comes from Pyrite, with the same User-Agent.
+- With `public_only`, for an address someone typed or pasted, the connection is made only to a public address: the
+  name is looked up and every address it gives is checked at the moment of connecting, and the socket goes to the
+  address that passed. A name that answers public to one lookup and this computer to the next (DNS rebinding) never
+  reaches this computer. Every redirect is held to the same rule.
+
+What fails comes back as urllib's own errors (`urllib.error.HTTPError` for an error status, `OSError` for a failed
+connection), plus `TooLarge`, `NotWeb` and `NotPublic` here, so each caller keeps its own wording.
+"""
+import http.client
+import ipaddress
+import socket
+import urllib.request
+import zlib
+from dataclasses import dataclass, field
+from email.message import Message
+from typing import Any
+from urllib.parse import urlparse
+
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) job-search-pyrite/1.0"
+# The most a public data file (the BLS, Census and BEA lists) may be, unzipped. The largest is a few megabytes.
+MAX_DATA_FILE = 100_000_000
+
+
+class TooLarge(OSError):
+    """The answer, or what it unzips to, is bigger than the caller allows."""
+
+
+class NotWeb(ValueError):
+    """The address isn't an http or https one with a host."""
+
+
+class NotPublic(ValueError):
+    """The address, or a redirect, points at this computer or a private network."""
+
+
+@dataclass
+class Response:
+    body: bytes
+    content_type: str
+    charset: str | None
+    headers: Message = field(repr=False)
+    url: str
+
+
+def _is_public(ip: str) -> bool:
+    address = ipaddress.ip_address(ip.split("%")[0])
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped  # ::ffff:127.0.0.1 is this computer, written another way.
+    return address.is_global
+
+
+def _web_host(url: str) -> str:
+    parts = urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise NotWeb(url)
+    return parts.hostname
+
+
+def check_public(url: str) -> None:
+    """Raise NotWeb, NotPublic or socket.gaierror unless every address the URL's host has is a public one. A check
+    before connecting, for a clear refusal; the connection itself checks again (see `_public_connection`)."""
+    host = _web_host(url)
+    for info in socket.getaddrinfo(host, None):
+        if not _is_public(str(info[4][0])):
+            raise NotPublic(url)
+
+
+def _public_connection(address: tuple[str, int], timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,  # type: ignore[attr-defined]
+                       source_address: tuple[str, int] | None = None, *args: Any, **kwargs: Any) -> socket.socket:
+    """socket.create_connection, made only to an address that was checked in this same lookup."""
+    host, port = address
+    found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not found or not all(_is_public(str(info[4][0])) for info in found):
+        raise NotPublic(host)
+    failed: OSError | None = None
+    for info in found:
+        try:
+            return socket.create_connection((str(info[4][0]), port), timeout, source_address)
+        except OSError as err:
+            failed = err
+    raise failed or OSError(f"Couldn't connect to {host}")
+
+
+class _PublicHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _public_connection
+
+
+class _PublicHTTPSConnection(http.client.HTTPSConnection):
+    # The TLS layer still checks the certificate against the name, since SNI and the check use self.host, not the IP.
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _public_connection
+
+
+def _proxied(req: urllib.request.Request) -> bool:
+    # Through a proxy, the socket goes to the proxy, which looks the name up itself, so only the check before
+    # connecting applies.
+    return req.has_proxy() or getattr(req, "_tunnel_host", None) is not None
+
+
+class _PublicHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(http.client.HTTPConnection if _proxied(req) else _PublicHTTPConnection, req)
+
+
+class _PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(http.client.HTTPSConnection if _proxied(req) else _PublicHTTPSConnection, req,
+                            context=self._context)  # type: ignore[attr-defined]
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_public(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _gunzip(body: bytes, limit: int) -> bytes:
+    """A gzip body unzipped, refusing it as soon as it passes `limit` bytes rather than after."""
+    unzip = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        out = unzip.decompress(body, limit + 1)
+    except zlib.error as err:
+        raise OSError(f"The answer isn't valid gzip: {err}") from None
+    if len(out) > limit or unzip.unconsumed_tail:
+        raise TooLarge(f"The answer unzips to more than {limit:,} bytes.")
+    if not unzip.eof:
+        raise OSError("The answer's gzip stops partway.")
+    return out
+
+
+def fetch(url: str, *, max_bytes: int, timeout: float = 30, data: bytes | None = None, headers: dict[str, str] | None = None,
+          public_only: bool = False) -> Response:
+    """GET `url` (POST when `data` is given) and return its body, read and unzipped to at most `max_bytes`."""
+    _web_host(url)
+    if public_only:
+        check_public(url)
+    sent = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip", **(headers or {})}
+    request = urllib.request.Request(url, data=data, headers=sent)  # noqa: S310  _web_host allowed http and https only.
+    if public_only:
+        opener = urllib.request.build_opener(_PublicHTTPHandler, _PublicHTTPSHandler, _PublicRedirects)
+        opened = opener.open(request, timeout=timeout)
+    else:
+        opened = urllib.request.urlopen(request, timeout=timeout)  # noqa: S310  As above.
+    with opened as resp:
+        body = resp.read(max_bytes + 1)
+        if len(body) > max_bytes:
+            raise TooLarge(f"The answer is more than {max_bytes:,} bytes.")
+        if resp.headers.get("Content-Encoding", "").lower() == "gzip":
+            body = _gunzip(body, max_bytes)
+        return Response(body, resp.headers.get_content_type(), resp.headers.get_content_charset(), resp.headers, resp.url)
+
+
+__all__ = ["USER_AGENT", "NotPublic", "NotWeb", "Response", "TooLarge", "check_public", "fetch"]

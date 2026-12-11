@@ -23,7 +23,6 @@ import re
 import threading
 import time
 import urllib.error
-import urllib.request
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -34,9 +33,8 @@ from typing import Any
 # Government files over https, and Python's parser resolves no entities, so the standard library's will do.
 from xml.etree import ElementTree
 
-from . import store
+from . import net, store
 from .score import US_STATES
-from .sources import USER_AGENT
 
 BEA = "https://apps.bea.gov/regional/zip/{table}.zip"
 BEA_ABOUT = "https://www.bea.gov/data/prices-inflation/regional-price-parities-state-and-metro-area"
@@ -108,11 +106,8 @@ def path() -> Path:
 
 def _download(url: str) -> bytes:
     host = url.split("/")[2]
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            body: bytes = response.read()
-            return body
+        return net.fetch(url, max_bytes=net.MAX_DATA_FILE, timeout=TIMEOUT).body
     except urllib.error.HTTPError as err:
         err.close()
         raise Unavailable(f"{host} answered {err.code}.") from err
