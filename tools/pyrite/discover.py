@@ -616,7 +616,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
         # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
         saved = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        pool = ThreadPoolExecutor(max_workers=3)
+        try:
             futures = [
                 pool.submit(
                     _fetch_one, item, cfg,
@@ -635,6 +636,11 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                 except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
                     conn.rollback()
                     _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats)
+        except BaseException:
+            # Stopped, or failed: the boards not yet started are dropped, rather than read while the pan waits to end.
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown()
 
         # Only once every board is saved, so a job one board dropped but another still lists stays as it is.
         for result in saved:

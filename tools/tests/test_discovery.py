@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import re
+import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -516,6 +517,25 @@ class Discovery(Base):
         applied = store.get_job(self.conn, ids["2"])
         self.assertEqual(applied["status"], "applied")
         self.assertTrue(applied["posting_closed_at"])
+
+
+class StoppedPan(Base):
+    """A pan stopped partway, by Ctrl+C or a signal."""
+
+    def test_the_boards_not_yet_read_are_dropped(self):
+        boards = {f"board{n}": f"Company {n}" for n in range(30)}
+        cfg = {**CFG, "watch": {"greenhouse": boards, "lever": {}, "ashby": {}, "workday": {}}}
+        read = []
+
+        def fetch(item, *args):
+            time.sleep(0.02)
+            read.append(item[1])
+            return {"key": f"greenhouse:{item[1]}", "postings": [], "error": None}
+        with mock.patch.object(discover, "_fetch_one", side_effect=fetch), \
+                mock.patch.object(discover, "_save_result", side_effect=SystemExit(143)), self.assertRaises(SystemExit):
+            discover.run(conn=self.conn, cfg=cfg)
+        time.sleep(0.1)  # Long enough for any board still queued to have been read, had it been left queued.
+        self.assertLess(len(read), 10)  # Those already being read finish; the rest are never started.
 
 
 class DiscoveryMatching(Discovery):
