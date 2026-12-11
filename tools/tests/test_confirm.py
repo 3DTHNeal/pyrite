@@ -119,42 +119,101 @@ class Loosening(Workspace):
         on = self.config_with("workday", "autofill", True)
         self.assertEqual(confirm.loosening("config", on, config), [])
 
-    def without_pattern(self, name: str) -> None:
+    def without_pattern(self, name: str, mark: str = "") -> None:
         """search.toml with the forbidden pattern for one "Do not use" name taken out, so the name alone blocks it."""
         config = profile.read("config")
         guard = tomllib.loads(config)["guard"]
         updated = self.config_with("guard", "forbidden", [p for p in guard["forbidden"] if p != name])
-        (self.root / "profile" / "search.toml").write_text(updated, encoding="utf-8", newline="")
+        (self.root / "profile" / "search.toml").write_text(mark + updated, encoding="utf-8", newline="")
+
+    def stating(self, line: str) -> tuple[str, str]:
+        """facts.md as it is, and with a line added under Leadership, in the file's own line endings."""
+        facts = profile.read("facts")
+        eol = "\r\n" if "\r\n" in facts else "\n"
+        changed = facts.replace(f"## Leadership{eol}", f"## Leadership{eol}{line}{eol}")
+        self.assertNotEqual(changed, facts)
+        return facts, changed
+
+    BLUEBIRD = "let drafts use “Bluebird”, which facts.md lists under “Do not use”"
 
     def test_stating_a_do_not_use_name_in_a_source_loosens(self):
         # A name under "Do not use" with no pattern is blocked only while no source states it, so a line that states it
         # lets drafts use it. That's taking it off the list in all but name, so it asks for a code as that does (#272).
         self.without_pattern("Bluebird")
-        phrase = "let drafts use “Bluebird”, which “Do not use” in facts.md lists"
-        facts = profile.read("facts")
-        eol = "\r\n" if "\r\n" in facts else "\n"
-        stated = facts.replace(f"## Leadership{eol}", f"## Leadership{eol}- Led the Bluebird firmware release{eol}")
-        self.assertNotEqual(stated, facts)
-        self.assertEqual(confirm.loosening("facts", facts, stated), [phrase])
+        facts, stated = self.stating("- Led the Bluebird firmware release")
+        self.assertEqual(confirm.summary({"facts": stated}, {"facts": facts}), [self.BLUEBIRD])
         for key in ("resume", "letter"):
             text = profile.read(key)
             with self.subTest(key):
-                self.assertEqual(confirm.loosening(key, text, text + f"{eol}Shipped the Bluebird release.{eol}"), [phrase])
+                self.assertEqual(confirm.summary({key: text + "\nShipped the Bluebird release.\n"}, {key: text}), [self.BLUEBIRD])
+        # Stated in two files in one save, it's named once.
+        resume = profile.read("resume")
+        self.assertEqual(confirm.summary({"facts": stated, "resume": resume + "\nBluebird.\n"}, {"facts": facts, "resume": resume}),
+                         [self.BLUEBIRD])
         # Other edits, and a name a pattern still blocks, need nothing.
-        self.assertEqual(confirm.loosening("facts", facts, facts.replace("Hired 4 engineers", "Hired 5 engineers")), [])
-        falconer = facts.replace(f"## Leadership{eol}", f"## Leadership{eol}- Worked on Falconer{eol}")
-        self.assertEqual(confirm.loosening("facts", facts, falconer), [])
+        self.assertEqual(confirm.summary({"facts": facts.replace("Hired 4 engineers", "Hired 5 engineers")}, {"facts": facts}), [])
+        _, falconer = self.stating("- Worked on Falconer")
+        self.assertEqual(confirm.summary({"facts": falconer}, {"facts": facts}), [])
         # Taking it off the list says so once, as before, not twice.
-        gone = stated.replace("- Internal names: Bluebird, Falconer, the Hive", "- Internal names: Falconer, the Hive")
-        self.assertNotEqual(gone, stated)
-        self.assertEqual(confirm.loosening("facts", facts, gone),
+        gone = facts.replace("- Internal names: Bluebird, Falconer, the Hive", "- Internal names: Falconer, the Hive")
+        self.assertNotEqual(gone, facts)
+        self.assertEqual(confirm.summary({"facts": gone}, {"facts": facts}),
                          ["take “Internal names: Bluebird, Falconer, the Hive” off “Do not use” in facts.md"])
 
-    def test_a_save_that_states_a_do_not_use_name_asks_for_a_code(self):
+    def test_a_search_toml_with_a_byte_order_mark_is_read_as_pyrite_reads_it(self):
+        # Notepad and Windows PowerShell 5.1 write one. Read as plain UTF-8 the file wouldn't parse, and nothing would ask.
+        self.without_pattern("Bluebird", mark="\ufeff")
+        facts, stated = self.stating("- Led the Bluebird firmware release")
+        self.assertEqual(confirm.summary({"facts": stated}, {"facts": facts}), [self.BLUEBIRD])
+
+    def test_every_other_way_of_unblocking_a_listed_name_asks_too(self):
+        self.without_pattern("Bluebird")
+        facts = profile.read("facts")
+        config = profile.read("config")
+        eol = "\r\n" if "\r\n" in facts else "\n"
+        item = "- Internal names: Bluebird, Falconer, the Hive"
+        guard = tomllib.loads(config)["guard"]
+        cases = {
+            # The list rearranged, so the assay no longer reads the name as listed.
+            "commented out": {"facts": facts.replace(item, f"<!-- {item} -->")},
+            "under another heading": {"facts": facts.replace(f"## Do not use{eol}", f"## Do not use{eol}# Notes{eol}")},
+            # A pattern that only matches the list's own line, so the name counts as guarded and nothing blocks it.
+            "a pattern that misses it": {"config": self.config_with("guard", "forbidden", [*guard["forbidden"], "Bluebird(?=, Falconer)"])},
+            "made part of your name": {"config": self.config_with("candidate", "name", "Alex Bluebird Rivera", literal=False)},
+            "its source no longer trusted": {"config": self.config_with(
+                "guard", "approved_sources", [s for s in guard["approved_sources"] if s != "profile/facts.md"])},
+        }
+        for what, changes in cases.items():
+            with self.subTest(what):
+                current = {key: profile.read(key) for key in changes}
+                found = confirm.summary(changes, current)
+                self.assertTrue(any("Bluebird" in phrase for phrase in found), found)
+
+    def test_a_name_stated_across_two_files_in_one_save_asks(self):
+        # The assay reads the sources as one text, so a hyphenated name can be split over the end of one and the start
+        # of the next. Each file alone states nothing.
         self.without_pattern("Bluebird")
         facts = profile.read("facts")
         eol = "\r\n" if "\r\n" in facts else "\n"
-        stated = facts.replace(f"## Leadership{eol}", f"## Leadership{eol}- Led the Bluebird firmware release{eol}")
+        listed = facts.replace(f"## Do not use{eol}", f"## Do not use{eol}- Hawk-Eye{eol}")
+        (self.root / "profile" / "facts.md").write_text(listed, encoding="utf-8", newline="")
+        resume, letter = profile.read("resume"), profile.read("letter")
+        changes = {"resume": resume.rstrip() + "\nWorked with Hawk", "letter": "Eye was fine.\n" + letter}
+        self.assertTrue(any("Hawk-Eye" in phrase for phrase in confirm.summary(changes, {"resume": resume, "letter": letter})))
+
+    def test_a_source_written_another_way_in_search_toml_is_still_checked(self):
+        self.without_pattern("Bluebird")
+        config = profile.read("config")
+        sources = ["./profile/facts.md" if s == "profile/facts.md" else "./profile/resume.md" if s == "profile/resume.md" else s
+                   for s in tomllib.loads(config)["guard"]["approved_sources"]]
+        (self.root / "profile" / "search.toml").write_text(self.config_with("guard", "approved_sources", sources),
+                                                         encoding="utf-8", newline="")
+        resume = profile.read("resume")
+        self.assertEqual(confirm.summary({"resume": resume + "\nBluebird.\n"}, {"resume": resume}), [self.BLUEBIRD])
+
+    def test_a_save_that_states_a_do_not_use_name_asks_for_a_code(self):
+        self.without_pattern("Bluebird")
+        facts, stated = self.stating("- Led the Bluebird firmware release")
         with self.assertRaises(confirm.CodeNeeded):
             confirm.require({"facts": stated}, {"facts": facts}, {"facts": profile.version(facts)})
         self.assertIn("Bluebird", self.sent[-1])

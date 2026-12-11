@@ -742,8 +742,9 @@ def cmd_gaps(args):
             after = gaps.apply(before, answer, text, args.section or "")
         except ValueError as err:
             sys.exit(str(err))
-        if confirm.loosening("facts", before, after):
-            sys.exit("That change would take something off a list of what drafts may not say, which needs a code: "
+        loosens = confirm.summary({"facts": after}, {"facts": before})
+        if loosens:
+            sys.exit(f"That change would {confirm._purpose(loosens)}, which needs a code: "
                      "make it on the dashboard's Profile tab.")
         profile.write({"facts": after}, profile.versions(), f"Gaps to answer: {match['label']}", "gaps")
         kept = gaps.record(conn, found, [{"id": args.id, "answer": answer, "text": text}], before, profile.read("facts"))

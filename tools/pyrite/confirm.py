@@ -93,9 +93,6 @@ def loosening(key: str, old: str, new: str) -> list[str]:
             gone = items - listed_after.get(title, set())
             if gone:
                 found.append(f"take {_quoted(gone)} off “{title}” in facts.md")
-    if key in STATING:
-        for term, rel in _stated_names(key, old, new):
-            found.append(f"let drafts use “{term}”, which “Do not use” in {Path(rel).name} lists")
     elif key == "config":
         before, after = _toml(old), _toml(new)
         guard_before, guard_after = before.get("guard", {}), after.get("guard", {})
@@ -127,35 +124,77 @@ def loosening(key: str, old: str, new: str) -> list[str]:
     return found
 
 
-# The profile files a save can state a name in, by key. A name listed under "Do not use" with no pattern under [guard]
-# forbidden is blocked only while no approved source states it, so stating it in one of these lets drafts use it.
-# approved-terms.txt is left out: a term added there already asks, as an approval.
-STATING = ("facts", "resume", "letter")
+def summary(changes: dict[str, str], current: dict[str, str]) -> list[str]:
+    """Everything a save of several profile files at once would let drafts do that they couldn't before: each file's
+    own loosening, then the "Do not use" names the save as a whole stops blocking. Each phrase once."""
+    from . import profile  # Here, since profile reaches much of Pyrite and this is reached early.
+
+    found = [phrase for key, text in changes.items() for phrase in loosening(key, current.get(key, ""), text)]
+    rel = {key: profile.FILES[key] for key in changes if key in profile.FILES}
+    found += unblocked({rel[key]: current.get(key, "") for key in rel}, {rel[key]: changes[key] for key in rel}, found)
+    return list(dict.fromkeys(found))
 
 
-def _stated_names(key: str, old: str, new: str) -> list[tuple[str, str]]:
-    """The "Do not use" names this change to one profile file stops blocking because it states them, each with the
-    file that lists it, worked out as the assay would with the workspace's other files as they are. A name the change
-    takes off the list instead is left to the "take ... off" phrase."""
-    from . import checks, profile  # Here, since both reach much of Pyrite and this is reached early.
+def unblocked(before: dict[str, str], after: dict[str, str], said: list[str] | None = None) -> list[str]:
+    """The names listed under "Do not use" that drafts may use once the profile files in `after` replace those in
+    `before`, both by their path in the workspace, each as a phrase for the code. Every other file is read as it is.
 
-    rel = profile.FILES[key]
-    cfg = _toml(_read(profile.FILES["config"]))
-    if rel not in cfg.get("guard", {}).get("approved_sources", []):
+    A name is listed under "Do not use" in an approved source, and blocked by a pattern under [guard] forbidden or, with
+    none, by name only while no source states it. So a change to any of these can let a draft use it: a line that states
+    it, in one file or across two; taking it off the list, however the file is rearranged to do it; or a config that
+    drops the source that lists it, makes it part of your own name, or swaps its pattern for one that no longer catches
+    it. Each name that was blocked and isn't any more is named, unless `said` already names it. #272."""
+    from . import checks  # Here, since checks reaches much of Pyrite and this is reached early.
+
+    config = "profile/search.toml"
+    states = []
+    for files in (before, after):
+        texts = {_place(rel): text for rel, text in files.items()}
+        cfg = _toml(_without_mark(texts.get(_place(config), _read(config))))
+        states.append((cfg, lambda rel, texts=texts: texts.get(_place(rel), _read(rel))))
+    (cfg_before, read_before), (cfg_after, read_after) = states
+    own = str(cfg_before.get("candidate", {}).get("name", ""))
+    listed: dict[str, str] = {}
+    for rel in dict.fromkeys(cfg_before.get("guard", {}).get("approved_sources", [])):
+        for term in checks.unguarded_terms(read_before(rel), [], own):
+            listed.setdefault(term, rel)
+    if not listed:
         return []
+    patterns_before = [pattern for pattern, _where in checks.blocked_patterns(cfg_before, read_before)]
+    patterns_after = [pattern for pattern, _where in checks.blocked_patterns(cfg_after, read_after)]
+    told = " ".join(said or []).lower()
+    found = []
+    for term, rel in sorted(listed.items(), key=lambda item: item[0].lower()):
+        if (_blocks(patterns_before, term) and not _blocks(patterns_after, term)
+                and not re.search(rf"(?<!\w){re.escape(term.lower())}(?!\w)", told)):
+            found.append(f"let drafts use “{term}”, which {Path(rel).name} lists under “Do not use”")
+    return found
 
-    def with_text(text: str):
-        return lambda path: text if path == rel else _read(path)
 
-    blocked = {term.lower(): (term, where) for term, _pattern, where in checks.listed_terms(cfg, with_text(old))[0]}
-    shared = {term.lower() for term, _where in checks.listed_terms(cfg, with_text(new))[1]}
-    return sorted(found for lowered, found in blocked.items() if lowered in shared)
+def _blocks(patterns: list[str], term: str) -> bool:
+    for pattern in patterns:
+        try:
+            if re.search(pattern, term, re.I):
+                return True
+        except re.error:
+            continue  # `doctor` names a pattern that won't compile. It blocks nothing.
+    return False
+
+
+def _place(rel: str) -> Path:
+    """A workspace file by where it is, so ./profile/resume.md and profile/resume.md are one file."""
+    return (store.ROOT / rel).resolve()
+
+
+def _without_mark(text: str) -> str:
+    """Text without the byte-order mark Notepad and Windows PowerShell put at the start of a file."""
+    return text[1:] if text.startswith("\ufeff") else text
 
 
 def _read(rel: str) -> str:
     path = store.ROOT / rel
     try:
-        return path.read_text(encoding="utf-8") if path.is_file() else ""
+        return _without_mark(path.read_text(encoding="utf-8")) if path.is_file() else ""
     except (OSError, UnicodeError):
         return ""
 
@@ -243,13 +282,13 @@ def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str
         refusal = file_only(key, current.get(key, ""), text)
         if refusal:
             raise ValueError(refusal)
-    summary = [phrase for key, text in changes.items() for phrase in loosening(key, current.get(key, ""), text)]
-    if not summary or workspace.setting_up():
+    found = summary(changes, current)
+    if not found or workspace.setting_up():
         return
     fingerprint = _fingerprint(changes, based_on)
     with _lock:
         if not request_id and not code:
-            raise CodeNeeded(_issue(summary, fingerprint))
+            raise CodeNeeded(_issue(found, fingerprint))
         pending = _pending
         if not pending or pending["id"] != request_id:
             raise CodeError("That code isn't waiting any more. Ask for a new one.")
