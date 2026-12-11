@@ -574,6 +574,28 @@ class Security(unittest.TestCase):
             finally:
                 conn.close()
 
+    def test_a_button_and_a_bulk_pass_are_saved_for_the_next_request(self):
+        # Read back through a connection of its own, as the next request would, so a change left uncommitted shows.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, mock.patch.object(store, "DB_PATH", Path(tmp) / "t.db"):
+            conn = store.connect(Path(tmp) / "t.db")
+            try:
+                jobs = [server.add_manual_job(conn, CFG, "Initech Controls", f"Firmware Engineer {n}", f"https://a.example/{n}")
+                        for n in range(3)]
+                conn.commit()
+            finally:
+                conn.close()
+
+            def statuses():
+                with contextlib.closing(store.connect()) as fresh:
+                    return [store.get_job(fresh, job)["status"] for job in jobs]
+
+            status, said, _ = self.post(f"/api/job/{jobs[0]}/action", b'{"action": "status", "status": "passed"}')
+            self.assertEqual((status, json.loads(said)), (200, {"ok": True}))
+            self.assertEqual(statuses(), ["passed", "new", "new"])
+            status, said, _ = self.post("/api/jobs/bulk", json.dumps({"action": "pass", "ids": jobs[1:]}).encode())
+            self.assertEqual((status, json.loads(said)), (200, {"done": jobs[1:], "skipped": []}))
+            self.assertEqual(statuses(), ["passed", "passed", "passed"])
+
     def test_a_body_that_is_not_an_object_is_refused(self):
         status, body, _ = self.post("/api/jobs", b"[1]")
         self.assertEqual((status, json.loads(body)["error"]), (400, "bad request"))

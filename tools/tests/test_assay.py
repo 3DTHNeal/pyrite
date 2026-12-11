@@ -45,6 +45,27 @@ class FactChecker(unittest.TestCase):
                 self.assertEqual(checks._pages(two_pages), 2)
                 self.assertEqual(checks._pages(MODEL / "Alex_Rivera_Cover_Letter_Acme_Robotics.pdf"), 1)
 
+    def test_a_pdf_over_its_page_limit_is_blocked(self):
+        limits = (CFG["guard"]["max_resume_pages"], CFG["guard"]["max_letter_pages"])
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            folder = Path(folder)
+            for name in ("resume.md", "cover-letter.md", "notes.md", "posting.md"):
+                shutil.copy(MODEL / name, folder / name)
+            resume, letter = folder / "Alex_Rivera_Resume_Acme_Robotics.pdf", folder / "Alex_Rivera_Cover_Letter_Acme_Robotics.pdf"
+            for pdf in (resume, letter):
+                pdf.write_bytes(b"%PDF-1.7\n")
+
+            def page_errors(counts):
+                with mock.patch.object(checks, "_pages", side_effect=lambda pdf: counts[pdf.name]):
+                    report = checks.check_application(folder, CFG, "Acme Robotics", "Principal Robotics Software Engineer")
+                return [e for e in report["errors"] if "pages; the limit" in e]
+
+            self.assertEqual(page_errors({resume.name: limits[0], letter.name: limits[1]}), [])
+            self.assertEqual(page_errors({resume.name: limits[0] + 1, letter.name: limits[1]}),
+                             [f"{resume.name} is {limits[0] + 1} pages; the limit is {limits[0]}."])
+            self.assertEqual(page_errors({resume.name: limits[0], letter.name: limits[1] + 1}),
+                             [f"{letter.name} is {limits[1] + 1} pages; the limit is {limits[1]}."])
+
     def test_confidential_names_blocked(self):
         for term in ("Bluebird", "Falconer", "the hive", "SkyLift 900", "bluebird"):
             with self.subTest(term):
@@ -102,11 +123,18 @@ class FactChecker(unittest.TestCase):
         self.assertTrue(any("Kubernetes" in w for w in warnings))
 
     def test_injected_links_and_placeholders_blocked(self):
-        self.assertTrue(resume_errors(RESUME + "\n- See evil-site.com for details.\n"))
-        self.assertTrue(resume_errors(RESUME + "\n- Delivered [x%] improvement.\n"))
+        self.assertEqual(resume_errors(RESUME + "\n- See evil-site.com for details.\n"),
+                         ["Resume contains a link or domain that isn't yours: '- See evil-site.com for details.'"])
+        self.assertEqual(resume_errors(RESUME + "\n- Delivered [x%] improvement.\n"), ["Resume has an unfilled placeholder: '[x%]'"])
 
     def test_changed_contact_line_blocked(self):
-        self.assertTrue(resume_errors(RESUME.replace("(555) 010-0142", "(555) 123-4567")))
+        errors = resume_errors(RESUME.replace("(555) 010-0142", "(555) 123-4567"))
+        self.assertIn("Resume contact line doesn't match the approved one.", errors)
+        # A contact line that's gone is blocked too, though nothing on the page is left to check in its place.
+        lines = RESUME.splitlines()
+        contact = next(line for line in lines if line.startswith("@ "))
+        errors = resume_errors("\n".join(line for line in lines if line != contact) + "\n")
+        self.assertEqual(errors, ["Resume contact line doesn't match the approved one."])
 
     def test_wrong_name_blocked(self):
         self.assertTrue(any("doesn't open with" in e for e in resume_errors(RESUME.replace("# Alex Rivera", "# Someone Else"))))

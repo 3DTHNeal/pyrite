@@ -49,7 +49,16 @@ class CheckAnswer(unittest.TestCase):
     def test_a_skill_only_the_posting_names_blocks(self):
         errors, _ = checks.check_text("I have built AUTOSAR stacks in Rust.", "answer", CFG, support.SOURCES, "Acme",
                                       "Staff Firmware Engineer", posting="Kubernetes, Rust and AUTOSAR")
-        self.assertTrue(errors)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("Answer names terms not in your approved sources: AUTOSAR, Rust.", errors[0])
+
+    def test_a_posting_term_that_opens_a_sentence_blocks(self):
+        # Capitalized only because it starts the sentence, so the capitals check alone can't tell it's a name.
+        errors, warnings = checks.check_text("Kubernetes was most of my last year.", "answer", CFG, support.SOURCES, "Acme",
+                                             "Staff Firmware Engineer", posting="We run everything on Kubernetes.")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("Answer repeats terms from the posting that aren't in your approved sources: Kubernetes.", errors[0])
+        self.assertEqual(warnings, [])
 
     def test_an_answer_is_bound_to_the_facts_it_cites(self):
         from test_binding import FACTS
