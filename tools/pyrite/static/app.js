@@ -626,7 +626,7 @@ function firstSteps(after = false) {
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
   const said = !state.last_run
-    ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards "`
+    ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards `
       + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
     press("run-sweep", "Check the boards now")]
     : kept
