@@ -655,27 +655,36 @@ def cmd_prep(args, conn):
         sys.exit(1)
 
 
-def stop_on_signals() -> None:
-    """Have a signal that ends this process, as `kill`, systemd, launchd or a closed terminal send, stop it the way
-    Ctrl+C does: by an exception, so the Claude run it has going is ended with it and its row says it stopped, rather
-    than Claude going on alone and the dashboard saying the run is still going. Only for a run's own process: the
-    dashboard's threads mustn't be stopped this way."""
+@contextmanager
+def stop_on_signals() -> Iterator[None]:
+    """While a run goes, have a signal that ends this process, as `kill`, systemd, launchd or a closed terminal send,
+    stop it the way Ctrl+C does: by an exception, so the Claude run it has going is ended with it and its row says it
+    stopped, rather than Claude going on alone and the dashboard saying the run is still going. A signal this process
+    was told to ignore, as `nohup` ignores a closed terminal's, stays ignored, and the handlers it had come back once
+    the run is over. Only in the main thread: the dashboard's threads mustn't be stopped this way."""
     if threading.current_thread() is not threading.main_thread():
+        yield
         return
 
     def stop(signum, frame):
         raise SystemExit(128 + signum)
+    before = {}
     for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), stop)
+        signum = getattr(signal, name, None)
+        if signum is not None and signal.getsignal(signum) is not signal.SIG_IGN:
+            before[signum] = signal.signal(signum, stop)
+    try:
+        yield
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
 
 
 def _run_task(kind: str) -> None:
     """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there."""
     from . import tasks
 
-    stop_on_signals()
-    with closing(_open_db()) as conn:
+    with stop_on_signals(), closing(_open_db()) as conn:
         try:
             task_id = tasks.begin(conn, kind)
         except ValueError as err:
@@ -833,9 +842,9 @@ def cmd_task(args, conn):
     if not conn.execute("SELECT 1 FROM tasks WHERE id = ?", (args.id,)).fetchone():
         sys.exit(f"No run {args.id}. This is the worker the dashboard's buttons start; `pyrite sweep` and `pyrite run` "
                  "start one here.")
-    stop_on_signals()
-    if not tasks.run(conn, load_config(), args.id):
-        sys.exit(1)
+    with stop_on_signals():
+        if not tasks.run(conn, load_config(), args.id):
+            sys.exit(1)
 
 
 @_with_db

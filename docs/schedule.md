@@ -66,7 +66,7 @@ Your own picks come first, then postings whose deadline is within `decide_days`,
 
 **When Claude fails.** A posting or draft that Claude stops on with an error, such as when it's overloaded, is left for the next run, and its timeline keeps what Claude said. The briefing counts and names them, with the first error. A run in which every call to Claude failed counts as a failed run, and so does a **Tailor these now** that Claude failed on every time, so the status line, the notification and `pyrite run` say it failed.
 
-**Stopping a run.** Ctrl+C on `pyrite run`, or a stop from systemd, launchd or `kill`, ends the Claude run it has going as well, and the run shows as stopped at once, so the next one can start. A pan stopped partway keeps the boards it had saved, and doesn't count as a full look at them. A run whose process is gone without a word, as after a restart, shows as stopped as soon as Pyrite sees its process has gone, and one whose process is still going shows as running however long it has been quiet, as when a laptop slept through it.
+**Stopping a run.** Ctrl+C on `pyrite run`, or a stop from systemd, launchd or `kill`, ends the Claude run it has going as well, and the run shows as stopped at once, so the next one can start. A pan stopped partway keeps the boards it had saved, and doesn't count as a full look at them. A run started with `nohup` still goes on after its terminal closes. A run whose process is gone without a word, as after a restart, shows as stopped as soon as Pyrite sees its process has gone, and one whose process is still going shows as running however long it has been quiet, as when a laptop slept through it.
 
 ## Locking down the daily run
 

@@ -503,6 +503,21 @@ class RunLimits(ClaudeRun):
         self.assertEqual(run.call_args.args[0], ["taskkill", "/T", "/F", "/PID", "4242"])
         self.assertEqual(killed, [4242])
 
+    @unittest.skipIf(sys.platform == "win32", "nohup and its SIGHUP")
+    def test_a_run_leaves_a_signal_it_was_told_to_ignore_alone_and_puts_the_handlers_back(self):
+        before = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)}
+        self.addCleanup(signal.signal, signal.SIGHUP, before[signal.SIGHUP])
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # As `nohup pyrite run` starts it, to outlive its terminal.
+        with cli.stop_on_signals():
+            self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+            signal.raise_signal(signal.SIGHUP)  # Still ignored, so the run goes on.
+            with self.assertRaises(SystemExit) as stopped:
+                signal.raise_signal(signal.SIGTERM)
+            self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
+        # Once the run is over, the process has the handlers it had before: none of Pyrite's are left behind.
+        self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), before[signal.SIGTERM])
+
     @unittest.skipIf(sys.platform == "win32", "a signal sent with kill, as systemd or launchd stops a run")
     def test_a_terminated_run_ends_the_claude_it_started(self):
         # A real Pyrite process with the handlers `pyrite run` sets, running a stand-in Claude that leaves a child of
@@ -513,7 +528,7 @@ class RunLimits(ClaudeRun):
 
         with tempfile.TemporaryDirectory() as scratch:
             pidfile = Path(scratch) / "child.pid"
-            script = ("import sys; from pathlib import Path; from pyrite import claude_code, cli; cli.stop_on_signals(); "
+            script = ("import sys; from pathlib import Path; from pyrite import claude_code, cli\nwith cli.stop_on_signals(): "
                       "claude_code.run_process(['sh', '-c', 'sleep 300 & echo $! > \"$0\"; wait', sys.argv[1]], '', Path('.'), 600)")
             pyrite = subprocess.Popen([sys.executable, "-c", script, str(pidfile)], cwd=support.CODE_ROOT / "tools",
                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -1399,8 +1414,10 @@ class RunsYouStart(Base):
 
     def test_the_sweep_command_runs_here_and_shows_on_the_dashboard(self):
         out = io.StringIO()
+        handlers = signal.getsignal(signal.SIGTERM)
         with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(out):
             cli.main(["sweep"])
+        self.assertEqual(signal.getsignal(signal.SIGTERM), handlers)  # It ran here, and left this process as it was.
         self.assertIn("postings read", out.getvalue())
         self.assertEqual(self.state(tasks.SWEEP)["state"], "done")
 
