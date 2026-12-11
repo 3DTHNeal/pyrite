@@ -239,6 +239,77 @@ class Files(Tmp):
             resumeimport.draft(self.write("scan.pdf", ""))
         self.assertIn("scanned image", str(caught.exception))
 
+    def test_a_docx_that_unpacks_to_far_more_than_a_resume_is_refused_unread(self):
+        # A .docx is a zip, and deflate packs a run of zeros about 1000:1, so a file well under the upload limit could
+        # unpack to gigabytes in the dashboard. Only the zip's directory is read before it's refused (#273).
+        import zipfile
+
+        bomb = self.dir / "bomb.docx"
+        with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            with archive.open("word/document.xml", "w") as part:
+                chunk = b"\0" * 1_000_000
+                for _ in range(resumeimport.MAX_UNPACKED // len(chunk) + 1):
+                    part.write(chunk)
+        self.assertLess(bomb.stat().st_size, 1_000_000)
+        # With python-docx out of reach, a refusal that names the size shows it was refused before python-docx.
+        with mock.patch.dict("sys.modules", {"docx": None}), self.assertRaises(resumeimport.Refused) as caught:
+            resumeimport.read(bomb)
+        self.assertIn("bomb.docx unpacks to more than", str(caught.exception))
+
+    def test_a_docx_whose_text_parts_are_too_large_is_refused_unread(self):
+        # Parsed, XML takes about twenty times its size, and python-docx takes time over every paragraph, so the text
+        # parts get a far smaller limit than pictures do.
+        import zipfile
+
+        big = self.dir / "long.docx"
+        with zipfile.ZipFile(big, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("word/document.xml", b"<w:p/>" * (resumeimport.MAX_XML // 6 + 1))
+            archive.writestr("word/media/photo.png", b"\0" * (resumeimport.MAX_XML * 2))
+        with mock.patch.dict("sys.modules", {"docx": None}), self.assertRaises(resumeimport.Refused) as caught:
+            resumeimport.read(big)
+        self.assertIn("long.docx", str(caught.exception))
+        self.assertIn("text unpacks to more than", str(caught.exception))
+        # Pictures alone may be larger.
+        fine = self.dir / "photo.docx"
+        with zipfile.ZipFile(fine, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/media/photo.png", b"\0" * (resumeimport.MAX_XML * 2))
+        resumeimport._refuse_oversized(fine)
+
+    @unittest.skipUnless(HAVE_DOCX, "python-docx isn't installed: pip install -r tools/requirements.txt")
+    def test_a_docx_with_far_more_paragraphs_than_a_resume_is_refused(self):
+        import docx
+
+        document = docx.Document()
+        for _ in range(resumeimport.MAX_PARAGRAPHS + 1):
+            document.add_paragraph("")
+        path = self.dir / "empty.docx"
+        document.save(str(path))
+        with self.assertRaises(resumeimport.Refused) as caught:
+            resumeimport.read(path)
+        self.assertIn(f"more than {resumeimport.MAX_PARAGRAPHS:,} paragraphs", str(caught.exception))
+
+    def test_a_zip_python_cant_open_is_refused_not_a_crash(self):
+        # A "version needed to extract" past what zipfile reads raises NotImplementedError, which must be a refusal.
+        import zipfile
+
+        path = self.dir / "new.docx"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("word/document.xml", "<w:document/>")
+        raw = bytearray(path.read_bytes())
+        at = raw.rindex(b"PK\x01\x02")
+        raw[at + 6:at + 8] = (162).to_bytes(2, "little")  # Version needed to extract: 16.2.
+        path.write_bytes(bytes(raw))
+        with self.assertRaises(resumeimport.Refused) as caught:
+            resumeimport.read(path)
+        self.assertIn("didn't open as a Word document", str(caught.exception))
+
+    def test_a_docx_that_isnt_a_zip_is_refused_plainly(self):
+        with self.assertRaises(resumeimport.Refused) as caught:
+            resumeimport.read(self.write("fake.docx", "not a zip at all"))
+        self.assertIn("didn't open as a Word document", str(caught.exception))
+
     @unittest.skipUnless(HAVE_DOCX, "python-docx isn't installed: pip install -r tools/requirements.txt")
     def test_a_docx_with_list_bullets_a_table_and_a_header(self):
         import docx

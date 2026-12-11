@@ -220,7 +220,7 @@ def draft(step: str, edits, based_on) -> dict[str, Any]:
         "notes": result.notes,
         # A new workspace needs no code until it's set up, as confirm.require says.
         "code": [] if workspace.setting_up() else
-                [phrase for key, text in changes.items() for phrase in confirm.loosening(key, texts[key], text)],
+                confirm.summary(changes, texts),
         "diffs": [{"key": key, "path": profile.FILES[key], **_diff(texts[key], text)} for key, text in changes.items()],
         "preview": result.preview,
     }
@@ -337,7 +337,7 @@ def import_review(resume: str, based_on) -> dict[str, Any]:
         "count": len(changes),
         "notes": notes,
         "code": [] if workspace.setting_up() else
-                [phrase for key, text in changes.items() for phrase in confirm.loosening(key, texts[key], text)],
+                confirm.summary(changes, texts),
         "diffs": [{"key": key, "path": profile.FILES[key], **_diff(texts[key], text)} for key, text in changes.items()],
     }
 

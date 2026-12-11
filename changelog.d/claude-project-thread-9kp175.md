@@ -1,0 +1,4 @@
+### Security
+
+- A save that lets drafts use a name listed under "Do not use" in `facts.md` now asks for a code, as taking the name off the list does. A name with no pattern under `[guard] forbidden` is blocked only while no source states it, so a line naming it in the fact bank, the master resume or the master letter used to unblock it with no code, and so did commenting the item out, a pattern that misses the name, or a `search.toml` change that stopped trusting the file that lists it. A daily run stopped by such a change says so too, and `pyrite gaps answer` names what it refuses.
+- **Import resume** and **Import facts** refuse a `.docx` that would unpack to more than 50 MB, whose text would unpack to more than 5 MB, or that holds more than 5,000 paragraphs, so a small file can't tie up the dashboard or fill its memory.

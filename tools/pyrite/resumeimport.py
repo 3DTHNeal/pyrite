@@ -9,6 +9,7 @@ they are, and named.
 import re
 import shutil
 import subprocess
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -189,7 +190,53 @@ def _all_text(element) -> list[str]:
     return found
 
 
+# The most a .docx may unpack to, all its parts together. A resume with a photo is a few MB unpacked. A .docx is a zip,
+# which can pack a thousand to one, so a small file could otherwise unpack to gigabytes in the dashboard.
+MAX_UNPACKED = 50_000_000
+# The most its text, the XML parts, may unpack to. A long resume's is well under 1 MB. Parsed, XML takes about twenty
+# times its size, so this limit is far below the one for pictures.
+MAX_XML = 5_000_000
+# The most paragraphs it may hold, counting every part. A resume has a few hundred, and each one costs python-docx time.
+MAX_PARAGRAPHS = 5_000
+
+
+def _refuse_oversized(path: Path) -> None:
+    """Refuse a .docx whose parts would unpack to more than MAX_UNPACKED, or whose text would unpack to more than
+    MAX_XML, reading only the zip's directory. Each part is read back no larger than the directory says, so its sizes
+    there are the most python-docx can get. #273."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            parts = archive.infolist()
+    except Exception as err:  # zipfile raises several kinds for a file that isn't a zip it can read
+        raise Refused(f"{path.name} didn't open as a Word document ({err}).") from err
+    unpacked = sum(info.file_size for info in parts)
+    text = sum(info.file_size for info in parts if info.filename.lower().endswith((".xml", ".rels")))
+    if unpacked > MAX_UNPACKED:
+        raise Refused(f"{path.name} unpacks to more than {MAX_UNPACKED // 1_000_000} MB, far more than any resume or "
+                      "letter needs, so it wasn't read. Save it again from Word, or as .txt, and import that.")
+    if text > MAX_XML:
+        raise Refused(f"{path.name}'s text unpacks to more than {MAX_XML // 1_000_000} MB, far more than any resume or "
+                      "letter needs, so it wasn't read. Save it again from Word, or as .txt, and import that.")
+
+
+def _refuse_long(path: Path, document) -> None:
+    """Refuse a .docx with more than MAX_PARAGRAPHS paragraphs in all its parts, before any is read. #273."""
+    from docx.oxml.ns import qn
+
+    tag = qn("w:p")
+    count = 0
+    for part in document.part.package.iter_parts():
+        element = getattr(part, "_element", None)
+        if element is None:
+            continue
+        count += sum(1 for _ in element.iter(tag))
+        if count > MAX_PARAGRAPHS:
+            raise Refused(f"{path.name} holds more than {MAX_PARAGRAPHS:,} paragraphs, far more than any resume or "
+                          "letter, so it wasn't read. Save it again from Word, or as .txt, and import that.")
+
+
 def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
+    _refuse_oversized(path)
     try:
         import docx
         from docx.text.paragraph import Paragraph
@@ -199,6 +246,7 @@ def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
         document = docx.Document(str(path))
     except Exception as err:  # python-docx raises several kinds for a file that isn't really a .docx
         raise Refused(f"{path.name} didn't open as a Word document ({err}).") from err
+    _refuse_long(path, document)
     notes: list[str] = []
     boxed: list[Line] = []  # Text boxes' lines, gathered apart from the page's own flow.
 

@@ -138,7 +138,7 @@ The dashboard has no login, so anyone who can open it can change these two files
 
 ### Confirming with a code
 
-A save that would let drafts say more than before asks for a code first. As text, that's adding a line to `approved-terms.txt`, or taking an item off "Do not use" or "Unsupported". Saves that only add a block, or change facts, go straight through.
+A save that would let drafts say more than before asks for a code first. As text, that's adding a line to `approved-terms.txt`, taking an item off "Do not use" or "Unsupported", or stating a name that "Do not use" lists, in `facts.md` or a master document, when no pattern under `[guard] forbidden` blocks it: a source that states a name stops it being blocked. Saves that only add a block, or change other facts, go straight through.
 
 1. Save as usual. Instead of saving, the tab shows a box saying what the change would let drafts do, with a space for **Code from the notification**.
 2. A notification titled **Pyrite code: 123 456** appears in the corner of the screen. It says to type the code into the dashboard and names what it confirms. On Windows it's labelled Windows PowerShell, the app Pyrite uses to show it, and it stays up until you close it. If it's gone, Windows key + N shows it again.

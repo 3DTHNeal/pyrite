@@ -182,6 +182,9 @@ def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes], files: list
     _put_back(files, kept)
     loosens = [phrase for path in changed if path in LOOSENING
                for phrase in confirm.loosening(LOOSENING[path], _text(profile.get(path)), _text(now_there.get(path)))]
+    # And any "Do not use" name the change as a whole stops blocking, from whichever files it touched (#272).
+    loosens += confirm.unblocked({path: _text(profile.get(path)) for path in changed},
+                                 {path: _text(now_there.get(path)) for path in changed}, loosens)
     company = get_job(conn, job_id)["company"]
     files_said = claude_code.some(changed)
     said = (f"{files_said} changed while Claude was writing the {company} draft, so the run stopped and that draft went "
