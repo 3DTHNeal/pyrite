@@ -74,8 +74,9 @@ BINARY_KINDS = {".docx", ".pdf", ".png"}
 MEMBER_LIMIT = 50 * 1024 * 1024
 UNREADABLE_ARCHIVE = "archive or document whose contents can't be read here, so nothing vouches for them"
 
-# North American numbers, written with dashes, dots or spaces, and anything written with a country code.
-PHONE = re.compile(r"(?<![\d.])(?:\(\d{3}\)\s?|\b\d{3}[-. ])\d{3}[-. ]\d{4}\b")
+# North American numbers, written with dashes of any length, dots, spaces or a slash after the area code, and anything
+# written with a country code.
+PHONE = re.compile(r"(?<![\d.])(?:\(\d{3}\)(?:\s?[-\u2013\u2014.]\s?|\s)?|\b\d{3}[-\u2013\u2014./ ])\d{3}[-\u2013\u2014. ]\d{4}\b")
 INTERNATIONAL_PHONE = re.compile(r"(?<![\w+])\+\d[\d ().-]{7,18}\d\b")
 # Ten digits run together are a phone number only where something says so: a ten-digit order or build number isn't.
 BARE_PHONE = re.compile(r"\b(?:phone|tel|telephone|mobile|cell|call|text|sms|fax|whatsapp)\b[^\d\n]{0,25}(?<![\d.+-])(1?\d{10})(?!\d)",
@@ -84,8 +85,16 @@ UNREADABLE_PDF = "PDF whose pages can't be read here, so nothing vouches for the
 PDF_UTF16_STRING = re.compile(rb"\(\xfe\xff((?:[^()\\]|\\.)*)\)")
 PDF_UTF16_HEX = re.compile(rb"<\s*FEFF([0-9A-Fa-f\s]+)>")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+# Free mail and home internet providers, known by the start of the domain, and those named with a generic word, such as
+# mail.com, only as the whole domain, so mail.example.com isn't one. Every domain in pyrite.mail's FREE_MAIL is here.
 PERSONAL_EMAIL_DOMAIN = re.compile(
-    r"^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|proton|protonmail|pm|aol|fastmail|comcast)\.", re.I)
+    r"^(?:(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|rocketmail|icloud|me|mac|proton|protonmail|pm|aol"
+    r"|fastmail|gmx|hushmail|tutanota|tuta|yandex|zoho|zohomail|comcast)\."
+    r"|(mail\.com|mail\.ru|inbox\.com|web\.de|(att|sbcglobal|bellsouth|verizon|cox|charter|earthlink|optonline)\.net)$)", re.I)
+# Made-up addresses that tests wrote at gmx.com and ymail.com before those were checked. They're in the history for good,
+# so they're known one by one. A new test builds its address at run time instead, such as "jo@" + "gmx.com".
+FICTIONAL_EMAIL = {"contoso.hr@gmx.com", "contoso.hr@ymail.com", "contoso.recruiting@gmx.com", "dan.fabrikam@gmx.com",
+                   "jo.recruiting@gmx.com", "jo@gmx.com", "other@gmx.com"}
 TAILNET = re.compile(r"\b[a-z0-9-]+\.(tail[0-9a-f]{4,}|[a-z0-9-]+)\.ts\.net\b", re.I)
 SAFE_TAILNET = re.compile(r"example-tailnet\.ts\.net$", re.I)
 CGNAT_IP = re.compile(r"\b100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b")
@@ -115,7 +124,7 @@ APP_PASSWORD = re.compile(r"password\w*[\"']?\s*[=:]\s*[\"']?(?!abcd efgh ijkl m
 # since most of these start with a character it can skip ahead to. A text without it can't hold a match, so the pattern
 # isn't run there. The findings are the same, in under half the time over a history's tens of megabytes of text.
 MUST_CONTAIN = {
-    PHONE: re.compile(r"\d{3}[-. ]\d{4}"),
+    PHONE: re.compile(r"\d{3}[-\u2013\u2014. ]\d{4}"),
     INTERNATIONAL_PHONE: re.compile(r"\+\d"),
     BARE_PHONE: re.compile(r"\d{10}"),
     EMAIL: re.compile(r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"),
@@ -156,7 +165,7 @@ def builtin_findings(text: str) -> list[str]:
             found.append(f"phone number {match.group(1)}")
     for match in matches(EMAIL, text):
         domain = match.group(1)
-        if PERSONAL_EMAIL_DOMAIN.match(domain):
+        if PERSONAL_EMAIL_DOMAIN.match(domain) and match.group(0).lower() not in FICTIONAL_EMAIL:
             found.append(f"personal email address {match.group(0)}")
     for match in matches(TAILNET, text):
         if not SAFE_TAILNET.search(match.group(0)):

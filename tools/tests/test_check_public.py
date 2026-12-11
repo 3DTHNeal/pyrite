@@ -12,9 +12,12 @@ import unittest
 import unittest.mock as mock
 from pathlib import Path
 
+import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import check_public as cp
+from pyrite import mail
 
 DENY = [re.compile("Bluebird", re.I)]
 EXAMPLE_PDF = (Path(__file__).resolve().parents[2] / "example" / "applications"
@@ -91,9 +94,26 @@ class Builtin(unittest.TestCase):
             with self.subTest(address):
                 self.assertFound(address, "personal email")
 
+    def test_phone_numbers_with_other_separators_are_found(self):
+        for number in ("(608)-867-5309", "608–867–5309", "608/867-5309", "(608) — 867-5309"):
+            with self.subTest(number):
+                self.assertFound(f"call {number} today", "phone")
+        self.assertEqual(cp.builtin_findings("call (608)-555-0142 or 608–555–0142"), [])
+
+    def test_every_free_mail_domain_pyrite_knows_is_a_personal_one(self):
+        for address in ("someone@ymail.com", "someone@mac.com", "someone@msn.com", "someone@gmx.com", "someone@sbcglobal.net",
+                        *(f"someone@{domain}" for domain in mail.FREE_MAIL)):
+            with self.subTest(address):
+                self.assertFound(address, "personal email")
+        # The made-up addresses tests wrote before these domains were checked are known one by one, and only those.
+        self.assertEqual(cp.builtin_findings("Contoso HR <contoso.recruiting@gmx.com>, jo@gmx.com"), [])
+        self.assertFound("write to jo.doe@gmx.com", "personal email")
+        # A generic word is personal only as the whole domain, not as the start of a company's own.
+        self.assertEqual(cp.builtin_findings("someone@mail.example.com, someone@web.example.org, someone@inbox.example.net"), [])
+
     def test_every_match_holds_what_the_quick_check_looks_for(self):
         # A text without what MUST_CONTAIN names skips the pattern, so that has to be inside every match the pattern makes.
-        samples = ["call (312) 867-5309 or 312.867.5309", "+44 20 7946 0958, +49 (30) 901820, +1.312.867.5309",
+        samples = ["call (312) 867-5309 or 312.867.5309, (608)-867-5309, 608–867–5309, 608/867-5309", "+44 20 7946 0958, +49 (30) 901820, +1.312.867.5309",
                    "Phone: 13128675309, mobile | 3128675309", "someone@GMAIL.COM, a.b+c@mail.example.co.uk",
                    "box.tailabc123.ts.net, HOST.corp.TS.NET", "100.68.1.2, 100.127.255.1", r"C:\Users\somebody, c://USERS//x",
                    "/home/x, /Users/x", "sk-ant-api03-abcdefgh, sk-proj-" + "a1B2" * 8 + ", sk-" + "a" * 40,
