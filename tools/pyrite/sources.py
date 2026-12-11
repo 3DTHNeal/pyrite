@@ -312,14 +312,20 @@ class Listing(list[Posting]):
 MAX_PAGES = 20
 
 
+def _text(value: Any) -> str:
+    """A field a board may send as null, as text."""
+    return str(value or "").strip()
+
+
 def fetch_greenhouse(board: str, company: str) -> list[Posting]:
     """The light listing. Descriptions come from greenhouse_detail, for candidates only."""
     key = f"greenhouse:{board}"
     data = cast(dict[str, Any], _request(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs"))
+    # A posting with no id can't be followed from one check to the next, so it's passed over.
     return [
-        Posting(key, str(job["id"]), company, job["title"].strip(), (job.get("location") or {}).get("name", ""), "",
+        Posting(key, str(job["id"]), company, _text(job.get("title")), (job.get("location") or {}).get("name", ""), "",
                 job.get("absolute_url", ""), "", "", job.get("first_published") or job.get("updated_at"))
-        for job in data.get("jobs", [])
+        for job in data.get("jobs") or [] if job.get("id")
     ]
 
 
@@ -327,10 +333,11 @@ def greenhouse_detail(board: str, company: str, job_id: str) -> Posting:
     job = cast(dict[str, Any], _request(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}", retries=1))
     # Greenhouse sends the description's HTML escaped, as "&lt;p&gt;".
     description = html_to_text(job.get("content", ""), escaped=True)
+    title = _text(job.get("title"))
     return Posting(
-        f"greenhouse:{board}", str(job["id"]), company, job["title"].strip(),
+        f"greenhouse:{board}", str(job.get("id") or job_id), company, title,
         (job.get("location") or {}).get("name", ""), "", job.get("absolute_url", ""),
-        description, find_comp(description, job["title"]), job.get("first_published") or job.get("updated_at"),
+        description, find_comp(description, title), job.get("first_published") or job.get("updated_at"),
     )
 
 
@@ -352,11 +359,13 @@ def fetch_lever(board: str, company: str, eu: bool = False) -> list[Posting]:
     data = cast(list[dict[str, Any]], _request(f"https://{host}/v0/postings/{board}?mode=json"))
     postings = []
     for job in data:
+        if not job.get("id"):
+            continue
         categories = job.get("categories") or {}
         places = categories.get("allLocations") or [categories.get("location", "")]
         sections = "\n".join(
             f"{section.get('text', '')}\n{html_to_text(section.get('content', ''))}"
-            for section in job.get("lists", [])
+            for section in job.get("lists") or []
         )
         description = "\n".join(filter(None, [
             # The HTML first: only there can text hidden with CSS be told apart and dropped.
@@ -367,10 +376,11 @@ def fetch_lever(board: str, company: str, eu: bool = False) -> list[Posting]:
         comp = _lever_pay(job.get("salaryRange") or {})
         created = job.get("createdAt")
         posted = datetime.fromtimestamp(created / 1000, UTC).isoformat() if created else None
+        title = _text(job.get("text"))
         postings.append(Posting(
-            key, job["id"], company, job["text"].strip(), " | ".join(filter(None, places)),
+            key, str(job["id"]), company, title, " | ".join(filter(None, places)),
             job.get("workplaceType", "") or "", job.get("hostedUrl", ""), description,
-            comp or find_comp(description, job["text"]), posted,
+            comp or find_comp(description, title), posted,
         ))
     return postings
 
@@ -381,8 +391,8 @@ def fetch_ashby(board: str, company: str) -> list[Posting]:
     path = urllib.parse.quote(board, safe="")
     data = cast(dict[str, Any], _request(f"https://api.ashbyhq.com/posting-api/job-board/{path}?includeCompensation=true"))
     postings = []
-    for job in data.get("jobs", []):
-        if job.get("isListed") is False:
+    for job in data.get("jobs") or []:
+        if job.get("isListed") is False or not (job.get("id") or job.get("jobUrl")):
             continue
         places = [job.get("location", "")] + [
             place.get("location", "") for place in job.get("secondaryLocations") or []
@@ -394,9 +404,10 @@ def fetch_ashby(board: str, company: str) -> list[Posting]:
         # isRemote is also true on hybrid roles, so workplaceType decides when it's present.
         workplace = job.get("workplaceType") or ("remote" if job.get("isRemote") else "")
         description = html_to_text(job.get("descriptionHtml", "")) or plain_text(job.get("descriptionPlain", ""))
-        comp = (job.get("compensation") or {}).get("compensationTierSummary") or find_comp(description, job["title"])
+        title = _text(job.get("title"))
+        comp = (job.get("compensation") or {}).get("compensationTierSummary") or find_comp(description, title)
         postings.append(Posting(
-            key, job.get("id") or job["jobUrl"], company, job["title"].strip(), location, workplace.lower(),
+            key, job.get("id") or job["jobUrl"], company, title, location, workplace.lower(),
             job.get("jobUrl", ""), description, comp, job.get("publishedAt"),
         ))
     return postings
@@ -501,6 +512,8 @@ def fetch_smartrecruiters(company_id: str, company: str) -> Listing:
         content = data.get("content") or []
         total = data.get("totalFound")
         for job in content:
+            if not job.get("id"):
+                continue
             location = job.get("location") or {}
             postings.append(Posting(
                 key, str(job["id"]), company, str(job.get("name") or "").strip(), _sr_location(location),
@@ -542,7 +555,7 @@ def fetch_recruitee(subdomain: str, company: str) -> list[Posting]:
     data = cast(dict[str, Any], _request(f"https://{subdomain}.recruitee.com/api/offers/"))
     postings = []
     for offer in data.get("offers") or []:
-        if offer.get("status") not in (None, "published"):
+        if offer.get("status") not in (None, "published") or not offer.get("id"):
             continue
         location = str(offer.get("location") or "").strip() or _place(offer.get("city"), offer.get("country"))
         workplace = "remote" if offer.get("remote") else "hybrid" if offer.get("hybrid") else ""

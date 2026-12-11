@@ -56,6 +56,8 @@ When a prospect's posting comes down, the pan moves it to Closed, and one being 
 
 Two postings count as one job only when their text nearly matches throughout, so openings that share a title and an "about us" paragraph stay separate. On Workday, two postings under the same requisition id with mostly the same title are one job too, since a repost there often comes back rewritten under the old id with `-1` added. Titles are compared with short forms spelled out, so "Sr. Firmware Engr" is "Senior Firmware Engineer". Workday's search returns only some of a site's postings, so each pan asks it directly about the tracked ones it left out. A posting is marked down only when Workday confirms it's gone, and one it confirms is still up isn't mistaken for a repost when the same job appears in another city.
 
+A posting that comes with no description, from a board with nowhere else to read one, is judged on its title and place alone. One with no id, which a pan couldn't follow from one check to the next, is passed over, and the rest of its board is read as usual.
+
 ## Pay, rarity and asks nobody could meet
 
 Pyrite reads a few more things into each posting, in plain code, and shows them as tags on the card and under **What Pyrite read into it** in the job panel. Pay and rarity add to Priority; none of them change the filter score.

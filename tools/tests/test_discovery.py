@@ -330,6 +330,40 @@ class AshbyParsing(unittest.TestCase):
         self.assertEqual(kinds, ["out", "out", "remote"])
 
 
+class OddPostings(unittest.TestCase):
+    """One posting a board sends half filled in costs only itself: one with no title is still listed, with no title, and
+    one with no id is passed over, since nothing could follow it from one check to the next."""
+
+    def read(self, fetch, data, *args):
+        with mock.patch.object(sources, "_request", return_value=data):
+            return [(p.source_id, p.title) for p in fetch(*args)]
+
+    def test_a_missing_title_or_id_costs_only_its_own_posting(self):
+        good = "Principal Firmware Engineer"
+        cases = [
+            (sources.fetch_greenhouse, {"jobs": [{"id": 1, "title": None}, {"title": "No id"}, {"id": 2, "title": good}]}, [("1", ""), ("2", good)]),
+            (sources.fetch_lever, [{"id": "a", "text": None, "lists": None}, {"text": "No id"}, {"id": "b", "text": good}],
+             [("a", ""), ("b", good)]),
+            (sources.fetch_ashby, {"jobs": [{"id": "a", "title": None, "jobUrl": "u"}, {"title": "No id"}, {"id": "b", "title": good}]},
+             [("a", ""), ("b", good)]),
+            (sources.fetch_smartrecruiters, {"totalFound": 2, "content": [{"name": "No id"}, {"id": "7", "name": good}]}, [("7", good)]),
+            (sources.fetch_recruitee, {"offers": [{"title": "No id"}, {"id": 7, "title": good}]}, [("7", good)]),
+        ]
+        for fetch, data, expected in cases:
+            with self.subTest(fetch.__name__):
+                self.assertEqual(self.read(fetch, data, "acme", "Acme"), expected)
+
+    def test_a_board_that_sends_no_list_of_jobs_lists_none(self):
+        for fetch in (sources.fetch_greenhouse, sources.fetch_ashby):
+            with self.subTest(fetch.__name__):
+                self.assertEqual(self.read(fetch, {"jobs": None}, "acme", "Acme"), [])
+
+    def test_a_greenhouse_detail_with_no_title_is_read(self):
+        with mock.patch.object(sources, "_request", return_value={"id": 3, "title": None, "content": "&lt;p&gt;Firmware&lt;/p&gt;"}):
+            posting = sources.greenhouse_detail("acme", "Acme", "3")
+        self.assertEqual((posting.source_id, posting.title, posting.description), ("3", "", "Firmware"))
+
+
 class Discovery(Base):
     def setUp(self):
         super().setUp()
@@ -1164,6 +1198,12 @@ class WorkdaySweep(Base):
 
     def job(self):
         return self.conn.execute("SELECT * FROM jobs").fetchone()
+
+    def test_a_search_toml_without_a_workday_table_searches_for_nothing_and_fails_no_board(self):
+        self.cfg = {key: value for key, value in self.cfg.items() if key != "workday"}
+        stats = self.sweep_with(self.post("/job/a"))
+        self.assertEqual(stats["failed"], 0)
+        self.assertEqual(sources.workday_search.call_args.args[1:], ([], discover.DEFAULT_WORKDAY_PAGES))
 
     def test_a_posting_the_search_left_out_is_asked_about_and_closed_only_if_gone(self):
         self.sweep_with(self.post("/job/a"))

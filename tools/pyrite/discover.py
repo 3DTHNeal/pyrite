@@ -517,7 +517,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             # Workday lists are search results, so absence doesn't mean a posting closed.
             result["complete"] = False
             spec = {**spec, "tenant": ident}
-            hits = sources.workday_search(spec, cfg["workday"]["queries"], cfg["workday"].get("max_pages", DEFAULT_WORKDAY_PAGES))
+            # A search.toml written by hand may have no [workday] table, which searches for nothing, as no queries do.
+            searches = cfg.get("workday") or {}
+            hits = sources.workday_search(spec, searches.get("queries") or [], searches.get("max_pages", DEFAULT_WORKDAY_PAGES))
             result["seen"] = list(hits)
             today = date.today()
             result["dates"] = {path: sources.workday_posted_date(hit.get("postedOn"), today) for path, hit in hits.items()}
@@ -547,9 +549,11 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         for posting in postings:
             if posting.source_id in known or posting.source_id in rejected:
                 continue
-            if posting.description or not _is_candidate(posting.title, posting.location, cfg, company=company):
+            # A board with no description to fetch apart from its listing sent all it has, so a candidate with none
+            # is judged on its title and place.
+            if posting.description or kind not in sources.DETAILS or not _is_candidate(posting.title, posting.location, cfg, company=company):
                 result["postings"].append(posting)
-            elif kind in sources.DETAILS and time.monotonic() < deadline:
+            elif time.monotonic() < deadline:
                 try:
                     result["postings"].append(getattr(sources, sources.DETAILS[kind])(ident, company, posting.source_id))
                 except Exception:
