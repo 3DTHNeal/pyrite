@@ -968,6 +968,15 @@ class Init(unittest.TestCase):
         titles = [todo.get("title") for todo in WORKSPACE_TODOS(self.folder, self.cfg())]
         self.assertIn("Your run notes are still empty.", titles)
 
+    def test_empty_run_notes_open_roles_you_want(self):
+        # Roles so far is the line of run-notes.md that setup asks for, so the to-do isn't a dead end (#305).
+        self.init("--name", "Sam Doe", "--blank")
+        for rel in ("facts.md", "resume.md", "cover-letter.md"):
+            path = self.folder / "profile" / rel
+            path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+        notes = next(todo for todo in WORKSPACE_TODOS(self.folder, self.cfg()) if todo.get("title") == "Your run notes are still empty.")
+        self.assertEqual(notes["step"], "roles")
+
     def test_a_blank_fact_bank_approves_nothing_and_has_no_contact_line_yet(self):
         from pyrite import factsdoc
 

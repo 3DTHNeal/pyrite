@@ -604,12 +604,15 @@ function renderOrders() {
         recheck.length ? checkButton(recheck, `Check all ${recheck.length} again`) : null),
       h("ol", { class: "group-items", id, hidden: folded }, group.orders.map((o) => item(o, true))));
   });
-  fill($("orders"), items.length ? items : firstSteps() || emptyState("mark", "Nothing needs you right now.", "li"));
+  // Once the required sections are set, what setup leaves, such as the optional run notes, isn't all there is to do.
+  const leftovers = items.length && !(state.guide && state.guide.active) && groups.every((g) => g.kind === "Finish setup");
+  fill($("orders"), !items.length ? firstSteps() || emptyState("mark", "Nothing needs you right now.", "li")
+    : leftovers ? [...items, firstSteps(true)].filter(Boolean) : items);
 }
 
-// To do with nothing on it, in a search that hasn't got a job past Prospects yet: what happens next, rather than
-// "Nothing needs you", which reads as if nothing will.
-function firstSteps() {
+// To do with nothing on it, or nothing but setup's leftovers (`after`), in a search that hasn't got a job past
+// Prospects yet: what happens next, rather than "Nothing needs you", which reads as if nothing will.
+function firstSteps(after = false) {
   if (inDemo() || state.jobs.some((j) => j.status !== "new" && j.status !== "passed")) return null;
   const guide = h("a", { href: "#help/first-week" }, "Your first week");
   const press = (id, label) => {
@@ -621,7 +624,7 @@ function firstSteps() {
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
   const said = !state.last_run
-    ? ["Nothing needs you yet. The boards haven't been checked, so there are no postings to look at. Check the boards "
+    ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards "`
       + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
     press("run-sweep", "Check the boards now")]
     : kept

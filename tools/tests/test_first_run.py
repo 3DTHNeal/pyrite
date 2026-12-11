@@ -73,6 +73,29 @@ class FirstRun(unittest.TestCase):
         self.assertIn("Check the boards now", shown)
         self.assertIn("Your first week", shown)
 
+    def test_setup_leftovers_open_their_section_and_still_say_what_happens_next(self):
+        # Every required section set, with the optional run notes left empty (#305).
+        leftover = {"rank": 0, "kind": "Finish setup", "job_id": None, "text": "Your run notes are still empty.",
+                    "detail": "Claude writes from them.", "tab": "profile/roles"}
+
+        def look(page, base):
+            page.goto(f"{base}/")
+            page.wait_for_selector("#orders li")
+            # Each drawn and read at once, since the page's own refresh would draw the server's list over it.
+            return page.evaluate("""(order) => {
+                const draw = (guide) => { state.guide = guide; state.inbox = null; state.orders = [order]; renderOrders(); return $("orders").innerText; };
+                return [draw(null), draw({ active: true })];
+            }""", leftover)
+
+        with mock.patch.object(server, "_setup_orders", return_value=[]):
+            shown, during = self.browse(look)
+        self.assertIn("Your run notes are still empty.", shown)
+        self.assertIn("Check the boards now", shown)
+        self.assertIn("Your first week", shown)
+        self.assertNotIn("Nothing needs you", shown)
+        # While the required sections are still being set up, the setup items are what comes next.
+        self.assertNotIn("Your first week", during)
+
     def test_where_youll_work_offers_your_town(self):
         self.facts("## Contact\n", "## Contact\nSpringfield, IL · (555) 010-0199 · jordan.lee@example.com\n")
 
