@@ -12,7 +12,7 @@ from pathlib import Path
 
 from support import CFG, Base, Clock, stub_feed
 
-from pyrite import cli, discover, score, server, settings, sources, store
+from pyrite import cli, discover, score, server, settings, sources, store, tasks
 
 
 class Filtering(unittest.TestCase):
@@ -381,6 +381,20 @@ class Discovery(Base):
 
     def sweep(self):
         return discover.run(conn=self.conn, cfg=self.cfg)
+
+    def test_a_pan_stopped_or_failing_partway_is_finished_so_the_next_can_start(self):
+        # Stopped by Ctrl+C or a signal (which cli.stop_on_signals makes SystemExit), or failing outright: either way
+        # its row in `runs` is closed, or a pan that isn't going would hold up the next, and Rescore now, for an hour.
+        stub_feed(None, [self.posting()])
+        for stop in (SystemExit(143), KeyboardInterrupt(), RuntimeError("Out of disk")):
+            with self.subTest(stop), mock.patch.object(discover, "_save_result", side_effect=stop):
+                with self.assertRaises(type(stop)):
+                    self.sweep()
+                row = self.conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+                self.assertTrue(row["finished_at"])
+                self.assertTrue(json.loads(row["stats"])["partial"])  # Never taken for a full look at the boards.
+                self.assertIsNone(tasks.going(self.conn))
+                self.assertIsNone(discover.last_full_sweep(self.conn))
 
     def test_new_posting_stored_once_and_filtered_ones_counted(self):
         stub_feed(None, [self.posting(), self.posting("2", title="Sales Lead"), self.posting("3", title="Principal Firmware Engineer", location="Berlin, Germany")])

@@ -572,87 +572,99 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     unmeasured = nearby.ensure_for(cfg)
     started = now()
     run_id = conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
-    if fresh:
-        conn.execute("DELETE FROM rejected")
-    _fill_in_existing(conn, cfg)
-    # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
-    rescored = rescore_if_outdated(conn, cfg)
-    conn.commit()
+    try:
+        if fresh:
+            conn.execute("DELETE FROM rejected")
+        _fill_in_existing(conn, cfg)
+        # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
+        rescored = rescore_if_outdated(conn, cfg)
+        conn.commit()
 
-    known_rows = conn.execute(
-        "SELECT source_key, source_id FROM jobs UNION SELECT source_key, source_id FROM listings"
-    ).fetchall()
-    known: dict[str, set[str]] = {}
-    for row in known_rows:
-        known.setdefault(row["source_key"], set()).add(row["source_id"])
-    rejected: dict[str, set[str]] = {}
-    for row in conn.execute("SELECT source_key, source_id FROM rejected"):
-        rejected.setdefault(row["source_key"], set()).add(row["source_id"])
+        known_rows = conn.execute(
+            "SELECT source_key, source_id FROM jobs UNION SELECT source_key, source_id FROM listings"
+        ).fetchall()
+        known: dict[str, set[str]] = {}
+        for row in known_rows:
+            known.setdefault(row["source_key"], set()).add(row["source_id"])
+        rejected: dict[str, set[str]] = {}
+        for row in conn.execute("SELECT source_key, source_id FROM rejected"):
+            rejected.setdefault(row["source_key"], set()).add(row["source_id"])
 
-    # Postings each source should still have up. Workday is asked about the ones its search doesn't return.
-    open_ids: dict[str, list[str]] = {}
-    for row in conn.execute(
-        f"SELECT source_key, source_id FROM jobs WHERE posting_closed_at IS NULL AND status IN ({','.join('?' * len(ACTIVE))})", ACTIVE
-    ):
-        open_ids.setdefault(row["source_key"], []).append(row["source_id"])
+        # Postings each source should still have up. Workday is asked about the ones its search doesn't return.
+        open_ids: dict[str, list[str]] = {}
+        for row in conn.execute(
+            f"SELECT source_key, source_id FROM jobs WHERE posting_closed_at IS NULL AND status IN ({','.join('?' * len(ACTIVE))})", ACTIVE
+        ):
+            open_ids.setdefault(row["source_key"], []).append(row["source_id"])
 
-    items = _watchlist(cfg)
-    if only:
-        items = [item for item in items if only.lower() in f"{item[0]}:{item[1]}".lower()]
+        items = _watchlist(cfg)
+        if only:
+            items = [item for item in items if only.lower() in f"{item[0]}:{item[1]}".lower()]
 
-    deadline = time.monotonic() + max_minutes * 60
-    stats = {"partial": bool(only), "sources": len(items), "failed": 0, "postings": 0, "new": 0,
-             "rejected": {"title": 0, "location": 0, "score": 0, "not_open": 0, "scam": 0, "expired": 0},
-             # Of `postings`, how many the filters leave out, by reason: the ones under "rejected", which this check
-             # met for the first time, and the ones an earlier check left out and this one passed over.
-             "left_out": {},
-             "closed": 0, "reposted": 0, "redated": 0, "new_ids": []}
-    if rescored:
-        stats["rescored"] = rescored
-    if unmeasured:
-        stats["unmeasured"] = unmeasured
+        deadline = time.monotonic() + max_minutes * 60
+        stats = {"partial": bool(only), "sources": len(items), "failed": 0, "postings": 0, "new": 0,
+                 "rejected": {"title": 0, "location": 0, "score": 0, "not_open": 0, "scam": 0, "expired": 0},
+                 # Of `postings`, how many the filters leave out, by reason: the ones under "rejected", which this check
+                 # met for the first time, and the ones an earlier check left out and this one passed over.
+                 "left_out": {},
+                 "closed": 0, "reposted": 0, "redated": 0, "new_ids": []}
+        if rescored:
+            stats["rescored"] = rescored
+        if unmeasured:
+            stats["unmeasured"] = unmeasured
 
-    # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
-    # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
-    saved = []
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [
-            pool.submit(
-                _fetch_one, item, cfg,
-                known.get(f"{item[0]}:{item[1]}", set()),
-                rejected.get(f"{item[0]}:{item[1]}", set()),
-                deadline,
-                open_ids.get(f"{item[0]}:{item[1]}", []),
-            )
-            for item in items
-        ]
-        for future in as_completed(futures):
-            result = future.result()
+        # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
+        # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
+        saved = []
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = [
+                pool.submit(
+                    _fetch_one, item, cfg,
+                    known.get(f"{item[0]}:{item[1]}", set()),
+                    rejected.get(f"{item[0]}:{item[1]}", set()),
+                    deadline,
+                    open_ids.get(f"{item[0]}:{item[1]}", []),
+                )
+                for item in items
+            ]
+            for future in as_completed(futures):
+                result = future.result()
+                try:
+                    _save_result(conn, result, cfg, started, stats)
+                    saved.append(result)
+                except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
+                    conn.rollback()
+                    _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats)
+
+        # Only once every board is saved, so a job one board dropped but another still lists stays as it is.
+        for result in saved:
+            if result["error"]:
+                continue
             try:
-                _save_result(conn, result, cfg, started, stats)
-                saved.append(result)
-            except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
+                _close_missing(conn, result, cfg, started, stats, now())
+                conn.commit()
+            except Exception:  # Left to the next sweep, which looks again.
                 conn.rollback()
-                _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats)
 
-    # Only once every board is saved, so a job one board dropped but another still lists stays as it is.
-    for result in saved:
-        if result["error"]:
-            continue
+        stats["ghosted"] = len(settle_gone(conn, cfg))
+        stats["expired"] = len(settle_expired(conn))
+        conn.execute(
+            "UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
+            (now(), json.dumps(stats), run_id),
+        )
+        conn.commit()
+        return stats
+    except BaseException:
+        # Stopped, by Ctrl+C or a signal, or failed: the row is closed even so, as a partial look at the boards, or the
+        # pan would still seem to be going and hold up the next one, and Rescore now, until it went stale.
         try:
-            _close_missing(conn, result, cfg, started, stats, now())
-            conn.commit()
-        except Exception:  # Left to the next sweep, which looks again.
             conn.rollback()
-
-    stats["ghosted"] = len(settle_gone(conn, cfg))
-    stats["expired"] = len(settle_expired(conn))
-    conn.execute(
-        "UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
-        (now(), json.dumps(stats), run_id),
-    )
-    conn.commit()
-    return stats
+            conn.execute("UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
+                         (now(), json.dumps({"partial": True, "unfinished": True}), run_id))
+            conn.commit()
+        except sqlite3.Error:
+            pass  # The database itself is the trouble: the row goes stale as before.
+        raise
 
 
 def ghost_after_days(cfg: dict[str, Any]) -> int:
