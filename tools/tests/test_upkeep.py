@@ -1,6 +1,7 @@
 """Looking after Pyrite without a terminal (#167): stopping the dashboard, putting a backup back, and a backup a day."""
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -40,6 +41,16 @@ class Workspace(unittest.TestCase):
     def ids(self):
         with closing(sqlite3.connect(self.db)) as conn:
             return [row[0] for row in conn.execute("SELECT source_id FROM jobs ORDER BY source_id")]
+
+
+def damage(path):
+    """Write over the events table's first page, so the file still opens and reads its jobs but fails SQLite's check."""
+    with closing(sqlite3.connect(path)) as conn:
+        size = conn.execute("PRAGMA page_size").fetchone()[0]
+        page = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = 'events'").fetchone()[0]
+    with open(path, "r+b") as file:
+        file.seek((page - 1) * size)
+        file.write(b"\xff" * size)
 
 
 class PutBack(Workspace):
@@ -102,6 +113,16 @@ class PutBack(Workspace):
             backup.restore(self.root, bad.name)
         self.assertEqual(self.ids(), ["1"])
 
+    def test_a_copy_that_opens_but_fails_sqlites_check_is_refused(self):
+        old = backup.make(self.root)
+        damage(self.root / backup.FOLDER / old["name"])
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        with self.assertRaisesRegex(ValueError, "can't be put back"):
+            backup.restore(self.root, old["name"])
+        self.assertEqual(self.ids(), ["1", "2"])
+
     def test_refused_while_a_run_is_going(self):
         old = backup.make(self.root)
         with closing(store.connect()) as conn:
@@ -113,6 +134,58 @@ class PutBack(Workspace):
         with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root.resolve()):
             with self.assertRaisesRegex(ValueError, "demo"):
                 backup.restore(self.root, "pyrite-20260101-000000-000000.db")
+
+
+class DamagedOrUnfinished(Workspace):
+    """A copy is only worth keeping if it's whole (#276)."""
+
+    def names(self):
+        return sorted(path.name for path in (self.root / backup.FOLDER).iterdir())
+
+    def test_a_damaged_database_isnt_copied_and_pushes_out_no_good_copy(self):
+        for _ in range(backup.KEEP):
+            backup.make(self.root)
+        good = self.names()
+        damage(self.db)
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            backup.make(self.root)
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            backup.daily(self.root, now=datetime.now() + timedelta(days=2))
+        self.assertEqual(self.names(), good)
+
+    def test_a_copy_left_unfinished_long_ago_is_cleared_and_one_being_made_is_left(self):
+        folder = self.root / backup.FOLDER
+        folder.mkdir(parents=True)
+        stale = [folder / "pyrite-20260101-000000-000000.db.partial", folder / "pyrite-20260101-000000-000000.db.partial-journal"]
+        for path in stale:
+            path.write_bytes(b"half a copy")
+            os.utime(path, (0, 0))
+        making = folder / "pyrite-20260102-000000-000000.db.partial"
+        making.write_bytes(b"a copy being made now")
+        made = backup.make(self.root)
+        self.assertEqual(self.names(), sorted([made["name"], making.name]))
+
+    def test_a_copy_that_fails_partway_leaves_nothing_behind(self):
+        real = sqlite3.connect
+
+        class Failing:
+            def __init__(self, conn):
+                self.conn = conn
+
+            def backup(self, *args, **kwargs):
+                raise sqlite3.OperationalError("disk I/O error")
+
+            def close(self):
+                self.conn.close()
+
+        def connect(path, *args, **kwargs):
+            conn = real(path, *args, **kwargs)
+            return Failing(conn) if Path(path) == self.db else conn
+
+        with mock.patch.object(backup.sqlite3, "connect", connect):
+            with self.assertRaisesRegex(ValueError, "couldn't be copied"):
+                backup.make(self.root)
+        self.assertEqual(self.names(), [])
 
 
 class Commands(Workspace):

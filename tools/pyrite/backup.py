@@ -24,6 +24,9 @@ KEEP_DAILY = 7
 FRESH_DAYS = 14
 NAME = re.compile(r"pyrite-(\d{8}-\d{6}-\d{6})(-daily)?\.db")
 STAMP = "%Y%m%d-%H%M%S-%f"
+# A copy is written as <name>.partial and renamed once it's whole. One older than this was left by a copy that was
+# stopped partway, such as by the computer shutting down, and is cleared by the next.
+PARTIAL_HOURS = 1
 
 
 def _folder(root: Path) -> Path:
@@ -56,12 +59,34 @@ def is_fresh(root: Path, now: datetime | None = None) -> bool:
     return made is not None and (now or datetime.now(UTC)) - made < timedelta(days=FRESH_DAYS)
 
 
+def _problem(conn: sqlite3.Connection) -> str:
+    """What SQLite's quick check finds wrong with a database, or "" if it's whole."""
+    try:
+        found = conn.execute("PRAGMA quick_check").fetchone()[0]
+    except sqlite3.DatabaseError as err:
+        return str(err)
+    return "" if found == "ok" else str(found)
+
+
+def _clear_unfinished(folder: Path) -> None:
+    """Delete what copies stopped partway left behind, once they're too old to be one still being made."""
+    cutoff = datetime.now().timestamp() - PARTIAL_HOURS * 3600
+    for path in folder.glob("pyrite-*.db.partial*"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            pass  # Gone already, or in use: the next copy tries again.
+
+
 def make(root: Path, daily: bool = False) -> dict[str, Any]:
     """Copy data/pyrite.db into data/backups, and delete the copies beyond the newest KEEP. Returns the new copy.
 
     SQLite's own backup copies the database as it stands at one moment, even while a run is writing to it, which
     copying the file wouldn't: a copy taken halfway through a write can't be opened. The copy is written under a
-    temporary name and renamed when it's whole, so a failure never leaves a broken copy among the good ones."""
+    temporary name and renamed when it's whole, so a failure never leaves a broken copy among the good ones. A copy
+    that fails SQLite's quick check is refused before it replaces or deletes anything: a damaged database copied
+    each day would push out every good copy of it."""
     if root.resolve() == store.EXAMPLE_ROOT:
         raise ValueError("This is the demo, so there's nothing of yours to back up.")
     database = root / "data" / "pyrite.db"
@@ -69,6 +94,7 @@ def make(root: Path, daily: bool = False) -> dict[str, Any]:
         raise ValueError("There's no data/pyrite.db yet, so there's nothing to back up.")
     folder = _folder(root)
     folder.mkdir(parents=True, exist_ok=True)
+    _clear_unfinished(folder)
     now = datetime.now()
     suffix = "-daily" if daily else ""
     while (target := folder / f"pyrite-{now.strftime(STAMP)}{suffix}.db").exists():
@@ -79,6 +105,10 @@ def make(root: Path, daily: bool = False) -> dict[str, Any]:
             source.backup(copy)
             # A copy in its own journal mode, so reading it later leaves no -wal or -shm file beside it.
             copy.execute("PRAGMA journal_mode=DELETE")
+            problem = _problem(copy)
+        if problem:
+            raise ValueError(f"data/pyrite.db is damaged, so no copy was made and none were deleted. SQLite's check says: "
+                             f"{problem}. Put back a copy from before it was damaged.")
         os.replace(partial, target)
     except sqlite3.Error as err:
         raise ValueError(f"data/pyrite.db couldn't be copied: {err}. Nothing was changed.") from err
@@ -110,7 +140,7 @@ def _is_pyrite_database(path: Path) -> bool:
     """Whether a file opens as SQLite, passes a quick check and has Pyrite's jobs table."""
     try:
         with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
-            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            if _problem(conn):
                 return False
             return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").fetchone() is not None
     except sqlite3.Error:

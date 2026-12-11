@@ -20,7 +20,7 @@ On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` 
 
 ## Backups, and putting one back
 
-`data/pyrite.db` holds every job, what happened to it and what passed the fact check, and it can't be made again. **Back up now**, in the Profile tab's **Workspace and backup** section, copies it into `data/backups/`, whole even while a run is writing. The pan also makes a copy once a day. Pyrite keeps the newest 10 you made and the newest 7 daily ones, counted apart, so the daily copies never push out yours.
+`data/pyrite.db` holds every job, what happened to it and what passed the fact check, and it can't be made again. **Back up now**, in the Profile tab's **Workspace and backup** section, copies it into `data/backups/`, whole even while a run is writing. The pan also makes a copy once a day. Pyrite keeps the newest 10 you made and the newest 7 daily ones, counted apart, so the daily copies never push out yours. A database that fails SQLite's own check isn't copied at all, so a damaged one never pushes out a good copy: Back up now says so, and that's the time to put one back.
 
 **Put back**, beside each copy, makes that copy the database again. It copies the database as it is first, so you can undo it the same way, refuses while a run is going, and restarts the dashboard on the copy. A database so damaged it won't open is moved aside, as `data/pyrite-broken-….db`, and the copy takes its place. In a terminal:
 
