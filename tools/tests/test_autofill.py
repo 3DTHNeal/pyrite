@@ -277,9 +277,14 @@ class AutofillSwitch(ClaudeRun):
             def cookies(self):
                 return [{"name": "wd", "domain": ".acme.wd5.myworkdayjobs.com"}, {"name": "sso", "domain": "accounts.google.com"},
                         {"name": "wd2", "domain": "wd3.myworkday.com"}, {"name": "x", "domain": ".myworkdayjobs.com.evil.example"}]
+        umask = os.umask(0o022)
+        self.addCleanup(os.umask, umask)
         workday.save_cookies(Context(), self.root)
         kept = json.loads((self.root / workday.COOKIES).read_text(encoding="utf-8"))
         self.assertEqual([c["name"] for c in kept], ["wd", "wd2"])
+        if os.name != "nt":  # Windows has no POSIX modes.
+            # The file holds the sign-ins, so it's for this account alone, whatever the umask.
+            self.assertEqual((self.root / workday.COOKIES).stat().st_mode & 0o777, 0o600)
 
 
 class AutofillAssayGate(ClaudeRun):

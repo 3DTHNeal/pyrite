@@ -416,6 +416,7 @@ class NewWorkspace(unittest.TestCase):
         self.edit_config('name = "Alex Rivera"', 'name = "Sam Doe"')
         self.edit_config("allowed_hosts = ['workstation', 'workstation.example-tailnet.ts.net']", "allowed_hosts = []")
         (self.root / "profile" / "seed.toml").unlink()
+        self.root.chmod(0o700)  # Copied by hand, it's as open as the umask left it, until made private as doctor says.
         cfg = self.own_settings()
         cfg["candidate"]["name"] = "Sam Doe"
         self.assertEqual(self.todos(cfg), [])
@@ -780,6 +781,21 @@ class Init(unittest.TestCase):
             self.assertNotRegex(text, r"(?m)^(# )?Alex Rivera$")
         # The top of search.toml no longer says it's the example's own.
         self.assertNotIn("This is the fictional candidate's search", (self.folder / "profile" / "search.toml").read_text(encoding="utf-8"))
+
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_the_workspace_is_private_and_doctor_says_when_it_isnt(self):
+        # Whatever the umask, so the database, its backups and the kept sign-ins inside aren't for other accounts.
+        old = os.umask(0o022)
+        self.addCleanup(os.umask, old)
+        self.init("--name", "Sam Doe")
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
+        todos = WORKSPACE_TODOS(self.folder, self.cfg())
+        self.assertFalse([todo for todo in todos if "chmod" in todo["fix"]])
+        self.folder.chmod(0o755)
+        found = [todo for todo in WORKSPACE_TODOS(self.folder, self.cfg()) if "chmod" in todo["fix"]]
+        self.assertEqual(len(found), 1)
+        self.assertIn("Other accounts on this computer", found[0]["what"])
+        self.assertIn(f"chmod 700 {self.folder.resolve()}", found[0]["fix"])
 
     def test_a_name_is_required_so_the_example_name_never_carries_over(self):
         with self.assertRaises(SystemExit) as caught:

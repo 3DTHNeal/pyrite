@@ -3,8 +3,9 @@
 The dashboard runs without a window of its own, so a notification is the one place it can show something only the
 person at this computer sees. Each system has a built-in way to raise one: a toast through Windows PowerShell, AppleScript
 on macOS, and notify-send on Linux. The text travels as data, in an environment variable or an argument, and is never
-spliced into a script, so nothing in it can run. A failure returns False rather than raising, and the caller offers
-another way to get the same information.
+spliced into a script, so nothing in it can run. An argument can be listed by any account on this computer, so
+`private` says whether a secret may go in. A failure returns False rather than raising, and the caller offers another
+way to get the same information.
 """
 import base64
 import os
@@ -52,6 +53,13 @@ def _command(title: str, body: str) -> tuple[list[str], dict[str, str]] | None:
     exe = shutil.which("notify-send")
     # "--" ends the options, so a message that starts with a dash is still a message.
     return ([exe, "--app-name=Pyrite", "--urgency=critical", "--", title, body], env) if exe else None
+
+
+def private() -> bool:
+    """Whether the text reaches the notification without passing through a command line, which any account on this
+    computer can list. On Windows it travels in the environment, which only this account can read. notify-send and
+    osascript take it as arguments, so a secret mustn't go in a notification there."""
+    return sys.platform == "win32"
 
 
 def send(title: str, body: str) -> bool:

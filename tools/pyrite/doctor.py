@@ -6,7 +6,9 @@ Claude Code, the mail login) take longer to look for, so only `pyrite doctor` ch
 """
 import importlib.util
 import json
+import os
 import re
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -362,6 +364,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     todos += _unguarded_todos(root, cfg)
     todos += _unenforced_todos(root, cfg)
     todos += _seed_todos(root)
+    todos += _private_todos(root)
     return todos
 
 
@@ -524,6 +527,23 @@ def _unguarded_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                     f"pattern to forbidden under [guard] in profile/search.toml, such as '\\b{terms[0]}\\b'. If one is only part "
                     "of an explanation, put it in parentheses.",
              "step": "offlimits", "severity": "bad"}]
+
+
+def _private_todos(root: Path) -> list[dict[str, Any]]:
+    """A workspace other accounts on this computer can open, as a umask can leave one. It holds the database, its
+    backups and the kept Workday sign-ins. Windows has no such modes, so there's nothing to check there."""
+    if os.name == "nt":
+        return []
+    try:
+        mode = root.stat().st_mode
+    except OSError:
+        return []
+    if not mode & 0o077:
+        return []
+    folder = root.resolve()
+    return [{"what": f"Other accounts on this computer can open your workspace, {folder}, with your database, its backups "
+                     "and your Workday sign-ins in it.",
+             "fix": f"Run `chmod 700 {shlex.quote(str(folder))}`, so only your account can."}]
 
 
 def seed_still_example(root: Path) -> bool:

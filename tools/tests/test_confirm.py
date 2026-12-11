@@ -3,6 +3,7 @@ and the dashboard's saves that ask for it."""
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -44,6 +45,8 @@ class Workspace(unittest.TestCase):
             mock.patch.object(store, "IS_EXAMPLE", False),
             mock.patch.object(store, "CONFIG_PATH", self.root / "profile" / "search.toml"),
             mock.patch.object(notify, "send", fake_send),
+            # As on Windows, where the notification carries the code. Elsewhere it only says one is waiting.
+            mock.patch.object(notify, "private", return_value=True),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -306,6 +309,38 @@ class Codes(Workspace):
         with self.assertRaises(confirm.CodeError):
             confirm.require(self.change, self.current, self.based_on, request_id, self.code())
 
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_the_code_file_is_made_readable_only_by_this_account(self):
+        # Made that way, not narrowed afterwards, so there's no moment when another account could read it. With the
+        # umask letting everything through and chmod doing nothing, only how it's created decides.
+        old = os.umask(0)
+        self.addCleanup(os.umask, old)
+        with mock.patch("os.chmod"):
+            self.ask()
+        path = store.ROOT / "data" / "confirm-code.json"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(confirm.waiting()["code"], self.code())
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ["confirm-code.json"])  # Nothing left half-made.
+
+    def test_a_notification_that_goes_through_the_command_line_doesnt_carry_the_code(self):
+        # notify-send and osascript take their text as arguments, which any account on the computer can list, so the
+        # notification only says a code is waiting, and `pyrite code` shows it, with what it's for.
+        with mock.patch.object(notify, "private", return_value=False), \
+                self.assertRaises(confirm.CodeNeeded) as caught:
+            confirm.require(self.change, self.current, self.based_on)
+        payload = caught.exception.payload
+        self.assertFalse(payload["shows_code"])
+        code = confirm.waiting()["code"]
+        shown = self.titles[0] + "\n" + self.sent[0]
+        for secret in (code, f"{code[:3]} {code[3:]}", "Kubernetes"):
+            self.assertNotIn(secret, shown)
+        self.assertIn("pyrite code", self.sent[0])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["code"])
+        self.assertIn(f"{code[:3]} {code[3:]}", out.getvalue())
+        self.assertIn("Kubernetes", out.getvalue())
+        confirm.require(self.change, self.current, self.based_on, payload["request_id"], code)
+
     def test_too_many_requests_are_refused(self):
         for _ in range(confirm.REQUESTS_PER_WINDOW):
             self.ask()
@@ -362,6 +397,11 @@ class Notification(unittest.TestCase):
         with mock.patch.object(notify.sys, "platform", "darwin"), mock.patch.object(notify.shutil, "which", return_value="/usr/bin/osascript"):
             command, _ = notify._command("Pyrite", self.BODY)
         self.assertEqual(command[-2:], ["Pyrite", self.BODY])
+
+    def test_only_windows_keeps_the_text_off_the_command_line(self):
+        for platform, private in (("win32", True), ("linux", False), ("darwin", False)):
+            with mock.patch.object(notify.sys, "platform", platform):
+                self.assertEqual(notify.private(), private, platform)
 
     def test_with_no_way_to_notify_it_reports_false(self):
         with mock.patch.object(notify.shutil, "which", return_value=None):

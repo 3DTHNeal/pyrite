@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import secrets
 import sqlite3
 import tomllib
 from datetime import UTC, date, datetime, timedelta
@@ -348,6 +349,24 @@ CREATE TABLE IF NOT EXISTS work_search_off (
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a file only this account can read. It's made that way, never narrowed afterwards, so there's no moment when
+    another account could open it, and it replaces the old one whole. Windows has no such modes, so there it's written
+    as any other file is."""
+    if os.name == "nt":
+        path.write_text(text, encoding="utf-8")
+        return
+    staging = path.with_name(f".{path.name}.{secrets.token_hex(6)}")
+    handle = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(text)
+        os.replace(staging, path)
+    except BaseException:
+        staging.unlink(missing_ok=True)
+        raise
 
 
 def today_plus(days: int) -> str:

@@ -327,11 +327,13 @@ function codePrompt(first, send, cancelled) {
   const show = (fresh) => {
     current = fresh;
     fill(list, current.changes.map((change) => h("li", {}, `It will ${change}.`)));
-    note.textContent = current.sent
+    // On Linux and macOS the notification only says a code is waiting, since other accounts can read what it says.
+    const inNotification = current.sent && current.shows_code !== false;
+    note.textContent = inNotification
       ? `Pyrite just sent a 6-digit code to this computer's notifications.${where} Type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.`
-      : "The notification didn't go through. Run `pyrite code` in a terminal on this computer to see the code, then type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.";
-    fallback.textContent = current.sent ? "No notification? Run `pyrite code` in a terminal on this computer to see the code." : "";
-    fallback.hidden = !current.sent;
+      : `${current.sent ? "Pyrite has a 6-digit code waiting." : "The notification didn't go through."} Run \`pyrite code\` in a terminal on this computer to see the code, then type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.`;
+    fallback.textContent = inNotification ? "No notification? Run `pyrite code` in a terminal on this computer to see the code." : "";
+    fallback.hidden = !inNotification;
     input.value = "";
     ok.disabled = true;
   };

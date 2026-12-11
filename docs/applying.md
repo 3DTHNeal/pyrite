@@ -60,7 +60,7 @@ Each value it types or box it ticks is read back from the page, and one the page
 .venv/Scripts/python.exe -m playwright show-trace data/browser/last-fill-trace.zip
 ```
 
-The record holds your details as the pages showed them and the session's cookies, so keep it to yourself, as you would the rest of `data/`.
+The record holds your details as the pages showed them and the session's cookies, so keep it to yourself, as you would the rest of `data/`. On a Mac or Linux, it, `cookies.json` and `data/browser/` are readable only by your account.
 
 The browser profile lives in your workspace's `data/browser/`, so each Workday tenant's sign-in survives between runs. Every tenant customizes its form a little, so the first run on a new one may find a section this doesn't fill; it says so and leaves it to you. Workday spells some skills its own way ("Machine Learning (ML)"); the common ones are built in, and `profile/workday-skills.toml` in your workspace adds more, as `"Your name" = "Workday's name"` lines under `[skills]`. `fill-sheet.json` beside the sheet is what the run reads, so the sheet's shape matters: the sections and field names in `example/profile/workday-paste.md`.
 
