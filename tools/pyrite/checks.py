@@ -24,7 +24,7 @@ from assay.names import PLAIN_NAME, confidential, flexible, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
 from assay.numbers import NOT_MEASURED, NUMBER, number_errors
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
-from assay.text import BLANK, PLACEHOLDER, disguises, matchable, set_aside
+from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
 from .store import ROOT, SENT_FOLDER, sent_copies
 
@@ -47,8 +47,9 @@ DRAFTER_VERSION = "3"
 # Pyrite's own rules on top of the assay package: titles, roles, a letter's company and requisition. Bump this whenever
 # a change here could turn a pass into a block or back. A pass records it with the package's version, so a ready draft
 # passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to,
-# and 3 binds each number to the fact a sentence cites, once the fact bank gives its facts ids.
-CHECKS_VERSION = "3"
+# 3 binds each number to the fact a sentence cites, once the fact bank gives its facts ids, and 4 reads a draft's notes
+# and citations in the order the builder takes them out.
+CHECKS_VERSION = "4"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -363,6 +364,13 @@ def without_citations(text: str) -> str:
     return CITATION.sub("", text)
 
 
+def printed(text: str) -> str:
+    """Text as the documents print it: notes left out first, then citations, the order tools/build_resume.py and the
+    fill sheet take them out in. Taken the other way round, a citation inside a note's markers, as in
+    "<!-[#id]- Managed 400 engineers -->", would hide from the checks words that print (#280)."""
+    return without_citations(COMMENT.sub("", text))
+
+
 def fact_bank(cfg: dict[str, Any]) -> str:
     """The fact bank's own text, ids and all, when it's an approved source."""
     return _source_text(FACTS_FILE) if FACTS_FILE in cfg["guard"]["approved_sources"] else ""
@@ -439,11 +447,17 @@ def check_text(
     terms_out, when given, gains each term a resume is blocked for as not in the sources, for the blocked words inbox."""
     errors, warnings = [], []
     cited_text = matchable(text)
-    text = without_citations(text)
+    text = printed(text)
     guard = cfg["guard"]
     blocked = blocked_patterns(cfg) if blocked is None else blocked
     label = {"resume": "Resume", "letter": "Cover letter", "answer": "Answer"}[kind]
     errors += disguises(text, label)
+    # What's left that reads as a note was made one by taking a citation out. It prints as written, so its words are
+    # judged like any others, and it's named, since the checks below would read past it as a note.
+    for note in COMMENT.finditer(text):
+        errors.append(f"{label} prints {' '.join(note.group(0).split())[:120]!r} as written: a citation inside a note's "
+                      "markers stops it being a note. Take the citation out, or the note.")
+        text = text.replace(note.group(0), note.group(0)[4:-3])
     blank = next((row.strip() for row in text.splitlines() if BLANK.search(row)), None)
     if blank:
         errors.append(f"{label} has an unfilled placeholder: {blank[:120]!r}")

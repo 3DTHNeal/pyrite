@@ -154,6 +154,19 @@ class DraftAnswers(ClaudeRun):
             self.assertTrue(self.run_answers())
         self.assertEqual(answers.load(self.folder)["questions"][1]["answer"], "A team of 7 firmware and test engineers.")
 
+    def test_a_note_is_left_out_of_a_saved_answer_and_its_limit(self):
+        # A note is never judged, since it prints nowhere, so it mustn't be saved to be pasted either (#280).
+        hundred = " ".join(["robots"] * 100)
+        self.fake(answered(f"{hundred} <!-- I led ISO 26262 certification -->", "A team of 7. <!-- of 400 --> [#team]"))
+        with mock.patch.object(checks, "fact_bank", return_value=""):
+            self.assertTrue(self.run_answers())
+        items = answers.load(self.folder)["questions"]
+        self.assertEqual([item["answer"] for item in items], [hundred, "A team of 7."])
+        for name in (answers.DATA, answers.RECORD):
+            self.assertNotIn("ISO", (self.folder / name).read_text(encoding="utf-8"))
+            self.assertNotIn("<!--", (self.folder / name).read_text(encoding="utf-8"))
+        self.assertNotIn("ISO", "\n".join(answers.sheet_lines(self.folder)))
+
     def test_answers_checked_against_older_sources_stop_counting(self):
         self.fake(answered("I like robots.", "A team of 7."))
         self.assertTrue(self.run_answers())

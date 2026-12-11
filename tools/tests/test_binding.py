@@ -148,6 +148,24 @@ class CitationsArentPrinted(unittest.TestCase):
         roles = fill.resume_roles("### Northbridge Robotics | 2017\n#### Engineer | Madison, WI | 2017\n- Ran 212 tests. [#hil-bench]\n")
         self.assertNotIn("[#", str(roles))
 
+    def test_a_citation_inside_a_note_marker_cant_hide_what_prints(self):
+        # The builder takes notes out before citations, so "<!-[#id]- ... -->" isn't a note to it: once the citation is
+        # gone, it prints as written. The assay reads it in the same order, so its words are judged (#280).
+        line = "- Ran 212 tests. <!-[#hil-bench]- Managed 400 engineers -->"
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "resume.md"
+            source.write_text(f"# Alex\n{line}\n", encoding="utf-8")
+            self.assertIn("Managed 400 engineers", " ".join(build_resume.source_lines(source)))
+        for facts in (PLAIN_FACTS, FACTS):
+            with self.subTest(ids=facts is FACTS):
+                errors = resume_errors(RESUME + line + "\n", facts=facts)
+                self.assertTrue(any("Managed 400 engineers" in e for e in errors), errors)
+        letter, _ = checks.check_text(LETTER.rstrip() + "\n\nI ran 212 tests. <!-[#hil-bench]- I managed 400 engineers. -->\n",
+                                      "letter", CFG, support.SOURCES, *LETTER_ROLE, facts=PLAIN_FACTS)
+        self.assertTrue(any("400" in e for e in letter), letter)
+        # A note written as one is still left out, citation and all.
+        self.assertEqual(resume_errors(RESUME + "<!-- Ran 212 tests. [#hil-bench] -->\n", facts=PLAIN_FACTS), [])
+
 
 if __name__ == "__main__":
     unittest.main()
