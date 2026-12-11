@@ -52,6 +52,8 @@ Some postings aren't openings at all, and a pan drops them as it drops a title o
 
 A board's first pan sets a baseline, so repost counts stay at zero until a later pan sees something come back.
 
+When a prospect's posting comes down, the pan moves it to Closed, and one being tailored goes there too, with its draft kept. A job still listed on another board you watch isn't down. If the posting comes back, even at the next pan after a board left it out by mistake, the job goes back to where it was: Prospects, or Being tailored. A job you closed yourself stays closed.
+
 Two postings count as one job only when their text nearly matches throughout, so openings that share a title and an "about us" paragraph stay separate. On Workday, two postings under the same requisition id with mostly the same title are one job too, since a repost there often comes back rewritten under the old id with `-1` added. Titles are compared with short forms spelled out, so "Sr. Firmware Engr" is "Senior Firmware Engineer". Workday's search returns only some of a site's postings, so each pan asks it directly about the tracked ones it left out. A posting is marked down only when Workday confirms it's gone, and one it confirms is still up isn't mistaken for a repost when the same job appears in another city.
 
 ## Pay, rarity and asks nobody could meet

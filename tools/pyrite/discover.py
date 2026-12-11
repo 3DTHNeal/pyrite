@@ -56,9 +56,11 @@ AUTO_PASSED = "Passed automatically: its deadline"
 NOT_SENT = ("new", "shortlisted", "needs_fix", "ready")
 # How the sweep notes putting a closed prospect back, so a rescore can tell that from a status you set.
 BACK_UP = "The posting is back up"
+# Jobs the sweep closes when their posting comes down, and puts back as they were if it comes back.
+CLOSED_BY_SWEEP = ("new", "shortlisted", "needs_fix")
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it.
-UNPROMPTED_EVENTS = ("found", "linked", "reposted", "redated", "posting_down", "seen", REPLY_DETECTED)
+UNPROMPTED_EVENTS = ("found", "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED)
 
 
 def dedupe_key(company: str, title: str, description: str) -> str:
@@ -606,6 +608,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
 
     # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
     # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
+    saved = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = [
             pool.submit(
@@ -621,9 +624,20 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             result = future.result()
             try:
                 _save_result(conn, result, cfg, started, stats)
+                saved.append(result)
             except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
                 conn.rollback()
                 _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats)
+
+    # Only once every board is saved, so a job one board dropped but another still lists stays as it is.
+    for result in saved:
+        if result["error"]:
+            continue
+        try:
+            _close_missing(conn, result, cfg, started, stats, now())
+            conn.commit()
+        except Exception:  # Left to the next sweep, which looks again.
+            conn.rollback()
 
     stats["ghosted"] = len(settle_gone(conn, cfg))
     stats["expired"] = len(settle_expired(conn))
@@ -741,7 +755,6 @@ def _save_result(conn, result, cfg, started, stats):
     for posting in result["postings"]:
         _ingest(conn, posting, cfg, stats, ts, key, started, baseline)
 
-    _close_missing(conn, result, cfg, started, stats, ts)
     # Kept with the board for the Sources tab, and added up over the boards this check read for its own summary.
     out, in_all = _left_out_of(conn, key, result["seen"], ts), stats.setdefault("left_out", {})
     for reason, count in out.items():
@@ -845,13 +858,30 @@ def _count_repost(conn, job_id: int, ts: str, detail: str, stats: dict[str, Any]
     stats["reposted"] += 1
 
 
+def _status_before_closing(conn, job_id: int) -> str | None:
+    """Where a closed job stood before the sweep closed it, or None if you closed it yourself. The sweep logs no status
+    when it closes a job, so the last status logged is where the job stood, and a prospect may have none."""
+    last = conn.execute(
+        f"SELECT kind FROM events WHERE job_id = ? AND kind IN ({','.join('?' * len(STATUSES))}) ORDER BY id DESC LIMIT 1",
+        (job_id, *STATUSES),
+    ).fetchone()
+    if last and last["kind"] == "closed":
+        return None
+    return last["kind"] if last and last["kind"] in CLOSED_BY_SWEEP else "new"
+
+
 def _reopen_if_closed(conn, job, ts: str) -> None:
-    """A job the sweep closed because its posting vanished goes back on the radar. Your own decisions are left alone."""
+    """A job the sweep closed because its posting vanished goes back to where it was: a prospect, or one being tailored.
+    Your own decisions are left alone."""
     if job["status"] == "closed":
+        status = _status_before_closing(conn, job["id"])
+        if status is None:
+            return
         conn.execute(
-            "UPDATE jobs SET status = 'new', status_changed_at = ?, closed_out_at = NULL WHERE id = ?", (ts, job["id"])
+            "UPDATE jobs SET status = ?, status_changed_at = ?, closed_out_at = NULL WHERE id = ?", (status, ts, job["id"])
         )
-        log_event(conn, job["id"], "new", BACK_UP)
+        # A job back to being tailored gets a line of its own, since logging needs_fix again would count as a failed check.
+        log_event(conn, job["id"], "new" if status == "new" else "posting_up", BACK_UP)
     elif job["status"] == "ghosted" and _ghosted_by_sweep(conn, job["id"]):
         # Only the sweep's own call is undone. A job you marked ghosted yourself stays that way.
         set_status(conn, job["id"], "applied", "The posting is back up, so this is waiting to hear again")
@@ -1269,7 +1299,7 @@ def _close_missing(conn, result, cfg, started, stats, ts):
         conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (ts, job["id"]))
         log_event(conn, job["id"], "posting_down", "No longer listed on the company's site")
         stats["closed"] += 1
-        if job["status"] in ("new", "shortlisted", "needs_fix"):
+        if job["status"] in CLOSED_BY_SWEEP:
             conn.execute(
                 "UPDATE jobs SET status = 'closed', status_changed_at = ?, closed_out_at = ? WHERE id = ?",
                 (ts, ts, job["id"]),

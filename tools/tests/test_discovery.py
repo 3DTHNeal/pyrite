@@ -757,6 +757,94 @@ class Reposts(Discovery):
         self.assertEqual(self.sweep()["reposted"], 1)
 
 
+class BoardHiccups(Discovery):
+    """A posting missing from one check and back at the next, or still listed on another board, mustn't cost a job the
+    place you'd moved it to."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = {**self.cfg, "watch": {**self.cfg["watch"], "lever": {"acme": "Acme"}}}
+        self.on_lever: list[sources.Posting] = []
+        sources.FEEDS["lever"] = lambda board, company: self.on_lever
+        self.order = ["greenhouse:acme", "lever:acme"]
+        # Boards are saved as they finish, so a test sets the order they finish in.
+        patcher = mock.patch.object(discover, "as_completed",
+                                    lambda futures: sorted(futures, key=lambda f: self.order.index(f.result()["source_key"])))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def other(self):
+        return self.posting("9", title="Staff Embedded Engineer", desc="embedded firmware c++ python robot hardware other team")
+
+    def three(self):
+        return [self.posting("1"), self.posting("2", title="Staff Firmware Engineer", desc="firmware embedded c++ python robot hardware two"),
+                self.posting("3", title="Senior Embedded Engineer", desc="embedded firmware c++ python robot hardware three")]
+
+    def status(self, job_id):
+        return store.get_job(self.conn, job_id)["status"]
+
+    def test_a_posting_missing_from_one_check_comes_back_where_you_left_it(self):
+        stub_feed(None, [*self.three(), self.other()])
+        self.sweep()
+        ids = {r["source_id"]: r["id"] for r in self.conn.execute("SELECT id, source_id FROM jobs")}
+        store.set_status(self.conn, ids["1"], "shortlisted")
+        store.set_status(self.conn, ids["2"], "needs_fix", "A claim not in the facts")
+        self.conn.commit()
+        self.clock.advance()
+        stub_feed(None, [self.other()])
+        self.assertEqual(self.sweep()["closed"], 3)
+        self.assertEqual([self.status(ids[sid]) for sid in "123"], ["closed"] * 3)
+        self.clock.advance()
+        stub_feed(None, [*self.three(), self.other()])
+        self.sweep()
+        self.assertEqual([self.status(ids[sid]) for sid in "123"], ["shortlisted", "needs_fix", "new"])
+        # Coming back isn't another failed fact check, and a prospect back up is still one you haven't acted on.
+        self.assertEqual(store.fix_attempts(self.conn).get(ids["2"]), 1)
+        self.assertFalse(discover.acted_on(self.conn, store.get_job(self.conn, ids["3"])))
+        # It goes back the same way however often the board drops it.
+        self.clock.advance()
+        stub_feed(None, [self.other()])
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.sweep()
+        self.assertEqual(self.status(ids["1"]), "shortlisted")
+
+    def test_a_job_you_closed_yourself_stays_closed_when_it_is_posted_again(self):
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.sweep()
+        job = self.conn.execute("SELECT id FROM jobs WHERE source_id = '1'").fetchone()[0]
+        store.set_status(self.conn, job, "closed", "Not for me")
+        self.conn.commit()
+        self.clock.advance()
+        stub_feed(None, [self.posting("2"), self.other()])
+        self.assertEqual(self.sweep()["reposted"], 1)
+        self.assertEqual(self.status(job), "closed")
+
+    def test_a_job_still_listed_on_another_board_is_not_closed_by_the_board_that_dropped_it(self):
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               "firmware embedded c++ python robot hardware")
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.on_lever = [twin]
+        self.sweep()
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 2)
+        job = self.conn.execute("SELECT id FROM jobs WHERE source_id = '1'").fetchone()[0]
+        store.set_status(self.conn, job, "shortlisted")
+        self.conn.commit()
+        self.clock.advance()
+        # Greenhouse drops it and is saved first, while Lever still lists it.
+        stub_feed(None, [self.other()])
+        self.assertEqual(self.sweep()["closed"], 0)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["posting_closed_at"]), ("shortlisted", None))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE job_id = ? AND kind = 'posting_down'", (job,)).fetchone()[0], 0)
+        # Once neither board lists it, it closes.
+        self.clock.advance()
+        self.on_lever = [sources.Posting("lever:acme", "L2", "Acme", "Head Gardener", "Madison, WI", "", "", "plants")]
+        self.assertEqual(self.sweep()["closed"], 1)
+        self.assertEqual(self.status(job), "closed")
+
+
 class Freshness(unittest.TestCase):
     TODAY = date(2026, 11, 5)
 
