@@ -56,10 +56,12 @@ EXAMPLE_SETTINGS = (
 EXAMPLE_LINE_WORDS = 5
 EXAMPLE_LINES_LEFT = 3
 # The files `pyrite init --blank` writes with headings and comments only, for the person to fill in, with the Profile
-# section that starts each: run-notes.md's is Roles you want, which writes its Roles so far. approved-terms.txt may
-# rightly stay empty, so it isn't named.
-BLANK_FILES = {"profile/facts.md": "basics", "profile/run-notes.md": "roles", "profile/resume.md": "masters",
+# section that starts each. approved-terms.txt may rightly stay empty, so it isn't named.
+BLANK_FILES = {"profile/facts.md": "basics", "profile/run-notes.md": None, "profile/resume.md": "masters",
                "profile/cover-letter.md": "masters"}
+# run-notes.md is optional, so it names no section, which would hold a required one, and setup, open while it's empty.
+# Its finding opens Roles you want instead, which writes its Roles so far.
+BLANK_TABS = {"profile/run-notes.md": "profile/roles"}
 # What the dashboard calls each profile file, for a finding it shows beside the section that fixes it.
 FILE_TITLES = {"profile/facts.md": "your facts", "profile/run-notes.md": "your run notes", "profile/resume.md": "your master resume",
                "profile/cover-letter.md": "your master cover letter", "profile/approved-terms.txt": "your approved terms",
@@ -245,7 +247,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     blank = still_blank(root)
     if blank:
         names = [blank[0], *(Path(rel).name for rel in blank[1:])]
-        # The section that starts the first of them.
+        # The section that starts the first of them, or with only the optional run notes, the tab that writes them.
         step = next((BLANK_FILES[rel] for rel in blank if BLANK_FILES[rel]), None)
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in blank]
         todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.",
@@ -255,7 +257,8 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                                                           "Name and contact, Work history and Master resume." if
                                                           "profile/resume.md" in blank else "."),
                       "fix": _blank_fix(blank),
-                      **({"step": step} if step else {}), **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
+                      **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]}),
+                      **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
     for rel, fix in OPTIONAL_FILES.items():
         mine = _text(root / rel)
         if mine is not None and mine == _text(EXAMPLE_ROOT / rel):

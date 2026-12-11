@@ -991,7 +991,8 @@ class Init(unittest.TestCase):
             path = self.folder / "profile" / rel
             path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
         notes = next(todo for todo in WORKSPACE_TODOS(self.folder, self.cfg()) if todo.get("title") == "Your run notes are still empty.")
-        self.assertEqual(notes["step"], "roles")
+        # As a tab, not a step: run notes are optional, and a step would hold Roles you want, and setup, open.
+        self.assertEqual((notes.get("step"), notes["tab"]), (None, "profile/roles"))
 
     def test_a_blank_fact_bank_approves_nothing_and_has_no_contact_line_yet(self):
         from pyrite import factsdoc
