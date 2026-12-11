@@ -890,6 +890,21 @@ class RunClaudeNow(ClaudeRun):
         self.assertIn("profile/approved-terms.txt and profile/run-notes.md changed", said)
         self.assertIn("The change will approve “ZanzibarScript” for every draft.", said)
 
+    def test_a_master_document_that_now_states_a_do_not_use_name_says_so(self):
+        # The resume is an approved source, so a line in it that states a name listed under "Do not use", with no
+        # pattern of its own, lets drafts use the name (#272).
+        config = self.root / "profile" / "search.toml"
+        config.write_text(config.read_text(encoding="utf-8").replace("forbidden = ['Bluebird', ", "forbidden = ["),
+                          encoding="utf-8")
+
+        def state(n):
+            resume = self.root / "profile" / "resume.md"
+            resume.write_text(resume.read_text(encoding="utf-8") + "\nShipped the Bluebird release.\n", encoding="utf-8")
+        self.claude_says(meanwhile=state)
+        with self.assertRaises(daily.ProfileChanged) as caught:
+            self.run_it()
+        self.assertIn("The change will let drafts use “Bluebird”, which “Do not use” in facts.md lists.", str(caught.exception))
+
     def profile_change_stops_a_run(self):
         """A Claude run, started the way the dashboard starts one, that stops because facts.md changed under it."""
         def tamper(n):

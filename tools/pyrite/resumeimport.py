@@ -9,6 +9,7 @@ they are, and named.
 import re
 import shutil
 import subprocess
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -189,7 +190,26 @@ def _all_text(element) -> list[str]:
     return found
 
 
+# The most a .docx may unpack to, all its parts together. A resume with a photo is a few MB unpacked. A .docx is a zip,
+# which can pack a thousand to one, so a small file could otherwise unpack to gigabytes in the dashboard.
+MAX_UNPACKED = 50_000_000
+
+
+def _refuse_oversized(path: Path) -> None:
+    """Refuse a .docx whose parts would unpack to more than MAX_UNPACKED, reading only the zip's directory. Each part
+    is read back no larger than the directory says, so its sizes there are the most python-docx can get."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            unpacked = sum(info.file_size for info in archive.infolist())
+    except (zipfile.BadZipFile, OSError, ValueError) as err:
+        raise Refused(f"{path.name} didn't open as a Word document ({err}).") from err
+    if unpacked > MAX_UNPACKED:
+        raise Refused(f"{path.name} unpacks to more than {MAX_UNPACKED // 1_000_000} MB, far more than a resume, so it "
+                      "wasn't read. Save it again from Word, or as .txt, and import that.")
+
+
 def _docx_lines(path: Path) -> tuple[list[Line], list[str]]:
+    _refuse_oversized(path)
     try:
         import docx
         from docx.text.paragraph import Paragraph

@@ -119,6 +119,46 @@ class Loosening(Workspace):
         on = self.config_with("workday", "autofill", True)
         self.assertEqual(confirm.loosening("config", on, config), [])
 
+    def without_pattern(self, name: str) -> None:
+        """search.toml with the forbidden pattern for one "Do not use" name taken out, so the name alone blocks it."""
+        config = profile.read("config")
+        guard = tomllib.loads(config)["guard"]
+        updated = self.config_with("guard", "forbidden", [p for p in guard["forbidden"] if p != name])
+        (self.root / "profile" / "search.toml").write_text(updated, encoding="utf-8", newline="")
+
+    def test_stating_a_do_not_use_name_in_a_source_loosens(self):
+        # A name under "Do not use" with no pattern is blocked only while no source states it, so a line that states it
+        # lets drafts use it. That's taking it off the list in all but name, so it asks for a code as that does (#272).
+        self.without_pattern("Bluebird")
+        phrase = "let drafts use “Bluebird”, which “Do not use” in facts.md lists"
+        facts = profile.read("facts")
+        eol = "\r\n" if "\r\n" in facts else "\n"
+        stated = facts.replace(f"## Leadership{eol}", f"## Leadership{eol}- Led the Bluebird firmware release{eol}")
+        self.assertNotEqual(stated, facts)
+        self.assertEqual(confirm.loosening("facts", facts, stated), [phrase])
+        for key in ("resume", "letter"):
+            text = profile.read(key)
+            with self.subTest(key):
+                self.assertEqual(confirm.loosening(key, text, text + f"{eol}Shipped the Bluebird release.{eol}"), [phrase])
+        # Other edits, and a name a pattern still blocks, need nothing.
+        self.assertEqual(confirm.loosening("facts", facts, facts.replace("Hired 4 engineers", "Hired 5 engineers")), [])
+        falconer = facts.replace(f"## Leadership{eol}", f"## Leadership{eol}- Worked on Falconer{eol}")
+        self.assertEqual(confirm.loosening("facts", facts, falconer), [])
+        # Taking it off the list says so once, as before, not twice.
+        gone = stated.replace("- Internal names: Bluebird, Falconer, the Hive", "- Internal names: Falconer, the Hive")
+        self.assertNotEqual(gone, stated)
+        self.assertEqual(confirm.loosening("facts", facts, gone),
+                         ["take “Internal names: Bluebird, Falconer, the Hive” off “Do not use” in facts.md"])
+
+    def test_a_save_that_states_a_do_not_use_name_asks_for_a_code(self):
+        self.without_pattern("Bluebird")
+        facts = profile.read("facts")
+        eol = "\r\n" if "\r\n" in facts else "\n"
+        stated = facts.replace(f"## Leadership{eol}", f"## Leadership{eol}- Led the Bluebird firmware release{eol}")
+        with self.assertRaises(confirm.CodeNeeded):
+            confirm.require({"facts": stated}, {"facts": facts}, {"facts": profile.version(facts)})
+        self.assertIn("Bluebird", self.sent[-1])
+
     def test_allowed_hosts_can_only_be_changed_in_the_file(self):
         config = profile.read("config")
         changed = self.config_with("dashboard", "allowed_hosts", ["tower"])

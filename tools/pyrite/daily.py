@@ -53,7 +53,8 @@ class ProfileChanged(ClaudeFailed):
 
 
 # The profile files whose changes can let drafts say more, by the names confirm.loosening knows them by.
-LOOSENING = {"profile/facts.md": "facts", "profile/approved-terms.txt": "terms", "profile/search.toml": "config"}
+LOOSENING = {"profile/facts.md": "facts", "profile/approved-terms.txt": "terms", "profile/search.toml": "config",
+             "profile/resume.md": "resume", "profile/cover-letter.md": "letter"}
 
 
 def parse_verdict(message: str) -> tuple[str, str] | None:

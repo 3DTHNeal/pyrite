@@ -93,6 +93,9 @@ def loosening(key: str, old: str, new: str) -> list[str]:
             gone = items - listed_after.get(title, set())
             if gone:
                 found.append(f"take {_quoted(gone)} off “{title}” in facts.md")
+    if key in STATING:
+        for term, rel in _stated_names(key, old, new):
+            found.append(f"let drafts use “{term}”, which “Do not use” in {Path(rel).name} lists")
     elif key == "config":
         before, after = _toml(old), _toml(new)
         guard_before, guard_after = before.get("guard", {}), after.get("guard", {})
@@ -122,6 +125,39 @@ def loosening(key: str, old: str, new: str) -> list[str]:
         if not _get(before, ("workday", "autofill")) and _get(after, ("workday", "autofill")):
             found.append("turn on Workday autofill")
     return found
+
+
+# The profile files a save can state a name in, by key. A name listed under "Do not use" with no pattern under [guard]
+# forbidden is blocked only while no approved source states it, so stating it in one of these lets drafts use it.
+# approved-terms.txt is left out: a term added there already asks, as an approval.
+STATING = ("facts", "resume", "letter")
+
+
+def _stated_names(key: str, old: str, new: str) -> list[tuple[str, str]]:
+    """The "Do not use" names this change to one profile file stops blocking because it states them, each with the
+    file that lists it, worked out as the assay would with the workspace's other files as they are. A name the change
+    takes off the list instead is left to the "take ... off" phrase."""
+    from . import checks, profile  # Here, since both reach much of Pyrite and this is reached early.
+
+    rel = profile.FILES[key]
+    cfg = _toml(_read(profile.FILES["config"]))
+    if rel not in cfg.get("guard", {}).get("approved_sources", []):
+        return []
+
+    def with_text(text: str):
+        return lambda path: text if path == rel else _read(path)
+
+    blocked = {term.lower(): (term, where) for term, _pattern, where in checks.listed_terms(cfg, with_text(old))[0]}
+    shared = {term.lower() for term, _where in checks.listed_terms(cfg, with_text(new))[1]}
+    return sorted(found for lowered, found in blocked.items() if lowered in shared)
+
+
+def _read(rel: str) -> str:
+    path = store.ROOT / rel
+    try:
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+    except (OSError, UnicodeError):
+        return ""
 
 
 def file_only(key: str, old: str, new: str) -> str | None:
