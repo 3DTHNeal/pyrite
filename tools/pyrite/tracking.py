@@ -180,7 +180,7 @@ def remove(conn, job_id: int) -> None:
     if job["app_folder"]:
         raise ValueError("This one has an application folder, so it can't be removed from here. Pass on it instead.")
     # Its activities come off the work search record with it, so nothing there is left taken off for a job that's gone.
-    outreach = [f"outreach-{row[0]}" for row in conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = 'outreach'", (job_id,))]
+    outreach = [f"outreach-{row[0]}" for row in conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = ?", (job_id, store.REACHED_OUT))]
     for name in (f"applied-{job_id}", f"interview-{job_id}", *outreach):
         conn.execute("DELETE FROM work_search_off WHERE activity = ?", (name,))
     conn.execute("UPDATE claude_runs SET job_id = NULL WHERE job_id = ?", (job_id,))

@@ -436,14 +436,28 @@ class IntegrationFindings(Base):
 
     def test_removing_a_job_takes_its_activities_off_the_taken_off_list(self):
         job = self.add(source_key="manual", source_id="gone", applied_at=store.now(), status="applied")
-        store.log_event(self.conn, job, "outreach", "To the recruiter")
-        outreach = self.conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = 'outreach'", (job,)).fetchone()[0]
+        store.log_outreach(self.conn, job, to="the recruiter")
+        outreach = self.conn.execute("SELECT id FROM events WHERE job_id = ? AND kind = ?", (job, store.REACHED_OUT)).fetchone()[0]
         other = self.add(source_key="manual", source_id="kept")
         for name in (f"applied-{job}", f"interview-{job}", f"outreach-{outreach}", f"applied-{other}"):
             self.conn.execute("INSERT INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)", (name, "2026-12-01", store.now()))
         tracking.remove(self.conn, job)
         left = [r[0] for r in self.conn.execute("SELECT activity FROM work_search_off")]
         self.assertEqual(left, [f"applied-{other}"])
+
+    def test_a_later_outreach_isnt_hidden_by_a_removed_jobs_taken_off_one(self):
+        # Event numbers are given again once the last is deleted, so a row left behind would take off the next outreach.
+        from pyrite import worksearch
+        gone = self.add(source_key="manual", source_id="gone", applied_at=store.now(), status="applied")
+        kept = self.add(source_key="manual", source_id="kept", applied_at=store.now(), status="applied")
+        store.log_outreach(self.conn, gone, to="the recruiter")
+        event = self.conn.execute("SELECT MAX(id) FROM events").fetchone()[0]
+        day = datetime.now().astimezone().date().isoformat()
+        self.conn.execute("INSERT INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)", (f"outreach-{event}", day, store.now()))
+        tracking.remove(self.conn, gone)
+        store.log_outreach(self.conn, kept, to="the hiring manager")
+        later = self.conn.execute("SELECT MAX(id) FROM events").fetchone()[0]
+        self.assertIn(f"outreach-{later}", [item["id"] for item in worksearch.activities(self.conn)])
 
     def test_undos_timeline_line_uses_the_dashboards_names(self):
         job = self.add(status="applied", applied_at=store.now())
