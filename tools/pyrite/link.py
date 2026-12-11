@@ -25,6 +25,7 @@ MAX_DESCRIPTION = 60_000  # Characters kept. Longer text is the page's furniture
 MIN_PAGE_TEXT = 400  # Visible text shorter than this is a shell the browser fills in, not a posting.
 MAX_FIELD = 200  # The dashboard's limit on a company, title or location.
 PASTE = "Paste the description in yourself."
+PAGE_TYPES = ("text/html", "application/xhtml+xml")
 PRIVATE = "That link points at this computer or a private network, so Pyrite won't read it."
 # Parts of a page that are never the posting.
 FURNITURE = {"nav", "header", "footer", "aside", "form", "button", "select", "svg", "dialog", "iframe"}
@@ -54,7 +55,7 @@ def fetch_page(url: str) -> str:
     """The HTML at a public web address. net.fetch holds the connection, and every redirect, to public addresses."""
     _check_public(url)
     try:
-        page = net.fetch(url, max_bytes=MAX_BYTES, timeout=TIMEOUT, public_only=True,
+        page = net.fetch(url, max_bytes=MAX_BYTES, timeout=TIMEOUT, public_only=True, types=PAGE_TYPES,
                          headers={"Accept": "text/html,application/xhtml+xml"})
     except urllib.error.HTTPError as err:
         err.close()
@@ -65,12 +66,14 @@ def fetch_page(url: str) -> str:
         raise Unreadable(f"The site answered with an error ({err.code}). Try again, or paste the description in.") from None
     except net.NotPublic:
         raise Unreadable(PRIVATE) from None
+    except net.NotWeb:  # A redirect to ftp: or the like.
+        raise Unreadable("That link leads somewhere that isn't a web address. Paste the description in yourself.") from None
+    except net.WrongType as err:
+        raise Unreadable(f"That link is a file ({err.content_type}), not a web page. {PASTE}") from None
     except net.TooLarge:
         raise Unreadable(f"That page is too large to be one posting. {PASTE}") from None
     except (OSError, http.client.HTTPException, EOFError):
         raise Unreadable(f"Couldn't reach {urlparse(url).hostname}. Check your connection, or paste the description in.") from None
-    if page.content_type not in ("text/html", "application/xhtml+xml"):
-        raise Unreadable(f"That link is a file ({page.content_type}), not a web page. {PASTE}")
     try:
         return page.body.decode(page.charset or "utf-8", "replace")
     except LookupError:  # A character set Python hasn't heard of.

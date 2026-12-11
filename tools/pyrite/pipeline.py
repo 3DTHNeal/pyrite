@@ -19,6 +19,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 BUILD = CODE_ROOT / "tools" / "build_resume.py"
 BUILD_TIMEOUT_SECONDS = 300
+
+
 def slug(text: str, words: int = 6) -> str:
     # Accents folded first, so "Acmé" is "acme" rather than "acm". A name with no Latin letters at all keeps its own
     # words, as file_token does, rather than leaving the folder name a run of dashes.

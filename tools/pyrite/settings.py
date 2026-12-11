@@ -320,7 +320,7 @@ def _replace_section(text: str, block: str) -> str:
 def _write(path, text: str) -> None:
     try:
         util.write_atomic(path, text)
-    except PermissionError:
+    except util.Busy:
         raise ValueError(f"{path.name} is busy, so nothing was saved. Try again.") from None
 
 

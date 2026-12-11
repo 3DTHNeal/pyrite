@@ -8,7 +8,8 @@ Every download goes through `fetch`, so three rules hold everywhere at once:
 - With `public_only`, for an address someone typed or pasted, the connection is made only to a public address: the
   name is looked up and every address it gives is checked at the moment of connecting, and the socket goes to the
   address that passed. A name that answers public to one lookup and this computer to the next (DNS rebinding) never
-  reaches this computer. Every redirect is held to the same rule.
+  reaches this computer. Every redirect is held to the same rule. Through an HTTP proxy the proxy looks the name up
+  itself, so there only the check before connecting applies.
 
 What fails comes back as urllib's own errors (`urllib.error.HTTPError` for an error status, `OSError` for a failed
 connection), plus `TooLarge`, `NotWeb` and `NotPublic` here, so each caller keeps its own wording.
@@ -38,6 +39,15 @@ class NotWeb(ValueError):
 
 class NotPublic(ValueError):
     """The address, or a redirect, points at this computer or a private network."""
+
+
+class WrongType(ValueError):
+    """The answer is a kind of content the caller didn't ask for, such as a PDF where a web page was wanted. Raised
+    before its body is read."""
+
+    def __init__(self, content_type: str) -> None:
+        super().__init__(content_type)
+        self.content_type = content_type
 
 
 @dataclass
@@ -125,22 +135,28 @@ class _PublicRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def _gunzip(body: bytes, limit: int) -> bytes:
-    """A gzip body unzipped, refusing it as soon as it passes `limit` bytes rather than after."""
-    unzip = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    try:
-        out = unzip.decompress(body, limit + 1)
-    except zlib.error as err:
-        raise OSError(f"The answer isn't valid gzip: {err}") from None
-    if len(out) > limit or unzip.unconsumed_tail:
-        raise TooLarge(f"The answer unzips to more than {limit:,} bytes.")
-    if not unzip.eof:
-        raise OSError("The answer's gzip stops partway.")
+    """A gzip body unzipped, every member of it, refusing it as soon as the whole passes `limit` bytes rather than
+    after."""
+    out = b""
+    rest = body
+    while rest:
+        unzip = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            out += unzip.decompress(rest, limit + 1 - len(out))
+        except zlib.error as err:
+            raise OSError(f"The answer isn't valid gzip: {err}") from None
+        if len(out) > limit or unzip.unconsumed_tail:
+            raise TooLarge(f"The answer unzips to more than {limit:,} bytes.")
+        if not unzip.eof:
+            raise OSError("The answer's gzip stops partway.")
+        rest = unzip.unused_data
     return out
 
 
 def fetch(url: str, *, max_bytes: int, timeout: float = 30, data: bytes | None = None, headers: dict[str, str] | None = None,
-          public_only: bool = False) -> Response:
-    """GET `url` (POST when `data` is given) and return its body, read and unzipped to at most `max_bytes`."""
+          public_only: bool = False, types: tuple[str, ...] = ()) -> Response:
+    """GET `url` (POST when `data` is given) and return its body, read and unzipped to at most `max_bytes`. With
+    `types`, an answer of any other content type raises WrongType before its body is read."""
     _web_host(url)
     if public_only:
         check_public(url)
@@ -152,6 +168,8 @@ def fetch(url: str, *, max_bytes: int, timeout: float = 30, data: bytes | None =
     else:
         opened = urllib.request.urlopen(request, timeout=timeout)  # noqa: S310  As above.
     with opened as resp:
+        if types and resp.headers.get_content_type() not in types:
+            raise WrongType(resp.headers.get_content_type())
         body = resp.read(max_bytes + 1)
         if len(body) > max_bytes:
             raise TooLarge(f"The answer is more than {max_bytes:,} bytes.")
@@ -160,4 +178,4 @@ def fetch(url: str, *, max_bytes: int, timeout: float = 30, data: bytes | None =
         return Response(body, resp.headers.get_content_type(), resp.headers.get_content_charset(), resp.headers, resp.url)
 
 
-__all__ = ["USER_AGENT", "NotPublic", "NotWeb", "Response", "TooLarge", "check_public", "fetch"]
+__all__ = ["USER_AGENT", "NotPublic", "NotWeb", "Response", "TooLarge", "WrongType", "check_public", "fetch"]

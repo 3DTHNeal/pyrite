@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -21,23 +22,38 @@ def plural(count: int, one: str, many: str = "") -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
+class Busy(PermissionError):
+    """The file couldn't be replaced because something else has it open, as Windows refuses while a reader has it."""
+
+
+def _mode_for(path: Path) -> int:
+    """The permissions a rewritten file keeps, or for a new one what an ordinary write would give it."""
+    try:
+        return stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        umask = os.umask(0)
+        os.umask(umask)
+        return 0o666 & ~umask
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Write a whole file or nothing: to a temporary file of its own beside it, then moved over it in one step. A reader
     never sees half a file, and two writers at once never share a temporary name, so one never moves the other's.
     Windows refuses the move while something is reading the file, which only lasts a moment, so it's tried for a second
-    before PermissionError is raised."""
+    before Busy is raised. The file keeps its permissions; a new one gets what an ordinary write would give it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8", newline="") as file:
             file.write(text)
+        os.chmod(temporary, _mode_for(path))
         for attempt in range(10):
             try:
                 os.replace(temporary, path)
                 return
-            except PermissionError:
+            except PermissionError as err:
                 if attempt == 9:
-                    raise
+                    raise Busy(*err.args) from err
                 time.sleep(0.1)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)

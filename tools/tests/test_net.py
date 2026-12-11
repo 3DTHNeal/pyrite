@@ -64,6 +64,22 @@ class Limits(LocalSite):
         self.serve("/zipped", gzip.compress(b"hello " * 50), {"Content-Encoding": "gzip"})
         self.assertEqual(net.fetch(self.url("/zipped"), max_bytes=1000).body, b"hello " * 50)
 
+    def test_gzip_in_several_members_is_read_whole(self):
+        self.serve("/members", gzip.compress(b'{"a":') + gzip.compress(b"1}"), {"Content-Encoding": "gzip"})
+        self.assertEqual(net.fetch(self.url("/members"), max_bytes=1000).body, b'{"a":1}')
+
+    def test_several_small_members_still_count_toward_one_limit(self):
+        member = gzip.compress(b"\0" * 60_000)
+        self.serve("/many", member * 5, {"Content-Encoding": "gzip"})
+        with self.assertRaises(net.TooLarge):
+            net.fetch(self.url("/many"), max_bytes=100_000)
+
+    def test_a_type_not_asked_for_is_refused_before_its_body_is_read(self):
+        self.serve("/file", b"%PDF" + b"x" * 5000, {"Content-Type": "application/pdf"})
+        with self.assertRaises(net.WrongType) as caught:
+            net.fetch(self.url("/file"), max_bytes=1000, types=("text/html",))
+        self.assertEqual(caught.exception.content_type, "application/pdf")
+
     def test_a_body_past_the_limit_is_refused_not_cut(self):
         self.serve("/big", b"x" * 5000)
         with self.assertRaises(net.TooLarge):

@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, util
-from .store import ROOT, now
+from . import claude_code, store, util
+from .store import now
 
 DIED = "The research stopped without finishing."
 # Minutes past a run's own time limit before a run still marked running is taken to have died.
@@ -60,7 +60,7 @@ def launch(record: Record, argv: list[str], *, cant: str, what: str = "research"
     claude_code.require_ready(cant)
     record.begin()
     try:
-        claude_code.spawn_worker(*argv, cwd=ROOT)
+        claude_code.spawn_worker(*argv, cwd=store.ROOT)
     except OSError as err:
         record.finish(False, f"Couldn't start: {err}")
         raise ValueError(f"Couldn't start the {what}: {err}") from err

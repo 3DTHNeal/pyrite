@@ -611,7 +611,7 @@ class Security(unittest.TestCase):
 
     def test_reading_a_link_gives_the_form_its_posting_and_saves_nothing(self):
         found = {"company": "Acme Robotics", "title": "Firmware Engineer", "location": "Madison, WI", "description": "Builds."}
-        with mock.patch.object(server.link, "read", return_value=found) as read, mock.patch.object(server, "add_manual_job") as added:
+        with mock.patch.object(server.link, "read", return_value=found) as read, mock.patch.object(postings, "add_manual_job") as added:
             status, body, _ = self.post("/api/jobs/read", b'{"url": " https://jobs.example.com/1 "}')
         self.assertEqual((status, json.loads(body)), (200, found))
         read.assert_called_once_with("https://jobs.example.com/1")

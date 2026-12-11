@@ -121,6 +121,31 @@ class Helpers(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), "two")
             self.assertEqual([p.name for p in path.parent.iterdir()], ["f.json"])
 
+    def test_a_rewritten_file_keeps_its_permissions_and_a_new_one_gets_the_usual(self):
+        import os
+        import stat
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "search.toml"
+            path.write_text("old", encoding="utf-8")
+            path.chmod(0o640)
+            util.write_atomic(path, "new")
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+            fresh = Path(tmp) / "fresh.json"
+            util.write_atomic(fresh, "{}")
+            umask = os.umask(0)
+            os.umask(umask)
+            self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), 0o666 & ~umask)
+
+    def test_only_a_file_held_open_elsewhere_reads_as_busy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "f.txt"
+            with mock.patch.object(util.os, "replace", side_effect=PermissionError), mock.patch.object(util.time, "sleep"), \
+                    self.assertRaises(util.Busy):
+                util.write_atomic(path, "x")
+            with mock.patch.object(util.tempfile, "mkstemp", side_effect=PermissionError), self.assertRaises(PermissionError) as caught:
+                util.write_atomic(path, "x")
+            self.assertNotIsInstance(caught.exception, util.Busy)
+
     def test_two_writers_at_once_never_trample_each_others_temporary_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "f.txt"
