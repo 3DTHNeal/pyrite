@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import support
 from support import BRIEF, CFG, CONFIDENTIAL, LETTER, MODEL, RESUME, Base, ClaudeRun
 
-from pyrite import claude_code, cli, daily, discover, inbox, prep, refresh, server, store, tasks
+from pyrite import claude_code, cli, daily, discover, inbox, launch, prep, refresh, server, store, tasks
 
 
 class RefreshResume(ClaudeRun):
@@ -1309,9 +1309,11 @@ class RunsYouStart(Base):
         tasks.begin(self.conn, tasks.CLAUDE)  # Nothing is left looking as if it's still going.
 
     def going_quiet_since(self, pid, minutes):
+        """A Claude run that recorded its worker as tasks.run does, then went quiet. Returns its id."""
         task = tasks.begin(self.conn, tasks.CLAUDE)
         ts = (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(timespec="seconds")
-        self.conn.execute("UPDATE tasks SET pid = ?, updated_at = ? WHERE id = ?", (pid, ts, task))
+        self.conn.execute("UPDATE tasks SET pid = ?, pid_started = ?, updated_at = ? WHERE id = ?",
+                          (pid, launch.process_started(pid), ts, task))
         self.conn.commit()
         return task
 
@@ -1322,14 +1324,44 @@ class RunsYouStart(Base):
 
     def test_a_run_whose_worker_is_still_going_counts_as_running_after_a_long_sleep(self):
         # A laptop that slept mid-run wakes to a run that's been quiet for longer than any step, and is still going.
-        with mock.patch.object(tasks.launch, "command_line", return_value="python tools/pyrite.py task 7 --worker"):
-            self.going_quiet_since(os.getpid(), 60)
-            self.assertEqual(self.state(tasks.CLAUDE)["state"], "running")
-            with self.assertRaisesRegex(ValueError, "already going"):
-                tasks.begin(self.conn, tasks.CLAUDE)
-        # Once its process id is some other program's, it's dead.
-        with mock.patch.object(tasks.launch, "command_line", return_value="/usr/bin/vim notes.txt"):
-            self.assertEqual(self.state(tasks.CLAUDE)["state"], "failed")
+        self.going_quiet_since(os.getpid(), 60)
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "running")
+        with self.assertRaisesRegex(ValueError, "already going"):
+            tasks.begin(self.conn, tasks.CLAUDE)
+
+    def test_a_run_whose_process_id_another_program_took_is_dead(self):
+        # The worker died, and its id went to another program: here one whose command line names Pyrite, as the
+        # dashboard's does. Being some process of Pyrite's isn't enough to be this run's worker.
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "tools/pyrite.py", "serve"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        with mock.patch.object(daily, "run", return_value="Done."):
+            task = tasks.begin(self.conn, tasks.CLAUDE)
+            tasks.run(self.conn, CFG, task)
+        ts = (datetime.now(UTC) - timedelta(minutes=60)).isoformat(timespec="seconds")
+        self.conn.execute("UPDATE tasks SET finished_at = NULL, ok = NULL, pid = ?, updated_at = ? WHERE id = ?",
+                          (other.pid, ts, task))
+        self.conn.commit()
+        state = self.state(tasks.CLAUDE)
+        self.assertEqual((state["state"], state["detail"]), ("failed", tasks.DIED))
+
+    def test_a_run_found_dead_isnt_looked_for_again(self):
+        # Asking after a process can be slow, as on Windows, and the dashboard asks every few seconds.
+        task = self.going_quiet_since(os.getpid(), 1)
+        self.conn.execute("UPDATE tasks SET pid_started = 'another start' WHERE id = ?", (task,))
+        with mock.patch.object(tasks.launch, "process_started", wraps=launch.process_started) as asked:
+            for _ in range(3):
+                self.assertEqual(self.state(tasks.CLAUDE)["state"], "failed")
+        self.assertEqual(asked.call_count, 1)
+
+    def test_a_run_whose_process_cant_be_told_apart_goes_by_the_clock(self):
+        # Recorded by an older Pyrite, or where the process's start can't be read: alive and quiet past any step
+        # is dead, as before Pyrite could tell, rather than going forever.
+        task = self.going_quiet_since(os.getpid(), 1)
+        self.conn.execute("UPDATE tasks SET pid_started = NULL WHERE id = ?", (task,))
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "running")
+        self.conn.execute("UPDATE tasks SET updated_at = '2026-01-01T00:00:00+00:00' WHERE id = ?", (task,))
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "failed")
 
     def test_a_run_whose_worker_is_gone_is_dead_at_once(self):
         self.going_quiet_since(self.dead_pid(), 1)
@@ -1346,6 +1378,9 @@ class RunsYouStart(Base):
             task = tasks.begin(self.conn, tasks.CLAUDE)
             self.assertTrue(tasks.run(self.conn, CFG, task))
         self.assertEqual([int(pid) for pid in seen], [os.getpid()])
+        started = self.conn.execute("SELECT pid_started FROM tasks WHERE id = ?", (task,)).fetchone()[0]
+        self.assertTrue(started)
+        self.assertEqual(started, launch.process_started(os.getpid()))  # The same each time it's read.
 
     def test_a_tailoring_batch_writes_the_waiting_drafts_and_says_how_it_went(self):
         with mock.patch.object(daily, "tailor_batch", return_value="Tailored 2 of 2 waiting drafts: 2 ready.") as batch:

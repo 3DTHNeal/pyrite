@@ -283,7 +283,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     detail TEXT DEFAULT '',
     problem TEXT,
     cleared_at TEXT,
-    pid TEXT
+    pid TEXT,
+    pid_started TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -610,11 +611,11 @@ def _migrate(conn) -> None:
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
     # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
     # as you wrote them down (offers.py). Then a closing date you set, and what Undo puts back (tracking.py). Then what a
-    # posting left out was, so Profile can say what a change lets in. Then the process doing a run (tasks.py).
+    # posting left out was, so Profile can say what a change lets in. Then the process doing a run, and when it started (tasks.py).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("jobs", "closes_on", columns), ("jobs", "undo", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
-                                ("tasks", "pid", task_columns),
+                                ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:

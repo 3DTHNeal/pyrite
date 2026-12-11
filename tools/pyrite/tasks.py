@@ -18,8 +18,8 @@ from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 SWEEP, CLAUDE, TAILOR = "sweep", "claude", "tailor"
 LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch"}
 WRITERS = (CLAUDE, TAILOR)  # both write drafts, so they take turns
-# With no word from a run for this long, and no process of Pyrite's at the id it recorded, it must have died, for
-# instance when the PC restarted.
+# With no word from a run for this long, when its worker's process can't be told apart from another, it must have
+# died, for instance when the PC restarted.
 # The Claude run and the tailoring batch say what they're doing before every step, and the longest step is one Claude
 # run or one build of the documents (five minutes at most), so their limit is that step with room to spare. A limit
 # for a whole job would let a long tailoring job look dead while it still writes, and a second writer start beside it.
@@ -56,17 +56,27 @@ def _alive(pid: int) -> bool:
     return True
 
 
+# Runs found dead, by their id, start and worker, so the dashboard, which asks every few seconds, asks the system
+# about each once. A process that has ended never comes back.
+_dead: set[tuple[int, str, str]] = set()
+
+
 def _died(row) -> bool:
-    """Whether a run with no finish has stopped. Its worker's process says, once it has recorded one: gone means dead,
-    even moments after its last word, and still there means still going, even after a laptop slept through an hour of
-    it. Only after a long silence is the process asked what it is, in case its id now belongs to another program."""
-    silent = _minutes_since(row["updated_at"]) > STALE_MINUTES.get(row["kind"], 60)
-    if not row["pid"]:
-        return silent  # Not started yet, or started by an older Pyrite.
-    pid = int(row["pid"])
-    if not _alive(pid):
+    """Whether a run with no finish has stopped. Its worker's process says, once it has recorded one and when it
+    started: gone, or another process at its id, means dead, even moments after its last word, and still there means
+    still going, even after a laptop slept through an hour of it. A worker that couldn't record when it started, as
+    under an older Pyrite, is dead once gone, or once it's been silent too long, since its id may be another's by then."""
+    if _minutes_since(row["updated_at"]) > STALE_MINUTES.get(row["kind"], 60) and not row["pid_started"]:
         return True
-    return silent and "pyrite" not in launch.command_line(pid).lower()
+    if not row["pid"]:
+        return False  # Not started yet.
+    key = (row["id"], row["started_at"], f"{row['pid']} {row['pid_started']}")
+    if key not in _dead:
+        pid = int(row["pid"])
+        gone = launch.process_started(pid) != row["pid_started"] if row["pid_started"] else not _alive(pid)
+        if gone:
+            _dead.add(key)
+    return key in _dead
 
 
 def _problem(row) -> dict[str, Any] | None:
@@ -254,7 +264,9 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
 def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
     """Do the work of a claimed run, in this process. Returns whether it worked."""
     kind = conn.execute("SELECT kind FROM tasks WHERE id = ?", (task_id,)).fetchone()["kind"]
-    conn.execute("UPDATE tasks SET pid = ? WHERE id = ?", (os.getpid(), task_id))  # So it's told from one that died.
+    # So it's told from one that died, and from a process that took its id after.
+    conn.execute("UPDATE tasks SET pid = ?, pid_started = ? WHERE id = ?",
+                 (os.getpid(), launch.process_started(os.getpid()), task_id))
     conn.commit()
     try:
         if kind == SWEEP:
