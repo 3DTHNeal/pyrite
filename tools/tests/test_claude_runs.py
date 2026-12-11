@@ -1072,6 +1072,64 @@ class RunClaudeNow(ClaudeRun):
         self.assertLessEqual(len(runaway), daily.REASON_LIMIT + 1)
         self.assertTrue(runaway.endswith("word…"))
 
+    OVERLOADED = "API Error: 529 Overloaded"
+
+    def claude_fails(self, judging=True):
+        """A stand-in whose writing runs, and its judging runs too unless `judging` is false, stop with an error."""
+        def fake(cmd, input=None, **kw):
+            self.asked.append((cmd, input))
+            if judging or "--allowedTools" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, stdout=self.OVERLOADED, stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"fit": "strong", "reason": "Firmware."}', stderr="")
+        patcher = mock.patch.object(claude_code, "run_process", side_effect=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def events(self, kind):
+        return [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = ?", (self.posting, kind))]
+
+    def briefing_left(self):
+        return self.conn.execute("SELECT body FROM briefings ORDER BY id DESC").fetchone()[0]
+
+    def test_a_draft_claude_failed_to_write_is_named_with_the_error_and_kept_on_the_timeline(self):
+        self.claude_fails(judging=False)
+        task = tasks.begin(self.conn, tasks.CLAUDE)
+        with mock.patch.object(daily, "find_claude", return_value="claude"):
+            self.assertTrue(tasks.run(self.conn, CFG, task))  # Judging worked, so the run did some of its work.
+        said = self.briefing_left()
+        self.assertNotIn("Nothing was waiting to be tailored", said)
+        self.assertIn("Couldn't tailor Acme (Principal Firmware Engineer), since Claude failed.", said)
+        self.assertIn(self.OVERLOADED, said)
+        self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["detail"], said)
+        self.assertIn(self.OVERLOADED, self.events("tailor_failed")[0])
+
+    def test_a_run_where_every_claude_call_failed_is_marked_failed_and_says_why(self):
+        self.claude_fails()
+        task = tasks.begin(self.conn, tasks.CLAUDE)
+        with mock.patch.object(daily, "find_claude", return_value="claude"):
+            self.assertFalse(tasks.run(self.conn, CFG, task))
+        state = tasks.latest(self.conn)[tasks.CLAUDE]
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("1 posting couldn't be judged, since Claude failed", state["detail"])
+        self.assertIn(self.OVERLOADED, state["detail"])
+        # The briefing is still left, saying the same.
+        self.assertEqual(self.briefing_left(), state["detail"])
+        self.assertIn(self.OVERLOADED, self.events("triage_failed")[0])
+        self.assertEqual(self.row()["status"], "new")
+
+    def test_a_batch_where_claude_failed_says_so_and_fails_when_nothing_worked(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong' WHERE id = ?", (self.posting,))
+        self.conn.commit()
+        self.claude_fails()
+        task = tasks.begin(self.conn, tasks.TAILOR)
+        with mock.patch.object(daily, "find_claude", return_value="claude"):
+            self.assertFalse(tasks.run(self.conn, CFG, task))
+        state = tasks.latest(self.conn)[tasks.TAILOR]
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("Tailored 1 of 1 waiting draft: 0 ready, 1 not written since Claude failed (Acme", state["detail"])
+        self.assertIn(self.OVERLOADED, state["detail"])
+        self.assertIn(self.OVERLOADED, self.events("tailor_failed")[0])
+
 
 class RunsYouStart(Base):
     """The Sweep now and Run Claude now buttons, and the commands behind them."""
