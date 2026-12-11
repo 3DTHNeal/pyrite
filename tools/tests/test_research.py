@@ -1,5 +1,6 @@
 """The web-research runs (an employer's culture, an industry's outlook, local taxes) share one way to start in the
 background and one record of how the latest run went. And the small helpers every module shares."""
+import sys
 import tempfile
 import threading
 import unittest
@@ -121,6 +122,7 @@ class Helpers(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), "two")
             self.assertEqual([p.name for p in path.parent.iterdir()], ["f.json"])
 
+    @unittest.skipIf(sys.platform == "win32", "Windows has no permission bits beyond read-only for os.chmod to keep.")
     def test_a_rewritten_file_keeps_its_permissions_and_a_new_one_gets_the_usual(self):
         import os
         import stat

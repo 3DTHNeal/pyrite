@@ -101,6 +101,7 @@ class Limits(LocalSite):
         self.serve("/gone", b"gone", status=410)
         with self.assertRaises(urllib.error.HTTPError) as caught:
             net.fetch(self.url("/gone"), max_bytes=1000)
+        caught.exception.close()
         self.assertEqual(caught.exception.code, 410)
 
     def test_every_request_names_pyrite(self):
