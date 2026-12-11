@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 import unittest.mock as mock
+import urllib.parse
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -347,6 +349,24 @@ class Builder(unittest.TestCase):
         self.assertNotIn("Northbridge Robotics (", text)
         self.assertNotIn("**", text)
         self.assertNotIn("#", text)
+
+    def test_libreoffice_converts_with_a_profile_of_its_own(self):
+        # LibreOffice's own profile is locked while it's open, by you or by another conversion, and then a headless
+        # one fails or hangs. So each call has a profile of its own, thrown away afterwards.
+        docxs = [self.folder / "resume.docx", self.folder / "letter.docx"]
+        with mock.patch.object(self.build, "find_soffice", return_value="/usr/bin/soffice"), \
+                mock.patch.object(self.build.subprocess, "run") as run:
+            self.build.export_pdfs(docxs)
+            self.build.export_pdfs(docxs[:1])
+        first, second = (call.args[0] for call in run.call_args_list)
+        self.assertEqual(first[0], "/usr/bin/soffice")
+        self.assertTrue(first[1].startswith("-env:UserInstallation=file://"), first)
+        self.assertEqual(first[2:], ["--headless", "--convert-to", "pdf", "--outdir", str(self.folder.resolve()),
+                                     *(str(d.resolve()) for d in docxs)])
+        profiles = [Path(urllib.request.url2pathname(urllib.parse.urlparse(argv[1].split("=", 1)[1]).path)) for argv in (first, second)]
+        self.assertNotEqual(profiles[0], profiles[1])
+        for profile in profiles:
+            self.assertFalse(profile.exists(), "the profile is thrown away")
 
     def test_plain_text_letter_is_only_the_letter(self):
         out = self.folder / "letter.txt"
