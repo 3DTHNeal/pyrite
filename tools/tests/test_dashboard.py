@@ -476,7 +476,7 @@ class Security(unittest.TestCase):
     def setUpClass(cls):
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
@@ -604,6 +604,28 @@ class Security(unittest.TestCase):
                 self.assertNotEqual(json.loads(body)["id"], first)
             finally:
                 conn.close()
+
+    def test_a_button_and_a_bulk_pass_are_saved_for_the_next_request(self):
+        # Read back through a connection of its own, as the next request would, so a change left uncommitted shows.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, mock.patch.object(store, "DB_PATH", Path(tmp) / "t.db"):
+            conn = store.connect(Path(tmp) / "t.db")
+            try:
+                jobs = [server.add_manual_job(conn, CFG, "Initech Controls", f"Firmware Engineer {n}", f"https://a.example/{n}")
+                        for n in range(3)]
+                conn.commit()
+            finally:
+                conn.close()
+
+            def statuses():
+                with contextlib.closing(store.connect()) as fresh:
+                    return [store.get_job(fresh, job)["status"] for job in jobs]
+
+            status, said, _ = self.post(f"/api/job/{jobs[0]}/action", b'{"action": "status", "status": "passed"}')
+            self.assertEqual((status, json.loads(said)), (200, {"ok": True}))
+            self.assertEqual(statuses(), ["passed", "new", "new"])
+            status, said, _ = self.post("/api/jobs/bulk", json.dumps({"action": "pass", "ids": jobs[1:]}).encode())
+            self.assertEqual((status, json.loads(said)), (200, {"done": jobs[1:], "skipped": []}))
+            self.assertEqual(statuses(), ["passed", "passed", "passed"])
 
     def test_a_body_that_is_not_an_object_is_refused(self):
         status, body, _ = self.post("/api/jobs", b"[1]")
@@ -1086,7 +1108,7 @@ class ProspectsInALaptopWindow(Base):
         demo.load(self.conn, CFG)
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         # The page asks whether there's an update as it opens, which would have the server fetch from GitHub.
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
@@ -1127,7 +1149,7 @@ class FoldedToDoGroups(Base):
         demo.load(self.conn, CFG)
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         setup = mock.patch.object(doctor, "workspace_todos", return_value=todos)
         try:
@@ -1173,7 +1195,7 @@ class StagePages(Base):
         demo.load(self.conn, CFG)
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
             with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:

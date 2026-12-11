@@ -97,6 +97,38 @@ def command_line(pid: int) -> str:
         return _output(["ps", "-o", "command=", "-p", str(int(pid))]).strip()
 
 
+def process_started(pid: int) -> str | None:
+    """When the process with this id started, as text that reads the same each time and differs for a process that
+    takes the id later. None when there's no such process, it has ended, or it can't be read, as one of another
+    account's on Windows. Asks the system directly, with no program started, except on a Mac."""
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != 259:  # STILL_ACTIVE
+                return None
+            created, exited, kernel, user = (ctypes.c_ulonglong() for _ in range(4))
+            if not kernel32.GetProcessTimes(handle, *(ctypes.byref(field) for field in (created, exited, kernel, user))):
+                return None
+            return str(created.value)
+        finally:
+            kernel32.CloseHandle(handle)
+    if Path("/proc/self/stat").is_file():
+        try:
+            # After the name in brackets: the state, then 18 more, then the start in clock ticks since boot.
+            fields = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            return None
+        return None if fields[0] in ("Z", "X") else fields[19]  # Z: ended, waiting only to be reaped
+    found = _output(["ps", "-o", "stat=", "-o", "lstart=", "-p", str(int(pid))]).split(None, 1)
+    return found[1].strip() if len(found) == 2 and not found[0].startswith("Z") else None
+
+
 def is_dashboard(pid: int) -> bool:
     return bool(SERVE.search(command_line(pid)))
 

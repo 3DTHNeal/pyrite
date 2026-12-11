@@ -294,6 +294,18 @@ class Sweeping(Base):
         row = self.conn.execute("SELECT description FROM jobs WHERE source_key = 'smartrecruiters:acme'").fetchone()
         self.assertIn("firmware", row["description"])
 
+    def test_a_candidate_with_no_description_is_kept_or_left_out_never_lost(self):
+        # Only Greenhouse and SmartRecruiters have a posting's description to fetch apart from their listing.
+        kinds = ("lever", "ashby", "recruitee", "personio", "teamtailor", "workable")
+        for kind in kinds:
+            sources.FEEDS[kind] = lambda board, company, kind=kind: [
+                sources.Posting(f"{kind}:acme", "1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "u")]
+        watch = {kind: {} for kind in ("greenhouse", "smartrecruiters", "workday")} | {kind: {"acme": "Acme"} for kind in kinds}
+        stats = discover.run(conn=self.conn, cfg={**CFG, "watch": watch})
+        self.assertEqual(stats["failed"], 0)
+        stored = {row[0] for row in self.conn.execute("SELECT source_key FROM listings UNION SELECT source_key FROM rejected")}
+        self.assertEqual(stored, {f"{kind}:acme" for kind in kinds})
+
     def test_a_board_read_short_closes_nothing_it_didnt_list(self):
         listing = sources.Listing([sources.Posting("smartrecruiters:acme", "2", "Acme", "Principal Firmware Engineer", "Madison, WI",
                                                    "", "u", "firmware embedded c++ python robot hardware")], complete=False)

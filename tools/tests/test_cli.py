@@ -367,6 +367,26 @@ class SentJob(ClaudeRun):
             cli.main(["status", str(self.job), "withdrawn"])  # Closing it out is still yours to do.
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "withdrawn")
 
+    def test_a_second_offer_cant_be_taken_from_the_command_line_either(self):
+        # As Accept this offer refuses it, so the first doesn't drop off the Offer page (#302).
+        first, second = self.add(source_id="2", company="Initech", status="offer"), self.add(source_id="3", company="Globex", status="offer")
+        self.conn.commit()
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["status", str(first), "accepted"])
+            cli.main(["status", str(first), "accepted"])  # Already taken, it's left as it is, not refused.
+        said = self.refused("status", str(second), "accepted")
+        self.assertIn("already took the offer from Initech", said)
+        self.assertIn(f"pyrite status {first} offer", said)
+        self.assertEqual(store.get_job(self.conn, second)["status"], "offer")
+        # Two taken at once would be a second offer too.
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["status", str(first), "offer"])
+        self.assertIn("one offer", self.refused("status", str(first), str(second), "accepted"))
+        self.assertEqual([store.get_job(self.conn, job)["status"] for job in (first, second)], ["offer", "offer"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["status", str(second), "accepted"])
+        self.assertEqual(store.get_job(self.conn, second)["status"], "accepted")
+
     def test_the_queue_triage_and_tailoring_skip_a_sent_job_whatever_its_status_says(self):
         from pyrite import daily
 

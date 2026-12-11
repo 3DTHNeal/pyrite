@@ -416,6 +416,7 @@ class NewWorkspace(unittest.TestCase):
         self.edit_config('name = "Alex Rivera"', 'name = "Sam Doe"')
         self.edit_config("allowed_hosts = ['workstation', 'workstation.example-tailnet.ts.net']", "allowed_hosts = []")
         (self.root / "profile" / "seed.toml").unlink()
+        self.root.chmod(0o700)  # Copied by hand, it's as open as the umask left it, until made private as doctor says.
         cfg = self.own_settings()
         cfg["candidate"]["name"] = "Sam Doe"
         self.assertEqual(self.todos(cfg), [])
@@ -781,6 +782,45 @@ class Init(unittest.TestCase):
         # The top of search.toml no longer says it's the example's own.
         self.assertNotIn("This is the fictional candidate's search", (self.folder / "profile" / "search.toml").read_text(encoding="utf-8"))
 
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_the_workspace_is_private_and_doctor_says_when_it_isnt(self):
+        # Whatever the umask, so the database, its backups and the kept sign-ins inside aren't for other accounts.
+        old = os.umask(0o022)
+        self.addCleanup(os.umask, old)
+        self.init("--name", "Sam Doe")
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
+        todos = WORKSPACE_TODOS(self.folder, self.cfg())
+        self.assertFalse([todo for todo in todos if "chmod" in todo["fix"]])
+        self.folder.chmod(0o755)
+        found = [todo for todo in WORKSPACE_TODOS(self.folder, self.cfg()) if "chmod" in todo["fix"]]
+        self.assertEqual(len(found), 1)
+        self.assertIn("Other accounts on this computer", found[0]["what"])
+        self.assertIn(f"chmod 700 {self.folder.resolve()}", found[0]["fix"])
+
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_a_folder_you_already_had_keeps_its_modes_and_doctor_only_notes_them(self):
+        # Only a folder init made is made private: one you named that was there already is yours to set (#299).
+        self.folder.mkdir()
+        self.folder.chmod(0o750)
+        self.init("--name", "Sam Doe")
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o750)
+        found = [todo for todo in WORKSPACE_TODOS(self.folder, self.cfg()) if "chmod" in todo["fix"]]
+        self.assertEqual(len(found), 1)
+        # A note, with the command that does it, and nothing for setup to wait on.
+        self.assertEqual((found[0]["severity"], found[0].get("step")), ("info", None))
+        self.assertIn(f"chmod 700 {self.folder.resolve()}", found[0]["detail"])
+        # Not a Finish setup item on To do, which would stand on every workspace made before this.
+        with mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.folder), \
+                mock.patch.object(doctor, "workspace_todos", return_value=found):
+            self.assertEqual(server._setup_orders(self.cfg()), [])
+        # `pyrite doctor` says it as a note, not a thing to do.
+        with mock.patch.object(doctor, "workspace_todos", return_value=found), \
+                mock.patch.object(doctor, "tool_checks", return_value=[]), mock.patch.object(cli, "ROOT", self.folder), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["doctor"])
+        self.assertIn("note   Other accounts on this computer", out.getvalue())
+        self.assertIn("Ready.", out.getvalue())
+
     def test_a_name_is_required_so_the_example_name_never_carries_over(self):
         with self.assertRaises(SystemExit) as caught:
             self.init()
@@ -967,6 +1007,16 @@ class Init(unittest.TestCase):
         self.assertEqual(doctor.still_blank(self.folder), ["profile/run-notes.md"])
         titles = [todo.get("title") for todo in WORKSPACE_TODOS(self.folder, self.cfg())]
         self.assertIn("Your run notes are still empty.", titles)
+
+    def test_empty_run_notes_open_roles_you_want(self):
+        # Roles so far is the line of run-notes.md that setup asks for, so the to-do isn't a dead end (#305).
+        self.init("--name", "Sam Doe", "--blank")
+        for rel in ("facts.md", "resume.md", "cover-letter.md"):
+            path = self.folder / "profile" / rel
+            path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+        notes = next(todo for todo in WORKSPACE_TODOS(self.folder, self.cfg()) if todo.get("title") == "Your run notes are still empty.")
+        # As a tab, not a step: run notes are optional, and a step would hold Roles you want, and setup, open.
+        self.assertEqual((notes.get("step"), notes["tab"]), (None, "profile/roles"))
 
     def test_a_blank_fact_bank_approves_nothing_and_has_no_contact_line_yet(self):
         from pyrite import factsdoc

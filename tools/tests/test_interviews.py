@@ -2,6 +2,7 @@
 reply detection by their addresses, a calendar file for a round or a next step, and pausing the daily runs."""
 import contextlib
 import io
+import threading
 import unittest.mock as mock
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -146,6 +147,22 @@ class CalendarFile(Base):
         rid = interviews.add_round(self.conn, job, {"at": "2026-12-14", "kind": "other"})
         lines = interviews.calendar(self.conn, job, rid).split("\r\n")
         self.assertTrue(all(len(line.encode()) <= 75 for line in lines))
+
+    def test_accented_text_folds_without_hanging(self):
+        # Folding once counted characters against a byte limit, and looped forever on text like this.
+        job = self.add(next_action="Follow up", next_action_date="2026-12-20", company="Nestlé Purina", title="Ingénieur é" * 30)
+        worker = threading.Thread(target=interviews._fold, args=("DESCRIPTION:Nestlé Purina: " + "Ingénieur é" * 30,), daemon=True)
+        worker.start()
+        worker.join(10)
+        self.assertFalse(worker.is_alive(), "Folding the calendar file never finished")
+        lines = interviews.calendar(self.conn, job, None).split("\r\n")
+        self.assertTrue(all(len(line.encode()) <= 75 for line in lines))
+        self.assertIn("Ingénieur é" * 30, "".join(line[1:] if line.startswith(" ") else line for line in lines))
+        # The last two leave exactly 75 bytes after the first line: with its leading space, that's one line too long.
+        for text in ("é" * 200, "a" + "€" * 100, "😀" * 80, "a" * 150, "a" * 75 + "é" * 37 + "a"):
+            parts = interviews._fold(text)
+            self.assertTrue(all(len(part.encode()) <= 75 for part in parts), [len(part.encode()) for part in parts])
+            self.assertEqual(parts[0] + "".join(part[1:] for part in parts[1:]), text)
 
 
 class Pausing(Base):

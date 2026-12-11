@@ -2,6 +2,7 @@
 does what Pyrite.cmd does on Windows. Each test runs the real script in a throwaway copy of the code folder, with a
 stand-in for Python on PATH, so nothing here makes a real venv, installs anything or starts a server."""
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -191,24 +192,67 @@ class Launcher(unittest.TestCase):
         self.assertIn("%k", exec_line)
         self.assertIn("Pyrite.sh", exec_line)
 
+    def test_the_desktop_file_linked_from_the_desktop_starts_the_launcher_beside_the_real_file(self):
+        # %k is the link's own path, as a file manager passes it, so the launcher is looked for beside what it links to.
+        shutil.copy2(CODE_ROOT / "Pyrite.desktop", self.code / "Pyrite.desktop")
+        started = self.code / "started"
+        (self.code / "Pyrite.sh").write_text(f"#!/bin/sh\n: > '{started}'\n", encoding="utf-8")
+        desktop = self.bin.parent / "Desktop"
+        desktop.mkdir()
+        os.symlink(self.code / "Pyrite.desktop", desktop / "Pyrite.desktop")
+        exec_line = next(line for line in (self.code / "Pyrite.desktop").read_text(encoding="utf-8").splitlines()
+                         if line.startswith("Exec="))
+        args = [str(desktop / "Pyrite.desktop") if arg == "%k" else arg for arg in shlex.split(exec_line.removeprefix("Exec="))]
+        result = subprocess.run(args, cwd=desktop, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                                env={"PATH": str(self.bin), "HOME": str(self.bin)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(started.exists())
+
+
+class WindowsLauncher(unittest.TestCase):
+    """Pyrite.cmd, read rather than run, since cmd.exe is only on Windows."""
+
+    def test_a_venv_whose_install_was_cut_short_is_made_again(self):
+        # As Pyrite.sh does: a venv with python.exe but not what Pyrite needs, such as one whose pip was closed halfway,
+        # is taken away and made again, rather than opened and failing on the first draft.
+        text = (CODE_ROOT / "Pyrite.cmd").read_text(encoding="utf-8")
+        before_open = text.split(":open", 1)[0]
+        self.assertIn('".venv\\Scripts\\python.exe" -c "import docx"', before_open)
+        check = before_open.split('-c "import docx"', 1)[1]
+        self.assertIn("if errorlevel 1 goto remakevenv", check)
+        remake = text.split(":remakevenv", 1)[1]
+        self.assertEqual(remake.split("goto makevenv", 1)[0].strip().splitlines()[-1].strip(), "rmdir /s /q .venv")
 
 
 class SystemdUnits(unittest.TestCase):
     """The units docs/schedule.md has you copy on Linux: one service and timer for each run, as Settings › Daily run
     makes on Windows."""
 
+    units = CODE_ROOT / "tools" / "pyrite" / "systemd"
+
     def test_the_daily_run_has_a_unit_and_a_timer_after_the_pan(self):
-        units = CODE_ROOT / "tools" / "pyrite" / "systemd"
-        service = (units / "pyrite-run.service").read_text(encoding="utf-8")
-        timer = (units / "pyrite-run.timer").read_text(encoding="utf-8")
+        service = (self.units / "pyrite-run.service").read_text(encoding="utf-8")
+        timer = (self.units / "pyrite-run.timer").read_text(encoding="utf-8")
         self.assertIn("tools/pyrite.py run", service)
         self.assertIn("Type=oneshot", service)
         self.assertIn("OnCalendar=*-*-* 07:00:00", timer)
         # A user unit's PATH has no ~/.local/bin, where Claude Code's installer puts it.
         self.assertIn("%h/.local/bin", service)
         self.assertIn("Persistent=true", timer)
-        pan = (units / "pyrite-sweep.timer").read_text(encoding="utf-8")
+        pan = (self.units / "pyrite-sweep.timer").read_text(encoding="utf-8")
         self.assertIn("OnCalendar=*-*-* 05:15:00", pan)
+
+    def test_the_pan_finds_claude_code_too(self):
+        # Checking mail through the Gmail connector runs Claude Code, from ~/.local/bin as the daily run does.
+        service = (self.units / "pyrite-sweep.service").read_text(encoding="utf-8")
+        self.assertIn("Environment=PATH=%h/.local/bin:", service)
+
+    def test_the_dashboard_it_restarts_itself_is_left_running(self):
+        # Update, Put back and setup start a new dashboard and end the old one, which systemd sees as the unit ending.
+        # Ending the unit must not take the new dashboard with it.
+        service = (self.units / "pyrite-dashboard.service").read_text(encoding="utf-8")
+        self.assertIn("tools/pyrite.py serve", service)
+        self.assertIn("\nKillMode=process\n", service)
 
 
 if __name__ == "__main__":

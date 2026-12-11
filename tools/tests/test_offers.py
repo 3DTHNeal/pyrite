@@ -192,6 +192,28 @@ class Accepting(Offered):
         self.assertEqual([(entry["company"], entry["answer"]) for entry in heard], [("Initech", "interview")])
 
 
+    def test_a_second_offer_cant_be_taken_while_one_stands(self):
+        first = self.offer(company="Initech")
+        second = self.offer(source_id="2", company="Globex")
+        self.act(first, action="accept")
+        with self.assertRaisesRegex(ValueError, "already took the offer from Initech"):
+            self.act(second, action="accept")
+        self.assertEqual(store.get_job(self.conn, second)["status"], "offer")
+        self.assertEqual(server.build_state(self.conn, CFG)["taken"], first)
+        # Reopened, the first no longer stands, so the second can be taken.
+        self.act(first, action="reopen")
+        self.act(second, action="accept")
+        self.assertEqual(server.build_state(self.conn, CFG)["taken"], second)
+
+    def test_an_offer_taken_in_an_earlier_search_doesnt_stop_a_new_one(self):
+        old = self.offer(company="Initech")
+        self.act(old, action="accept")
+        self.conn.execute("UPDATE jobs SET status_changed_at = '2020-01-01T00:00:00+00:00', closed_out_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (old,))
+        new = self.offer(source_id="2", company="Globex")
+        self.act(new, action="accept")
+        self.assertEqual(store.get_job(self.conn, new)["status"], "accepted")
+
+
 class WrapUp(Offered):
     def setUp(self):
         super().setUp()
@@ -302,7 +324,7 @@ class OfferPage(Base):
             self.skipTest("Playwright isn't installed")
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
             with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:
@@ -319,6 +341,22 @@ class OfferPage(Base):
 
     def id_of(self, company):
         return self.conn.execute("SELECT id FROM jobs WHERE company = ?", (company,)).fetchone()[0]
+
+    def test_the_panel_offers_no_accept_while_another_offer_stands(self):
+        demo.load(self.conn, CFG)
+
+        def look(browser, base):
+            page = browser.new_page()
+            page.goto(f"{base}/")
+            page.wait_for_selector("#orders li")
+            return page.evaluate("""() => {
+                const shown = (taken) => { state.taken = taken; return actionButtons({ id: 2, status: "offer", company: "Globex" }, h("input")).map((b) => b.textContent); };
+                return [shown(null), shown(2), shown(1)];
+            }""")
+
+        free, own, other = self.browse(look)
+        self.assertEqual((free, own), (["Accept", "Withdraw or decline"],) * 2)
+        self.assertEqual(other, ["Withdraw or decline"])
 
     def test_two_offers_are_compared_and_taking_one_wraps_up_the_rest(self):
         demo.load(self.conn, CFG)

@@ -6,7 +6,9 @@ Claude Code, the mail login) take longer to look for, so only `pyrite doctor` ch
 """
 import importlib.util
 import json
+import os
 import re
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -21,7 +23,7 @@ from . import discover, factsdoc, inbox, mail, score, util
 from .checks import listed_terms, unenforced_claims
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
-from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE
+from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, command_line
 
 # The profile files a new workspace copies from the example and must then make its own.
 OWN_FILES = ("profile/facts.md", "profile/approved-terms.txt", "profile/run-notes.md", "profile/resume.md", "profile/cover-letter.md")
@@ -57,6 +59,9 @@ EXAMPLE_LINES_LEFT = 3
 # section that starts each. approved-terms.txt may rightly stay empty, so it isn't named.
 BLANK_FILES = {"profile/facts.md": "basics", "profile/run-notes.md": None, "profile/resume.md": "masters",
                "profile/cover-letter.md": "masters"}
+# run-notes.md is optional, so it names no section, which would hold a required one, and setup, open while it's empty.
+# Its finding opens Roles you want instead, which writes its Roles so far.
+BLANK_TABS = {"profile/run-notes.md": "profile/roles"}
 # What the dashboard calls each profile file, for a finding it shows beside the section that fixes it.
 FILE_TITLES = {"profile/facts.md": "your facts", "profile/run-notes.md": "your run notes", "profile/resume.md": "your master resume",
                "profile/cover-letter.md": "your master cover letter", "profile/approved-terms.txt": "your approved terms",
@@ -238,7 +243,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     blank = still_blank(root)
     if blank:
         names = [blank[0], *(Path(rel).name for rel in blank[1:])]
-        # The first of them with a Profile section of its own, since run-notes.md has none.
+        # The section that starts the first of them, or with only the optional run notes, the tab that writes them.
         step = next((BLANK_FILES[rel] for rel in blank if BLANK_FILES[rel]), None)
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in blank]
         todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.",
@@ -248,7 +253,8 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                                                           "Name and contact, Work history and Master resume." if
                                                           "profile/resume.md" in blank else "."),
                       "fix": _blank_fix(blank),
-                      **({"step": step} if step else {}), **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
+                      **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]}),
+                      **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
     for rel, fix in OPTIONAL_FILES.items():
         mine = _text(root / rel)
         if mine is not None and mine == _text(EXAMPLE_ROOT / rel):
@@ -357,6 +363,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     todos += _unguarded_todos(root, cfg)
     todos += _unenforced_todos(root, cfg)
     todos += _seed_todos(root)
+    todos += _private_todos(root)
     return todos
 
 
@@ -519,6 +526,29 @@ def _unguarded_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                     f"pattern to forbidden under [guard] in profile/search.toml, such as '\\b{terms[0]}\\b'. If one is only part "
                     "of an explanation, put it in parentheses.",
              "step": "offlimits", "severity": "bad"}]
+
+
+def _private_todos(root: Path) -> list[dict[str, Any]]:
+    """A workspace other accounts on this computer can open, as a umask can leave one. It holds the database, its
+    backups and the kept Workday sign-ins. Windows has no such modes, so there's nothing to check there. It's a note,
+    "info", rather than something setup waits on: on a computer with one account it's nothing, and most workspaces
+    made before `pyrite init` made them private are open this way."""
+    if os.name == "nt":
+        return []
+    try:
+        mode = root.stat().st_mode
+    except OSError:
+        return []
+    if not mode & 0o077:
+        return []
+    folder = root.resolve()
+    command = f"chmod 700 {shlex.quote(str(folder))}"
+    return [{"what": f"Other accounts on this computer can open your workspace, {folder}, with your database, its backups "
+                     "and your Workday sign-ins in it.",
+             "fix": f"Run `{command}`, so only your account can.", "severity": "info",
+             "title": "Other accounts on this computer can open your workspace folder.",
+             "detail": f"It holds your database, its backups and your Workday sign-ins. If others use this computer, run "
+                       f"`{command}` in a terminal, so only your account can."}]
 
 
 def seed_still_example(root: Path) -> bool:
@@ -723,7 +753,7 @@ def notify_check() -> list[dict[str, Any]]:
         return [{"id": "notify", "ok": True, "what": "notify-send, which shows confirmation codes", "fix": "", **TOOLS_ABOUT["notify"]}]
     return [{"id": "notify", "ok": None, "what": "notify-send isn't here, so a confirmation code can't pop up",
              "fix": "Optional. Install it with your desktop's notifications package, such as `sudo apt install "
-                    "libnotify-bin`. Until then, run `pyrite code` in a terminal to see a code.",
+                    f"libnotify-bin`. Until then, run `{command_line('code')}` in a terminal to see a code.",
              **TOOLS_ABOUT["notify"]}]
 
 

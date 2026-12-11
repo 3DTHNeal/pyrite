@@ -139,7 +139,7 @@ class Served(Folder):
     @classmethod
     def setUpClass(cls):
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
@@ -188,7 +188,7 @@ class InTheBrowser(Folder, Base):
         demo.load(self.conn, CFG)
         self.conn.commit()
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         off = mock.patch.object(server, "update_state", return_value={"available": False, "off": True}) if quiet else contextlib.nullcontext()
         try:
             with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), off, sync_playwright() as pw:

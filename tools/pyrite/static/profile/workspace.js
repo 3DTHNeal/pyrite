@@ -64,15 +64,15 @@ profileStep("workspace", {
           : h("p", { class: "muted" }, "There's no data/pyrite.db yet. The first board check or dashboard start makes it."),
         kept.copies.length
           ? h("ol", { class: "profile-copies" }, kept.copies.map((copy) => h("li", {},
-            h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" }, ` · ${profileSize(copy.bytes)}${copy.daily ? " · made by the pan" : ""} · ${kept.folder}/${copy.name} `),
+            h("time", { datetime: copy.at }, profileDay(copy.at)), h("span", { class: "muted" }, ` · ${profileSize(copy.bytes)}${copy.daily ? " · made by the pan" : copy.auto ? " · made by Pyrite before a change" : ""} · ${kept.folder}/${copy.name} `),
             about.demo ? null : putBack(copy, error))))
           : h("p", { class: "empty" }, `No copies in ${kept.folder} yet.`),
         h("div", { class: "part-actions" }, make,
-          h("span", { class: "muted" }, `Pyrite keeps the newest ${kept.keep} you made, and the pan's newest ${kept.keep_daily}. It's safe while a run is going.`)),
+          h("span", { class: "muted" }, `Pyrite keeps the newest ${kept.keep} you made, the pan's newest ${kept.keep_daily}, and the newest ${kept.keep_auto} it made before a change. It's safe while a run is going.`)),
         error,
         h("p", { class: "muted" }, `A copy on this computer is lost with it. From time to time, copy ${kept.folder} somewhere else, `
           + "such as a USB drive or a private cloud folder."),
-        h("p", { class: "muted" }, "Put back makes a copy of the database as it is first, so it can be undone the same way. "
+        h("p", { class: "muted" }, "Put back makes a copy of the database as it is first, kept apart from yours, so it can be undone the same way. "
           + "It's refused while a run is going, and the dashboard starts again on the copy. The pan makes a copy each day too, kept apart from yours. "
           + "In a terminal, pyrite backup and pyrite restore do the same."));
     };

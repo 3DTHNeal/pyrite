@@ -7,6 +7,9 @@ cd /d "%~dp0"
 
 rem A fresh clone has no venv yet, so the first double-click makes one, with nothing to type.
 if not exist ".venv\Scripts\python.exe" goto makevenv
+rem One without what Pyrite needs, such as one whose install was cut short when its window closed, is made again.
+".venv\Scripts\python.exe" -c "import docx" >nul 2>nul
+if errorlevel 1 goto remakevenv
 
 :open
 ".venv\Scripts\python.exe" tools\pyrite.py open
@@ -58,3 +61,7 @@ echo Pyrite couldn't install what it needs, as pip says above. It needs the inte
 echo Double-click Pyrite.cmd again to try again, or follow docs\setup.md to do it by hand.
 pause
 exit /b 1
+
+:remakevenv
+rmdir /s /q .venv
+goto makevenv

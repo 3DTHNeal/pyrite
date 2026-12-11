@@ -194,7 +194,8 @@ def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: 
 
 def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str) -> tuple[list[str], list[str]]:
     errors, warnings = checks.check_text(answer, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record)
-    return limit_errors(answer, item.get("limit")) + errors, warnings
+    # The limit is on the text that's saved to be pasted, without notes or citations.
+    return limit_errors(checks.printed(answer).strip(), item.get("limit")) + errors, warnings
 
 
 def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bool:
@@ -236,9 +237,9 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                     continue
                 errors, warnings = _check(answer, item, job, cfg, sources, record, posting)
                 feedback[number] = errors
-                # Citations of facts are for the check: the answer is pasted into a form as it's saved.
+                # Notes and citations of facts are for the check: the answer is pasted into a form as it's saved (#280).
                 item.update(ok=not errors, errors=errors, warnings=warnings,
-                            answer="" if errors else checks.without_citations(answer).strip())
+                            answer="" if errors else checks.printed(answer).strip())
             _write(folder, data, job)
     except Exception as err:  # Anything uncaught would leave the panel saying "drafting" until the run counts as dead.
         conn.rollback()

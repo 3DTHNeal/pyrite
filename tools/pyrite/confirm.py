@@ -2,7 +2,8 @@
 
 The dashboard has no login, so a request can't show who sent it. Tightening a check is always safe and needs nothing.
 A change that lets drafts say more (approving a term, unblocking a confidential name or an unsupported claim, trusting
-another source) needs a six-digit code that Pyrite sends to this computer's notifications, naming the change. The
+another source) needs a six-digit code that Pyrite sends to this computer's notifications, naming the change, or on
+Linux, where a notification's text can be listed by any account, a notification that gives the command that shows it. The
 server decides what counts as loosening by comparing the files before and after, so the page can't talk its way out of
 it, and a code works once, for that exact change, for two minutes.
 
@@ -12,7 +13,6 @@ else, or by something driving the browser, without the person at this computer s
 import hashlib
 import hmac
 import json
-import os
 import re
 import secrets
 import threading
@@ -236,10 +236,16 @@ def sentence(summary: list[str]) -> str:
     return f"This code will {_purpose(summary)}."
 
 
-def message(code: str, summary: list[str]) -> tuple[str, str]:
+def message(code: str, summary: list[str], private: bool = True) -> tuple[str, str]:
     """The notification's title and text. The title carries the code, since it's the line every system shows in full,
     and the text says where it goes. On Windows the notification is labelled Windows PowerShell, the app that shows it,
-    so both name Pyrite."""
+    so both name Pyrite. Where the text isn't `private`, since it goes through a command line any account on this
+    computer can list, it says only that a code is waiting: neither the code nor what it's for."""
+    if not private:
+        return ("Pyrite is waiting for a code",
+                f"Run `{store.command_line('code')}` in a terminal on this computer to see it and what it's for, then "
+                f"type it into the Pyrite dashboard. It works once and expires in {LIFETIME_SECONDS // 60} minutes. "
+                "Didn't ask for it? Close this, and nothing changes.")
     title = f"Pyrite code: {code[:3]} {code[3:]}"
     body = (f"Type it into the Pyrite dashboard, where it's asking for a code, to {_purpose(summary)}. "
             f"It works once and expires in {LIFETIME_SECONDS // 60} minutes. "
@@ -266,12 +272,11 @@ def _issue(summary: list[str], fingerprint: str) -> dict[str, Any]:
                 "expires": now + LIFETIME_SECONDS, "tries": TRIES}
     path = _code_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"code": code, "summary": summary, "expires": _pending["expires"]}), encoding="utf-8")
-    if os.name != "nt":
-        path.chmod(0o600)
-    sent = notify.send(*message(code, summary))
+    store.write_private(path, json.dumps({"code": code, "summary": summary, "expires": _pending["expires"]}))
+    shows_code = notify.private()
+    sent = notify.send(*message(code, summary, shows_code))
     return {"needs_code": True, "request_id": _pending["id"], "changes": summary, "sent": sent,
-            "expires_in": LIFETIME_SECONDS}
+            "shows_code": shows_code, "code_command": store.command_line("code"), "expires_in": LIFETIME_SECONDS}
 
 
 def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str, Any], request_id=None, code=None) -> None:

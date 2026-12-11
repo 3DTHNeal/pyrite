@@ -1,6 +1,7 @@
 """Looking after Pyrite without a terminal (#167): stopping the dashboard, putting a backup back, and a backup a day."""
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 
-from pyrite import backup, cli, launch, server, store, tasks
+from pyrite import backup, cli, discover, launch, profile, server, store, tasks
 
 
 class Workspace(unittest.TestCase):
@@ -41,6 +42,16 @@ class Workspace(unittest.TestCase):
     def ids(self):
         with closing(sqlite3.connect(self.db)) as conn:
             return [row[0] for row in conn.execute("SELECT source_id FROM jobs ORDER BY source_id")]
+
+
+def damage(path):
+    """Write over the events table's first page, so the file still opens and reads its jobs but fails SQLite's check."""
+    with closing(sqlite3.connect(path)) as conn:
+        size = conn.execute("PRAGMA page_size").fetchone()[0]
+        page = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = 'events'").fetchone()[0]
+    with open(path, "r+b") as file:
+        file.seek((page - 1) * size)
+        file.write(b"\xff" * size)
 
 
 class PutBack(Workspace):
@@ -103,6 +114,16 @@ class PutBack(Workspace):
             backup.restore(self.root, bad.name)
         self.assertEqual(self.ids(), ["1"])
 
+    def test_a_copy_that_opens_but_fails_sqlites_check_is_refused(self):
+        old = backup.make(self.root)
+        damage(self.root / backup.FOLDER / old["name"])
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        with self.assertRaisesRegex(ValueError, "can't be put back"):
+            backup.restore(self.root, old["name"])
+        self.assertEqual(self.ids(), ["1", "2"])
+
     def test_refused_while_a_run_is_going(self):
         old = backup.make(self.root)
         with closing(store.connect()) as conn:
@@ -110,10 +131,185 @@ class PutBack(Workspace):
         with self.assertRaisesRegex(ValueError, "pan"):
             backup.restore(self.root, old["name"])
 
+    def test_a_run_that_starts_after_the_first_check_is_caught_by_the_second(self):
+        old = backup.make(self.root)
+        real = tasks.going
+        checks = []
+
+        def going(conn):
+            checks.append(1)
+            if len(checks) == 1:  # The pan starts just after the first look.
+                with closing(store.connect()) as other:
+                    tasks.begin(other, tasks.SWEEP)
+                    other.commit()
+                return None
+            return real(conn)
+
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        with mock.patch.object(tasks, "going", side_effect=going):
+            with self.assertRaisesRegex(ValueError, "started"):
+                backup.restore(self.root, old["name"])
+        self.assertEqual(self.ids(), ["1", "2"])
+
+    def test_a_locked_database_is_never_set_aside(self):
+        # A run writing in a database that isn't yet in WAL mode keeps Pyrite from even opening it (#277).
+        old = backup.make(self.root)
+        with mock.patch.object(backup.store, "connect", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertRaisesRegex(ValueError, "Try again"):
+                backup.restore(self.root, old["name"])
+        self.assertEqual(sorted(path.name for path in self.db.parent.glob("pyrite-broken-*")), [])
+        self.assertEqual(self.ids(), ["1"])
+
+    def test_a_whole_database_pyrite_cant_use_for_another_reason_isnt_set_aside(self):
+        old = backup.make(self.root)
+        with mock.patch.object(backup.store, "connect", side_effect=store.Unusable(f"{self.db} is read-only.")):
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                backup.restore(self.root, old["name"])
+        self.assertEqual(sorted(path.name for path in self.db.parent.glob("pyrite-broken-*")), [])
+
+    def test_a_write_held_by_another_connection_says_try_again_rather_than_waiting_for_ever(self):
+        old = backup.make(self.root)
+        held = sqlite3.connect(self.db, isolation_level=None)
+        self.addCleanup(held.close)
+        held.execute("BEGIN IMMEDIATE")
+        held.execute("INSERT INTO meta (key, value) VALUES ('held', '1')")
+        said = []
+
+        def put_back():
+            try:
+                backup.restore(self.root, old["name"])
+            except ValueError as err:
+                said.append(str(err))
+
+        with mock.patch.object(backup, "WAIT", 0.2):
+            thread = threading.Thread(target=put_back, daemon=True)
+            thread.start()
+            thread.join(10)
+        self.assertFalse(thread.is_alive(), "Put back is still waiting")
+        self.assertRegex(said[0], "Try again")
+        held.execute("COMMIT")
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'held'").fetchone(), ("1",))
+
+    def test_nothing_can_write_between_the_copy_saved_first_and_the_put_back(self):
+        old = backup.make(self.root)
+        real = backup.make
+        wrote = []
+
+        def make(*args, **kwargs):
+            made = real(*args, **kwargs)
+            try:
+                with closing(sqlite3.connect(self.db, timeout=0.1)) as other:
+                    self.add(other, "late")
+                    other.commit()
+                wrote.append("written")
+            except sqlite3.OperationalError as err:
+                wrote.append(str(err))
+            return made
+
+        with mock.patch.object(backup, "make", side_effect=make):
+            backup.restore(self.root, old["name"])
+        # Had it gone in, it would be in neither the copy saved first nor the database put back.
+        self.assertEqual(wrote, ["database is locked"])
+
     def test_the_demo_has_nothing_to_put_back(self):
         with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root.resolve()):
             with self.assertRaisesRegex(ValueError, "demo"):
                 backup.restore(self.root, "pyrite-20260101-000000-000000.db")
+
+
+class DamagedOrUnfinished(Workspace):
+    """A copy is only worth keeping if it's whole (#276)."""
+
+    def names(self):
+        return sorted(path.name for path in (self.root / backup.FOLDER).iterdir())
+
+    def test_a_damaged_database_isnt_copied_and_pushes_out_no_good_copy(self):
+        for _ in range(backup.KEEP):
+            backup.make(self.root)
+        good = self.names()
+        damage(self.db)
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            backup.make(self.root)
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            backup.daily(self.root, now=datetime.now() + timedelta(days=2))
+        self.assertEqual(self.names(), good)
+
+    def test_a_daily_copy_refused_is_told_in_workspace_and_backup_until_a_copy_is_made(self):
+        # The pan never fails for its daily copy, so without this, a damaged database would go unseen.
+        whole = self.db.read_bytes()
+        damage(self.db)
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            backup.daily(self.root, now=datetime.now() + timedelta(days=2))
+        ok, said = profile._workspace_summary()
+        self.assertFalse(ok)
+        self.assertIn("The pan's daily backup failed: data/pyrite.db is damaged", said)
+        self.db.write_bytes(whole)  # Put back as the summary says, or fixed: the next copy is made, and it's cleared.
+        backup.make(self.root)
+        self.assertEqual(profile._workspace_summary(), (True, f"Last backup {datetime.now():%d %b %Y}"))
+
+    def test_a_copy_left_unfinished_long_ago_is_cleared_and_one_being_made_is_left(self):
+        folder = self.root / backup.FOLDER
+        folder.mkdir(parents=True)
+        stale = [folder / "pyrite-20260101-000000-000000.db.partial", folder / "pyrite-20260101-000000-000000.db.partial-journal"]
+        for path in stale:
+            path.write_bytes(b"half a copy")
+            os.utime(path, (0, 0))
+        making = folder / "pyrite-20260102-000000-000000.db.partial"
+        making.write_bytes(b"a copy being made now")
+        made = backup.make(self.root)
+        self.assertEqual(self.names(), sorted([made["name"], making.name]))
+
+    def test_a_copy_that_fails_partway_leaves_nothing_behind(self):
+        real = sqlite3.connect
+
+        class Failing:
+            def __init__(self, conn):
+                self.conn = conn
+
+            def backup(self, *args, **kwargs):
+                raise sqlite3.OperationalError("disk I/O error")
+
+            def close(self):
+                self.conn.close()
+
+        def connect(path, *args, **kwargs):
+            conn = real(path, *args, **kwargs)
+            return Failing(conn) if Path(path) == self.db else conn
+
+        with mock.patch.object(backup.sqlite3, "connect", connect):
+            with self.assertRaisesRegex(ValueError, "couldn't be copied"):
+                backup.make(self.root)
+        self.assertEqual(self.names(), [])
+
+
+class CopiesPyriteMakes(Workspace):
+    """The copies Pyrite makes itself, before a pan's rescore and before a Put back, are kept apart from yours (#279)."""
+
+    def names(self):
+        return [copy["name"] for copy in backup.copies(self.root)]
+
+    def test_they_never_push_out_a_copy_you_made(self):
+        mine = [backup.make(self.root)["name"] for _ in range(backup.KEEP)]
+        backup.restore(self.root, mine[-1])
+        with closing(store.connect()) as conn:
+            self.assertTrue(discover._backup_first(conn))
+        self.assertTrue(set(mine) <= set(self.names()))
+        self.assertEqual(len(self.names()), backup.KEEP + 2)
+
+    def test_putting_back_the_oldest_copy_keeps_that_copy(self):
+        mine = [backup.make(self.root)["name"] for _ in range(backup.KEEP)]
+        backup.restore(self.root, mine[0])
+        self.assertIn(mine[0], self.names())
+
+    def test_putting_back_the_oldest_of_its_own_keeps_that_copy_too(self):
+        old = backup.make(self.root)["name"]
+        made = [backup.restore(self.root, old)["saved_first"]["name"] for _ in range(backup.KEEP_AUTO)]
+        backup.restore(self.root, made[0])
+        self.assertIn(made[0], self.names())
+        self.assertEqual(sum(copy["auto"] for copy in backup.copies(self.root)), backup.KEEP_AUTO + 1)
 
 
 class Commands(Workspace):
@@ -178,7 +374,7 @@ class OverHttp(Workspace):
     def setUp(self):
         super().setUp()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
 

@@ -56,9 +56,13 @@ AUTO_PASSED = "Passed automatically: its deadline"
 NOT_SENT = ("new", "shortlisted", "needs_fix", "ready")
 # How the sweep notes putting a closed prospect back, so a rescore can tell that from a status you set.
 BACK_UP = "The posting is back up"
+# Jobs the sweep closes when their posting comes down, and puts back as they were if it comes back.
+CLOSED_BY_SWEEP = ("new", "shortlisted", "needs_fix")
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
-# dashboard's marker for a prospect you've opened, and opening one isn't deciding about it.
-UNPROMPTED_EVENTS = ("found", "linked", "reposted", "redated", "posting_down", "seen", REPLY_DETECTED)
+# dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
+# "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours.
+UNPROMPTED_EVENTS = ("found", "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED,
+                     "triage_failed", "tailor_failed")
 
 
 def dedupe_key(company: str, title: str, description: str) -> str:
@@ -515,7 +519,9 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
             # Workday lists are search results, so absence doesn't mean a posting closed.
             result["complete"] = False
             spec = {**spec, "tenant": ident}
-            hits = sources.workday_search(spec, cfg["workday"]["queries"], cfg["workday"].get("max_pages", DEFAULT_WORKDAY_PAGES))
+            # A search.toml written by hand may have no [workday] table, which searches for nothing, as no queries do.
+            searches = cfg.get("workday") or {}
+            hits = sources.workday_search(spec, searches.get("queries") or [], searches.get("max_pages", DEFAULT_WORKDAY_PAGES))
             result["seen"] = list(hits)
             today = date.today()
             result["dates"] = {path: sources.workday_posted_date(hit.get("postedOn"), today) for path, hit in hits.items()}
@@ -545,9 +551,11 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         for posting in postings:
             if posting.source_id in known or posting.source_id in rejected:
                 continue
-            if posting.description or not _is_candidate(posting.title, posting.location, cfg, company=company):
+            # A board with no description to fetch apart from its listing sent all it has, so a candidate with none
+            # is judged on its title and place.
+            if posting.description or kind not in sources.DETAILS or not _is_candidate(posting.title, posting.location, cfg, company=company):
                 result["postings"].append(posting)
-            elif kind in sources.DETAILS and time.monotonic() < deadline:
+            elif time.monotonic() < deadline:
                 try:
                     result["postings"].append(getattr(sources, sources.DETAILS[kind])(ident, company, posting.source_id))
                 except Exception:
@@ -564,75 +572,105 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     unmeasured = nearby.ensure_for(cfg)
     started = now()
     run_id = conn.execute("INSERT INTO runs (started_at) VALUES (?)", (started,)).lastrowid
-    if fresh:
-        conn.execute("DELETE FROM rejected")
-    _fill_in_existing(conn, cfg)
-    # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
-    rescored = rescore_if_outdated(conn, cfg)
-    conn.commit()
+    try:
+        if fresh:
+            conn.execute("DELETE FROM rejected")
+        _fill_in_existing(conn, cfg)
+        # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
+        rescored = rescore_if_outdated(conn, cfg)
+        conn.commit()
 
-    known_rows = conn.execute(
-        "SELECT source_key, source_id FROM jobs UNION SELECT source_key, source_id FROM listings"
-    ).fetchall()
-    known: dict[str, set[str]] = {}
-    for row in known_rows:
-        known.setdefault(row["source_key"], set()).add(row["source_id"])
-    rejected: dict[str, set[str]] = {}
-    for row in conn.execute("SELECT source_key, source_id FROM rejected"):
-        rejected.setdefault(row["source_key"], set()).add(row["source_id"])
+        known_rows = conn.execute(
+            "SELECT source_key, source_id FROM jobs UNION SELECT source_key, source_id FROM listings"
+        ).fetchall()
+        known: dict[str, set[str]] = {}
+        for row in known_rows:
+            known.setdefault(row["source_key"], set()).add(row["source_id"])
+        rejected: dict[str, set[str]] = {}
+        for row in conn.execute("SELECT source_key, source_id FROM rejected"):
+            rejected.setdefault(row["source_key"], set()).add(row["source_id"])
 
-    # Postings each source should still have up. Workday is asked about the ones its search doesn't return.
-    open_ids: dict[str, list[str]] = {}
-    for row in conn.execute(
-        f"SELECT source_key, source_id FROM jobs WHERE posting_closed_at IS NULL AND status IN ({','.join('?' * len(ACTIVE))})", ACTIVE
-    ):
-        open_ids.setdefault(row["source_key"], []).append(row["source_id"])
+        # Postings each source should still have up. Workday is asked about the ones its search doesn't return.
+        open_ids: dict[str, list[str]] = {}
+        for row in conn.execute(
+            f"SELECT source_key, source_id FROM jobs WHERE posting_closed_at IS NULL AND status IN ({','.join('?' * len(ACTIVE))})", ACTIVE
+        ):
+            open_ids.setdefault(row["source_key"], []).append(row["source_id"])
 
-    items = _watchlist(cfg)
-    if only:
-        items = [item for item in items if only.lower() in f"{item[0]}:{item[1]}".lower()]
+        items = _watchlist(cfg)
+        if only:
+            items = [item for item in items if only.lower() in f"{item[0]}:{item[1]}".lower()]
 
-    deadline = time.monotonic() + max_minutes * 60
-    stats = {"partial": bool(only), "sources": len(items), "failed": 0, "postings": 0, "new": 0,
-             "rejected": {"title": 0, "location": 0, "score": 0, "not_open": 0, "scam": 0, "expired": 0},
-             # Of `postings`, how many the filters leave out, by reason: the ones under "rejected", which this check
-             # met for the first time, and the ones an earlier check left out and this one passed over.
-             "left_out": {},
-             "closed": 0, "reposted": 0, "redated": 0, "new_ids": []}
-    if rescored:
-        stats["rescored"] = rescored
-    if unmeasured:
-        stats["unmeasured"] = unmeasured
+        deadline = time.monotonic() + max_minutes * 60
+        stats = {"partial": bool(only), "sources": len(items), "failed": 0, "postings": 0, "new": 0,
+                 "rejected": {"title": 0, "location": 0, "score": 0, "not_open": 0, "scam": 0, "expired": 0},
+                 # Of `postings`, how many the filters leave out, by reason: the ones under "rejected", which this check
+                 # met for the first time, and the ones an earlier check left out and this one passed over.
+                 "left_out": {},
+                 "closed": 0, "reposted": 0, "redated": 0, "new_ids": []}
+        if rescored:
+            stats["rescored"] = rescored
+        if unmeasured:
+            stats["unmeasured"] = unmeasured
 
-    # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
-    # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [
-            pool.submit(
-                _fetch_one, item, cfg,
-                known.get(f"{item[0]}:{item[1]}", set()),
-                rejected.get(f"{item[0]}:{item[1]}", set()),
-                deadline,
-                open_ids.get(f"{item[0]}:{item[1]}", []),
-            )
-            for item in items
-        ]
-        for future in as_completed(futures):
-            result = future.result()
+        # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
+        # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
+        saved = []
+        pool = ThreadPoolExecutor(max_workers=3)
+        try:
+            futures = [
+                pool.submit(
+                    _fetch_one, item, cfg,
+                    known.get(f"{item[0]}:{item[1]}", set()),
+                    rejected.get(f"{item[0]}:{item[1]}", set()),
+                    deadline,
+                    open_ids.get(f"{item[0]}:{item[1]}", []),
+                )
+                for item in items
+            ]
+            for future in as_completed(futures):
+                result = future.result()
+                try:
+                    _save_result(conn, result, cfg, started, stats)
+                    saved.append(result)
+                except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
+                    conn.rollback()
+                    _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats)
+        except BaseException:
+            # Stopped, or failed: the boards not yet started are dropped, rather than read while the pan waits to end.
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown()
+
+        # Only once every board is saved, so a job one board dropped but another still lists stays as it is.
+        for result in saved:
+            if result["error"]:
+                continue
             try:
-                _save_result(conn, result, cfg, started, stats)
-            except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
+                _close_missing(conn, result, cfg, started, stats, now())
+                conn.commit()
+            except Exception:  # Left to the next sweep, which looks again.
                 conn.rollback()
-                _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats)
 
-    stats["ghosted"] = len(settle_gone(conn, cfg))
-    stats["expired"] = len(settle_expired(conn))
-    conn.execute(
-        "UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
-        (now(), json.dumps(stats), run_id),
-    )
-    conn.commit()
-    return stats
+        stats["ghosted"] = len(settle_gone(conn, cfg))
+        stats["expired"] = len(settle_expired(conn))
+        conn.execute(
+            "UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
+            (now(), json.dumps(stats), run_id),
+        )
+        conn.commit()
+        return stats
+    except BaseException:
+        # Stopped, by Ctrl+C or a signal, or failed: the row is closed even so, as a partial look at the boards, or the
+        # pan would still seem to be going and hold up the next one, and Rescore now, until it went stale.
+        try:
+            conn.rollback()
+            conn.execute("UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
+                         (now(), json.dumps({"partial": True, "unfinished": True}), run_id))
+            conn.commit()
+        except sqlite3.Error:
+            pass  # The database itself is the trouble: the row goes stale as before.
+        raise
 
 
 def ghost_after_days(cfg: dict[str, Any]) -> int:
@@ -741,7 +779,6 @@ def _save_result(conn, result, cfg, started, stats):
     for posting in result["postings"]:
         _ingest(conn, posting, cfg, stats, ts, key, started, baseline)
 
-    _close_missing(conn, result, cfg, started, stats, ts)
     # Kept with the board for the Sources tab, and added up over the boards this check read for its own summary.
     out, in_all = _left_out_of(conn, key, result["seen"], ts), stats.setdefault("left_out", {})
     for reason, count in out.items():
@@ -845,13 +882,30 @@ def _count_repost(conn, job_id: int, ts: str, detail: str, stats: dict[str, Any]
     stats["reposted"] += 1
 
 
+def _status_before_closing(conn, job_id: int) -> str | None:
+    """Where a closed job stood before the sweep closed it, or None if you closed it yourself. The sweep logs no status
+    when it closes a job, so the last status logged is where the job stood, and a prospect may have none."""
+    last = conn.execute(
+        f"SELECT kind FROM events WHERE job_id = ? AND kind IN ({','.join('?' * len(STATUSES))}) ORDER BY id DESC LIMIT 1",
+        (job_id, *STATUSES),
+    ).fetchone()
+    if last and last["kind"] == "closed":
+        return None
+    return last["kind"] if last and last["kind"] in CLOSED_BY_SWEEP else "new"
+
+
 def _reopen_if_closed(conn, job, ts: str) -> None:
-    """A job the sweep closed because its posting vanished goes back on the radar. Your own decisions are left alone."""
+    """A job the sweep closed because its posting vanished goes back to where it was: a prospect, or one being tailored.
+    Your own decisions are left alone."""
     if job["status"] == "closed":
+        status = _status_before_closing(conn, job["id"])
+        if status is None:
+            return
         conn.execute(
-            "UPDATE jobs SET status = 'new', status_changed_at = ?, closed_out_at = NULL WHERE id = ?", (ts, job["id"])
+            "UPDATE jobs SET status = ?, status_changed_at = ?, closed_out_at = NULL WHERE id = ?", (status, ts, job["id"])
         )
-        log_event(conn, job["id"], "new", BACK_UP)
+        # A job back to being tailored gets a line of its own, since logging needs_fix again would count as a failed check.
+        log_event(conn, job["id"], "new" if status == "new" else "posting_up", BACK_UP)
     elif job["status"] == "ghosted" and _ghosted_by_sweep(conn, job["id"]):
         # Only the sweep's own call is undone. A job you marked ghosted yourself stays that way.
         set_status(conn, job["id"], "applied", "The posting is back up, so this is waiting to hear again")
@@ -1177,7 +1231,7 @@ def _backup_first(conn) -> str | None:
     path = row[2] if row else ""
     if store.IS_EXAMPLE or not path or Path(path).resolve() != store.DB_PATH.resolve():
         return None
-    return str(backup.make(store.ROOT)["name"])
+    return str(backup.make(store.ROOT, "auto")["name"])
 
 
 def rescore_summary(result: dict[str, Any], names: int = 10) -> str:
@@ -1269,7 +1323,7 @@ def _close_missing(conn, result, cfg, started, stats, ts):
         conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (ts, job["id"]))
         log_event(conn, job["id"], "posting_down", "No longer listed on the company's site")
         stats["closed"] += 1
-        if job["status"] in ("new", "shortlisted", "needs_fix"):
+        if job["status"] in CLOSED_BY_SWEEP:
             conn.execute(
                 "UPDATE jobs SET status = 'closed', status_changed_at = ?, closed_out_at = ? WHERE id = ?",
                 (ts, ts, job["id"]),

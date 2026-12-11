@@ -2,7 +2,11 @@
 import json
 import os
 import re
+import secrets
+import shlex
 import sqlite3
+import subprocess
+import sys
 import tomllib
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -15,6 +19,14 @@ HOME_POINTER = CODE_ROOT / ".pyrite-home"
 # Set by the entry point for `init` and help, which a workspace that's named but not made yet mustn't stop: `init` is
 # how it gets made. They then see the example, and nothing else is allowed to.
 MAY_BE_MISSING = "PYRITE_WORKSPACE_MAY_BE_MISSING"
+
+
+def command_line(*args: str) -> str:
+    """What to type in a terminal on this computer to run this copy of Pyrite with `args`. Its launchers put no
+    `pyrite` command on the PATH, so it's this Python and tools/pyrite.py by their full paths, quoted for the shell:
+    a POSIX one, or on Windows the Command Prompt."""
+    words = [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *args]
+    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
 
 
 def _read_pointer(path: Path) -> str:
@@ -270,7 +282,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     ok INTEGER,
     detail TEXT DEFAULT '',
     problem TEXT,
-    cleared_at TEXT
+    cleared_at TEXT,
+    pid TEXT,
+    pid_started TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -347,6 +361,24 @@ CREATE TABLE IF NOT EXISTS work_search_off (
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a file only this account can read. It's made that way, never narrowed afterwards, so there's no moment when
+    another account could open it, and it replaces the old one whole. Windows has no such modes, so there it's written
+    as any other file is."""
+    if os.name == "nt":
+        path.write_text(text, encoding="utf-8")
+        return
+    staging = path.with_name(f".{path.name}.{secrets.token_hex(6)}")
+    handle = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(text)
+        os.replace(staging, path)
+    except BaseException:
+        staging.unlink(missing_ok=True)
+        raise
 
 
 def today_plus(days: int) -> str:
@@ -579,10 +611,11 @@ def _migrate(conn) -> None:
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
     # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
     # as you wrote them down (offers.py). Then a closing date you set, and what Undo puts back (tracking.py). Then what a
-    # posting left out was, so Profile can say what a change lets in.
+    # posting left out was, so Profile can say what a change lets in. Then the process doing a run, and when it started (tasks.py).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("jobs", "closes_on", columns), ("jobs", "undo", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
+                                ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:

@@ -1,13 +1,17 @@
 """The fill sheet and the experimental Workday autofill, against a saved copy of a Workday page."""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import time
+import types
 import unittest
 import unittest.mock as mock
 from datetime import date
@@ -271,14 +275,32 @@ class AutofillSwitch(ClaudeRun):
         with self.assertRaisesRegex(ValueError, "Not a Workday page"):
             workday.run({}, "https://evil.example/?myworkday", self.root)
 
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_a_drive_that_keeps_no_modes_doesnt_stop_a_fill(self):
+        # Making the browser's folder private is refused on some drives, and the fill goes on regardless (#299).
+        class Opened(Exception):
+            pass
+
+        browser = types.ModuleType("playwright.sync_api")
+        browser.sync_playwright = mock.Mock(side_effect=Opened)  # type: ignore[attr-defined]
+        with mock.patch.dict(sys.modules, {"playwright": types.ModuleType("playwright"), "playwright.sync_api": browser}), \
+                mock.patch.object(Path, "chmod", side_effect=PermissionError(1, "Operation not permitted")), \
+                self.assertRaises(Opened):
+            workday.run({}, "https://acme.wd5.myworkdayjobs.com/External/job/Role_R1", self.root)
+
     def test_only_workday_sign_ins_are_kept(self):
         class Context:
             def cookies(self):
                 return [{"name": "wd", "domain": ".acme.wd5.myworkdayjobs.com"}, {"name": "sso", "domain": "accounts.google.com"},
                         {"name": "wd2", "domain": "wd3.myworkday.com"}, {"name": "x", "domain": ".myworkdayjobs.com.evil.example"}]
+        umask = os.umask(0o022)
+        self.addCleanup(os.umask, umask)
         workday.save_cookies(Context(), self.root)
         kept = json.loads((self.root / workday.COOKIES).read_text(encoding="utf-8"))
         self.assertEqual([c["name"] for c in kept], ["wd", "wd2"])
+        if os.name != "nt":  # Windows has no POSIX modes.
+            # The file holds the sign-ins, so it's for this account alone, whatever the umask.
+            self.assertEqual((self.root / workday.COOKIES).stat().st_mode & 0o777, 0o600)
 
 
 class AutofillAssayGate(ClaudeRun):
@@ -1059,6 +1081,11 @@ class Autofill(ClaudeRun):
         self.assertEqual(workday._closest_first(listed, ["Underwater Welding"]), listed)
 
 
+def writable(path: Path) -> bool:
+    """Whether a file's mode lets anyone write to it. Read from the mode bits, not os.access, which says yes to root."""
+    return bool(path.stat().st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+
+
 class Gate(ClaudeRun):
     """Ready means the draft on file passed the fact checker, and nothing else can say so."""
 
@@ -1105,7 +1132,7 @@ class Gate(ClaudeRun):
         self.assertEqual(detail["changed_after_sending"], [])
         sent = self.folder / store.SENT_FOLDER
         self.assertEqual((sent / "resume.md").read_text(encoding="utf-8"), self.draft)
-        self.assertFalse(os.access(sent / "resume.md", os.W_OK))
+        self.assertFalse(writable(sent / "resume.md"))
         self.assertIn(f"{store.get_job(self.conn, self.job)['app_folder']}/sent/resume.md", detail["sent_files"])
         self.assertEqual(server.build_state(self.conn, CFG)["stats"]["ready"], 0)
         # Nothing rebuilds, refreshes or re-checks a sent job.
@@ -1193,8 +1220,39 @@ class Gate(ClaudeRun):
         self.assertEqual(sorted(kept), ["Alex_Rivera_Cover_Letter_Acme.txt", "Alex_Rivera_Resume_Acme.docx",
                                         "Alex_Rivera_Resume_Acme.pdf", "cover-letter.md", "resume.md"])
         self.assertEqual(sorted(p.name for p in sent.iterdir()), sorted(kept))
-        self.assertFalse(os.access(sent / "resume.md", os.W_OK))
+        self.assertFalse(writable(sent / "resume.md"))
         self.assertEqual(store.freeze_sent(self.conn, self.job), kept, "the first copy is the record")
+
+    def test_a_sent_copy_cut_short_is_picked_up_where_it_stopped(self):
+        sent = self.folder / store.SENT_FOLDER
+        staging, aside = self.folder / f".{store.SENT_FOLDER}-copying", self.folder / f".{store.SENT_FOLDER}-replaced"
+        self.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (store.now(), self.job))
+        # Stopped after the copy made by hand was set aside and before the new one took its place: the copy set aside is
+        # still the only record, so it's put back and what it holds wins over the folder's files, and the half-made
+        # copy is thrown away.
+        staging.mkdir()
+        (staging / "resume.md").write_text("Half copied.", encoding="utf-8")
+        aside.mkdir()
+        (aside / "resume.md").write_text("As sent.", encoding="utf-8")
+        kept = store.freeze_sent(self.conn, self.job)
+        self.assertEqual((sent / "resume.md").read_text(encoding="utf-8"), "As sent.")
+        self.assertEqual(kept["resume.md"], hashlib.sha256(b"As sent.").hexdigest())
+        self.assertFalse(writable(sent / "resume.md"))
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".")], [])
+
+    def test_a_sent_copy_stopped_after_it_took_its_place_is_kept(self):
+        sent = self.folder / store.SENT_FOLDER
+        aside = self.folder / f".{store.SENT_FOLDER}-replaced"
+        self.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (store.now(), self.job))
+        # Stopped after the new copy took its place but before the one it replaced was deleted or anything recorded.
+        sent.mkdir()
+        (sent / "resume.md").write_text("The new copy.", encoding="utf-8")
+        aside.mkdir()
+        (aside / "resume.md").write_text("The old copy.", encoding="utf-8")
+        kept = store.freeze_sent(self.conn, self.job)
+        self.assertEqual(kept["resume.md"], hashlib.sha256(b"The new copy.").hexdigest())
+        self.assertEqual((sent / "resume.md").read_text(encoding="utf-8"), "The new copy.")
+        self.assertFalse(aside.exists())
 
     def test_a_stuck_build_fails_the_draft_instead_of_hanging(self):
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))

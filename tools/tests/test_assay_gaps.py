@@ -4,7 +4,9 @@ import unittest
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
 
-from pyrite import checks
+from pyrite import checks, store
+
+MASTER = (store.ROOT / CFG["guard"]["heading_source"]).read_text(encoding="utf-8")
 
 
 def resume_check(line, company="Acme", title="Principal Engineer", cfg=CFG, sources=SOURCES, record=None):
@@ -155,6 +157,83 @@ class Titles(unittest.TestCase):
         for greeting in ("Dear Head of Engineering,", "To the Director of Robotics Software,", "Dear Engineering Hiring Manager,"):
             with self.subTest(greeting):
                 self.assertEqual(letter_check(LETTER.replace("Dear Hiring Manager,", greeting))[0], [])
+
+    def test_a_heading_is_held_to_the_titles_on_record(self):
+        # A heading prints as large as a role does, so a title in it is a claim. Only the name line, and a resume's
+        # role headings, which are compared with the record whole, are left out of the title check (#282).
+        for heading in ("## Senior Principal Firmware Engineer", "# Senior Principal Firmware Engineer",
+                        "##### Senior Principal Firmware Engineer", "## Director of Firmware, 2020 – 2023"):
+            with self.subTest(heading):
+                errors, _ = resume_check(heading)
+                self.assertTrue(any("title your record doesn't hold" in error for error in errors), errors)
+                errors, _ = letter_check(LETTER.rstrip() + f"\n\n{heading}\n")
+                self.assertTrue(any("title your record doesn't hold" in error for error in errors), errors)
+        for heading in ("## Principal Firmware Engineer", "## Experience"):
+            with self.subTest(heading):
+                self.assertEqual(resume_check(heading)[0], [])
+        self.assertEqual(letter_check(LETTER.rstrip() + "\n\n## Re: Principal Robotics Software Engineer\n")[0], [])
+
+
+class RoleLines(unittest.TestCase):
+    """A role printed as a heading, or as a line shaped like one, says who held what, where and when. Each has to be a
+    role the record holds, in a letter as on a resume, however its parts are set apart (#282)."""
+
+    FALSE = (
+        "**Principal Firmware Engineer**, Lakeshore Instruments, Aug 2012 – Jun 2017",
+        "**Principal Firmware Engineer** — Lakeshore Instruments — Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer · Lakeshore Instruments · Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer – Lakeshore Instruments – Aug 2012 – Jun 2017",
+        "**Principal Firmware Engineer** | Lakeshore Instruments | Aug 2012 – Jun 2017",
+        "- Principal Firmware Engineer | Milwaukee, WI | Aug 2012 – Jun 2017",
+        "**Director**, Northbridge Robotics, Jan 2023 – Oct 2026",
+        # The employer's dates aren't the role's.
+        "**Principal Firmware Engineer**, Madison, WI, Jun 2017 – Oct 2026",
+        "**Principal Firmware Engineer**, Aug 2012 – Jun 2017",
+    )
+    TRUE = (
+        "**Principal Firmware Engineer**, Northbridge Robotics, Jan 2023 – Oct 2026",
+        "Principal Firmware Engineer · Madison, WI · Jan 2023 – Oct 2026",
+        "**Embedded Software Engineer** — Lakeshore Instruments — Aug 2012 – Jun 2017",
+        "- Embedded Software Engineer | Milwaukee, WI | Aug 2012 – Jun 2017",
+    )
+    # Prose with commas and years isn't shaped like a role.
+    PROSE = (
+        "- Wrote firmware in C++, Python and FreeRTOS, 2017 – 2020.",
+        "- Senior Firmware Engineer, then manager, from 2017 on.",
+        "- B.S., Computer Engineering, University of Wisconsin–Madison, 2012",
+    )
+
+    def resume_errors(self, line):
+        return checks.check_resume_structure(RESUME.replace("## Education", f"{line}\n\n## Education"), CFG)[0]
+
+    def letter_errors(self, line):
+        letter = LETTER.replace("I would welcome a conversation", f"{line}\n\nI would welcome a conversation")
+        self.assertNotEqual(letter, LETTER)
+        return checks.check_drafts({"cover-letter.md": letter}, CFG, SOURCES, MASTER, *LETTER_ROLE)["cover-letter.md"][0]
+
+    def test_a_role_line_in_any_form_is_held_to_the_record(self):
+        for line in self.FALSE:
+            with self.subTest(line):
+                for errors in (self.resume_errors(line), self.letter_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.TRUE + self.PROSE:
+            with self.subTest(line):
+                self.assertEqual(self.resume_errors(line), [])
+                self.assertEqual(self.letter_errors(line), [])
+
+    def test_a_letters_role_headings_are_held_to_the_record(self):
+        lakeshore = "### Lakeshore Instruments | Aug 2012 – Jun 2017"
+        for headings, found in ((f"{lakeshore}\n#### Principal Firmware Engineer | Milwaukee, WI | Aug 2012 – Jun 2017", "differ from your record"),
+                                (f"{lakeshore}\n#### Principal Firmware Engineer | Madison, WI | Jan 2023 – Oct 2026", "sits under")):
+            with self.subTest(headings):
+                errors = self.letter_errors(headings)
+                self.assertTrue(any(found in error for error in errors), errors)
+        # A role as the record has it is fine, and a letter isn't warned for the roles it leaves out.
+        errors, warnings = checks.check_drafts(
+            {"cover-letter.md": LETTER.rstrip() + f"\n\n{lakeshore}\n#### Embedded Software Engineer | Milwaukee, WI | Aug 2012 – Jun 2017\n"},
+            CFG, SOURCES, MASTER, *LETTER_ROLE)["cover-letter.md"]
+        self.assertEqual(errors, [])
+        self.assertFalse([warning for warning in warnings if "timeline" in warning], warnings)
 
 
 class TargetCompany(unittest.TestCase):

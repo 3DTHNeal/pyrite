@@ -16,7 +16,7 @@ import tempfile
 import unittest
 import unittest.mock as mock
 import warnings
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -213,6 +213,13 @@ class Base(unittest.TestCase):
         marks = ", ".join("?" * len(fields))
         return self.conn.execute(f"INSERT INTO jobs ({cols}) VALUES ({marks})", tuple(fields.values())).lastrowid
 
+
+
+def local_noon(day: date | str) -> str:
+    """Noon on that day here, stored as Pyrite stores a time, in UTC. Noon in UTC is the next day 14 hours east of it,
+    so a fixture stamped that way only stays on its day where the tests run in UTC. test_support runs some far from it."""
+    day = date.fromisoformat(day) if isinstance(day, str) else day
+    return datetime.combine(day, time(12)).astimezone(UTC).isoformat(timespec="seconds")
 
 
 def lf(result: dict[str, Any], key: str) -> str:

@@ -110,10 +110,15 @@ warn_redundant_casts = true
 
 [tool.coverage.run]
 source = ["tools"]
-omit = ["tools/tests/*"]
+# Each branch counts, not only each line: an `if` whose other way no test takes is a gap too.
+branch = true
+# assay/titles.py is part of the upstream package that nothing here imports yet (see tools/assay/__init__.py), so its
+# lines would only count against Pyrite. Take it out of this list once something imports it.
+omit = ["tools/tests/*", "tools/assay/titles.py"]
 
 [tool.coverage.report]
-# A floor with some room, not the figure: the code itself, tests excluded, was 84% covered at 0.1.0. Raise it as that rises.
-fail_under = 80
+# A floor with some room, not the figure: the code itself, tests excluded, was 87.5% covered, branches included, in
+# December 2026, on Linux without the browser. Raise it as that rises.
+fail_under = 86
 skip_covered = true
 show_missing = true

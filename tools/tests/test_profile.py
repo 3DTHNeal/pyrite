@@ -641,7 +641,7 @@ class ToolsAndWorkspace(Profile):
             notify = next(t for t in doctor.tool_checks({}, {"ok": True, "what": "", "fix": ""}) if t["id"] == "notify")
         self.assertIsNone(notify["ok"])  # Optional: `pyrite code` shows the code instead.
         self.assertIn("notify-send", notify["what"])
-        self.assertIn("pyrite code", notify["fix"])
+        self.assertIn(f"run `{store.command_line('code')}` in a terminal", notify["fix"])  # No `pyrite` is on PATH (#299).
         self.assertTrue(notify["for"] and notify["without"])
         with mock.patch.object(doctor.sys, "platform", "linux"), \
                 mock.patch.object(doctor.shutil, "which", lambda name: which(name)):
@@ -762,7 +762,7 @@ class PageScripts(unittest.TestCase):
 
     def test_the_page_served_is_the_one_with_the_section_scripts(self):
         httpd = server.make_server(0)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/", timeout=5) as resp:
                 self.assertEqual(resp.read(), server.page())

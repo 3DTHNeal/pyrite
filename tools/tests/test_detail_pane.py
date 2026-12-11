@@ -28,7 +28,7 @@ class Browsing(Base):
         except ImportError:
             self.skipTest("Playwright isn't installed")
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         quiet = mock.patch.object(server, "update_state", return_value={"available": False, "off": True})
         try:
             with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), quiet, sync_playwright() as pw:

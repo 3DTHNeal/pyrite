@@ -338,14 +338,20 @@ function codePrompt(first, send, cancelled) {
   const where = /Windows/.test(navigator.userAgent)
     ? " It pops up in the corner of the screen, from Windows PowerShell. If it's gone, Windows key + N shows it again."
     : "";
+  const label = h("label", { class: "code-label", for: id });
   const show = (fresh) => {
     current = fresh;
     fill(list, current.changes.map((change) => h("li", {}, `It will ${change}.`)));
-    note.textContent = current.sent
+    // On Linux the notification only says a code is waiting, since other accounts can read what it says.
+    const inNotification = current.sent && current.shows_code !== false;
+    // No `pyrite` command is on the PATH of someone who starts Pyrite from its launcher, so the server says what runs it.
+    const run = `Run \`${current.code_command || "pyrite code"}\` in a terminal on this computer to see the code`;
+    note.textContent = inNotification
       ? `Pyrite just sent a 6-digit code to this computer's notifications.${where} Type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.`
-      : "The notification didn't go through. Run `pyrite code` in a terminal on this computer to see the code, then type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.";
-    fallback.textContent = current.sent ? "No notification? Run `pyrite code` in a terminal on this computer to see the code." : "";
-    fallback.hidden = !current.sent;
+      : `${current.sent ? "Pyrite has a 6-digit code waiting." : "The notification didn't go through."} ${run}, then type it in the box below and choose Confirm. It works once, for this change only, for 2 minutes.`;
+    fallback.textContent = inNotification ? `No notification? ${run}.` : "";
+    fallback.hidden = !inNotification;
+    label.textContent = inNotification ? "Code from the notification" : "Code from the terminal";
     input.value = "";
     ok.disabled = true;
   };
@@ -400,7 +406,7 @@ function codePrompt(first, send, cancelled) {
   setTimeout(() => input.focus(), 0);
   return h("div", { class: "code-prompt", role: "group", "aria-label": "Confirm with a code" },
     h("p", { class: "code-title" }, "This change lets drafts say more, so it needs a code"), list, note,
-    h("label", { class: "code-label", for: id }, "Code from the notification"),
+    label,
     h("div", { class: "part-actions" }, input, ok, resend, cancel), fallback, error);
 }
 
@@ -618,12 +624,15 @@ function renderOrders() {
         recheck.length ? checkButton(recheck, `Check all ${recheck.length} again`) : null),
       h("ol", { class: "group-items", id, hidden: folded }, group.orders.map((o) => item(o, true))));
   });
-  fill($("orders"), items.length ? items : firstSteps() || emptyState("mark", "Nothing needs you right now.", "li"));
+  // Once the required sections are set, what setup leaves, such as the optional run notes, isn't all there is to do.
+  const leftovers = items.length && !(state.guide && state.guide.active) && groups.every((g) => g.kind === "Finish setup");
+  fill($("orders"), !items.length ? firstSteps() || emptyState("mark", "Nothing needs you right now.", "li")
+    : leftovers ? [...items, firstSteps(true)].filter(Boolean) : items);
 }
 
-// To do with nothing on it, in a search that hasn't got a job past Prospects yet: what happens next, rather than
-// "Nothing needs you", which reads as if nothing will.
-function firstSteps() {
+// To do with nothing on it, or nothing but setup's leftovers (`after`), in a search that hasn't got a job past
+// Prospects yet: what happens next, rather than "Nothing needs you", which reads as if nothing will.
+function firstSteps(after = false) {
   if (inDemo() || state.jobs.some((j) => j.status !== "new" && j.status !== "passed")) return null;
   const guide = h("a", { href: "#help/first-week" }, "Your first week");
   const press = (id, label) => {
@@ -635,7 +644,7 @@ function firstSteps() {
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
   const said = !state.last_run
-    ? ["Nothing needs you yet. The boards haven't been checked, so there are no postings to look at. Check the boards "
+    ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards `
       + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
     press("run-sweep", "Check the boards now")]
     : kept
@@ -2244,7 +2253,7 @@ function renderRuns() {
     const ended = task.finished_at || task.started_at;
     if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail}`));
     else if (task.state === "failed") {
-      lines.push(h("span", { class: "alert" }, `${run.name} failed ${ago(ended)}: ${task.detail}`));
+      lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${task.detail}`));
       if (task.problem && task.problem.kind === "profile_changed") lines.push(profileChangeAnswers(kind, task, tasks));
     } else if (task.state === "cleared") {
       if (Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {
@@ -2584,8 +2593,10 @@ function actionButtons(job, noteEl) {
     case "interviewing":
       return [button("Offer", heard("offer"), "btn primary"), button("Rejected", heard("rejected")), button("Withdraw", status("withdrawn"))];
     case "offer":
-      return [h("button", { class: "btn primary", type: "button", onclick: () => confirmAccept(job, note()) }, "Accept"),
-        button("Withdraw or decline", status("withdrawn"))];
+      // While an offer you took stands, another can't be taken, as the Offer page has it: reopen that one first.
+      return [state.taken && state.taken !== job.id ? null
+        : h("button", { class: "btn primary", type: "button", onclick: () => confirmAccept(job, note()) }, "Accept"),
+        button("Withdraw or decline", status("withdrawn"))].filter(Boolean);
     default:
       return [job.can_unpass ? button("Undo pass", { action: "unpass" }, "btn primary") : button("Reopen", { action: "reopen" }, "btn primary")];
   }
@@ -2745,6 +2756,8 @@ function toastClear() {
   box.style.bottom = top > 0 && top < window.innerHeight ? `${window.innerHeight - top + 12}px` : "";
 }
 
+// A toast with `undo` offers Undo for ten seconds. An Undo that's refused, such as one a change since has made stale,
+// says why in its place.
 function toast(text, undo) {
   const box = $("toast");
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
@@ -2752,7 +2765,7 @@ function toast(text, undo) {
     try {
       await undo();
     } catch (err) {
-      runError = err.message;
+      toast(`Couldn't undo that: ${err.message}`);
     }
     await refresh();
   } }, "Undo") : null);
@@ -4796,9 +4809,9 @@ $("add-form").addEventListener("submit", async (e) => {
     $("add-dialog").close();
     await refresh();
     await openJob(id);
-    // A link already tracked opens that job rather than adding it again, which would tailor it a second time.
-    if (existing) toast(applied ? `Already tracked at that link (${statusName(status)}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
-      : `Already tracked at that link (${statusName(status)}), so it wasn't added again. Here it is.`);
+    // A posting already tracked opens that job rather than adding it again, which would tailor it a second time.
+    if (existing) toast(applied ? `Already tracked (${statusName(status)}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
+      : `Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {
     $("add-error").textContent = err.message;
   } finally {

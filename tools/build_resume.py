@@ -37,6 +37,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -350,6 +351,9 @@ def export_pdfs(docxs: list[Path]):
     One session matters with Word: its first export in a process takes most of a minute (50 seconds
     measured, against a third of a second for each one after), so a resume and its letter share an
     instance. Either converter is stopped if it hangs, as Word does behind a dialog nobody can see.
+
+    LibreOffice gets a profile of its own each time, thrown away after. Its usual one is locked while LibreOffice is
+    open, by you or by another conversion, and a headless one started then fails or waits.
     """
     docxs = [docx.resolve() for docx in docxs]
     if not docxs:
@@ -357,14 +361,16 @@ def export_pdfs(docxs: list[Path]):
     timeout = EXPORT_TIMEOUT_SECONDS + 30 * (len(docxs) - 1)
     soffice = find_soffice()
     if soffice:
-        for folder in dict.fromkeys(docx.parent for docx in docxs):
-            subprocess.run(
-                [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(folder), *(str(d) for d in docxs if d.parent == folder)],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                timeout=timeout,
-                creationflags=NO_WINDOW,
-            )
+        with tempfile.TemporaryDirectory(prefix="pyrite-libreoffice-", ignore_cleanup_errors=True) as profile:
+            for folder in dict.fromkeys(docx.parent for docx in docxs):
+                subprocess.run(
+                    [soffice, f"-env:UserInstallation={Path(profile).as_uri()}", "--headless", "--convert-to", "pdf",
+                     "--outdir", str(folder), *(str(d) for d in docxs if d.parent == folder)],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    timeout=timeout,
+                    creationflags=NO_WINDOW,
+                )
         return
     # 17 is Word's PDF format, and 0 closes without saving. Paths arrive in an environment variable, one per line,
     # to avoid quoting them. The ninth argument, IncludeDocProps, is off by default: without it the PDF has no

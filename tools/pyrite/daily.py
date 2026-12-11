@@ -282,8 +282,27 @@ def _count(number: int, one: str, many: str | None = None) -> str:
     return f"{number} {one if number == 1 else many or one + 's'}"
 
 
-def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str], first_reason: str) -> str:
-    """The morning briefing, written from what the run did. No model writes it, so no posting can word it."""
+TRIAGE_FAILED, TAILOR_FAILED = "triage_failed", "tailor_failed"
+
+
+def _claude_failed(conn, job_id: int, kind: str, err: ClaudeFailed, errors: list[str]) -> None:
+    """Keep a Claude run that failed on its job's timeline, and its error for the run's summary."""
+    what = "this posting wasn't judged" if kind == TRIAGE_FAILED else "this draft wasn't finished"
+    log_event(conn, job_id, kind, f"Claude failed, so {what}: {err}"[:1000])
+    conn.commit()
+    errors.append(str(err))
+
+
+def first_failure(errors: list[str]) -> str:
+    return f"The first failure: {errors[0]}" if errors else ""
+
+
+def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str], first_reason: str,
+             not_judged: int = 0, not_written: list[str] | None = None, errors: list[str] | None = None) -> str:
+    """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
+
+    `not_judged` is how many of the `unjudged` Claude failed on, and `not_written` the drafts it failed on, with
+    `errors` what it said each time."""
     parts = []
     total = sum(judged.values())
     if total:
@@ -292,16 +311,21 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     elif not unjudged:
         parts.append("No new postings to judge.")
     if unjudged:
-        parts.append(f"{_count(unjudged, 'posting')} couldn't be judged and {'is' if unjudged == 1 else 'are'} still on the radar.")
+        why = ", since Claude failed," if not_judged == unjudged else f" ({not_judged} since Claude failed)" if not_judged else ""
+        parts.append(f"{_count(unjudged, 'posting')} couldn't be judged{why} and {'is' if unjudged == 1 else 'are'} still on the radar.")
     if ready:
         parts.append(f"{_count(len(ready), 'resume is', 'resumes are')} ready: {', '.join(ready)}.")
         parts.append(f"Send {ready[0]} first." + (f" {first_reason}" if first_reason else ""))
     if blocked:
         parts.append(f"Blocked by the assay: {', '.join(blocked)}.")
-    if not ready and not blocked:
+    if not_written:
+        parts.append(f"Couldn't tailor {', '.join(not_written)}, since Claude failed.")
+    if not ready and not blocked and not not_written:
         parts.append("Nothing was waiting to be tailored.")
     if failing:
         parts.append(f"{_count(len(failing), 'source is', 'sources are')} failing: {', '.join(failing)}.")
+    if errors:
+        parts.append(first_failure(errors))
     return " ".join(parts)
 
 
@@ -329,6 +353,9 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         raise ClaudeFailed("Claude Code wasn't found on this PC.")
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     judged, unjudged = dict.fromkeys(FITS, 0), 0
+    # The Claude runs that failed, by what each said, and how many jobs Claude got through without failing.
+    errors: list[str] = []
+    not_judged, worked = 0, 0
 
     # Nothing past its deadline is worth a judgement or a draft. The sweep passes on these too; this catches a day's turn.
     passed = discover.settle_expired(conn)
@@ -348,8 +375,11 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             fit = judge(conn, job["id"], claude, deadline, job, cfg, history)
         except NotSignedIn:
             raise
-        except ClaudeFailed:
-            fit = None
+        except ClaudeFailed as err:
+            _claude_failed(conn, job["id"], TRIAGE_FAILED, err, errors)
+            fit, not_judged = None, not_judged + 1
+        else:
+            worked += 1
         if fit:
             judged[fit] += 1
         else:
@@ -360,6 +390,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     drafts = found["to_tailor"]
     ready: list[str] = []
     blocked: list[str] = []
+    not_written: list[str] = []
     first_reason = ""
     for index, job in enumerate(drafts, start=1):
         if time.monotonic() > deadline:
@@ -371,17 +402,23 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             done = tailor(conn, cfg, job["id"], claude, deadline, lambda step, doing=doing: report(f"{doing}, {step}"))
         except (NotSignedIn, ProfileChanged):
             raise
-        except ClaudeFailed:
-            done = False
+        except ClaudeFailed as err:
+            _claude_failed(conn, job["id"], TAILOR_FAILED, err, errors)
+            not_written.append(name)
+            continue
+        worked += 1
         if done:
             first_reason = first_reason or (job["fit_reason"] if not ready else "")
             ready.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             blocked.append(name)
 
-    text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first_reason)
+    text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first_reason,
+                    not_judged, not_written, errors)
     conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (now(), text))
     conn.commit()
+    if errors and not worked:
+        raise ClaudeFailed(text)  # Every Claude run failed, so the run did none of its work: it failed too, saying why.
     return text
 
 
@@ -404,7 +441,8 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     skipped = f" {stuck} stuck draft{'s' if stuck != 1 else ''} left alone: use Tailor this one first to retry one." if stuck else ""
     if not drafts:
         return "Nothing is waiting to be tailored." + skipped
-    ready, blocked, left = [], [], 0
+    ready, blocked, not_written, left = [], [], [], 0
+    errors: list[str] = []
     for index, job in enumerate(drafts, start=1):
         if time.monotonic() > deadline:
             left += 1
@@ -416,15 +454,24 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
             done = tailor(conn, cfg, job["id"], claude, deadline, lambda step, doing=doing: report(f"{doing}, {step}"))
         except (NotSignedIn, ProfileChanged):
             raise
-        except ClaudeFailed:
-            done = False
+        except ClaudeFailed as err:
+            _claude_failed(conn, job["id"], TAILOR_FAILED, err, errors)
+            not_written.append(name)
+            continue
         if done:
             ready.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             blocked.append(name)
-    said = f"Tailored {len(drafts) - left} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}: {len(ready)} ready"
+    # Only drafts Claude wrote count as tailored. "0 ready" is said only when there's nothing else to say.
+    parts = [f"{len(ready)} ready"] if ready or not (blocked or not_written or left) else []
     if blocked:
-        said += f", {len(blocked)} blocked by the assay ({', '.join(blocked)})"
+        parts.append(f"{len(blocked)} blocked by the assay ({', '.join(blocked)})")
+    if not_written:
+        parts.append(f"{len(not_written)} not written since Claude failed ({', '.join(not_written)})")
     if left:
-        said += f", {left} not reached before the time limit"
-    return said + "." + skipped
+        parts.append(f"{left} not reached before the time limit")
+    said = (f"Tailored {len(drafts) - left - len(not_written)} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}: "
+            + ", ".join(parts) + "." + (f" {first_failure(errors)}" if errors else "") + skipped)
+    if not_written and len(not_written) == len(drafts) - left:
+        raise ClaudeFailed(said)  # Claude failed on every draft it was asked for, so the batch did none of its work.
+    return said

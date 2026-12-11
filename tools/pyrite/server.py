@@ -544,11 +544,12 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """What a new workspace still has to change, first on the to-do list. The demo is the example on purpose, so it has none."""
     if IS_EXAMPLE:
         return []
-    # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does.
+    # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does. A note ("info"),
+    # such as a workspace other accounts can open, is for Profile's Needs you, not something setup must finish.
     return [{"rank": 0, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
              "detail": todo.get("detail", todo["fix"]),
              "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
-            for todo in doctor.workspace_todos(ROOT, cfg)]
+            for todo in doctor.workspace_todos(ROOT, cfg) if todo.get("severity") != "info"]
 
 
 def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -910,6 +911,8 @@ UNDOABLE = ("status", "heard_back", "accept", "tailor_next", "reopen", "unpass",
 
 def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
     action = body.get("action")
+    if not isinstance(action, str):
+        raise ValueError(f"Unknown action {action!r}")
     if action in UNDOABLE:
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
@@ -927,7 +930,9 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     if action == "status":
         if body.get("status") not in USER_STATUSES:
             raise ValueError("That status can't be set from the dashboard. A draft becomes ready only by passing the assay.")
-        set_status(conn, job_id, body["status"], note, follow_up)
+        # One already there is left alone, as `pyrite status` leaves it, so a stale second tab doesn't log it again.
+        if job["status"] != body["status"]:
+            set_status(conn, job_id, body["status"], note, follow_up)
     elif action == "heard_back":
         kind = body.get("kind")
         if not isinstance(kind, str) or kind not in HEARD_BACK:
@@ -935,7 +940,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         # Hearing back is about an application, and the reply rate counts it against one.
         if not job["applied_at"]:
             raise ValueError("This one hasn't been sent, so there's no reply to log. Mark it applied first if you did apply.")
-        set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
+        if job["status"] != HEARD_BACK[kind]:
+            set_status(conn, job_id, HEARD_BACK[kind], note, follow_up)
     elif action == "accept":
         offers.accept(conn, job_id, note, follow_up)
     elif action == "offer_terms":

@@ -116,7 +116,7 @@ class EditDraft(ClaudeRun):
 class DraftCheckRoute(unittest.TestCase):
     def test_the_preview_has_a_route_that_answers_in_words(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         try:
             request = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/job/987654/draft-check",
                                              method="POST", headers={"Content-Type": "application/json"}, data=b'{"resume": "x"}')

@@ -160,8 +160,10 @@ EVENT_NAMES = {
     "closed": "Closed", "sent_copy": "Sent copy", "sent_changes_acknowledged": "Said the changed files are fine",
     "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
-    "posting_down": "Posting came down", "offer_terms": "Offer terms", "next_action": "Next step", "fill_sheet": "Wrote the fill sheet",
-    "polished": "Polished", "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
+    "posting_down": "Posting came down", "posting_up": "Posting back up", "offer_terms": "Offer terms", "next_action": "Next step",
+    "fill_sheet": "Wrote the fill sheet",
+    "polished": "Polished", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
+    "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
     # A rewrite's done and failed kinds are shared by all three; the detail says which document it was.
     "refresh_started": "Resume rewrite started", "refresh_letter_started": "Cover letter rewrite started",
     "draft_again_started": "Draft again started", "refresh_done": "Rewrite kept", "refresh_failed": "Rewrite failed",

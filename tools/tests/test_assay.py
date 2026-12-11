@@ -8,16 +8,18 @@ import sys
 import tempfile
 import unittest
 import unittest.mock as mock
+import urllib.parse
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from support import BAD_DRAFT, BRIEF, CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, MODEL, RESUME, SOURCES, resume_errors
+from support import BAD_DRAFT, BRIEF, CFG, CONFIDENTIAL, LETTER, LETTER_ROLE, MODEL, RESUME, SOURCES, ClaudeRun, resume_errors
 
 import assay
 from assay import factbank, links, names, terms
 from assay import numbers as number_checks
 from assay import text as reading
-from pyrite import checks, store
+from pyrite import checks, pipeline, store
 
 MASTER = (store.ROOT / "profile" / "resume.md").read_text(encoding="utf-8")
 
@@ -44,6 +46,27 @@ class FactChecker(unittest.TestCase):
             with mock.patch("pyrite.checks.subprocess.run", side_effect=FileNotFoundError):
                 self.assertEqual(checks._pages(two_pages), 2)
                 self.assertEqual(checks._pages(MODEL / "Alex_Rivera_Cover_Letter_Acme_Robotics.pdf"), 1)
+
+    def test_a_pdf_over_its_page_limit_is_blocked(self):
+        limits = (CFG["guard"]["max_resume_pages"], CFG["guard"]["max_letter_pages"])
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            folder = Path(folder)
+            for name in ("resume.md", "cover-letter.md", "notes.md", "posting.md"):
+                shutil.copy(MODEL / name, folder / name)
+            resume, letter = folder / "Alex_Rivera_Resume_Acme_Robotics.pdf", folder / "Alex_Rivera_Cover_Letter_Acme_Robotics.pdf"
+            for pdf in (resume, letter):
+                pdf.write_bytes(b"%PDF-1.7\n")
+
+            def page_errors(counts):
+                with mock.patch.object(checks, "_pages", side_effect=lambda pdf: counts[pdf.name]):
+                    report = checks.check_application(folder, CFG, "Acme Robotics", "Principal Robotics Software Engineer")
+                return [e for e in report["errors"] if "pages; the limit" in e]
+
+            self.assertEqual(page_errors({resume.name: limits[0], letter.name: limits[1]}), [])
+            self.assertEqual(page_errors({resume.name: limits[0] + 1, letter.name: limits[1]}),
+                             [f"{resume.name} is {limits[0] + 1} pages; the limit is {limits[0]}."])
+            self.assertEqual(page_errors({resume.name: limits[0], letter.name: limits[1] + 1}),
+                             [f"{letter.name} is {limits[1] + 1} pages; the limit is {limits[1]}."])
 
     def test_confidential_names_blocked(self):
         for term in ("Bluebird", "Falconer", "the hive", "SkyLift 900", "bluebird"):
@@ -102,11 +125,18 @@ class FactChecker(unittest.TestCase):
         self.assertTrue(any("Kubernetes" in w for w in warnings))
 
     def test_injected_links_and_placeholders_blocked(self):
-        self.assertTrue(resume_errors(RESUME + "\n- See evil-site.com for details.\n"))
-        self.assertTrue(resume_errors(RESUME + "\n- Delivered [x%] improvement.\n"))
+        self.assertEqual(resume_errors(RESUME + "\n- See evil-site.com for details.\n"),
+                         ["Resume contains a link or domain that isn't yours: '- See evil-site.com for details.'"])
+        self.assertEqual(resume_errors(RESUME + "\n- Delivered [x%] improvement.\n"), ["Resume has an unfilled placeholder: '[x%]'"])
 
     def test_changed_contact_line_blocked(self):
-        self.assertTrue(resume_errors(RESUME.replace("(555) 010-0142", "(555) 123-4567")))
+        errors = resume_errors(RESUME.replace("(555) 010-0142", "(555) 123-4567"))
+        self.assertIn("Resume contact line doesn't match the approved one.", errors)
+        # A contact line that's gone is blocked too, though nothing on the page is left to check in its place.
+        lines = RESUME.splitlines()
+        contact = next(line for line in lines if line.startswith("@ "))
+        errors = resume_errors("\n".join(line for line in lines if line != contact) + "\n")
+        self.assertEqual(errors, ["Resume contact line doesn't match the approved one."])
 
     def test_wrong_name_blocked(self):
         self.assertTrue(any("doesn't open with" in e for e in resume_errors(RESUME.replace("# Alex Rivera", "# Someone Else"))))
@@ -319,6 +349,24 @@ class Builder(unittest.TestCase):
         self.assertNotIn("Northbridge Robotics (", text)
         self.assertNotIn("**", text)
         self.assertNotIn("#", text)
+
+    def test_libreoffice_converts_with_a_profile_of_its_own(self):
+        # LibreOffice's own profile is locked while it's open, by you or by another conversion, and then a headless
+        # one fails or hangs. So each call has a profile of its own, thrown away afterwards.
+        docxs = [self.folder / "resume.docx", self.folder / "letter.docx"]
+        with mock.patch.object(self.build, "find_soffice", return_value="/usr/bin/soffice"), \
+                mock.patch.object(self.build.subprocess, "run") as run:
+            self.build.export_pdfs(docxs)
+            self.build.export_pdfs(docxs[:1])
+        first, second = (call.args[0] for call in run.call_args_list)
+        self.assertEqual(first[0], "/usr/bin/soffice")
+        self.assertTrue(first[1].startswith("-env:UserInstallation=file://"), first)
+        self.assertEqual(first[2:], ["--headless", "--convert-to", "pdf", "--outdir", str(self.folder.resolve()),
+                                     *(str(d.resolve()) for d in docxs)])
+        profiles = [Path(urllib.request.url2pathname(urllib.parse.urlparse(argv[1].split("=", 1)[1]).path)) for argv in (first, second)]
+        self.assertNotEqual(profiles[0], profiles[1])
+        for profile in profiles:
+            self.assertFalse(profile.exists(), "the profile is thrown away")
 
     def test_plain_text_letter_is_only_the_letter(self):
         out = self.folder / "letter.txt"
@@ -908,6 +956,32 @@ class PassRecord(unittest.TestCase):
             before = {k: v for k, v in report["checked_sources"].items() if k != checks.CHECKER_KEY}
             self.assertEqual(checks.sources_changed(CFG, before), [checks.CHECKER_KEY])
             self.assertIn("assay was updated", checks.not_covered(folder, CFG, {**report, "checked_sources": before}))
+
+
+class LeftoverDocuments(ClaudeRun):
+    def test_a_letter_built_from_a_draft_since_deleted_is_never_sealed(self):
+        # Finish builds only from the drafts there are, so a letter's documents outlive its cover-letter.md. They aren't
+        # what the assay read, so they block until they're deleted, rather than passing as checked (#281).
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*LETTER_ROLE, self.job))
+        shutil.copy(MODEL / "resume.md", self.folder / "resume.md")
+        shutil.copy(MODEL / "cover-letter.md", self.folder / "cover-letter.md")
+        built = sorted(path.name for path in MODEL.glob("*_Cover_Letter_*"))
+        self.assertEqual(len(built), 3)
+        for name in built:
+            shutil.copy(MODEL / name, self.folder / name)
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        (self.folder / "cover-letter.md").unlink()
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertFalse(report["ok"])
+        self.assertNotIn("checked", report)
+        for name in built:
+            self.assertTrue(any(name in error for error in report["errors"]), report["errors"])
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+        for name in built:
+            (self.folder / name).unlink()
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertFalse([name for name in report["checked"] if "Cover_Letter" in name])
 
 
 if __name__ == "__main__":

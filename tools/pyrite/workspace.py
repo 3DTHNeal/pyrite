@@ -1,5 +1,7 @@
 """Making a new workspace, for `pyrite init` and for the dashboard's first-run setup."""
+import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -364,6 +366,12 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
             shutil.rmtree(folder, ignore_errors=True)
         raise Refused(f"Couldn't make a workspace at {folder}: {err.strerror or err}. Name a folder you can write to, such "
                       f"as `{INIT_EXAMPLE}` with your own name in the quotes. Nothing was made.") from None
+    if made and os.name != "nt":
+        # Whatever the umask: the database, its backups and the kept sign-ins go in here. Windows has no such modes.
+        # Only a folder this made: one you named that was there already is yours to set, and `pyrite doctor` notes
+        # it if others can open it. So is one that won't change.
+        with contextlib.suppress(OSError):
+            folder.chmod(0o700)
     told = [f"Made a workspace at {folder}, with blank profile files to fill in." if blank
             else f"Made a workspace at {folder}, from the fictional example's profile."]
 

@@ -9,6 +9,9 @@ WorkingDirectory=%h/pyrite
 ExecStart=%h/pyrite/.venv/bin/python tools/pyrite.py serve
 Restart=on-failure
 RestartSec=5
+# Update, Put back and setup start a new dashboard and then end this one, which systemd takes as the unit stopping.
+# This leaves the new one running rather than ending it with the old.
+KillMode=process
 
 [Install]
 WantedBy=default.target

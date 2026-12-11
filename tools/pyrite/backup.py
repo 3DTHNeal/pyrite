@@ -7,7 +7,7 @@ tab's Workspace and backup section shows where it is and how it's kept, and can 
 import os
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,14 +16,24 @@ from . import store
 from .workspace import _git
 
 FOLDER = Path("data") / "backups"
-# Copies kept in data/backups. Older ones are deleted as new ones are made. The pan's daily copies are counted apart,
+# Copies kept in data/backups. Older ones are deleted as new ones are made. The pan's daily copies, and those Pyrite
+# makes itself before a change it can't undo otherwise, such as a Put back or a pan's rescore, are each counted apart,
 # so they never push out a copy you made.
 KEEP = 10
 KEEP_DAILY = 7
+KEEP_AUTO = 10
 # A copy older than this many days counts as no recent backup.
 FRESH_DAYS = 14
-NAME = re.compile(r"pyrite-(\d{8}-\d{6}-\d{6})(-daily)?\.db")
+NAME = re.compile(r"pyrite-(\d{8}-\d{6}-\d{6})(?:-(daily|auto))?\.db")
 STAMP = "%Y%m%d-%H%M%S-%f"
+# A copy is written as <name>.partial and renamed once it's whole. One older than this was left by a copy that was
+# stopped partway, such as by the computer shutting down, and is cleared by the next.
+PARTIAL_HOURS = 1
+# How long Put back waits on a write that holds the database before it says to try again.
+WAIT = 30
+# Why the pan's latest daily copy failed, kept until a copy is made, since a pan never fails for it. Beside the
+# database rather than among the copies.
+DAILY_FAILED = Path("data") / "daily-backup-failed.txt"
 
 
 def _folder(root: Path) -> Path:
@@ -40,8 +50,15 @@ def copies(root: Path) -> list[dict[str, Any]]:
         match = NAME.fullmatch(path.name)
         if match and path.is_file():
             at = datetime.strptime(match[1], STAMP).astimezone()
-            found.append({"name": path.name, "at": at.isoformat(), "bytes": path.stat().st_size, "daily": bool(match[2])})
+            found.append({"name": path.name, "at": at.isoformat(), "bytes": path.stat().st_size,
+                          "daily": match[2] == "daily", "auto": match[2] == "auto"})
     return sorted(found, key=lambda copy: copy["at"], reverse=True)
+
+
+def _kind(name: str) -> str:
+    """Who made a copy, by its name: "" for you, "daily" for the pan's daily one, "auto" for Pyrite before a change."""
+    match = NAME.fullmatch(name)
+    return (match[2] or "") if match else ""
 
 
 def latest(root: Path) -> datetime | None:
@@ -56,12 +73,36 @@ def is_fresh(root: Path, now: datetime | None = None) -> bool:
     return made is not None and (now or datetime.now(UTC)) - made < timedelta(days=FRESH_DAYS)
 
 
-def make(root: Path, daily: bool = False) -> dict[str, Any]:
-    """Copy data/pyrite.db into data/backups, and delete the copies beyond the newest KEEP. Returns the new copy.
+def _problem(conn: sqlite3.Connection) -> str:
+    """What SQLite's quick check finds wrong with a database, or "" if it's whole."""
+    try:
+        found = conn.execute("PRAGMA quick_check").fetchone()[0]
+    except sqlite3.DatabaseError as err:
+        return str(err)
+    return "" if found == "ok" else str(found)
+
+
+def _clear_unfinished(folder: Path) -> None:
+    """Delete what copies stopped partway left behind, once they're too old to be one still being made."""
+    cutoff = datetime.now().timestamp() - PARTIAL_HOURS * 3600
+    for path in folder.glob("pyrite-*.db.partial*"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            pass  # Gone already, or in use: the next copy tries again.
+
+
+def make(root: Path, kind: str = "", spare: str = "") -> dict[str, Any]:
+    """Copy data/pyrite.db into data/backups, and delete the copies of the same kind beyond the newest it keeps: KEEP of
+    yours, KEEP_DAILY of the pan's daily ones ("daily"), KEEP_AUTO of those Pyrite makes before a change ("auto").
+    `spare` names a copy that's never deleted, such as the one being put back. Returns the new copy.
 
     SQLite's own backup copies the database as it stands at one moment, even while a run is writing to it, which
     copying the file wouldn't: a copy taken halfway through a write can't be opened. The copy is written under a
-    temporary name and renamed when it's whole, so a failure never leaves a broken copy among the good ones."""
+    temporary name and renamed when it's whole, so a failure never leaves a broken copy among the good ones. A copy
+    that fails SQLite's quick check is refused before it replaces or deletes anything: a damaged database copied
+    each day would push out every good copy of it."""
     if root.resolve() == store.EXAMPLE_ROOT:
         raise ValueError("This is the demo, so there's nothing of yours to back up.")
     database = root / "data" / "pyrite.db"
@@ -69,8 +110,9 @@ def make(root: Path, daily: bool = False) -> dict[str, Any]:
         raise ValueError("There's no data/pyrite.db yet, so there's nothing to back up.")
     folder = _folder(root)
     folder.mkdir(parents=True, exist_ok=True)
+    _clear_unfinished(folder)
     now = datetime.now()
-    suffix = "-daily" if daily else ""
+    suffix = f"-{kind}" if kind else ""
     while (target := folder / f"pyrite-{now.strftime(STAMP)}{suffix}.db").exists():
         now += timedelta(microseconds=1)
     partial = target.with_name(target.name + ".partial")
@@ -79,14 +121,20 @@ def make(root: Path, daily: bool = False) -> dict[str, Any]:
             source.backup(copy)
             # A copy in its own journal mode, so reading it later leaves no -wal or -shm file beside it.
             copy.execute("PRAGMA journal_mode=DELETE")
+            problem = _problem(copy)
+        if problem:
+            raise ValueError(f"data/pyrite.db is damaged, so no copy was made and none were deleted. SQLite's check says: "
+                             f"{problem}. Put back a copy from before it was damaged.")
         os.replace(partial, target)
     except sqlite3.Error as err:
         raise ValueError(f"data/pyrite.db couldn't be copied: {err}. Nothing was changed.") from err
     finally:
         partial.unlink(missing_ok=True)
+    (root / DAILY_FAILED).unlink(missing_ok=True)
     made = copies(root)
-    keep = KEEP_DAILY if daily else KEEP
-    for old in [copy for copy in made if copy["daily"] == daily][keep:]:
+    keep = {"daily": KEEP_DAILY, "auto": KEEP_AUTO}.get(kind, KEEP)
+    alike = [copy for copy in made if _kind(copy["name"]) == kind and copy["name"] != spare]
+    for old in alike[keep:]:
         for extra in ("", "-wal", "-shm"):
             (folder / (old["name"] + extra)).unlink(missing_ok=True)
     return next(copy for copy in made if copy["name"] == target.name)
@@ -102,18 +150,42 @@ def daily(root: Path, now: datetime | None = None) -> bool:
     moment = (now or datetime.now()).astimezone()
     if made is not None and moment - made < timedelta(hours=DAILY_HOURS):
         return False
-    make(root, daily=True)
+    try:
+        make(root, "daily")
+    except (OSError, ValueError, sqlite3.Error) as err:
+        if root.resolve() != store.EXAMPLE_ROOT:
+            with suppress(OSError):
+                (root / DAILY_FAILED).write_text(str(err), encoding="utf-8")
+        raise
     return True
 
 
-def _is_pyrite_database(path: Path) -> bool:
-    """Whether a file opens as SQLite, passes a quick check and has Pyrite's jobs table."""
+def daily_failed(root: Path) -> str:
+    """Why the pan's latest daily copy failed, or "" if it didn't, or a copy has been made since."""
     try:
-        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
-            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+        return (root / DAILY_FAILED).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _busy(err: sqlite3.Error) -> bool:
+    """Whether SQLite said the database is in use, rather than wrong: worth trying again, and never a reason to move it."""
+    code = (getattr(err, "sqlite_errorcode", 0) or 0) & 0xFF
+    return code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or "locked" in str(err)
+
+
+def _is_pyrite_database(path: Path) -> bool:
+    """Whether a file opens as SQLite, passes a quick check and has Pyrite's jobs table. A file that's busy raises
+    sqlite3.OperationalError instead, since being in use says nothing about whether it's whole."""
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
+            found = conn.execute("PRAGMA quick_check").fetchone()[0]
+            if found != "ok":
                 return False
             return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").fetchone() is not None
-    except sqlite3.Error:
+    except sqlite3.Error as err:
+        if _busy(err):
+            raise
         return False
 
 
@@ -136,8 +208,9 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     before that, so the copy made first can't push it out. SQLite's backup writes it into the open database, under its
     lock, so the dashboard and anything else with it open see it at once.
 
-    A database that won't open at all is what a backup is for, so that one is moved aside, with its -wal and -shm files,
-    and the copy takes its place."""
+    A file that isn't a whole Pyrite database, because it won't open or fails SQLite's check, is what a backup is for,
+    so that one is moved aside, with its -wal and -shm files, and the copy takes its place. One that's only busy, or
+    that Pyrite can't use for another reason, such as being read-only, is left as it is, and nothing is put back."""
     if root.resolve() == store.EXAMPLE_ROOT:
         raise ValueError("This is the demo, so there's nothing of yours to put back.")
     if not NAME.fullmatch(name or ""):
@@ -145,38 +218,67 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     copy = _folder(root) / name
     if not copy.is_file():
         raise ValueError(f"There's no {name} in {FOLDER.as_posix()}.")
-    if not _is_pyrite_database(copy):
-        raise ValueError(f"{name} can't be put back: it isn't a whole Pyrite database. Nothing was changed.")
-    from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
-
     database = root / "data" / "pyrite.db"
     chosen = sqlite3.connect(":memory:")
     try:
+        if not _is_pyrite_database(copy):
+            raise ValueError(f"{name} can't be put back: it isn't a whole Pyrite database. Nothing was changed.")
         with closing(sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)) as source:
             source.backup(chosen)
-        try:
-            with closing(store.connect(database)) as conn:
-                running = tasks.going(conn)
-        except sqlite3.DatabaseError:
+        if database.is_file() and not _is_pyrite_database(database):
             aside = _set_aside(database)
             with closing(sqlite3.connect(database)) as target:
                 chosen.backup(target)
             return {"restored": name, "saved_first": None, "set_aside": aside.name}
-        if running:
-            raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
-        saved = make(root)
-        with closing(store.connect(database)) as conn:
-            running = tasks.going(conn)  # Asked again, in case one started while the copy was made.
-        if running:
-            raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
-        try:
-            with closing(sqlite3.connect(database, timeout=30)) as target:
-                chosen.backup(target)
-        except sqlite3.Error as err:
-            raise ValueError(f"{name} couldn't be put back: {err}. The database is as it was, and {saved['name']} has it too.") from err
+        return {"restored": name, "saved_first": _put_back(root, name, chosen), "set_aside": ""}
+    except store.Unusable as err:
+        raise ValueError(str(err)) from err
+    except sqlite3.Error as err:
+        if _busy(err):
+            raise ValueError("data/pyrite.db is busy with a write, so nothing was put back. Try again in a minute.") from err
+        raise ValueError(f"{name} couldn't be put back: {err}. Nothing was changed.") from err
     finally:
         chosen.close()
-    return {"restored": name, "saved_first": saved, "set_aside": ""}
+
+
+def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, Any]:
+    """Write the chosen copy into data/pyrite.db, after a copy of it as it is, and return that copy.
+
+    SQLite's backup holds the database for writing from its first page until the copy is whole, so the copy saved first
+    is taken once it's held: no write can land after the one and before the other, where it would be in neither. A
+    write that's still going holds it off for WAIT seconds, and then the backup is given up, rather than waiting for
+    ever, as SQLite's backup otherwise would."""
+    from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
+
+    database = root / "data" / "pyrite.db"
+    with closing(store.connect(database)) as conn:
+        running = tasks.going(conn)
+    if running:
+        raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
+    saved: dict[str, Any] = {}
+
+    def held(status: int, remaining: int, pages: int) -> None:
+        if saved:
+            return
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise sqlite3.OperationalError("database is locked")
+        # The first page is written, and not yet seen by anything else, so the database is held from here. A Pyrite
+        # database has more than one page, so this is always before the last.
+        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
+            conn.row_factory = sqlite3.Row
+            running = tasks.going(conn)  # Asked again, in case one started before the database was held.
+        if running:
+            raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
+        saved.update(make(root, "auto", spare=name))
+
+    try:
+        with closing(sqlite3.connect(database, timeout=WAIT)) as target:
+            chosen.backup(target, pages=1, progress=held)
+    except sqlite3.Error as err:
+        if saved and not _busy(err):
+            raise ValueError(f"{name} couldn't be put back: {err}. The database is as it was, and {saved['name']} has it too.") from err
+        raise
+    return saved
 
 
 def _chosen_by() -> str:
@@ -222,5 +324,6 @@ def about(root: Path) -> dict[str, Any]:
             "path": "data/pyrite.db", "exists": stat is not None, "bytes": stat.st_size if stat else 0,
             "changed": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat() if stat else "",
         },
-        "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "keep_daily": KEEP_DAILY, "fresh_days": FRESH_DAYS, "copies": copies(root)},
+        "backups": {"folder": FOLDER.as_posix(), "keep": KEEP, "keep_daily": KEEP_DAILY, "keep_auto": KEEP_AUTO,
+                    "fresh_days": FRESH_DAYS, "copies": copies(root)},
     }

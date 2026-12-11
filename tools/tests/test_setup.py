@@ -14,7 +14,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from pyrite import cli, confirm, launch, notify, profile, server, steps, store, workspace
 
@@ -100,7 +100,7 @@ class MakingAWorkspace(unittest.TestCase):
     def setUpClass(cls):
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.port = cls.httpd.server_address[1]
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
@@ -296,6 +296,48 @@ class NoCodesWhileSettingUp(unittest.TestCase):
             found = profile.view()["guide"]
         self.assertEqual((found["active"], found["next"]), (True, "achievements"))
         self.assertTrue(workspace.setting_up())
+
+    def test_empty_run_notes_dont_hold_setup_open(self):
+        # Run notes are optional: their finding opens Roles you want without counting against that section, so setup
+        # still ends and a change that loosens a check then asks for a code (#305).
+        (self.root / "profile" / "run-notes.md").write_text(
+            (workspace.BLANK / "run-notes.md").read_text(encoding="utf-8"), encoding="utf-8")
+        cfg = store.load_config()
+        notes = [todo for todo in support.WORKSPACE_TODOS(self.root, cfg)
+                 if todo.get("title") == "Your run notes are still empty."]
+        self.assertEqual(len(notes), 1)
+        workspace._start_setup(self.root)
+        finished = {step["id"]: (True, "") for step in profile.STEPS}
+        with mock.patch.object(profile.doctor, "workspace_todos", return_value=notes), \
+                mock.patch.object(profile.doctor, "program_todos", return_value=[]), \
+                mock.patch.object(profile, "_summaries", return_value=finished), \
+                mock.patch.object(server, "IS_EXAMPLE", False), mock.patch.object(server, "ROOT", self.root):
+            found = profile.view()
+            orders = server._setup_orders(cfg)
+        self.assertFalse(found["setting_up"])
+        self.assertTrue(any(need["title"] == "Your run notes are still empty." for need in found["needs"]))
+        # The To do item still opens the section that writes them.
+        self.assertEqual([order["tab"] for order in orders], ["profile/roles"])
+        self.assertFalse(workspace.setting_up())
+        with self.assertRaises(confirm.CodeNeeded):
+            confirm.require(self.change, self.current, self.based_on)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_a_workspace_others_can_open_doesnt_hold_setup_open(self):
+        # It's noted, with the command that fixes it, but nothing about it is a section to set (#299).
+        self.root.chmod(0o755)
+        noted = profile.doctor._private_todos(self.root)
+        self.assertEqual(len(noted), 1)
+        workspace._start_setup(self.root)
+        finished = {step["id"]: (True, "") for step in profile.STEPS}
+        with mock.patch.object(profile.doctor, "workspace_todos", return_value=noted), \
+                mock.patch.object(profile.doctor, "program_todos", return_value=[]), \
+                mock.patch.object(profile, "_summaries", return_value=finished):
+            found = profile.view()
+        self.assertFalse(found["setting_up"])
+        self.assertEqual([(need["severity"], need["step"]) for need in found["needs"]], [("info", None)])
+        with self.assertRaises(confirm.CodeNeeded):
+            confirm.require(self.change, self.current, self.based_on)
 
     def test_a_blank_master_resume_isnt_set(self):
         # A blank workspace has resume.md from the start, as a form with nothing in it, which setup can't count as done.

@@ -1,5 +1,6 @@
 """The first run in a new workspace, in the browser: To do says what happens next, Where you'll work offers your town,
 Roles you want takes skills in plain words, and Setup done names what makes Pyrite run by itself."""
+import itertools
 import tempfile
 import threading
 import unittest
@@ -43,7 +44,7 @@ class FirstRun(unittest.TestCase):
         except ImportError:
             self.skipTest("Playwright isn't installed")
         httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         with sync_playwright() as pw:
@@ -70,8 +71,39 @@ class FirstRun(unittest.TestCase):
         with mock.patch.object(server, "_setup_orders", return_value=[]):
             shown = self.browse(look)
         self.assertIn("The boards haven't been checked", shown)
+        self.assertIn("Check the boards now reads every company you watch", shown)
+        self.assertIn("Your first week", shown)
+
+    def test_no_text_is_joined_with_a_stray_quote(self):
+        # A template literal that ends in a quote, joined to the next string, shows the quote mid-sentence, as
+        # 'Check the boards "now reads' did (#305). The browser tests above can't run everywhere, so this reads the source.
+        stray = [f"{script.name}: {line.strip()}" for script in sorted(server.STATIC.rglob("*.js"))
+                 for line, after in itertools.pairwise(script.read_text(encoding="utf-8").splitlines())
+                 if line.endswith('"`') and after.lstrip().startswith("+ ")]
+        self.assertEqual(stray, [])
+
+    def test_setup_leftovers_open_their_section_and_still_say_what_happens_next(self):
+        # Every required section set, with the optional run notes left empty (#305).
+        leftover = {"rank": 0, "kind": "Finish setup", "job_id": None, "text": "Your run notes are still empty.",
+                    "detail": "Claude writes from them.", "tab": "profile/roles"}
+
+        def look(page, base):
+            page.goto(f"{base}/")
+            page.wait_for_selector("#orders li")
+            # Each drawn and read at once, since the page's own refresh would draw the server's list over it.
+            return page.evaluate("""(order) => {
+                const draw = (guide) => { state.guide = guide; state.inbox = null; state.orders = [order]; renderOrders(); return $("orders").innerText; };
+                return [draw(null), draw({ active: true })];
+            }""", leftover)
+
+        with mock.patch.object(server, "_setup_orders", return_value=[]):
+            shown, during = self.browse(look)
+        self.assertIn("Your run notes are still empty.", shown)
         self.assertIn("Check the boards now", shown)
         self.assertIn("Your first week", shown)
+        self.assertNotIn("Nothing needs you", shown)
+        # While the required sections are still being set up, the setup items are what comes next.
+        self.assertNotIn("Your first week", during)
 
     def test_where_youll_work_offers_your_town(self):
         self.facts("## Contact\n", "## Contact\nSpringfield, IL · (555) 010-0199 · jordan.lee@example.com\n")

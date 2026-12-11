@@ -10,8 +10,10 @@ refused by `is_safe_button`, and there is no code path that submits an applicati
 Needs Playwright: `python -m pip install playwright` and `python -m playwright install chromium`.
 The browser profile lives in the workspace's `data/browser/`, so a tenant's sign-in survives between runs.
 """
+import contextlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1536,7 +1538,7 @@ def save_cookies(context, profile: Path) -> None:
     """
     try:
         kept = [c for c in context.cookies() if is_workday("https://" + str(c.get("domain", "")).lstrip("."))]
-        (profile / COOKIES).write_text(json.dumps(kept), encoding="utf-8")
+        store.write_private(profile / COOKIES, json.dumps(kept))
     except Exception:
         pass  # Losing the kept sign-ins only means signing in again next time.
 
@@ -1563,6 +1565,8 @@ def save_trace(context, profile: Path, report: Report) -> None:
     included, and the session's cookies in the requests, so it stays beside the kept sign-ins, in the workspace."""
     try:
         context.tracing.stop(path=str(profile / TRACE))
+        if os.name != "nt":
+            (profile / TRACE).chmod(0o600)
         report.say(f"A step-by-step record of this fill is in {profile / TRACE}. To replay it: "
                    f"python -m playwright show-trace \"{profile / TRACE}\". It holds your details, so don't share it.")
     except Exception as err:
@@ -1650,6 +1654,11 @@ def run(data: dict[str, Any], url: str, root: Path, pause: bool = True, report: 
     overrides = load_skill_overrides(root)
     profile = root / PROFILE_DIR
     profile.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        # The browser's own sign-ins are kept here, as well as cookies.json. A drive that keeps no modes refuses, and
+        # the fill goes ahead all the same.
+        with contextlib.suppress(OSError):
+            profile.chmod(0o700)
     # Straight into the form, past the Apply menu: Workday's own address for "Apply Manually". A sign-in, if needed, comes first.
     if "/apply" not in url:
         url = url.rstrip("/") + "/apply/applyManually"
