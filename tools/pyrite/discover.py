@@ -58,12 +58,12 @@ NOT_SENT = ("new", "shortlisted", "needs_fix", "ready")
 BACK_UP = "The posting is back up"
 # Jobs the sweep closes when their posting comes down, and puts back as they were if it comes back.
 CLOSED_BY_SWEEP = ("new", "shortlisted", "needs_fix")
-# Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
-# dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
-# "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours.
 # When pans began judging places by name alone because the Census list that measures miles from home was missing. The
 # postings they left out for their place are judged again once it's here.
 PLACES_MISSING_SINCE = "places_missing_since"
+# Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
+# dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
+# "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours.
 UNPROMPTED_EVENTS = ("found", "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED,
                      "triage_failed", "tailor_failed")
 
