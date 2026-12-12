@@ -311,6 +311,27 @@ class TitleOwnership(unittest.TestCase):
         # The title still has to be one the sources name.
         self.assertBlocked("- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", sources)
 
+    def test_a_fact_that_names_someone_elses_title_approves_nothing(self):
+        # #322: a label, a name, an aside or a noun after the title gives it to someone else.
+        for fact, title in (
+            ("- Mentor: Distinguished Engineer Lin", "Distinguished Engineer"),
+            ("- Staff Engineer hiring panel: interviewed 30 candidates", "Staff Engineer"),
+            ("- VP of Engineering, my skip-level, signed off on the plan", "VP of Engineering"),
+            ("- Staff Engineer Priya Shah reviewed my designs", "Staff Engineer"),
+            ("- Shipped 3 robot launches (VP of Engineering sponsor)", "VP of Engineering"),
+            ("- References: Head of Firmware Dana Lee", "Head of Firmware"),
+            ("- Director of Product signs off on roadmaps", "Director of Product"),
+            ("- VP of Engineering and Director of Product signed off on the plan", "Director of Product"),
+            ("- Hired Lin as Staff Engineer", "Staff Engineer"),
+            ("- Lin served as Staff Engineer on the bench", "Staff Engineer"),
+            ("- Lin, whom I hired as Staff Engineer, ran the bench", "Staff Engineer"),
+            ("- Staff Engineer, Dana Lee, approved the bench", "Staff Engineer"),
+        ):
+            with self.subTest(fact):
+                self.assertBlocked(f"- Promoted to {title}.", SOURCES + f"\n{fact}\n")
+        reference = "\n- Reference: Dana Lee, VP of Engineering, Northbridge Robotics, 2017 – 2026\n"
+        self.assertBlocked("= VP of Engineering | Motor Control", SOURCES + reference)
+
     def test_honest_fact_lines_approve_their_title(self):
         # #323: common ways to write a fact claim the title for the candidate.
         line = "- Acting Firmware Director during a reorganization."

@@ -156,8 +156,26 @@ TITLE_NOUNS = {"title", "role", "position", "rank", "level", "job"}
 # Words that can open a clause before its title without changing whose title it is: "Formerly Staff Engineer".
 OWN_LEADS = {"former", "formerly", "previously", "currently", "now", "then", "also", "later", "most", "recently",
              "eventually", "finally", "first"}
-# A title opening a clause is someone else's when a verb follows it, as in "VP of Engineering approved the plan": a fact
-# bank's own lines leave the candidate out, and go on with what they did ("Software lead on 3 launches").
+# A title opening a clause is the candidate's only where what follows reads as a fact bank's own line, which leaves the
+# candidate out and goes on with where or when ("Software lead on 3 launches", "Staff Engineer, 2017 – 2020"). A verb
+# ("VP of Engineering approved the plan"), a name ("Staff Engineer Priya Shah"), a noun ("Staff Engineer hiring panel")
+# or an aside about someone ("VP of Engineering, my skip-level, ...") gives it to someone else (#322).
+OPEN_FOLLOWERS = {"on", "for", "at", "in", "across", "over", "during", "since", "from", "until", "through", "with",
+                  "within", "between", "via", "after", "before", "while", "when", "covering", "spanning", "leading",
+                  "running", "owning", "overseeing", "managing", "building", "driving", "directing", "heading",
+                  "responsible", "accountable", "then", "later", "till"}
+# Words after "Title," that make what follows an aside about whoever holds it.
+APPOSITION = {"my", "our", "his", "her", "their", "its", "the", "a", "an", "who", "whom", "whose", "which", "that"}
+# Words in a label before a colon that say the line is about someone else: "Mentor: Distinguished Engineer Lin".
+PEOPLE_LABELS = {"mentor", "mentee", "reference", "referee", "sponsor", "boss", "contact", "interviewer", "panel",
+                 "colleague", "peer", "skip", "partner", "client", "customer", "stakeholder", "approver", "reviewer",
+                 "recommender", "advisor", "adviser", "coach", "reported", "report", "under", "by", "with", "to"}
+# Verbs before "as" that give the title after it to their object: "Hired Lin as Staff Engineer".
+GIVES = {"hired", "promoted", "appointed", "named", "recruited", "brought", "onboarded", "mentored", "trained", "placed",
+         "kept", "retained", "selected", "chose", "chosen", "picked", "tapped", "nominated", "elected", "made",
+         "installed", "designated", "coached", "interviewed", "considered", "recommended", "assigned", "put", "set",
+         "staffed", "backfilled", "replaced", "introduced", "welcomed", "added", "leveled", "levelled", "titled",
+         "credited", "listed", "ranked", "hire", "hires", "promote", "promotes", "appoint", "appoints", "name", "names"}
 SAID_OF_OTHERS = re.compile(r"(?:[a-z]+ed|said|gave|wrote|told|made|took|saw|sent|signed|asked|thought|became|was|is|has|"
                             r"had|led|ran|hired|approves|says)[.,;:]?")
 # Words ending in -ed that describe the candidate in a fact bank's own lines: "Software lead focused on launches".
@@ -842,13 +860,14 @@ def _clause_tokens(before: list[str]) -> list[str]:
 def _owned(before: list[str], after: str = "") -> bool:
     """Whether the sources claim a title for the candidate, given the words before it on its line and what follows it
     there (#283, #323)."""
+    if _labelled_others(before):
+        return False
     tokens = _clause_tokens(before)
     words = [_bare(word) for word in tokens]
     while words and words[-1] in OWN_LEADS:
         words.pop()
     if not words:
-        following = [_bare(word) for word in after.split()[:1]]
-        return not (following and following[0] not in SAID_OF_SELF and SAID_OF_OTHERS.fullmatch(following[0]))
+        return _opens_own(after)
     # "Became the team's Acting Director", "became their VP": whose team it is doesn't change who became it.
     if len(words) > 1 and (words[-1] in OTHERS | {"our", "my"} or words[-1].endswith(("'s", "s'"))):
         while len(words) > 1 and (words[-1] in OTHERS | {"our", "my"} or words[-1].endswith(("'s", "s'"))):
@@ -862,7 +881,17 @@ def _owned(before: list[str], after: str = "") -> bool:
         if not words:
             return False  # "The Staff Engineer reviewed it": someone else, or a thing.
     if words[-1] == "as":
-        return len(words) < 2 or words[-2] not in ("well", "such", "same", "so")
+        if len(words) > 1 and words[-2] in ("well", "such", "same", "so"):
+            return False
+        rest = words[:-1]
+        # "Joined Northbridge Robotics as Staff Engineer" is the candidate's; "Hired Lin as Staff Engineer" is Lin's.
+        verb = next((i for i, word in enumerate(rest) if (word.endswith("ed") and len(word) > 3 and word not in
+                     SAID_OF_SELF) or word in IRREGULAR_VERBS | GIVES | {"began", "came", "went", "took", "grew"}), None)
+        if verb is not None:
+            if verb < len(rest) - 1 and rest[verb] in GIVES:
+                return False
+            rest = rest[:verb]
+        return _subject_is_self(rest, tokens[:len(rest)])
     if words[-1] in OWN_CUES:
         rest = words[:-1]
     elif words[-1] in ("to", "into"):
@@ -877,6 +906,48 @@ def _owned(before: list[str], after: str = "") -> bool:
     else:
         return False
     return _subject_is_self(rest, tokens[:len(rest)])
+
+
+def _labelled_others(before: list[str]) -> bool:
+    """Whether the clause holding a title opens after a label naming someone else: "Mentor: Distinguished Engineer Lin",
+    "References: Head of Firmware Dana Lee"."""
+    start = next((i for i in range(len(before) - 1, -1, -1) if CLAUSE_END.search(before[i])), None)
+    if start is None or not before[start].endswith(":"):
+        return False
+    begin = next((i + 1 for i in range(start - 1, -1, -1) if CLAUSE_END.search(before[i])), 0)
+    return any(_title_word(word) in PEOPLE_LABELS | ROLE_NOUNS for word in before[begin:start + 1])
+
+
+def _about_others(row: str) -> bool:
+    """Whether a line opens with a label naming someone else, or names a reference: "Reference: Dana Lee, VP of
+    Engineering, ..." (#322)."""
+    label = re.match(r"([^:]{1,40}):", _title_line(row))
+    words = {_title_word(word) for word in (label.group(1).split() if label else [])}
+    return bool(words & (PEOPLE_LABELS | ROLE_NOUNS)) or bool(re.search(r"\breferee|\breferences?\b", row, re.I))
+
+
+def _opens_own(after: str) -> bool:
+    """Whether what follows a title opening its clause in the sources reads as a fact bank's own line about the
+    candidate: "on 3 robot launches", ", 2017 – 2020", "(2022 – 2023)", "focused on motor control" (#322)."""
+    tokens = after.split()
+    if not tokens:
+        return True
+    first, word = tokens[0], _bare(tokens[0])
+    if first.startswith(",") or word in ("and", "or") or first == "&":
+        clause = re.split(r"[.;:!?|·•(]|\s[–—-]\s", after, maxsplit=1)[0]
+        following = [_bare(token) for token in clause.split() if _bare(token)]
+        if first.startswith(",") and following and following[0] in APPOSITION:
+            return False  # "VP of Engineering, my skip-level, signed off": an aside about someone else.
+        # "VP of Engineering and Director of Product signed off", "Staff Engineer, Dana Lee, approved": said of them.
+        return not any(token not in SAID_OF_SELF and token not in MOVES | OWN_CUES and SAID_OF_OTHERS.fullmatch(token)
+                       for token in following)
+    if first.startswith("("):
+        return bool(re.match(rf"\(\s*(?:\d|as\b|{_MONTH})", first, re.I))
+    if not word:
+        return True  # "Staff Engineer – Northbridge Robotics", "Staff Engineer."
+    if first[:1].isupper() and not _date_word(word):
+        return False  # A name: "Staff Engineer Priya Shah reviewed my designs".
+    return word in OPEN_FOLLOWERS or word in SAID_OF_SELF or _date_word(word) or word.isdigit()
 
 
 def _date_word(word: str) -> bool:
@@ -1093,7 +1164,9 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
             known.add(_title_key(_title_line(row.removeprefix("= ")).split("|")[0].split()))
         # A role line in a fact bank's timeline names the candidate's title: "Lakeshore Instruments, Embedded Software
         # Engineer, Milwaukee, WI, Aug 2012 – Jun 2017".
-        if _role_line(row) is not None:
+        # One about someone else names theirs: "Reference: Dana Lee, VP of Engineering, Northbridge Robotics, 2017 –
+        # 2026" (#322).
+        if _role_line(row) is not None and not _about_others(row):
             known.update(_title_key(_title_line(part).split()) for part in _role_parts(row) if _title_field(part))
         line = _title_line(row)
         known.update(key for phrase, key, before, start in _title_spans(row) if _owned(before, line[start + len(phrase):]))
