@@ -484,6 +484,65 @@ class RoleLines(unittest.TestCase):
         "- Scope: a team of 7 firmware and test engineers. Hired 4 engineers, and 2 were promoted.",
     )
 
+    # The role is held only from Jan 2023, and Senior only to Mar 2020, however the dates are written (#337).
+    WRONG_DATES = (
+        "Principal Firmware Engineer, Northbridge Robotics, since 2017",
+        "Principal Firmware Engineer, Northbridge Robotics, from 2017",
+        "Principal Firmware Engineer, Northbridge Robotics, 2017 onward",
+        "Principal Firmware Engineer at Northbridge Robotics from 2017 to 2026",
+        "Senior Firmware Engineer, Northbridge Robotics 2017 – 2026",
+        "I was Principal Firmware Engineer at Northbridge Robotics from Mar 2023 to Oct 2026.",
+        "From 2017 to 2026 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "Principal Firmware Engineer, since 2017",
+    )
+    # A date far from the role, or nearer another employer, is about something else.
+    OTHER_DATES = (
+        "As Principal Firmware Engineer, I maintained the instrument firmware my old team had written 2012 – 2017.",
+        "As Principal Firmware Engineer at Northbridge Robotics since 2023, I built on my work at Lakeshore Instruments from 2012 to 2017.",
+        "As Principal Firmware Engineer at Northbridge Robotics, I built X. Before that, from 2012 to 2017, I wrote firmware at Lakeshore Instruments.",
+    )
+    # Years without the record's months, "Sr." for Senior and a state's name for its abbreviation are the same role.
+    RIGHT_DATES = (
+        "Embedded Software Engineer at Lakeshore Instruments (2012 – 2017)",
+        "Northbridge Robotics, Principal Firmware Engineer, 2023 – 2026",
+        "Principal Firmware Engineer, Northbridge Robotics, since 2023",
+        "I was Principal Firmware Engineer at Northbridge Robotics from 2023 to 2026.",
+        "Sr. Firmware Engineer, Northbridge Robotics, Madison, Wisconsin, Jun 2017 – Mar 2020",
+        "Senior Firmware Engineer | Madison, Wisconsin | Jun 2017 – Mar 2020",
+        "Sr. Firmware Engineer | Madison, WI | Jun 2017 – Mar 2020",
+        "As Principal Firmware Engineer at Northbridge Robotics since Jan 2023, I led the firmware team.",
+    )
+
+    def test_a_roles_dates_are_held_to_the_record_however_written(self):
+        for line in self.WRONG_DATES:
+            with self.subTest(line):
+                for errors in (self.resume_errors(line), self.letter_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        errors = self.resume_errors("Principal Firmware Engineer, Northbridge Robotics, since 2017")
+        self.assertTrue(any("Jan 2023 – Oct 2026" in error for error in errors), errors)
+        for line in self.RIGHT_DATES + self.OTHER_DATES:
+            with self.subTest(line):
+                self.assertEqual(self.resume_errors(line), [])
+                self.assertEqual(self.letter_errors(line), [])
+
+    def test_a_letter_names_no_title_at_an_employer_that_didnt_give_it(self):
+        # The job's own title may be named anywhere in a letter, but not as held at a past employer, and no title is
+        # held at the company applied to or at an employer the record doesn't have (#324).
+        for line in ("As Principal Robotics Software Engineer at Northbridge Robotics, I built motor-control firmware.",
+                     "I was Senior Firmware Engineer at Acme Robotics from 2017 to 2020.",
+                     "Before that, I was Senior Firmware Engineer at Globex Automation.",
+                     "Before that, I was Principal Robotics Software Engineer at Globex Automation."):
+            with self.subTest(line):
+                errors = self.letter_errors(line)
+                self.assertTrue(any("isn't an employer on your record" in error or "your record doesn't hold" in error
+                                    for error in errors), errors)
+        for line in ("I am applying for the Principal Robotics Software Engineer role at Acme Robotics.",
+                     "I would bring that work to Principal Robotics Software Engineer at Acme Robotics.",
+                     "As Senior Firmware Engineer at Northbridge Robotics, I wrote motor-control firmware.",
+                     "I worked with the Principal Firmware Engineer at Globex Automation on a shared driver."):
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+
     def resume_errors(self, line):
         return checks.check_resume_structure(RESUME.replace("## Education", f"{line}\n\n## Education"), CFG)[0]
 
@@ -526,7 +585,38 @@ class Denials(unittest.TestCase):
                      "- I have not reproduced 400 field failures in simulation."):
             with self.subTest(line):
                 errors, _ = resume_check(line)
-                self.assertTrue(any("not in the fact bank: 400" in error for error in errors), errors)
+                # "Never ... fewer than" claims 400 or more, which is blocked as a claim before its number is read.
+                self.assertTrue(any("doesn't hold: 400" in error or "unsupported claim" in error and "400" in error
+                                    for error in errors), errors)
+
+    def test_a_denials_numbers_are_only_those_of_the_line_it_denies(self):
+        # A number borrowed from another fact, or from another line under "Unsupported", would let a misread denial
+        # hide its claim, as "never fewer than 212" claims 212 or more (#326).
+        for line, number in (("- Never reproduced fewer than 212 field failures in a quarter.", "212"),
+                             ("- Never reproduced fewer than 60 field failures in simulation", "60"),
+                             ("- Never reproduced fewer than 26262 field failures", "26262")):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any(f"doesn't hold: {number}" in error and "denies" in error
+                                    or "unsupported claim" in error for error in errors), errors)
+        for line in ("- I have not reproduced 212 field failures in simulation.", "- I have not reproduced 26262 field failures."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("doesn't hold" in error and "denies" in error for error in errors), errors)
+        for line in ("- I have not worked under ISO 26262.", "- No ISO 26262 experience."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+
+    def test_a_double_negative_is_a_claim(self):
+        for line in ("- No field failures went unreproduced in simulation.",
+                     "- Not once missed: reproduced every field failure in simulation.",
+                     "- Never left a field failure non-reproducible in simulation.",
+                     # A comparison with a number claims at least, or at most, that many.
+                     "- Never reproduced fewer than field failures, 212 a quarter, in simulation.",
+                     "- I have not reproduced more than a few field failures in simulation."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
 
     def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
         for line in ("- I have not worked under ISO 26262.",

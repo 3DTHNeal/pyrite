@@ -46,6 +46,16 @@ class CheckAnswer(unittest.TestCase):
         errors, _ = self.check("I managed a team of 7 firmware and test engineers, and hired 4 of them.")
         self.assertEqual(errors, [])
 
+    def test_an_answer_is_held_to_the_record_for_roles(self):
+        # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's are (#325).
+        for text in ("I was Principal Firmware Engineer at Lakeshore Instruments from 2012 to 2017.",
+                     "Principal Firmware Engineer, Lakeshore Instruments, Aug 2012 – Jun 2017",
+                     "I was Embedded Software Engineer at Lakeshore Instruments from 2010 to 2017."):
+            with self.subTest(text):
+                errors, _ = self.check(text)
+                self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        self.assertEqual(self.check("I was Embedded Software Engineer at Lakeshore Instruments from 2012 to 2017.")[0], [])
+
     def test_a_skill_only_the_posting_names_blocks(self):
         errors, _ = checks.check_text("I have built AUTOSAR stacks in Rust.", "answer", CFG, support.SOURCES, "Acme",
                                       "Staff Firmware Engineer", posting="Kubernetes, Rust and AUTOSAR")

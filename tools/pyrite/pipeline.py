@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import blocked, checks, dealbreakers, discover, score, signals, store
-from .store import CODE_ROOT, get_job, job_dict, set_status
+from .store import CODE_ROOT, get_job, job_dict, log_event, set_status
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -170,6 +170,45 @@ def _build(source: Path, name: str, author: str, paper: str = "letter", letter: 
                           creationflags=NO_WINDOW).stdout.strip()
 
 
+def _put_aside(folder: Path, names: list[str], current: tuple[str, ...] = ()) -> list[str]:
+    """Move documents built under an older name into the folder's superseded/, now that the new ones are built. They
+    are kept, never deleted, and one already there under the same name isn't written over. Returns what was moved; a
+    file that can't be moved stays, and the check after the build says so.
+
+    Where names differ only in case, as Windows reads them, the build wrote the new document over the old one, which
+    keeps the old spelling: that file is the new document, so it takes the new name instead."""
+    moved = []
+    for name in names:
+        path = folder / name
+        if not path.is_file():
+            continue
+        same = [new for stem in current if (new := folder / f"{stem}{path.suffix}").exists() and _same_file(path, new)]
+        if same:
+            try:
+                path.rename(same[0])
+            except OSError:
+                pass
+            continue
+        aside = folder / checks.SUPERSEDED_FOLDER
+        target, number = aside / name, 2
+        while target.exists():
+            target, number = aside / f"{path.stem} ({number}){path.suffix}", number + 1
+        try:
+            aside.mkdir(exist_ok=True)
+            path.rename(target)
+        except OSError:
+            continue
+        moved.append(name)
+    return moved
+
+
+def _same_file(one: Path, other: Path) -> bool:
+    try:
+        return one.samefile(other)
+    except OSError:
+        return False
+
+
 def collect_files(folder: Path) -> list[str]:
     wanted = [p for p in sorted(folder.iterdir()) if p.suffix in (".pdf", ".docx", ".txt", ".md")]
     # Forward slashes on every system, since the dashboard builds its document links from these.
@@ -187,8 +226,9 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             "A new application is a new job with its own folder."]}
 
     # Check the text first: nothing confidential should be built into a .docx, even briefly.
+    # A document left under an older name doesn't stop the build that replaces it.
     report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
-                                      job["source_key"], job["source_id"])
+                                      job["source_key"], job["source_id"], rebuilding=True)
     if report["ok"]:
         token = file_token(job["company"])
         prefix, author = file_prefix(cfg), cfg["candidate"]["name"]
@@ -212,6 +252,10 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             report["ok"] = False
             report["errors"].append(f"Build failed: making the documents took over {BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
         else:
+            moved = _put_aside(folder, report.get("superseded") or [], (f"{prefix}_Resume_{token}", f"{prefix}_Cover_Letter_{token}"))
+            if moved:
+                log_event(conn, job_id, "superseded", f"Built under the new name, so the documents under the old one went into "
+                          f"{checks.SUPERSEDED_FOLDER}/: {', '.join(moved)}.")
             # Page counts only exist once the PDFs do.
             report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                               job["source_key"], job["source_id"])

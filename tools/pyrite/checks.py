@@ -472,14 +472,27 @@ LEADING_CITATIONS = re.compile(r"(?:[ \t]*\[#[a-z0-9][a-z0-9-]{0,40}\])+[ \t]*")
 # value, below, since "Ran 2017 automated tests" is a count (#286).
 UNCITED_KINDS = ("date", "day")
 YEAR_NUMBER = re.compile(r"(?<![\d,.$€£])(?:19\d{2}|20\d{2}|2100)(?![\d%×]|[,.]\d)")
-# The words a year follows: "in 2017", "since 2017", "Jun 2017", "fall 2019".
+# The words a year follows: "in 2017", "since 2017", "Jun 2017", "fall 2019", "mid-2017", "graduated 2012".
 YEAR_LEADS = {
     "in", "since", "from", "until", "till", "through", "thru", "by", "of", "during", "between", "before", "after",
     "circa", "c", "ca", "early", "mid", "late", "around", "year", "fy", "spring", "summer", "fall", "autumn", "winter",
     "q1", "q2", "q3", "q4", "h1", "h2", "class", "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may",
     "jun", "june", "jul", "july", "aug", "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec",
-    "december",
+    "december", "pre", "post", "graduated", "graduating", "founded", "established", "est", "joined",
 }
+# "Of" leads a year only after a word for part of a time: "the end of 2017", "most of 2019". "A fleet of 2017" is a count.
+OF_TIME = {
+    "end", "start", "beginning", "middle", "close", "rest", "remainder", "part", "most", "much", "all", "some", "half",
+    "quarter", "year", "months", "spring", "summer", "fall", "autumn", "winter", "class", "jan", "january", "feb",
+    "february", "mar", "march", "apr", "april", "may", "jun", "june", "jul", "july", "aug", "august", "sep", "sept",
+    "september", "oct", "october", "nov", "november", "dec", "december",
+}
+# "The 2020 robot launch" names a year; "the 2017 tests" counts them, so "the" and its kind lead a year only when no
+# plural follows before the phrase ends.
+YEAR_DETERMINERS = {"the", "its", "our", "my", "their", "his", "her"}
+# A change in an amount: "grew the fleet by 2017" or "(2017)" after one is how much, not when.
+CHANGED = re.compile(r"\b(?:grew|grow|cut|reduc|increas|rais|improv|expand|shr[aiu]nk|drop|rose|rise|fell|boost|lower"
+                     r"|decreas|doubl|tripl|shorten|sped|speed|trim|slash|added|adding)\w*", re.I)
 # A year after one of those is still a count when a word it counts follows: "a fleet of 2017 robots". These may follow.
 YEAR_FOLLOWERS = {
     "and", "or", "to", "through", "until", "till", "when", "while", "we", "i", "the", "a", "an", "as", "at", "on", "for",
@@ -487,28 +500,71 @@ YEAR_FOLLOWERS = {
     "where", "alone", "is", "was", "were", "had", "has", "have",
 }
 # What may join one year to the next in a list or range: "2017 – 2020", "2017, 2020 and 2023", "2017 to 2020".
-YEAR_JOIN = re.compile(r"\s*(?:[–—‐‑-]|,|/|&|and|or|to|through|,\s*and|,\s*or)\s*$", re.I)
-YEAR_RANGE_AFTER = re.compile(r"\s*[–—‐‑-]\s*(?:(?:19|20)\d\d|present|now|current|today)\b", re.I)
+YEAR_JOIN = re.compile(r"\s*(?:[–—‐‑-]|,|/|&|and|or|to|through|thru|until|till|,\s*and|,\s*or)\s*$", re.I)
+YEAR_RANGE = re.compile(r"\s*(?:[–—‐‑-]|to|through|thru|until|till)\s*$", re.I)
+YEAR_RANGE_AFTER = re.compile(r"\s*(?:[–—‐‑-]\s*|\s(?:to|through|thru|until|till)\s+)(?:present|now|current|today)\b", re.I)
 # A year standing alone as a part of a line: "B.S., Computer Engineering, 2012", "(2017)", "2017: joined the team".
 YEAR_FIELD_BEFORE = re.compile(r"(?:^|[,(|·•]\s*|^\s*(?:[-+~=]\s+)?(?:\*\*)?)$")
 YEAR_FIELD_AFTER = re.compile(r"^(?:\*\*)?\s*(?:$|[),|·•;:]|\.(?:\s|$))")
+# Or ending a line after a degree or a school's name in capitals: "B.S. Computer Engineering 2012". Any other name
+# could be a label for a count, as in "Robot Fleet 2017".
+YEAR_AFTER_NAME = re.compile(r"\b[A-Z][\w.&'’]*\s+$")
+SCHOOLING = re.compile(r"(?:\b|^)(?:[BM]\.?[AS]\.?|B\.?Sc|M\.?Sc|B\.?Eng|M\.?Eng|Ph\.?D|MBA|Bachelor\w*|Master\w*|Doctor\w*"
+                       r"|Degree|Diploma|Certificat\w*|University|College|Institute|School|Academy)(?:\b|$)")
+
+
+def _counted(after: str) -> bool:
+    """Whether a word that counts something follows a number: "2017 robots". A word that may follow a year doesn't."""
+    follower = re.match(r"\s*([a-z][\w'’]*)", after)
+    return follower is not None and follower.group(1) not in YEAR_FOLLOWERS
+
+
+def _named_year(before: str, after: str) -> bool:
+    """Whether "the" or its kind before a number opens a phrase it dates, as in "the 2020 robot launch": no plural in
+    the words after it, so they aren't what it counts, as in "the 2017 automated tests"."""
+    lead = re.search(r"([^\W\d_]+)\s+$", before)
+    phrase = re.match(r"(?:\s+[a-z][\w'’-]*){1,4}", after)
+    return lead is not None and lead.group(1).lower() in YEAR_DETERMINERS and phrase is not None \
+        and not any(w.endswith("s") for w in phrase.group(0).split())
+
+
+def _led(before: str) -> bool:
+    """Whether the words before a number make it a year: "in 2017", "mid-2017", "the end of 2017"."""
+    lead = re.search(r"([^\W\d_]+)[.-]?\s*$", before)
+    if lead is None:
+        return False
+    word = lead.group(1).lower()
+    if word not in YEAR_LEADS:
+        return False
+    if word == "of":
+        noun = re.search(r"([^\W\d_]+)\s+of\s*$", before, re.I)
+        return noun is not None and noun.group(1).lower() in OF_TIME
+    return not (word == "by" and CHANGED.search(re.split(r"[;:,(]", before)[-1]))
 
 
 def _years(text: str) -> Iterator[re.Match[str]]:
     """The numbers from 1900 to 2100 in text that read as years by where they stand, not by their value alone: after
-    "in", "since" or a month, in a range or list of years, or alone as a part of a line. "Ran 2017 tests" is a count."""
-    last_end = -1
-    for found in YEAR_NUMBER.finditer(text):
-        before, after = text[:found.start()], text[found.end():]
-        lead = re.search(r"([^\W\d_]+)\.?\s*$", before)
-        follower = re.match(r"\s*([a-z][\w'’]*)", after)
-        year = (lead is not None and lead.group(1).lower() in YEAR_LEADS and (not follower or follower.group(1) in YEAR_FOLLOWERS)) \
-            or (last_end >= 0 and bool(YEAR_JOIN.fullmatch(text[last_end:found.start()]))) \
-            or bool(YEAR_RANGE_AFTER.match(after)) \
-            or (bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
-        if year:
-            last_end = found.end()
-            yield found
+    "in", "since" or a month, in a range or list of years, or alone as a part of a line. "Ran 2017 tests" is a count,
+    and so is a range or list a counted word follows, as in "ran 2017–2020 automated tests" (#336)."""
+    found = list(YEAR_NUMBER.finditer(text))
+    runs: list[list[re.Match[str]]] = []
+    for match in found:
+        if runs and YEAR_JOIN.fullmatch(text[runs[-1][-1].end():match.start()]):
+            runs[-1].append(match)
+        else:
+            runs.append([match])
+    for run in runs:
+        first, last = run[0], run[-1]
+        before, after = text[:first.start()], text[last.end():]
+        ranged = len(run) > 1 and any(YEAR_RANGE.fullmatch(text[a.end():b.start()]) for a, b in zip(run, run[1:], strict=False))
+        field = bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after))
+        clause = re.split(r"[;:.!?]\s", before)[-1]
+        if field and before.rstrip().endswith("(") and CHANGED.search(clause):
+            field = False  # "Grew the fleet (2017)" says by how much.
+        year = _led(before) or ranged or bool(YEAR_RANGE_AFTER.match(after)) or field \
+            or (bool(YEAR_AFTER_NAME.search(before)) and bool(SCHOOLING.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
+        if (year and not _counted(after)) or (len(run) == 1 and _named_year(before, after)):
+            yield from run
 
 
 def _without_dates(text: str) -> str:
@@ -538,6 +594,60 @@ def unsupported_text(cfg: dict[str, Any], facts: str | None = None) -> str:
     return "\n".join(dict.fromkeys(line for text in texts for line in unsupported_claims(text)))
 
 
+# A claim negated within a word, as in "No field failures went unreproduced", is affirmed by the negative before it.
+# So is one compared with an amount: "never reproduced fewer than 212" claims 212 or more.
+FUSED_NEGATIVE = re.compile(r"\b(?:un|non-?)[a-z]{3,}(?:ed|ible|able)\b|\b(?:fewer|less|more|greater)\s+than\b"
+                            r"|\bat\s+(?:least|most)\b", re.I)
+
+
+def denials(text: str, disclaimed: list[str], label: str) -> tuple[list[str], list[str]]:
+    """The denials that deny, and an error for each that negates twice and so makes its claim: "No field failures went
+    unreproduced" says every one was (#326). The claim's words are read whole, since a pattern may end inside one."""
+    errors, kept = [], []
+    for span in disclaimed:
+        found = re.search(re.escape(span) + r"\w*", text)
+        if found and FUSED_NEGATIVE.search(found.group(0)):
+            line = text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0].strip()
+            message = (f"{label} makes an unsupported claim: {line[:140]!r}. A negative before a negated word, or before a "
+                       "comparison such as \"fewer than\", affirms it.")
+            if message not in errors:
+                errors.append(message)
+        else:
+            kept.append(span)
+    return errors, kept
+
+
+def denied_line(span: str, patterns: list[str], lines: list[str]) -> str:
+    """The lines under "Unsupported" that a denial denies: each that a pattern matching the denial matches too. A
+    pattern about a percentage needs one, so each line is also tried with one on either side, as unenforced_claims
+    does. A line about something else isn't what the denial is about, so its numbers aren't the denial's to use."""
+    matching = []
+    for pattern in patterns:
+        try:
+            compiled = re.compile(pattern, re.I)
+        except re.error:
+            continue
+        if compiled.search(span):
+            matching.append(compiled)
+    return "\n".join(line for line in lines if any(p.search(text) for p in matching for text in (line, f"50% {line} 50%")))
+
+
+def denial_errors(label: str, denied: list[tuple[str, str]], patterns: list[str], unsupported: str, also: str = "") -> list[str]:
+    """Each number a denial uses that the line it denies doesn't hold. A denial cites nothing for the claim it denies,
+    so its numbers can only be that claim's: one borrowed from another fact, cited or not, or from another line under
+    "Unsupported", would let a misread denial hide its claim (#284, #326). `denied` holds each denial as written and as
+    its numbers are read. `also` is text a denial may use too, such as a brief's posting."""
+    errors: list[str] = []
+    lines = unsupported.splitlines()
+    for span, read in denied:
+        held = f"{denied_line(span, patterns, lines)}\n{also}"
+        for error in number_errors(label, read, held, f"in its denial of {span.strip()[:80]!r} that the line it denies "
+                                   "under \"Unsupported\" doesn't hold"):
+            if error not in errors:
+                errors.append(error + ". A denial may use only the numbers of what it denies.")
+    return errors
+
+
 def fact_bank(cfg: dict[str, Any]) -> str:
     """The fact bank's own text, ids and all, when it's an approved source."""
     return _source_text(FACTS_FILE) if FACTS_FILE in cfg["guard"]["approved_sources"] else ""
@@ -564,16 +674,12 @@ def _sentences(line: str) -> list[str]:
     return parts
 
 
-def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str],
-                   denied: list[tuple[str, str]] | None = None, unsupported: str = "") -> list[str]:
+def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str]) -> list[str]:
     """Each number a sentence uses that no fact it cites holds (#210). Only once the fact bank gives its facts ids:
     until then, as before, a number anywhere in your sources approves it anywhere. Headings, the contact line and
     the headline aren't claims of a measurement, and neither are dates and years. `set_aside_text` takes out of a
-    sentence what the other checks set aside, such as the job's title, a letter's requisition and a denial.
-
-    `denied` holds each denial as written and as its numbers are read. A denial cites nothing for the claim it denies,
-    so `unsupported`, the lines your sources list under "Unsupported", holds its numbers as a cited fact would, but a
-    number from anywhere else in it needs a citation like any other (#284)."""
+    sentence what the other checks set aside, such as the job's title, a letter's requisition and a denial. A denial's
+    own numbers are held to the line it denies, by denial_errors, whatever the sentence cites (#326)."""
     ids = binding.fact_ids(facts)
     if not ids:
         return []
@@ -591,9 +697,6 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
             errors += [f"{label} cites [#{name}], but no fact in {FACTS_FILE} has that id: {quoted!r}" for name in unknown]
             held = [ids[name] for name in cited if name in ids]
             found = binding.unbound(plain, held)
-            for written, read in denied or []:
-                if written in without_citations(sentence):
-                    found += binding.unbound(_without_dates(read), [*held, unsupported])
             if not found:
                 continue
             values = ", ".join(dict.fromkeys(item.text.strip() for item in found))
@@ -649,6 +752,8 @@ def check_text(
     # Unsupported claims, unless the sentence disclaims them before naming them.
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], label)
     errors += unsupported
+    twice, disclaimed = denials(text, disclaimed, label)
+    errors += [error for error in twice if error not in errors]
 
     if contact_line is None:
         contact_line = next((row for row in sources.splitlines() if row.startswith("@ ")), None)
@@ -713,19 +818,14 @@ def check_text(
             sentence = sentence.replace(span, " ")
         return sentence
     # A denial is set aside from the claims check, but not its numbers: a misread denial would otherwise hide both the
-    # claim and its number (#284). It may use what the lines under "Unsupported" hold, since those are what it denies.
+    # claim and its number (#284). It may use only what the line under "Unsupported" it denies holds (#326).
     denied = [(span, set_aside_text(span, denials=False)) for span in dict.fromkeys(disclaimed)]
-    unsupported_lines = unsupported_text(cfg, facts)
-    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text,
-                             denied, unsupported_lines)
+    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text)
 
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
     errors += number_errors(label, body, without_contact(sources), "not in the fact bank")
-    for error in number_errors(label, "\n".join(read for _span, read in denied),
-                               f"{without_contact(sources)}\n{unsupported_lines}", "not in the fact bank"):
-        if error not in errors:
-            errors.append(error)
+    errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
 
     # Specialist terms need a source. A resume can't name a skill you've never claimed, and a title
     # from a job board is no source: on a resume only the exact title was set aside above. A letter
@@ -755,6 +855,9 @@ def check_text(
         else:
             warnings.append(message)
     warnings += wording_warnings(body, kind, label)
+    if kind == "answer":
+        # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
+        errors += prose_role_errors(titled, cfg, record, company, title)
     return errors, warnings
 
 
@@ -1405,6 +1508,8 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
             errors.append(confidential("Brief", match, where))
 
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], "Brief")
+    twice, disclaimed = denials(text, disclaimed, "Brief")
+    unsupported += twice
     errors += unsupported
 
     body = set_aside(set_aside(text, company), title)
@@ -1420,11 +1525,9 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
 
     known = without_contact(sources) + "\n" + posting
     errors += number_errors("Brief", body, known, "that aren't in the fact bank or the posting")
-    # A denial's numbers still need a source, or the lines under "Unsupported" it denies (#284).
-    denials = "\n".join(set_aside(set_aside(span, company), title) for span in dict.fromkeys(disclaimed))
-    for error in number_errors("Brief", denials, f"{known}\n{unsupported_text(cfg)}", "that aren't in the fact bank or the posting"):
-        if error not in errors:
-            errors.append(error)
+    # A denial's numbers are the line under "Unsupported" it denies, or the posting's (#284, #326).
+    denied = [(span, set_aside(set_aside(span, company), title)) for span in dict.fromkeys(disclaimed)]
+    errors += denial_errors("Brief", denied, guard["unsupported"], unsupported_text(cfg), posting)
 
     # A term from the posting alone is a requirement, not something you can claim.
     plain = "\n".join(_clean_markup(line) for line in body.splitlines())
@@ -1470,9 +1573,11 @@ def _role_headings(doc: str) -> set[str]:
     return {row.strip() for row in doc.splitlines() if row.strip().startswith(("### ", "#### "))}
 
 
-def role_errors(text: str, reference: str) -> list[str]:
+def role_errors(text: str, reference: str, company: str = "", target: str = "") -> list[str]:
     """The employers, titles and dates a resume or letter prints that the heading source doesn't hold as written. The
-    builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282)."""
+    builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282). `company`
+    and `target` are the employer and title applied for: a letter may name that title at that company, as what it's
+    applying for, but at no employer on record, and gives no other title at an employer the record doesn't have (#324)."""
     errors: list[str] = []
     text, reference = printed(text), printed(reference)
     approved = _role_headings(reference)
@@ -1489,21 +1594,34 @@ def role_errors(text: str, reference: str) -> list[str]:
     # to belong to one role on record: its title, place and dates, and its employer's name.
     held = _held_roles(reference)
     roles = _record_roles(reference)
+    dates = _record_dates(reference)
     for row in text.splitlines():
         line = row.strip()
         fields = _role_line(line, set(roles))
         if fields is not None:
-            if not any(fields <= role for role in held):
-                errors.append(f"Employer, title or dates differ from your record: {line!r}")
+            if not any(_comparable(fields) <= role for role in held):
+                errors.append(f"Employer, title or dates differ from your record: {line!r}"
+                              f"{_dates_wrong(line, roles, dates) or ''}")
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
         if line.startswith(("@", "### ", "#### ")):
             continue
-        paired = _mispaired(line, roles)
+        paired = _mispaired(line, roles, target)
         if paired:
             errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {paired[0]!r} at "
                           f"{paired[1]!r}, which your record doesn't hold.")
+            continue
+        elsewhere = _held_elsewhere(line, roles, company, target)
+        if elsewhere:
+            errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {elsewhere[0]!r} at "
+                          f"{elsewhere[1]!r}, which isn't an employer on your record{elsewhere[2]}.")
+            continue
+        # And the dates it gives that role, however they're written: "since 2017", "2017 onward", "from 2017 to 2026" (#337).
+        for sentence in _sentences(line):
+            wrong = _dates_wrong(sentence, roles, dates)
+            if wrong:
+                errors.append(f"Employer, title or dates differ from your record: {sentence.strip()[:160]!r}{wrong}")
     return errors
 
 
@@ -1597,29 +1715,61 @@ def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone})(?!\w)")
 
 
-def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> tuple[str, str] | None:
+# An employer named right after a title: "Senior Firmware Engineer at Globex Automation".
+TITLE_AT = re.compile(r"\s*,?\s+at\s+(?:the\s+)?([A-Z][\w&'’.-]*(?:[ \t]+(?:[A-Z][\w&'’.-]*|of|and|&|de|du|la|von|van))*)")
+
+
+def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company: str, target: str) -> tuple[str, str, str] | None:
+    """A title the line gives as held at an employer the record doesn't have, as (title, employer, what it is), or
+    None: "I was Senior Firmware Engineer at Globex Automation". The job's title at the company applied to is the
+    application itself. A title the record doesn't hold at all is title_errors' to report, unless it's the job's own,
+    which a letter may name freely."""
+    every = {key for keys in roles.values() for key in keys}
+    aim = _title_key(_title_line(target).split()) if target.strip() else None
+    text = _title_line(line)
+    applied = _company_named(company, set()) if company.strip() else None
+    for phrase, key, _before, start in _title_spans(text):
+        named = TITLE_AT.match(text, start + len(phrase))
+        if not named or not (_held(key, every) or key == aim):
+            continue
+        employer = named.group(1).rstrip(".")
+        if any(_employer_named(known, list(roles)).match(employer) for known in roles):
+            continue  # One on record, which _mispaired judges.
+        if applied is not None and applied.match(employer):
+            if key == aim:
+                continue
+            return phrase, employer, ", but the company you're applying to"
+        return phrase, employer, ""
+    return None
+
+
+def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]], target: str = "") -> tuple[str, str] | None:
     """A title a line names beside an employer on record that held no such role, as (title, employer as written), or
     None. Each title is paired with the employer named nearest it, so "Before Northbridge Robotics, I was an Embedded
     Software Engineer at Lakeshore Instruments" pairs the title with Lakeshore. A title the record doesn't hold at all is
     title_errors' to report."""
+    every = {key for keys in roles.values() for key in keys}
+    # The job's own title, which a letter may name, isn't held at an employer on record unless the record says so.
+    aim = _title_key(_title_line(target).split()) if target.strip() else None
+    for phrase, key, near in _paired(line, roles):
+        if near is not None and (_held(key, every) or key == aim) and not _held(key, set(roles[near[2]])):
+            return phrase, near[3]
+    return None
+
+
+def _paired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> list[tuple[str, tuple[str, ...], tuple[int, int, str, str] | None]]:
+    """Each title a line names, with the employer on record named nearest it, as (start, end, employer, as written),
+    or None when it names none."""
     if not roles:
-        return None
+        return []
     text = _title_line(line)
     titles = [(phrase, key, start, start + len(phrase)) for phrase, key, _before, start in _title_spans(text)]
-    every = {key for keys in roles.values() for key in keys}
     mentions = [(found.start(), found.end(), employer, found.group(0))
                 for employer in roles if roles[employer]
                 for found in _employer_named(employer, list(roles)).finditer(text)
                 if not any(start < found.end() and found.start() < end for _p, _k, start, end in titles)]
-    if not mentions:
-        return None
-    for phrase, key, start, end in titles:
-        if not _held(key, every):
-            continue
-        near = min(mentions, key=lambda m: max(m[0] - end, start - m[1], 0))
-        if not _held(key, set(roles[near[2]])):
-            return phrase, near[3]
-    return None
+    return [(phrase, key, min(mentions, key=lambda m: max(m[0] - end, start - m[1], 0)) if mentions else None)
+            for phrase, key, start, end in titles]
 
 
 def _held_roles(reference: str) -> list[set[str]]:
@@ -1634,10 +1784,119 @@ def _held_roles(reference: str) -> list[set[str]]:
         elif line.startswith("### "):
             fields = _role_fields(line)
             employer = fields[0] if fields else None
-            held.append(set(fields))
+            held.append(_comparable(set(fields), years=True))
         elif line.startswith("#### "):
-            held.append(set(_role_fields(line)) | ({employer} if employer else set()))
+            held.append(_comparable(set(_role_fields(line)) | ({employer} if employer else set()), years=True))
     return held
+
+
+# A US state's name as its postal abbreviation, so "Madison, Wisconsin" is the record's "Madison, WI".
+STATES = dict(zip((
+    "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia",
+    "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine", "maryland",
+    "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire",
+    "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania",
+    "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia", "washington",
+    "west virginia", "wisconsin", "wyoming", "district of columbia"), (
+    "al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga", "hi", "id", "il", "in", "ia", "ks", "ky", "la", "me", "md",
+    "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj", "nm", "ny", "nc", "nd", "oh", "ok", "or", "pa", "ri", "sc",
+    "sd", "tn", "tx", "ut", "vt", "va", "wa", "wv", "wi", "wy", "dc"), strict=True))
+_PRESENT = r"present|now|current|today"
+ROLE_RANGE = re.compile(rf"(?:({_MONTH})\.?\s+)?({_YEAR})\s*–\s*(?:(?:({_MONTH})\.?\s+)?({_YEAR})|({_PRESENT}))\b", re.I)
+# A start with no end: "since 2017", "from 2017", "2017 onward". "From 2019 on the bench" isn't one.
+ROLE_SINCE = re.compile(
+    rf"\b(?:since|starting(?:\s+in)?)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)"
+    rf"|\bfrom\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)(?=\s*(?:$|[.,;:)]|on\s*(?:$|[.,;:)])|onwards?\b|forward\b))"
+    rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s+(?:onwards?|forward|on(?=\s*(?:$|[.,;:)])))", re.I)
+
+
+# How far from a role's title or employer, in characters, a date can stand and still be that role's.
+ROLE_DATE_REACH = 25
+
+
+def _comparable(fields: set[str], years: bool = False) -> set[str]:
+    """A role line's parts as compared: "Sr." read as Senior, a state's name as its abbreviation, and, with `years`, a
+    date range on record given also as its years alone, since "2012 – 2017" says no more than "Aug 2012 – Jun 2017"."""
+    out = set()
+    for field in fields:
+        field = re.sub(r"\b(sr|jr|mgr)\b\.?", lambda m: TITLE_ABBREVIATIONS[m.group(1)], field)
+        out.add(STATES.get(field, field))
+        found = ROLE_RANGE.fullmatch(field) if years else None
+        if found:
+            out.add(f"{found.group(2)}–{found.group(4) or found.group(5).lower()}")
+    return out
+
+
+def _record_dates(reference: str) -> list[tuple[str, tuple[str, ...], str]]:
+    """Each role on record as (its employer in lowercase, its title's key, its dates as the heading writes them)."""
+    dated: list[tuple[str, tuple[str, ...], str]] = []
+    employer: str | None = None
+    for row in reference.splitlines():
+        line = row.strip()
+        if line.startswith("## "):
+            employer = None
+        elif line.startswith("### "):
+            fields = _role_fields(line)
+            employer = fields[0] if fields else None
+        elif line.startswith("#### ") and employer:
+            parts = _role_parts(line)
+            when = next((part for part in parts if ROLE_RANGE.fullmatch(part)), None)
+            if when:
+                dated.append((employer, _title_key(_title_line(line.removeprefix("#### ")).split("|")[0].split()), when))
+    return dated
+
+
+def _same_date(month: str | None, year: str, record_month: str | None, record_year: str) -> bool:
+    """Whether a date written, its month optional, is the record's."""
+    return year == record_year and (not month or not record_month or month[:3].lower() == record_month[:3].lower())
+
+
+def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list[tuple[str, tuple[str, ...], str]]) -> str | None:
+    """What's wrong with the dates a line gives the one role it names, as the end of a sentence saying so, or None.
+    The role is the title the line names at the employer named nearest it, or with no employer named, the one role on
+    record with that title. A line naming two titles, or a title more than one role fits, isn't read for dates."""
+    every = {key for keys in roles.values() for key in keys}
+    # A title is found once by its capitals and again by its rank, so each is counted once.
+    named = list(dict.fromkeys((key, near) for _phrase, key, near in _paired(line, roles) if _held(key, every)))
+    if len(named) != 1:
+        return None
+    key, near = named[0]
+    fits = [(employer, title, when) for employer, title, when in dates
+            if (near is None or employer == near[2]) and _held(key, {title})]
+    if len(fits) != 1:
+        return None
+    employer, _title, when = fits[0]
+    record = ROLE_RANGE.fullmatch(when)
+    if record is None:
+        return None
+    start_month, start_year, end_month, end_year, ongoing = record.groups()
+    text = _role_text(line)
+    title = next(phrase for phrase, key_, _near in _paired(line, roles) if key_ == key)
+    # A date gives this role only when it stands beside it, by its title or employer, and no nearer another employer:
+    # "..., after Lakeshore Instruments from 2012 to 2017" and "firmware my old team wrote 2012 – 2017" give it none.
+    others = [m for other in roles if other != employer for m in _employer_named(other, list(roles)).finditer(text)]
+    own = list(re.finditer(r"\W+".join(re.escape(word) for word in title.split()), text, re.I))
+    if near is not None:
+        own += list(_employer_named(employer, list(roles)).finditer(text))
+
+    def ours(found: re.Match[str]) -> bool:
+        apart = lambda m: max(m.start() - found.end(), found.start() - m.end(), 0)
+        closest = min(map(apart, own), default=ROLE_DATE_REACH + 1)
+        return closest <= ROLE_DATE_REACH and (not others or closest <= min(map(apart, others)))
+    wrong = []
+    for found in (found for found in ROLE_RANGE.finditer(text) if ours(found)):
+        month, year, to_month, to_year, now = found.groups()
+        end_right = (bool(now) and bool(ongoing)) if now or ongoing else _same_date(to_month, to_year, end_month, end_year or "")
+        if not (_same_date(month, year, start_month, start_year) and end_right):
+            wrong.append(found.group(0))
+    for found in (found for found in ROLE_SINCE.finditer(text) if ours(found)):
+        month, year = next((found.group(i), found.group(i + 1)) for i in (1, 3, 5) if found.group(i + 1))
+        if not _same_date(month, year, start_month, start_year):
+            wrong.append(found.group(0))
+    if not wrong:
+        return None
+    return (f" gives {', '.join(repr(' '.join(w.replace('–', ' – ').split())) for w in wrong)} for {title} at {employer.title()}, which your "
+            f"record has as {when.replace('–', ' – ')}.")
 
 
 def _employers(doc: str) -> dict[str, str | None]:
@@ -1781,6 +2040,13 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
     return {"pct": pct, "covered": covered, "missing": missing}
 
 
+def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None, company: str = "", title: str = "") -> list[str]:
+    """The roles a letter or an answer gives, held to the record as a resume's are. Either has no timeline to keep
+    whole, and with no heading source a resume is blocked for it already."""
+    reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
+    return role_errors(text, reference, company, title) if reference is not None else []
+
+
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
                  title: str, posting: str = "", source_key: str = "", source_id: str = "",
                  terms_out: list[str] | None = None) -> dict[str, tuple[list[str], list[str]]]:
@@ -1800,8 +2066,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
-        reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
-        found["cover-letter.md"] = (errors + (role_errors(letter, reference) if reference is not None else []), warnings)
+        found["cover-letter.md"] = (errors + prose_role_errors(letter, cfg, heading_source, company, title), warnings)
     return found
 
 
@@ -1835,9 +2100,39 @@ def locate(text: str, errors: list[str]) -> list[dict[str, Any]]:
     return [{"line": number, "errors": found} for number, found in sorted(marks.items()) if found]
 
 
+def old_names(folder: Path, cfg: dict[str, Any], company: str) -> list[Path]:
+    """The documents in a folder named as finish once named this job's, before the company's name or the candidate's
+    changed, and not as it names them now. Finish builds under the new name, so nothing rebuilds or checks these (#316).
+    Without the company the job has on record, the name finish gives is unknown, so none is called old."""
+    from .pipeline import file_prefix, file_token
+    if not company.strip():
+        return []
+    named = {f"{file_prefix(cfg)}_{kind}_{file_token(company)}" for kind in ("Resume", "Cover_Letter")}
+    return [path for path in sorted(folder.iterdir()) if path.is_file() and _built(path) and SENT_BUILD.search(path.stem)
+            and path.stem not in named and not (LETTER_DOCUMENT in path.name and not (folder / "cover-letter.md").exists())]
+
+
+# Where finish puts a document it built under an older name, when it builds the new one. Pyrite never deletes your
+# documents unasked, so the old one is kept, out of the way of the pass.
+SUPERSEDED_FOLDER = "superseded"
+
+
+def unfixable(report: dict[str, Any]) -> bool:
+    """Whether what a check found is something no rewrite of the drafts can fix, so that asking Claude again would only
+    use up tries: a build that failed, or a document left under an older name."""
+    return bool(report.get("old_names")) or any(error.startswith("Build failed") for error in report.get("errors") or [])
+
+
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
-                      source_key: str = "", source_id: str = "") -> dict[str, Any]:
+                      source_key: str = "", source_id: str = "", names: bool = True,
+                      rebuilding: bool = False) -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
+
+    `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
+    document under any other name is one left from before a change. It isn't for a folder named by path, or a job
+    you've applied to, whose documents are the record of what went. `rebuilding` is finish's check before it builds:
+    a document under an older name doesn't block it then, since finish puts it aside once the new one is built, and the
+    report lists it under `superseded` for that. Otherwise it blocks, listed under `old_names`.
 
     A pass records, under `checked` and `checked_sources`, a hash of the bytes this check read: each draft and built
     document, and each source it was judged against. Hashing a second read instead would let a file saved in between
@@ -1877,12 +2172,17 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         warnings.append("notes.md is missing.")
 
     # Finish names what it builds after the candidate and the company. A document under any other name, left from
-    # before either changed, is rebuilt and checked by nothing, so it isn't sealed into the pass (#316).
-    from .pipeline import file_prefix, file_token
-    named = {f"{file_prefix(cfg)}_{kind}_{file_token(company)}" for kind in ("Resume", "Cover_Letter")}
+    # before either changed, is rebuilt and checked by nothing, so it isn't sealed into the pass (#316). Once sent,
+    # the folder is a record, and what it holds was named when it went.
+    stale = old_names(folder, cfg, company) if names and not sent_copies(folder) else []
     # The built documents are hashed here, before their page counts are read, rather than after the verdict.
     for path in sorted(folder.iterdir()):
-        if path.is_file() and _built(path):
+        if path in stale:
+            if not rebuilding:
+                errors.append(f"{path.name} was built under an older name, before the company's name or yours changed, "
+                              "so nothing checks it now. Check again on the dashboard, or `pyrite finish`, rebuilds this "
+                              f"job's documents under the new name and moves this one into {SUPERSEDED_FOLDER}/.")
+        elif path.is_file() and _built(path):
             try:
                 checked[path.name] = seal.digest(path.read_bytes())
             except OSError as exc:
@@ -1892,12 +2192,11 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             if LETTER_DOCUMENT in path.name and "cover-letter.md" not in drafts:
                 errors.append(f"{path.name} was built from a cover-letter.md that isn't here any more, so the assay can't "
                               "vouch for it. Delete it, or put the letter back.")
-            elif SENT_BUILD.search(path.stem) and path.stem not in named:
-                errors.append(f"{path.name} isn't named as finish names this job's documents now, "
-                              f"{' or '.join(sorted(named))}, so nothing rebuilds or checks it. Delete it.")
 
     guard = cfg["guard"]
-    for pdf in folder.glob("*.pdf"):
+    for pdf in sorted(folder.glob("*.pdf")):
+        if pdf in stale:
+            continue
         pages = _pages(pdf)
         is_letter = "Cover_Letter" in pdf.name
         limit = guard["max_letter_pages"] if is_letter else guard["max_resume_pages"]
@@ -1915,6 +2214,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter}
     if blocked_terms:
         report["blocked_terms"] = blocked_terms
+    if stale:
+        # Under its own key while finish rebuilds, since then they're its to put aside, not something the check found.
+        report["superseded" if rebuilding else "old_names"] = [path.name for path in stale]
     if report["ok"]:
         # What exactly passed, so a later change to any of it shows on the dashboard.
         report["checked"] = checked

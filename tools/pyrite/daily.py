@@ -233,8 +233,8 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         if report["ok"]:
             polish(conn, cfg, job_id, folder, cmd, report, deadline, profile, say)
             return True
-        if any(error.startswith("Build failed") for error in report["errors"]):
-            return False  # Not something a rewrite can fix.
+        if checks.unfixable(report):
+            return False  # Not something a rewrite can fix, such as a failed build.
         feedback = "\n".join(f"- {error}" for error in report["errors"])
     return False
 
