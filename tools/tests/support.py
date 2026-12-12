@@ -103,6 +103,8 @@ WI\tMilwaukee city\t43.0642\t-87.9673
 IL\tRockford city\t42.2597\t-89.0641
 IL\tChicago city\t41.8376\t-87.6818
 IL\tSpringfield city\t39.7911\t-89.6446
+DE\tWilmington city\t39.7415\t-75.5413
+IN\tIndianapolis city (balance)\t39.7771\t-86.1458
 AL\tMadison city\t34.7108\t-86.7449
 NY\tNew York city\t40.6635\t-73.9387
 DC\tWashington city\t38.9047\t-77.0163

@@ -32,6 +32,48 @@ _NUMBERED = re.compile(r"\b(\d{1,2})([/.-])(\d{1,2})\2(20\d\d)\b")
 _DAY_FIRST_MONEY = re.compile(r"[€£]|\b(?:EUR|GBP)\b")
 # Places abroad that write dates month first as the US does, or as often that way as the other.
 _MONTH_FIRST_ABROAD = re.compile(r"\b(?:canada|canadian|toronto|vancouver|montreal|ontario|philippines)\b", re.I)
+# A place's country, written as its two-letter code (ISO 3166), as in "Lyon, FR" or "Remote - NL", with UK and EU as
+# boards write them. NA is left out, since a board means North America by it.
+_COUNTRY_CODES = frozenset("""
+    AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC
+    CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD
+    GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH
+    KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW
+    MX MY MZ NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD
+    SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ
+    VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW UK EU""".split())
+# Codes of places that write dates the US way: the US and its territories, Canada, where both ways are common, and the
+# Philippines.
+_MONTH_FIRST_CODES = frozenset({"US", "CA", "PH", "PR", "GU", "VI", "AS", "MP", "UM", "FM", "MH", "PW"})
+# A place's country written as its name, in English or its own language. Georgia is left to the state, and a country's
+# name that is also a US town's is read as the country only when no state follows it, as in "Lebanon, PA".
+_COUNTRY_NAME = re.compile(
+    r"\b(?:(?P<month>united states|america|canada|philippines|puerto rico|guam)|albania|algeria|andorra|angola"
+    r"|argentina|armenia|australia|austria|österreich|azerbaijan|bahrain|bangladesh|belarus|belgium|belgique|belgië"
+    r"|bolivia|bosnia|botswana|brazil|brasil|bulgaria|cambodia|cameroon|chile|china|colombia|costa rica|croatia|cyprus"
+    r"|czechia|czech republic|denmark|danmark|dominican republic|ecuador|egypt|el salvador|england|estonia|ethiopia"
+    r"|finland|suomi|france|germany|deutschland|ghana|great britain|greece|guatemala|honduras|hong kong|hungary|iceland"
+    r"|india|indonesia|ireland|israel|italy|italia|jamaica|japan|jordan|kazakhstan|kenya|kosovo|kuwait|latvia|lebanon"
+    r"|lithuania|luxembourg|macedonia|malaysia|malta|mauritius|(?<!new\s)mexico|méxico|moldova|monaco|mongolia"
+    r"|montenegro|morocco|mozambique|namibia|nepal|netherlands|nederland|new zealand|nicaragua|nigeria|northern ireland"
+    r"|norway|norge|oman|pakistan|panama|paraguay|peru|poland|polska|portugal|qatar|romania|rwanda|saudi arabia"
+    r"|scotland|senegal|serbia|singapore|slovakia|slovenia|south africa|south korea|korea|spain|españa|espana|sri lanka"
+    r"|sweden|sverige|switzerland|schweiz|suisse|svizzera|taiwan|tanzania|thailand|tunisia|turkey|türkiye|uganda|ukraine"
+    r"|united arab emirates|uae|united kingdom|uruguay|uzbekistan|venezuela|vietnam|viet nam|wales|zambia|zimbabwe"
+    r"|europe|emea|eu)\b", re.I)
+# The parts of a place, as "Berlin", "DE" and "Hybrid" in "Berlin, DE (Hybrid)".
+_PLACE_PARTS = re.compile(r"\s*(?:[,/()\[\]]|\s[-–—]\s|^[-–—]\s|\s[-–—]$)\s*")
+# What says a code that is a US state's too names the country, as DE does Germany: pay in that country's money.
+_COUNTRY_MONEY = {
+    "DE": re.compile(r"€|\bEUR\b"),
+    "IN": re.compile(r"₹|\bINR\b|\bRs\.?\s?\d|\blakhs?\b|\bLPA\b", re.I),
+    "IL": re.compile(r"₪|\b(?:ILS|NIS)\b"),
+    "CO": re.compile(r"\bCOP\b"),
+    "AR": re.compile(r"\bARS\b"),
+    "ID": re.compile(r"\bIDR\b|\bRp\.?\s?\d"),
+}
+# Pay in US dollars: a dollar sign with no country's letters before it, or USD.
+_US_DOLLARS = re.compile(r"(?<![A-Za-z$])\$\s?\d|\bUSD\b")
 # "December 1" and "1 December" with no year after them, as a posting near its closing date often writes them.
 _NO_YEAR = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s*20\d\d)"
                       rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}(?!,?\s*20\d\d)", re.I)
@@ -85,20 +127,76 @@ _OPENING = re.compile(
     r"^(?:the (?:posting|role|job|position)|it|this (?:role|job|posting))\s+(?:requires|asks for|wants|needs|is|says)\s+", re.I)
 
 
-@lru_cache(maxsize=5000)
 def day_first(text: str, place: str = "") -> bool:
     """Whether a posting writes 02/04/2027 for 2 April rather than 4 February. Its place decides first: in the US, or in
     Canada, where both are written, it's the month first, and elsewhere abroad the day. Without a place that says, as
     for a remote role, pay in euros or pounds means the day first. Otherwise it's the US way."""
+    # The Census list's time is part of the answer, as a list downloaded since can place a town it couldn't.
+    return _day_first(text or "", place or "", nearby._stamp("place"))
+
+
+@lru_cache(maxsize=5000)
+def _day_first(text: str, place: str, _places: tuple[str, float]) -> bool:
     if place:
         # Each place a posting lists on its own, so a country code that is also a state's, as in "Berlin, DE", names
         # the country it follows, and a US place anywhere in the list still makes it the US way.
         parts = [part for part in re.split(r"[|;]|\s+or\s+", place) if part.strip()]
-        if any(score.US_MARKER.search(part) or (not score._foreign(part) and nearby.towns_and_states(part)) for part in parts):
+        ways = [_country_way(part, text) for part in parts]
+        if False in ways:
             return False
+        unknown = [part for part, way in zip(parts, ways, strict=True) if way is None]
+        if any(score.US_MARKER.search(part) or (not score._foreign(part) and nearby.towns_and_states(part)) for part in unknown):
+            return False
+        if True in ways:
+            return True
         if score._foreign(place):
             return not _MONTH_FIRST_ABROAD.search(place)
-    return _DAY_FIRST_MONEY.search(text or "") is not None
+    return _DAY_FIRST_MONEY.search(text) is not None
+
+
+def _country_way(place: str, text: str) -> bool | None:
+    """How the country one place names writes its dates: True for day first, False for month first, None when it names
+    no country. The last part that names one decides, so "Lebanon, PA" is in Pennsylvania and "Hamburg, DE, Germany" in
+    Germany. A part may be a US state, a country's code or a country's name."""
+    if score.US_MARKER.search(place):
+        return False
+    for part in reversed([part for part in _PLACE_PARTS.split(place) if part]):
+        part = part.strip(" .-–—")
+        if re.fullmatch(r"[A-Z]{2}", part):
+            if part in _MONTH_FIRST_CODES:
+                return False
+            if part in score.COUNTRY_CODES:
+                return _state_or_country(part, place, text)
+            if part in score.US_STATES:
+                return False
+            if part in _COUNTRY_CODES:
+                return True
+            continue
+        if any(part.lower() == name.lower() for name in score.US_STATES.values()):
+            return False
+        named = _COUNTRY_NAME.search(part)
+        if named:
+            return not named["month"]
+    return None
+
+
+def _state_or_country(code: str, place: str, text: str) -> bool:
+    """Whether a code that is both a US state's and a country's, such as DE, names the country, which writes the day
+    first. A town Pyrite knows abroad, as Berlin, names the country, and a town the Census list has in that state names
+    the state. Otherwise pay in the country's money names the country, and pay in dollars the state. Failing those, a
+    town the Census list doesn't have in that state is abroad, since the list has every town there. A code with no
+    town, as "Remote - DE", or a town before the list is downloaded, is the state, as it always was."""
+    if score._foreign(place):
+        return True
+    towns = [(town, state) for town, state in nearby.towns_and_states(place)
+             if state == code and not score.REMOTE.search(town)]
+    if any(nearby.points(town, state) for town, state in towns):
+        return False
+    if _COUNTRY_MONEY[code].search(text):
+        return True
+    if _US_DOLLARS.search(text):
+        return False
+    return bool(towns) and nearby.have("place")
 
 
 def first_date(text: str, days_first: bool = False) -> date | None:
@@ -143,13 +241,18 @@ def _without_year(text: str, today: date) -> date | None:
     return None
 
 
-# The dashboard reads every job's deadline on each refresh, from text that rarely changes.
-@lru_cache(maxsize=5000)
 def in_posting(description: str, today: date | None = None, place: str = "") -> tuple[str | None, bool]:
     """The closing date a posting states, as an ISO date or None, and whether it's firm rather than a floor. Given
     `today`, a date written without a year is read as the one nearest today. That year is a guess, so once the date
     has gone by it counts as a floor: it never passes on a job by itself. `place`, where the job is, says whether
     02/04/2027 is 2 April or 4 February, as `day_first` reads it."""
+    return _in_posting(description, today, place, nearby._stamp("place"))
+
+
+# The dashboard reads every job's deadline on each refresh, from text that rarely changes. The Census list's time is
+# part of the key, as `day_first` reads it.
+@lru_cache(maxsize=5000)
+def _in_posting(description: str, today: date | None, place: str, _places: tuple[str, float]) -> tuple[str | None, bool]:
     by_day: bool | None = None
     for cue in _CUE.finditer(description or ""):
         after = description[cue.end():cue.end() + _CUE_REACH]
