@@ -83,22 +83,29 @@ _NO_YEAR = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s*20\d\
 # A date without a year is read as the one nearest today, within this many days of it.
 _HALF_YEAR = 183
 
-# What a posting says just before its closing date. The date has to follow within a few words. "No later than" and "by"
-# count only about applying, as "relocate no later than March 1" isn't a closing date. A bare "Deadline:", "Closing:",
-# "Closes:" or "Expiry date:" counts as a label of its own, at the start of a line or a sentence, so "project deadline:
-# April 2" doesn't.
+# What an application is sent as, which ties "submit ... by" or "received no later than" to applying.
+_APPLYING = r"applications?|CVs?|r[eé]sum[eé]s?|cover letters?|candidac(?:y|ies)"
+# What a posting says just before its closing date. The date has to follow within a few words. "No later than", "by"
+# and "must be received by" count only about applying, as "relocate no later than March 1", "submit our 510(k) by June
+# 30" and "invoices must be received by" aren't closing dates. A bare "Deadline:", "Closing:", "Closes:" or "Expiry
+# date:" counts as a label of its own, at the start of a line or a sentence, so "project deadline: April 2" doesn't.
+# "The deadline is" (`loose`) says nothing of what's due, so `_in_posting` asks more of it.
 _CUE = re.compile(
     r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on"
-    r"|closing date|application deadline|deadline (?:to apply|for applications)|\bthe deadline (?:is|will be)\b"
+    r"|closing date|application deadline|deadline (?:to apply|for applications)|(?P<loose>\bthe deadline (?:is|will be)\b)"
     r"|apply (?:by|before)|applications? (?:will )?closes?\b|last (?:date|day) (?:to apply|for applications|for applying)"
     r"|(?:vacancy|vacancies|posting|advert|role|position|job) (?:will )?closes?\b"
     r"|(?:applications?|vacancy|position|role|posting|job)\b[^.\n]{0,20}?\bopen until|accepting applications until"
     r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
-    r"|(?:apply|applications?|submit\w*|received)\b[^.\n]{0,40}?no later than"
-    r"|\bsubmit\b[^.\n]{0,50}?\b(?:by|before)\b|must be (?:received|submitted) (?:by|before)|submissions? (?:will )?close"
+    rf"|\b(?:apply|{_APPLYING})\b[^.\n]{{0,40}}?no later than"
+    rf"|\bsubmit\b[^.\n]{{0,30}}?\b(?:{_APPLYING})\b[^.\n]{{0,30}}?\b(?:by|before)\b"
+    rf"|\b(?:{_APPLYING})\b[^.\n]{{0,30}}?\b(?:received|submitted) (?:by|before)\b|submissions? (?:will )?close"
     r"|posting (?:will )?(?:end|expire)s?",
     re.I | re.M,
 )
+# What says a loose cue is about applying, in its sentence or the one before it.
+_APPLY_WORD = re.compile(rf"\b(?:apply|applying|{_APPLYING})\b", re.I)
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n")
 # Long enough for "will close at 11:59 PM Pacific Standard Time on Monday, November 16, 2026".
 _CUE_REACH = 90
 # Where the words after a cue stop being about it: the end of the sentence, "until the position is filled", or a date
@@ -231,6 +238,12 @@ def first_date(text: str, days_first: bool = False) -> date | None:
     return None
 
 
+def _date_end(text: str) -> int:
+    """Where the first date written in the text ends, with or without its year, or 0 when it has none."""
+    found = [match for pattern in (_ISO, _MONTH_FIRST, _DAY_FIRST, _NUMBERED, _NO_YEAR) if (match := pattern.search(text))]
+    return min(found, key=lambda match: match.start()).end() if found else 0
+
+
 def _without_year(text: str, today: date) -> date | None:
     """The first month and day written with no year, in the year that puts it nearest today."""
     for match in _NO_YEAR.finditer(text):
@@ -270,10 +283,21 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
         when, guessed = first_date(near, by_day), False
         if not when and today:
             when, guessed = _without_year(near, today), True
-        if when:
-            # "Or until the position is filled" sits past the stop, so the floor test reads the whole reach.
-            floor = bool(_FLOOR.search(cue.group(0) + after)) or (guessed and today is not None and when < today)
-            return when.isoformat(), not floor
+        if not when:
+            continue
+        # "The deadline is 15 October for phase one" may be any deadline at all. Tied to applying, in its sentence or
+        # the one before, it's the closing date. Otherwise it counts only with nothing after its date, and even then it
+        # isn't sure enough to pass on the job by itself, so it's read as a floor: shown, but never a reason to drop.
+        unsure = False
+        if cue["loose"]:
+            before = " ".join(_SENTENCES.split(description[max(0, cue.start() - 200):cue.start()])[-2:])
+            if not _APPLY_WORD.search(before + near):
+                if re.search(r"\w", near[_date_end(near):]):
+                    continue
+                unsure = True
+        # "Or until the position is filled" sits past the stop, so the floor test reads the whole reach.
+        floor = unsure or bool(_FLOOR.search(cue.group(0) + after)) or (guessed and today is not None and when < today)
+        return when.isoformat(), not floor
     return None, True
 
 

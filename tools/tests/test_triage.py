@@ -84,6 +84,32 @@ class PostingDeadline(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", place="London, UK")[0])
 
+    def test_a_duty_date_isnt_a_closing_date(self):
+        # #388: these read as the closing date, so a pan dropped the posting as expired.
+        today = date(2026, 12, 12)
+        for text in ("You will help the team submit our 510(k) by June 30, 2026.",
+                     "Last year we had to submit the renewal before 1 March 2026.",
+                     "All invoices must be received by 30 November 2026.",
+                     "The deadline is 15 October 2026 for phase one.",
+                     "Reports submitted no later than 1 March 2026 are reviewed."):
+            with self.subTest(text):
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", today, place="Austin, TX"), "")
+        for text in ("Submit the grant renewal before 1 March 2027.", "Invoices must be submitted by 1 March 2027.",
+                     "The deadline is 1 March 2027 for phase one."):
+            with self.subTest(text):
+                self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX")[0])
+        # Tied to applying, they still are.
+        for text in ("Submit your résumé before 1 March 2027.", "Please submit your CV and cover letter by 1 March 2027.",
+                     "CVs must be received by 1 March 2027.", "Completed applications must be submitted by 1 March 2027.",
+                     "To apply, send your CV to the address below. The deadline is 1 March 2027 for all candidates.",
+                     "Resumes received no later than 1 March 2027 will be considered."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-03-01", True))
+        # A bare "the deadline is" with nothing after its date is read, but isn't sure enough to pass on the job by itself.
+        self.assertEqual(deadline.in_posting("About us. The deadline is 1 March 2026. Benefits.", today, "Austin, TX"),
+                         ("2026-03-01", False))
+        self.assertEqual(discover.gate("About us. The deadline is 1 March 2026. Benefits.", today, place="Austin, TX"), "")
+
     def test_a_date_written_day_first_is_read_day_first(self):
         # 02/04/2027 is 4 February in the US and 2 April almost everywhere else. A date with dots is always day first.
         self.assertEqual(deadline.in_posting("Closing date: 15.01.2027."), ("2027-01-15", True))
