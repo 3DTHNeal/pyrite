@@ -55,6 +55,14 @@ _COUNTRY = re.compile(r"^(?:the\s+)?(?:united states(?: of america)?|u\.?\s?s\.?
 _NOT_NAME = re.compile(
     r"\b(?:remote|hybrid|on-?site|in[- ]office|in[- ]person|office|flexible|headquarters|hq|campus|downtown|"
     r"greater|metro(?:politan)?(?:\s+area)?|area|region|based|location|near)\b", re.I)
+# Words boards put before a town, once "Hybrid" or "Based" in front of them is gone: "Hybrid in Madison, WI".
+_LEAD = re.compile(r"^(?:(?:in|at)\s+)+", re.I)
+# A state or country written with stops, as "D.C." or "U.S.", which is read as its letters alone.
+_DOTTED = re.compile(r"\b([A-Z])\.\s?([A-Z])\b\.?")
+# Towns as boards and people write them otherwise than by their own name, by that name as it's compared. Only names
+# that can mean nothing else: a town of the same name elsewhere would still be told apart by its state.
+TOWN_NAMES = {"new york city": "new york", "nyc": "new york", "washington dc": "washington",
+              "san francisco bay": "san francisco", "sf bay": "san francisco", "sf": "san francisco"}
 # What the Census Bureau writes after a place's name: "Madison city", "Waunakee village", "Fitchburg CDP".
 _KIND = re.compile(
     r"\s+(?:city and borough|consolidated government|metropolitan government|metro government|unified government|"
@@ -288,7 +296,12 @@ def _state(part: str) -> str | None:
 
 
 def _clean(part: str) -> str:
-    return " ".join(_NOT_NAME.sub(" ", part).split()).strip(" -–—.:")
+    return _LEAD.sub("", " ".join(_NOT_NAME.sub(" ", part).split()).strip(" -–—.:")).strip(" -–—.:")
+
+
+def _undot(place: str) -> str:
+    """A place with "D.C." and "U.S." written as DC and US, so they read as the state and country they are."""
+    return _DOTTED.sub(r"\1\2", place)
 
 
 def towns_and_states(location: str) -> list[tuple[str, str]]:
@@ -296,6 +309,7 @@ def towns_and_states(location: str) -> list[tuple[str, str]]:
     "Madison" alone gives nothing, since a town without its state could be in any of several."""
     found: list[tuple[str, str]] = []
     for place in re.split(r"[|;]|\s+or\s+", location or ""):
+        place = _undot(place)
         coded = _CODED.match(place)
         if coded and coded.group(1) in score.US_STATES:
             found.append((coded.group(2), coded.group(1)))
@@ -311,7 +325,8 @@ def towns_and_states(location: str) -> list[tuple[str, str]]:
                 split += [tail.group(1), tail.group(2)]
             else:
                 split.append(part)
-        states = [(at, _state(part)) for at, part in enumerate(split)]
+        # The last part that's a state first, as in "Washington, District of Columbia", where Washington is the town.
+        states = [(at, _state(part)) for at, part in enumerate(split)][::-1]
         for at, state in states:
             if not state:
                 continue
@@ -333,13 +348,19 @@ def towns(location: str) -> list[tuple[str, str]]:
     for place in re.split(r"[|;]|\s+or\s+", location or ""):
         pairs = towns_and_states(place)
         if pairs:
-            found.append((normalize(pairs[0][0]), pairs[0][1]))
+            found.append((_town_name(pairs[0][0]), pairs[0][1]))
             continue
-        parts = [_clean(part) for part in _PARTS.split(_ZIP_IN.sub(" ", place))]
+        parts = [_clean(part) for part in _PARTS.split(_ZIP_IN.sub(" ", _undot(place)))]
         parts = [part for part in parts if part and not _COUNTRY.match(part) and not _state(part)]
-        if parts and normalize(parts[0]):
-            found.append((normalize(parts[0]), ""))
+        if parts and _town_name(parts[0]):
+            found.append((_town_name(parts[0]), ""))
     return found
+
+
+def _town_name(town: str) -> str:
+    """A town's name as it's compared, with the other names TOWN_NAMES knows it by written as its own."""
+    name = normalize(town)
+    return TOWN_NAMES.get(name, name)
 
 
 def same_town(one: str, other: str) -> bool:

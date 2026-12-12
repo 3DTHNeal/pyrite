@@ -1056,18 +1056,23 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None)
         placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
         if not (nearby.same_town(row["location"], posting.location) if placed else passes):
             continue
-        posted = row["posted_at"] or posting.posted_at
-        conn.execute(
-            """UPDATE jobs SET source_key = ?, source_id = ?, last_seen = ?, url = ?, description = ?, comp = ?,
-                   location = ?, posted_at = ?, first_posted_at = ? WHERE id = ?""",
-            (key, posting.source_id, ts, row["url"] or posting.url, row["description"] or posting.description,
-             row["comp"] or posting.comp, row["location"] or posting.location, posted, row["first_posted_at"] or posted, row["id"]),
-        )
-        record_listing(conn, row["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
-        log_event(conn, row["id"], "linked", "Matched to the live posting, so the sweep now watches whether it stays up")
-        _fill_in(conn, get_job(conn, row["id"]), cfg)
+        _link(conn, row, posting, ts, key, cfg)
         return True
     return False
+
+
+def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
+    """Link a job you added to a board's listing of it, keeping what you wrote and filling in what you left out."""
+    posted = row["posted_at"] or posting.posted_at
+    conn.execute(
+        """UPDATE jobs SET source_key = ?, source_id = ?, last_seen = ?, url = ?, description = ?, comp = ?,
+               location = ?, posted_at = ?, first_posted_at = ? WHERE id = ?""",
+        (key, posting.source_id, ts, row["url"] or posting.url, row["description"] or posting.description,
+         row["comp"] or posting.comp, row["location"] or posting.location, posted, row["first_posted_at"] or posted, row["id"]),
+    )
+    record_listing(conn, row["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
+    log_event(conn, row["id"], "linked", "Matched to the live posting, so the sweep now watches whether it stays up")
+    _fill_in(conn, get_job(conn, row["id"]), cfg)
 
 
 def _same_text(one: str, other: str) -> bool:
@@ -1337,6 +1342,10 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
     twin = _exact_twin(conn, posting, fingerprint) or _requisition_twin(conn, key, posting)
     if not twin and not baseline:
         twin = _near_twin(conn, posting, started)
+    if twin and twin["source_key"] in ("seed", "manual"):
+        # A job you added that no board had listed yet, whose text this listing shares: its first sighting, not a repost.
+        _link(conn, twin, posting, ts, key, cfg)
+        return
     if twin:
         _add_listing(conn, twin, posting, fingerprint, ts, key, started, baseline, stats)
         return

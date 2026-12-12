@@ -1,0 +1,3 @@
+### Fixed
+
+- A job you added by hand is linked to the board's listing again when the board writes its town another way, such as "Hybrid in Madison, WI", "Washington, D.C.", "New York City, NY" or "San Francisco Bay Area", instead of the listing becoming a prospect to judge and tailor again. A listing with the very text you added is linked as its first sighting, not counted as a repost.

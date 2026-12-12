@@ -70,6 +70,29 @@ class Reading(unittest.TestCase):
         self.assertFalse(nearby.same_town("Madison, WI", "Madison, AL"))
         self.assertFalse(nearby.same_town("Madison, WI", "Toronto, Ontario"))
 
+    def test_a_town_is_the_same_however_a_board_spells_it(self):
+        # How boards commonly write a town you wrote another way (#327).
+        for yours, theirs in (("Madison, WI", "Hybrid in Madison, WI"), ("Austin, TX", "Onsite in Austin, Texas"),
+                              ("Washington, DC", "Washington, D.C."), ("Washington, DC", "Washington D.C."),
+                              ("Washington, DC", "Washington, District of Columbia"),
+                              ("New York, NY", "New York City, NY"), ("New York, NY", "NYC"),
+                              ("San Francisco, CA", "San Francisco Bay Area"), ("San Francisco, CA", "SF Bay Area")):
+            with self.subTest(yours=yours, theirs=theirs):
+                self.assertTrue(nearby.same_town(yours, theirs))
+                self.assertTrue(nearby.same_town(theirs, yours))
+        # Still another city, however it's written.
+        for yours, theirs in (("Madison, WI", "Hybrid in Toronto, ON"), ("Washington, DC", "Seattle, Washington"),
+                              ("New York, NY", "Brooklyn Park, MN"), ("San Francisco, CA", "Green Bay Area, WI"),
+                              ("Jersey City, NJ", "Jersey, NJ")):
+            with self.subTest(yours=yours, theirs=theirs):
+                self.assertFalse(nearby.same_town(yours, theirs))
+        self.assertEqual(nearby.towns_and_states("Hybrid in Madison, WI")[0], ("Madison", "WI"))
+        self.assertEqual(nearby.towns_and_states("Washington, D.C.")[0], ("Washington", "DC"))
+        # "in" and a country name no town.
+        for location in ("Remote in US", "Remote in the United States", "Based in the U.S."):
+            with self.subTest(location):
+                self.assertEqual(nearby.towns(location), [])
+
     def test_names_are_compared_the_way_people_write_them(self):
         self.assertEqual(nearby.normalize("Saint Louis"), nearby.normalize("St. Louis"))
         self.assertEqual(nearby.normalize("Ft. Wayne"), "fort wayne")

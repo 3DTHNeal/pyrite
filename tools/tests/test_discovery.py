@@ -619,6 +619,43 @@ class DiscoveryMatching(Discovery):
         self.assertEqual((row["source_key"], row["source_id"], row["status"]), ("greenhouse:acme", "2", "applied"))
         self.assertEqual([r["source_id"] for r in self.conn.execute("SELECT source_id FROM listings WHERE job_id = ?", (job,))], ["2"])
 
+    def test_a_job_you_added_is_linked_however_the_board_spells_its_town(self):
+        # #327: the board's own way of writing the town you wrote is the same town, and a listing elsewhere still isn't.
+        for yours, theirs in (("Madison, WI", "Hybrid in Madison, WI"), ("Washington, DC", "Washington, D.C."),
+                              ("New York, NY", "New York City, NY"), ("San Francisco, CA", "San Francisco Bay Area")):
+            with self.subTest(yours=yours, theirs=theirs):
+                self.conn.execute("DELETE FROM listings")
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+                job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                               location=yours, status="applied", url="")
+                stub_feed(None, [self.posting("1", location="Hybrid in Toronto, ON"), self.posting("2", location=theirs)])
+                self.assertEqual(self.sweep()["new"], 0)
+                self.assertEqual(store.get_job(self.conn, job)["source_id"], "2")
+                self.clock.advance()
+
+    def test_a_job_you_added_with_the_boards_own_text_is_linked_not_reposted(self):
+        # The board's listing has the very text you added, though in a town the job doesn't name: the same posting,
+        # seen on a board for the first time, so it's linked, not counted as a repost.
+        desc = "firmware embedded c++ python robot hardware"
+        stub_feed(None, [self.posting("9", title="Staff Embedded Engineer", desc="other team embedded")])
+        self.sweep()
+        self.clock.advance()
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="", description=desc,
+                       dedupe_key=discover.dedupe_key("Acme", "Principal Firmware Engineer", desc))
+        self.conn.commit()
+        self.clock.advance()
+        stub_feed(None, [self.posting("9", title="Staff Embedded Engineer", desc="other team embedded"),
+                         self.posting("2", location="Fitchburg, WI")])
+        stats = self.sweep()
+        row = store.get_job(self.conn, job)
+        self.assertEqual((stats["new"], stats["reposted"], row["reposts"]), (0, 0, 0))
+        self.assertEqual((row["source_key"], row["source_id"], row["status"]), ("greenhouse:acme", "2", "applied"))
+        kinds = [r["kind"] for r in self.conn.execute("SELECT kind FROM events WHERE job_id = ?", (job,))]
+        self.assertIn("linked", kinds)
+        self.assertNotIn("reposted", kinds)
+
     def test_a_job_you_added_without_a_place_is_linked_to_a_listing_that_passes_the_filters(self):
         job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
                        location="", status="ready", url="")
