@@ -482,6 +482,23 @@ class ReaddedAsApplied315(Base):
         self.assertEqual((made["id"], made["application"], made["status"]), (job, "moved", "applied"))
         self.assertEqual(self.applications(), 1)
 
+    def test_a_workday_link_from_linkedin_or_without_its_locale_is_the_same_posting(self):
+        # #391: Workday tags a link it was reached by with ?source= or ?src=, and serves it with or without /en-US.
+        link = "https://acme.wd5.myworkdayjobs.com/en-US/External/job/Austin-TX/Firmware-Engineer_R12345"
+        job = self.add(company="Acme", title="Firmware Engineer", url=link, status="applied")
+        bare = "https://acme.wd5.myworkdayjobs.com/External/job/Austin-TX/Firmware-Engineer_R12345"
+        for url in (f"{link}?source=LinkedIn", f"{link}?src=JB-10060", bare, f"{bare}?source=LinkedIn",
+                    "https://acme.wd5.myworkdayjobs.com/de-DE/External/job/Austin-TX/Firmware-Engineer_R12345",
+                    "https://ACME.wd5.myworkdayjobs.com/en-us/External/job/Austin-TX/Firmware-Engineer_R12345/"):
+            with self.subTest(url):
+                self.assertEqual(postings.tracked_by_url(self.conn, url)["id"], job)
+        # Stored without the locale, it's found with one too. Another posting, or ?source= elsewhere, is still told apart.
+        other = self.add(source_id="w2", company="Acme", title="Lead", url=f"{bare[:-6]}R99999", status="applied")
+        self.assertEqual(postings.tracked_by_url(self.conn, f"{link[:-6]}R99999?source=LinkedIn")["id"], other)
+        self.assertIsNone(postings.tracked_by_url(self.conn, f"{link[:-6]}R55555"))
+        self.add(source_id="w3", url="https://jobs.example.com/view?source=7")
+        self.assertIsNone(postings.tracked_by_url(self.conn, "https://jobs.example.com/view?source=8"))
+
     def test_a_parameter_that_names_the_posting_still_tells_two_apart(self):
         # A careers page that shows a board's posting by ?gh_jid=, or any other parameter, is another posting per value.
         first = self.add(source_id="a", url="https://careers.acme.example/jobs?gh_jid=101&utm_source=x")
