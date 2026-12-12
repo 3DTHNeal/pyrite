@@ -415,6 +415,18 @@ class Outreach(Base):
                 server.apply_action(self.conn, target, {"action": "reached_out", "date": day}, CFG)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reached_out'").fetchone()[0], 0)
 
+    def test_a_day_long_before_any_job_search_is_refused(self):
+        # A mistyped year, such as 1900, is refused as the day applied is (#343), so no timeline line reads "On Jan 1".
+        from pyrite import tracking
+        job = self.applied(2)
+        oldest = tracking.oldest_day(date.today())
+        for day in ("1900-01-01", "0001-01-01", (oldest - timedelta(days=1)).isoformat()):
+            with self.subTest(day), self.assertRaisesRegex(ValueError, "Check the year"):
+                server.apply_action(self.conn, job, {"action": "reached_out", "date": day}, CFG)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reached_out'").fetchone()[0], 0)
+        server.apply_action(self.conn, job, {"action": "reached_out", "date": oldest.isoformat()}, CFG)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reached_out'").fetchone()[0], 1)
+
 
 class WhatTheBoxesTake(Base):
     """Text from the page is refused when it's too long or isn't text, rather than cut short or stored some other way."""
