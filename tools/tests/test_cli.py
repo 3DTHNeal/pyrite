@@ -105,6 +105,27 @@ class CheckWhat(Base):
         self.assertEqual(code, 1)
         self.assertNotIn("resume.md is missing", out)
 
+    def test_a_finished_folder_passes_by_path_and_a_sent_one_by_number(self):
+        # A path brings no employer, so the name finish would give the documents is unknown, and none is called old. A
+        # job you've applied to keeps the documents it sent under the names they had, whatever its company says now (#320).
+        model = "applications/2026-11-acme-principal-robotics-software-engineer"
+        code, out, _ = self.check(model)
+        self.assertEqual(code, 0, out)
+        code, out, _ = self.check(model, "--company", "Acme Robotics Inc")
+        self.assertEqual(code, 0, out)
+        job = self.add(company="Acme Robotics Inc", title="Principal Robotics Software Engineer", app_folder=model,
+                       applied_at=store.now())
+        self.conn.commit()
+        code, out, _ = self.check(str(job))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Delete", out)
+        self.conn.execute("UPDATE jobs SET applied_at = NULL WHERE id = ?", (job,))
+        self.conn.commit()
+        code, out, _ = self.check(str(job))
+        self.assertEqual(code, 1)
+        self.assertIn("older name", out)
+        self.assertNotIn("Delete", out)
+
     def test_no_folder_is_said_as_such_with_its_own_exit_code(self):
         for argv, said in ((["applications/no-such-folder"], "No folder applications/no-such-folder"),
                            ([str(self.add())], "has no application folder yet")):

@@ -1417,9 +1417,39 @@ def locate(text: str, errors: list[str]) -> list[dict[str, Any]]:
     return [{"line": number, "errors": found} for number, found in sorted(marks.items()) if found]
 
 
+def old_names(folder: Path, cfg: dict[str, Any], company: str) -> list[Path]:
+    """The documents in a folder named as finish once named this job's, before the company's name or the candidate's
+    changed, and not as it names them now. Finish builds under the new name, so nothing rebuilds or checks these (#316).
+    Without the company the job has on record, the name finish gives is unknown, so none is called old."""
+    from .pipeline import file_prefix, file_token
+    if not company.strip():
+        return []
+    named = {f"{file_prefix(cfg)}_{kind}_{file_token(company)}" for kind in ("Resume", "Cover_Letter")}
+    return [path for path in sorted(folder.iterdir()) if path.is_file() and _built(path) and SENT_BUILD.search(path.stem)
+            and path.stem not in named and not (LETTER_DOCUMENT in path.name and not (folder / "cover-letter.md").exists())]
+
+
+# Where finish puts a document it built under an older name, when it builds the new one. Pyrite never deletes your
+# documents unasked, so the old one is kept, out of the way of the pass.
+SUPERSEDED_FOLDER = "superseded"
+
+
+def unfixable(report: dict[str, Any]) -> bool:
+    """Whether what a check found is something no rewrite of the drafts can fix, so that asking Claude again would only
+    use up tries: a build that failed, or a document left under an older name."""
+    return bool(report.get("old_names")) or any(error.startswith("Build failed") for error in report.get("errors") or [])
+
+
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
-                      source_key: str = "", source_id: str = "") -> dict[str, Any]:
+                      source_key: str = "", source_id: str = "", names: bool = True,
+                      rebuilding: bool = False) -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
+
+    `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
+    document under any other name is one left from before a change. It isn't for a folder named by path, or a job
+    you've applied to, whose documents are the record of what went. `rebuilding` is finish's check before it builds:
+    a document under an older name doesn't block it then, since finish puts it aside once the new one is built, and the
+    report lists it under `superseded` for that. Otherwise it blocks, listed under `old_names`.
 
     A pass records, under `checked` and `checked_sources`, a hash of the bytes this check read: each draft and built
     document, and each source it was judged against. Hashing a second read instead would let a file saved in between
@@ -1459,12 +1489,17 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         warnings.append("notes.md is missing.")
 
     # Finish names what it builds after the candidate and the company. A document under any other name, left from
-    # before either changed, is rebuilt and checked by nothing, so it isn't sealed into the pass (#316).
-    from .pipeline import file_prefix, file_token
-    named = {f"{file_prefix(cfg)}_{kind}_{file_token(company)}" for kind in ("Resume", "Cover_Letter")}
+    # before either changed, is rebuilt and checked by nothing, so it isn't sealed into the pass (#316). Once sent,
+    # the folder is a record, and what it holds was named when it went.
+    stale = old_names(folder, cfg, company) if names and not sent_copies(folder) else []
     # The built documents are hashed here, before their page counts are read, rather than after the verdict.
     for path in sorted(folder.iterdir()):
-        if path.is_file() and _built(path):
+        if path in stale:
+            if not rebuilding:
+                errors.append(f"{path.name} was built under an older name, before the company's name or yours changed, "
+                              "so nothing checks it now. Check again on the dashboard, or `pyrite finish`, rebuilds this "
+                              f"job's documents under the new name and moves this one into {SUPERSEDED_FOLDER}/.")
+        elif path.is_file() and _built(path):
             try:
                 checked[path.name] = seal.digest(path.read_bytes())
             except OSError as exc:
@@ -1474,12 +1509,11 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             if LETTER_DOCUMENT in path.name and "cover-letter.md" not in drafts:
                 errors.append(f"{path.name} was built from a cover-letter.md that isn't here any more, so the assay can't "
                               "vouch for it. Delete it, or put the letter back.")
-            elif SENT_BUILD.search(path.stem) and path.stem not in named:
-                errors.append(f"{path.name} isn't named as finish names this job's documents now, "
-                              f"{' or '.join(sorted(named))}, so nothing rebuilds or checks it. Delete it.")
 
     guard = cfg["guard"]
-    for pdf in folder.glob("*.pdf"):
+    for pdf in sorted(folder.glob("*.pdf")):
+        if pdf in stale:
+            continue
         pages = _pages(pdf)
         is_letter = "Cover_Letter" in pdf.name
         limit = guard["max_letter_pages"] if is_letter else guard["max_resume_pages"]
@@ -1497,6 +1531,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter}
     if blocked_terms:
         report["blocked_terms"] = blocked_terms
+    if stale:
+        # Under its own key while finish rebuilds, since then they're its to put aside, not something the check found.
+        report["superseded" if rebuilding else "old_names"] = [path.name for path in stale]
     if report["ok"]:
         # What exactly passed, so a later change to any of it shows on the dashboard.
         report["checked"] = checked

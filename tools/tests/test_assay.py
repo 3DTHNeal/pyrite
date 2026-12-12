@@ -4,6 +4,7 @@ import importlib.util
 import io
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,7 @@ import assay
 from assay import factbank, links, names, terms
 from assay import numbers as number_checks
 from assay import text as reading
-from pyrite import checks, pipeline, store
+from pyrite import checks, pipeline, refresh, store
 
 MASTER = (store.ROOT / "profile" / "resume.md").read_text(encoding="utf-8")
 
@@ -996,9 +997,19 @@ class LeftoverDocuments(ClaudeRun):
         self.assertTrue(report["ok"], report["errors"])
         self.assertFalse([name for name in report["checked"] if "Cover_Letter" in name])
 
-    def test_a_document_built_under_an_old_name_is_never_sealed(self):
-        # After the company or the candidate's name changes, finish builds under the new name and nothing rebuilds or
-        # checks a file left under the old one, so it blocks until it's deleted (#316).
+    def builds(self):
+        """Have finish's build make each document it's asked for, under the name it's given, as the real one does."""
+        def build(source, name, author, paper="letter", letter=None):
+            for suffix in (".docx", ".pdf", ".txt"):
+                shutil.copy(MODEL / f"Alex_Rivera_Resume_Acme_Robotics{suffix}", self.folder / f"{name}{suffix}")
+            if letter:
+                for suffix in (".docx", ".pdf", ".txt"):
+                    shutil.copy(MODEL / f"Alex_Rivera_Cover_Letter_Acme_Robotics{suffix}", self.folder / f"{letter[1]}{suffix}")
+            return ""
+        self.build.side_effect = build
+
+    def finished(self) -> list[str]:
+        """A finished folder of the model application's, with its six built documents."""
         self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*LETTER_ROLE, self.job))
         shutil.copy(MODEL / "resume.md", self.folder / "resume.md")
         shutil.copy(MODEL / "cover-letter.md", self.folder / "cover-letter.md")
@@ -1007,23 +1018,93 @@ class LeftoverDocuments(ClaudeRun):
         self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         old = sorted(path.name for path in self.folder.glob("Alex_Rivera_*"))
         self.assertEqual(len(old), 6)
+        return old
+
+    def test_a_document_built_under_an_old_name_is_never_sealed(self):
+        # After the company or the candidate's name changes, finish builds under the new name and nothing rebuilds or
+        # checks a file left under the old one, so a check blocks on it (#316), and never says to delete it (#320).
+        old = self.finished()
         self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", ("Acme Robotics Inc", self.job))
-        report = pipeline.finish_job(self.conn, CFG, self.job)
+        report = checks.check_application(self.folder, CFG, "Acme Robotics Inc", LETTER_ROLE[1])
         self.assertFalse(report["ok"])
         self.assertNotIn("checked", report)
+        self.assertEqual(report["old_names"], old)
+        self.assertTrue(checks.unfixable(report))
         for name in old:
-            self.assertTrue(any(name in error and "Alex_Rivera_Resume_Acme_Robotics_Inc" in error
-                                or name in error and "Alex_Rivera_Cover_Letter_Acme_Robotics_Inc" in error
-                                for error in report["errors"]), report["errors"])
+            self.assertTrue(any(name in error and "older name" in error for error in report["errors"]), report["errors"])
+        self.assertFalse([error for error in report["errors"] if "Delete" in error], report["errors"])
         renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex J. Rivera"}}
-        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", (LETTER_ROLE[0], self.job))
-        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         report = checks.check_application(self.folder, renamed, *LETTER_ROLE)
-        self.assertTrue(any("Alex_J_Rivera_Resume_Acme_Robotics" in error for error in report["errors"]), report["errors"])
+        self.assertEqual(report["old_names"], old)
         # A file of the folder's that isn't a built document, such as a PDF of the posting, is left alone.
         (self.folder / "posting-saved.pdf").write_bytes(b"%PDF-1.7\n1 0 obj <</Type /Page>> endobj\n")
-        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.assertTrue(checks.check_application(self.folder, CFG, *LETTER_ROLE)["ok"])
 
+    def test_finish_builds_the_new_names_and_puts_the_old_ones_aside(self):
+        # Check again, Draft again and the daily run all finish, which builds under the new name. The old documents go
+        # into superseded/, kept rather than deleted, and the pass covers only the new ones (#320).
+        old = self.finished()
+        self.builds()
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", ("Acme Robotics Inc", self.job))
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(sorted(path.name for path in (self.folder / "superseded").iterdir()), old)
+        self.assertFalse([name for name in old if (self.folder / name).exists()])
+        self.assertEqual(len([name for name in report["checked"] if "_Acme_Robotics_Inc." in name]), 6)
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+        events = [row["kind"] for row in self.conn.execute("SELECT kind FROM events WHERE job_id = ?", (self.job,))]
+        self.assertIn("superseded", events)
+        # Back again: the old name's documents are built anew, and those put aside before are never written over.
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", (LETTER_ROLE[0], self.job))
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.assertEqual(len(list((self.folder / "superseded").iterdir())), 12)
+
+    def test_finish_moves_nothing_when_the_build_fails_or_the_draft_does(self):
+        old = self.finished()
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", ("Acme Robotics Inc", self.job))
+        self.build.side_effect = subprocess.CalledProcessError(1, "build", stderr="Word isn't installed.")
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertTrue(checks.unfixable(report))
+        self.assertTrue(all((self.folder / name).exists() for name in old))
+        self.assertFalse((self.folder / "superseded").exists())
+        self.builds()
+        shutil.copy(BAD_DRAFT / "resume.md", self.folder / "resume.md")
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertFalse(report["ok"])
+        # What blocks it is the draft, which a rewrite can fix, so the run's tries aren't ended by the old names.
+        self.assertFalse(checks.unfixable(report))
+        self.assertFalse([error for error in report["errors"] if "older name" in error], report["errors"])
+        self.assertTrue(all((self.folder / name).exists() for name in old))
+
+    def test_an_old_name_that_cant_be_moved_ends_the_runs_tries(self):
+        self.finished()
+        self.builds()
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", ("Acme Robotics Inc", self.job))
+        (self.folder / "superseded").write_text("in the way", encoding="utf-8")
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertFalse(report["ok"])
+        self.assertTrue(checks.unfixable(report))
+        # Draft again asks Claude once: a second rewrite would fail the same way, which only uses up tries.
+        self.claude(RESUME)
+        refresh.begin(self.conn, self.job)
+        self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
+        self.assertEqual(len(self.prompts), 1)
+
+    def test_no_employer_or_a_sent_folder_calls_no_name_old(self):
+        # A folder named by path brings no employer, so the name finish would give is unknown, and a folder you've sent
+        # from is the record of what went, named as it was then (#320).
+        old = self.finished()
+        report = checks.check_application(self.folder, CFG, "", LETTER_ROLE[1])
+        self.assertNotIn("old_names", report)
+        self.assertFalse([error for error in report["errors"] if "older name" in error], report["errors"])
+        report = checks.check_application(self.folder, CFG, "Acme Robotics Inc", LETTER_ROLE[1], names=False)
+        self.assertNotIn("old_names", report)
+        (self.folder / "sent").mkdir()
+        for name in old:
+            shutil.copy(self.folder / name, self.folder / "sent" / name)
+        report = checks.check_application(self.folder, CFG, "Acme Robotics Inc", LETTER_ROLE[1])
+        self.assertNotIn("old_names", report)
+        self.assertFalse([error for error in report["errors"] if "older name" in error], report["errors"])
 
 if __name__ == "__main__":
     unittest.main()
