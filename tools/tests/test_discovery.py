@@ -752,6 +752,46 @@ class DiscoveryMatching(Discovery):
                          ["102", "103"])
         self.assertEqual(store.get_job(self.conn, job)["description"], "Notes of my own on this role, from the recruiter's call.")
 
+    def test_the_boards_identical_listing_in_a_later_pan_joins_the_job_you_added(self):
+        # #360: the board's text is kept with the link, so its identical listing joins the job a pan or more later too.
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="https://www.linkedin.com/jobs/view/1",
+                       description="Notes of my own on this role, from the recruiter's call.")
+        self.conn.commit()
+        stub_feed(None, [self.posting("102")])
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [self.posting("102"), self.posting("103")])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+        self.assertEqual(sorted(r["source_id"] for r in self.conn.execute("SELECT source_id FROM listings WHERE job_id = ?", (job,))),
+                         ["102", "103"])
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["description"]), ("applied", "Notes of my own on this role, from the recruiter's call."))
+        # The board's copy is for matching only: nothing that shows or hands on a job carries it.
+        self.assertNotIn("board_text", store.job_dict(row, include_description=True))
+
+    def test_the_boards_listing_reposted_later_follows_the_job_you_added(self):
+        # The board takes its listing down and lists it again under a new id: the job you added with your own notes
+        # follows it as a repost, rather than the repost becoming a prospect beside it.
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="https://www.linkedin.com/jobs/view/1",
+                       description="Notes of my own on this role, from the recruiter's call.")
+        self.conn.commit()
+        stub_feed(None, [self.posting("102")])
+        self.sweep()
+        self.clock.advance()
+        other = self.posting("9", title="Staff Embedded Engineer", desc="other team embedded")
+        stub_feed(None, [other])
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [other, self.posting("103")])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 1)
+        self.assertEqual(store.get_job(self.conn, job)["source_id"], "103")
+
     def test_a_later_identical_listing_joins_a_linked_job_whose_text_is_the_boards(self):
         # Your description, as pasted from the posting, is the board's text: a third city listed next week joins it too.
         desc = "firmware embedded c++ python robot hardware " + " ".join(f"word{i}" for i in range(30))
@@ -1064,7 +1104,7 @@ class Reposts(Discovery):
             stub_feed(None, [self.posting("2", desc="")])
             stats = self.sweep()
         self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 1)
 
     def test_rescore_can_still_drop_a_job_with_listings(self):
         self.first_sweep(self.posting("1"))
