@@ -306,6 +306,27 @@ class Pay(unittest.TestCase):
             pay.parse(text)
         self.assertLess(time.perf_counter() - started, 2)
 
+    def test_a_number_before_a_range_isnt_its_pay(self):
+        # #359: a sign that opens the next range was read as trailing the number before it.
+        for text, want in (("Hours: 30 - 40 $25 - $30 per hour", "$25 - $30 per hour"),
+                           ("Pay grade 12 - 14 $85,000 - $105,000", "$85,000 - $105,000"),
+                           ("Team of 10 - 15\n$120,000 - $140,000", "$120,000 - $140,000"),
+                           ("12 - 14$85,000 - $105,000", "$85,000 - $105,000"),
+                           ("Levels 3 - 4 €60.000 - €70.000", "€60.000 - €70.000"),
+                           ("Grades 7 - 8 EUR 60,000 - 70,000", "EUR 60,000 - 70,000")):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), want)
+        for text, want in (("Band 6 £35,392 - £42,618 per annum", (35392, 42618, "GBP")),
+                           ("Tier 2 $90,000 - $110,000", (90000, 110000, "USD")),
+                           ("12 - 14$85,000 - $105,000", (85000, 105000, "USD")),
+                           ("Grade 7 EUR 60,000 - 70,000", (60000, 70000, "EUR"))):
+            with self.subTest(text):
+                found = pay.parse(text)
+                self.assertEqual((found.low, found.high, found.currency), want)
+        # A sign after the figures still trails them where no figure follows it.
+        self.assertEqual(sources.find_comp("60.000 € - 80.000 € per year"), "60.000 € - 80.000 € per year")
+        self.assertEqual(pay.parse("70.000€").low, 70000)
+
     def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
         for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):
             with self.subTest(currency):

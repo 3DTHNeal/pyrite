@@ -71,9 +71,10 @@ _RANGE = re.compile(
 )
 # The code first: "EUR 60,000 - 80,000", "CHF 120,000 - CHF 140,000".
 _CODED = re.compile(rf"(?<![A-Za-z])({_CODES})\s?{_AMOUNT}{_EACH}(?:{_TO}(?:(?:{_CODES})\s?)?{_AMOUNT})?")
-# The sign or code after: "60.000 € - 80.000 €", "70.000€", "90,000 - 110,000 EUR".
+# The sign or code after: "60.000 € - 80.000 €", "70.000€", "90,000 - 110,000 EUR". Not one with a figure just after
+# it, which opens a range of its own: "Band 6 £35,392 - £42,618" is £35,392 - £42,618, not £6.
 _TRAILED = re.compile(
-    rf"(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0])(?:{_AMOUNT}(?:\s?[$€£])?{_EACH}{_TO})?{_AMOUNT}\s?(?:([$€£])|({_CODES})(?![\w-]))")
+    rf"(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0])(?:{_AMOUNT}(?:\s?[$€£])?{_EACH}{_TO})?{_AMOUNT}\s?(?:([$€£])|({_CODES})(?![\w-]))(?!\s?\d)")
 _DOT_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?")
 # A code anywhere in the text, as a dollar range's currency, as it has always been read.
 _CODE = re.compile(r"\b(USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY|MXN|HKD|BRL)\b")

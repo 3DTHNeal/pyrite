@@ -1594,6 +1594,8 @@ class ShortPay(unittest.TestCase):
         "$60 - $80, depending on experience": "$60–$80",
         "50 - 100 EUR-based": "50 - 100 EUR-based",
         "Competitive": "Competitive",
+        "Band 6 £35,392 - £42,618 per annum": "£35k–£43k",
+        "Tier 2 $90,000 - $110,000": "$90k–$110k",
     }
 
     def test_the_pay_column_reads_every_way_pay_is_written(self):
