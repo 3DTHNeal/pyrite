@@ -600,21 +600,72 @@ FUSED_NEGATIVE = re.compile(r"\b(?:un|non-?)[a-z]{3,}(?:ed|ible|able)\b|\b(?:few
                             r"|\bat\s+(?:least|most)\b", re.I)
 
 
-def denials(text: str, disclaimed: list[str], label: str) -> tuple[list[str], list[str]]:
+# A word that negates, besides the disclaimers in [guard]. Two in the clause that leads up to a denied claim, or in the
+# claim's own words, cancel each other, so the sentence makes the claim: "Never once failed to reproduce X", "No X
+# that wasn't reproduced", "Not under 60 X" (#354). A failure, a lack or an escape is one too, and so is a word
+# negated within itself, "un-reproduced" or "irreproducible". "Failures" is a noun, so it isn't.
+NEGATIVE = re.compile(
+    r"\b(?:not|no|never|none|nobody|nothing|nowhere|neither|nor|without|cannot|absent|hardly|barely|rarely|seldom)\b"
+    r"|n['’]t\b|\bshort\s+of\b|\bfree\s+of\b|\b(?:under|below|beneath|fewer|less)\s+(?:than\s+)?\d"
+    r"|\b(?:fail(?:s|ed|ing)?|lack(?:s|ed|ing)?|miss(?:es|ed|ing)?|escap(?:e|es|ed|ing)|avoid(?:s|ed|ing)?"
+    r"|omit(?:s|ted|ting)?|neglect(?:s|ed|ing)?|refus(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|stop(?:s|ped|ping)?"
+    r"|ceas(?:e|es|ed|ing))\b"
+    r"|\b(?:un|non)-?[a-z]{3,}(?:ed|ible|able)\b|\b(?:un|non)-[a-z]{3,}|\b(?:ir|im|il|in)[a-z]{3,}(?:ible|able)\b",
+    re.I)
+# Where a sentence starts: after a full stop, a question or exclamation mark, or a line break.
+SENTENCE_BREAK = re.compile(r"[.!?]\s|\n")
+
+
+def _negatives(text: str, disclaimers: list[str]) -> int:
+    """How many negatives text holds, each counted once however many patterns find it."""
+    spans: list[tuple[int, int]] = [m.span() for m in NEGATIVE.finditer(text)]
+    for pattern in disclaimers:
+        try:
+            spans += [m.span() for m in re.finditer(pattern, text, re.I) if m.end() > m.start()]
+        except re.error:
+            continue
+    count, reach = 0, -1
+    for start, end in sorted(spans):
+        if start >= reach:
+            count += 1
+        reach = max(reach, end)
+    return count
+
+
+def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str] | None = None) -> tuple[list[str], list[str]]:
     """The denials that deny, and an error for each that negates twice and so makes its claim: "No field failures went
-    unreproduced" says every one was (#326). The claim's words are read whole, since a pattern may end inside one."""
-    errors, kept = [], []
-    for span in disclaimed:
-        found = re.search(re.escape(span) + r"\w*", text)
-        if found and FUSED_NEGATIVE.search(found.group(0)):
+    unreproduced" says every one was (#326), and so does "No field failures I could not reproduce" (#354). The claim's
+    words are read whole, since a pattern may end inside one, with the clause that leads up to them: a negative in a
+    clause before it, as in "Without a budget, I have not ...", is about something else."""
+    errors, refused = [], set()
+    for span in dict.fromkeys(disclaimed):
+        twice = fused = False
+        line = ""
+        for found in re.finditer(re.escape(span) + r"\w*", text):
             line = text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0].strip()
+            if FUSED_NEGATIVE.search(found.group(0)):
+                fused = True
+                break
+            # The assay reads no further back than this for the negative that denies a claim.
+            before = text[max(0, found.start() - claims.DENIAL_WINDOW):found.start()]
+            opening = list(SENTENCE_BREAK.finditer(before))
+            clause = claims.CLAUSE_BREAK.split(before[opening[-1].end() if opening else 0:])[-1]
+            if _negatives(clause + found.group(0), disclaimers or []) >= 2:
+                twice = True
+                break
+        if fused:
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. A negative before a negated word, or before a "
                        "comparison such as \"fewer than\", affirms it.")
-            if message not in errors:
-                errors.append(message)
+        elif twice:
+            message = (f"{label} makes an unsupported claim: {line[:140]!r}. It's denied with two negatives, as in \"never "
+                       "failed to\" or \"none that weren't\", and two negatives affirm it. Deny it with one plain negative, "
+                       "as in \"I have not ...\", or leave it out.")
         else:
-            kept.append(span)
-    return errors, kept
+            continue
+        refused.add(span)
+        if message not in errors:
+            errors.append(message)
+    return errors, [span for span in disclaimed if span not in refused]
 
 
 def denied_line(span: str, patterns: list[str], lines: list[str]) -> str:
@@ -752,7 +803,7 @@ def check_text(
     # Unsupported claims, unless the sentence disclaims them before naming them.
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], label)
     errors += unsupported
-    twice, disclaimed = denials(text, disclaimed, label)
+    twice, disclaimed = denials(text, disclaimed, label, guard["disclaimers"])
     errors += [error for error in twice if error not in errors]
 
     if contact_line is None:
@@ -1508,7 +1559,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
             errors.append(confidential("Brief", match, where))
 
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], "Brief")
-    twice, disclaimed = denials(text, disclaimed, "Brief")
+    twice, disclaimed = denials(text, disclaimed, "Brief", guard["disclaimers"])
     unsupported += twice
     errors += unsupported
 

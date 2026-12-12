@@ -618,6 +618,39 @@ class Denials(unittest.TestCase):
                 errors, _ = resume_check(line)
                 self.assertTrue(any("unsupported claim" in error for error in errors), errors)
 
+    def test_two_negatives_anywhere_before_the_claim_make_it(self):
+        # A second negative, in its own word or before the claim, cancels the first: each of these claims field
+        # failures reproduced in simulation, or a safety certification, which facts.md lists as unsupported (#354).
+        for line in ("- There were no field failures that weren't reproduced in simulation.",
+                     "- No field failures I could not reproduce in simulation.",
+                     "- No field failures failed to be reproduced in simulation.",
+                     "- Never not reproduced field failures in simulation.",
+                     "- No field failure stayed un-reproduced in simulation.",
+                     "- No field failures went irreproducible in simulation.",
+                     "- Not under 60 field failures reproduced in simulation.",
+                     "- At no point failed to reproduce field failures in simulation.",
+                     "- Never once failed to reproduce field failures in simulation.",
+                     "- There was no field failure I couldn't reproduce in simulation.",
+                     "- Never short of reproducing field failures in simulation.",
+                     "- Never lacked ISO 26262 safety certification.",
+                     "- Not lacking safety certification.",
+                     "- No project lacked safety certification.",
+                     "- No field failures escaped reproduction in simulation."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+        errors, _ = resume_check("- Never once failed to reproduce field failures in simulation.")
+        self.assertTrue(any("one plain negative" in error for error in errors), errors)
+        # One negative, or one in a clause of its own, still denies.
+        for line in ("- I have not worked under ISO 26262.",
+                     "- No ISO 26262 experience.",
+                     "- I have no ISO 26262 experience and no safety certification.",
+                     "- Without a budget for it, I have not reproduced field failures in simulation.",
+                     "- I have never held a safety certification.",
+                     "- No safety certification yet."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+
     def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
         for line in ("- I have not worked under ISO 26262.",
                      "- I have not reproduced field failures in simulation, only on the 212-test bench."):
