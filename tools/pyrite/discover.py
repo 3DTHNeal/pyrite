@@ -776,6 +776,10 @@ def _save_result(conn, result, cfg, started, stats):
         conn.execute("UPDATE jobs SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
     _note_redates(conn, result, cfg, ts, stats)
 
+    # A job you added is linked to the board's listing in its own city before any other, wherever that comes in the list.
+    for posting in result["postings"]:
+        if _job_id_for_listing(conn, key, posting.source_id) is None:
+            _attach_to_existing(conn, posting, ts, key, cfg)
     for posting in result["postings"]:
         _ingest(conn, posting, cfg, stats, ts, key, started, baseline)
 
@@ -1015,13 +1019,21 @@ def _requisition_twin(conn, key: str, posting):
 _ADDED_AND_OVER = "source_key IN ('seed', 'manual') AND status NOT IN (" + ",".join(f"'{status}'" for status in ACTIVE) + ")"
 
 
-def _attach_to_existing(conn, posting, ts, key, cfg) -> bool:
-    """If you already added this job by hand and it's still in play, link it up rather than listing it twice."""
+def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None) -> bool:
+    """If you already added this job by hand and it's still in play, link it up rather than listing it twice.
+
+    The same title in another city is another opening, so where both name a town, the posting is linked only to a job
+    in the same one, whatever the filters make of it, since you chose that job. Where either names none, as for a job
+    added without its place or a remote listing, it's linked only once it has passed the filters (`passes`). With
+    `passes` None, only a match by town links, which is how a board's listing in the job's own city is linked first."""
     for row in conn.execute(
         f"SELECT * FROM jobs WHERE company = ? AND source_key IN ('seed', 'manual') AND status IN ({','.join('?' * len(ACTIVE))})",
         (posting.company, *ACTIVE),
     ).fetchall():
         if norm_title(row["title"]) != norm_title(posting.title):
+            continue
+        placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
+        if not (nearby.same_town(row["location"], posting.location) if placed else passes):
             continue
         posted = row["posted_at"] or posting.posted_at
         conn.execute(
@@ -1256,13 +1268,13 @@ def rescore_summary(result: dict[str, Any], names: int = 10) -> str:
 def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
     if _job_id_for_listing(conn, key, posting.source_id) is not None:
         return
-    if _attach_to_existing(conn, posting, ts, key, cfg):
-        return
 
     verdict = scoring.evaluate(posting.title, posting.location, posting.workplace, posting.description, cfg, posting.company)
     # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
     # be one too late to apply for.
     reason = (quality.rejection(posting.title, posting.description) or gate(posting.description)) if verdict.keep else verdict.reason
+    if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason):
+        return
     if reason:
         stats["rejected"][reason] = stats["rejected"].get(reason, 0) + 1
         conn.execute(

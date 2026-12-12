@@ -60,6 +60,16 @@ class Reading(unittest.TestCase):
             with self.subTest(location):
                 self.assertEqual(nearby.towns_and_states(location), [])
 
+    def test_the_towns_a_place_names_are_read_with_their_state_where_it_has_one(self):
+        self.assertEqual(nearby.towns("Hybrid - Madison, Wisconsin | Toronto, ON, Canada"), [("madison", "WI"), ("toronto", "")])
+        for location in ("Remote - US", "Remote (Wisconsin)", "United States", ""):
+            with self.subTest(location):
+                self.assertEqual(nearby.towns(location), [])
+        self.assertTrue(nearby.same_town("Madison, WI 53703", "US-WI-Madison"))
+        self.assertTrue(nearby.same_town("Madison", "Madison, AL"))
+        self.assertFalse(nearby.same_town("Madison, WI", "Madison, AL"))
+        self.assertFalse(nearby.same_town("Madison, WI", "Toronto, Ontario"))
+
     def test_names_are_compared_the_way_people_write_them(self):
         self.assertEqual(nearby.normalize("Saint Louis"), nearby.normalize("St. Louis"))
         self.assertEqual(nearby.normalize("Ft. Wayne"), "fort wayne")

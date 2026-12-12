@@ -547,6 +547,37 @@ class DiscoveryMatching(Discovery):
         self.assertEqual((row["source_key"], row["source_id"], row["status"]), ("greenhouse:acme", "77", "ready"))
         self.assertEqual(row["url"], "https://x.test/1")
 
+    def test_a_job_you_added_is_linked_to_the_listing_in_its_own_city(self):
+        # The same title in another city, listed first, is another opening: it isn't linked, and the one in the job's
+        # city is, so it doesn't come back as a prospect to judge and tailor again.
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, Wisconsin", status="applied", url="")
+        stub_feed(None, [self.posting("3", location="Remote - US", desc="firmware c++ python robot hardware, another team"),
+                         self.posting("1", location="Toronto, ON, Canada"),
+                         self.posting("2", location="Madison, WI")])
+        stats = self.sweep()
+        self.assertEqual(stats["new"], 1)  # The remote listing, which names no town, is one more prospect.
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["source_key"], row["source_id"], row["status"]), ("greenhouse:acme", "2", "applied"))
+        self.assertEqual([r["source_id"] for r in self.conn.execute("SELECT source_id FROM listings WHERE job_id = ?", (job,))], ["2"])
+
+    def test_a_job_you_added_without_a_place_is_linked_to_a_listing_that_passes_the_filters(self):
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="", status="ready", url="")
+        stub_feed(None, [self.posting("1", location="Toronto, ON, Canada"), self.posting("2", location="Madison, WI")])
+        self.assertEqual(self.sweep()["new"], 0)
+        self.assertEqual(store.get_job(self.conn, job)["source_id"], "2")
+        self.assertEqual(self.conn.execute("SELECT reason FROM rejected WHERE source_id = '1'").fetchone()[0], "location")
+
+    def test_a_job_you_added_in_a_city_the_filters_leave_out_is_still_linked(self):
+        # You chose it, so its own listing is linked though a board's posting there would be left out.
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Toronto, Ontario", status="applied", url="")
+        stub_feed(None, [self.posting("1", location="Toronto, ON, Canada")])
+        self.sweep()
+        self.assertEqual(store.get_job(self.conn, job)["source_id"], "1")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
+
     def test_a_job_you_added_and_closed_out_does_not_take_a_new_opening(self):
         # Rejected last year for the same title: the new posting is its own job, in the queue, and the old one keeps its record.
         old = self.add(source_key="manual", source_id="m1", title="Principal Firmware Engineer", status="rejected",
