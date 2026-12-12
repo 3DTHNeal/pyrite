@@ -10,3 +10,4 @@
 - A place you list that ends in a country, such as "Valencia, Spain" or "Hyderabad, India", no longer matches the town of the same name in a country Pyrite has no list of ways to write, such as "Valencia, Venezuela", "Valencia, VE" or "Hyderabad, Sindh, Pakistan".
 - A Workday link with `?source=LinkedIn` or `?src=`, or without its `/en-US` locale, is matched to the posting already tracked at that link, so **Add a posting** with **Already applied** no longer records a second application to it.
 - **Where you'll work** says the Census Bureau's list of places couldn't be downloaded, and that the next check of the boards tries again, when home and the miles are both set and the download failed, rather than that it downloads once you set the miles.
+- Profile's **Setup done** card writes the last backup's date as the rest of the dashboard does, "Dec 12, 2026", not "12 Dec 2026".
