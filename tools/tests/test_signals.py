@@ -306,6 +306,27 @@ class Pay(unittest.TestCase):
             pay.parse(text)
         self.assertLess(time.perf_counter() - started, 2)
 
+    def test_a_number_before_a_range_isnt_its_pay(self):
+        # #359: a sign that opens the next range was read as trailing the number before it.
+        for text, want in (("Hours: 30 - 40 $25 - $30 per hour", "$25 - $30 per hour"),
+                           ("Pay grade 12 - 14 $85,000 - $105,000", "$85,000 - $105,000"),
+                           ("Team of 10 - 15\n$120,000 - $140,000", "$120,000 - $140,000"),
+                           ("12 - 14$85,000 - $105,000", "$85,000 - $105,000"),
+                           ("Levels 3 - 4 €60.000 - €70.000", "€60.000 - €70.000"),
+                           ("Grades 7 - 8 EUR 60,000 - 70,000", "EUR 60,000 - 70,000")):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), want)
+        for text, want in (("Band 6 £35,392 - £42,618 per annum", (35392, 42618, "GBP")),
+                           ("Tier 2 $90,000 - $110,000", (90000, 110000, "USD")),
+                           ("12 - 14$85,000 - $105,000", (85000, 105000, "USD")),
+                           ("Grade 7 EUR 60,000 - 70,000", (60000, 70000, "EUR"))):
+            with self.subTest(text):
+                found = pay.parse(text)
+                self.assertEqual((found.low, found.high, found.currency), want)
+        # A sign after the figures still trails them where no figure follows it.
+        self.assertEqual(sources.find_comp("60.000 € - 80.000 € per year"), "60.000 € - 80.000 € per year")
+        self.assertEqual(pay.parse("70.000€").low, 70000)
+
     def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
         for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):
             with self.subTest(currency):
@@ -338,6 +359,47 @@ class Pay(unittest.TestCase):
         # Pay still reads with the words around it.
         self.assertEqual(sources.find_comp("Annual salary range: $150,000 - $180,000 plus sales commission."), "$150,000 - $180,000 per year")
         self.assertEqual(sources.find_comp("Pay: $95,000 - $125,000. Our revenue grew 40% last year."), "$95,000 - $125,000")
+
+    def test_pay_words_near_a_range_decide_it_not_a_list_of_bans(self):
+        # #361: "M-F" isn't millions, and a budget for the hire is the pay.
+        for text, want in (("Pay: $20 - $25 per hour M-F, 8am-5pm", "$20 - $25 per hour"),
+                           ("Salary: $60,000 - $70,000 M-F schedule", "$60,000 - $70,000"),
+                           ("Salary $85,000-$95,000 M - F day shift", "$85,000-$95,000"),
+                           ("Hiring budget: $90,000 - $110,000", "$90,000 - $110,000"),
+                           ("Budget for this role: $130,000 - $160,000", "$130,000 - $160,000"),
+                           ("Contract rate budget: $80 - $100/hr", "$80 - $100/hr")):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), want)
+        # A range in the middle of a sentence about spend, grants or projects gives way to one labelled as pay...
+        salary = " The salary range for this role is $120,000 - $140,000 per year."
+        for before in ("You will manage $250,000 - $400,000 in annual cloud spend.", "Projects valued at $200,000 - $600,000.",
+                       "Typical grants of $250,000 - $500,000 per year.", "Oversee $400,000 - $800,000 in annual vendor costs.",
+                       "Our customers save $200,000 - $400,000 per year.", "Raise $250,000 - $750,000 from donors each year.",
+                       "Responsible for a P&L of $500,000 - $900,000."):
+            with self.subTest(before):
+                self.assertEqual(sources.find_comp(before + salary), "$120,000 - $140,000 per year")
+                # ...and, with none, is left unread when the words around it name what it is.
+                self.assertEqual(sources.find_comp(before), "")
+        # A range on a line of its own, or after a short label, is still the first, as it always was.
+        self.assertEqual(sources.find_comp("$150,000 - $180,000 USD\nCanada salary: CA$140,000 - CA$160,000"),
+                         "$150,000 - $180,000 USD")
+        self.assertEqual(sources.find_comp("Senior: $100,000 - $120,000\nStaff: $130,000 - $150,000", "Staff Engineer"),
+                         "$130,000 - $150,000")
+        self.assertEqual(sources.find_comp("Compensation\n$120,000 - $140,000 plus quarterly sales commission"),
+                         "$120,000 - $140,000")
+        self.assertEqual(sources.find_comp("We offer $120,000 - $140,000 depending on experience."), "$120,000 - $140,000")
+        self.assertEqual(sources.find_comp("The US range for this role is $150,000 - $180,000. Canada salary range: CA$140,000 - "
+                                           "CA$160,000"), "$150,000 - $180,000")
+        self.assertEqual(sources.find_comp("Compensation\n\n$120,000 - $140,000 plus quarterly sales commission"),
+                         "$120,000 - $140,000")
+        self.assertEqual(sources.find_comp("Grants Manager: $60,000 - $70,000"), "$60,000 - $70,000")
+        for text in ("$90,000 - $110,000 plus profit sharing", "$120,000 - $140,000 plus equity worth more"):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), text.split(" plus")[0])
+        # A sign after both figures trails them, whatever number comes next.
+        self.assertEqual(sources.find_comp("Gehalt: 60.000 € - 70.000 € 13 Gehälter"), "60.000 € - 70.000 €")
+        self.assertEqual((pay.parse("60.000 € - 70.000 € 13 Gehälter").low, pay.parse("60.000 € - 70.000 € 13 Gehälter").high),
+                         (60000, 70000))
 
     def test_lever_pay_in_another_currency_is_written_in_its_own(self):
         for currency, written in (("eur", "€50,000 - €60,000 EUR per year"), ("GBP", "£50,000 - £60,000 GBP per year"),
