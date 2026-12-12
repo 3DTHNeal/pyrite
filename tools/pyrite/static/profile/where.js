@@ -197,9 +197,12 @@ profileStep("where", {
         return;
       }
       if (!near || !near.found) {
-        fill(around, h("small", { class: "muted" }, near && near.have_list === false
-          ? "Pyrite finds home on the Census Bureau's list of places, which it downloads once you set the miles too."
-          : "Pyrite can't find this on the Census Bureau's list of places yet."));
+        // With the miles set too, the list was tried as soon as they were, so one that isn't here failed to download.
+        fill(around, h("small", { class: "muted" }, near && near.unmeasured
+          ? "Pyrite finds home on the Census Bureau's list of places, which couldn't be downloaded. The next check of the boards tries again."
+          : near && near.have_list === false
+            ? "Pyrite finds home on the Census Bureau's list of places, which it downloads once you set the miles too."
+            : "Pyrite can't find this on the Census Bureau's list of places yet."));
         return;
       }
       const towns = near.near ? near.near.towns : [];

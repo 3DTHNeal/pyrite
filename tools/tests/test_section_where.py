@@ -207,8 +207,18 @@ class Where(unittest.TestCase):
         self.assertEqual(result["count"], 2)
         self.assertTrue(any("Distances from home weren't measured" in note and "by name alone" in note
                             for note in result["notes"]), result["notes"])
-        self.assertEqual(result["preview"]["where"]["nearby"], {"found": False, "have_list": False})
+        self.assertEqual(result["preview"]["where"]["nearby"], {"found": False, "have_list": False, "unmeasured": True})
         self.assertFalse((self.root / "data" / "places").exists())
+
+    def test_with_the_miles_set_a_list_that_isnt_here_failed_to_download(self):
+        # #394: the section said the list "downloads once you set the miles too" with the miles set and the download failed.
+        self.save(self.where(home="Middleton, WI", radius_miles=10))
+        self.assertEqual(self.view["where"]["nearby"], {"found": False, "have_list": False, "unmeasured": True})
+        self.assertEqual(self.where(radius_miles=None)["preview"]["where"]["nearby"],
+                         {"found": False, "have_list": False, "unmeasured": False})
+        script = (Path(where_section.__file__).parents[1] / "static" / "profile" / "where.js").read_text(encoding="utf-8")
+        self.assertIn("near.unmeasured", script)
+        self.assertIn("couldn't be downloaded. The next check of the boards tries again.", script)
 
     def test_the_miles_are_a_number_in_range(self):
         for value in (0, -1, 251, "ten", True, [25]):
