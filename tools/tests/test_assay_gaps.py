@@ -120,6 +120,33 @@ class Titles(unittest.TestCase):
         sources = SOURCES + "\n- Served as Acting Firmware Director during the reorganization.\n"
         self.assertEqual(resume_check(line, sources=sources)[0], [])
 
+    def test_a_title_the_sources_give_someone_else_is_not_yours(self):
+        # Only a role heading, the headline, or a title the sources claim for the candidate counts as held (#283).
+        for fact, line in (
+            ("- Hired 4 engineers; 2 promoted to Staff Engineer.", "- Promoted to Staff Engineer at Northbridge Robotics."),
+            ("- Reported to VP of Engineering.", "- VP of Engineering at Northbridge Robotics."),
+            ("- Mentored by Distinguished Engineer Avery Lin.", "- Distinguished Engineer at Northbridge Robotics."),
+            ("- Interviewed candidates for Staff Engineer roles.", "- Staff Engineer at Northbridge Robotics."),
+            ("- Worked with Chief Robotics Officer Avery Lin on 3 robot launches.", "- Chief Robotics Officer for 3 robot launches."),
+        ):
+            with self.subTest(line):
+                errors, _ = resume_check(line, sources=SOURCES + f"\n{fact}\n")
+                self.assertTrue(any("title your record doesn't hold" in error for error in errors), errors)
+
+    def test_a_title_the_sources_claim_for_the_candidate_is_held(self):
+        for fact, line in (
+            ("- Promoted to Staff Engineer at Northbridge Robotics.", "- Staff Engineer for the robot fleet."),
+            ("- I was promoted to Staff Engineer.", "- Promoted to Staff Engineer."),
+            ("- Joined as Staff Engineer and later became Engineering Director.", "- Engineering Director for the robot fleet."),
+            ("- Formerly Staff Engineer on the robot fleet.", "- Staff Engineer on the robot fleet."),
+            ("- Shipped 3 robot launches. Staff Engineer on each.", "- Staff Engineer on 3 robot launches."),
+            # Said of someone else, a draft may still say it as the sources do.
+            ("- Hired 4 engineers; 2 promoted to Staff Engineer.", "- Hired 4 engineers; 2 promoted to Staff Engineer."),
+            ("- Reported to VP of Engineering.", "- Reported to VP of Engineering."),
+        ):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line, sources=SOURCES + f"\n{fact}\n")[0], [])
+
     def test_the_heading_source_counts_when_it_is_not_an_approved_source(self):
         line = "- As Lead Firmware Engineer, ran the bench."
         record = "### Northbridge Robotics | Jun 2017 – Oct 2026\n#### Lead Firmware Engineer | Madison, WI | 2017 – 2018\n"

@@ -49,8 +49,10 @@ DRAFTER_VERSION = "3"
 # passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to,
 # 3 binds each number to the fact a sentence cites, once the fact bank gives its facts ids, and 4 reads a draft's notes
 # and citations in the order the builder takes them out, checks titles in headings, and holds a letter's roles, and
-# role lines set apart by commas or dashes, to the record.
-CHECKS_VERSION = "4"
+# role lines set apart by commas or dashes, to the record. 5 approves only the titles the sources claim for the
+# candidate, checks the numbers of a denial, sets the job's title aside only on a resume's headline, and holds role
+# lines in any order and with any separator to the record.
+CHECKS_VERSION = "5"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -99,6 +101,19 @@ OTHERS = {"your", "their", "its", "his", "her"}
 # After "the" or "a", a title is someone else's or a thing ("reported to the VP", "built the Battery Manager"), unless
 # the word before says it's the candidate's: "served as the Staff Engineer".
 CLAIM_CUES = {"as", "was", "became", "named", "is", "been"}
+# In the sources, a title is the candidate's only where they claim it: opening its line or clause, as a fact bank's
+# lines do ("Software lead on 3 robot launches"), or after "as", "was", "became" or "promoted to" with no one else
+# before them ("I was promoted to Staff Engineer"). "2 promoted to Staff Engineer", "reported to VP of Engineering" and
+# "mentored by Distinguished Engineer Lin" are someone else's (#283).
+OWN_CUES = {"was", "is", "became", "named", "been", "am", "appointed"}
+# Words that can stand between the start of a clause and a cue without naming anyone else.
+OWN_FILLERS = {"i", "i've", "i'd", "i'm", "later", "then", "eventually", "soon", "also", "subsequently", "since", "was",
+               "been", "have", "had", "has", "got", "get", "being", "now", "once", "first", "finally"}
+# Words that can open a clause before its title without changing whose title it is: "Formerly Staff Engineer".
+OWN_LEADS = {"former", "formerly", "previously", "currently", "now", "then", "also", "later", "most", "recently",
+             "eventually", "finally", "first"}
+# Where a clause ends, so a title opening the next one opens it: "Shipped 3 launches. Staff Engineer on each."
+CLAUSE_END = re.compile(r"[.;:!?(|·•]$|^[–—-]$")
 # Titles a resume or letter names without claiming them.
 ORDINARY_TITLES = (("hiring", "manager"), ("hiring", "team"), ("recruiting", "manager"))
 # A line shaped like a role heading, "Title | place | dates", printed as plain or bold text instead of as a heading.
@@ -618,11 +633,56 @@ _TITLE_BREAKS = {"the", "a", "an", "and", "or", "to", "with", "on", "in", "at", 
                  "which", "is", "was", "of", "for"}
 
 
+def _bare(word: str) -> str:
+    return re.sub(r"^\W+|\W+$", "", word.lower().replace("’", "'"))
+
+
+def _clause(before: list[str]) -> list[str]:
+    """The words before a title back to the start of its clause, lowercase and without punctuation."""
+    start = next((i + 1 for i in range(len(before) - 1, -1, -1) if CLAUSE_END.search(before[i])), 0)
+    return [_bare(word) for word in before[start:] if _bare(word)]
+
+
+def _owned(before: list[str]) -> bool:
+    """Whether the sources claim a title for the candidate, given the words before it on its line (#283)."""
+    words = _clause(before)
+    while words and words[-1] in OWN_LEADS:
+        words.pop()
+    if not words:
+        return True
+    if words[-1] in ("a", "an", "the"):
+        words.pop()
+        if not words:
+            return False  # "The Staff Engineer reviewed it": someone else, or a thing.
+    if words[-1] == "as":
+        return True
+    if words[-1] in OWN_CUES:
+        rest = words[:-1]
+    elif words[-2:] == ["promoted", "to"]:
+        rest = words[:-2]
+    else:
+        return False
+    while rest and rest[-1] in OWN_FILLERS:
+        rest.pop()
+    # "Joined as Staff Engineer and later became Director": the clause before "and" has the same subject.
+    return not rest or rest[-1] in ("and", "then")
+
+
+def _context(before: list[str]) -> list[str]:
+    """The last words of a title's clause before it, as a draft and its sources are compared by."""
+    return _clause(before)[-3:]
+
+
 def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
     """The title-shaped phrases in one line, each as written and as compared. A phrase naming someone else's people
     or a thing, such as "your Staff Engineers" or "Hired 4 Test Engineers", is left out."""
+    return [(phrase, key) for phrase, key, _before in _title_spans(line)]
+
+
+def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str]]]:
+    """_titles_in's phrases, each with the words before it on its line."""
     line = _title_line(line)
-    found = []
+    found: list[tuple[str, tuple[str, ...], list[str]]] = []
     for run in TITLE_RUN.finditer(line):
         before, words = line[:run.start()].split(), run.group(0).split()
         while words and _title_word(words[0]) in TITLE_LEADS | OTHERS:
@@ -634,7 +694,7 @@ def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
             continue
         if _plural(words[-1]) and not (before and before[-1].lower() == "as"):
             continue
-        found.append((" ".join(words), key))
+        found.append((" ".join(words), key, before))
     for ranked in RANKED.finditer(line):
         before = line[:ranked.start()].split()
         words = ranked.group(0).split()
@@ -644,14 +704,15 @@ def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
         head = next((i for i, word in enumerate(key) if i and word in ROLE_NOUNS), None)
         if head is None or _others(before) or (_plural(words[head]) and not (before and before[-1].lower() == "as")):
             continue
-        found.append((" ".join(words[:head + 1]), key[:head + 1]))
+        found.append((" ".join(words[:head + 1]), key[:head + 1], before))
     for promoted in PROMOTED_TO.finditer(line):
         words = promoted.group(1).split()
         cut = next((i for i, word in enumerate(words) if i and word.lower() in _TITLE_BREAKS), len(words))
         key = _title_key(words[:cut])
         head = max((i for i, word in enumerate(key) if word in ROLE_NOUNS), default=-1)
         if head >= 1:
-            found.append((" ".join(words[:head + 1]), key[:head + 1]))
+            # Read from "promoted" on, whatever came between it and "to": "promoted from Senior Engineer to ...".
+            found.append((" ".join(words[:head + 1]), key[:head + 1], line[:promoted.start()].split() + ["promoted", "to"]))
     return found
 
 
@@ -663,22 +724,31 @@ def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
     return any(within(title) for title in known)
 
 
-def _stated(phrase: str, sources: str) -> bool:
+def _stated(phrase: str, sources: str, before: list[str] | None = None) -> bool:
     """Whether the sources write this title word for word, in any case, as the candidate's: "Software lead on 3 robot
-    launches" states "Software Lead". Where they give it to someone else ("reported to the VP of Engineering"), no."""
-    pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"(?!\w)"
-    return any(not _others(sources[:found.start()].split()[-2:]) for found in re.finditer(pattern, sources, re.I))
+    launches" states "Software Lead". Where they give it to someone else ("reported to VP of Engineering"), no, unless
+    the draft gives it to them too, in the words before it the sources use: "Hired 4 engineers; 2 promoted to Staff
+    Engineer" may say just that."""
+    pattern = re.compile(r"(?<!\w)" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"(?!\w)", re.I)
+    context = _context(before) if before is not None else None
+    for row in sources.splitlines():
+        row = _title_line(row)
+        for found in pattern.finditer(row):
+            said = row[:found.start()].split()
+            if _owned(said) or _context(said) == context:
+                return True
+    return False
 
 
 def known_titles(sources: str) -> set[tuple[str, ...]]:
     """The titles the sources hold as the candidate's: each role heading's and headline's title, and any title-shaped
-    phrase they state that isn't someone else's."""
+    phrase they claim for the candidate (#283)."""
     known: set[tuple[str, ...]] = set(ORDINARY_TITLES)
     for row in sources.splitlines():
         row = row.strip()
         if row.startswith(("#### ", "= ")):
             known.add(_title_key(_title_line(row.removeprefix("= ")).split("|")[0].split()))
-        known.update(key for _phrase, key in _titles_in(row))
+        known.update(key for _phrase, key, before in _title_spans(row) if _owned(before))
     return known
 
 
@@ -705,8 +775,8 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         allowed = known | headline if on_headline else set(known)
         if role and (on_headline or kind in ("letter", "answer")):
             allowed.add(role)
-        for phrase, key in _titles_in(row):
-            if _held(key, allowed) or _stated(phrase, sources):
+        for phrase, key, before in _title_spans(row):
+            if _held(key, allowed) or _stated(phrase, sources, before):
                 continue
             # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it.
             written = re.search(r"[\s/.\-‐‑*_`]+".join(re.escape(word) for word in phrase.split()), row, re.I)
