@@ -7,7 +7,7 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import server, store, tracking
+from pyrite import postings, server, store, tracking
 
 assert support  # imported first, for the throwaway workspace
 
@@ -450,6 +450,31 @@ class ReaddedAsApplied315(Base):
         self.assertNotEqual(made["id"], job)
         self.assertEqual(self.applications(), 2)
         self.assertEqual(store.get_job(self.conn, job)["status"], "withdrawn")
+
+    def test_the_same_link_with_a_tracking_parameter_is_the_same_posting(self):
+        # #365: a board's link as shared from elsewhere carries ?gh_src= or utm_*, and is still the one posting.
+        applied = "2026-11-02T12:00:00+00:00"
+        link = "https://boards.greenhouse.io/acme/jobs/4012"
+        job = self.add(company="Acme", title="Lead", url=link, status="withdrawn", applied_at=applied)
+        for url in (f"{link}?gh_src=linkedin", f"{link}?utm_source=newsletter&utm_medium=email", f"{link}/?lever-source%5B%5D=x",
+                    "https://job-boards.greenhouse.io/acme/jobs/4012?gh_src=1a2b", f"{link}?UTM_Campaign=fall&fbclid=abc"):
+            with self.subTest(url):
+                self.assertEqual(postings.tracked_by_url(self.conn, url)["id"], job)
+        made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": f"{link}?gh_src=linkedin",
+                                                   "applied_on": YESTERDAY, "anyway": True})
+        self.assertEqual((made["id"], made["application"], made["status"]), (job, "moved", "applied"))
+        self.assertEqual(self.applications(), 1)
+
+    def test_a_parameter_that_names_the_posting_still_tells_two_apart(self):
+        # A careers page that shows a board's posting by ?gh_jid=, or any other parameter, is another posting per value.
+        first = self.add(source_id="a", url="https://careers.acme.example/jobs?gh_jid=101&utm_source=x")
+        self.add(source_id="b", url="https://careers.acme.example/jobs?gh_jid=202")
+        self.assertEqual(postings.tracked_by_url(self.conn, "https://careers.acme.example/jobs?gh_jid=101")["id"], first)
+        self.assertIsNone(postings.tracked_by_url(self.conn, "https://careers.acme.example/jobs?gh_jid=303"))
+        self.assertIsNone(postings.tracked_by_url(self.conn, "https://careers.acme.example/jobs"))
+        # The order the parameters come in doesn't make it another posting.
+        two = self.add(source_id="c", url="https://jobs.example.com/view?team=hw&id=9")
+        self.assertEqual(postings.tracked_by_url(self.conn, "https://jobs.example.com/view?id=9&team=hw")["id"], two)
 
     def test_without_a_day_applied_a_tracked_posting_is_only_opened(self):
         job = self.add(company="Acme", title="Lead", url=self.LINK, status="withdrawn", applied_at="2026-11-02T12:00:00+00:00")
