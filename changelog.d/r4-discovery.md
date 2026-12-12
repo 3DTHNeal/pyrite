@@ -7,3 +7,4 @@
 - A place written code first, as "NL-Utrecht", "FR-ARA-Lyon" or "DE-HH-Hamburg", reads its closing date the way that country writes it.
 - "Hamburg, DE", "Bremen, DE" and other large cities after a code that is a US state's too (DE, IN, IL, CO, AR, ID) read their closing date day first without euro pay and without the Census list. Another town after such a code still needs one or the other, and the list is downloaded only once home and miles are both set.
 - A US place the Census list doesn't name but whose name starts or ends with a town it has, such as "Chicago Loop, IL", reads its closing date month first again.
+- A place you list that ends in a country, such as "Valencia, Spain" or "Hyderabad, India", no longer matches the town of the same name in a country Pyrite has no list of ways to write, such as "Valencia, Venezuela", "Valencia, VE" or "Hyderabad, Sindh, Pakistan".
