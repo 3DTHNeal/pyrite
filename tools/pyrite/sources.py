@@ -46,10 +46,10 @@ _PAID = (rf"(?:\s*(?:{pay._CODES})\b)?"
 COMP = re.compile(
     rf"(?i:between)\s+{_DOLLARS}{_FIGURE}{_EACH}\s+and\s+(?:{_DOLLARS})?{_FIGURE}{_PAID}"
     rf"|{_DOLLARS}{_FIGURE}{_EACH}\s*(?:-|–|—|to)\s*(?:{_DOLLARS})?{_FIGURE}{_PAID}"
-    # The sign or code after the figures: "60.000 € - 80.000 €", "90,000 - 110,000 EUR". One with a figure just after it
-    # opens the next range, as in "Hours: 30 - 40 $25 - $30", so it trails nothing, unless the first figure has one too.
+    # The sign or code after the figures: "60.000 € - 80.000 €", "90,000 - 110,000 EUR". One that opens the next figure
+    # (pay._OPENS), as in "Hours: 30 - 40 $25 - $30", trails nothing, unless the first figure has one too.
     rf"|(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0]){_FIGURE}(?:\s?(?P<mid>[$€£]))?{_EACH}\s*(?:-|–|—|to)\s*{_FIGURE}"
-    rf"(?:\s?[$€£]|\s?(?:{pay._CODES})(?![\w-]))(?(mid)|(?!\s?\d)){_PAID}"
+    rf"(?:\s?[$€£]|\s?(?:{pay._CODES})(?![\w-]))(?(mid)|{pay._OPENS}){_PAID}"
 )
 # The period a range says it's paid by, within the range.
 _PERIOD = re.compile(r"(?i)/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b|\b(?:per|an|a)\s+(?:year|annum|hour|month|week|day)\b"

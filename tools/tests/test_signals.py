@@ -327,6 +327,24 @@ class Pay(unittest.TestCase):
         self.assertEqual(sources.find_comp("60.000 € - 80.000 € per year"), "60.000 € - 80.000 € per year")
         self.assertEqual(pay.parse("70.000€").low, 70000)
 
+    def test_a_range_with_its_sign_after_keeps_it_when_a_number_follows(self):
+        # #389: any digit after the sign or code, even on the next line, dropped the range, and the next figure was read
+        # as hourly pay.
+        for text, want, parsed in (
+                ("Salary: 55,000 - 65,000 GBP\n25 days holiday", "55,000 - 65,000 GBP", (55000, 65000, "GBP")),
+                ("Gehalt: 60.000 - 70.000 € 13 Gehälter", "60.000 - 70.000 €", (60000, 70000, "EUR")),
+                ("90,000 - 110,000 EUR 2 bonuses", "90,000 - 110,000 EUR", (90000, 110000, "EUR")),
+                ("Salary: 55,000 - 65,000 GBP\n2,000 pension", "55,000 - 65,000 GBP", (55000, 65000, "GBP"))):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), want)
+                found = pay.parse(text)
+                self.assertEqual((found.low, found.high, found.currency), parsed)
+        # A figure the sign or code opens on the same line is still the range's, not the number before it.
+        for text, want in (("Grades 7 - 8 EUR 60k - 70k", "EUR 60k - 70k"), ("Grades 7 - 8 € 60.000 - € 70.000", "€ 60.000 - € 70.000"),
+                           ("Grades 7 - 8 EUR 6000 - 7000 per month", "EUR 6000 - 7000 per month")):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), want)
+
     def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
         for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):
             with self.subTest(currency):
