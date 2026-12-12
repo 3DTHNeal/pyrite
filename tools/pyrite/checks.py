@@ -26,7 +26,7 @@ from assay.numbers import NOT_MEASURED, NUMBER, number_errors
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
-from .store import ROOT, SENT_FOLDER, sent_copies
+from .store import ROOT, SENT_BUILD, SENT_FOLDER, sent_copies
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
 # of its own unless told not to.
@@ -1444,6 +1444,10 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     if not (folder / "notes.md").exists():
         warnings.append("notes.md is missing.")
 
+    # Finish names what it builds after the candidate and the company. A document under any other name, left from
+    # before either changed, is rebuilt and checked by nothing, so it isn't sealed into the pass (#316).
+    from .pipeline import file_prefix, file_token
+    named = {f"{file_prefix(cfg)}_{kind}_{file_token(company)}" for kind in ("Resume", "Cover_Letter")}
     # The built documents are hashed here, before their page counts are read, rather than after the verdict.
     for path in sorted(folder.iterdir()):
         if path.is_file() and _built(path):
@@ -1456,6 +1460,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             if LETTER_DOCUMENT in path.name and "cover-letter.md" not in drafts:
                 errors.append(f"{path.name} was built from a cover-letter.md that isn't here any more, so the assay can't "
                               "vouch for it. Delete it, or put the letter back.")
+            elif SENT_BUILD.search(path.stem) and path.stem not in named:
+                errors.append(f"{path.name} isn't named as finish names this job's documents now, "
+                              f"{' or '.join(sorted(named))}, so nothing rebuilds or checks it. Delete it.")
 
     guard = cfg["guard"]
     for pdf in folder.glob("*.pdf"):

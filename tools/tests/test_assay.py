@@ -996,6 +996,34 @@ class LeftoverDocuments(ClaudeRun):
         self.assertTrue(report["ok"], report["errors"])
         self.assertFalse([name for name in report["checked"] if "Cover_Letter" in name])
 
+    def test_a_document_built_under_an_old_name_is_never_sealed(self):
+        # After the company or the candidate's name changes, finish builds under the new name and nothing rebuilds or
+        # checks a file left under the old one, so it blocks until it's deleted (#316).
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*LETTER_ROLE, self.job))
+        shutil.copy(MODEL / "resume.md", self.folder / "resume.md")
+        shutil.copy(MODEL / "cover-letter.md", self.folder / "cover-letter.md")
+        for path in MODEL.glob("Alex_Rivera_*"):
+            shutil.copy(path, self.folder / path.name)
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        old = sorted(path.name for path in self.folder.glob("Alex_Rivera_*"))
+        self.assertEqual(len(old), 6)
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", ("Acme Robotics Inc", self.job))
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertFalse(report["ok"])
+        self.assertNotIn("checked", report)
+        for name in old:
+            self.assertTrue(any(name in error and "Alex_Rivera_Resume_Acme_Robotics_Inc" in error
+                                or name in error and "Alex_Rivera_Cover_Letter_Acme_Robotics_Inc" in error
+                                for error in report["errors"]), report["errors"])
+        renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex J. Rivera"}}
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", (LETTER_ROLE[0], self.job))
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        report = checks.check_application(self.folder, renamed, *LETTER_ROLE)
+        self.assertTrue(any("Alex_J_Rivera_Resume_Acme_Robotics" in error for error in report["errors"]), report["errors"])
+        # A file of the folder's that isn't a built document, such as a PDF of the posting, is left alone.
+        (self.folder / "posting-saved.pdf").write_bytes(b"%PDF-1.7\n1 0 obj <</Type /Page>> endobj\n")
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
