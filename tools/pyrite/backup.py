@@ -309,16 +309,21 @@ def _git_state(root: Path) -> dict[str, Any]:
     try:
         top = _git(root, "rev-parse", "--show-toplevel")
     except (OSError, ValueError):
-        return {"repo": False, "inside": "", "tracked": False, "changed": False, "committed": "", "remote": False}
+        return {"repo": False, "inside": "", "tracked": False, "ignored": False, "changed": False, "committed": "",
+                "remote": False}
     outer = Path(top.stdout.strip()).resolve() if top.returncode == 0 and top.stdout.strip() else None
     if outer != root.resolve():
         # A repository further up, such as this code's own, which must never commit the workspace.
-        return {"repo": False, "inside": str(outer or ""), "tracked": False, "changed": False, "committed": "", "remote": False}
+        return {"repo": False, "inside": str(outer or ""), "tracked": False, "ignored": False, "changed": False, "committed": "",
+                "remote": False}
     tracked = _git(root, "ls-files", "--error-unmatch", "data/pyrite.db").returncode == 0
+    # Not kept yet, as before the first commit after init --git, or left out by a .gitignore that names it (#342).
+    ignored = not tracked and _git(root, "check-ignore", "-q", "data/pyrite.db").returncode == 0
     changed = bool(_git(root, "status", "--porcelain", "--", "data/pyrite.db").stdout.strip()) if tracked else False
     committed = _git(root, "log", "-1", "--format=%cI", "--", "data/pyrite.db").stdout.strip() if tracked else ""
     remote = bool(_git(root, "remote").stdout.strip())
-    return {"repo": True, "inside": "", "tracked": tracked, "changed": changed, "committed": committed, "remote": remote}
+    return {"repo": True, "inside": "", "tracked": tracked, "ignored": ignored, "changed": changed, "committed": committed,
+            "remote": remote}
 
 
 def about(root: Path) -> dict[str, Any]:
