@@ -1165,12 +1165,14 @@ def role_errors(text: str, reference: str) -> list[str]:
     # to belong to one role on record: its title, place and dates, and its employer's name.
     held = _held_roles(reference)
     roles = _record_roles(reference)
+    dates = _record_dates(reference)
     for row in text.splitlines():
         line = row.strip()
         fields = _role_line(line, set(roles))
         if fields is not None:
-            if not any(fields <= role for role in held):
-                errors.append(f"Employer, title or dates differ from your record: {line!r}")
+            if not any(_comparable(fields) <= role for role in held):
+                errors.append(f"Employer, title or dates differ from your record: {line!r}"
+                              f"{_dates_wrong(line, roles, dates) or ''}")
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
@@ -1180,6 +1182,12 @@ def role_errors(text: str, reference: str) -> list[str]:
         if paired:
             errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {paired[0]!r} at "
                           f"{paired[1]!r}, which your record doesn't hold.")
+            continue
+        # And the dates it gives that role, however they're written: "since 2017", "2017 onward", "from 2017 to 2026" (#337).
+        for sentence in _sentences(line):
+            wrong = _dates_wrong(sentence, roles, dates)
+            if wrong:
+                errors.append(f"Employer, title or dates differ from your record: {sentence.strip()[:160]!r}{wrong}")
     return errors
 
 
@@ -1278,24 +1286,26 @@ def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> tuple[str,
     None. Each title is paired with the employer named nearest it, so "Before Northbridge Robotics, I was an Embedded
     Software Engineer at Lakeshore Instruments" pairs the title with Lakeshore. A title the record doesn't hold at all is
     title_errors' to report."""
+    every = {key for keys in roles.values() for key in keys}
+    for phrase, key, near in _paired(line, roles):
+        if near is not None and _held(key, every) and not _held(key, set(roles[near[2]])):
+            return phrase, near[3]
+    return None
+
+
+def _paired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> list[tuple[str, tuple[str, ...], tuple[int, int, str, str] | None]]:
+    """Each title a line names, with the employer on record named nearest it, as (start, end, employer, as written),
+    or None when it names none."""
     if not roles:
-        return None
+        return []
     text = _title_line(line)
     titles = [(phrase, key, start, start + len(phrase)) for phrase, key, _before, start in _title_spans(text)]
-    every = {key for keys in roles.values() for key in keys}
     mentions = [(found.start(), found.end(), employer, found.group(0))
                 for employer in roles if roles[employer]
                 for found in _employer_named(employer, list(roles)).finditer(text)
                 if not any(start < found.end() and found.start() < end for _p, _k, start, end in titles)]
-    if not mentions:
-        return None
-    for phrase, key, start, end in titles:
-        if not _held(key, every):
-            continue
-        near = min(mentions, key=lambda m: max(m[0] - end, start - m[1], 0))
-        if not _held(key, set(roles[near[2]])):
-            return phrase, near[3]
-    return None
+    return [(phrase, key, min(mentions, key=lambda m: max(m[0] - end, start - m[1], 0)) if mentions else None)
+            for phrase, key, start, end in titles]
 
 
 def _held_roles(reference: str) -> list[set[str]]:
@@ -1310,10 +1320,111 @@ def _held_roles(reference: str) -> list[set[str]]:
         elif line.startswith("### "):
             fields = _role_fields(line)
             employer = fields[0] if fields else None
-            held.append(set(fields))
+            held.append(_comparable(set(fields), years=True))
         elif line.startswith("#### "):
-            held.append(set(_role_fields(line)) | ({employer} if employer else set()))
+            held.append(_comparable(set(_role_fields(line)) | ({employer} if employer else set()), years=True))
     return held
+
+
+# A US state's name as its postal abbreviation, so "Madison, Wisconsin" is the record's "Madison, WI".
+STATES = dict(zip((
+    "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia",
+    "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine", "maryland",
+    "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire",
+    "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania",
+    "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia", "washington",
+    "west virginia", "wisconsin", "wyoming", "district of columbia"), (
+    "al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga", "hi", "id", "il", "in", "ia", "ks", "ky", "la", "me", "md",
+    "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj", "nm", "ny", "nc", "nd", "oh", "ok", "or", "pa", "ri", "sc",
+    "sd", "tn", "tx", "ut", "vt", "va", "wa", "wv", "wi", "wy", "dc"), strict=True))
+_PRESENT = r"present|now|current|today"
+ROLE_RANGE = re.compile(rf"(?:({_MONTH})\.?\s+)?({_YEAR})\s*–\s*(?:(?:({_MONTH})\.?\s+)?({_YEAR})|({_PRESENT}))\b", re.I)
+# A start with no end: "since 2017", "from 2017", "2017 onward". "From 2019 on the bench" isn't one.
+ROLE_SINCE = re.compile(
+    rf"\b(?:since|starting(?:\s+in)?)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)"
+    rf"|\bfrom\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)(?=\s*(?:$|[.,;:)]|on\s*(?:$|[.,;:)])|onwards?\b|forward\b))"
+    rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s+(?:onwards?|forward|on(?=\s*(?:$|[.,;:)])))", re.I)
+
+
+def _comparable(fields: set[str], years: bool = False) -> set[str]:
+    """A role line's parts as compared: "Sr." read as Senior, a state's name as its abbreviation, and, with `years`, a
+    date range on record given also as its years alone, since "2012 – 2017" says no more than "Aug 2012 – Jun 2017"."""
+    out = set()
+    for field in fields:
+        field = re.sub(r"\b(sr|jr|mgr)\b\.?", lambda m: TITLE_ABBREVIATIONS[m.group(1)], field)
+        out.add(STATES.get(field, field))
+        found = ROLE_RANGE.fullmatch(field) if years else None
+        if found:
+            out.add(f"{found.group(2)}–{found.group(4) or found.group(5).lower()}")
+    return out
+
+
+def _record_dates(reference: str) -> list[tuple[str, tuple[str, ...], str]]:
+    """Each role on record as (its employer in lowercase, its title's key, its dates as the heading writes them)."""
+    dated: list[tuple[str, tuple[str, ...], str]] = []
+    employer: str | None = None
+    for row in reference.splitlines():
+        line = row.strip()
+        if line.startswith("## "):
+            employer = None
+        elif line.startswith("### "):
+            fields = _role_fields(line)
+            employer = fields[0] if fields else None
+        elif line.startswith("#### ") and employer:
+            parts = _role_parts(line)
+            when = next((part for part in parts if ROLE_RANGE.fullmatch(part)), None)
+            if when:
+                dated.append((employer, _title_key(_title_line(line.removeprefix("#### ")).split("|")[0].split()), when))
+    return dated
+
+
+def _same_date(month: str | None, year: str, record_month: str | None, record_year: str) -> bool:
+    """Whether a date written, its month optional, is the record's."""
+    return year == record_year and (not month or not record_month or month[:3].lower() == record_month[:3].lower())
+
+
+def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list[tuple[str, tuple[str, ...], str]]) -> str | None:
+    """What's wrong with the dates a line gives the one role it names, as the end of a sentence saying so, or None.
+    The role is the title the line names at the employer named nearest it, or with no employer named, the one role on
+    record with that title. A line naming two titles, or a title more than one role fits, isn't read for dates."""
+    every = {key for keys in roles.values() for key in keys}
+    # A title is found once by its capitals and again by its rank, so each is counted once.
+    named = list(dict.fromkeys((key, near) for _phrase, key, near in _paired(line, roles) if _held(key, every)))
+    if len(named) != 1:
+        return None
+    key, near = named[0]
+    fits = [(employer, title, when) for employer, title, when in dates
+            if (near is None or employer == near[2]) and _held(key, {title})]
+    if len(fits) != 1:
+        return None
+    employer, _title, when = fits[0]
+    record = ROLE_RANGE.fullmatch(when)
+    if record is None:
+        return None
+    start_month, start_year, end_month, end_year, ongoing = record.groups()
+    text = _role_text(line)
+    # A date nearer another employer than this one is that employer's: "..., after Lakeshore Instruments from 2012 to 2017".
+    others = [m for other in roles if other != employer for m in _employer_named(other, list(roles)).finditer(text)]
+    own = list(_employer_named(employer, list(roles)).finditer(text)) if near is not None else []
+
+    def ours(found: re.Match[str]) -> bool:
+        apart = lambda m: max(m.start() - found.end(), found.start() - m.end(), 0)
+        return not others or bool(own) and min(map(apart, own)) <= min(map(apart, others))
+    wrong = []
+    for found in (found for found in ROLE_RANGE.finditer(text) if ours(found)):
+        month, year, to_month, to_year, now = found.groups()
+        end_right = (bool(now) and bool(ongoing)) if now or ongoing else _same_date(to_month, to_year, end_month, end_year or "")
+        if not (_same_date(month, year, start_month, start_year) and end_right):
+            wrong.append(found.group(0))
+    for found in (found for found in ROLE_SINCE.finditer(text) if ours(found)):
+        month, year = next((found.group(i), found.group(i + 1)) for i in (1, 3, 5) if found.group(i + 1))
+        if not _same_date(month, year, start_month, start_year):
+            wrong.append(found.group(0))
+    if not wrong:
+        return None
+    title = next(phrase for phrase, key_, _near in _paired(line, roles) if key_ == key)
+    return (f" gives {', '.join(repr(' '.join(w.replace('–', ' – ').split())) for w in wrong)} for {title} at {employer.title()}, which your "
+            f"record has as {when.replace('–', ' – ')}.")
 
 
 def _employers(doc: str) -> dict[str, str | None]:

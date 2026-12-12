@@ -281,6 +281,41 @@ class RoleLines(unittest.TestCase):
         "- Scope: a team of 7 firmware and test engineers. Hired 4 engineers, and 2 were promoted.",
     )
 
+    # The role is held only from Jan 2023, and Senior only to Mar 2020, however the dates are written (#337).
+    WRONG_DATES = (
+        "Principal Firmware Engineer, Northbridge Robotics, since 2017",
+        "Principal Firmware Engineer, Northbridge Robotics, from 2017",
+        "Principal Firmware Engineer, Northbridge Robotics, 2017 onward",
+        "Principal Firmware Engineer at Northbridge Robotics from 2017 to 2026",
+        "Senior Firmware Engineer, Northbridge Robotics 2017 – 2026",
+        "I was Principal Firmware Engineer at Northbridge Robotics from Mar 2023 to Oct 2026.",
+        "From 2017 to 2026 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "Principal Firmware Engineer, since 2017",
+    )
+    # Years without the record's months, "Sr." for Senior and a state's name for its abbreviation are the same role.
+    RIGHT_DATES = (
+        "Embedded Software Engineer at Lakeshore Instruments (2012 – 2017)",
+        "Northbridge Robotics, Principal Firmware Engineer, 2023 – 2026",
+        "Principal Firmware Engineer, Northbridge Robotics, since 2023",
+        "I was Principal Firmware Engineer at Northbridge Robotics from 2023 to 2026.",
+        "Sr. Firmware Engineer, Northbridge Robotics, Madison, Wisconsin, Jun 2017 – Mar 2020",
+        "Senior Firmware Engineer | Madison, Wisconsin | Jun 2017 – Mar 2020",
+        "Sr. Firmware Engineer | Madison, WI | Jun 2017 – Mar 2020",
+        "As Principal Firmware Engineer at Northbridge Robotics since Jan 2023, I led the firmware team.",
+    )
+
+    def test_a_roles_dates_are_held_to_the_record_however_written(self):
+        for line in self.WRONG_DATES:
+            with self.subTest(line):
+                for errors in (self.resume_errors(line), self.letter_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        errors = self.resume_errors("Principal Firmware Engineer, Northbridge Robotics, since 2017")
+        self.assertTrue(any("Jan 2023 – Oct 2026" in error for error in errors), errors)
+        for line in self.RIGHT_DATES:
+            with self.subTest(line):
+                self.assertEqual(self.resume_errors(line), [])
+                self.assertEqual(self.letter_errors(line), [])
+
     def resume_errors(self, line):
         return checks.check_resume_structure(RESUME.replace("## Education", f"{line}\n\n## Education"), CFG)[0]
 
