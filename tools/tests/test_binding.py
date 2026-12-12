@@ -105,6 +105,22 @@ class Binding(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(resume_errors(cite_all(RESUME) + line + "\n"), [])
 
+    def test_years_read_by_their_place_in_more_forms(self):
+        # Honest years that needed a citation, and counts that passed as years (#336).
+        for line in ("- Led the 2020 robot launch.", "- Joined in mid-2017.", "- Graduated 2012 with a B.S.",
+                     "- B.S. Computer Engineering 2012", "- Northbridge Robotics, 2017 to 2026",
+                     "- Wrote motor-control firmware. [#settling] (2020 to 2023)",
+                     "- Wrote firmware pre-2020.", "- Led the firmware team (2017 to 2020)."):
+            with self.subTest(line):
+                self.assertEqual(resume_errors(cite_all(RESUME) + line + "\n"), [])
+        for line in ("- Wrote firmware for a fleet of 2017.", "- Wrote firmware for a fleet of 2017 in Madison.",
+                     "- Grew the fleet by 2017.", "- Grew the fleet (2017).", "- Ran 2017–2020 automated tests.",
+                     "- Ran tests in 2017 and 2020 robots.", "- Shipped the 2017 automated tests.",
+                     "- Ran 2017 to 2020 tests a night."):
+            with self.subTest(line):
+                errors = resume_errors(cite_all(RESUME) + line + "\n")
+                self.assertTrue(any("no fact cited" in e for e in errors), errors)
+
     def test_a_number_in_a_denial_is_still_bound(self):
         # A denial needs no citation for what it denies, but a fact's number in it does (#284).
         errors = resume_errors(cite_all(RESUME) + "- Never reproduced fewer than 212 field failures in a quarter.\n")

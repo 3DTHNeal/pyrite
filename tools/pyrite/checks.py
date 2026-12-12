@@ -403,14 +403,27 @@ LEADING_CITATIONS = re.compile(r"(?:[ \t]*\[#[a-z0-9][a-z0-9-]{0,40}\])+[ \t]*")
 # value, below, since "Ran 2017 automated tests" is a count (#286).
 UNCITED_KINDS = ("date", "day")
 YEAR_NUMBER = re.compile(r"(?<![\d,.$€£])(?:19\d{2}|20\d{2}|2100)(?![\d%×]|[,.]\d)")
-# The words a year follows: "in 2017", "since 2017", "Jun 2017", "fall 2019".
+# The words a year follows: "in 2017", "since 2017", "Jun 2017", "fall 2019", "mid-2017", "graduated 2012".
 YEAR_LEADS = {
     "in", "since", "from", "until", "till", "through", "thru", "by", "of", "during", "between", "before", "after",
     "circa", "c", "ca", "early", "mid", "late", "around", "year", "fy", "spring", "summer", "fall", "autumn", "winter",
     "q1", "q2", "q3", "q4", "h1", "h2", "class", "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may",
     "jun", "june", "jul", "july", "aug", "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec",
-    "december",
+    "december", "pre", "post", "graduated", "graduating", "founded", "established", "est", "joined",
 }
+# "Of" leads a year only after a word for part of a time: "the end of 2017", "most of 2019". "A fleet of 2017" is a count.
+OF_TIME = {
+    "end", "start", "beginning", "middle", "close", "rest", "remainder", "part", "most", "much", "all", "some", "half",
+    "quarter", "year", "months", "spring", "summer", "fall", "autumn", "winter", "class", "jan", "january", "feb",
+    "february", "mar", "march", "apr", "april", "may", "jun", "june", "jul", "july", "aug", "august", "sep", "sept",
+    "september", "oct", "october", "nov", "november", "dec", "december",
+}
+# "The 2020 robot launch" names a year; "the 2017 tests" counts them, so "the" and its kind lead a year only when no
+# plural follows before the phrase ends.
+YEAR_DETERMINERS = {"the", "its", "our", "my", "their", "his", "her"}
+# A change in an amount: "grew the fleet by 2017" or "(2017)" after one is how much, not when.
+CHANGED = re.compile(r"\b(?:grew|grow|cut|reduc|increas|rais|improv|expand|shr[aiu]nk|drop|rose|rise|fell|boost|lower"
+                     r"|decreas|doubl|tripl|shorten|sped|speed|trim|slash|added|adding)\w*", re.I)
 # A year after one of those is still a count when a word it counts follows: "a fleet of 2017 robots". These may follow.
 YEAR_FOLLOWERS = {
     "and", "or", "to", "through", "until", "till", "when", "while", "we", "i", "the", "a", "an", "as", "at", "on", "for",
@@ -418,28 +431,68 @@ YEAR_FOLLOWERS = {
     "where", "alone", "is", "was", "were", "had", "has", "have",
 }
 # What may join one year to the next in a list or range: "2017 – 2020", "2017, 2020 and 2023", "2017 to 2020".
-YEAR_JOIN = re.compile(r"\s*(?:[–—‐‑-]|,|/|&|and|or|to|through|,\s*and|,\s*or)\s*$", re.I)
-YEAR_RANGE_AFTER = re.compile(r"\s*[–—‐‑-]\s*(?:(?:19|20)\d\d|present|now|current|today)\b", re.I)
+YEAR_JOIN = re.compile(r"\s*(?:[–—‐‑-]|,|/|&|and|or|to|through|thru|until|till|,\s*and|,\s*or)\s*$", re.I)
+YEAR_RANGE = re.compile(r"\s*(?:[–—‐‑-]|to|through|thru|until|till)\s*$", re.I)
+YEAR_RANGE_AFTER = re.compile(r"\s*(?:[–—‐‑-]\s*|\s(?:to|through|thru|until|till)\s+)(?:present|now|current|today)\b", re.I)
 # A year standing alone as a part of a line: "B.S., Computer Engineering, 2012", "(2017)", "2017: joined the team".
 YEAR_FIELD_BEFORE = re.compile(r"(?:^|[,(|·•]\s*|^\s*(?:[-+~=]\s+)?(?:\*\*)?)$")
 YEAR_FIELD_AFTER = re.compile(r"^(?:\*\*)?\s*(?:$|[),|·•;:]|\.(?:\s|$))")
+# Or ending a line after a name in capitals, as a degree or an employer is written: "B.S. Computer Engineering 2012".
+YEAR_AFTER_NAME = re.compile(r"\b[A-Z][\w.&'’]*\s+$")
+
+
+def _counted(after: str) -> bool:
+    """Whether a word that counts something follows a number: "2017 robots". A word that may follow a year doesn't."""
+    follower = re.match(r"\s*([a-z][\w'’]*)", after)
+    return bool(follower) and follower.group(1) not in YEAR_FOLLOWERS
+
+
+def _named_year(before: str, after: str) -> bool:
+    """Whether "the" or its kind before a number opens a phrase it dates, as in "the 2020 robot launch": no plural in
+    the words after it, so they aren't what it counts, as in "the 2017 automated tests"."""
+    lead = re.search(r"([^\W\d_]+)\s+$", before)
+    phrase = re.match(r"(?:\s+[a-z][\w'’-]*){1,4}", after)
+    return bool(lead) and lead.group(1).lower() in YEAR_DETERMINERS and bool(phrase) \
+        and not any(w.endswith("s") for w in phrase.group(0).split())
+
+
+def _led(before: str) -> bool:
+    """Whether the words before a number make it a year: "in 2017", "mid-2017", "the end of 2017"."""
+    lead = re.search(r"([^\W\d_]+)[.-]?\s*$", before)
+    if lead is None:
+        return False
+    word = lead.group(1).lower()
+    if word not in YEAR_LEADS:
+        return False
+    if word == "of":
+        noun = re.search(r"([^\W\d_]+)\s+of\s*$", before, re.I)
+        return bool(noun) and noun.group(1).lower() in OF_TIME
+    return not (word == "by" and CHANGED.search(re.split(r"[;:,(]", before)[-1]))
 
 
 def _years(text: str) -> Iterator[re.Match[str]]:
     """The numbers from 1900 to 2100 in text that read as years by where they stand, not by their value alone: after
-    "in", "since" or a month, in a range or list of years, or alone as a part of a line. "Ran 2017 tests" is a count."""
-    last_end = -1
-    for found in YEAR_NUMBER.finditer(text):
-        before, after = text[:found.start()], text[found.end():]
-        lead = re.search(r"([^\W\d_]+)\.?\s*$", before)
-        follower = re.match(r"\s*([a-z][\w'’]*)", after)
-        year = (lead is not None and lead.group(1).lower() in YEAR_LEADS and (not follower or follower.group(1) in YEAR_FOLLOWERS)) \
-            or (last_end >= 0 and bool(YEAR_JOIN.fullmatch(text[last_end:found.start()]))) \
-            or bool(YEAR_RANGE_AFTER.match(after)) \
-            or (bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
-        if year:
-            last_end = found.end()
-            yield found
+    "in", "since" or a month, in a range or list of years, or alone as a part of a line. "Ran 2017 tests" is a count,
+    and so is a range or list a counted word follows, as in "ran 2017–2020 automated tests" (#336)."""
+    found = list(YEAR_NUMBER.finditer(text))
+    runs: list[list[re.Match[str]]] = []
+    for match in found:
+        if runs and YEAR_JOIN.fullmatch(text[runs[-1][-1].end():match.start()]):
+            runs[-1].append(match)
+        else:
+            runs.append([match])
+    for run in runs:
+        first, last = run[0], run[-1]
+        before, after = text[:first.start()], text[last.end():]
+        ranged = len(run) > 1 and any(YEAR_RANGE.fullmatch(text[a.end():b.start()]) for a, b in zip(run, run[1:], strict=False))
+        field = bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after))
+        clause = re.split(r"[;:.!?]\s", before)[-1]
+        if field and before.rstrip().endswith("(") and CHANGED.search(clause):
+            field = False  # "Grew the fleet (2017)" says by how much.
+        year = _led(before) or ranged or bool(YEAR_RANGE_AFTER.match(after)) or field \
+            or (bool(YEAR_AFTER_NAME.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
+        if (year and not _counted(after)) or (len(run) == 1 and _named_year(before, after)):
+            yield from run
 
 
 def _without_dates(text: str) -> str:
