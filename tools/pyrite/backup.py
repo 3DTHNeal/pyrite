@@ -244,33 +244,46 @@ def restore(root: Path, name: str) -> dict[str, Any]:
 def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, Any]:
     """Write the chosen copy into data/pyrite.db, after a copy of it as it is, and return that copy.
 
-    SQLite's backup holds the database for writing from its first page until the copy is whole, so the copy saved first
-    is taken once it's held: no write can land after the one and before the other, where it would be in neither. A
-    write that's still going holds it off for WAIT seconds, and then the backup is given up, rather than waiting for
-    ever, as SQLite's backup otherwise would."""
+    SQLite's backup holds the database for writing from its first page until the copy is whole, so in WAL mode the copy
+    saved first is taken once it's held: no write can land after the one and before the other, where it would be in
+    neither. Outside WAL mode, as where a network share can't have it, the backup holds the database whole, so nothing
+    could read it then: the copy is made just before the backup starts instead, once no run is going (#313). A write
+    that's still going holds it off for WAIT seconds, and then the backup is given up, rather than waiting for ever, as
+    SQLite's backup otherwise would."""
     from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
 
     database = root / "data" / "pyrite.db"
     with closing(store.connect(database)) as conn:
         running = tasks.going(conn)
+        wal = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
     if running:
         raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
     saved: dict[str, Any] = {}
+    started: list[bool] = []
+
+    def going_now() -> None:
+        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
+            conn.row_factory = sqlite3.Row
+            running = tasks.going(conn)  # Asked again, in case one started since.
+        if running:
+            raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
 
     def held(status: int, remaining: int, pages: int) -> None:
-        if saved:
+        if started:
             return
         if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise sqlite3.OperationalError("database is locked")
+        started.append(True)
+        if not wal:
+            return  # The copy was made before the backup started.
         # The first page is written, and not yet seen by anything else, so the database is held from here. A Pyrite
         # database has more than one page, so this is always before the last.
-        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
-            conn.row_factory = sqlite3.Row
-            running = tasks.going(conn)  # Asked again, in case one started before the database was held.
-        if running:
-            raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
+        going_now()
         saved.update(make(root, "auto", spare=name))
 
+    if not wal:
+        saved.update(make(root, "auto", spare=name))
+        going_now()
     try:
         with closing(sqlite3.connect(database, timeout=WAIT)) as target:
             chosen.backup(target, pages=1, progress=held)

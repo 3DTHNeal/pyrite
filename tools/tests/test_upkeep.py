@@ -214,6 +214,68 @@ class PutBack(Workspace):
         # Had it gone in, it would be in neither the copy saved first nor the database put back.
         self.assertEqual(wrote, ["database is locked"])
 
+    def test_a_database_not_in_wal_mode_can_be_put_back(self):
+        # Where WAL can't be turned on, as on some network shares, the backup holds the database whole from its first
+        # page, so nothing can read it to make the copy saved first then (#313).
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+        old = backup.make(self.root)
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        real = store.connect
+
+        def no_wal(*args, **kwargs):
+            conn = real(*args, **kwargs)
+            conn.execute("PRAGMA journal_mode=DELETE")
+            return conn
+
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.execute("PRAGMA journal_mode=DELETE")
+        with mock.patch.object(backup.store, "connect", no_wal), mock.patch.object(backup, "WAIT", 0.5):
+            done = backup.restore(self.root, old["name"])
+        self.assertEqual(self.ids(), ["1"])
+        with closing(sqlite3.connect(self.root / backup.FOLDER / done["saved_first"]["name"])) as conn:
+            self.assertEqual([row[0] for row in conn.execute("SELECT source_id FROM jobs ORDER BY source_id")], ["1", "2"])
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+
+    def test_a_write_held_in_a_database_not_in_wal_mode_still_says_try_again(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.execute("PRAGMA journal_mode=DELETE")
+        old = backup.make(self.root)
+        real = store.connect
+
+        def no_wal(*args, **kwargs):
+            conn = real(*args, **kwargs)
+            conn.execute("PRAGMA journal_mode=DELETE")
+            return conn
+
+        with mock.patch.object(backup.store, "connect", no_wal):
+            with closing(store.connect()) as conn:
+                self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+            held = sqlite3.connect(self.db, isolation_level=None)
+            self.addCleanup(held.close)
+            held.execute("BEGIN IMMEDIATE")
+            held.execute("INSERT INTO meta (key, value) VALUES ('held', '1')")
+            said = []
+
+            def put_back():
+                try:
+                    backup.restore(self.root, old["name"])
+                except ValueError as err:
+                    said.append(str(err))
+
+            with mock.patch.object(backup, "WAIT", 0.2):
+                thread = threading.Thread(target=put_back, daemon=True)
+                thread.start()
+                thread.join(20)
+        self.assertFalse(thread.is_alive(), "Put back is still waiting")
+        self.assertRegex(said[0], "Try again")
+        held.execute("COMMIT")
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'held'").fetchone(), ("1",))
+
     def test_the_demo_has_nothing_to_put_back(self):
         with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root.resolve()):
             with self.assertRaisesRegex(ValueError, "demo"):
