@@ -59,7 +59,8 @@ DRAFTER_VERSION = "3"
 # job's title only as the role applied for. 8 reads a title as someone else's in more of the ways an honest draft
 # gives it away, set off by commas after the person who held it or owning something among them, and a plain denial of
 # holding one as no claim, and approves no title from a source line that gives it to someone else or names it as a goal,
-# from a section for other people or goals, or from a term alone on its line.
+# from a section for other people or goals, or from a term alone on its line. Leaving words out of a title keeps its
+# head noun and any word that lowers its rank, such as Deputy, Assistant, Vice, Acting or Intern.
 CHECKS_VERSION = "8"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -2356,12 +2357,40 @@ def _sections_elsewhere(rows: list[str]) -> set[int]:
     return found
 
 
+# Words that lower a title's rank, share it or make it temporary or a trainee's, which leaving words out never drops:
+# "Deputy VP of Engineering" isn't "VP of Engineering", nor "Acting Firmware Director" "Firmware Director" (#381).
+KEPT_QUALIFIERS = {"deputy", "assistant", "asst", "associate", "assoc", "vice", "acting", "interim", "intern", "trainee",
+                   "apprentice", "junior", "jr", "co", "sub", "temporary", "temp", "provisional", "student", "graduate",
+                   "probationary", "volunteer"}
+
+
 def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
-    """Whether a title is one of the known ones, or one with words left out, in order."""
+    """Whether a title is one of the known ones, or one with words left out, in order, keeping the head noun and every
+    word that lowers the rank: "Principal Engineer" stands for "Principal Firmware Engineer" and "Manager" for "Firmware
+    Engineering Manager", but "VP of Engineering" doesn't stand for "Deputy VP of Engineering", "Director of Firmware"
+    for "Assistant Director of Firmware" or "Firmware Engineering Manager" for "Firmware Engineering Manager Intern". The
+    titles a resume names without claiming them, such as hiring manager, stand only for themselves (#381)."""
+    if key in known:
+        return True
+
     def within(title: tuple[str, ...]) -> bool:
+        if title in ORDINARY_TITLES:
+            return False
         rest = iter(title)
-        return all(word in rest for word in key)
+        if not all(word in rest for word in key):
+            return False
+        head = _head_noun(title)
+        kept = [word for k, word in enumerate(title) if word in KEPT_QUALIFIERS or k == head]
+        rest = iter(key)
+        return all(word in rest for word in kept)
     return any(within(title) for title in known)
+
+
+def _head_noun(title: tuple[str, ...]) -> int | None:
+    """Where a title's head noun stands: its last role noun before "of" or "for", as "Director" in "Director of
+    Firmware", "Engineer" in "Principal Firmware Engineer" and "Intern" in "Firmware Engineering Manager Intern"."""
+    cut = next((k for k, word in enumerate(title) if k and word in ("of", "for")), len(title))
+    return next((k for k in range(cut - 1, -1, -1) if title[k] in ROLE_NOUNS), None)
 
 
 def _phrase_pattern(phrase: str) -> re.Pattern[str]:

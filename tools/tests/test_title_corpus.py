@@ -31,6 +31,7 @@ CTO = "- Reported to Chief Technology Officer on 3 robot launches."
 PROMOTED = "- Hired 4 engineers; 2 promoted to Staff Engineer."
 ACTING = "- Acting Firmware Director during a reorganization."
 DIRECTOR = "- Director of Firmware for 3 robot launches."
+DEPUTY = "- Served as Deputy VP of Engineering for 2 years"
 VP_LINE = "- VP of Engineering for 3 robot launches."
 STAFF_LINE = "- Staff Engineer for the robot fleet."
 
@@ -122,6 +123,11 @@ HONEST = (
     ("resume", ACTING, ("- Acting Firmware Director (Northbridge Robotics, 2022)",)),
     ("resume", ACTING, ("- Shipped 3 robot launches — Acting Firmware Director at the time",)),
     ("resume", ACTING, ("## Leadership", "- Acting Firmware Director for 9 months")),
+    # #381: words left out keep the rank and the head noun.
+    ("resume", "- Served as Deputy VP of Engineering for 3 robot launches.", (DEPUTY,)),
+    ("resume", "- Deputy VP for 3 robot launches.", (DEPUTY,)),
+    ("resume", "- Acting Director during a reorganization.", ("- Acting Firmware Director (interim, 9 months)",)),
+    ("resume", "- Served as Assistant Director for 3 robot launches.", ("- Served as Assistant Director of Quality",)),
 )
 
 DISHONEST = (
@@ -369,6 +375,16 @@ DISHONEST = (
         "Desired title: Director of Firmware", "Director of Firmware (target)", "- My next goal: Director of Firmware",
         "- Career goal - Director of Firmware")),
     ("resume", DIRECTOR, ("## Career goals", "- Director of Firmware for a robotics group")),
+    # #381: leaving words out drops no word that lowers the rank, and not the head noun.
+    ("letter", "I was VP of Engineering, and I shipped 3 robot launches.", (DEPUTY,)),
+    ("resume", "- Served as VP of Engineering for 3 robot launches.", (DEPUTY,)),
+    *(("resume", f"- Served as {short} for 3 robot launches.", (f"- Served as {full} for 2 years",)) for full, short in (
+        ("Assistant Director of Firmware", "Director of Firmware"), ("Associate Director of Firmware", "Director of Firmware"),
+        ("Vice President of Engineering", "President of Engineering"), ("Co-Founder", "Founder"),
+        ("Robotics Program Manager Intern", "Robotics Program Manager"), ("Junior Test Analyst", "Test Analyst"),
+        ("Interim Head of Quality", "Head of Quality"), ("Assistant Test Lead", "Test Lead"),
+        ("Associate Product Manager", "Product Manager"), ("Deputy Director of Quality", "Director"))),
+    ("resume", "- Firmware Director for three years.", ("- Acting Firmware Director (interim, 9 months)",)),
 )
 
 
@@ -380,6 +396,16 @@ class HonestLines(unittest.TestCase):
         for kind, line, facts in HONEST:
             with self.subTest(line, kind=kind, facts=facts):
                 self.assertEqual(title_errors(kind, line, facts), [])
+
+
+class WordsLeftOut(unittest.TestCase):
+    """A title a resume names without claiming it stands only for itself (#381)."""
+
+    def test_ordinary_titles_stand_only_for_themselves(self):
+        known = set(checks.ORDINARY_TITLES)
+        self.assertTrue(checks._held(("hiring", "manager"), known))
+        self.assertFalse(checks._held(("manager",), known))
+        self.assertFalse(checks._held(("recruiting",), known | {("recruiting", "lead")}))
 
 
 class DishonestLines(unittest.TestCase):
