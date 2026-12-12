@@ -189,11 +189,13 @@ class Filtering(unittest.TestCase):
                                                                                "Toronto, Canada"], "accept_remote": False}}
         for location in ("Berlin", "Berlin, DE", "Berlin, Germany", "Berlin (Germany)", "DE-Berlin", "Germany - Berlin",
                          "Hybrid in Berlin", "Berlin, Deutschland", "London", "London, UK", "London, England, GB",
-                         "Toronto, ON", "Toronto, ON, Canada", "Toronto, CA"):
+                         "Toronto, ON", "Toronto, ON, Canada", "Toronto, CA", "Berlin or Munich", "Berlin, in person",
+                         "Berlin, me or remote"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "local")
         for location in ("Berlin, NH", "Berlin, Connecticut", "Berlin, NJ, United States", "London, KY", "London, ON",
-                         "London, Ontario, Canada", "Toronto, OH", "Berliner Strasse", "New Berlin, WI", "Munich, Germany"):
+                         "London, Ontario, Canada", "Toronto, OH", "Berliner Strasse", "New Berlin, WI", "Munich, Germany",
+                         "Berlin, New Hampshire", "Berlin, United States", "Berlin, USA", "London, U.S.", "Berlin, France"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "out")
         # A country alone, or a town that names none, reads as before.

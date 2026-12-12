@@ -290,7 +290,6 @@ def _state_at_end(words: list[str]) -> tuple[list[str], str] | None:
     return None
 
 
-@lru_cache(maxsize=4096)
 def plain_pattern(phrase: str, place: bool = False) -> str:
     """A pattern for words written plainly, such as "Springfield, IL" or "data engineer": each word whole, in any case,
     with any spaces, commas, hyphens, periods or parentheses between them. So "springfield il" and "Springfield,IL"
@@ -301,7 +300,12 @@ def plain_pattern(phrase: str, place: bool = False) -> str:
     country written any of its ways, on either side, or left out, so "Berlin, Germany" also matches "Berlin, DE",
     "DE-Berlin" and "Berlin". The town alone doesn't match where a US state, Canadian province or other country
     follows it, as in "Berlin, NH" or "London, ON"."""
-    words = re.findall(r"[^\s,\-–.()]+", str(phrase))
+    return _plain_pattern(str(phrase), place)
+
+
+@lru_cache(maxsize=4096)
+def _plain_pattern(phrase: str, place: bool) -> str:
+    words = re.findall(r"[^\s,\-–.()]+", phrase)
     if not words:
         return r"(?!)"
     split = _state_at_end(words) if place else None
@@ -335,8 +339,9 @@ def _town_abroad(town: list[str], country: str) -> str:
     own = (country, *COUNTRIES[country])
     either = "|".join(_country_name(name) for name in own)
     others = [name for name in COUNTRIES if name not in own and not set(COUNTRIES[name]) & set(own)]
-    beyond = [_STATE, US_MARKER.pattern, *(_country_name(name) for name in others),
-              *((_country_name(name) for name in PROVINCES) if country != "Canada" else ())]
+    # Codes in capitals only, even where the pattern is read in any case, so "Berlin or Munich" isn't Berlin, Oregon.
+    beyond = [*map(_country_name, (*US_STATES, *US_STATES.values(), "USA", "US", "United States", "U.S.A.", "U.S.")),
+              *map(_country_name, others), *(map(_country_name, PROVINCES) if country != "Canada" else ())]
     alone = rf"{_words(town)}(?!{_BETWEEN}(?:{'|'.join(beyond)})(?!\w))"
     return rf"(?<!\w)(?:{_words(town)}{_BETWEEN}(?:{either})|(?:{either}){_BETWEEN}{_words(town)}|{alone})(?!\w)"
 
