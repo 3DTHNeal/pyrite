@@ -1149,6 +1149,29 @@ class Denials(unittest.TestCase):
                 self.assertEqual(resume_check(line)[0], [])
 
 
+class SignOff(unittest.TestCase):
+    """A letter signs with the name it opens with, the one in Name and contact (#387)."""
+
+    def test_a_letter_signed_with_another_name_is_blocked(self):
+        name = CFG["candidate"]["name"]
+        self.assertTrue(LETTER.rstrip().endswith(name), LETTER[-60:])
+        for signed in ("Sincerely,\n\nAlex Rivera-Old", "Best,\nJordan Rivera", "Best, Jordan Rivera"):
+            with self.subTest(signed):
+                letter = LETTER.rstrip()[:-len(name)].rstrip().removesuffix("Sincerely,").rstrip() + f"\n\n{signed}\n"
+                errors, _ = letter_check(letter)
+                self.assertTrue(any("signs off as" in error and name in error for error in errors), errors)
+        for signed in (f"Sincerely,\n\n{name}", f"Best, {name}", "Best,\nAlex", f"Thanks,\n\n**{name}**"):
+            with self.subTest(signed):
+                letter = LETTER.rstrip()[:-len(name)].rstrip().removesuffix("Sincerely,").rstrip() + f"\n\n{signed}\n"
+                self.assertEqual(letter_check(letter)[0], [])
+        # The master letter is held to it too.
+        from pyrite import doctor
+        self.assertIn("a sign-off signed 'Jordan Rivera', not 'Alex Rivera'",
+                      doctor.master_problems(LETTER.replace(f"\n{name}", "\nJordan Rivera").replace("# Jordan Rivera", f"# {name}"),
+                                             "letter", name))
+        self.assertEqual(doctor.master_problems(LETTER, "letter", name), [])
+
+
 class TargetCompany(unittest.TestCase):
     """The company being applied to was set aside wherever it was named, so "Built data pipelines on Acme" passed.
     A resume now names it only as the sources do. A letter names it freely in its greeting, opening and closing, and

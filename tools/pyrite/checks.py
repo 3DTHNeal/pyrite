@@ -842,6 +842,10 @@ def check_text(
                 f" It opens with '{opened}': if that's your name from before you changed it, change that line to "
                 f"'{name_line}' with Edit on the job, or Draft again, since Check again doesn't change your drafts."
                 if opened else ""))
+    if kind == "letter":
+        signed_wrong = signature_error(text, str(cfg["candidate"]["name"]), label)
+        if signed_wrong:
+            errors.append(signed_wrong)
 
     # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
     body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
@@ -2132,6 +2136,41 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
 SIGN_OFF = re.compile(r"^(?:sincerely|best|regards|kind regards|warm regards|warmly|thank you|thanks|respectfully|"
                       r"yours|cheers|with thanks|with gratitude|all the best)\b[^.!?]*$", re.I)
 GREETING = re.compile(r"^(?:dear|to|hello|hi|greetings)\b", re.I)
+# The most words a letter's sign-off line, or the name under it, has.
+SIGN_OFF_WORDS = 6
+
+
+def signature(text: str) -> str | None:
+    """The name a letter signs with: what follows its last sign-off, on that line after a comma ("Best, Alex Rivera")
+    or on the next line with words, or None when it has no sign-off or nothing after it reads as a name."""
+    lines = [row.strip() for row in text.splitlines()]
+    at = next((i for i in range(len(lines) - 1, -1, -1) if SIGN_OFF.match(lines[i].strip("*_ "))
+               and len(lines[i].split()) <= SIGN_OFF_WORDS), None)
+    if at is None:
+        return None
+    _, comma, rest = lines[at].partition(",")
+    signed = rest if comma and rest.strip() else next((row for row in lines[at + 1:] if row), "")
+    signed = " ".join(signed.strip("*_ ").split())
+    if not signed or len(signed.split()) > SIGN_OFF_WORDS or re.search(r"[.!?:@|·]\s|[.!?:]$|^[#@=-]", signed):
+        return None
+    return signed
+
+
+def signs_as(signed: str, name: str) -> bool:
+    """Whether a letter's signature is this name: whole, with letters after it ("Alex Rivera, PhD"), or its first word
+    alone ("Alex")."""
+    signed, name = (" ".join(matchable(part).split()).casefold() for part in (signed, name))
+    return bool(name) and signed.split(",")[0].strip() in (name, name.split()[0])
+
+
+def signature_error(text: str, name: str, label: str) -> str | None:
+    """An error for a letter signed with a name other than yours, most often the one from before a change in Name and
+    contact (#387)."""
+    signed = signature(text)
+    if signed is None or not name.strip() or signs_as(signed, name):
+        return None
+    return (f"{label} signs off as {signed!r}, but your name is {name!r}. If that's your name from before you changed it, "
+            f"sign it '{name}' with Edit on the job, or Draft again, since Check again doesn't change your drafts.")
 
 
 def _company_named(company: str, vocab: set[str]) -> re.Pattern[str]:

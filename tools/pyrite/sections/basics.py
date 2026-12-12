@@ -3,6 +3,7 @@ import re
 from typing import Any
 
 from .. import factsdoc, profile, store, tomledit
+from ..checks import signature, signs_as
 from ..steps import Draft, _keep_end, _list, _one_line, _written, contact_parts, drafter, view_part, with_contact
 
 SEP_CHARS = re.compile(r"[·|•]")
@@ -78,6 +79,16 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
                 notes.append(f"{path} has no “# {old_name}” line, so its name wasn't changed. Its first line should be “# {name}”.")
             else:
                 lines[at] = _keep_end(lines[at], f"# {name}")
+            # A letter signs with the name too, on a line of its own after its sign-off (#387).
+            if key == "letter" and old_name and signature("".join(lines)) is not None:
+                signed = [i for i, row in enumerate(lines) if row.strip().strip("*_ ") == old_name]
+                for i in signed:
+                    lines[i] = _keep_end(lines[i], lines[i].replace(old_name, name))
+                if signed:
+                    notes.append(f"{path} signs off with your name, so its sign-off changes to “{name}” too.")
+                elif not signs_as(signature("".join(lines)) or "", name):
+                    notes.append(f"{path} signs off as “{signature(''.join(lines))}”, which this section doesn't change. "
+                                 f"Sign it “{name}”, or every letter drafted from it is blocked.")
         at = next((i for i, row in enumerate(lines) if row.startswith("@ ")), None)
         if at is not None:
             if contact != old_contact:

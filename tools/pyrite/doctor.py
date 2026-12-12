@@ -20,7 +20,7 @@ from typing import Any
 from assay.factbank import uncommented
 
 from . import discover, factsdoc, inbox, mail, nearby, score, util
-from .checks import listed_terms, unenforced_claims
+from .checks import listed_terms, signature, signs_as, unenforced_claims
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
 from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, backspaced, command_line
@@ -476,6 +476,9 @@ def master_problems(text: str, kind: str, name: str = "", contact: str | None = 
         problems.append("no '@ ' contact line")
     elif kind == "letter" and contact and contact not in lines:
         problems.append("a contact line that differs from the resume's")
+    signed = signature(text) if kind == "letter" and name else None
+    if signed is not None and not signs_as(signed, name):
+        problems.append(f"a sign-off signed '{signed}', not '{name}'")
     if kind == "resume":
         problems += [f"no '{heading}' section" for heading in ("## Experience", "## Education")
                      if not any(row.startswith(heading) for row in lines)]

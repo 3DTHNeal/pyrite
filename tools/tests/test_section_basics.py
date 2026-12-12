@@ -26,6 +26,14 @@ class Basics(support.ProfileSection):
         self.assertEqual((config["candidate"]["name"], config["documents"]["paper"]), ("Alex Q. Rivera", "a4"))
         self.assertEqual(result["code"], [])
 
+    def test_a_name_change_signs_the_master_letter_with_the_new_name(self):
+        # Only the "# Name" line changed, so every letter signed with the old name (#387).
+        result = self.draft("basics", {"name": "Alex Q. Rivera"})
+        letter = lf(result, "letter")
+        self.assertTrue(letter.rstrip().endswith("Sincerely,\n\nAlex Q. Rivera"), letter[-80:])
+        self.assertNotIn("\nAlex Rivera\n", letter + "\n")
+        self.assertTrue(any("sign-off" in note for note in result["notes"]), result["notes"])
+
     def test_a_name_change_names_the_drafts_that_still_open_with_the_old_name(self):
         # Check again doesn't change a draft, so one that opens with the old name can't pass until it's edited or
         # drafted again, and saving says so (#364). A draft that's been sent is a record, and isn't named.
