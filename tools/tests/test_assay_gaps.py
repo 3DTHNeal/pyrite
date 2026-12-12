@@ -363,6 +363,25 @@ class TitleOwnership(unittest.TestCase):
             with self.subTest(fact):
                 self.assertBlocked(line, SOURCES + f"\n{fact}\n")
 
+    def test_a_lowercase_title_opening_a_sentence_is_a_claim(self):
+        # #338: "Lead data engineer with eight years" claims a title as "Staff data engineer" does.
+        for line in ("Lead firmware engineer with nine years in motor control.",
+                     "Firmware engineering director with nine years in motor control.",
+                     "- Served as lead firmware engineer for 3 robot launches.",
+                     "- Shipped 3 robot launches. Lead firmware engineer on each.",
+                     "I'm a firmware engineering director with nine years in motor control."):
+            with self.subTest(line):
+                self.assertBlocked(line)
+        for line in ("Firmware engineer with nine years in motor control.",
+                     "Principal firmware engineer and former engineering manager.",
+                     "- Software lead on 3 robot launches.",
+                     "- Promoted to lead the firmware team.",
+                     "- Test engineers ran the bench.",
+                     "Hiring manager feedback shaped the bench."):
+            with self.subTest(line):
+                self.assertPasses(line)
+
+
 class RoleLines(unittest.TestCase):
     """A role printed as a heading, or as a line shaped like one, says who held what, where and when. Each has to be a
     role the record holds, in a letter as on a resume, however its parts are set apart (#282)."""

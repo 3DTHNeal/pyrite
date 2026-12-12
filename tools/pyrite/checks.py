@@ -81,8 +81,12 @@ ROLE_NOUNS = {
     "officer", "president", "vp", "chief", "analyst", "designer", "administrator", "consultant", "specialist",
     "technician", "fellow", "supervisor", "coordinator", "intern", "founder",
 }
-# Ranks that open a title written in lowercase as readily as in capitals.
-RANKS = ("senior", "staff", "principal", "distinguished", "chief", "junior", "associate", "executive", "sr", "jr")
+# Ranks that open a title written in lowercase as readily as in capitals. "Lead" is one too, unless a verb: "to lead".
+RANKS = ("senior", "staff", "principal", "distinguished", "chief", "junior", "associate", "executive", "sr", "jr", "lead")
+LEAD_AS_VERB = {"to", "will", "would", "can", "could", "i", "we", "and", "or", "help", "helped", "helps", "may", "might"}
+# A title in lowercase with no rank is still a claim where a sentence or clause opens with it, or after a word that
+# claims it: "Data engineering manager with eight years", "served as data engineering manager" (#338).
+LOWER_CUES = {"as", "am", "was", "became", "become", "named", "been", "i'm", "being", "remained"}
 # Short forms read as the words they stand for, so "Sr. Principal" is "Senior Principal".
 TITLE_ABBREVIATIONS = {"sr": "senior", "jr": "junior", "mgr": "manager"}
 _WORD = r"[\w'’+]+"
@@ -1021,10 +1025,14 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]
         words = words[:cut]
         key = _title_key(words)
         head = next((i for i, word in enumerate(key) if i and word in ROLE_NOUNS), None)
-        if head is None or _others(before, " ".join(line[ranked.start():].split()[head + 1:])) or (_plural(words[head]) and not (before and before[-1].lower() == "as")):
+        if head is None or (key[0] == "lead" and before and _bare(before[-1]) in LEAD_AS_VERB):
+            continue
+        if _others(before, " ".join(line[ranked.start():].split()[head + 1:])) or (
+                _plural(words[head]) and not (before and before[-1].lower() == "as")):
             continue
         head += _level_after(words, head)
         found.append((" ".join(words[:head + 1]), key[:head + 1], before, ranked.start()))
+    found += _lowercase_titles(line)
     for promoted in PROMOTED_TO.finditer(line):
         words = promoted.group(1).split()
         cut = next((i for i, word in enumerate(words) if i and word.lower() in _TITLE_BREAKS), len(words))
@@ -1035,6 +1043,40 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]
             # Read from "promoted" on, whatever came between it and "to": "promoted from Senior Engineer to ...".
             found.append((" ".join(words[:head + 1]), key[:head + 1], line[:promoted.start()].split() + ["promoted", "to"],
                           promoted.start(1)))
+    return found
+
+
+def _lowercase_titles(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]:
+    """Titles in lowercase that open a sentence or clause, "Data engineering manager with eight years", or follow a word
+    that claims them, "served as data engineering manager" (#338). A verb opening the sentence isn't part of one."""
+    tokens = list(re.finditer(r"\S+", line))
+    raw = [token.group(0) for token in tokens]
+    bare = [_bare(word) for word in raw]
+    found: list[tuple[str, tuple[str, ...], list[str], int]] = []
+    for i, token in enumerate(tokens):
+        opens = not i or bool(CLAUSE_END.search(raw[i - 1]))
+        cued = bool(i) and (bare[i - 1] in LOWER_CUES or (bare[i - 1] in ("a", "an") and i > 1
+                                                          and bare[i - 2] in LOWER_CUES))
+        if not (opens or cued):
+            continue
+        run = [token.group(0)]
+        for following in tokens[i + 1:i + 6]:
+            if not following.group(0)[:1].islower() or _bare(following.group(0)) in _TITLE_BREAKS:
+                break
+            run.append(following.group(0))
+            if re.search(r"[^\w'’+]$", following.group(0)):
+                break
+        first = _bare(run[0])
+        if (first in TITLE_LEADS | OTHERS or first.isdigit()
+                or (len(first) > 4 and first.endswith(("ed", "ing"))) or first in IRREGULAR_VERBS):
+            continue
+        key = _title_key(run)
+        head = next((j for j, word in enumerate(key) if j and word in ROLE_NOUNS), None)
+        if head is None or (_plural(run[head]) and not (i and bare[i - 1] == "as")):
+            continue
+        head += _level_after(run, head)
+        phrase = " ".join(re.sub(r"[^\w'’+]+$", "", word) for word in run[:head + 1])
+        found.append((phrase, _title_key(phrase.split()), raw[:i], token.start()))
     return found
 
 
@@ -1077,15 +1119,19 @@ def _sentence_words(text: str) -> tuple[str, ...]:
     return tuple(re.findall(r"[\w'+]+", without_citations(text).lower().replace("’", "'")))
 
 
-def _copied(line: str, start: int, sources: str) -> bool:
+def _source_sentences(sources: str) -> set[tuple[str, ...]]:
+    return {_sentence_words(said) for row in sources.splitlines() for said in SENTENCE_END.split(_title_line(row))}
+
+
+def _copied(line: str, start: int, said: set[tuple[str, ...]]) -> bool:
     """Whether the sentence holding a title, at `start` in _title_line(line), says word for word what a sentence of
-    the sources says, so it claims nothing they don't: "Staff Engineer hiring panel: interviewed 30 candidates"."""
+    the sources says (`said`, from _source_sentences), so it claims nothing they don't: "Staff Engineer hiring panel:
+    interviewed 30 candidates"."""
     line = _title_line(line)
     begin = max((m.end() for m in SENTENCE_END.finditer(line, 0, start)), default=0)
     end = next((m.start() for m in SENTENCE_END.finditer(line, start)), len(line))
     sentence = _sentence_words(line[begin:end])
-    return bool(sentence) and any(sentence == _sentence_words(said) for row in sources.splitlines()
-                                  for said in SENTENCE_END.split(_title_line(row)))
+    return bool(sentence) and sentence in said
 
 
 # Words that put the candidate among the people a sentence names: "one of 2 promoted", "2 promoted, me included".
@@ -1188,6 +1234,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
     # A heading the sources write as it is, such as the name line or "## Experience", claims nothing new. A resume's
     # role headings are compared with the record whole, by check_resume_structure. Any other heading is a claim (#282).
     sourced = {row.strip() for row in sources.splitlines() if row.strip().startswith("#")}
+    said = _source_sentences(sources)
     for row in body.splitlines():
         row = row.strip()
         if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
@@ -1199,7 +1246,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         line = _title_line(row)
         for phrase, key, before, start in _title_spans(row):
             after = line[start + len(phrase):]
-            if (_held(key, allowed) or _stated(phrase, sources) or _copied(row, start, sources)
+            if (_held(key, allowed) or _stated(phrase, sources) or _copied(row, start, said)
                     or (_promotes_others(before, after) and _named(phrase, sources))):
                 continue
             # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it.
