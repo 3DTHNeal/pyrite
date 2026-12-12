@@ -666,6 +666,54 @@ class TwoTabs303(Dashboard):
         self.assertEqual(json.loads(self.conn.execute("SELECT offer_terms FROM jobs WHERE id = ?", (job,)).fetchone()[0])["base"], 170000)
 
 
+class TwoTabs341(Dashboard):
+    """The next step and a round's notes refuse a save over another tab's, as the notes do (#303)."""
+
+    def setUp(self):
+        self.js("() => { if (openJobId) closeDrawer(); }")
+
+    def other_tab(self, sql, *args):
+        self.conn.execute(sql, args)
+        self.conn.commit()
+
+    def save(self, button):
+        with self.page.expect_response(lambda r: r.url.endswith("/action")) as answer:
+            button.click()
+        return answer.value.status
+
+    def test_a_next_step_saved_over_another_tabs_is_refused_and_kept_in_the_box(self):
+        job = self.job_at("applied")
+        self.open_panel(job)
+        self.js("() => pickDrawerTab('overview')")
+        self.page.locator("#drawer input[aria-label='Next step']").fill("Call B")
+        self.other_tab("UPDATE jobs SET next_action = 'Call A', next_action_date = NULL WHERE id = ?", job)
+        self.assertEqual(self.save(self.page.locator("#drawer").get_by_role("button", name="Save", exact=True)), 409)
+        self.page.wait_for_selector("#refresh-error .callout.bad")
+        self.assertIn("another tab", self.page.locator("#refresh-error").text_content())
+        self.assertEqual(self.page.locator("#drawer input[aria-label='Next step']").input_value(), "Call B")
+        self.assertEqual(self.conn.execute("SELECT next_action FROM jobs WHERE id = ?", (job,)).fetchone()[0], "Call A")
+
+    def test_a_rounds_notes_saved_over_another_tabs_are_refused_and_kept_in_the_box(self):
+        job = self.job_at("interviewing")
+        round_id = self.conn.execute("INSERT INTO rounds (job_id, at, kind, with_whom, notes, created_at) "
+                                     "VALUES (?, '2030-01-02T09:00', 'phone_screen', '', '', '2026-12-01')", (job,)).lastrowid
+        self.conn.commit()
+        try:
+            self.open_panel(job)
+            self.js("() => pickDrawerTab('overview')")
+            item = self.page.locator(f"#drawer li.round[data-round='{round_id}']")
+            item.get_by_role("button", name="How it went").click()
+            item.locator("textarea").fill("Mine")
+            self.other_tab("UPDATE rounds SET notes = 'Another tab' WHERE id = ?", round_id)
+            self.assertEqual(self.save(item.get_by_role("button", name="Save notes")), 409)
+            self.page.wait_for_selector("#refresh-error .callout.bad")
+            self.assertIn("another tab", self.page.locator("#refresh-error").text_content())
+            self.assertEqual(item.locator("textarea").input_value(), "Mine")
+            self.assertEqual(self.conn.execute("SELECT notes FROM rounds WHERE id = ?", (round_id,)).fetchone()[0], "Another tab")
+        finally:
+            self.other_tab("DELETE FROM rounds WHERE id = ?", round_id)
+
+
 class Edges304(Dashboard):
     """Rough edges from the full QA pass of 2026-12-11."""
 

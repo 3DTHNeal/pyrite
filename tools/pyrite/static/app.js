@@ -2450,6 +2450,11 @@ function draftBase(id, key, saved) {
   return bases && key in bases ? bases[key] : saved;
 }
 
+// The next step as the edit of it began, text and date, sent as `was` with a save of it (#341).
+function nextStepBase(job) {
+  return { text: draftBase(job.id, "nextText", job.next_action || ""), date: draftBase(job.id, "nextDate", job.next_action_date || "") };
+}
+
 function keepDraft(id, field, el, saved, status) {
   const draft = drafts.get(id) || {};
   el.value = field in draft ? draft[field] : saved;
@@ -3513,7 +3518,7 @@ async function openJob(id, list, advance = false) {
       h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
       h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
-          onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value }, undefined, ["nextText", "nextDate"]) }, "Save"),
+          onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: nextStepBase(job) }, undefined, ["nextText", "nextDate"]) }, "Save"),
         job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
         nextStatus))),
       roundsBlock(job),
@@ -3608,7 +3613,7 @@ function roundsBlock(job) {
     const field = `round${r.id}Notes`;
     keepDraft(job.id, field, notes, r.notes || "");
     const editor = h("div", { class: "stack", hidden: !(field in (drafts.get(job.id) || {})) }, notes, h("div", { class: "row" },
-      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value } }, "Couldn't save the notes", [field]) }, "Save notes"),
+      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
     return h("li", { class: "round", "data-round": r.id },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),

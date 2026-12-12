@@ -21,7 +21,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, pipeline, postings, refresh, server, store
+from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pipeline, postings, refresh, server, store
 from pyrite import score as scoring
 
 
@@ -1383,6 +1383,54 @@ class ReopenNeverSkipsTheAssay(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TwoTabs341(Base):
+    """A round's notes and the next step carry what the page loaded, as `was`, as the job's notes do (#303), so a save
+    from another tab opened earlier is refused rather than silently replacing a change made since."""
+
+    def act(self, job, **body):
+        server.apply_action(self.conn, job, body, CFG)
+        return store.get_job(self.conn, job)
+
+    def test_a_next_step_saved_from_an_older_copy_is_refused(self):
+        job = self.add()
+        empty = {"text": "", "date": ""}
+        self.act(job, action="next_action", text="Call A", date="2030-01-02", was=empty)
+        with self.assertRaisesRegex(server.settings.Conflict, "next step changed after you opened it"):
+            self.act(job, action="next_action", text="Call B", date="", was=empty)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["next_action"], row["next_action_date"]), ("Call A", "2030-01-02"))
+        # From the step as it is now, it goes through, and so does a repeat of the same save.
+        self.act(job, action="next_action", text="Call B", date="2030-01-03", was={"text": "Call A", "date": "2030-01-02"})
+        row = self.act(job, action="next_action", text="Call B", date="2030-01-03", was={"text": "Call A", "date": "2030-01-02"})
+        self.assertEqual((row["next_action"], row["next_action_date"]), ("Call B", "2030-01-03"))
+        # Without `was`, from an older page or a script, it saves as before.
+        self.assertEqual(self.act(job, action="next_action", text="Call C", date="")["next_action"], "Call C")
+        for was in ("Call C", {"text": "Call C"}, {"text": 5, "date": ""}, {"text": "Call C", "date": None}):
+            with self.subTest(was=was), self.assertRaisesRegex(ValueError, "text and date") as caught:
+                self.act(job, action="next_action", text="Call D", date="", was=was)
+            self.assertNotIsInstance(caught.exception, server.settings.Conflict)
+
+    def test_a_rounds_notes_saved_from_an_older_copy_are_refused(self):
+        job = self.add(status="interviewing", applied_at=store.now())
+        first = interviews.add_round(self.conn, job, {"at": "2030-01-02T09:00", "kind": "phone_screen"})
+        other = interviews.add_round(self.conn, job, {"at": "2030-01-03T09:00", "kind": "onsite"})
+        self.act(job, action="update_round", id=first, fields={"notes": "Asked about firmware"}, was="")
+        with self.assertRaisesRegex(server.settings.Conflict, "notes on this round changed after you opened them"):
+            self.act(job, action="update_round", id=first, fields={"notes": "Went well"}, was="")
+        notes = {r["id"]: r["notes"] for r in interviews.rounds(self.conn, job)}
+        self.assertEqual(notes[first], "Asked about firmware")
+        # Another round's notes are its own, a repeat save is never refused, and no `was` saves as before.
+        self.act(job, action="update_round", id=other, fields={"notes": "Whiteboard"}, was="")
+        self.act(job, action="update_round", id=first, fields={"notes": " Asked about firmware "}, was="")
+        self.act(job, action="update_round", id=first, fields={"notes": "Both"}, was="Asked about firmware")
+        self.act(job, action="update_round", id=other, fields={"notes": "Overwritten"})
+        notes = {r["id"]: r["notes"] for r in interviews.rounds(self.conn, job)}
+        self.assertEqual((notes[first], notes[other]), ("Both", "Overwritten"))
+        with self.assertRaisesRegex(ValueError, "should be text") as caught:
+            self.act(job, action="update_round", id=first, fields={"notes": "x"}, was=5)
+        self.assertNotIsInstance(caught.exception, server.settings.Conflict)
 
 
 class TwoTabs303(Base):

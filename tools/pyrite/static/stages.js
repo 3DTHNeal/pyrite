@@ -161,7 +161,7 @@ function stageNextStep(job, { placeholder = "e.g. Phone screen with the hiring m
   const save = h("button", { class: "btn small", type: "button", onclick: async () => {
     save.disabled = true;
     try {
-      await api(`/api/job/${job.id}/action`, { action: "next_action", text: text.value, date: day.value });
+      await api(`/api/job/${job.id}/action`, { action: "next_action", text: text.value, date: day.value, was: nextStepBase(job) });
       forgetDraft(job.id, ["nextText", "nextDate"]);
     } catch (err) {
       save.disabled = false;
