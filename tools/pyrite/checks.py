@@ -1146,9 +1146,11 @@ def _role_headings(doc: str) -> set[str]:
     return {row.strip() for row in doc.splitlines() if row.strip().startswith(("### ", "#### "))}
 
 
-def role_errors(text: str, reference: str) -> list[str]:
+def role_errors(text: str, reference: str, company: str = "", target: str = "") -> list[str]:
     """The employers, titles and dates a resume or letter prints that the heading source doesn't hold as written. The
-    builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282)."""
+    builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282). `company`
+    and `target` are the employer and title applied for: a letter may name that title at that company, as what it's
+    applying for, but at no employer on record, and gives no other title at an employer the record doesn't have (#324)."""
     errors: list[str] = []
     text, reference = printed(text), printed(reference)
     approved = _role_headings(reference)
@@ -1178,10 +1180,15 @@ def role_errors(text: str, reference: str) -> list[str]:
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
         if line.startswith(("@", "### ", "#### ")):
             continue
-        paired = _mispaired(line, roles)
+        paired = _mispaired(line, roles, target)
         if paired:
             errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {paired[0]!r} at "
                           f"{paired[1]!r}, which your record doesn't hold.")
+            continue
+        elsewhere = _held_elsewhere(line, roles, company, target)
+        if elsewhere:
+            errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {elsewhere[0]!r} at "
+                          f"{elsewhere[1]!r}, which isn't an employer on your record{elsewhere[2]}.")
             continue
         # And the dates it gives that role, however they're written: "since 2017", "2017 onward", "from 2017 to 2026" (#337).
         for sentence in _sentences(line):
@@ -1281,14 +1288,44 @@ def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone})(?!\w)")
 
 
-def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> tuple[str, str] | None:
+# An employer named right after a title: "Senior Firmware Engineer at Globex Automation".
+TITLE_AT = re.compile(r"\s*,?\s+at\s+(?:the\s+)?([A-Z][\w&'’.-]*(?:[ \t]+(?:[A-Z][\w&'’.-]*|of|and|&|de|du|la|von|van))*)")
+
+
+def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company: str, target: str) -> tuple[str, str, str] | None:
+    """A title the line gives as held at an employer the record doesn't have, as (title, employer, what it is), or
+    None: "I was Senior Firmware Engineer at Globex Automation". The job's title at the company applied to is the
+    application itself. A title the record doesn't hold at all is title_errors' to report, unless it's the job's own,
+    which a letter may name freely."""
+    every = {key for keys in roles.values() for key in keys}
+    aim = _title_key(_title_line(target).split()) if target.strip() else None
+    text = _title_line(line)
+    applied = _company_named(company, set()) if company.strip() else None
+    for phrase, key, _before, start in _title_spans(text):
+        named = TITLE_AT.match(text, start + len(phrase))
+        if not named or not (_held(key, every) or key == aim):
+            continue
+        employer = named.group(1).rstrip(".")
+        if any(_employer_named(known, list(roles)).match(employer) for known in roles):
+            continue  # One on record, which _mispaired judges.
+        if applied is not None and applied.match(employer):
+            if key == aim:
+                continue
+            return phrase, employer, ", but the company you're applying to"
+        return phrase, employer, ""
+    return None
+
+
+def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]], target: str = "") -> tuple[str, str] | None:
     """A title a line names beside an employer on record that held no such role, as (title, employer as written), or
     None. Each title is paired with the employer named nearest it, so "Before Northbridge Robotics, I was an Embedded
     Software Engineer at Lakeshore Instruments" pairs the title with Lakeshore. A title the record doesn't hold at all is
     title_errors' to report."""
     every = {key for keys in roles.values() for key in keys}
+    # The job's own title, which a letter may name, isn't held at an employer on record unless the record says so.
+    aim = _title_key(_title_line(target).split()) if target.strip() else None
     for phrase, key, near in _paired(line, roles):
-        if near is not None and _held(key, every) and not _held(key, set(roles[near[2]])):
+        if near is not None and (_held(key, every) or key == aim) and not _held(key, set(roles[near[2]])):
             return phrase, near[3]
     return None
 
@@ -1568,6 +1605,13 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
     return {"pct": pct, "covered": covered, "missing": missing}
 
 
+def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None, company: str = "", title: str = "") -> list[str]:
+    """The roles a letter or an answer gives, held to the record as a resume's are. Either has no timeline to keep
+    whole, and with no heading source a resume is blocked for it already."""
+    reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
+    return role_errors(text, reference, company, title) if reference is not None else []
+
+
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
                  title: str, posting: str = "", source_key: str = "", source_id: str = "",
                  terms_out: list[str] | None = None) -> dict[str, tuple[list[str], list[str]]]:
@@ -1587,8 +1631,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
-        reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
-        found["cover-letter.md"] = (errors + (role_errors(letter, reference) if reference is not None else []), warnings)
+        found["cover-letter.md"] = (errors + prose_role_errors(letter, cfg, heading_source, company, title), warnings)
     return found
 
 

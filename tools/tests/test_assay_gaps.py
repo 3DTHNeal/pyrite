@@ -316,6 +316,24 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.resume_errors(line), [])
                 self.assertEqual(self.letter_errors(line), [])
 
+    def test_a_letter_names_no_title_at_an_employer_that_didnt_give_it(self):
+        # The job's own title may be named anywhere in a letter, but not as held at a past employer, and no title is
+        # held at the company applied to or at an employer the record doesn't have (#324).
+        for line in ("As Principal Robotics Software Engineer at Northbridge Robotics, I built motor-control firmware.",
+                     "I was Senior Firmware Engineer at Acme Robotics from 2017 to 2020.",
+                     "Before that, I was Senior Firmware Engineer at Globex Automation.",
+                     "Before that, I was Principal Robotics Software Engineer at Globex Automation."):
+            with self.subTest(line):
+                errors = self.letter_errors(line)
+                self.assertTrue(any("isn't an employer on your record" in error or "your record doesn't hold" in error
+                                    for error in errors), errors)
+        for line in ("I am applying for the Principal Robotics Software Engineer role at Acme Robotics.",
+                     "I would bring that work to Principal Robotics Software Engineer at Acme Robotics.",
+                     "As Senior Firmware Engineer at Northbridge Robotics, I wrote motor-control firmware.",
+                     "I worked with the Principal Firmware Engineer at Globex Automation on a shared driver."):
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+
     def resume_errors(self, line):
         return checks.check_resume_structure(RESUME.replace("## Education", f"{line}\n\n## Education"), CFG)[0]
 
