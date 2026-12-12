@@ -842,11 +842,6 @@ def _owned(before: list[str], after: str = "") -> bool:
     return not rest or rest[-1] in ("and", "then")
 
 
-def _context(before: list[str]) -> list[str]:
-    """The last words of a title's clause before it, as a draft and its sources are compared by."""
-    return _clause(before)[-3:]
-
-
 def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
     """The title-shaped phrases in one line, each as written and as compared. A phrase naming someone else's people
     or a thing, such as "your Staff Engineers" or "Hired 4 Test Engineers", is left out."""
@@ -908,20 +903,107 @@ def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
     return any(within(title) for title in known)
 
 
-def _stated(phrase: str, sources: str, before: list[str] | None = None) -> bool:
+def _phrase_pattern(phrase: str) -> re.Pattern[str]:
+    return re.compile(r"(?<!\w)" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"(?!\w)", re.I)
+
+
+def _stated(phrase: str, sources: str) -> bool:
     """Whether the sources write this title word for word, in any case, as the candidate's: "Software lead on 3 robot
-    launches" states "Software Lead". Where they give it to someone else ("reported to VP of Engineering"), no, unless
-    the draft gives it to them too, in the words before it the sources use: "Hired 4 engineers; 2 promoted to Staff
-    Engineer" may say just that."""
-    pattern = re.compile(r"(?<!\w)" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"(?!\w)", re.I)
-    context = _context(before) if before is not None else None
+    launches" states "Software Lead". Where they give it to someone else ("reported to VP of Engineering"), no."""
+    pattern = _phrase_pattern(phrase)
     for row in sources.splitlines():
         row = _title_line(row)
         for found in pattern.finditer(row):
-            said = row[:found.start()].split()
-            if _owned(said, row[found.end():]) or (context and _context(said) == context):
+            if _owned(row[:found.start()].split(), row[found.end():]):
                 return True
     return False
+
+
+def _named(phrase: str, sources: str) -> bool:
+    """Whether the sources write this title word for word, in any case, as anyone's."""
+    pattern = _phrase_pattern(phrase)
+    return any(pattern.search(_title_line(row)) for row in sources.splitlines())
+
+
+def _sentence_words(text: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"[\w'+]+", without_citations(text).lower().replace("’", "'")))
+
+
+def _copied(line: str, start: int, sources: str) -> bool:
+    """Whether the sentence holding a title, at `start` in _title_line(line), says word for word what a sentence of
+    the sources says, so it claims nothing they don't: "Staff Engineer hiring panel: interviewed 30 candidates"."""
+    line = _title_line(line)
+    begin = max((m.end() for m in SENTENCE_END.finditer(line, 0, start)), default=0)
+    end = next((m.start() for m in SENTENCE_END.finditer(line, start)), len(line))
+    sentence = _sentence_words(line[begin:end])
+    return bool(sentence) and any(sentence == _sentence_words(said) for row in sources.splitlines()
+                                  for said in SENTENCE_END.split(_title_line(row)))
+
+
+# Words that put the candidate among the people a sentence names: "one of 2 promoted", "2 promoted, me included".
+AMONG_SELF = {"me", "myself", "us", "we", "ourselves", "among", "amongst", "including", "included", "incl", "inclusive"}
+# Words that count people, as the subject of a promotion: "2 were promoted", "several were promoted".
+COUNTS = {"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty",
+          "dozen", "several", "many", "most", "few", "half", "some", "them", "they", "others", "whom", "who"}
+# Nouns that name someone who isn't the candidate, as the subject of a promotion: "a report I hired was promoted".
+PEOPLE = {"report", "hire", "mentee", "teammate", "colleague", "peer", "member", "engineer", "developer", "analyst",
+          "intern", "person", "people", "staff", "student", "apprentice"}
+# Words between the subject of a promotion and "promoted": "2 of them were later promoted".
+PROMOTION_FILLERS = {"were", "was", "got", "get", "been", "being", "have", "has", "had", "later", "then", "eventually",
+                     "also", "since", "soon", "quickly", "each", "all", "both", "subsequently", "ultimately", "since"}
+NOT_PLURAL = {"was", "has", "does", "this", "its", "his", "hers", "ours", "yours", "theirs", "always", "perhaps",
+              "sometimes", "afterwards", "towards", "besides", "plus", "less", "thus", "us", "is", "as", "us"}
+
+
+def _counts_others(word: str) -> bool:
+    """Whether a word, ending the subject or object of a promotion, names other people: "2", "two", "engineers"."""
+    return (word.isdigit() or word in COUNTS
+            or (len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "'s")) and word not in NOT_PLURAL))
+
+
+def _promotes_others(before: list[str], after: str) -> bool:
+    """Whether a draft gives a promotion to the title after these words to other people, and nowhere puts the candidate
+    among them: "2 were promoted to Staff Engineer", "two engineers I hired were promoted to Staff Engineer", "Promoted 2
+    engineers to Staff Engineer". "One of 2 promoted", "2 promoted, me included" and "2 promoted; then I followed" are
+    claims (#319)."""
+    start = next((i + 1 for i in range(len(before) - 1, -1, -1) if re.search(r"[.!?]$", before[i])), 0)
+    raw = before[start:]
+    tail = re.split(r"(?<=[.!?])\s", after, maxsplit=1)[0].split()
+    words = [_bare(word) for word in raw]
+    # "I" counts the candidate in, unless it opens a clause about the people promoted: "engineers I hired".
+    exempt = {i for i, word in enumerate(words) if word in ("i", "i've", "i'd") and 0 < i < len(words) - 1
+              and (_counts_others(words[i - 1]) or words[i - 1] in ("that", "who", "whom"))
+              and (words[i + 1].endswith("ed") or words[i + 1] in IRREGULAR_VERBS)}
+    everything = words + [_bare(word) for word in tail]
+    if any(word in AMONG_SELF or (word in ("i", "i've", "i'd", "i'm") and i not in exempt)
+           for i, word in enumerate(everything)):
+        return False
+    if any(word in ("one", "first", "second", "last", "each", "either") and following == "of"
+           for word, following in zip(everything, everything[1:], strict=False)):
+        return False
+    if words[-1:] != ["to"]:
+        return False
+    words = words[:-1]
+    if words[-1:] == ["promoted"]:
+        subject = [word for i, word in enumerate(words[:-1]) if i not in exempt and i - 1 not in exempt]
+        while subject and subject[-1] in PROMOTION_FILLERS:
+            subject.pop()
+        relative = bool(exempt)
+        while subject and subject[-1] in ("that", "who", "whom"):
+            subject.pop()
+        if not subject:
+            return False
+        # "An engineer I hired was promoted": one person named as someone else. "Firmware engineer promoted to" is the
+        # candidate, as a resume line leaves them out.
+        if subject[-1] in PEOPLE and (relative or any(word in ("a", "an", "another", "one", "the") for word in subject[-3:-1])):
+            return True
+        return _counts_others(subject[-1])
+    # "Promoted 2 engineers to Staff Engineer": a promotion given to someone named after the verb.
+    verb = max((i for i, word in enumerate(words) if word in ("promoted", "elevated", "advanced", "moved", "bumped")),
+               default=None)
+    if verb is None or verb == len(words) - 1:
+        return False
+    return _counts_others(words[-1]) or raw[-2][:1].isupper()
 
 
 def known_titles(sources: str) -> set[tuple[str, ...]]:
@@ -964,8 +1046,11 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         allowed = known | headline if on_headline else set(known)
         if role and (on_headline or kind in ("letter", "answer")):
             allowed.add(role)
-        for phrase, key, before, _start in _title_spans(row):
-            if _held(key, allowed) or _stated(phrase, sources, before):
+        line = _title_line(row)
+        for phrase, key, before, start in _title_spans(row):
+            after = line[start + len(phrase):]
+            if (_held(key, allowed) or _stated(phrase, sources) or _copied(row, start, sources)
+                    or (_promotes_others(before, after) and _named(phrase, sources))):
                 continue
             # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it.
             written = re.search(r"[\s/.\-‐‑*_`]+".join(re.escape(word) for word in phrase.split()), row, re.I)

@@ -282,6 +282,35 @@ class TitleOwnership(unittest.TestCase):
             with self.subTest(line):
                 self.assertPasses(line, sources)
 
+    def test_copying_the_words_before_someone_elses_title_approves_nothing(self):
+        # #319: three words of the source's context are no proof the draft gives the title to someone else.
+        sources = SOURCES + "\n- Hired 4 engineers; 2 promoted to Staff Engineer.\n"
+        for line in ("- One of 2 promoted to Staff Engineer.",
+                     "- Among the 2 promoted to Staff Engineer.",
+                     "- Of 4 engineers, 2 promoted to Staff Engineer, me included.",
+                     "- Hired 4 engineers; 2 promoted to Staff Engineer; me included.",
+                     "- Hired 4 engineers; 2 promoted to Staff Engineer, and I was one.",
+                     "- Hired 4 engineers; 2 promoted to Staff Engineer, then I followed.",
+                     "- 2 of us promoted to Staff Engineer.",
+                     "- Promoted to Staff Engineer with 2 others.",
+                     "- Firmware engineer promoted to Staff Engineer."):
+            with self.subTest(line):
+                self.assertBlocked(line, sources)
+        self.assertTrue(letter_titles("I was one of two engineers promoted to Staff Engineer.", sources))
+
+    def test_someone_elses_promotion_may_be_reworded(self):
+        # #319: a promotion the draft plainly gives to others, of a title the sources name, isn't a claim.
+        sources = SOURCES + "\n- Hired 4 engineers; 2 promoted to Staff Engineer.\n"
+        for line in ("- Hired 4 engineers; 2 promoted to Staff Engineer.",
+                     "- Hired 4 engineers, and 2 were promoted to Staff Engineer.",
+                     "- Hired 4 engineers; 2 of them were later promoted to Staff Engineer.",
+                     "- Promoted 2 engineers to Staff Engineer."):
+            with self.subTest(line):
+                self.assertPasses(line, sources)
+        self.assertEqual(letter_titles("Two engineers I hired were promoted to Staff Engineer.", sources), [])
+        # The title still has to be one the sources name.
+        self.assertBlocked("- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", sources)
+
 class RoleLines(unittest.TestCase):
     """A role printed as a heading, or as a line shaped like one, says who held what, where and when. Each has to be a
     role the record holds, in a letter as on a resume, however its parts are set apart (#282)."""
