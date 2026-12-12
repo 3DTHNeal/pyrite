@@ -653,8 +653,9 @@ def _migrate(conn) -> None:
     # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
     # as you wrote them down (offers.py). Then a closing date you set, and what Undo puts back (tracking.py). Then what a
     # posting left out was, so Profile can say what a change lets in. Then the process doing a run, and when it started (tasks.py).
+    # Then the board's text of a job you added with your own, which tells the board's other listings of it (discover._link).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
-                                ("jobs", "closes_on", columns), ("jobs", "undo", columns),
+                                ("jobs", "closes_on", columns), ("jobs", "undo", columns), ("jobs", "board_text", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
@@ -1041,6 +1042,7 @@ def fix_attempts(conn) -> dict[int, int]:
 def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, Any]:
     data = dict(row)
     data.pop("undo", None)  # Only Undo reads it.
+    data.pop("board_text", None)  # Only matching a board's listings reads it, and it's the board's text, unfenced.
     if not include_description:
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):

@@ -1077,6 +1077,25 @@ class LeftoverDocuments(ClaudeRun):
         self.assertFalse([error for error in report["errors"] if "older name" in error], report["errors"])
         self.assertTrue(all((self.folder / name).exists() for name in old))
 
+    def test_after_a_name_change_a_failed_finish_says_why_and_lists_nothing_as_put_aside(self):
+        # The drafts still open with the old name, which no rebuild changes, so Check again fails. Its report says how
+        # to fix that, and names nothing as superseded, since nothing was moved (#364).
+        old = self.finished()
+        self.builds()
+        renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex J. Rivera"}}
+        report = pipeline.finish_job(self.conn, renamed, self.job)
+        self.assertFalse(report["ok"])
+        self.assertNotIn("superseded", report)
+        self.assertTrue(any("'# Alex Rivera'" in error and "'# Alex J. Rivera'" in error and "Draft again" in error
+                            for error in report["errors"]), report["errors"])
+        self.assertTrue(all((self.folder / name).exists() for name in old))
+        self.assertEqual(checks.stale_names(self.folder, renamed), {"resume.md": "# Alex Rivera", "cover-letter.md": "# Alex Rivera"})
+        self.assertEqual(checks.stale_names(self.folder, CFG), {})
+        self.build.side_effect = subprocess.CalledProcessError(1, "build", stderr="Word isn't installed.")
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", ("Acme Robotics Inc", self.job))
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertNotIn("superseded", report)
+
     def test_an_old_name_that_cant_be_moved_ends_the_runs_tries(self):
         self.finished()
         self.builds()

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import nearby, score
+from pyrite import nearby, score, words
 
 HOME = {"home": "Madison, WI", "radius_miles": 25}
 
@@ -253,6 +253,17 @@ class WithoutTheList(NoList):
     def test_ensuring_the_list_says_why_it_could_not_be_had(self):
         cfg = config(**HOME)
         self.assertIn("Distances from home weren't measured", nearby.ensure_for(cfg))
+        # #370: the network's own reason ends with no full stop, but what's said is a sentence, which the status line
+        # follows with another.
+        for raw, said in ((OSError("Tunnel connection failed: 403 Forbidden"),
+                           "Distances from home weren't measured: Couldn't reach the Census Bureau: Tunnel connection failed: 403 Forbidden."),
+                          (nearby.Unavailable("The Census Bureau answered 503."),
+                           "Distances from home weren't measured: The Census Bureau answered 503.")):
+            with self.subTest(said), mock.patch.object(nearby, "_download", support.NEARBY_DOWNLOAD), \
+                    mock.patch.object(nearby.net, "fetch", side_effect=raw):
+                self.assertEqual(nearby.ensure_for(cfg), said)
+                self.assertIn(f"{said} Places were judged by name alone", words.discover(
+                    {"sources": 1, "postings": 0, "new": 0, "unmeasured": nearby.ensure_for(cfg)}, []))
         # Nothing is asked for until both home and the miles are set.
         with mock.patch.object(nearby, "ensure", side_effect=AssertionError("asked")):
             self.assertIsNone(nearby.ensure_for(config(home="Madison, WI")))

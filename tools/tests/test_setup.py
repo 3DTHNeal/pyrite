@@ -276,17 +276,39 @@ class NoCodesWhileSettingUp(unittest.TestCase):
         with mock.patch.object(profile, "needs", return_value=[]), mock.patch.object(profile, "_summaries", return_value=unfinished):
             found = profile.view()["guide"]
             self.assertEqual(profile.progress(), found)
-        self.assertEqual(found, {"active": True, "finished": False, "required": len(required), "set": len(required) - 2,
+        self.assertEqual(found, {"active": True, "finished": False, "finished_at": None, "required": len(required), "set": len(required) - 2,
                                  "left": ["history", "roles"], "next": "history"})
         # An optional section not set doesn't hold setup up.
         optional = next(step["id"] for step in profile.STEPS if not step["required"])
         mostly = {step["id"]: (step["id"] != optional, "") for step in profile.STEPS}
         with mock.patch.object(profile, "needs", return_value=[]), mock.patch.object(profile, "_summaries", return_value=mostly):
             ended = profile.view()["guide"]
-            # Only the answer that ended setup says it finished, and after that there's no setup to show.
-            self.assertEqual(profile.view()["guide"], {**ended, "finished": False})
-            self.assertIsNone(profile.progress())
+            # After the answer that ended setup there's no setup to show, but it still says setup finished, and when,
+            # so a page that didn't see that answer, as when the files were finished by hand, says so too (#374).
+            self.assertEqual(profile.view()["guide"], ended)
+            self.assertEqual(profile.progress(), {"active": False, "finished": True, "finished_at": ended["finished_at"]})
         self.assertEqual((ended["active"], ended["finished"], ended["left"], ended["next"]), (False, True, [], None))
+        self.assertTrue(ended["finished_at"])
+
+    def test_setup_finished_by_hand_is_still_said_once_the_page_opens(self):
+        # #374: the dashboard's first build, as it starts, can be what sees the files finished, before any page asks.
+        workspace._start_setup(self.root)
+        finished = {step["id"]: (True, "") for step in profile.STEPS}
+        with mock.patch.object(profile, "needs", return_value=[]), mock.patch.object(profile, "_summaries", return_value=finished):
+            self.assertTrue(profile.progress()["finished"])
+            self.assertFalse(workspace.setting_up())
+            later = profile.view()["guide"]
+            self.assertEqual((later["active"], later["finished"]), (False, True))
+            # Only for a while: a workspace set up long ago doesn't keep saying so.
+            done = self.root / workspace.SETUP_DONE
+            done.write_text('{"at": "2020-01-01T00:00:00+00:00"}\n', encoding="utf-8")
+            self.assertFalse(profile.view()["guide"]["finished"])
+            self.assertIsNone(profile.progress())
+            # Nor one never set up here, nor the demo.
+            done.write_text("not json", encoding="utf-8")
+            self.assertFalse(profile.view()["guide"]["finished"])
+            done.unlink()
+            self.assertIsNone(workspace.setup_finished_at())
 
     def test_a_required_section_that_needs_you_isnt_done(self):
         workspace._start_setup(self.root)

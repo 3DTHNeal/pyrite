@@ -121,6 +121,28 @@ class Binding(unittest.TestCase):
                 errors = resume_errors(cite_all(RESUME) + line + "\n")
                 self.assertTrue(any("no fact cited" in e for e in errors), errors)
 
+    def test_years_read_by_their_place_in_still_more_forms(self):
+        # A quarter or a half before a year, "onward", "as of" and a list of years naming launches are years, and a
+        # number after a label for an amount, such as "Fleet size, 2017", is a count (#367).
+        for line in ("- Wrote firmware in Q3 2017.", "- Wrote firmware in H2 2017.", "- Wrote firmware in q3 2017."):
+            with self.subTest(line):
+                # "Q3" isn't in the example's approved terms, which is another check's to say.
+                errors = resume_errors(cite_all(RESUME) + line + "\n")
+                self.assertFalse([e for e in errors if "no fact cited" in e], errors)
+        for line in ("- Wrote firmware 2017 onward.", "- Wrote firmware 2017 onwards.",
+                     "- Led firmware for the 2020 and 2023 robot launches.", "- Wrote firmware as of 2020.",
+                     "- Joined Northbridge Robotics, 2017", "- B.S., Computer Engineering, University of Wisconsin–Madison (2012)"):
+            with self.subTest(line):
+                self.assertEqual(resume_errors(cite_all(RESUME) + line + "\n"), [])
+        for line in ("- Fleet size, 2017", "- Robots in fleet (2017)", "- Test count | 2017",
+                     "- Automated tests, 2017"):
+            with self.subTest(line):
+                errors = resume_errors(cite_all(RESUME) + line + "\n")
+                self.assertTrue(any("no fact cited" in e for e in errors), errors)
+        # Where a number could be a year, the message says how to write it as one.
+        errors = resume_errors(cite_all(RESUME) + "- Fleet size, 2017\n")
+        self.assertTrue(any("in 2017" in e for e in errors), errors)
+
     def test_a_number_in_a_denial_is_still_bound(self):
         # A denial needs no citation for what it denies, but a number in it does need a source (#284), and citing the
         # fact it's borrowed from doesn't help: a denial's numbers are the line it denies (#326).

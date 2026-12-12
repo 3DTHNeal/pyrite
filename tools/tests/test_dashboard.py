@@ -171,7 +171,9 @@ class Dashboard(Base):
         run = server.build_state(self.conn, CFG)["last_run"]
         self.assertEqual((run["stats"]["read_again"], run["stats"]["unmeasured"]), (2, stats["unmeasured"]))
         script = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertIn("if (run.stats.unmeasured) parts.push(`${run.stats.unmeasured} Places were judged by name alone", script)
+        # #370: a reason kept by a check from before it was made a sentence gets its full stop on the page.
+        self.assertIn("if (run.stats.unmeasured) parts.push(`${String(run.stats.unmeasured).replace(/([^.!?…])\\s*$/, \"$1.\")} "
+                      "Places were judged by name alone", script)
         self.assertIn("if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, \"posting\")} left out before", script)
 
     def test_a_search_that_has_kept_nothing_says_so_first_on_the_to_do_list(self):
@@ -1594,6 +1596,8 @@ class ShortPay(unittest.TestCase):
         "$60 - $80, depending on experience": "$60–$80",
         "50 - 100 EUR-based": "50 - 100 EUR-based",
         "Competitive": "Competitive",
+        "Band 6 £35,392 - £42,618 per annum": "£35k–£43k",
+        "Tier 2 $90,000 - $110,000": "$90k–$110k",
     }
 
     def test_the_pay_column_reads_every_way_pay_is_written(self):

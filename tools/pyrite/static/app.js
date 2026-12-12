@@ -218,13 +218,14 @@ function shortPay(comp) {
   const to = String.raw`\s*(?:-|–|—|to)\s*`;
   const codes = `(?:${PAY_CODES})`;
   // The sign first, as "$45 - $60" or "CA$250K", the code first, as "EUR 60,000 - 80,000", or either after the figures,
-  // as "60.000 € - 80.000 €" or "90,000 - 110,000 EUR". The one that starts first is the range.
+  // as "60.000 € - 80.000 €" or "90,000 - 110,000 EUR", unless a figure follows it, as the next range's sign does. The
+  // one that starts first is the range.
   const forms = [
     [new RegExp(String.raw`(?<![A-Za-z])([A-Z]{1,2})?([$€£])\s?${amount}(?:${to}(?:[A-Z]{1,2})?[$€£]?\s?${amount})?`),
       (m) => ({ country: m[1], symbol: m[2], low: m[3], lowScale: m[4], high: m[5], highScale: m[6] })],
     [new RegExp(String.raw`(?<![A-Za-z])(${codes})\s?${amount}(?:${to}(?:${codes}\s?)?${amount})?`),
       (m) => ({ code: m[1], low: m[2], lowScale: m[3], high: m[4], highScale: m[5] })],
-    [new RegExp(String.raw`(?<![\w.,'’$€£])(?<!\d[ \u202f\u00a0])(?:${amount}(?:\s?[$€£])?${to})?${amount}\s?(?:([$€£])|(${codes})(?![\w-]))`),
+    [new RegExp(String.raw`(?<![\w.,'’$€£])(?<!\d[ \u202f\u00a0])(?:${amount}(?:\s?[$€£])?${to})?${amount}\s?(?:([$€£])|(${codes})(?![\w-]))(?!\s?\d)`),
       (m) => ({ ...(m[1] ? { low: m[1], lowScale: m[2], high: m[3], highScale: m[4] } : { low: m[3], lowScale: m[4] }),
         symbol: m[5], code: m[6] })],
   ];
@@ -493,7 +494,8 @@ function renderSweep() {
     // "0 new" reads the same on a quiet day as when every title misses the role types, so what the filters leave out is said with why.
     if (run.left_out) parts.push(`Your filters leave out ${run.left_out.toLocaleString()} of them: ${run.left_out_why}.`);
     // Without the Census list, places were judged by name alone, so a town near home may be among those left out.
-    if (run.stats.unmeasured) parts.push(`${run.stats.unmeasured} Places were judged by name alone, and the next check tries again.`);
+    // A check from before the reason was made a sentence may have kept it without its full stop.
+    if (run.stats.unmeasured) parts.push(`${String(run.stats.unmeasured).replace(/([^.!?…])\s*$/, "$1.")} Places were judged by name alone, and the next check tries again.`);
     // A save that widened a filter brings back what it now lets in, which this check read again.
     if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
     // A sweep after an update that changed scoring rescores prospects first. What it dropped is named, as nothing else of it is left.
@@ -728,7 +730,7 @@ function renderRail() {
   count("count-sources", failing, failing ? "bad" : "", failing ? `${plural(failing, "source")} failing` : null);
   // While a new workspace is set up, Profile shows how many of its required sections are set.
   profileRailCount(state.guide);
-  if (state.guide && state.guide.finished) profileDone = true;
+  profileAnnounce(state.guide);
   // The funnel's first stage is Prospects, which has its own place in the rail. The rest line up with the board's columns.
   const stages = state.funnel.filter((f) => f.stage !== "Prospects");
   fill($("rail-stages"), stages.map((f, index) => h("button", {
@@ -4925,6 +4927,8 @@ $("add-form").addEventListener("submit", async (e) => {
     if (!existing) return;
     if (application === "recorded") toast(`Already tracked, so it wasn't added again. Its application is recorded on it instead, sent ${shortDate(sent)}.`, undo);
     else if (application === "moved") toast(`Already tracked, with its application sent ${shortDate(sent)}. That's one application, so it's back from ${statusName(was)} to ${statusName(status)} rather than added again.`, undo);
+    // The employer's rejection stands, as one application's outcome, rather than going back to Waiting to hear (#371).
+    else if (application === "kept" && status === "rejected") toast(`Already tracked, with its application sent ${shortDate(sent)}, and the employer's rejection on record stands, so nothing was added or changed. If the rejection is wrong, change the status here.`);
     else if (application === "kept") toast(`Already tracked (${statusName(status)}), with its application sent ${shortDate(sent)}, so nothing was added or changed.`);
     else toast(`Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {

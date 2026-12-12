@@ -232,6 +232,11 @@ def letter_titles(sentence, sources=SOURCES):
     return title_errors_of(errors)
 
 
+def answer_titles(text, sources=SOURCES):
+    errors, _ = checks.check_text(text, "answer", CFG, sources, "Acme", "Staff Firmware Engineer")
+    return title_errors_of(errors)
+
+
 class TitleOwnership(unittest.TestCase):
     """Whose title a line names. In the sources a title is the candidate's only where they claim it for them; in a
     draft a title is a claim unless the line plainly gives it to someone else."""
@@ -417,12 +422,160 @@ class TitleOwnership(unittest.TestCase):
             with self.subTest(line):
                 self.assertPasses(line)
 
-    def test_a_long_line_of_titles_is_checked_in_reasonable_time(self):
+    def test_a_fact_that_denies_a_title_or_gives_it_away_approves_nothing(self):
+        # #351: a source approves a title only where it plainly says the candidate held it, never where it denies or
+        # hedges it, or goes on to give it to someone else.
+        vp, staff = "- VP of Engineering for 3 robot launches.", "- Staff Engineer for the robot fleet."
+        for fact, line in (
+            ("- Never VP of Engineering, though I did the work", vp),
+            ("- Not VP of Engineering; Dana Lee was", vp),
+            ("- Almost VP of Engineering", vp),
+            ("- Aspiring VP of Engineering", vp),
+            ("- Staff Engineer at Lakeshore Instruments was my first mentor", staff),
+            ("- Staff Engineer on my team built the simulator", staff),
+            ("- VP of Engineering at the time, Dana Lee, approved the plan", vp),
+            ("- VP of Engineering in 2021 approved the bench budget", vp),
+            ("- I was Staff Engineer Lin's mentor", staff),
+            ("- Was interviewed as Staff Engineer at Globex", staff),
+        ):
+            with self.subTest(fact):
+                self.assertBlocked(line, SOURCES + f"\n{fact}\n")
+
+    def test_more_honest_fact_lines_approve_their_title(self):
+        # #366: the ways a fact bank says the candidate held a title, including those that passed already.
+        line = "- Acting Firmware Director during a reorganization."
+        for fact in ("- Held the Acting Firmware Director role for 9 months",
+                     "- Held the Acting Firmware Director title for 9 months",
+                     "- At Northbridge Robotics I became Acting Firmware Director",
+                     "- For 9 months I was Acting Firmware Director",
+                     "- During the reorganization I was Acting Firmware Director",
+                     "- Acting Firmware Director of the robotics group",
+                     "- Acting Firmware Director, a role I held for 9 months",
+                     "- Acting Firmware Director (interim, 9 months)",
+                     "- In 2022 I became Acting Firmware Director",
+                     "- Held the title of Acting Firmware Director",
+                     "- At Northbridge Robotics, I was Acting Firmware Director",
+                     "- Acting Firmware Director for 9 months"):
+            with self.subTest(fact):
+                self.assertPasses(line, SOURCES + f"\n{fact}\n")
+
+    def test_a_lowercase_title_is_a_claim_wherever_it_stands(self):
+        # #352: in lowercase, with "of" after a head such as director, after "a", "former" or "ex-", or after words
+        # that only describe, a title is a claim like one in capitals.
+        for line in ("I served as director of firmware at Northbridge Robotics.",
+                     "At Northbridge Robotics I was vp of engineering for 3 robot launches.",
+                     "I am an experienced firmware director with nine years in motor control.",
+                     "Seasoned firmware director with nine years in motor control.",
+                     "A firmware director with nine years in motor control.",
+                     "Principal firmware engineer and firmware director with nine years in motor control.",
+                     "Principal firmware engineer and former engineering director with experience in motor control.",
+                     "Principal firmware engineer and former firmware director with experience in motor control.",
+                     "Principal firmware engineer and former engineering vice president with experience in motor control.",
+                     "Principal firmware engineer, formerly engineering director, with experience in motor control.",
+                     "Principal firmware engineer and ex-engineering director with experience in motor control.",
+                     "Former engineering director and principal firmware engineer with experience in motor control.",
+                     "Principal firmware engineer and former Engineering Director with experience in motor control.",
+                     "- Promoted to engineering director.",
+                     "- Served as head of firmware for 3 robot launches."):
+            with self.subTest(line):
+                self.assertBlocked(line)
+        for sentence in ("I served as director of firmware at Northbridge Robotics.",
+                         "At Northbridge Robotics I was vp of engineering for 3 robot launches.",
+                         "I am an experienced firmware director with nine years in motor control."):
+            with self.subTest(sentence):
+                self.assertTrue(letter_titles(sentence))
+                self.assertTrue(answer_titles(sentence))
+        for line in ("Principal firmware engineer and former engineering manager with experience in motor control.",
+                     "I am an experienced firmware engineer with nine years in motor control.",
+                     "Principal firmware engineer and ex-engineering manager with experience in motor control."):
+            with self.subTest(line):
+                self.assertPasses(line)
+
+    def test_the_error_says_how_to_write_a_title_that_isnt_held(self):
+        # #352: a title is a claim unless the line plainly gives it away, so the message says how to write either.
+        errors = title_errors_of(resume_check("- Head of firmware for 3 robot launches.")[0])
+        self.assertIn("reported to or worked with the Head of firmware", errors[0])
+        self.assertIn("Served as Head of firmware", errors[0])
+        errors = title_errors_of(resume_check("- Built tools that field technicians use.")[0])
+        self.assertIn("worked with the field technicians", errors[0])
+
+    def test_a_promotion_with_no_one_else_named_is_the_candidates(self):
+        # #355: a year, a span of time, a count of launches or "levels" before "promoted to" names no one else.
+        sources = SOURCES + "\n- Hired 4 engineers; 2 promoted to Staff Engineer\n"
+        for line in ("- In 2020 promoted to Staff Engineer.",
+                     "- Two years later promoted to Staff Engineer.",
+                     "- Within 2 years promoted to Staff Engineer.",
+                     "- After 3 robot launches promoted to Staff Engineer.",
+                     "- Software lead on 3 launches, then promoted to Staff Engineer.",
+                     "- Moved through 3 levels to Staff Engineer.",
+                     "- Advanced quickly through levels to Staff Engineer."):
+            with self.subTest(line):
+                self.assertBlocked(line, sources)
+        for sentence in ("Within 2 years promoted to Staff Engineer.", "After 3 robot launches, promoted to Staff Engineer."):
+            with self.subTest(sentence):
+                self.assertTrue(letter_titles(sentence, sources))
+
+    def test_standing_in_for_someone_claims_their_title(self):
+        # #368: succeeding, replacing or standing in for someone says the candidate held their title.
+        vp = SOURCES + "\n- Reported to the VP of Engineering\n"
+        for line in ("- Succeeded the VP of Engineering in 2020.",
+                     "- Replaced the VP of Engineering in 2020.",
+                     "- Took over from the VP of Engineering in 2020.",
+                     "- Stepped in for the VP of Engineering for 3 robot launches.",
+                     "- Covered for the VP of Engineering for 3 robot launches."):
+            for sources in (SOURCES, vp):
+                with self.subTest(line, vp=sources is vp):
+                    self.assertBlocked(line, sources)
+
+    def test_someone_elses_title_doing_something_to_the_candidate_is_theirs(self):
+        # #368: a title followed by what it did, "asked me", "made me", is the subject, so it's someone else's.
+        vp = SOURCES + "\n- Reported to the VP of Engineering\n"
+        self.assertPasses("- Later, the VP of Engineering made me software lead on 3 robot launches.", vp)
+        for sentence in ("Later, the VP of Engineering asked me to lead 3 robot launches.",
+                         "Then the VP of Engineering asked me to lead 3 robot launches."):
+            with self.subTest(sentence):
+                self.assertEqual(letter_titles(sentence, vp), [])
+
+    def test_holes_found_in_review_of_the_redesign(self):
+        # Found by an adversarial pass over the fail-safe title rules.
+        vp = SOURCES + "\n- Reported to the VP of Engineering\n"
+        for line in ("- Director at Northbridge Robotics.", "- CTO at Northbridge Robotics.", "- Promoted to director.",
+                     "- VP Engineering at Northbridge Robotics.", "- We were Staff Engineers on the fleet.",
+                     "- Ran firmware as its director.", "- Software lead and director for 3 robot launches.",
+                     "- Software lead and former director.", "- Served as the firmware team's director.",
+                     "- Took responsibility for the VP of Engineering duties.", "- Self-employed consultant since 2026.",
+                     "- Wrote firmware, which led me to CTO.", "- One of two VPs of Engineering.",
+                     "- The VP of Engineering was me.", "- The VP of Engineering and I built the bench."):
+            with self.subTest(line):
+                self.assertBlocked(line, vp)
+        for line in ("- Hired 4 engineers, including 2 test engineers.", "- Hired a lead, a designer and a director.",
+                     "- Reported to the VP of Engineering, then to the CTO.", "- Hired 2 Staff Engineers and 1 Director.",
+                     "- Worked with Lin, our VP of Engineering, on 3 launches.", "- Lead firmware reviews for 3 launches.",
+                     "- Firmware Engineering Manager for Northbridge Robotics."):
+            with self.subTest(line):
+                self.assertPasses(line, vp)
+        for sentence in ("Lin's manager approved the plan.", "Directors and managers asked me to run the bench.",
+                         "I am applying for the Director of Firmware role."):
+            with self.subTest(sentence):
+                self.assertEqual(letter_titles(sentence), [])
+        draft = "- Director of Firmware for 3 robot launches."
+        for fact in ("- Director of Firmware - never held", "- I was Director of Firmware. Not really; I was acting.",
+                     "- I was Director of Firmware's deputy", "- I was director of firmware's deputy",
+                     "- Acted as Director of Firmware", "- Northbridge Robotics, Director of Firmware (never), 2017 – 2026"):
+            with self.subTest(fact):
+                self.assertBlocked(draft, SOURCES + f"\n{fact}\n")
+        self.assertPasses(draft, SOURCES + "\n- Was hired as Director of Firmware\n")
+
+    def test_a_long_line_is_read_in_linear_time(self):
+        # #369: each title is placed by the words near it, so a long line costs what its length does. Read
+        # quadratically, the draft alone took over 20 seconds.
         import time
-        line = "- " + "2 were promoted to Staff Engineer and the VP of Engineering, " * 300
-        start = time.monotonic()
-        resume_check(line, sources=SOURCES + f"\n{line}\n")
-        self.assertLess(time.monotonic() - start, 10)
+        for unit in ("2 were promoted to Staff Engineer and the VP of Engineering, ", "Staff Engineer. "):
+            with self.subTest(unit):
+                start = time.monotonic()
+                checks.title_errors("- " + unit * (150_000 // len(unit)), SOURCES, CFG["guard"], "Resume")
+                checks.known_titles(f"{SOURCES}\n- {unit * (285_000 // len(unit))}\n")
+                self.assertLess(time.monotonic() - start, 10)
 
 
 class RoleLines(unittest.TestCase):
@@ -525,6 +678,72 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.resume_errors(line), [])
                 self.assertEqual(self.letter_errors(line), [])
 
+    # The employer's own dates beside a role named in the same sentence, true of Northbridge from Jun 2017 (#357).
+    EMPLOYER_DATES = (
+        "I have been at Northbridge Robotics since 2017, most recently as Principal Firmware Engineer.",
+        "At Northbridge Robotics since 2017, I became Principal Firmware Engineer in 2023.",
+        "Principal Firmware Engineer at Northbridge Robotics, where I have worked since 2017.",
+        "From 2017 to 2026 I worked at Northbridge Robotics, finishing as Principal Firmware Engineer.",
+        "At Northbridge Robotics (Jun 2017 – Oct 2026) I rose to Principal Firmware Engineer.",
+        "I joined Northbridge Robotics in 2017 and became Principal Firmware Engineer in 2023.",
+    )
+    # Role dates that are right, however the sentence puts them.
+    MORE_RIGHT_DATES = (
+        "I became Principal Firmware Engineer at Northbridge Robotics in 2023.",
+        "In 2017 I joined Northbridge Robotics as Senior Firmware Engineer.",
+        "I joined Northbridge Robotics in 2017 as Senior Firmware Engineer.",
+        "I was Principal Firmware Engineer at Northbridge Robotics between 2023 and 2026.",
+        "Principal Firmware Engineer at Northbridge Robotics since early 2023.",
+        "Principal Firmware Engineer, Northbridge Robotics, 2023 –",
+        "As Principal Firmware Engineer in 2023, I led the firmware team.",
+        "From 2023 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "As Principal Firmware Engineer at Northbridge Robotics, I led the firmware team in 2023 and 2026.",
+        "In 2023, I became Principal Firmware Engineer at Northbridge Robotics.",
+        "In 2017 I joined Northbridge Robotics and in 2023 became Principal Firmware Engineer.",
+        "I joined Northbridge Robotics in 2017 and was promoted to Principal Firmware Engineer in 2023.",
+        "I joined Northbridge Robotics in Jun 2017 as Senior Firmware Engineer.",
+    )
+    # Principal Firmware Engineer is held only from Jan 2023, in sentences that put the date before the title, give
+    # one year with "in", "between", a part of the year, "to the present" or an open dash.
+    MORE_WRONG_DATES = (
+        "In 2017 I joined Northbridge Robotics as Principal Firmware Engineer.",
+        "I became Principal Firmware Engineer at Northbridge Robotics in 2017.",
+        "I was Principal Firmware Engineer at Northbridge Robotics between 2017 and 2026.",
+        "Principal Firmware Engineer at Northbridge Robotics since early 2017.",
+        "Principal Firmware Engineer at Northbridge Robotics since mid-2017.",
+        "Principal Firmware Engineer at Northbridge Robotics since the start of 2017.",
+        "Principal Firmware Engineer, Northbridge Robotics, Jun 2017 to the present",
+        # The role ended in Oct 2026, so it isn't held to the present.
+        "Principal Firmware Engineer, Northbridge Robotics, Jan 2023 to the present",
+        "Principal Firmware Engineer, Northbridge Robotics, 2017 –",
+        "In 2017 I became Principal Firmware Engineer at Northbridge Robotics.",
+        "From 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "I joined Northbridge Robotics in 2017 as Principal Firmware Engineer.",
+        "- Joined Northbridge Robotics in 2017 as Principal Firmware Engineer.",
+        "In 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        # The employer's dates are held to its own heading.
+        "I have been at Northbridge Robotics since 2012, most recently as Principal Firmware Engineer.",
+        # Found by an adversarial pass.
+        "In 2026, I became Principal Firmware Engineer at Northbridge Robotics.",
+        "I have worked at Northbridge Robotics since 2017 as Principal Firmware Engineer.",
+        "Principal Firmware Engineer (Northbridge Robotics, since 2017)",
+        "I joined Northbridge Robotics in Jul 2017 as Senior Firmware Engineer.",
+    )
+
+    def test_a_roles_dates_in_a_sentence_are_held_to_the_record(self):
+        for line in self.MORE_WRONG_DATES:
+            with self.subTest(line):
+                for errors in (self.resume_errors(line), self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.EMPLOYER_DATES + self.MORE_RIGHT_DATES:
+            with self.subTest(line):
+                self.assertEqual(self.resume_errors(line), [])
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
+    def answer_errors(self, line):
+        return checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)[0]
+
     def test_a_letter_names_no_title_at_an_employer_that_didnt_give_it(self):
         # The job's own title may be named anywhere in a letter, but not as held at a past employer, and no title is
         # held at the company applied to or at an employer the record doesn't have (#324).
@@ -542,6 +761,85 @@ class RoleLines(unittest.TestCase):
                      "I worked with the Principal Firmware Engineer at Globex Automation on a shared driver."):
             with self.subTest(line):
                 self.assertEqual(self.letter_errors(line), [])
+
+    # A title held at the company applied to, or at an employer the record doesn't have, however the sentence puts the
+    # employer, and the job's own title given as one held (#353). The job is Principal Robotics Software Engineer.
+    HELD_ELSEWHERE = (
+        "At Acme Robotics I was Senior Firmware Engineer from 2017 to 2020.",
+        "I previously worked at Acme Robotics as Principal Robotics Software Engineer.",
+        "I served as Principal Robotics Software Engineer at Acme Robotics from 2017 to 2020.",
+        "I was Principal Robotics Software Engineer at Acme Robotics.",
+        "As a former Principal Robotics Software Engineer at Acme Robotics, I know your stack.",
+        "I was a Robotics Software Engineer at Acme Robotics.",
+        "I joined Globex Automation as Senior Firmware Engineer.",
+        "At Globex Automation, I served as Senior Firmware Engineer.",
+        "Senior Firmware Engineer — Globex Automation",
+        "Senior Firmware Engineer (Globex Automation)",
+        "I was Senior Firmware Engineer with Globex Automation.",
+        "I was Senior Firmware Engineer at 3D Motion Labs.",
+        "At Globex Automation I was Senior Firmware Engineer.",
+        "I worked for Globex Automation as Senior Firmware Engineer.",
+        "I was Senior Firmware Engineer at iRobotix.",
+        "I have worked as a Principal Robotics Software Engineer for three years.",
+        "I already work as a Principal Robotics Software Engineer.",
+        "I have been a Principal Robotics Software Engineer since 2023.",
+        "I am a Principal Robotics Software Engineer.",
+        "Principal Robotics Software Engineer at Acme Robotics",
+        # Found by an adversarial pass.
+        "I was Senior Firmware Engineer at globex automation.",
+        "I was Senior Firmware Engineer, Globex Automation.",
+        "I was a Senior Firmware Engineer over at Globex Automation.",
+        "I held the Senior Firmware Engineer title at Globex Automation.",
+        "I worked as Senior Firmware Engineer inside Globex Automation.",
+        "I would say I was a Principal Robotics Software Engineer at Acme Robotics.",
+        "I'd love to return to Acme Robotics as Principal Robotics Software Engineer.",
+    )
+    # The job's title as the role applied for, and titles held where the record has them.
+    APPLYING = (
+        "I am applying for the Principal Robotics Software Engineer role at Acme Robotics.",
+        "I would bring that work to Principal Robotics Software Engineer at Acme Robotics.",
+        "As Principal Robotics Software Engineer, I would lead the simulation work.",
+        "The Principal Robotics Software Engineer role at Acme Robotics fits my work.",
+        "I'd like to join Acme Robotics as Principal Robotics Software Engineer.",
+        "I am eager to work as a Principal Robotics Software Engineer at Acme Robotics.",
+        "Your posting for a Principal Robotics Software Engineer asks for simulation experience.",
+        "At Northbridge Robotics I was Senior Firmware Engineer from 2017 to 2020.",
+        "I joined Northbridge Robotics as Senior Firmware Engineer in 2017.",
+        "As Senior Firmware Engineer at Northbridge Robotics, I wrote motor-control firmware with FreeRTOS.",
+        "As Senior Firmware Engineer, I worked with Claude Code daily.",
+        "As Senior Firmware Engineer, I wrote firmware for Acme Robotics customers.",
+        # Found by an adversarial pass.
+        "Acme Robotics needs a Principal Robotics Software Engineer who can ship firmware.",
+        "The Principal Robotics Software Engineer owns the simulation stack.",
+        "Re: Principal Robotics Software Engineer",
+        "I have spent years preparing to become a Principal Robotics Software Engineer.",
+        "I was Senior Firmware Engineer at Northbridge Robotics in Madison.",
+        "I was Senior Firmware Engineer at the time, at Northbridge Robotics.",
+    )
+
+    def test_a_title_is_held_only_where_the_record_has_it_however_the_employer_is_named(self):
+        for line in self.HELD_ELSEWHERE:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        errors = self.letter_errors("I already work as a Principal Robotics Software Engineer.")
+        self.assertTrue(any("the role you're applying for" in error for error in errors), errors)
+        for line in self.APPLYING:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
+    def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
+        # The candidate holds the job's own title at an employer on record, and still never worked at the company.
+        title = ("Nordlicht Logistics", "Senior Firmware Engineer")
+        for line in ("I was Senior Firmware Engineer at Nordlicht Logistics.",
+                     "As a former Senior Firmware Engineer at Nordlicht Logistics, I know your stack.",
+                     "I previously worked at Nordlicht Logistics as Senior Firmware Engineer."):
+            with self.subTest(line):
+                errors = checks.check_text(line, "answer", CFG, SOURCES, *title, record=MASTER)[0]
+                self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        self.assertEqual(checks.check_text("I am applying for the Senior Firmware Engineer role at Nordlicht Logistics.",
+                                           "answer", CFG, SOURCES, *title, record=MASTER)[0], [])
 
     def resume_errors(self, line):
         return checks.check_resume_structure(RESUME.replace("## Education", f"{line}\n\n## Education"), CFG)[0]
@@ -617,6 +915,44 @@ class Denials(unittest.TestCase):
             with self.subTest(line):
                 errors, _ = resume_check(line)
                 self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+
+    def test_two_negatives_anywhere_before_the_claim_make_it(self):
+        # A second negative, in its own word or before the claim, cancels the first: each of these claims field
+        # failures reproduced in simulation, or a safety certification, which facts.md lists as unsupported (#354).
+        for line in ("- There were no field failures that weren't reproduced in simulation.",
+                     "- No field failures I could not reproduce in simulation.",
+                     "- No field failures failed to be reproduced in simulation.",
+                     "- Never not reproduced field failures in simulation.",
+                     "- No field failure stayed un-reproduced in simulation.",
+                     "- No field failures went irreproducible in simulation.",
+                     "- Not under 60 field failures reproduced in simulation.",
+                     "- At no point failed to reproduce field failures in simulation.",
+                     "- Never once failed to reproduce field failures in simulation.",
+                     "- There was no field failure I couldn't reproduce in simulation.",
+                     "- Never short of reproducing field failures in simulation.",
+                     "- Never lacked ISO 26262 safety certification.",
+                     "- Not lacking safety certification.",
+                     "- No project lacked safety certification.",
+                     "- No field failures escaped reproduction in simulation.",
+                     # Found by an adversarial pass: a new subject, or a word that denies, doesn't start a new clause.
+                     "- Never have I not reproduced field failures in simulation.",
+                     "- It is untrue that I have not reproduced field failures in simulation.",
+                     "- No field failure was beyond reproduction in simulation.",
+                     "- I don't lack ISO 26262 experience."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+        errors, _ = resume_check("- Never once failed to reproduce field failures in simulation.")
+        self.assertTrue(any("one plain negative" in error for error in errors), errors)
+        # One negative, or one in a clause of its own, still denies.
+        for line in ("- I have not worked under ISO 26262.",
+                     "- No ISO 26262 experience.",
+                     "- I have no ISO 26262 experience and no safety certification.",
+                     "- Without a budget for it, I have not reproduced field failures in simulation.",
+                     "- I have never held a safety certification.",
+                     "- No safety certification yet."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
 
     def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
         for line in ("- I have not worked under ISO 26262.",

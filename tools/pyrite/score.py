@@ -69,6 +69,28 @@ COUNTRY_CODES = {
     "ID": ("indonesia",),
 }
 MULTI_LOCATION = re.compile(r"^\s*\d+\s+locations?\s*$", re.I)
+# Countries a place you list may end in, with the other ways boards write each: its codes, in capitals so "in", "it"
+# and "no" stay words, and its own name for itself. A place such as "Berlin, Germany" matches "Berlin", "Berlin, DE"
+# and "DE-Berlin" too (plain_pattern).
+COUNTRIES = {
+    "Germany": ("DE", "DEU", "Deutschland"), "United Kingdom": ("UK", "GB", "GBR", "Great Britain", "England", "Scotland", "Wales"),
+    "England": ("UK", "GB", "GBR", "United Kingdom", "Great Britain"), "Scotland": ("UK", "GB", "GBR", "United Kingdom", "Great Britain"),
+    "Wales": ("UK", "GB", "GBR", "United Kingdom", "Great Britain"), "Ireland": ("IE", "IRL"), "France": ("FR", "FRA"),
+    "Spain": ("ES", "ESP", "España"), "Italy": ("IT", "ITA", "Italia"), "Netherlands": ("NL", "NLD", "Holland"),
+    "Belgium": ("BE", "BEL"), "Switzerland": ("CH", "CHE", "Schweiz", "Suisse"), "Austria": ("AT", "AUT", "Österreich"),
+    "Poland": ("PL", "POL", "Polska"), "Portugal": ("PT", "PRT"), "Sweden": ("SE", "SWE", "Sverige"),
+    "Norway": ("NO", "NOR", "Norge"), "Denmark": ("DK", "DNK", "Danmark"), "Finland": ("FI", "FIN", "Suomi"),
+    "Czech Republic": ("CZ", "CZE", "Czechia"), "Czechia": ("CZ", "CZE", "Czech Republic"), "Romania": ("RO", "ROU"),
+    "Greece": ("GR", "GRC"), "Hungary": ("HU", "HUN"), "Ukraine": ("UA", "UKR"), "Turkey": ("TR", "TUR", "Türkiye"),
+    "Canada": ("CA", "CAN"), "Mexico": ("MX", "MEX", "México"), "Brazil": ("BR", "BRA", "Brasil"), "Argentina": ("AR", "ARG"),
+    "Colombia": ("CO", "COL"), "Chile": ("CL", "CHL"), "India": ("IN", "IND"), "Israel": ("IL", "ISR"),
+    "Japan": ("JP", "JPN"), "South Korea": ("KR", "KOR", "Korea"), "China": ("CN", "CHN"), "Taiwan": ("TW", "TWN"),
+    "Singapore": ("SG", "SGP"), "Australia": ("AU", "AUS"), "New Zealand": ("NZ", "NZL"), "South Africa": ("ZA", "ZAF"),
+    "United Arab Emirates": ("AE", "ARE", "UAE"), "Philippines": ("PH", "PHL"),
+}
+# Canada's provinces as boards write them, which make a bare town Canadian: London, ON is not London, England.
+PROVINCES = ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT", "Alberta", "British Columbia",
+             "Manitoba", "New Brunswick", "Newfoundland", "Nova Scotia", "Ontario", "Quebec", "Québec", "Saskatchewan")
 
 
 @dataclass
@@ -274,16 +296,54 @@ def plain_pattern(phrase: str, place: bool = False) -> str:
     match the first, and "Big Data Engineer" the second, but "Springfielder" and "data engineering" don't.
 
     A `place` that ends in a US state matches it written either way and on either side, so "Madison, WI" also matches
-    "Madison, Wisconsin, United States" and "US-WI-Madison"."""
-    words = re.findall(r"[^\s,\-–.()]+", str(phrase))
+    "Madison, Wisconsin, United States" and "US-WI-Madison". One that ends in a country (COUNTRIES) matches with the
+    country written any of its ways, on either side, or left out, so "Berlin, Germany" also matches "Berlin, DE",
+    "DE-Berlin" and "Berlin". The town alone doesn't match where a US state, Canadian province or other country
+    follows it, as in "Berlin, NH" or "London, ON"."""
+    return _plain_pattern(str(phrase), place)
+
+
+@lru_cache(maxsize=4096)
+def _plain_pattern(phrase: str, place: bool) -> str:
+    words = re.findall(r"[^\s,\-–.()]+", phrase)
     if not words:
         return r"(?!)"
     split = _state_at_end(words) if place else None
     if not split:
+        country = _country_at_end(words) if place else None
+        if country:
+            return _town_abroad(*country)
         return rf"(?<!\w){_words(words)}(?!\w)"
     town, abbr = split
     state = rf"(?:{re.escape(abbr)}|{_words(US_STATES[abbr].split())})"
     return rf"(?<!\w)(?:{_words(town)}{_BETWEEN}{state}|{state}{_BETWEEN}{_words(town)})(?!\w)"
+
+
+def _country_at_end(words: list[str]) -> tuple[list[str], str] | None:
+    """The words before a country that ends a place, such as "Berlin, Germany", and the country as COUNTRIES names
+    it. None when the place doesn't end in one, or is only a country."""
+    names = {name.lower(): name for name in COUNTRIES}
+    for size in (3, 2, 1):
+        if len(words) > size and (name := names.get(" ".join(words[-size:]).lower())):
+            return words[:-size], name
+    return None
+
+
+def _country_name(name: str) -> str:
+    """A country's code in capitals only, or a name in any case, as a pattern."""
+    return rf"(?-i:{re.escape(name)})" if name.isupper() else _words(re.findall(r"[^\s,\-–.()]+", name))
+
+
+def _town_abroad(town: list[str], country: str) -> str:
+    """plain_pattern's pattern for a town and the country after it."""
+    own = (country, *COUNTRIES[country])
+    either = "|".join(_country_name(name) for name in own)
+    others = [name for name in COUNTRIES if name not in own and not set(COUNTRIES[name]) & set(own)]
+    # Codes in capitals only, even where the pattern is read in any case, so "Berlin or Munich" isn't Berlin, Oregon.
+    beyond = [*map(_country_name, (*US_STATES, *US_STATES.values(), "USA", "US", "United States", "U.S.A.", "U.S.")),
+              *map(_country_name, others), *(map(_country_name, PROVINCES) if country != "Canada" else ())]
+    alone = rf"{_words(town)}(?!{_BETWEEN}(?:{'|'.join(beyond)})(?!\w))"
+    return rf"(?<!\w)(?:{_words(town)}{_BETWEEN}(?:{either})|(?:{either}){_BETWEEN}{_words(town)}|{alone})(?!\w)"
 
 
 def _plain(value) -> list[str]:

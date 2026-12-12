@@ -397,15 +397,36 @@ const PROFILE_TABS = { facts: "Facts", settings: "Settings" };
 
 // Setup is a guided path through these same sections while a new workspace is being set up. Its progress comes from
 // the server, which reads it from the files, so there's nothing here to keep in step.
-let profileDone = false; // Setup finished while this page was open, so the hub says so until you hide it.
+let profileDone = false; // Setup has finished, so the hub says so until you hide it.
+let profileDoneAt = ""; // When it finished, as the server says, which hiding it remembers in this browser.
+const PROFILE_DONE_SEEN = "pyrite-setup-done-seen";
 const profileGuiding = () => Boolean(profileData && profileData.guide && profileData.guide.active);
 
+// Setup done is said whenever the server says setup finished, which it does for a while after, so it's said even when
+// no page saw it end, as when the last sections were finished in the files (#374). Once hidden here, it isn't again.
+function profileAnnounce(guide) {
+  if (!guide || !guide.finished) return;
+  const at = guide.finished_at || "";
+  let seen = null;
+  try { seen = localStorage.getItem(PROFILE_DONE_SEEN); } catch (err) { /* Then it's said until hidden on this page. */ }
+  if (at && seen === at) return;
+  profileDone = true;
+  profileDoneAt = at;
+}
+
+function profileDoneSeen() {
+  profileDone = false;
+  if (!profileDoneAt) return;
+  try { localStorage.setItem(PROFILE_DONE_SEEN, profileDoneAt); } catch (err) { /* Then it isn't remembered. */ }
+}
+
 // Every answer the server gives with the profile in it comes through here, which notices setup finishing: either the
-// answer that ended it says so, or the one before said setup was going and this one doesn't.
+// answer says it finished, or the one before said setup was going and this one doesn't.
 function profileTake(data) {
   const was = profileGuiding();
   profileData = data;
-  if (data.guide && (data.guide.finished || (was && !data.guide.active))) profileDone = true;
+  profileAnnounce(data.guide);
+  if (data.guide && was && !data.guide.active && !data.guide.finished) profileDone = true;
   profileRailCount(data.guide);
 }
 
@@ -674,7 +695,7 @@ function profileByItself() {
     h("ul", { class: "profile-rules" }, items.map((item) => h("li", { class: "row" },
       pill(item.done ? "good" : "warn", item.done ? "Done" : "Not yet"),
       h("span", {}, h("b", {}, item.title), h("span", { class: "muted" }, ` · ${item.said}`)),
-      item.done ? null : h("button", { class: "btn small", type: "button", onclick: () => { profileDone = false; location.hash = `#${item.open}`; } }, "Set it up")))));
+      item.done ? null : h("button", { class: "btn small", type: "button", onclick: () => { profileDoneSeen(); location.hash = `#${item.open}`; } }, "Set it up")))));
 }
 
 // While a new workspace is set up, the hub opens on where setup has got to and the section to do next. Once it's
@@ -691,9 +712,9 @@ function profileSetupPanel() {
       profileByItself(),
       h("div", { class: "row" },
         h("button", { class: "btn primary", type: "button", disabled: Boolean(blocked), title: blocked || null,
-          onclick: () => { profileDone = false; startRun("sweep"); showTab("todo"); } }, "Check the boards now"),
-        h("button", { class: "btn", type: "button", onclick: () => { profileDone = false; showTab("todo"); } }, "Open To do"),
-        h("button", { class: "btn", type: "button", onclick: () => { profileDone = false; renderProfile(); } }, "Hide")),
+          onclick: () => { profileDoneSeen(); startRun("sweep"); showTab("todo"); } }, "Check the boards now"),
+        h("button", { class: "btn", type: "button", onclick: () => { profileDoneSeen(); showTab("todo"); } }, "Open To do"),
+        h("button", { class: "btn", type: "button", onclick: () => { profileDoneSeen(); renderProfile(); } }, "Hide")),
       blocked ? h("p", { class: "muted" }, blocked) : null);
   }
   if (!profileGuiding()) return null;
