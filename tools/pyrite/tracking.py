@@ -99,7 +99,9 @@ def readd_applied(conn, job_id: int, on: str, outcome: str, follow_up_days: int 
     and both of those add a job of their own. Here the job is still on record, so this is the one application: on a
     job never sent, it's recorded, as I applied without a draft and Add a posting record one. On a job already sent
     and since closed, as by Withdrawn while the application was still live, that application is put back, with the day
-    it was sent kept, rather than a second one recorded. One still going, or an offer you took, is left as it is."""
+    it was sent kept, rather than a second one recorded. One still going, or an offer you took, is left as it is, and
+    so is the employer's rejection: that came from them, not from closing the job in Pyrite, so it stands whatever
+    outcome comes with this (#371), and the job's own buttons change it if it's wrong."""
     job = get_job(conn, job_id)
     if not job["applied_at"]:
         record_applied(conn, job_id, on, "", follow_up_days)
@@ -108,7 +110,7 @@ def readd_applied(conn, job_id: int, on: str, outcome: str, follow_up_days: int 
     if outcome and outcome not in OUTCOMES:
         raise ValueError(f"Unknown outcome {outcome!r}. Pick one of the outcomes listed.")
     target = outcome or "applied"
-    if job["status"] in ACTIVE or job["status"] == "accepted" or job["status"] == target:
+    if job["status"] in ACTIVE or job["status"] in ("accepted", "rejected") or job["status"] == target:
         return "kept"
     set_status(conn, job_id, target, f"Added again as already applied: one application, sent "
                f"{job['applied_at'][:10]}, put back from {words.status_name(job['status'])} rather than a second one.",

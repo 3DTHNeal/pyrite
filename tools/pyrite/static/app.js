@@ -4925,6 +4925,8 @@ $("add-form").addEventListener("submit", async (e) => {
     if (!existing) return;
     if (application === "recorded") toast(`Already tracked, so it wasn't added again. Its application is recorded on it instead, sent ${shortDate(sent)}.`, undo);
     else if (application === "moved") toast(`Already tracked, with its application sent ${shortDate(sent)}. That's one application, so it's back from ${statusName(was)} to ${statusName(status)} rather than added again.`, undo);
+    // The employer's rejection stands, as one application's outcome, rather than going back to Waiting to hear (#371).
+    else if (application === "kept" && status === "rejected") toast(`Already tracked, with its application sent ${shortDate(sent)}, and the employer's rejection on record stands, so nothing was added or changed. If the rejection is wrong, change the status here.`);
     else if (application === "kept") toast(`Already tracked (${statusName(status)}), with its application sent ${shortDate(sent)}, so nothing was added or changed.`);
     else toast(`Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {

@@ -426,6 +426,23 @@ class ReaddedAsApplied315(Base):
                 self.assertEqual((made["id"], made["application"], made["status"], made["applied_at"]), (job, "kept", status, applied))
                 self.assertEqual(dict(store.get_job(self.conn, job)), before)
 
+    def test_the_employers_rejection_stands(self):
+        # #371: a rejection came from the employer, not from closing the job in Pyrite, so re-adding it doesn't undo it.
+        applied, replied = "2026-11-02T12:00:00+00:00", "2026-12-05T12:00:00+00:00"
+        for outcome in ("", "applied", "interviewing"):
+            with self.subTest(outcome=outcome):
+                job = self.add(source_id=f"r{outcome}", company="Acme", title="Lead", url=f"{self.LINK}/r{outcome}",
+                               status="rejected", applied_at=applied, response_at=replied, closed_out_at=replied)
+                before = dict(store.get_job(self.conn, job))
+                made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": f"{self.LINK}/r{outcome}",
+                                                           "applied_on": YESTERDAY, "outcome": outcome})
+                self.assertEqual((made["id"], made["application"], made["status"], made["applied_at"]),
+                                 (job, "kept", "rejected", applied))
+                self.assertEqual(dict(store.get_job(self.conn, job)), before)
+        # The toast says the rejection was kept, and where to change it.
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("the employer's rejection on record stands", script)
+
     def test_the_same_outcome_again_changes_nothing(self):
         job = self.add(company="Acme", title="Lead", url=self.LINK, status="rejected", applied_at="2026-11-02T12:00:00+00:00")
         self.assertEqual(self.readd("rejected")["application"], "kept")
