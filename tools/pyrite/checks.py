@@ -1857,7 +1857,7 @@ APPLYING = re.compile(r"\b(?:would|will|could|apply|applying|applied|application
                       r"opportunity|job|your|you|hiring|join|joining|interest|interested|excited|eager|hope|hoping|want|"
                       r"wanted|love|like|bring|bringing|candidate|candidacy|fit|seeking|consider|next|needs?|seeks?|"
                       r"looking|hire|hires|listing|advert\w*|asks|requires|description|become|becoming|ready|step|"
-                      r"toward|towards|aspire|goal)\b|['’](?:d|ll)\b"
+                      r"toward|towards|aspire|goal|req|requisition)\b|['’](?:d|ll)\b"
                       r"|^\s*(?:re|subject|position|role|job|application)\s*[:–—-]", re.I)
 
 
@@ -1932,7 +1932,7 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
             mentions.append((at, at + len(name), name, "applied", follows))
             continue
         if (recorded(name) or any(at < end and start < at + len(name) for start, end in covered)
-                or re.fullmatch(r"[\d\s.,–-]+", name)
+                or re.fullmatch(r"[\d\s.,–-]+", name) or re.match(r"(?i:req|requisition|ref|job|id|no)\b", name)
                 or name in ORDINARY_CAPS or name.lower() in DATE_WORDS
                 or (introducer in LOOSE_INTRODUCERS and sources and _phrase_pattern(name).search(sources))):
             continue
