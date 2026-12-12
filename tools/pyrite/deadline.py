@@ -82,6 +82,7 @@ _OPENING = re.compile(
     r"^(?:the (?:posting|role|job|position)|it|this (?:role|job|posting))\s+(?:requires|asks for|wants|needs|is|says)\s+", re.I)
 
 
+@lru_cache(maxsize=5000)
 def day_first(text: str, place: str = "") -> bool:
     """Whether a posting writes 02/04/2027 for 2 April rather than 4 February. Its place decides first: in the US, or in
     Canada, where both are written, it's the month first, and elsewhere abroad the day. Without a place that says, as
@@ -201,8 +202,9 @@ def from_notes(text: str) -> tuple[str | None, list[str]]:
     return deadline, [whole for _label, whole in blockers]
 
 
-def _read(text: str) -> tuple[str | None, bool, list[tuple[str, str]]]:
-    """from_notes, with whether the deadline is firm, and each thing to settle as (short label, whole text)."""
+def _read(text: str, days_first: bool = False) -> tuple[str | None, bool, list[tuple[str, str]]]:
+    """from_notes, with whether the deadline is firm, and each thing to settle as (short label, whole text). `days_first`
+    reads a deadline written in numbers as the posting writes its dates."""
     deadline, firm = None, True
     blockers: list[tuple[str, str]] = []
     in_section = False
@@ -213,7 +215,7 @@ def _read(text: str) -> tuple[str | None, bool, list[tuple[str, str]]]:
         if line.lstrip().startswith("|"):
             continue  # The requirements table is evidence, not a to-do.
         if deadline is None and _DEADLINE_LINE.search(line):
-            when = first_date(line)
+            when = first_date(line, days_first)
             deadline = when.isoformat() if when else None
             firm = not _FLOOR.search(line)
         check = _CHECK_LINE.search(line)
@@ -240,23 +242,23 @@ def _read(text: str) -> tuple[str | None, bool, list[tuple[str, str]]]:
     return deadline, firm, list(unique.values())[:_MAX_BLOCKERS]
 
 
-_cache: dict[Path, tuple[int, tuple[str | None, bool, list[tuple[str, str]]]]] = {}
+_cache: dict[tuple[Path, bool], tuple[int, tuple[str | None, bool, list[tuple[str, str]]]]] = {}
 
 
-def _notes(folder: Path) -> tuple[str | None, bool, list[tuple[str, str]]]:
+def _notes(folder: Path, days_first: bool = False) -> tuple[str | None, bool, list[tuple[str, str]]]:
     path = folder / "notes.md"
     try:
         stamp = path.stat().st_mtime_ns
     except OSError:
         return None, True, []
-    cached = _cache.get(path)
+    cached = _cache.get((path, days_first))
     if cached and cached[0] == stamp:
         return cached[1]
     try:
-        result = _read(path.read_text(encoding="utf-8"))
+        result = _read(path.read_text(encoding="utf-8"), days_first)
     except (OSError, UnicodeDecodeError):
         result = (None, True, [])
-    _cache[path] = (stamp, result)
+    _cache[(path, days_first)] = (stamp, result)
     return result
 
 
@@ -275,9 +277,9 @@ def for_job(description: str, folder: Path | None, today: date, closes_on: str |
     are matched by pattern. The posting's is the fallback for a job with no notes yet. Notes that restate the
     posting's floor date without its "at least" don't make it firm, since the posting's own words say it isn't.
     A closing date you set on the job's panel, `closes_on`, wins over both, and is firm. `place` is where the job is,
-    which says how the posting writes a date in numbers.
+    which says how the posting, and the notes read from it, write a date in numbers.
     """
-    when, firm, blockers = _notes(folder) if folder else (None, True, [])
+    when, firm, blockers = _notes(folder, day_first(description, place or "")) if folder else (None, True, [])
     posted, posted_firm = in_posting(description, today, place or "")
     if closes_on:
         when, firm = closes_on, True

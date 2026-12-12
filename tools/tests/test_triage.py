@@ -62,6 +62,11 @@ class PostingDeadline(unittest.TestCase):
         self.assertEqual(deadline.for_job(uk, None, date(2027, 3, 1), place="Leeds, UK")["days_to_deadline"], 32)
         self.assertEqual(discover.gate(uk, date(2027, 3, 1), place="Leeds, UK"), "")
         self.assertEqual(discover.gate(uk, date(2027, 3, 1)), "expired")
+        # Notes that copy the posting's date in numbers are read the same way, since they win over it.
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "notes.md").write_text("- **Deadline:** 02/04/2027, from the posting.\n", encoding="utf-8")
+            self.assertEqual(deadline.for_job(uk, Path(tmp), date(2027, 3, 1), place="Leeds, UK")["deadline"], "2027-04-02")
+            self.assertEqual(deadline.for_job(uk, Path(tmp), date(2027, 3, 1), place="Austin, TX")["deadline"], "2027-02-04")
 
     def test_the_date_the_job_was_posted_or_starts_is_not_the_deadline(self):
         for text in ("Applications accepted until the position is filled. Posted: 2026-10-01",
