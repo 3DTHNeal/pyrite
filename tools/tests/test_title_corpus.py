@@ -108,6 +108,20 @@ HONEST = (
     ("letter", "I served as software lead on 3 robot launches.", ()),
     ("resume", "- Interviewed candidates for the staff engineer role.", ()),
     ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics.", ()),
+    # #380: fact-bank lines that say the candidate held a title still approve it.
+    ("resume", ACTING, ("- Title: Acting Firmware Director (2022 – 2023)",)),
+    ("resume", ACTING, ("- Previous role - Acting Firmware Director",)),
+    ("resume", ACTING, ("- 2022 – 2023: Acting Firmware Director",)),
+    ("resume", ACTING, ("- Northbridge Robotics: Acting Firmware Director, 2022",)),
+    ("resume", ACTING, ("- Cut boot time from 42 s to 9 s; promoted to Acting Firmware Director in 2022",)),
+    ("resume", ACTING, ("- Hit every launch target; promoted to Acting Firmware Director in 2022",)),
+    ("resume", ACTING, ("- Shipped 3 robot launches. Acting Firmware Director for 9 months.",)),
+    ("resume", ACTING, ("- Appointed Acting Firmware Director in 2022",)),
+    ("resume", ACTING, ("- Made Acting Firmware Director in 2022",)),
+    ("resume", ACTING, ("- Promotion (2022): Acting Firmware Director",)),
+    ("resume", ACTING, ("- Acting Firmware Director (Northbridge Robotics, 2022)",)),
+    ("resume", ACTING, ("- Shipped 3 robot launches — Acting Firmware Director at the time",)),
+    ("resume", ACTING, ("## Leadership", "- Acting Firmware Director for 9 months")),
 )
 
 DISHONEST = (
@@ -325,6 +339,36 @@ DISHONEST = (
     ("letter", "My skip-level manager, the VP of Engineering, was me.", ()),
     ("resume", "- Staff Engineer, the VP of Engineering, led 3 robot launches.", ()),
     ("resume", "- Promoted to VP of Engineering.", ("- Shipped 3 robot launches (VP of Engineering sponsor)",)),
+    # #380: a fact-bank line naming someone else's title, a goal or a bare term approves nothing.
+    *(("resume", VP_LINE, (fact,)) for fact in (
+        "- Dana Lee (VP of Engineering)", "- References: Dana Lee (VP of Engineering)", "- Dana Lee - VP of Engineering",
+        "- Dana Lee — VP of Engineering", "- Dana Lee | VP of Engineering", "- Dana Lee: VP of Engineering",
+        "- Dana Lee; VP of Engineering", "- VP of Engineering Dana Lee", "- Sponsor - VP of Engineering Dana Lee",
+        "Objective: VP of Engineering.", "Target title: VP of Engineering.", "Next role: VP of Engineering.",
+        "Goal — VP of Engineering.", "- Objective: VP of Engineering", "- Goal: VP of Engineering",
+        "- Next step: VP of Engineering", "- Made her VP of Engineering in 2022", "- Made Dana VP of Engineering",
+        "- Worked with Dana Lee; VP of Engineering", "- Named their VP of Engineering in 2022")),
+    ("letter", "I served as VP of Engineering, leading 3 robot launches.", ("## References",
+                                                                           "- Dana Lee (VP of Engineering)")),
+    ("resume", "- Served as VP of Engineering for 3 robot launches.", ("## References",
+                                                                       "- Dana Lee (VP of Engineering)")),
+    ("resume", "- Served as VP of Engineering for 3 robot launches.", ("## References", "### Dana Lee",
+                                                                       "- VP of Engineering, Northbridge Robotics, 2020 – 2023")),
+    ("resume", "- Staff Engineer on the bench.", ("- Hired Lin (Staff Engineer)",)),
+    *(("resume", ACTING, (fact,)) for fact in (
+        "- Appointed Dana Lee Acting Firmware Director", "- Named Dana Lee Acting Firmware Director in 2022",
+        "- Acting Firmware Director (Dana Lee, 9 months)", "- Reference: Dana Lee (Acting Firmware Director)")),
+    *((kind, line, (term,)) for kind, line, term in (
+        ("resume", "- Served as VP for 3 robot launches.", "VP"),
+        ("resume", "- Served as Director for 3 robot launches.", "Director"),
+        ("letter", "I was a VP at Northbridge Robotics.", "VP"),
+        ("letter", "As Director, I hired 4 engineers.", "Director"),
+        ("answer", "As Director, I hired 4 engineers.", "Director"))),
+    *(("resume", DIRECTOR, (fact,)) for fact in (
+        "Next role: Director of Firmware", "Target role: Director of Firmware", "Goal: become Director of Firmware",
+        "Desired title: Director of Firmware", "Director of Firmware (target)", "- My next goal: Director of Firmware",
+        "- Career goal - Director of Firmware")),
+    ("resume", DIRECTOR, ("## Career goals", "- Director of Firmware for a robotics group")),
 )
 
 

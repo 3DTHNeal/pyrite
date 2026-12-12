@@ -58,7 +58,8 @@ DRAFTER_VERSION = "3"
 # its heading and role dates in more sentence forms, pairs a title with an employer named before it, and gives the
 # job's title only as the role applied for. 8 reads a title as someone else's in more of the ways an honest draft
 # gives it away, set off by commas after the person who held it or owning something among them, and a plain denial of
-# holding one as no claim.
+# holding one as no claim, and approves no title from a source line that gives it to someone else or names it as a goal,
+# from a section for other people or goals, or from a term alone on its line.
 CHECKS_VERSION = "8"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -1825,17 +1826,23 @@ def _dated(word: str) -> bool:
     return bool(re.search(r"\d", word)) or _date_word(word) or word in ("present", "now", "current", "today")
 
 
-def _owned(before: list[str], after: str = "", phrase: str = "", vocab: set[str] | frozenset[str] = frozenset()) -> bool:
+def _owned(before: list[str], after: str = "", phrase: str = "", vocab: set[str] | frozenset[str] = frozenset(),
+           employers: frozenset[str] = frozenset()) -> bool:
     """Whether a line of the sources claims a title for the candidate, given the words before it on its line, what
-    follows it there, the title as written, and the words the titles on record are made of (#283, #351, #366)."""
+    follows it there, the title as written, the words the titles on record are made of and those of the employers on
+    record (#283, #351, #366, #380)."""
     if _labelled_others(before) or after.startswith(("'", "’")):
         return False  # "Mentor: Distinguished Engineer Lin", "the Acting Director's deputy".
     tokens = _clause_tokens(before)
-    if tokens is None or _denied_after(after):
+    if tokens is None or _denied_after(after) or not _opens_own(before, employers) or _goal(before, after):
         return False
+    if _runs_into_name(phrase, vocab) or _bracket_names(after, vocab, employers):
+        return False  # "VP of Engineering Dana Lee", "Acting Firmware Director (Dana Lee, 9 months)" (#380).
     words = [_bare(word) for word in tokens]
     if any(_denies(word) for word in words) or any(_denies(_bare(word)) for word in phrase.split()):
         return False
+    if not words and not after.strip(" .,;:!?") and not any(_bare(word) for word in before):
+        return False  # A title alone on its line, as approved-terms.txt lists terms, says nothing of who held it (#380).
     led = False
     while words and words[-1] in OWN_LEADS:
         words.pop()
@@ -1847,6 +1854,8 @@ def _owned(before: list[str], after: str = "", phrase: str = "", vocab: set[str]
         return _own_line(after)
     if not _owned_next(after):
         return False
+    if words[-1] in NAMING_VERBS and _title_word(phrase.split()[0] if phrase else "") not in vocab:
+        return False  # "Appointed Dana Lee Acting Firmware Director", "Made Dana VP of Engineering" (#380).
     # "Became the team's Acting Director", "became their VP": whose team it is doesn't change who became it.
     if len(words) > 1 and (words[-1] in OTHERS | {"our", "my"} or words[-1].endswith(("'s", "s'"))):
         while len(words) > 1 and (words[-1] in OTHERS | {"our", "my"} or words[-1].endswith(("'s", "s'"))):
@@ -1855,6 +1864,8 @@ def _owned(before: list[str], after: str = "", phrase: str = "", vocab: set[str]
             words.pop()
         if not words or not (words[-1] in OWN_CUES or words[-1] == "as"):
             return False
+        if words[-1] in NAMING_VERBS:
+            return False  # "Made her VP of Engineering", "Named their VP": who was named is someone else (#380).
     role = _bare(after.split()[0]) in ROLE_WORDS if after.split() else False
     if words[-1] in ("a", "an", "the"):
         words.pop()
@@ -1905,6 +1916,93 @@ def _owned(before: list[str], after: str = "", phrase: str = "", vocab: set[str]
     else:
         return False
     return _self_subject(rest, tokens[:len(rest)])
+
+
+# Verbs that name someone to a title, with that someone between: "Made her VP of Engineering", "Appointed Dana Lee
+# Acting Firmware Director". With nothing between, the candidate was named: "Appointed Acting Firmware Director" (#380).
+NAMING_VERBS = {"named", "appointed", "elected", "made", "titled", "designated"}
+# Words that name a goal rather than a title held, in a label before a title or right after it: "Objective: VP of
+# Engineering", "Next role: Director of Firmware", "Goal: become ...", "Director of Firmware (target)" (#380).
+GOALS = {"objective", "objectives", "goal", "goals", "target", "targets", "targeted", "targeting", "next", "desired",
+         "seeking", "sought", "aim", "aims", "aiming", "aspiration", "aspirations", "aspire", "aspiring", "ideal", "dream",
+         "ambition", "ambitions", "want", "wants", "wanted", "wish", "hope", "hoping", "plan", "plans", "planned",
+         "pursuing", "pursue", "interested", "interest", "interests", "looking", "preferred", "prefer", "intended",
+         "applying", "apply", "application", "future", "someday", "eventual", "wishlist", "sought-after"}
+# Words for a person in a label before a title: "Sponsor - VP of Engineering Dana Lee", "References: ..." (#380).
+PEOPLE_NOUNS_LABELS = PEOPLE_LABELS - {"reported", "report", "under", "by", "with", "to", "skip"} | {"references",
+                                                                                                    "referees"}
+# Words of a label before a title that say it was held: "Title: Acting Firmware Director", "Previous role - Firmware
+# Engineering Manager", "Promoted (2020): Firmware Engineering Manager" (#380).
+HELD_LABELS = {"title", "titles", "role", "roles", "position", "positions", "job", "jobs", "current", "currently",
+               "previous", "previously", "last", "latest", "former", "formerly", "past", "prior", "recent", "recently",
+               "most", "held", "official", "officially", "my", "the", "and", "promoted", "promotion", "promotions",
+               "rank", "level", "grade", "designation", "career", "history", "experience", "employment", "work",
+               "occupation", "then", "later", "since", "from", "to", "until", "present"}
+
+
+def _opens_own(before: list[str], employers: frozenset[str]) -> bool:
+    """Whether what opens the clause holding a title in the sources leaves it the candidate's: the start of the line,
+    dates, a label that says it was held ("Title:", "Previous role -"), an employer on record ("Northbridge Robotics:"),
+    a sentence before it, or a clause that ends in no name before a semicolon, dash or bar. Not a name or anything else
+    before a bracket or colon, as in "Dana Lee (VP of Engineering)", "Hired Lin (Staff Engineer)", "Dana Lee - VP of
+    Engineering" or "Objective: VP of Engineering", and not a label for someone else or a goal (#380)."""
+    floor = max(len(before) - CLAUSE_WORDS, 0)
+    start = next((i for i in range(len(before) - 1, floor - 1, -1) if CLAUSE_END.search(before[i])), None)
+    if start is None:
+        return True
+    prefix = [token for token in before[max(start - 12, 0):start + 1] if _bare(token)]
+    if not prefix:
+        return True
+    words = [_bare(token) for token in prefix]
+    mark = before[start][-1:]
+    label = mark not in ".!?;" or len(words) <= 3
+    if any(_title_word(word) in PEOPLE_NOUNS_LABELS or (label and word in GOALS) for word in words):
+        return False
+    if all(word in HELD_LABELS or _dated(word) or word in employers for word in words):
+        return True
+    if mark in ".!?":
+        return True
+    if mark in "(:":
+        return False
+    last = prefix[-1].rstrip(".;:!?(|·•–—-")
+    return not last[:1].isupper() or words[-1] in employers or _dated(words[-1])
+
+
+def _goal(before: list[str], after: str) -> bool:
+    """Whether the sources name a title as a goal: in the clause before it, or in a label opening that clause, as
+    "Objective: VP of Engineering", "Goal: become Director of Firmware" or "Next role - Director of Firmware", or in
+    the first words after it, as "Director of Firmware (target)" (#380)."""
+    floor = max(len(before) - CLAUSE_WORDS, 0)
+    ends = [i for i in range(len(before) - 1, floor - 1, -1) if CLAUSE_END.search(before[i])][:2]
+    clause = before[ends[0] + 1:] if ends else before[floor:]
+    label = before[(ends[1] + 1 if len(ends) > 1 else floor):ends[0] + 1] if ends else []
+    if len([word for word in label if _bare(word)]) > 3:
+        label = []  # A clause before, not a label: "Hit every launch target; promoted to ...".
+    following = re.split(r"[.;!?|]", after, maxsplit=1)[0].split()[:4]
+    return any(_bare(word) in GOALS for word in [*label, *clause, *following])
+
+
+def _runs_into_name(phrase: str, vocab: set[str] | frozenset[str]) -> bool:
+    """Whether a title read on through "of", or after VP, runs into a name: "VP of Engineering Dana Lee", not
+    "Director of Firmware" or "Director of Firmware Engineering" (#380)."""
+    keys = [_title_word(word) for word in phrase.split()]
+    if "of" in keys:
+        field = keys[keys.index("of") + 1:]
+    elif keys and keys[0] in VP_HEADS:
+        field = keys[1:]
+    else:
+        return False
+    return len(field) > 1 and field[-1] not in vocab
+
+
+def _bracket_names(after: str, vocab: set[str] | frozenset[str], employers: frozenset[str]) -> bool:
+    """Whether a bracket right after a title names someone: "(Dana Lee, 9 months)", not "(interim, 9 months)" or
+    "(Northbridge Robotics, 2022)" (#380)."""
+    if not after.lstrip().startswith(("(", "[")):
+        return False
+    inside = re.split(r"[)\]]", after.lstrip()[1:], maxsplit=1)[0].split()
+    return any(token[:1].isupper() and not _dated(_bare(token)) and _title_word(token) not in vocab
+               and _bare(token) not in employers for token in inside)
 
 
 def _owned_next(after: str) -> bool:
@@ -2197,23 +2295,30 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
     line that isn't about someone else, and each title a line plainly claims for the candidate (#283, #351)."""
     known: set[tuple[str, ...]] = set(ORDINARY_TITLES)
     rows = [row.strip() for row in sources.splitlines()]
-    for row in rows:
+    # A section for other people or goals approves nothing: "## References", "## Career goals" (#380).
+    elsewhere = _sections_elsewhere(rows)
+    for number, row in enumerate(rows):
         if row.startswith(("#### ", "= ")):
             known.add(_title_key(_title_line(row.removeprefix("= ")).split("|")[0].split()))
         # A role line in a fact bank's timeline names the candidate's title: "Lakeshore Instruments, Embedded Software
         # Engineer, Milwaukee, WI, Aug 2012 – Jun 2017".
         # One about someone else names theirs: "Reference: Dana Lee, VP of Engineering, Northbridge Robotics, 2017 –
         # 2026" (#322).
-        if _role_line(row) is not None and not _about_others(row) and not _denied_after(row):
+        if (number not in elsewhere and _role_line(row) is not None and not _about_others(row)
+                and not _denied_after(row)):
             known.update(_title_key(_title_line(part).split()) for part in _role_parts(row) if _title_field(part))
     vocab = set(RANKS) | QUALIFIERS | ROLE_NOUNS | {word for title in known for word in title}
-    for row in rows:
+    employers = frozenset(_bare(word) for row in rows if row.startswith("### ")
+                          for word in (_role_parts(row)[:1] or [""])[0].split()) - {""}
+    for number, row in enumerate(rows):
+        if number in elsewhere:
+            continue
         words = _Words(row)
         last: tuple[int, bool] | None = None
         for phrase, key, start, end, _several in _spans(words):
             before, after = words.before(start), words.after(end)
             possessive = phrase.endswith(("'s", "’s", "s'", "s’"))
-            owned = not possessive and _owned(before, after, phrase, vocab)
+            owned = not possessive and _owned(before, after, phrase, vocab, employers)
             # "Served as Staff Engineer and Software Lead on 3 robot launches": a title joined to one the line claims.
             if (not owned and not possessive and last is not None and last[1] and last[0] <= start
                     and re.fullmatch(r"\s*(?:,|,?\s*(?:and|&))\s*", words.text[last[0]:start])
@@ -2225,6 +2330,30 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
             if owned:
                 known.add(key)
     return known
+
+
+# Words of a heading over lines about other people or goals: "## References", "### Mentors", "## Career goals" (#380).
+ELSEWHERE_HEADINGS = PEOPLE_NOUNS_LABELS | GOALS | {"people", "network", "recommendation", "recommendations",
+                                                   "testimonial", "testimonials", "endorsement", "endorsements"}
+
+
+def _sections_elsewhere(rows: list[str]) -> set[int]:
+    """The numbers of the rows under a heading for other people or goals, up to the next heading as high (#380)."""
+    found: set[int] = set()
+    level = 0
+    for number, row in enumerate(rows):
+        heading = re.match(r"(#{1,6})\s+(.*)", row)
+        if heading and not row.startswith("#### "):
+            if level and len(heading.group(1)) > level:
+                found.add(number)
+                continue
+            words = {_title_word(word) for word in heading.group(2).split()} | {_bare(word) for word in heading.group(2).split()}
+            level = len(heading.group(1)) if words & ELSEWHERE_HEADINGS else 0
+            if level:
+                found.add(number)
+        elif level:
+            found.add(number)
+    return found
 
 
 def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
