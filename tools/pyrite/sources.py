@@ -29,16 +29,24 @@ from . import net
 # The most a board's answer may be, unzipped. The biggest boards list thousands of postings in a few megabytes.
 MAX_FEED_BYTES = 50_000_000
 TIMEOUT = 60  # Per socket read, so slow but steady downloads still finish.
-_DOLLARS = r"(?<![A-Za-z])(?:US|CA|C|AU|A|NZ|S|MX|HK|R)?\$\s?"
-_FIGURE = r"\d{2,3}(?:,\d{3})?(?:\.\d+)?\s?[kK]?"
+# The currencies pay.parse reads: dollars of any country, euros and pounds.
+_DOLLARS = r"(?<![A-Za-z])(?:(?:US|CA|C|AU|A|NZ|S|MX|HK|R)?\$|[€£])\s?"
+# A figure: thousands with separators, as "8,000", "160,000" or "60.000", or plain digits, as "45" or "100000". A lone
+# digit with no separator is left out, since "$5 - $9" is a stipend or a price, not pay.
+_FIGURE = r"(?:\d{1,3}(?:,\d{3})+|\d{2,7})(?:\.\d+)?\s?[kK]?"
+# A period written after the first figure as well as the second: "$45/hr - $60/hr".
+_EACH = r"(?i:\s*/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b)?"
 # What a range says after it, kept so pay.parse can read it: the currency, then the period it's paid by.
-_PAID = (r"(?:\s*(?:USD|CAD|AUD|NZD|SGD|MXN|HKD|BRL)\b)?"
+_PAID = (r"(?:\s*(?:USD|CAD|AUD|NZD|SGD|MXN|HKD|BRL|EUR|GBP|CHF)\b)?"
          r"(?i:\s*(?:/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b|(?:per|an|a)\s+(?:year|annum|hour|month|week|day)\b"
          r"|annually|hourly|monthly|weekly|daily))?")
 COMP = re.compile(
-    rf"(?i:between)\s+{_DOLLARS}{_FIGURE}\s+and\s+(?:{_DOLLARS})?{_FIGURE}{_PAID}"
-    rf"|{_DOLLARS}{_FIGURE}\s*(?:-|–|—|to)\s*(?:{_DOLLARS})?{_FIGURE}{_PAID}"
+    rf"(?i:between)\s+{_DOLLARS}{_FIGURE}{_EACH}\s+and\s+(?:{_DOLLARS})?{_FIGURE}{_PAID}"
+    rf"|{_DOLLARS}{_FIGURE}{_EACH}\s*(?:-|–|—|to)\s*(?:{_DOLLARS})?{_FIGURE}{_PAID}"
 )
+# How a currency Lever names is written before its figures, so pay.parse reads it and the dashboard shows it. One with
+# no sign of its own keeps a dollar sign, and pay.parse goes by the code written after the range.
+_SIGNS = {"USD": "$", "EUR": "€", "GBP": "£", "CAD": "CA$", "AUD": "A$", "NZD": "NZ$", "SGD": "S$", "HKD": "HK$", "MXN": "MX$"}
 # A range for something other than base pay, named just before it on its line or just after it.
 _NOT_BASE = re.compile(r"\b(?:sign[\s-]*on|signing|bonus|relocation|stipend|commission|allowance)", re.I)
 _BASE = re.compile(r"\b(?:base|salary|pay|compensation|wage)\b", re.I)
@@ -348,7 +356,8 @@ def _lever_pay(salary: dict[str, Any]) -> str:
     interval = str(salary.get("interval") or "").lower()
     per = next((word for word in ("hour", "day", "week", "month") if word in interval), "year")
     currency = str(salary.get("currency") or "USD").upper()
-    return f"${salary['min']:,} - ${salary['max']:,} {currency} per {per}"
+    sign = _SIGNS.get(currency, "$")
+    return f"{sign}{salary['min']:,} - {sign}{salary['max']:,} {currency} per {per}"
 
 
 def fetch_lever(board: str, company: str, eu: bool = False) -> list[Posting]:

@@ -209,6 +209,8 @@ class Pay(unittest.TestCase):
             "Hourly: $45 - $60": (93600, 124800, "USD"),
             "$150,000 - $200,000 CAD": (150000, 200000, "CAD"),
             "MX$400,000 - MX$500,000": (400000, 500000, "MX$"),
+            "$45/hr - $60/hr": (93600, 124800, "USD"),
+            "$4,000/mo": (48000, 48000, "USD"),
         }
         for text, (low, high, currency) in cases.items():
             found = pay.parse(text)
@@ -222,7 +224,37 @@ class Pay(unittest.TestCase):
         self.assertEqual(sources.find_comp("Sign-on bonus: $10,000 - $20,000. Base salary $150,000 - $180,000."), "$150,000 - $180,000")
         self.assertEqual(sources.find_comp("A $10,000 - $20,000 sign-on bonus, and $150,000 - $180,000 base."), "$150,000 - $180,000")
         self.assertEqual(sources.find_comp("Base pay $150,000 - $180,000, plus bonus."), "$150,000 - $180,000")
-        self.assertEqual(sources._lever_pay({"currency": "cad", "interval": "per-hour-wage", "min": 40, "max": 50}), "$40 - $50 CAD per hour")
+        self.assertEqual(sources._lever_pay({"currency": "cad", "interval": "per-hour-wage", "min": 40, "max": 50}), "CA$40 - CA$50 CAD per hour")
+
+    def test_pay_in_euros_pounds_and_every_dollar_format_is_read_from_the_text(self):
+        # Each as pay.parse reads it, so [pay] currency and min_pay work on the boards that write pay these ways.
+        cases = {
+            "Salary: €60,000 - €80,000 per annum, plus bonus.": ("€60,000 - €80,000 per annum", (60000, 80000, "EUR")),
+            "We pay £50,000 to £60,000 depending on experience.": ("£50,000 to £60,000", (50000, 60000, "GBP")),
+            "Gehalt €60.000 - €75.000 EUR": ("€60.000 - €75.000 EUR", (60000, 75000, "EUR")),
+            "between £45,000 and £55,000 a year": ("£45,000 - £55,000 a year", (45000, 55000, "GBP")),
+            "Pays $8,000 - $10,000 per month.": ("$8,000 - $10,000 per month", (96000, 120000, "USD")),
+            "Pays $1,200 - $1,500 per week.": ("$1,200 - $1,500 per week", (62400, 78000, "USD")),
+            "Base: $100000 - $150000": ("$100000 - $150000", (100000, 150000, "USD")),
+            "Contract at $45/hr - $60/hr.": ("$45/hr - $60/hr", (93600, 124800, "USD")),
+        }
+        for text, (comp, (low, high, currency)) in cases.items():
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), comp)
+                found = pay.parse(comp)
+                self.assertEqual((found.low, found.high, found.currency), (low, high, currency))
+        # Still not pay: a count, a lone figure, a year.
+        for text in ("We have 100 - 200 staff", "A $5 - $9 lunch stipend", "Founded 2010 - 2015"):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), "")
+
+    def test_lever_pay_in_another_currency_is_written_in_its_own(self):
+        for currency, written in (("eur", "€50,000 - €60,000 EUR per year"), ("GBP", "£50,000 - £60,000 GBP per year"),
+                                  ("USD", "$50,000 - $60,000 USD per year"), ("AUD", "A$50,000 - A$60,000 AUD per year")):
+            with self.subTest(currency):
+                comp = sources._lever_pay({"currency": currency, "interval": "per-year-salary", "min": 50000, "max": 60000})
+                self.assertEqual(comp, written)
+                self.assertEqual(pay.parse(comp).currency, currency.upper())
 
     def test_pay_missed_when_found_is_read_from_the_description(self):
         job = {"comp": "", "description": "Pay is between $132,000 and $198,000.", "title": "Manager"}
