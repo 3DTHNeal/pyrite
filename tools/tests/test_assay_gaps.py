@@ -232,6 +232,11 @@ def letter_titles(sentence, sources=SOURCES):
     return title_errors_of(errors)
 
 
+def answer_titles(text, sources=SOURCES):
+    errors, _ = checks.check_text(text, "answer", CFG, sources, "Acme", "Staff Firmware Engineer")
+    return title_errors_of(errors)
+
+
 class TitleOwnership(unittest.TestCase):
     """Whose title a line names. In the sources a title is the candidate's only where they claim it for them; in a
     draft a title is a claim unless the line plainly gives it to someone else."""
@@ -417,12 +422,130 @@ class TitleOwnership(unittest.TestCase):
             with self.subTest(line):
                 self.assertPasses(line)
 
-    def test_a_long_line_of_titles_is_checked_in_reasonable_time(self):
+    def test_a_fact_that_denies_a_title_or_gives_it_away_approves_nothing(self):
+        # #351: a source approves a title only where it plainly says the candidate held it, never where it denies or
+        # hedges it, or goes on to give it to someone else.
+        vp, staff = "- VP of Engineering for 3 robot launches.", "- Staff Engineer for the robot fleet."
+        for fact, line in (
+            ("- Never VP of Engineering, though I did the work", vp),
+            ("- Not VP of Engineering; Dana Lee was", vp),
+            ("- Almost VP of Engineering", vp),
+            ("- Aspiring VP of Engineering", vp),
+            ("- Staff Engineer at Lakeshore Instruments was my first mentor", staff),
+            ("- Staff Engineer on my team built the simulator", staff),
+            ("- VP of Engineering at the time, Dana Lee, approved the plan", vp),
+            ("- VP of Engineering in 2021 approved the bench budget", vp),
+            ("- I was Staff Engineer Lin's mentor", staff),
+            ("- Was interviewed as Staff Engineer at Globex", staff),
+        ):
+            with self.subTest(fact):
+                self.assertBlocked(line, SOURCES + f"\n{fact}\n")
+
+    def test_more_honest_fact_lines_approve_their_title(self):
+        # #366: the ways a fact bank says the candidate held a title, including those that passed already.
+        line = "- Acting Firmware Director during a reorganization."
+        for fact in ("- Held the Acting Firmware Director role for 9 months",
+                     "- Held the Acting Firmware Director title for 9 months",
+                     "- At Northbridge Robotics I became Acting Firmware Director",
+                     "- For 9 months I was Acting Firmware Director",
+                     "- During the reorganization I was Acting Firmware Director",
+                     "- Acting Firmware Director of the robotics group",
+                     "- Acting Firmware Director, a role I held for 9 months",
+                     "- Acting Firmware Director (interim, 9 months)",
+                     "- In 2022 I became Acting Firmware Director",
+                     "- Held the title of Acting Firmware Director",
+                     "- At Northbridge Robotics, I was Acting Firmware Director",
+                     "- Acting Firmware Director for 9 months"):
+            with self.subTest(fact):
+                self.assertPasses(line, SOURCES + f"\n{fact}\n")
+
+    def test_a_lowercase_title_is_a_claim_wherever_it_stands(self):
+        # #352: in lowercase, with "of" after a head such as director, after "a", "former" or "ex-", or after words
+        # that only describe, a title is a claim like one in capitals.
+        for line in ("I served as director of firmware at Northbridge Robotics.",
+                     "At Northbridge Robotics I was vp of engineering for 3 robot launches.",
+                     "I am an experienced firmware director with nine years in motor control.",
+                     "Seasoned firmware director with nine years in motor control.",
+                     "A firmware director with nine years in motor control.",
+                     "Principal firmware engineer and firmware director with nine years in motor control.",
+                     "Principal firmware engineer and former engineering director with experience in motor control.",
+                     "Principal firmware engineer and former firmware director with experience in motor control.",
+                     "Principal firmware engineer and former engineering vice president with experience in motor control.",
+                     "Principal firmware engineer, formerly engineering director, with experience in motor control.",
+                     "Principal firmware engineer and ex-engineering director with experience in motor control.",
+                     "Former engineering director and principal firmware engineer with experience in motor control.",
+                     "Principal firmware engineer and former Engineering Director with experience in motor control.",
+                     "- Promoted to engineering director.",
+                     "- Served as head of firmware for 3 robot launches."):
+            with self.subTest(line):
+                self.assertBlocked(line)
+        for sentence in ("I served as director of firmware at Northbridge Robotics.",
+                         "At Northbridge Robotics I was vp of engineering for 3 robot launches.",
+                         "I am an experienced firmware director with nine years in motor control."):
+            with self.subTest(sentence):
+                self.assertTrue(letter_titles(sentence))
+                self.assertTrue(answer_titles(sentence))
+        for line in ("Principal firmware engineer and former engineering manager with experience in motor control.",
+                     "I am an experienced firmware engineer with nine years in motor control.",
+                     "Principal firmware engineer and ex-engineering manager with experience in motor control."):
+            with self.subTest(line):
+                self.assertPasses(line)
+
+    def test_the_error_says_how_to_write_a_title_that_isnt_held(self):
+        # #352: a title is a claim unless the line plainly gives it away, so the message says how to write either.
+        errors = title_errors_of(resume_check("- Head of firmware for 3 robot launches.")[0])
+        self.assertIn("reported to or worked with the Head of firmware", errors[0])
+        self.assertIn("Served as Head of firmware", errors[0])
+        errors = title_errors_of(resume_check("- Built tools that field technicians use.")[0])
+        self.assertIn("worked with the field technicians", errors[0])
+
+    def test_a_promotion_with_no_one_else_named_is_the_candidates(self):
+        # #355: a year, a span of time, a count of launches or "levels" before "promoted to" names no one else.
+        sources = SOURCES + "\n- Hired 4 engineers; 2 promoted to Staff Engineer\n"
+        for line in ("- In 2020 promoted to Staff Engineer.",
+                     "- Two years later promoted to Staff Engineer.",
+                     "- Within 2 years promoted to Staff Engineer.",
+                     "- After 3 robot launches promoted to Staff Engineer.",
+                     "- Software lead on 3 launches, then promoted to Staff Engineer.",
+                     "- Moved through 3 levels to Staff Engineer.",
+                     "- Advanced quickly through levels to Staff Engineer."):
+            with self.subTest(line):
+                self.assertBlocked(line, sources)
+        for sentence in ("Within 2 years promoted to Staff Engineer.", "After 3 robot launches, promoted to Staff Engineer."):
+            with self.subTest(sentence):
+                self.assertTrue(letter_titles(sentence, sources))
+
+    def test_standing_in_for_someone_claims_their_title(self):
+        # #368: succeeding, replacing or standing in for someone says the candidate held their title.
+        vp = SOURCES + "\n- Reported to the VP of Engineering\n"
+        for line in ("- Succeeded the VP of Engineering in 2020.",
+                     "- Replaced the VP of Engineering in 2020.",
+                     "- Took over from the VP of Engineering in 2020.",
+                     "- Stepped in for the VP of Engineering for 3 robot launches.",
+                     "- Covered for the VP of Engineering for 3 robot launches."):
+            for sources in (SOURCES, vp):
+                with self.subTest(line, vp=sources is vp):
+                    self.assertBlocked(line, sources)
+
+    def test_someone_elses_title_doing_something_to_the_candidate_is_theirs(self):
+        # #368: a title followed by what it did, "asked me", "made me", is the subject, so it's someone else's.
+        vp = SOURCES + "\n- Reported to the VP of Engineering\n"
+        self.assertPasses("- Later, the VP of Engineering made me software lead on 3 robot launches.", vp)
+        for sentence in ("Later, the VP of Engineering asked me to lead 3 robot launches.",
+                         "Then the VP of Engineering asked me to lead 3 robot launches."):
+            with self.subTest(sentence):
+                self.assertEqual(letter_titles(sentence, vp), [])
+
+    def test_a_long_line_is_read_in_linear_time(self):
+        # #369: each title is placed by the words near it, so a long line costs what its length does. Read
+        # quadratically, the draft alone took over 20 seconds.
         import time
-        line = "- " + "2 were promoted to Staff Engineer and the VP of Engineering, " * 300
-        start = time.monotonic()
-        resume_check(line, sources=SOURCES + f"\n{line}\n")
-        self.assertLess(time.monotonic() - start, 10)
+        for unit in ("2 were promoted to Staff Engineer and the VP of Engineering, ", "Staff Engineer. "):
+            with self.subTest(unit):
+                start = time.monotonic()
+                checks.title_errors("- " + unit * (150_000 // len(unit)), SOURCES, CFG["guard"], "Resume")
+                checks.known_titles(f"{SOURCES}\n- {unit * (285_000 // len(unit))}\n")
+                self.assertLess(time.monotonic() - start, 10)
 
 
 class RoleLines(unittest.TestCase):

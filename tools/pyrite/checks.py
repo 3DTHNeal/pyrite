@@ -8,6 +8,7 @@ The checks that know nothing about resumes are in the `assay` package beside thi
 particular to Pyrite: the workspace's files and [guard] rules, a resume's name line, contact line and roles, a letter's
 date and requisition number, page limits, and which drafter built a document.
 """
+import bisect
 import json
 import re
 import subprocess
@@ -51,8 +52,10 @@ DRAFTER_VERSION = "3"
 # and citations in the order the builder takes them out, checks titles in headings, and holds a letter's roles, and
 # role lines set apart by commas or dashes, to the record. 5 approves only the titles the sources claim for the
 # candidate, checks the numbers of a denial, sets the job's title aside only on a resume's headline, and holds role
-# lines in any order and with any separator to the record.
-CHECKS_VERSION = "6"
+# lines in any order and with any separator to the record. 7 reads a title in lowercase or capitals wherever it stands
+# as a claim unless the line plainly gives it to someone else, and approves one from the sources only where a line
+# plainly says the candidate held it.
+CHECKS_VERSION = "7"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -71,35 +74,23 @@ LETTER_WORDS_MAX = 350  # a letter longer than this is the one readers say they 
 # taken as capitalized only because it comes first.
 TITLE_WORDS = {"director", "head", "chief", "president", "vice"}
 # A job title is a claim of its own: each word of "Senior Principal Firmware Engineer" can be in the sources while the
-# title never was. A phrase reads as a title when a role noun heads it: the last of a run of capitalized words ("Staff
-# Firmware Engineer"), the first of one before "of" or "for" ("Director of Firmware"), or the first role noun after a
-# rank in any case ("senior principal firmware engineer") or after "promoted to". It has to be a title the candidate
-# held, or that one with words left out: "Principal Engineer" from "Principal Firmware Engineer". Decided in #78;
-# docs/assay.md has the reasoning.
+# title never was. A phrase reads as a title wherever a role noun heads it, in capitals or not (_spans, below). It has
+# to be a title the candidate held, or that one with words left out: "Principal Engineer" from "Principal Firmware
+# Engineer". Decided in #78; docs/assay.md has the reasoning.
 ROLE_NOUNS = {
     "engineer", "developer", "programmer", "manager", "director", "lead", "head", "architect", "scientist", "researcher",
     "officer", "president", "vp", "chief", "analyst", "designer", "administrator", "consultant", "specialist",
-    "technician", "fellow", "supervisor", "coordinator", "intern", "founder",
+    "technician", "fellow", "supervisor", "coordinator", "intern", "founder", "svp", "evp", "avp", "cto", "ceo", "coo",
+    "cfo", "cio", "ciso", "cpo", "cmo", "cso", "cdo", "cro",
 }
 # Ranks that open a title written in lowercase as readily as in capitals. "Lead" is one too, unless a verb: "to lead".
 RANKS = ("senior", "staff", "principal", "distinguished", "chief", "junior", "associate", "executive", "sr", "jr", "lead")
 LEAD_AS_VERB = {"to", "will", "would", "can", "could", "i", "we", "and", "or", "help", "helped", "helps", "may", "might"}
-# A title in lowercase with no rank is still a claim where a sentence or clause opens with it, or after a word that
-# claims it: "Data engineering manager with eight years", "served as data engineering manager" (#338).
-LOWER_CUES = {"as", "am", "was", "became", "become", "named", "been", "i'm", "being", "remained"}
-# Words that end a title written in lowercase.
-LOWER_STOPS = {"the", "a", "an", "and", "or", "to", "with", "on", "in", "at", "by", "from", "as", "that", "who", "which",
-               "is", "was", "of", "for", "you", "i", "we", "they", "he", "she", "it", "whom", "this", "these", "those",
-               "my", "our", "your", "their", "his", "her", "its", "since", "during", "until", "across", "over", "into",
-               "through", "after", "before", "while", "when", "where", "because", "but", "so", "if", "than", "then",
-               "now", "also", "just", "are", "were", "will", "would", "can", "could", "should", "has", "have", "had"}
 # Short forms read as the words they stand for, so "Sr. Principal" is "Senior Principal".
 TITLE_ABBREVIATIONS = {"sr": "senior", "jr": "junior", "mgr": "manager"}
 _WORD = r"[\w'’+]+"
 TITLE_RUN = re.compile(r"[A-Z][\w'’+]*(?:[ \t]+(?:(?:of|for)[ \t]+)?[A-Z][\w'’+]*)*")
 RANKED = re.compile(rf"\b(?:{'|'.join(RANKS)})\b(?:[ \t]+{_WORD}){{1,5}}", re.I)
-PROMOTED_TO = re.compile(rf"\bpromoted[ \t]+(?:from[ \t]+.*?[ \t]+)?to[ \t]+(?:an?[ \t]+|the[ \t]+)?((?:{_WORD}[ \t]+){{0,5}}{_WORD})",
-                         re.I)
 # A level written after a title is part of it: "Principal Firmware Engineer III" isn't a title the record holds as
 # "Principal Firmware Engineer" (#286). "I" alone is left out, since "As Senior Engineer I wrote" is a pronoun.
 LEVEL = re.compile(r"(?:II|III|IV|V|VI|VII|VIII|IX)[.,;:!?)]*")
@@ -107,15 +98,13 @@ LEVEL = re.compile(r"(?:II|III|IV|V|VI|VII|VIII|IX)[.,;:!?)]*")
 TITLE_LEADS = {
     "dear", "as", "a", "an", "the", "my", "our", "former", "formerly", "now", "then", "while", "when", "also",
     "previously", "currently", "most", "recently", "i", "at", "in", "on", "with", "by", "from", "promoted", "served",
-    "worked", "became", "named", "was", "joined", "to", "hi", "hello",
+    "worked", "became", "named", "was", "joined", "to", "hi", "hello", "ex",
 }
-# In a draft a title is a claim unless the line plainly gives it to someone else (#318). "Your Staff Engineers" is the
-# reader's. After "their", "its", "his", "her", "the" or "a" it turns on the word before: "reported to their VP" and
-# "built the Battery Manager" give it to someone else or to a thing, while "became their VP", "named me its VP" and "also
-# the VP" claim it. Opening a clause, "The VP of Engineering approved the plan" is someone else's only because a verb
-# follows. Any other word before it leaves it a claim.
+# In a draft a title is a claim unless the line plainly gives it to someone else (#318, _others below). "Your Staff
+# Engineers" is the reader's. After a determiner it turns on the word before: "reported to their VP" gives it to someone
+# else, while "became their VP", "named me its VP" and "also the VP" claim it.
 OTHERS = {"your", "their", "its", "his", "her"}
-DETERMINERS = OTHERS | {"the", "a", "an"}
+DETERMINERS = OTHERS | {"the", "a", "an", "our", "my"}
 # Words before a title, or before "the" or "their" in front of one, that make it the candidate's.
 CLAIM_CUES = {"as", "was", "were", "is", "am", "are", "be", "been", "being", "became", "become", "becomes", "becoming",
               "named", "appointed", "elected", "made", "remained", "remain", "remains", "stayed", "stay", "titled",
@@ -128,20 +117,18 @@ MOVES = {"promoted", "rose", "risen", "rise", "rising", "moved", "move", "moving
          "raised", "hired", "recruited", "selected", "chosen", "tapped", "picked", "slated", "brought"}
 # Words that can stand between a moving verb and "to": "moved up to", "stepped back into".
 MOVE_PARTICLES = {"up", "back", "on", "over", "out", "across", "directly", "quickly", "eventually", "later"}
-# Words before "to" that give the title after it to someone else: "reported to VP of Engineering".
-TOWARD_OTHERS = {"reported", "reporting", "report", "reports", "presented", "presenting", "pitched", "escalated",
-                 "answered", "answering", "spoke", "speaking", "talked", "wrote", "writing", "sent", "delivered",
-                 "demoed", "demonstrated", "introduced", "recommended", "explained", "proposed", "accountable",
-                 "adviser", "advisor", "deputy", "assistant", "directly"}
-# Words before a title that give it to someone else once a verb comes before them: "worked with VP of Engineering
-# Lin", "mentored by Distinguished Engineer Lin". "To", "for" and "from" are read on their own, below.
-BESIDE_OTHERS = {"with", "by", "under", "alongside", "beside", "behind", "about", "toward", "towards", "via", "against",
-                 "per", "among", "between", "of"}
-# In the sources, a title is the candidate's only where they claim it: opening its line or clause, as a fact bank's
-# lines do ("Software lead on 3 robot launches"), or after "as", "was", "became" or "promoted to" with no one else
-# before them ("I was promoted to Staff Engineer"). "2 promoted to Staff Engineer", "reported to VP of Engineering" and
-# "mentored by Distinguished Engineer Lin" are someone else's (#283).
-# The cue may also be "stepped up to", "held the title of" or "became the team's" (#323).
+# Words before "to" that give the title after it to someone else: "reported to VP of Engineering", "deputy to the CTO".
+TOWARD_OTHERS = {"reported", "reporting", "report", "reports", "presented", "presenting", "present", "pitched",
+                 "escalated", "answered", "answering", "spoke", "speaking", "talked", "talking", "wrote", "writing",
+                 "sent", "delivered", "demoed", "demonstrated", "introduced", "recommended", "explained", "proposed",
+                 "accountable", "adviser", "advisor", "deputy", "assistant", "directly", "submitted", "handed",
+                 "mentioned", "described", "showed", "shown", "sold", "gave", "given", "suggested", "listened"}
+# Words before a title that give it to someone else: "worked with VP of Engineering Lin", "mentored by Distinguished
+# Engineer Lin". "To", "for", "from" and "of" are read on their own, in _others.
+BESIDE_OTHERS = {"with", "alongside", "beside", "by", "under", "behind", "about", "toward", "towards", "via", "against",
+                 "per", "between"}
+# In the sources, a title is the candidate's only where a line plainly says they held it (_owned, below). Words before
+# a title that claim it there: "I was Staff Engineer", "Became Staff Engineer".
 OWN_CUES = {"was", "is", "became", "become", "named", "been", "am", "appointed", "elected", "made", "remained", "stayed",
             "titled", "designated"}
 # Words that can stand between the start of a clause and a cue without naming anyone else.
@@ -165,29 +152,13 @@ MY_TITLE = {"official", "current", "last", "final", "first", "new", "formal", "a
 TITLE_NOUNS = {"title", "role", "position", "rank", "level", "job"}
 # Words that can open a clause before its title without changing whose title it is: "Formerly Staff Engineer".
 OWN_LEADS = {"former", "formerly", "previously", "currently", "now", "then", "also", "later", "most", "recently",
-             "eventually", "finally", "first"}
-# A title opening a clause is the candidate's only where what follows reads as a fact bank's own line, which leaves the
-# candidate out and goes on with where or when ("Software lead on 3 launches", "Staff Engineer, 2017 – 2020"). A verb
-# ("VP of Engineering approved the plan"), a name ("Staff Engineer Priya Shah"), a noun ("Staff Engineer hiring panel")
-# or an aside about someone ("VP of Engineering, my skip-level, ...") gives it to someone else (#322).
-OPEN_FOLLOWERS = {"on", "for", "at", "in", "across", "over", "during", "since", "from", "until", "through", "with",
-                  "within", "between", "via", "after", "before", "while", "when", "covering", "spanning", "leading",
-                  "running", "owning", "overseeing", "managing", "building", "driving", "directing", "heading",
-                  "responsible", "accountable", "then", "later", "till"}
+             "eventually", "finally", "first", "ex"}
 # Words after "Title," that make what follows an aside about whoever holds it.
 APPOSITION = {"my", "our", "his", "her", "their", "its", "the", "a", "an", "who", "whom", "whose", "which", "that"}
 # Words in a label before a colon that say the line is about someone else: "Mentor: Distinguished Engineer Lin".
 PEOPLE_LABELS = {"mentor", "mentee", "reference", "referee", "sponsor", "boss", "contact", "interviewer", "panel",
                  "colleague", "peer", "skip", "partner", "client", "customer", "stakeholder", "approver", "reviewer",
                  "recommender", "advisor", "adviser", "coach", "reported", "report", "under", "by", "with", "to"}
-# Verbs before "as" that give the title after it to their object: "Hired Lin as Staff Engineer".
-GIVES = {"hired", "promoted", "appointed", "named", "recruited", "brought", "onboarded", "mentored", "trained", "placed",
-         "kept", "retained", "selected", "chose", "chosen", "picked", "tapped", "nominated", "elected", "made",
-         "installed", "designated", "coached", "interviewed", "considered", "recommended", "assigned", "put", "set",
-         "staffed", "backfilled", "replaced", "introduced", "welcomed", "added", "leveled", "levelled", "titled",
-         "credited", "listed", "ranked", "hire", "hires", "promote", "promotes", "appoint", "appoints", "name", "names"}
-SAID_OF_OTHERS = re.compile(r"(?:[a-z]+ed|said|gave|wrote|told|made|took|saw|sent|signed|asked|thought|became|was|is|has|"
-                            r"had|led|ran|hired|approves|says)[.,;:]?")
 # Words ending in -ed that describe the candidate in a fact bank's own lines: "Software lead focused on launches".
 SAID_OF_SELF = {"focused", "skilled", "experienced", "based", "specialized", "specialised", "dedicated", "versed",
                 "certified", "trained", "located", "seasoned", "accomplished", "credited"}
@@ -884,7 +855,7 @@ def _title_key(words: list[str]) -> tuple[str, ...]:
 
 def _plural(word: str) -> bool:
     """Whether a role noun names several people, as "Engineers" does and "Engineer's" doesn't."""
-    word = word.lower().replace("’", "'").rstrip("'")
+    word = re.sub(r"[^\w']+$", "", word.lower().replace("’", "'")).rstrip("'")
     return word.endswith("s") and not word.endswith(("ss", "'s")) and _title_word(word) in ROLE_NOUNS
 
 
@@ -896,82 +867,48 @@ def _title_line(line: str) -> str:
     return re.sub(r"(?<=\w)[/\-‐‑](?=\w)", " ", line)
 
 
-def _others(before: list[str], after: str = "") -> bool:
-    """Whether a draft gives a title after these words to someone else or to a thing, given what follows it on its line:
-    "your Staff Engineers", "reported to the VP", "built the Battery Manager", "The VP of Engineering approved the plan".
-    "Served as the Staff Engineer", "became their CTO" and "also the VP of Engineering" are claims, and so is anything
-    this can't place (#318)."""
-    words = _clause(before)
-    if not words:
-        return False
-    if words[-1] == "your":
-        return True
-    determiner = words[-1] in DETERMINERS
-    if determiner:
-        words = words[:-1]
-    if not words:
-        # Opening its clause, "The VP of Engineering approved it" is someone else's; "The VP of Engineering for 3
-        # robot launches" is a claim.
-        return determiner and _verb_follows(after)
-    prev, earlier = words[-1], words[:-1]
-    if prev in CLAIM_CUES or prev == "into":
-        return False
-    # "Assumed the VP of Engineering role", "served under the VP title": a role taken on, unless applied or hired for.
-    following = [_bare(word) for word in after.split()[:1]]
-    if following and following[0] in ROLE_WORDS and not (prev == "for" and not (earlier and earlier[-1] in MOVES)):
-        return False
-    if prev in ("to", "for", "from"):
-        while earlier and earlier[-1] in MOVE_PARTICLES:
-            earlier = earlier[:-1]
-        if earlier and earlier[-1] in MOVES:
-            return False  # "rose to the VP role", "hired for the VP role", "went from the Staff Engineer role".
-        return determiner or prev != "to" or bool(earlier and earlier[-1] in TOWARD_OTHERS)
-    if prev in BESIDE_OTHERS:
-        return determiner or bool(earlier) and not (prev == "of" and earlier[-1] in ("title", "role", "position", "rank"))
-    # "Hired the VP of Engineering", "built the Battery Manager": a verb before "the" names someone or something else.
-    return determiner and _verb(prev)
-
-
-# Nouns after a title that make it a role someone holds: "the VP of Engineering role".
-ROLE_WORDS = {"role", "title", "position", "job", "post", "seat", "hat", "mantle", "level", "slot", "chair", "office",
-              "spot", "function", "rank", "grade", "band"}
-
-
-def _verb(word: str) -> bool:
-    """Whether a word reads as a verb that takes someone else as its object: "hired", "supporting", "built"."""
-    if word in CLAIM_CUES or word in MOVES:
-        return False
-    return (len(word) > 4 and word.endswith(("ed", "ing")) and word not in SELF_VERBS) or word in IRREGULAR_VERBS
-
-
-# -ing and -ed words that leave a title the candidate's: "being the VP", "remaining the VP".
-SELF_VERBS = {"being", "becoming", "remaining", "staying", "serving", "acting", "working", "named", "appointed",
-              "elected", "titled", "designated", "remained", "stayed", "credited", "listed", "known"}
-IRREGULAR_VERBS = {"built", "wrote", "led", "ran", "met", "told", "gave", "sent", "took", "brought", "taught", "found",
-                   "kept", "left", "saw", "heard", "won", "chose", "drove", "hire", "hires", "support", "supports",
-                   "replace", "replaces", "advise", "advises", "help", "helps", "coach", "coaches", "mentor", "mentors"}
-
-
-def _verb_follows(after: str) -> bool:
-    """Whether the word after a title is a verb said of it, as in "VP of Engineering approved the plan"."""
-    # "The VP of Engineering, Dana Lee, approved it": a name set off by commas comes before the verb.
-    named = re.match(r"\s*,(?:\s+[A-Z][\w'’.-]*){1,3},\s*(.*)", after)
-    following = [_bare(word) for word in (named.group(1) if named else after).split()[:1]]
-    return bool(following) and following[0] not in SAID_OF_SELF and bool(SAID_OF_OTHERS.fullmatch(following[0]))
-
-
-# Words that end a lowercase title: "principal firmware engineer and former ..." is "principal firmware engineer".
-_TITLE_BREAKS = {"the", "a", "an", "and", "or", "to", "with", "on", "in", "at", "by", "from", "as", "that", "who",
-                 "which", "is", "was", "of", "for"}
-
-
 def _bare(word: str) -> str:
     return re.sub(r"^\W+|\W+$", "", word.lower().replace("’", "'"))
+
+
+def _date_word(word: str) -> bool:
+    """Whether a word is a year or a month: "2022", "March"."""
+    return bool(re.fullmatch(_YEAR, word) or re.fullmatch(_MONTH, word, re.I))
 
 
 # How far back a clause is read. Only its last few words decide whose a title is in a draft, and a source's clause
 # longer than this approves nothing, so a long line costs no more than a short one.
 CLAUSE_WORDS = 25
+# How many words before a title, and how many characters after it, are read to place it. Nothing further away decides
+# whose it is, so each title on a long line costs what one on a short line does (#369).
+BEFORE_WORDS = 64
+AFTER_CHARS = 400
+_TOKEN = re.compile(r"\S+")
+
+
+class _Words:
+    """A line as the title check reads it, split into words once: each as written, and where it starts."""
+
+    __slots__ = ("raw", "starts", "text")
+
+    def __init__(self, line: str) -> None:
+        self.text = _title_line(line)
+        found = list(_TOKEN.finditer(self.text))
+        self.raw = [match.group(0) for match in found]
+        self.starts = [match.start() for match in found]
+
+    def before(self, at: int) -> list[str]:
+        """The last BEFORE_WORDS words before a place in the text, with the part of a word that starts before it, so
+        the "(" of "(VP of Engineering" is a word of its own."""
+        i = bisect.bisect_right(self.starts, at) - 1
+        if i < 0:
+            return []
+        if self.starts[i] == at:
+            return self.raw[max(i - BEFORE_WORDS, 0):i]
+        return [*self.raw[max(i - BEFORE_WORDS + 1, 0):i], self.raw[i][:at - self.starts[i]]]
+
+    def after(self, at: int) -> str:
+        return self.text[at:at + AFTER_CHARS]
 
 
 def _clause_tokens(before: list[str], limit: int = CLAUSE_WORDS) -> list[str] | None:
@@ -993,20 +930,542 @@ def _clause(before: list[str]) -> list[str]:
     return [_bare(word) for word in (tokens if tokens is not None else before[-CLAUSE_WORDS:]) if _bare(word)]
 
 
-def _owned(before: list[str], after: str = "") -> bool:
-    """Whether the sources claim a title for the candidate, given the words before it on its line and what follows it
-    there (#283, #323)."""
+# Finding titles. A phrase is title-shaped wherever a role noun heads it, in capitals or not: the last of a run of
+# capitalized words ("Staff Firmware Engineer"), the first of one joined by "of" ("Director of Product"), a role noun
+# after a rank ("senior principal firmware engineer") or after "promoted to", or a role noun in lowercase with the words
+# before it that can be part of a title ("firmware director", "experienced firmware director" is "firmware director"),
+# or with "of" after a head such as director ("director of firmware", "vp of engineering") (#352). A role noun alone is a
+# title in capitals ("as Director"), as an abbreviation ("CTO"), or after a word that claims it ("served as director").
+# A name after a title isn't part of it ("Staff Engineer Priya Shah"), and neither is a word that only describes ("Seasoned").
+
+# Heads that a title names its field after with "of" in any case, "Director of Firmware", "head of firmware", and the
+# fewer it can follow "for": "VP for Engineering". After any other, "for" goes on to something else: "Manager for
+# Northbridge Robotics".
+OF_HEADS = {"director", "head", "vp", "svp", "evp", "avp", "president", "chief", "officer", "manager", "dean"}
+# Abbreviations that are titles on their own.
+VP_HEADS = {"vp", "svp", "evp", "avp"}
+FOR_HEADS = VP_HEADS | {"director", "officer", "president"}
+ACRONYM_TITLES = VP_HEADS | {"cto", "ceo", "coo", "cfo", "cio", "ciso", "cpo", "cmo", "cso", "cdo", "cro"}
+# Words ending in -ed or -ing that are part of a title rather than verbs or descriptions: "Acting Firmware Director".
+TITLE_PARTICIPLES = {"acting", "managing", "founding", "consulting", "visiting", "supervising", "presiding", "operating",
+                     "distinguished", "embedded", "certified", "licensed", "registered", "chartered", "qualified",
+                     "accredited", "engineering", "marketing", "accounting", "training", "testing", "staffing",
+                     "programming", "computing", "networking", "manufacturing", "planning", "sourcing", "advanced",
+                     "applied", "integrated", "automated", "distributed", "assisted"}
+# Words that describe whoever holds a title without being part of it: "Seasoned firmware director" is a firmware
+# director.
+DESCRIPTORS = {"experienced", "seasoned", "accomplished", "versatile", "veteran", "skilled", "dedicated", "proven",
+               "passionate", "pragmatic", "hands", "motivated", "talented", "successful", "trusted", "respected"}
+# Words a title in lowercase never holds: they end it, or start what comes before it.
+TITLE_STOPS = {"the", "a", "an", "and", "or", "nor", "to", "with", "on", "in", "at", "by", "from", "as", "that", "who",
+               "which", "is", "was", "of", "for", "you", "i", "we", "they", "he", "she", "it", "whom", "this", "these",
+               "those", "my", "our", "your", "their", "his", "her", "its", "since", "during", "until", "across", "over",
+               "into", "through", "after", "before", "while", "when", "where", "because", "but", "so", "if", "than",
+               "then", "now", "also", "just", "are", "were", "will", "would", "can", "could", "should", "has", "have",
+               "had", "be", "been", "being", "am", "me", "us", "not", "no", "never", "each", "every", "all", "both",
+               "per", "via", "about", "under", "among", "between", "within", "without", "toward", "towards", "up",
+               "out", "off", "down", "back", "later", "once", "some", "any", "many", "most", "more", "other", "another",
+               "such", "same", "only", "even", "very", "too", "again", "still", "yet", "ever", "there", "here", "what"}
+# Nouns that a role noun can stand in front of to name a kind of thing, not a title: "developer tools", "the Battery
+# Manager module", "Staff Engineer hiring panel".
+COMPOUND_FOLLOWERS = {
+    "tool", "tools", "tooling", "experience", "productivity", "platform", "platforms", "portal", "docs",
+    "documentation", "onboarding", "hiring", "interview", "interviews", "interviewing", "panel", "panels", "loop",
+    "loops", "rubric", "rubrics", "ladder", "ladders", "track", "tracks", "program", "programs", "programme",
+    "community", "communities", "guild", "chapter", "forum", "council", "offsite", "sync", "syncs", "standup",
+    "meeting", "meetings", "review", "reviews", "feedback", "survey", "surveys", "training", "handbook", "guide",
+    "guides", "workflow", "workflows", "handoff", "handoffs", "module", "modules", "service", "services", "api",
+    "apis", "sdk", "console", "dashboard", "dashboards", "app", "apps", "account", "accounts", "access",
+    "certification", "certifications", "exam", "exams", "course", "courses", "bootcamp", "conference", "summit",
+    "pool", "bench", "time", "times", "count", "start", "candidate", "candidates", "pipeline", "pipelines", "job",
+}
+# A word or two after a title that name the role itself, so that what's said of them is said of the title: "assumed the VP
+# of Engineering role", "the VP of Engineering duties".
+ROLE_WORDS = {"role", "roles", "title", "titles", "position", "positions", "job", "post", "seat", "hat", "mantle",
+              "level", "slot", "chair", "office", "spot", "function", "rank", "grade", "band", "duties",
+              "responsibilities", "remit", "mandate", "portfolio", "capacity", "vacancy", "opening", "promotion"}
+
+
+def _ends_phrase(token: str) -> bool:
+    """Whether a word as written ends with punctuation that ends a title: "director," or "director."."""
+    return bool(re.search(r"[^\w'’+]$", token))
+
+
+def _verb_like(word: str) -> bool:
+    """Whether a bare word reads as a verb said of someone: "approved", "built", "signs". A word ending in -ing is
+    left out, since alone it says nothing of anyone: "leading", "reporting"."""
+    if word in FINITE_VERBS:
+        return True
+    return len(word) > 4 and word.endswith("ed") and word not in ED_WORDS
+
+
+# Verbs that make a clause of their own, said of whoever comes before them.
+FINITE_VERBS = {
+    "was", "were", "is", "are", "am", "be", "been", "has", "have", "had", "did", "does", "do", "will", "would", "can",
+    "could", "should", "may", "might", "must", "shall", "became", "become", "becomes", "made", "makes", "took", "takes",
+    "gave", "gives", "built", "builds", "wrote", "writes", "ran", "runs", "met", "meets", "told", "tells", "sent",
+    "sends", "said", "says", "saw", "sees", "got", "gets", "kept", "keeps", "left", "leaves", "brought", "brings",
+    "taught", "teaches", "found", "finds", "won", "wins", "chose", "chooses", "drove", "drives", "thought", "thinks",
+    "knew", "knows", "went", "goes", "came", "comes", "put", "puts", "let", "lets", "held", "holds", "hired", "hires",
+    "led", "leads", "signs", "approves", "owns", "reviews", "wants", "needs", "asks", "helps", "mentors", "manages",
+    "pays", "paid", "sat", "sits", "stood", "stands", "spoke", "speaks", "bought", "buys", "heard", "hears",
+}
+# Words ending in -ed that describe rather than say what anyone did: "on automated test rigs", "focused on launches".
+ED_WORDS = {"automated", "embedded", "distributed", "integrated", "advanced", "based", "focused", "skilled",
+            "experienced", "certified", "dedicated", "related", "combined", "extended", "limited", "unified",
+            "connected", "regulated", "mixed", "shared", "assisted", "accelerated", "varied", "detailed", "expanded",
+            "specialized", "specialised", "versed", "trained", "located", "seasoned", "accomplished", "credited",
+            "outsourced", "unmanned", "networked", "licensed", "registered", "chartered", "qualified",
+            "named", "titled", "designated", "appointed", "elected", "promoted", "acting", "interim", "red", "need"}
+
+
+def _title_end(words: list[str]) -> int:
+    """How many words of a run of capitalized words, from its first, are a title: up to its last role noun with a level
+    after it, or all of the run where "of" joins a field to a role noun ("Director of Product"), "for" to a head such
+    as VP ("VP for Engineering") or nothing at all to VP ("VP Engineering"). A name after the role noun isn't part of
+    the title: "Staff Engineer Priya Shah". 0 when no role noun heads it."""
+    keys = [_title_word(word) for word in words]
+    end = 0
+    for i, key in enumerate(keys):
+        if key not in ROLE_NOUNS:
+            continue
+        end = i + 1
+        following = keys[i + 1] if i + 1 < len(keys) else ""
+        if following == "of" or (following == "for" and key in FOR_HEADS) or (following and key in VP_HEADS
+                                                                            and following not in ROLE_NOUNS):
+            return len(words)
+    if end and end < len(words) and LEVEL.fullmatch(words[end]):
+        end += 1
+    return end
+
+
+def _leads_title(word: str) -> bool:
+    """Whether a capitalized word opening a run of them stands before its title rather than in it: "As", "Former",
+    "The", or a verb or description opening a sentence, as "Mentored" or "Seasoned"."""
+    bare = _bare(word)
+    if _title_word(word) in TITLE_LEADS | OTHERS or bare in DESCRIPTORS or bare in ATTRIBUTIONS:
+        return True
+    if bare in RANKS or bare in TITLE_PARTICIPLES or _title_word(word) in ROLE_NOUNS:
+        return False
+    return (len(bare) > 4 and bare.endswith(("ed", "ing"))) or bare in IRREGULAR_VERBS or bare in FINITE_VERBS
+
+
+def _modifier(raw: list[str], k: int) -> bool:
+    """Whether the word at k can stand in a title before its role noun: "firmware" in "firmware director", but not
+    "an", "former", "experienced", "led" or a number."""
+    token = raw[k]
+    bare = _bare(token)
+    if not bare or _ends_phrase(token) or not re.search(r"[a-z]", bare) or any(c.isdigit() for c in bare):
+        return False
+    if bare in TITLE_STOPS | NUMBER_WORDS | QUANTITIES or _title_word(token) in TITLE_LEADS | OTHERS or bare in DESCRIPTORS:
+        return False
+    if bare == "lead" and k and _bare(raw[k - 1]) in LEAD_AS_VERB:
+        return False  # "would lead firmware engineer hiring"
+    if bare in RANKS or bare in TITLE_PARTICIPLES:
+        return True
+    return not (len(bare) > 4 and bare.endswith(("ed", "ing"))) and bare not in IRREGULAR_VERBS | FINITE_VERBS
+
+
+def _single_title(raw: list[str], i: int) -> bool:
+    """Whether a role noun standing alone is a title: an abbreviation such as CTO, one capitalized inside a sentence ("as
+    Director", "the Director approved"), or one that opens a sentence or follows a word claiming it, with nothing after
+    it that it could be a verb for: "Director at Northbridge Robotics", "served as director", "promoted to director",
+    but not "Lead firmware reviews" or "promoted to lead the team". A name after it isn't a title: "Fellow Robotics"."""
+    token = raw[i].strip("([{\"'“‘")
+    following = raw[i + 1] if i + 1 < len(raw) and not _ends_phrase(raw[i]) else ""
+    if following[:1].isupper() and not LEVEL.fullmatch(following) and not _dated(_bare(following)):
+        return False
+    if _title_word(token) in ACRONYM_TITLES:
+        return True
+    opens = not i or bool(re.search(r"[.!?:;]$|^[-*•–—]$|^\d+[.)]$", raw[i - 1]))
+    if token[:1].isupper() and not opens:
+        return True
+    if not opens:
+        cue = [_bare(word) for word in raw[max(i - 3, 0):i]]
+        if cue and cue[-1] in ("a", "an", "the"):
+            cue = cue[:-1]
+        if not cue or not (cue[-1] in SINGLE_CUES or cue[-2:] == ["promoted", "to"]):
+            return False
+    elif not token[:1].isupper():
+        return False
+    word = _bare(following)
+    return not word or word in PREPOSITIONS | {"and", "or", "by", "until"} or _dated(word)
+
+
+# Words after which a role noun alone, in lowercase, is claimed: "served as director", "became director".
+SINGLE_CUES = {"as", "became", "become", "becoming", "named", "appointed", "elected", "was", "am", "were", "been",
+               "remained"}
+
+
+def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], int, int, int]]:
+    """Titles headed by a role noun in any case, other than those in a run of capitals already read: each as its words as
+    written, where its first word starts, where its last word ends, and its head word's index in it."""
+    raw = words.raw
+    count = len(raw)
+    for i, token in enumerate(raw):
+        if i in covered or _title_word(token) not in ROLE_NOUNS:
+            continue
+        begin = i
+        while begin > 0 and i - begin < 5 and _modifier(raw, begin - 1):
+            begin -= 1
+        end = i + 1
+        if not _ends_phrase(token) and end < count:
+            if LEVEL.fullmatch(raw[end]):
+                end += 1
+            elif (begin == i and end + 1 < count and not _ends_phrase(raw[end])
+                  and ((_bare(raw[end]) == "of" and _title_word(token) in OF_HEADS)
+                       or (_bare(raw[end]) == "for" and _title_word(token) in FOR_HEADS))):
+                # "director of firmware", "vp of engineering", "head of the firmware group". After words of its own,
+                # "of" goes on to something else: "acting firmware director of the robotics group".
+                k = end + 1
+                if _bare(raw[k]) == "the" and not _ends_phrase(raw[k]) and k + 1 < count:
+                    k += 1
+                m = k
+                while m < count and m - k < 4 and _complement(raw[m]):
+                    m += 1
+                    if _ends_phrase(raw[m - 1]):
+                        break
+                if m > k:
+                    end = m
+        if end - begin == 1 and not _single_title(raw, i):
+            continue
+        if not _ends_phrase(raw[end - 1]) and end < count and _bare(raw[end]) in COMPOUND_FOLLOWERS:
+            continue  # "developer tools", "Battery Manager module"
+        first = raw[begin]
+        start = words.starts[begin] + len(first) - len(first.lstrip("([{\"'“‘"))
+        finish = words.starts[end - 1] + len(re.sub(r"[^\w'’+]+$", "", raw[end - 1]))
+        yield raw[begin:end], start, finish, i - begin
+
+
+def _complement(token: str) -> bool:
+    """Whether a word can be part of the field after "director of": "firmware", "Engineering", not "the" or "2020"."""
+    bare = _bare(token)
+    return (bool(bare) and bool(re.search(r"[a-z]", bare)) and not any(c.isdigit() for c in bare)
+            and bare not in TITLE_STOPS and not _verb_like(bare))
+
+
+# Words that end a title read after a rank: "principal firmware engineer and former ..." is "principal firmware engineer".
+_TITLE_BREAKS = {"the", "a", "an", "and", "or", "to", "with", "on", "in", "at", "by", "from", "as", "that", "who",
+                 "which", "is", "was", "of", "for"}
+Span = tuple[str, tuple[str, ...], int, int, bool]
+
+
+def _spans(words: _Words) -> list[Span]:
+    """Every title-shaped phrase in a line, whoever's it is: each as written, as compared, where it starts and ends in
+    words.text, and whether it names several people. In order, each place once."""
+    text = words.text
+    found: dict[tuple[int, int], Span] = {}
+
+    def add(parts: list[str], start: int, end: int, head: int) -> None:
+        phrase = re.sub(r"[^\w'’+]+$", "", " ".join(parts).lstrip("([{\"'“‘"))
+        if not phrase:
+            return
+        found.setdefault((start, end), (phrase, _title_key(phrase.split()), start, end, _plural(parts[head])))
+
+    covered: set[int] = set()
+    for run in TITLE_RUN.finditer(text):
+        parts = [(match.group(0), run.start() + match.start()) for match in _TOKEN.finditer(run.group(0))]
+        lead = 0
+        while lead < len(parts) and _leads_title(parts[lead][0]):
+            lead += 1
+        parts = parts[lead:]
+        size = _title_end([word for word, _ in parts])
+        if size < 2:
+            continue
+        title = parts[:size]
+        end = title[-1][1] + len(title[-1][0])
+        if _bare(text[end:end + 40].split()[0] if text[end:end + 40].split() else "") in COMPOUND_FOLLOWERS:
+            continue  # "the Battery Manager module"
+        head = max(k for k, (word, _) in enumerate(title) if _title_word(word) in ROLE_NOUNS)
+        add([word for word, _ in title], title[0][1], end, head)
+        first = bisect.bisect_left(words.starts, title[0][1])
+        covered.update(range(first, bisect.bisect_left(words.starts, end)))
+    for ranked in RANKED.finditer(text):
+        pieces = [(match.group(0), ranked.start() + match.start()) for match in _TOKEN.finditer(ranked.group(0))]
+        cut = next((k for k, (word, _) in enumerate(pieces) if k and _bare(word) in _TITLE_BREAKS), len(pieces))
+        pieces = pieces[:cut]
+        keys = [_title_word(word) for word, _ in pieces]
+        noun = next((k for k, key in enumerate(keys) if k and key in ROLE_NOUNS), None)
+        if noun is None:
+            continue
+        before = words.before(ranked.start())
+        if keys[0] == "lead" and before and _bare(before[-1]) in LEAD_AS_VERB:
+            continue
+        title = pieces[:noun + 1 + _level_after([word for word, _ in pieces], noun)]
+        end = title[-1][1] + len(re.sub(r"[^\w'’+]+$", "", title[-1][0]))
+        following = text[end:end + 40].split()
+        if following and not _ends_phrase(title[-1][0]) and _bare(following[0]) in COMPOUND_FOLLOWERS:
+            continue
+        add([word for word, _ in title], title[0][1], end, noun)
+    for found_words, begin, finish, index in _word_titles(words, covered):
+        add(found_words, begin, finish, index)
+    return sorted(found.values(), key=lambda span: (span[2], span[3]))
+
+
+def _level_after(words: list[str], head: int) -> int:
+    """1 when a level such as "III" follows the role noun at `head`, else 0."""
+    return int(head + 1 < len(words) and bool(LEVEL.fullmatch(words[head + 1])))
+
+
+# In a draft, a title is a claim unless the line plainly gives it to someone else, in one of a few ways: it's the
+# reader's ("your Staff Engineers"), someone the candidate reported or presented to ("reported to the VP of
+# Engineering"), worked with, for or under, was mentored or hired by, or hired, mentored or managed themselves ("hired 4
+# Test Engineers", "mentored Staff Engineer Lin"), someone named as doing something ("The VP of Engineering approved the
+# plan", "Later, the VP of Engineering asked me to lead ..."), or a letter's greeting. Anything else, or anything this
+# can't place, is a claim and has to be a title the candidate held (#318, #368). "Succeeded the VP", "stepped in for
+# the VP", "took over from the VP" and "also the VP" are claims.
+# Verbs that give the title after them, with "the", "a", a count or a name, to someone else: "hired the VP of
+# Engineering", "mentored 4 Senior Engineers", "briefed the CTO".
+ATTRIBUTIONS = {
+    "hired", "hire", "hires", "hiring", "recruited", "recruit", "recruits", "recruiting", "onboarded", "onboard",
+    "managed", "manage", "manages", "managing", "supervised", "supervise", "supervises", "supervising", "mentored",
+    "mentor", "mentors", "mentoring", "coached", "coach", "coaches", "coaching", "trained", "train", "trains",
+    "interviewed", "interview", "interviews", "interviewing", "advised", "advise", "advises", "advising", "briefed",
+    "brief", "briefs", "briefing", "pitched", "supported", "support", "supports", "supporting", "helped", "help",
+    "helps", "helping", "assisted", "assist", "assists", "assisting", "thanked", "met", "meet", "meets", "convinced",
+    "persuaded", "told", "asked", "emailed", "called", "informed", "updated", "impressed", "introduced",
+    "recommended", "nominated", "sponsored", "shadowed", "guided", "taught", "showed", "invited", "hosted",
+    "accompanied", "welcomed", "lobbied", "reminded", "warned", "led", "grew", "developed",
+}
+# Nouns before "of" that give the title after it to someone else: "deputy of the CTO", "on behalf of the VP".
+OF_OTHERS = {"deputy", "assistant", "adviser", "advisor", "staff", "office", "approval", "feedback", "support",
+             "sponsorship", "direction", "guidance", "leadership", "request", "behalf", "attention", "praise",
+             "recognition", "endorsement", "blessing", "sign-off"}
+# Words before "for" that make what follows the candidate's to stand in: "stepped in for the VP", "covered for the VP".
+STAND_IN = {"in", "covered", "cover", "covering", "covers", "deputised", "deputized", "deputising", "deputizing",
+            "acted", "acting", "act", "subbed", "substituted", "substitute", "substituting", "proxy", "backup",
+            "replacement", "successor", "interim", "understudy", "surrogate", "stand", "standin", "up"}
+# Words before "from" that make the title after it the candidate's: "took over from the VP", "promoted from Staff".
+TAKE_OVER = {"over", "took", "assumed", "succeeded", "replaced", "relieved"}
+# Words that can open a clause before a title or "the" in front of it without saying whose it is: "Later, the VP".
+LEAD_ADVERBS = {"later", "then", "eventually", "soon", "also", "subsequently", "meanwhile", "finally", "first",
+                "once", "initially", "afterwards", "afterward", "next", "that", "this", "in", "year", "month"}
+# Verbs a title can't be the subject of in the sense of doing something, since they say what it is: "The VP of
+# Engineering was me".
+COPULAS = {"was", "is", "are", "were", "am", "be", "been", "being", "became", "become", "becomes", "remained",
+           "remains", "stayed", "has", "had", "have", "seemed", "looked", "felt", "sounded"}
+# Verbs said of someone else after their title, beyond those ending in -ed: "The VP of Engineering made me ...".
+OTHER_VERBS = {"said", "says", "gave", "gives", "wrote", "writes", "told", "tells", "made", "makes", "took", "takes",
+               "saw", "sees", "sent", "sends", "signed", "signs", "asked", "asks", "thought", "thinks", "led", "leads",
+               "ran", "runs", "hired", "hires", "approves", "chose", "chooses", "picked", "put", "puts", "let", "lets",
+               "set", "sets", "met", "meets", "kept", "keeps", "left", "brought", "brings", "taught", "teaches",
+               "found", "finds", "won", "wins", "drove", "drives", "bought", "buys", "built", "builds", "heard",
+               "hears", "got", "gets", "came", "comes", "went", "goes", "owns", "wants", "needs", "sponsors", "funds",
+               "reviews", "approved", "agreed", "praised", "spoke", "speaks", "stood", "sat", "paid", "pays", "knew",
+               "knows", "liked", "likes", "loved", "loves", "trusted", "trusts", "invited", "invites", "pulled",
+               "pushed", "called", "calls", "named", "assigned", "assigns", "offered", "offers", "promoted",
+               "promotes", "moved", "moves", "handed", "hands", "showed", "shows", "joined", "joins", "used", "uses"}
+# -ed words after a title that leave it the candidate's: "The VP of Engineering named in 2020".
+SELF_VERBS = {"being", "becoming", "remaining", "staying", "serving", "acting", "working", "named", "appointed",
+              "elected", "titled", "designated", "remained", "stayed", "credited", "listed", "known", "promoted",
+              "hired", "recruited", "selected", "chosen", "tapped", "picked", "considered", "nominated", "offered",
+              "slated", "confirmed"}
+IRREGULAR_VERBS = {"built", "wrote", "led", "ran", "met", "told", "gave", "sent", "took", "brought", "taught", "found",
+                   "kept", "left", "saw", "heard", "won", "chose", "drove", "hire", "hires", "support", "supports",
+                   "replace", "replaces", "advise", "advises", "help", "helps", "coach", "coaches", "mentor", "mentors"}
+
+
+def _others(before: list[str], after: str = "", plural: bool = False) -> bool:
+    """Whether a draft gives the title after these words to someone else, given what follows it on its line: "your Staff
+    Engineers", "reported to the VP", "worked with the VP", "hired 4 Test Engineers", "The VP of Engineering approved
+    the plan". Anything this can't place is a claim (#318, #368)."""
+    words = _clause(before)
+    # "Worked with the firmware and test engineers": what's said of "test engineers" is said of "firmware" ones too.
+    if len(words) > 1 and words[-1] in ("and", "or", "&") and _describes(words[-2]):
+        k = len(words) - 2
+        while k > max(len(words) - 6, 0) and _describes(words[k - 1]):
+            k -= 1
+        words = words[:k]
+    following = [_bare(word) for word in after.split()[:1]]
+    role = bool(following) and following[0] in ROLE_WORDS
+    if words and words[-1] == "your":
+        return True
+    determiner = words[-1] if words and words[-1] in DETERMINERS else None
+    rest = words[:-1] if determiner else list(words)
+    opening = list(rest)
+    while opening and (opening[0] in LEAD_ADVERBS or _date_word(opening[0])):
+        opening.pop(0)
+    if not opening:
+        # Opening its clause: "The VP of Engineering approved the plan", "Later, the VP of Engineering asked me to lead
+        # ...", "Test engineers ran the bench". Without "the", or with nothing said of it, it's the candidate's: "The VP
+        # of Engineering for 3 robot launches", "Then the VP of Engineering, led ...".
+        return not role and bool(determiner or plural) and _does_something(after)
+    prev, earlier = rest[-1], rest[:-1]
+    if prev in CLAIM_CUES or prev in ("into", "former", "ex", "one", "among", "amongst", "joined"):
+        return False
+    if role:
+        # "Interviewed candidates for the VP of Engineering role" names a role sought, not held; "assumed the VP of
+        # Engineering role" or "rose to the VP role" is a claim.
+        return prev == "for" and bool(earlier) and earlier[-1] not in MOVES | STAND_IN
+    if prev == "to":
+        while earlier and earlier[-1] in MOVE_PARTICLES:
+            earlier = earlier[:-1]
+        if earlier and earlier[-1] in MOVES:
+            return False  # "rose to the VP of Engineering"
+        return any(word in TOWARD_OTHERS for word in earlier[-6:])
+    if prev == "for":
+        # "Built the bench for the VP", but not "stepped in for", "covered for" or "hired for the VP" (#368).
+        return not earlier or earlier[-1] not in STAND_IN | MOVES
+    if prev == "from":
+        return not any(word in TAKE_OVER or word in MOVES or word in ROLE_WORDS for word in earlier[-4:])
+    if prev in BESIDE_OTHERS:
+        return bool(determiner or earlier)
+    if prev == "of":
+        if earlier and earlier[-1] in OF_OTHERS:
+            return True
+        return plural and _others_counted(words)
+    if prev in ATTRIBUTIONS or (prev in ("a", "an", "the", "all", "both", "several", "many") and earlier
+                                and earlier[-1] in ATTRIBUTIONS):
+        return bool(determiner) or plural or _named_after(after)
+    return plural and _others_counted(words)
+
+
+def _others_counted(words: list[str]) -> bool:
+    """Whether a plural title is counted as other people, given the words of its clause before it, with nothing there
+    that puts the candidate among them: "Hired 4 Test Engineers", "a team of 7 firmware and test engineers", not "we
+    were 2 Staff Engineers" or "one of 3 Staff Engineers"."""
+    k = len(words)
+    floor = max(k - 5, 0)
+    while k > floor and (words[k - 1] in ("and", "or", "&", "other", "more", "new") or _describes(words[k - 1])):
+        k -= 1
+    if not k or not (words[k - 1].isdigit() or words[k - 1] in NUMBER_WORDS | {"several", "many", "multiple",
+                                                                               "numerous", "dozens"}):
+        return False
+    if words[k - 1].isdigit() and re.fullmatch(_YEAR, words[k - 1]):
+        return False
+    # "I was one of 7", "we were 7", "I and 6 other Staff Engineers" count the candidate in; "I managed 7" doesn't.
+    head = words[:k - 1]
+    return not any(word in JOINS_THEM or (word in FIRST_PERSON and not (j + 1 < len(head) and head[j + 1] in MANAGED))
+                   for j, word in enumerate(head))
+
+
+
+def _describes(word: str) -> bool:
+    """Whether a bare word can name a field or kind of a title, as "firmware" does in "firmware and test engineers",
+    rather than being a verb, a number or a word that only joins."""
+    if not word or not re.search(r"[a-z]", word) or any(c.isdigit() for c in word):
+        return False
+    if word in TITLE_STOPS | NUMBER_WORDS | QUANTITIES or word in TITLE_LEADS or word in DESCRIPTORS:
+        return False
+    if word in RANKS or word in TITLE_PARTICIPLES:
+        return True
+    return not (len(word) > 4 and word.endswith(("ed", "ing"))) and word not in IRREGULAR_VERBS | FINITE_VERBS
+
+
+def _named_after(after: str) -> bool:
+    """Whether a name follows a title: "Mentored Staff Engineer Lin", not "Hired VP of Engineering in 2020"."""
+    following = after.split()[:1]
+    return bool(following) and following[0][:1].isupper() and not _date_word(_bare(following[0])) and \
+        _bare(following[0]) not in ("i", "i've", "i'd", "i'm")
+
+
+def _does_something(after: str) -> bool:
+    """Whether what follows a title says it did something: "approved the plan", ", Dana Lee, hired me", "asked me to lead
+    3 robot launches". A word that says what it is, "was me", "became my role", leaves it a claim, and so does a comma
+    with nothing named before what follows, as in "Then the VP of Engineering, led 3 robot launches", and a verb with no
+    one after it that could say how the title was given: "The VP of Engineering named in 2020" (#318, #368)."""
+    named = re.match(r"\s*,(?:\s+[A-Z][\w'’.-]*){1,3},\s*(.*)", after)
+    rest = named.group(1) if named else after
+    if re.match(r"\s*[,;:(—–-]", rest):
+        return False
+    tokens = re.split(r"[.;:!?]", rest, maxsplit=1)[0].split()
+    if not tokens:
+        return False
+    verb = _bare(tokens[0])
+    if verb in COPULAS or verb in SAID_OF_SELF or any(_bare(token) in ("myself", "as") for token in tokens[1:]):
+        return False
+    if verb in SELF_VERBS:
+        # "The VP of Engineering named me software lead", not "The VP of Engineering named in 2020".
+        following = tokens[1] if len(tokens) > 1 else ""
+        return _bare(following) in OBJECTS or (following[:1].isupper() and not _dated(_bare(following)))
+    return verb in OTHER_VERBS or (len(verb) > 4 and verb.endswith("ed"))
+
+
+# Words that can follow a verb as the person or thing it's done to: "named me", "promoted the team".
+OBJECTS = {"me", "us", "him", "her", "them", "it", "my", "our", "his", "their", "its", "the", "a", "an", "this", "that",
+           "these", "those", "each", "every", "both", "all", "several"}
+
+
+# In the sources, a title is the candidate's only where a line plainly says they held it, in one of a few ways: a role
+# heading, the master resume's headline or a fact bank's role line; a line or clause the title opens and that goes on
+# only with where, when or what, as a fact bank writes ("Software lead on 3 robot launches", "Acting Firmware Director
+# (interim, 9 months)"); or "I", or no one, before "was", "became", "served as", "joined ... as", "promoted to",
+# "stepped up to", "held the title of" or "held the ... role", or "My title was" (#283, #323, #366). Never where the
+# clause denies or hedges it ("Never VP of Engineering", "Aspiring VP of Engineering", "I was not ..."), or gives it to
+# anyone else ("Lin became ...", "Staff Engineer on my team built the simulator", "I was Staff Engineer Lin's mentor").
+# Anything else approves nothing (#351).
+# Words that name someone other than the candidate as the subject of what follows them.
+PRONOUNS = {"he", "she", "they", "we", "you", "him", "them", "it", "his", "hers", "their"}
+# Words that open a phrase saying where or when, which may come before "I": "At Northbridge Robotics I became ...".
+ADVERBIAL_OPENERS = {"in", "at", "for", "during", "after", "before", "since", "from", "until", "by", "on", "over",
+                     "within", "through", "throughout", "following", "upon", "when", "once", "while", "across", "under"}
+# "Held the Acting Firmware Director role": verbs that hold the role a title names (#366).
+HOLDS_ROLE = HOLDS | {"filled", "kept", "accepted", "inherited", "occupied", "stepped", "moved", "grew", "took"}
+# "Served as Staff Engineer", "joined Northbridge Robotics as Staff Engineer", "hired on as Staff Engineer": verbs
+# before "as" whose subject holds the title after it. "Hired Lin as Staff Engineer" gives it to Lin, and "interviewed
+# as Staff Engineer" holds nothing.
+AS_VERBS = {"served", "serve", "serves", "serving", "worked", "work", "works", "working", "acted", "act", "acts",
+            "started", "start", "starts", "began", "begin", "begins", "continued", "returned", "stayed", "remained",
+            "came", "hired", "rehired", "brought", "joined", "rejoined", "retained", "kept", "named", "appointed",
+            "elected", "confirmed", "took", "promoted", "reclassified"}
+AS_PARTICLES = {"on", "in", "aboard", "back", "out", "up", "over", "again", "briefly", "first", "initially", "later",
+                "then", "eventually", "officially", "formally"}
+# Words that deny or hedge a title in the clause that names it: "Never VP of Engineering", "Aspiring VP of
+# Engineering", "would-be Staff Engineer" (#351).
+DENIALS = {"not", "never", "no", "nor", "neither", "none", "without", "hardly", "barely", "scarcely", "almost",
+           "nearly", "non", "aspiring", "wannabe", "would", "could", "should", "might", "hopeful", "prospective",
+           "potential", "future", "candidate", "nominal", "nominally", "honorary", "unofficial", "unofficially",
+           "pseudo", "quasi", "mock", "shadow", "effectively", "essentially", "practically", "virtually", "basically",
+           "informally", "facto", "wanted", "hoped", "aimed", "planned", "pending", "proposed", "offered"}
+# Capitalized words a title may open with on a line of its own, beside those of the titles on record: a capital that
+# opens a line may be any word's, so "Wannabe VP of Engineering" approves nothing.
+QUALIFIERS = {"acting", "interim", "deputy", "assistant", "associate", "vice", "executive", "founding", "managing",
+              "general", "technical", "head", "global", "regional", "area", "group", "corporate", "senior", "junior"}
+# What may follow a title opening a fact bank's line, so the line is about the candidate: where, when or what.
+PREPOSITIONS = {"on", "for", "at", "in", "across", "over", "during", "since", "from", "until", "till", "through",
+                "throughout", "with", "within", "between", "via", "after", "before", "of", "under", "around", "amid",
+                "among", "beyond", "while", "when", "inside", "alongside", "covering", "spanning"}
+OWN_ING = {"leading", "running", "owning", "overseeing", "managing", "building", "driving", "directing", "heading",
+           "covering", "spanning", "responsible", "accountable", "reporting"}
+# Words for a team, which after "my" or "our" make the title someone's on it: "Staff Engineer on my team" (#351).
+GROUP_NOUNS = {"team", "teams", "group", "groups", "org", "organization", "organisation", "department", "staff",
+               "squad", "crew", "reports", "unit", "division", "lab", "office"}
+# ", a role I held for 9 months" after a title opening a line says the candidate held it (#366).
+ROLE_HELD = re.compile(r",\s+(?:a|the|one)\s+(?:role|title|position|post|job|rank)\s+(?:(?:that|which)\s+)?i\s+"
+                       r"(?:held|had|filled|took|kept|carried|assumed|occupied)\b", re.I)
+
+
+def _denies(word: str) -> bool:
+    return word in DENIALS or word.endswith("n't")
+
+
+def _dated(word: str) -> bool:
+    """Whether a bare word gives a date or a count: "2022", "March", "9", "present"."""
+    return bool(re.search(r"\d", word)) or _date_word(word) or word in ("present", "now", "current", "today")
+
+
+def _owned(before: list[str], after: str = "", phrase: str = "", vocab: set[str] | frozenset[str] = frozenset()) -> bool:
+    """Whether a line of the sources claims a title for the candidate, given the words before it on its line, what
+    follows it there, the title as written, and the words the titles on record are made of (#283, #351, #366)."""
     if _labelled_others(before) or after.startswith(("'", "’")):
         return False  # "Mentor: Distinguished Engineer Lin", "the Acting Director's deputy".
-    clause = _clause_tokens(before)
-    if clause is None:
+    tokens = _clause_tokens(before)
+    if tokens is None:
         return False
-    tokens = clause
     words = [_bare(word) for word in tokens]
+    if any(_denies(word) for word in words) or any(_denies(_bare(word)) for word in phrase.split()):
+        return False
+    led = False
     while words and words[-1] in OWN_LEADS:
         words.pop()
+        led = True
     if not words:
-        return _opens_own(after)
+        first = phrase.split()[0] if phrase else ""
+        if not led and first[:1].isupper() and _title_word(first) not in vocab:
+            return False
+        return _own_line(after)
+    if not _owned_next(after):
+        return False
     # "Became the team's Acting Director", "became their VP": whose team it is doesn't change who became it.
     if len(words) > 1 and (words[-1] in OTHERS | {"our", "my"} or words[-1].endswith(("'s", "s'"))):
         while len(words) > 1 and (words[-1] in OTHERS | {"our", "my"} or words[-1].endswith(("'s", "s'"))):
@@ -1015,22 +1474,36 @@ def _owned(before: list[str], after: str = "") -> bool:
             words.pop()
         if not words or not (words[-1] in OWN_CUES or words[-1] == "as"):
             return False
+    role = _bare(after.split()[0]) in ROLE_WORDS if after.split() else False
     if words[-1] in ("a", "an", "the"):
         words.pop()
         if not words:
             return False  # "The Staff Engineer reviewed it": someone else, or a thing.
+        if role:
+            # "Held the Acting Firmware Director role", "took on the VP title", "stepped into the VP role" (#366).
+            while len(words) > 1 and words[-1] in AS_PARTICLES | {"into", "to"}:
+                words.pop()
+            if words[-1] not in HOLDS_ROLE:
+                return False
+            words.pop()
+            return _self_subject(words, tokens[:len(words)])
     if words[-1] == "as":
-        if len(words) > 1 and words[-2] in ("well", "such", "same", "so"):
+        if len(words) == 1:
+            return _as_self(after)  # "As Staff Engineer, I led ...", not "As VP of Engineering, Dana Lee ..."
+        if words[-2] in ("well", "such", "same", "so"):
             return False
         rest = words[:-1]
-        # "Joined Northbridge Robotics as Staff Engineer" is the candidate's; "Hired Lin as Staff Engineer" is Lin's.
-        verb = next((i for i, word in enumerate(rest) if (word.endswith("ed") and len(word) > 3 and word not in
-                     SAID_OF_SELF) or word in IRREGULAR_VERBS | GIVES | {"began", "came", "went", "took", "grew"}), None)
-        if verb is not None:
-            if verb < len(rest) - 1 and rest[verb] in GIVES:
-                return False
-            rest = rest[:verb]
-        return _subject_is_self(rest, tokens[:len(rest)])
+        while len(rest) > 1 and rest[-1] in AS_PARTICLES:
+            rest.pop()
+        if rest[-1] in AS_VERBS:
+            rest.pop()
+            return _self_subject(rest, tokens[:len(rest)])
+        # "Joined Northbridge Robotics as Staff Engineer": the employer between "joined" and "as".
+        joined = next((k for k in range(len(rest) - 1, max(len(rest) - 8, 0) - 1, -1) if rest[k] in ("joined", "rejoined")),
+                      None)
+        if joined is None or any(word in RELATIVES | PRONOUNS | FIRST_PERSON for word in rest[joined + 1:]):
+            return False
+        return _self_subject(rest[:joined], tokens[:joined])
     if words[-1] in OWN_CUES:
         rest = words[:-1]
     elif words[-1] in ("to", "into"):
@@ -1045,12 +1518,116 @@ def _owned(before: list[str], after: str = "") -> bool:
         rest = words[:-3]
         if len(rest) > 1 and rest[-1] in MOVE_PARTICLES | {"into", "to"} and rest[-2] in HOLDS | MOVES:
             rest.pop()
-        if rest[-1] not in HOLDS | MOVES:
+        if not rest or rest[-1] not in HOLDS | MOVES:
             return False
         rest.pop()
     else:
         return False
-    return _subject_is_self(rest, tokens[:len(rest)])
+    return _self_subject(rest, tokens[:len(rest)])
+
+
+def _owned_next(after: str) -> bool:
+    """Whether what follows a title the sources claim with a cue such as "was" or "served as" leaves it a title of its
+    own: the end, a place, a time or what it was for, but not a name or a noun: "I was Staff Engineer Lin's mentor"."""
+    tokens = after.split()
+    if not tokens:
+        return True
+    first, word = tokens[0], _bare(tokens[0])
+    if not word or first[:1] in ",;:.()–—-|!?[":
+        return True
+    return (word in PREPOSITIONS | ROLE_WORDS | SAID_OF_SELF | OWN_ING or word in ("and", "&", "then", "by", "to")
+            or _dated(word))
+
+
+def _own_line(after: str) -> bool:
+    """Whether what follows a title opening its line or clause in the sources goes on as a fact bank's own line about the
+    candidate: nothing, dates, where, when or what ("on 3 robot launches", "of the robotics group", ", 2017 – 2020",
+    "(interim, 9 months)", ", a role I held for 9 months"), with no verb, no name after a comma, and no one else in it,
+    as in "at Lakeshore Instruments was my first mentor" or "on my team built the simulator" (#322, #351, #366)."""
+    clause = re.split(r"[.;!?|·•]|\s[–—-]\s", after, maxsplit=1)[0]
+    held = ROLE_HELD.search(clause)
+    if held:
+        if any(_denies(_bare(token)) for token in clause[held.end():].split()):
+            return False
+        clause = clause[:held.start()]
+    tokens = clause.split()
+    if not tokens:
+        return True
+    first, word = tokens[0], _bare(tokens[0])
+    if first.startswith(":"):
+        # "Acting Firmware Director: 2022 – 2023", not "Acting Firmware Director: Lin".
+        return all(_dated(_bare(token)) or not _bare(token) for token in [first[1:], *tokens[1:]])
+    if not (first.startswith(("(", ",")) or not word or word in PREPOSITIONS | SAID_OF_SELF | OWN_ING | ROLE_WORDS
+            or word in ("and", "&", "then", "later") or _dated(word)):
+        return False  # A name, a noun or a verb: "Staff Engineer Priya Shah", "Staff Engineer hiring panel".
+    return _plain(tokens)
+
+
+def _plain(tokens: list[str]) -> bool:
+    """Whether the words after a title say only where, when or what: no verb, no one else, nothing denied, and no name
+    or aside after a comma, as in ", Dana Lee, approved the plan" or ", my skip-level, signed off"."""
+    for k, token in enumerate(tokens):
+        word = _bare(token)
+        if not word:
+            continue
+        if word in PRONOUNS | RELATIVES | FIRST_PERSON | {"me", "us"} or _denies(word) or _verb_like(word):
+            return False
+        if word in ("my", "our", "his", "her", "their") and k + 1 < len(tokens) and _bare(tokens[k + 1]) in GROUP_NOUNS:
+            return False
+        if k and tokens[k - 1].endswith(",") and ((token[:1].isupper() and not _dated(word)) or word in APPOSITION):
+            return False
+    return True
+
+
+def _as_self(after: str) -> bool:
+    """Whether a clause opening "As <title>" goes on to say what the candidate did: "As Staff Engineer at Northbridge
+    Robotics, I led ...", "As Staff Engineer, led ...", not "As VP of Engineering, Dana Lee approved ..."."""
+    head, comma, rest = after.partition(",")
+    if not comma or not _plain(head.split()):
+        return False
+    following = rest.split()[:1]
+    if not following:
+        return False
+    word = _bare(following[0])
+    return word in FIRST_PERSON or (following[0][:1].islower() and (_verb_like(word) or word in IRREGULAR_VERBS))
+
+
+def _self_subject(words: list[str], tokens: list[str]) -> bool:
+    """Whether the words of a source's clause before its cue leave the candidate its subject: none, as a fact bank
+    writes ("Promoted to Staff Engineer"), "I" ("In 2022 I became ...", "At Northbridge Robotics I became ..."), a date
+    ("In 2022 became ..."), "my title" ("My title was ..."), or a clause before "and" that has the same subject ("Joined
+    as ... and later became ...")."""
+    words = list(words)
+    while words and words[-1] in OWN_FILLERS:
+        words.pop()
+    if not words:
+        return True
+    if any(word in RELATIVES for word in words):
+        return False  # "Lin, whom I hired, was named ...", "I hired Lin, who later became ...".
+    if words[-1] in FIRST_PERSON:
+        prefix, raw = words[:-1], tokens[:len(words) - 1]
+        if not prefix or raw[-1].endswith(","):
+            return True
+        if any(word in PRONOUNS for word in prefix):
+            return False
+        return prefix[-1] in BEFORE_I or _date_word(prefix[-1]) or prefix[0] in ADVERBIAL_OPENERS
+    if words[-1] in ("and", "then"):
+        first = words[0]
+        return first in FIRST_PERSON or (first.endswith("ed") and first not in SAID_OF_SELF) or first in IRREGULAR_VERBS
+    if any(_date_word(word) for word in words) and all(word in DATE_WORDS or _date_word(word) for word in words):
+        return True
+    if words[0] == "my":
+        rest = words[1:]
+        while rest and rest[0] in MY_TITLE:
+            rest = rest[1:]
+        if not rest or rest[0] not in TITLE_NOUNS:
+            return False
+        rest = rest[1:]
+        # "My title at Northbridge Robotics was ...", but not "My title under Lin's manager".
+        return not rest or (rest[0] in ("at", "in", "on", "with", "there") and len(rest) <= 5
+                            and not any(word.endswith(("'s", "s'")) or _title_word(word) in ROLE_NOUNS | PEOPLE
+                                        for word in rest))
+    return False
 
 
 def _labelled_others(before: list[str]) -> bool:
@@ -1073,241 +1650,91 @@ def _about_others(row: str) -> bool:
     return bool(words & (PEOPLE_LABELS | ROLE_NOUNS)) or bool(re.search(r"\breferee|\breferences?\b", row, re.I))
 
 
-def _opens_own(after: str) -> bool:
-    """Whether what follows a title opening its clause in the sources reads as a fact bank's own line about the
-    candidate: "on 3 robot launches", ", 2017 – 2020", "(2022 – 2023)", "focused on motor control" (#322)."""
-    tokens = after.split()
-    if not tokens:
-        return True
-    first, word = tokens[0], _bare(tokens[0])
-    second = _bare(tokens[1]) if len(tokens) > 1 else ""
-    if (word in OPEN_FOLLOWERS and second in ("whom", "which", "whose")) or (
-            first.startswith(":") and not word and len(tokens) > 1 and tokens[1][:1].isupper()
-            and not _date_word(second)):
-        return False  # "Staff Engineer for whom I built ...", "Staff Engineer: Lin".
-    if first.startswith(",") or word in ("and", "or") or first == "&":
-        clause = re.split(r"[.;:!?|·•(]|\s[–—-]\s", after, maxsplit=1)[0]
-        following = [_bare(token) for token in clause.split() if _bare(token)]
-        if first.startswith(",") and following and following[0] in APPOSITION:
-            return False  # "VP of Engineering, my skip-level, signed off": an aside about someone else.
-        # "VP of Engineering and Director of Product signed off", "Staff Engineer, Dana Lee, approved": said of them.
-        return not any(token not in SAID_OF_SELF and token not in MOVES | OWN_CUES and SAID_OF_OTHERS.fullmatch(token)
-                       for token in following)
-    if first.startswith("("):
-        return bool(re.match(rf"\(\s*(?:\d|as\b|{_MONTH})", first, re.I))
-    if not word:
-        return True  # "Staff Engineer – Northbridge Robotics", "Staff Engineer."
-    if first[:1].isupper() and not _date_word(word):
-        return False  # A name: "Staff Engineer Priya Shah reviewed my designs".
-    return word in OPEN_FOLLOWERS or word in SAID_OF_SELF or _date_word(word) or word.isdigit()
-
-
-def _date_word(word: str) -> bool:
-    """Whether a word is a year or a month: "2022", "March"."""
-    return bool(re.fullmatch(_YEAR, word) or re.fullmatch(_MONTH, word, re.I))
-
-
-def _subject_is_self(words: list[str], tokens: list[str]) -> bool:
-    """Whether the words of a source's clause before its cue leave the candidate its subject: none, as a fact bank
-    writes ("Promoted to Staff Engineer"), "I" ("In 2022 I became ..."), a date ("In 2022 became ..."), "my title"
-    ("My title was ..."), or a clause before "and" that has the same subject ("Joined as ... and later became ...")."""
-    words = list(words)
-    while words and words[-1] in OWN_FILLERS:
-        words.pop()
-    if not words:
-        return True
-    if words[-1] in FIRST_PERSON:
-        prefix, raw = words[:-1], tokens[:len(words) - 1]
-        if any(word in RELATIVES for word in prefix):
-            return False  # "Lin, whom I hired as ...".
-        return not prefix or raw[-1].endswith(",") or prefix[-1] in BEFORE_I or _date_word(prefix[-1])
-    if any(word in RELATIVES for word in words):
-        return False
-    if words[-1] in ("and", "then"):
-        first = words[0]
-        return first in FIRST_PERSON or (first.endswith("ed") and first not in SAID_OF_SELF) or first in IRREGULAR_VERBS
-    if any(_date_word(word) for word in words) and all(word in DATE_WORDS or _date_word(word) for word in words):
-        return True
-    if words[0] == "my":
-        rest = words[1:]
-        while rest and rest[0] in MY_TITLE:
-            rest = rest[1:]
-        if not rest or rest[0] not in TITLE_NOUNS:
-            return False
-        rest = rest[1:]
-        # "My title at Northbridge Robotics was ...", but not "My title under Lin's manager".
-        return not rest or (rest[0] in ("at", "in", "on", "with", "there") and len(rest) <= 5
-                            and not any(word.endswith(("'s", "s'")) or _title_word(word) in ROLE_NOUNS | PEOPLE
-                                        for word in rest))
-    return False
-
-
 def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
-    """The title-shaped phrases in one line, each as written and as compared. A phrase naming someone else's people
-    or a thing, such as "your Staff Engineers" or "Hired 4 Test Engineers", is left out."""
+    """The title-shaped phrases in one line that it claims, each as written and as compared. A phrase naming someone
+    else's people or a thing, such as "your Staff Engineers" or "Hired 4 Test Engineers", is left out."""
     return [(phrase, key) for phrase, key, _before, _start in _title_spans(line)]
 
 
 def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]:
-    """_titles_in's phrases, each with the words before it on its line and where it starts in _title_line(line)."""
-    line = _title_line(line)
-    found: list[tuple[str, tuple[str, ...], list[str], int]] = []
-    for run in TITLE_RUN.finditer(line):
-        before, words = line[:run.start()].split(), run.group(0).split()
-        while words and _title_word(words[0]) in TITLE_LEADS | OTHERS:
-            before.append(words.pop(0))
-        levels = len(words) - next((i + 1 for i in range(len(words) - 1, -1, -1) if not LEVEL.fullmatch(words[i])), 0)
-        key = _title_key(words)
-        core = key[:len(key) - levels]
-        headed = bool(core) and (core[-1] in ROLE_NOUNS or any(
-            word in ROLE_NOUNS and following in ("of", "for") for word, following in zip(core, core[1:], strict=False)))
-        if len(core) < 2 or not headed or _others(before, line[run.end():]):
+    """_titles_in's phrases, each with the words before it on its line, as many as decide whose it is, and where it
+    starts in _title_line(line)."""
+    return [(phrase, key, before, start) for phrase, key, before, start, _end, _several in _claims(_Words(line))]
+
+
+def _claims(words: _Words) -> list[tuple[str, tuple[str, ...], list[str], int, int, bool]]:
+    """The titles a line of a draft claims, as (phrase, key, words before, start, end, whether it names several people).
+    A title joined by "and" to one the line gives to someone else is theirs too: "reported to the VP of Engineering and
+    the Director of Robotics"."""
+    found: list[tuple[str, tuple[str, ...], list[str], int, int, bool]] = []
+    last: tuple[int, bool] | None = None
+    spans = [(span, words.before(span[2])) for span in _spans(words)]
+    spans.sort(key=lambda item: (item[0][2], item[0][3]))
+    seen: set[tuple[int, int]] = set()
+    for (phrase, key, start, end, plural), before in spans:
+        if (start, end) in seen:
             continue
-        if _plural(words[len(words) - levels - 1]) and not (before and before[-1].lower() == "as"):
-            continue
-        found.append((" ".join(words), key, before, run.start() + max(run.group(0).find(words[0]), 0)))
-    for ranked in RANKED.finditer(line):
-        before = line[:ranked.start()].split()
-        words = ranked.group(0).split()
-        cut = next((i for i, word in enumerate(words) if i and word.lower() in _TITLE_BREAKS), len(words))
-        words = words[:cut]
-        key = _title_key(words)
-        head = next((i for i, word in enumerate(key) if i and word in ROLE_NOUNS), None)
-        if head is None or (key[0] == "lead" and before and _bare(before[-1]) in LEAD_AS_VERB):
-            continue
-        if _others(before, " ".join(line[ranked.start():].split()[head + 1:])) or (
-                _plural(words[head]) and not (before and before[-1].lower() == "as")):
-            continue
-        head += _level_after(words, head)
-        found.append((" ".join(words[:head + 1]), key[:head + 1], before, ranked.start()))
-    found += _lowercase_titles(line)
-    for promoted in PROMOTED_TO.finditer(line):
-        words = promoted.group(1).split()
-        cut = next((i for i, word in enumerate(words) if i and word.lower() in _TITLE_BREAKS), len(words))
-        key = _title_key(words[:cut])
-        head = max((i for i, word in enumerate(key) if word in ROLE_NOUNS), default=-1)
-        if head >= 1:
-            head += _level_after(words[:cut], head)
-            # Read from "promoted" on, whatever came between it and "to": "promoted from Senior Engineer to ...".
-            found.append((" ".join(words[:head + 1]), key[:head + 1], line[:promoted.start()].split() + ["promoted", "to"],
-                          promoted.start(1)))
+        seen.add((start, end))
+        after = words.after(end)
+        given = _others(before, after, plural)
+        if (not given and last is not None and last[1] and last[0] <= start and _joined(words.text[last[0]:start])
+                and not (after.split()[:1] and _bare(after.split()[0]) in ROLE_WORDS)):
+            given = True
+        last = (end, given)
+        if not given:
+            found.append((phrase, key, before, start, end, plural))
     return found
 
 
-def _lowercase_titles(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]:
-    """Titles in lowercase that open a sentence or clause, "Data engineering manager with eight years", or follow a word
-    that claims them, "served as data engineering manager" (#338). A verb opening the sentence isn't part of one."""
-    tokens = list(re.finditer(r"\S+", line))
-    raw = [token.group(0) for token in tokens]
-    bare = [_bare(word) for word in raw]
-    found: list[tuple[str, tuple[str, ...], list[str], int]] = []
-    for i, token in enumerate(tokens):
-        opens = not i or bool(CLAUSE_END.search(raw[i - 1])) or raw[i - 1] in ("=", "+", "~", "*", "•")
-        cued = bool(i) and (bare[i - 1] in LOWER_CUES or (bare[i - 1] in ("a", "an", "the") and i > 1
-                                                          and bare[i - 2] in LOWER_CUES))
-        if not (opens or cued):
-            continue
-        run = [token.group(0)]
-        if not re.search(r"[^\w'’+]$", run[0]):
-            for following in raw[i + 1:i + 6]:
-                if not following[:1].islower() or _bare(following) in LOWER_STOPS:
-                    break
-                run.append(following)
-                if re.search(r"[^\w'’+]$", following):
-                    break
-        first = _bare(run[0])
-        if (len(run) < 2 or first in TITLE_LEADS | OTHERS or first.isdigit()
-                or (len(first) > 4 and first.endswith(("ed", "ing"))) or first in IRREGULAR_VERBS):
-            continue
-        # The role noun ends the phrase: "Data engineering manager with ...", but not "Cut lead time".
-        if _title_word(run[-1]) not in ROLE_NOUNS or (_plural(run[-1]) and not (i and bare[i - 1] == "as")):
-            continue
-        phrase = " ".join(re.sub(r"[^\w'’+]+$", "", word) for word in run)
-        found.append((phrase, _title_key(phrase.split()), raw[:i], token.start()))
-    return found
-
-
-def _level_after(words: list[str], head: int) -> int:
-    """1 when a level such as "III" follows the role noun at `head`, else 0."""
-    return int(head + 1 < len(words) and bool(LEVEL.fullmatch(words[head + 1])))
-
-
-def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
-    """Whether a title is one of the known ones, or one with words left out, in order."""
-    def within(title: tuple[str, ...]) -> bool:
-        rest = iter(title)
-        return all(word in rest for word in key)
-    return any(within(title) for title in known)
-
-
-def _phrase_pattern(phrase: str) -> re.Pattern[str]:
-    return re.compile(r"(?<!\w)" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"(?!\w)", re.I)
-
-
-def _stated(phrase: str, sources: str) -> bool:
-    """Whether the sources write this title word for word, in any case, as the candidate's: "Software lead on 3 robot
-    launches" states "Software Lead". Where they give it to someone else ("reported to VP of Engineering"), no."""
-    pattern = _phrase_pattern(phrase)
-    for row in sources.splitlines():
-        row = _title_line(row)
-        for found in pattern.finditer(row):
-            if _owned(row[:found.start()].split(), row[found.end():]):
-                return True
-    return False
-
-
-def _named(phrase: str, sources: str) -> bool:
-    """Whether the sources write this title word for word, in any case, as anyone's."""
-    pattern = _phrase_pattern(phrase)
-    return any(pattern.search(_title_line(row)) for row in sources.splitlines())
-
-
-def _sentence_words(text: str) -> tuple[str, ...]:
-    return tuple(re.findall(r"[\w'+]+", without_citations(text).lower().replace("’", "'")))
-
-
-def _source_sentences(sources: str) -> set[tuple[str, ...]]:
-    return {_sentence_words(said) for row in sources.splitlines() for said in SENTENCE_END.split(_title_line(row))}
-
-
-def _copied(line: str, start: int, said: set[tuple[str, ...]]) -> bool:
-    """Whether the sentence holding a title, at `start` in _title_line(line), says word for word what a sentence of
-    the sources says (`said`, from _source_sentences), so it claims nothing they don't: "Staff Engineer hiring panel:
-    interviewed 30 candidates"."""
-    line = _title_line(line)
-    begin = max((m.end() for m in SENTENCE_END.finditer(line, 0, start)), default=0)
-    end = next((m.start() for m in SENTENCE_END.finditer(line, start)), len(line))
-    sentence = _sentence_words(line[begin:end])
-    return bool(sentence) and sentence in said
+def _joined(gap: str) -> bool:
+    """Whether the words between two titles only join them: " and the ", ", ", " or "."""
+    return bool(re.fullmatch(r"\s*(?:,|,?\s*(?:and|or|&))\s+(?:(?:the|a|an|their|its|his|her|our|\d+)\s+)?", gap, re.I))
 
 
 # Words that put the candidate among the people a sentence names: "one of 2 promoted", "2 promoted, me included".
 AMONG_SELF = {"me", "myself", "us", "we", "ourselves", "among", "amongst", "including", "included", "incl", "inclusive"}
-# Words that count people, as the subject of a promotion: "2 were promoted", "several were promoted".
-COUNTS = {"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty",
-          "dozen", "several", "many", "most", "few", "half", "some", "them", "they", "others", "whom", "who", "both"}
+# Words that put the candidate among the people a count names: "I was one of 7 Staff Engineers", "we were 2".
+JOINS_THEM = AMONG_SELF | {"one", "we", "our", "was", "were", "is", "am", "are", "be", "been", "being", "became",
+                           "become", "becomes", "becoming", "remained", "remain", "stayed", "as", "named", "appointed",
+                           "elected", "made", "titled", "designated"}
+# Words that stand for people, as the subject or object of a promotion: "2 of them were promoted", "several were".
+PEOPLE_WORDS = {"them", "they", "others", "both", "several", "many", "most", "few", "half", "some", "whom", "who", "all"}
+# Numbers written as words, which stand for people where nothing follows them: "Hired 4 engineers, and two were promoted".
+NUMBER_WORDS = {"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty",
+                "dozen"}
+# Words that count people without being a title's: "several engineers", "one engineer", "fellow engineers".
+QUANTITIES = {"one", "several", "many", "few", "multiple", "numerous", "dozens", "hundreds", "fellow", "other", "new",
+              "more", "most", "some", "any", "every", "each", "all", "both", "various", "existing", "former", "two"}
 # Nouns that name someone who isn't the candidate, as the subject of a promotion: "a report I hired was promoted".
 PEOPLE = {"report", "hire", "mentee", "teammate", "colleague", "peer", "member", "engineer", "developer", "analyst",
           "intern", "person", "people", "staff", "student", "apprentice"}
 # Words between the subject of a promotion and "promoted": "2 of them were later promoted".
 PROMOTION_FILLERS = {"were", "was", "got", "get", "been", "being", "have", "has", "had", "later", "then", "eventually",
                      "also", "since", "soon", "quickly", "each", "all", "both", "subsequently", "ultimately"}
-NOT_PLURAL = {"was", "has", "does", "this", "its", "his", "hers", "ours", "yours", "theirs", "always", "perhaps",
-              "sometimes", "afterwards", "towards", "besides", "plus", "less", "thus", "us", "is", "as"}
 
 
-def _counts_others(word: str) -> bool:
-    """Whether a word, ending the subject or object of a promotion, names other people: "2", "two", "engineers"."""
-    return (word.isdigit() or word in COUNTS
-            or (len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "'s")) and word not in NOT_PLURAL))
+def _people(word: str, alone: bool = False) -> bool:
+    """Whether a word ending the subject or object of a promotion names other people: "engineers", "them", "Lin", or a
+    count standing alone for them, `alone` saying nothing comes between it and the start of its clause or "and": "Hired
+    4 engineers, and 2 were promoted". A year, "years", "launches" or "levels" names no one (#355)."""
+    if word in PEOPLE_WORDS:
+        return True
+    if word.endswith("s") and not word.endswith(("ss", "'s")) and _title_word(word) in PEOPLE | ROLE_NOUNS:
+        return True
+    if word in ("people", "staff", "folks", "everyone"):
+        return True
+    if (word.isdigit() and not re.fullmatch(_YEAR, word)) or word in NUMBER_WORDS:
+        return alone
+    return False
 
 
 def _promotes_others(before: list[str], after: str) -> bool:
     """Whether a draft gives a promotion to the title after these words to other people, and nowhere puts the candidate
     among them: "2 were promoted to Staff Engineer", "two engineers I hired were promoted to Staff Engineer", "Promoted 2
-    engineers to Staff Engineer". "One of 2 promoted", "2 promoted, me included" and "2 promoted; then I followed" are
-    claims, and so is anything more the sentence goes on to say after the title, since it may be said of the candidate:
-    "2 promoted to Staff Engineer, then joined them" (#319)."""
+    engineers to Staff Engineer". Only a subject or object that names people counts: "In 2020 promoted", "Within 2 years
+    promoted" and "Moved through 3 levels to" are the candidate's (#355). "One of 2 promoted", "2 promoted, me included"
+    and "2 promoted; then I followed" are claims, and so is anything more the sentence goes on to say after the title,
+    since it may be said of the candidate: "2 promoted to Staff Engineer, then joined them" (#319)."""
     floor = max(len(before) - 2 * CLAUSE_WORDS, 0)
     start = next((i + 1 for i in range(len(before) - 1, floor - 1, -1) if re.search(r"[.!?]$", before[i])), None)
     if start is None and floor:
@@ -1319,7 +1746,7 @@ def _promotes_others(before: list[str], after: str) -> bool:
     words = [_bare(word) for word in raw]
     # "I" counts the candidate in, unless it opens a clause about the people promoted: "engineers I hired".
     exempt = {i for i, word in enumerate(words) if word in ("i", "i've", "i'd") and 0 < i < len(words) - 1
-              and (_counts_others(words[i - 1]) or words[i - 1] in ("that", "who", "whom"))
+              and (_people(words[i - 1], True) or words[i - 1] in ("that", "who", "whom"))
               and words[i + 1] in MANAGED}
     everything = words + [_bare(word) for word in tail.split()]
     if any(word in AMONG_SELF or (word in FIRST_PERSON and i not in exempt) for i, word in enumerate(everything)):
@@ -1336,26 +1763,30 @@ def _promotes_others(before: list[str], after: str) -> bool:
     if sum(word.startswith("promot") for word in everything) > 1:
         return False
     if words[-1:] == ["promoted"]:
-        subject = [word for i, word in enumerate(words[:-1]) if i not in exempt and i - 1 not in exempt]
-        while subject and subject[-1] in PROMOTION_FILLERS:
+        subject = [i for i in range(len(words) - 1) if i not in exempt and i - 1 not in exempt and words[i]]
+        while subject and words[subject[-1]] in PROMOTION_FILLERS:
             subject.pop()
-        if len(subject) > 2 and subject[-2] == "of" and subject[-1] in ("whom", "them", "which"):
-            return _counts_others(subject[-3])  # "2 of whom were promoted".
-        while subject and subject[-1] in ("that", "who", "whom"):
+        if len(subject) > 2 and words[subject[-2]] == "of" and words[subject[-1]] in ("whom", "them", "which"):
+            return _people(words[subject[-3]], True)  # "2 of whom were promoted".
+        while subject and words[subject[-1]] in ("that", "who", "whom"):
             subject.pop()
         if not subject:
             return False
+        last = words[subject[-1]]
         # "An engineer I hired was promoted": one person named as someone else. "Firmware engineer promoted to" is the
         # candidate, as a resume line leaves them out.
-        if subject[-1] in PEOPLE and (bool(exempt) or any(word in ("a", "an", "another", "one", "the")
-                                                          for word in subject[-3:-1])):
+        if last in PEOPLE and (bool(exempt) or any(words[i] in ("a", "an", "another", "one", "the") for i in subject[-3:-1])):
             return True
-        return _counts_others(subject[-1])
+        alone = len(subject) == 1 or words[subject[-2]] in ("and", "but", "while") or bool(
+            re.search(r"[,;:]$", raw[subject[-2]]))
+        return _people(last, alone)
     # "Promoted 2 engineers to Staff Engineer": a promotion given to someone named after the verb.
     verb = max((i for i, word in enumerate(words) if word in PROMOTES), default=None)
     if verb is None or verb == len(words) - 1 or any(word in ALONGSIDE for word in words[verb + 1:]):
         return False
-    return _counts_others(words[-1]) or raw[-2][:1].isupper()
+    named = raw[verb + 1:-1]
+    return (_people(words[-1], verb == len(words) - 2)
+            or (0 < len(named) <= 3 and all(word[:1].isupper() for word in named)))
 
 
 # Verbs that promote someone else to a title: "Promoted 2 engineers to Staff Engineer", "grew 2 engineers to ...".
@@ -1369,11 +1800,11 @@ MANAGED = {"hired", "mentored", "managed", "led", "coached", "trained", "recruit
 
 
 def known_titles(sources: str) -> set[tuple[str, ...]]:
-    """The titles the sources hold as the candidate's: each role heading's and headline's title, and any title-shaped
-    phrase they claim for the candidate (#283)."""
+    """The titles the sources hold as the candidate's: each role heading's and headline's title, each title of a role
+    line that isn't about someone else, and each title a line plainly claims for the candidate (#283, #351)."""
     known: set[tuple[str, ...]] = set(ORDINARY_TITLES)
-    for row in sources.splitlines():
-        row = row.strip()
+    rows = [row.strip() for row in sources.splitlines()]
+    for row in rows:
         if row.startswith(("#### ", "= ")):
             known.add(_title_key(_title_line(row.removeprefix("= ")).split("|")[0].split()))
         # A role line in a fact bank's timeline names the candidate's title: "Lakeshore Instruments, Embedded Software
@@ -1382,10 +1813,78 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
         # 2026" (#322).
         if _role_line(row) is not None and not _about_others(row):
             known.update(_title_key(_title_line(part).split()) for part in _role_parts(row) if _title_field(part))
-        line = _title_line(row)
-        known.update(key for phrase, key, before, start in _title_spans(row)
-                     if not phrase.endswith(("'s", "’s", "s'", "s’")) and _owned(before, line[start + len(phrase):]))
+    vocab = set(RANKS) | QUALIFIERS | ROLE_NOUNS | {word for title in known for word in title}
+    for row in rows:
+        words = _Words(row)
+        last: tuple[int, bool] | None = None
+        for phrase, key, start, end, _several in _spans(words):
+            before, after = words.before(start), words.after(end)
+            possessive = phrase.endswith(("'s", "’s", "s'", "s’"))
+            owned = not possessive and _owned(before, after, phrase, vocab)
+            # "Served as Staff Engineer and Software Lead on 3 robot launches": a title joined to one the line claims.
+            if (not owned and not possessive and last is not None and last[1] and last[0] <= start
+                    and re.fullmatch(r"\s*(?:,|,?\s*(?:and|&))\s*", words.text[last[0]:start])
+                    and not any(_denies(_bare(word)) for word in phrase.split()) and _owned_next(after)
+                    and _plain(re.split(r"[.;!?|·•]|\s[–—-]\s", after, maxsplit=1)[0].split())):
+                owned = True
+            last = (end, owned)
+            if owned:
+                known.add(key)
     return known
+
+
+def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
+    """Whether a title is one of the known ones, or one with words left out, in order."""
+    def within(title: tuple[str, ...]) -> bool:
+        rest = iter(title)
+        return all(word in rest for word in key)
+    return any(within(title) for title in known)
+
+
+def _phrase_pattern(phrase: str) -> re.Pattern[str]:
+    return re.compile(r"(?<!\w)" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"(?!\w)", re.I)
+
+
+def _named(phrase: str, rows: list[str]) -> bool:
+    """Whether the sources, given as their lines as the title check reads them, write this title word for word, in
+    any case, as anyone's."""
+    pattern = _phrase_pattern(phrase)
+    return any(pattern.search(row) for row in rows)
+
+
+def _sentence_words(text: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"[\w'+]+", without_citations(text).lower().replace("’", "'")))
+
+
+def _source_sentences(sources: str) -> set[tuple[str, ...]]:
+    return {_sentence_words(said) for row in sources.splitlines() for said in SENTENCE_END.split(_title_line(row))}
+
+
+class _Sentences:
+    """A line's sentences, split once, each compared with the sources' the first time it's asked about, so a long line
+    costs no more per title than a short one (#369)."""
+
+    def __init__(self, text: str, said: set[tuple[str, ...]]) -> None:
+        self.text = text
+        self.said = said
+        self.begins: list[int] = []
+        self.ends: list[int] = []
+        begin = 0
+        for match in SENTENCE_END.finditer(text):
+            self.begins.append(begin)
+            self.ends.append(match.start())
+            begin = match.end()
+        self.begins.append(begin)
+        self.ends.append(len(text))
+        self.copied: dict[int, bool] = {}
+
+    def copied_at(self, place: int) -> bool:
+        """Whether the sentence holding a place in the text says word for word what a sentence of the sources says."""
+        i = max(bisect.bisect_right(self.begins, place) - 1, 0)
+        if i not in self.copied:
+            sentence = _sentence_words(self.text[self.begins[i]:self.ends[i]])
+            self.copied[i] = bool(sentence) and sentence in self.said
+        return self.copied[i]
 
 
 def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kind: str = "resume", target: str = "") -> list[str]:
@@ -1400,11 +1899,14 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
     headline = {_title_key(_title_line(str(title)).split()) for title in approved}
     role = _title_key(_title_line(target).split()) if target.strip() else None
     errors: list[str] = []
+    given: set[str] = set()
     # A heading the sources write as it is, such as the name line or "## Experience", claims nothing new. A resume's
     # role headings are compared with the record whole, by check_resume_structure. Any other heading is a claim (#282).
     sourced = {row.strip() for row in sources.splitlines() if row.strip().startswith("#")}
     said = _source_sentences(sources)
-    stated: dict[str, bool] = {}
+    held: dict[tuple[tuple[str, ...], bool], bool] = {}
+    named: dict[str, bool] = {}
+    rows: list[str] | None = None
     for row in body.splitlines():
         row = row.strip()
         if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
@@ -1413,21 +1915,43 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         allowed = known | headline if on_headline else set(known)
         if role and (on_headline or kind in ("letter", "answer")):
             allowed.add(role)
-        line = _title_line(row)
-        for phrase, key, before, start in _title_spans(row):
-            after = line[start + len(phrase):]
-            if phrase.lower() not in stated:
-                stated[phrase.lower()] = _stated(phrase, sources)
-            if (_held(key, allowed) or stated[phrase.lower()] or _copied(row, start, said)
-                    or (_promotes_others(before, after) and _named(phrase, sources))):
+        words = _Words(row)
+        sentences: _Sentences | None = None
+        # Where the next title is looked for in the line as written. Titles come in order, so each search starts where
+        # the last one was found, and the line is read through once however many titles it gives (#369).
+        cursor = 0
+        for phrase, key, before, start, end, several in _claims(words):
+            if (key, on_headline) not in held:
+                held[key, on_headline] = _held(key, allowed)
+            if held[key, on_headline]:
                 continue
-            # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it.
-            written = re.search(r"[\s/.\-‐‑*_`]+".join(re.escape(word) for word in phrase.split()), row, re.I)
+            # A sentence that says word for word what a sentence of the sources says claims nothing they don't: "Staff
+            # Engineer hiring panel: interviewed 30 candidates".
+            sentences = sentences or _Sentences(words.text, said)
+            if sentences.copied_at(start):
+                continue
+            if _promotes_others(before, words.after(end)):
+                if phrase.lower() not in named:
+                    rows = rows if rows is not None else [_title_line(row) for row in sources.splitlines()]
+                    named[phrase.lower()] = _named(phrase, rows)
+                if named[phrase.lower()]:
+                    continue
+            # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it. Once
+            # one isn't found, the rest of the line is quoted as read.
+            written = re.compile(r"[\s/.\-‐‑*_`]+".join(re.escape(word) for word in phrase.split()), re.I).search(row, cursor)
+            cursor = written.start() if written else len(row)
             phrase = written.group(0) if written else phrase
             hint = ", or add it to headline_titles under [guard] in profile/search.toml" if on_headline else ""
+            # Read with the rest of the line, a title is a claim unless the line plainly gives it to someone else, so
+            # the message says how to write either (#352).
+            whose = (f"If they're other people, say how you worked with them, as in worked with the {phrase} or hired "
+                     f"2 {phrase}." if several else
+                     f"If it's someone else's, say whose, as in reported to or worked with the {phrase}. If you held "
+                     f"it, your fact bank has to say so, as in Served as {phrase}.")
             message = (f"{label} gives a title your record doesn't hold: {phrase!r}. Use a title from your role headings, "
-                       f"or one with words left out{hint}.")
-            if message not in errors:
+                       f"or one with words left out{hint}. {whose}")
+            if message not in given:
+                given.add(message)
                 errors.append(message)
     return errors
 
