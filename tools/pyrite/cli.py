@@ -12,7 +12,7 @@ import textwrap
 import threading
 import tomllib
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
@@ -456,19 +456,46 @@ def stop_on_signals() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def _run_task(kind: str) -> None:
-    """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there."""
+def _run_task(kind: str, wait: bool = False) -> None:
+    """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there. With `wait`, as
+    the daily run has, it first waits its turn behind a pan or the other writing run, and a run that can't start is
+    shown on the dashboard as failed, with why, rather than lost without a word (#289)."""
     from . import tasks
 
     with stop_on_signals(), closing(_open_db()) as conn:
+        if wait:
+            why = tasks.not_ready(kind)
+            if not why:
+                try:
+                    still = tasks.wait_turn(conn, kind, say=lambda text: print(text, file=sys.stderr, flush=True))
+                except KeyboardInterrupt:
+                    sys.exit("Stopped while it waited, so nothing ran.")
+                if still:
+                    why = (f"A {still} was still going after {tasks.WAIT_MINUTES} minutes, so the {tasks.LABELS[kind]} "
+                           "didn't start. Run Claude now on the dashboard starts it once that's done.")
+            if why:
+                tasks.record_refusal(conn, kind, why)
+                sys.exit(why)
         try:
             task_id = tasks.begin(conn, kind)
         except ValueError as err:
+            if wait:
+                tasks.record_refusal(conn, kind, str(err))
             sys.exit(str(err))
+        except sqlite3.OperationalError as err:
+            if not store.busy(err):
+                raise
+            # Shown on the dashboard once the write that held it has ended, if it ends within another wait (#291).
+            with suppress(sqlite3.Error):
+                conn.rollback()
+                tasks.record_refusal(conn, kind, store.busy_said())
+            sys.exit(store.busy_said())
         try:
             ok = tasks.run(conn, load_config(), task_id)
         except KeyboardInterrupt:
             sys.exit(tasks.STOPPED)
+        except tasks.Unrecorded as err:
+            sys.exit(str(err))
         print(tasks.result(conn, task_id))
     if not ok:
         sys.exit(1)
@@ -607,7 +634,7 @@ def cmd_sweep(args):
 def cmd_run(args):
     """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
     if not _held(args):
-        _run_task("claude")
+        _run_task("claude", wait=True)
 
 
 @_with_db
@@ -619,7 +646,11 @@ def cmd_task(args, conn):
         sys.exit(f"No run {args.id}. This is the worker the dashboard's buttons start; `pyrite sweep` and `pyrite run` "
                  "start one here.")
     with stop_on_signals():
-        if not tasks.run(conn, load_config(), args.id):
+        try:
+            ok = tasks.run(conn, load_config(), args.id)
+        except tasks.Unrecorded as err:
+            sys.exit(str(err))
+        if not ok:
             sys.exit(1)
 
 
@@ -1750,6 +1781,14 @@ def main(argv=None):
         sys.exit(str(err))  # One line naming the setting to fix says more than a traceback.
     except store.Unusable as err:
         sys.exit(str(err))
+    except sqlite3.OperationalError as err:
+        # Said in a line, rather than a traceback, for what isn't Pyrite's fault: another write that held the database
+        # past the wait, or a disk that filled up (#291).
+        if store.busy(err):
+            sys.exit(store.busy_said())
+        if store.disk_full(err):
+            sys.exit(store.full_said())
+        raise
     except store.JobNotFound as err:
         # Only a number the user typed gets the one-line answer. A JobNotFound from a command
         # they gave no number to is a bug, and its traceback explains it.

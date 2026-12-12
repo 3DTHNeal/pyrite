@@ -608,6 +608,156 @@ class LeavingASection269(Dashboard):
         self.assertEqual(where, "#profile/basics")
 
 
+class TwoTabs303(Dashboard):
+    """A save made from what one tab loaded is refused once another tab has saved over it, and the page says so."""
+
+    def setUp(self):
+        self.js("() => { if (openJobId) closeDrawer(); }")
+
+    def other_tab(self, sql, *args):
+        self.conn.execute(sql, args)
+        self.conn.commit()
+
+    def test_notes_saved_over_another_tabs_are_refused_even_after_the_panel_redraws(self):
+        job = self.job_at("applied")
+        self.open_panel(job)
+        self.js("() => pickDrawerTab('overview')")
+        box = self.page.locator("#drawer textarea[aria-label='Your notes']")
+        box.fill("Mine")
+        self.other_tab("UPDATE jobs SET notes = ? WHERE id = ?", "Another tab's", job)
+        # Saving the next step draws the panel again from the newer copy. That copy isn't what your notes started from.
+        self.page.locator("#drawer input[aria-label='Next step']").fill("Call back")
+        with self.page.expect_response(lambda r: r.url.endswith(f"/api/job/{job}")):
+            self.page.locator("#drawer").get_by_role("button", name="Save", exact=True).click()
+        self.page.wait_for_function("() => document.querySelector('#drawer textarea[aria-label=\"Your notes\"]')?.value === 'Mine'")
+        with self.page.expect_response(lambda r: r.url.endswith("/action")) as answer:
+            self.page.locator("#drawer").get_by_role("button", name="Save notes", exact=True).click()
+        self.assertEqual(answer.value.status, 409)
+        self.page.wait_for_selector("#refresh-error .callout.bad")
+        self.assertIn("another tab", self.page.locator("#refresh-error").text_content())
+        self.assertEqual(self.page.locator("#drawer textarea[aria-label='Your notes']").input_value(), "Mine")
+        self.assertEqual(self.conn.execute("SELECT notes FROM jobs WHERE id = ?", (job,)).fetchone()[0], "Another tab's")
+
+    def test_an_edit_over_another_tabs_is_refused_in_the_form(self):
+        job = self.job_at("new")
+        self.open_panel(job)
+        self.page.locator("#drawer details.more summary").click()
+        self.page.locator("#drawer").get_by_role("button", name="Edit", exact=True).click()
+        self.page.locator("#drawer .edit-form input[type=date]").fill("2031-01-31")
+        self.other_tab("UPDATE jobs SET closes_on = '2031-02-28' WHERE id = ?", job)
+        self.page.locator("#drawer .edit-form").get_by_role("button", name="Save changes").click()
+        self.page.wait_for_function("() => /another tab/.test(document.querySelector('#drawer .edit-form .error')?.textContent || '')")
+        self.assertEqual(self.conn.execute("SELECT closes_on FROM jobs WHERE id = ?", (job,)).fetchone()[0], "2031-02-28")
+
+    def test_offer_terms_saved_over_another_tabs_are_refused_with_a_message(self):
+        job = self.job_at("offer")
+        self.page.evaluate("() => { location.hash = '#pipeline/offer'; }")
+        card = self.page.locator(f".offer-card[data-offer='{job}']")
+        card.wait_for()
+        opener = card.locator("[data-open=terms]")
+        if opener.count():
+            opener.click()
+        card.locator("input[aria-label^='Bonus from']").fill("A signing bonus")
+        self.other_tab("UPDATE jobs SET offer_terms = ? WHERE id = ?", json.dumps({"base": 170000, "per": "year", "currency": "USD"}), job)
+        with self.page.expect_response(lambda r: r.url.endswith("/action")) as answer:
+            card.get_by_role("button", name="Save terms").click()
+        self.assertEqual(answer.value.status, 409)
+        self.page.wait_for_function("() => /another tab/.test(document.getElementById('toast').textContent)")
+        self.assertEqual(json.loads(self.conn.execute("SELECT offer_terms FROM jobs WHERE id = ?", (job,)).fetchone()[0])["base"], 170000)
+
+
+class Edges304(Dashboard):
+    """Rough edges from the full QA pass of 2026-12-11."""
+
+    def setUp(self):
+        self.js("() => { if (openJobId) closeDrawer(); document.getElementById('toast').hidden = true; }")
+
+    def go(self, address):
+        self.page.evaluate("(a) => { document.getElementById('toast').hidden = true; location.hash = a; }", address)
+        self.page.wait_for_timeout(400)
+        return self.js("() => [location.hash, document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent]")
+
+    def test_saving_notes_keeps_a_half_filled_add_a_round(self):
+        job = self.job_at("interviewing")
+        self.open_panel(job)
+        self.js("() => pickDrawerTab('overview')")
+        self.page.locator("#drawer details.add-round summary").click()
+        self.page.locator("#drawer input[aria-label=\"Round's day\"]").fill("2031-03-04")
+        self.page.locator("#drawer input[aria-label=\"Round's time (optional)\"]").fill("14:30")
+        kind = self.page.locator("#drawer select[aria-label='Kind of round']")
+        picked = kind.locator("option").nth(1).get_attribute("value")
+        kind.select_option(picked)
+        self.page.locator("#drawer input[aria-label=\"Who it's with\"]").fill("The hiring manager")
+        self.page.locator("#drawer textarea[aria-label='Your notes']").fill("Bring the demo board")
+        with self.page.expect_response(lambda r: r.url.endswith(f"/api/job/{job}")):
+            self.page.locator("#drawer").get_by_role("button", name="Save notes", exact=True).click()
+        self.page.wait_for_function("() => document.querySelector('#drawer .part-status')?.textContent === ''")
+        kept = self.js("""() => [document.querySelector('#drawer details.add-round').open,
+          ...["Round's day", "Round's time (optional)", "Kind of round", "Who it's with"].map((label) =>
+            document.querySelector(`#drawer [aria-label="${label}"]`).value)]""")
+        self.assertEqual(kept, [True, "2031-03-04", "14:30", picked, "The hiring manager"])
+        # Once the round is added, the form starts empty again.
+        with self.page.expect_response(lambda r: r.url.endswith(f"/api/job/{job}")):
+            self.page.locator("#drawer").get_by_role("button", name="Add round").click()
+        box = "(label) => document.querySelector(`#drawer [aria-label=\"${label}\"]`).value"
+        self.page.wait_for_function(f"(label) => ({box})(label) === ''", arg="Round's day")
+        self.assertEqual(self.js(box, "Who it's with"), "")
+        self.conn.execute("DELETE FROM rounds WHERE job_id = ?", (job,))
+        self.conn.commit()
+
+    def test_searches_ignore_accents_and_case(self):
+        found = self.js("""() => {
+          const prospect = state.jobs.find((j) => j.status === 'new');
+          const closed = state.jobs.find((j) => CLOSED_LABELS[j.status]);
+          const was = [prospect.company, closed.company];
+          prospect.company = 'Crème Robotics';
+          closed.company = 'Societe Fictive';
+          const rows = (box, query, render, table) => { $(box).value = query; render();
+            return [...document.querySelectorAll(`#${table} tr[data-id]`)].map((tr) => Number(tr.dataset.id)); };
+          const seen = [rows('radar-search', 'creme', renderRadar, 'radar').includes(prospect.id),
+                        rows('radar-search', 'CRÈME', renderRadar, 'radar').includes(prospect.id),
+                        rows('archive-search', 'société', renderArchive, 'archive').includes(closed.id)];
+          $('radar-search').value = ''; $('archive-search').value = '';
+          [prospect.company, closed.company] = was;
+          renderRadar(); renderArchive();
+          return [...seen,
+            paletteMatch([{ kind: 'Job', label: 'Crème Robotics: Firmware Lead', where: 'Prospect' }], 'creme').length,
+            paletteMatch([{ kind: 'Job', label: 'Ångström Instruments', where: 'Prospect' }], 'angs').length,
+            matchesLocal({ key: 'x', name: 'Cañon Vista city tax', state_name: '', where: '', note: '', state: '' }, localWords('canon vista'))]; }""")
+        self.assertEqual(found, [True, True, True, 1, 1, True])
+
+    def test_an_address_naming_no_stage_or_no_job_says_so(self):
+        found = self.go("#pipeline/nope")
+        self.assertEqual(found[0], "#pipeline")
+        self.assertIn("nope", found[1])
+        self.assertEqual(self.go("#pipeline/ready"), ["#pipeline/ready", ""])
+        self.go("#todo")
+        found = self.go("#job-99999")
+        self.assertNotIn("job-99999", found[0])
+        self.assertIn("99999", found[1])
+
+    def test_a_long_word_in_a_name_never_pushes_close_off_the_panel(self):
+        job = self.job_at("new")
+        title, company = self.conn.execute("SELECT title, company FROM jobs WHERE id = ?", (job,)).fetchone()
+        self.conn.execute("UPDATE jobs SET title = ?, company = ? WHERE id = ?", ("W" * 200, "M" * 200, job))
+        self.conn.commit()
+        try:
+            for width in (1440, 375):
+                with self.subTest(width=width):
+                    self.page.set_viewport_size({"width": width, "height": 900})
+                    self.open_panel(job)
+                    edges = self.js("""() => { const d = document.getElementById('drawer').getBoundingClientRect();
+                      const close = [...document.querySelectorAll('#drawer .drawer-head button')].find((b) => b.textContent === 'Close');
+                      const c = close.getBoundingClientRect();
+                      return [c.right <= d.right + 1 && c.left >= d.left - 1, c.right <= window.innerWidth + 1]; }""")
+                    self.js("() => closeDrawer()")
+                    self.assertEqual(edges, [True, True])
+        finally:
+            self.page.set_viewport_size({"width": 1440, "height": 900})
+            self.conn.execute("UPDATE jobs SET title = ?, company = ? WHERE id = ?", (title, company, job))
+            self.conn.commit()
+
+
 class Server156(Base):
     def test_sources_carry_their_failure_in_words(self):
         state = mock.patch.object(discover, "watched_status", return_value=[

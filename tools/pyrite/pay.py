@@ -49,9 +49,10 @@ _ENTRY = re.compile(
     r"\b(?:entry[\s-]*level|junior|jr\.?|intern(?:ship)?|new[\s-]*grad(?:uate)?|early[\s-]*career|apprentice(?:ship)?)(?!\w)", re.I)
 
 _AMOUNT = r"((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?([kKmM](?![a-zA-Z]))?"
-# The first amount, then optionally a second after a dash, "to" or anything a bad decode made of a dash.
+# The first amount, with its period if it has one ("$45/hr - $60/hr"), then optionally a second after a dash, "to" or
+# anything a bad decode made of a dash.
 _RANGE = re.compile(
-    rf"(?<![A-Za-z])([A-Z]{{1,2}})?([$€£])\s?{_AMOUNT}"
+    rf"(?<![A-Za-z])([A-Z]{{1,2}})?([$€£])\s?{_AMOUNT}(?i:\s*/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b)?"
     rf"(?:\s*(?:-|–|—|�|to|and)\s*(?:[A-Z]{{1,2}})?[$€£]?\s?{_AMOUNT})?"
 )
 _DOT_THOUSANDS = re.compile(r"\d{1,3}\.\d{3}")
@@ -120,9 +121,11 @@ def _period(text: str, start: int, end: int) -> str | None:
     """The period written with the range: the first one just after it, else the last one just before it, each within
     its own clause. Another figure's period, later in the text, isn't this one's."""
     after = _CLAUSE.split(text[end:end + 40], maxsplit=1)[0]
-    hits = [(m.start(), per) for per, pattern in _PERIODS.items() if (m := pattern.search(after))]
-    if hits:
-        return min(hits)[1]
+    # The range itself may hold its period, after its first figure: "$45/hr - $60/hr", or "$4,000/mo" alone.
+    for words in (after, text[start:end]):
+        hits = [(m.start(), per) for per, pattern in _PERIODS.items() if (m := pattern.search(words))]
+        if hits:
+            return min(hits)[1]
     before = re.split(r"[;\n]|\.\s", text[:start])[-1]
     hits = [(m.start(), per) for per, pattern in _PERIODS.items() for m in list(pattern.finditer(before))[-1:]]
     return max(hits)[1] if hits else None

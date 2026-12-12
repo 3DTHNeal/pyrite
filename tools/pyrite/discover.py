@@ -58,6 +58,9 @@ NOT_SENT = ("new", "shortlisted", "needs_fix", "ready")
 BACK_UP = "The posting is back up"
 # Jobs the sweep closes when their posting comes down, and puts back as they were if it comes back.
 CLOSED_BY_SWEEP = ("new", "shortlisted", "needs_fix")
+# When pans began judging places by name alone because the Census list that measures miles from home was missing. The
+# postings they left out for their place are judged again once it's here.
+PLACES_MISSING_SINCE = "places_missing_since"
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
 # "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours.
@@ -575,6 +578,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     try:
         if fresh:
             conn.execute("DELETE FROM rejected")
+        _places_measured(conn, unmeasured, started)
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
         rescored = rescore_if_outdated(conn, cfg)
@@ -673,6 +677,22 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         raise
 
 
+def _places_measured(conn, unmeasured: str | None, started: str) -> None:
+    """While the Census list is missing, places are judged by name alone, so a posting a few miles from home can be left
+    out for its place. Once the list is here, those left out since it went missing that name a town and its state are
+    forgotten, so this pan reads them again and measures them."""
+    since = get_meta(conn, PLACES_MISSING_SINCE)
+    if unmeasured:
+        if not since:
+            set_meta(conn, PLACES_MISSING_SINCE, started)
+    elif since:
+        for row in conn.execute("SELECT source_key, source_id, location FROM rejected WHERE reason = 'location' AND ts >= ?",
+                                (since,)).fetchall():
+            if nearby.towns_and_states(row["location"] or ""):
+                conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (row["source_key"], row["source_id"]))
+        conn.execute("DELETE FROM meta WHERE key = ?", (PLACES_MISSING_SINCE,))
+
+
 def ghost_after_days(cfg: dict[str, Any]) -> int:
     return cfg["run"].get("ghost_after_down_days", DEFAULT_GHOST_AFTER_DOWN_DAYS)
 
@@ -712,7 +732,8 @@ def settle_expired(conn, today: date | None = None) -> list[int]:
     marks = ",".join("?" * len(NOT_SENT))
     passed = []
     for job in conn.execute(f"SELECT * FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL", NOT_SENT).fetchall():
-        info = deadline.for_job(job["description"] or "", ROOT / job["app_folder"] if job["app_folder"] else None, today, job["closes_on"])
+        info = deadline.for_job(job["description"] or "", ROOT / job["app_folder"] if job["app_folder"] else None, today, job["closes_on"],
+                                job["location"] or "")
         if not deadline.expired(info):
             continue
         if conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?",
@@ -725,11 +746,11 @@ def settle_expired(conn, today: date | None = None) -> list[int]:
     return passed
 
 
-def gate(description: str, today: date | None = None) -> str:
+def gate(description: str, today: date | None = None, place: str = "") -> str:
     """Why a posting that passed the filters still isn't worth storing: "expired" when its own firm deadline has gone by,
     or nothing. Only a new posting is held to this. A rescore mustn't drop a job for a date: the sweep passes on those
-    instead, so their record stays."""
-    return "expired" if deadline.expired(deadline.for_job(description, None, today or date.today())) else ""
+    instead, so their record stays. `place` is where the job is, which says how it writes a date in numbers."""
+    return "expired" if deadline.expired(deadline.for_job(description, None, today or date.today(), place=place)) else ""
 
 
 def _ghosted_by_sweep(conn, job_id: int) -> bool:
@@ -776,6 +797,10 @@ def _save_result(conn, result, cfg, started, stats):
         conn.execute("UPDATE jobs SET last_seen = ? WHERE source_key = ? AND source_id = ?", (ts, key, source_id))
     _note_redates(conn, result, cfg, ts, stats)
 
+    # A job you added is linked to the board's listing in its own city before any other, wherever that comes in the list.
+    for posting in result["postings"]:
+        if _job_id_for_listing(conn, key, posting.source_id) is None:
+            _attach_to_existing(conn, posting, ts, key, cfg)
     for posting in result["postings"]:
         _ingest(conn, posting, cfg, stats, ts, key, started, baseline)
 
@@ -1015,13 +1040,21 @@ def _requisition_twin(conn, key: str, posting):
 _ADDED_AND_OVER = "source_key IN ('seed', 'manual') AND status NOT IN (" + ",".join(f"'{status}'" for status in ACTIVE) + ")"
 
 
-def _attach_to_existing(conn, posting, ts, key, cfg) -> bool:
-    """If you already added this job by hand and it's still in play, link it up rather than listing it twice."""
+def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None) -> bool:
+    """If you already added this job by hand and it's still in play, link it up rather than listing it twice.
+
+    The same title in another city is another opening, so where both name a town, the posting is linked only to a job
+    in the same one, whatever the filters make of it, since you chose that job. Where either names none, as for a job
+    added without its place or a remote listing, it's linked only once it has passed the filters (`passes`). With
+    `passes` None, only a match by town links, which is how a board's listing in the job's own city is linked first."""
     for row in conn.execute(
         f"SELECT * FROM jobs WHERE company = ? AND source_key IN ('seed', 'manual') AND status IN ({','.join('?' * len(ACTIVE))})",
         (posting.company, *ACTIVE),
     ).fetchall():
         if norm_title(row["title"]) != norm_title(posting.title):
+            continue
+        placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
+        if not (nearby.same_town(row["location"], posting.location) if placed else passes):
             continue
         posted = row["posted_at"] or posting.posted_at
         conn.execute(
@@ -1055,24 +1088,39 @@ def _exact_twin(conn, posting, fingerprint: str):
 
 
 def _near_twin(conn, posting, started: str):
-    """Reposts often come back lightly edited. A job that's still listed doesn't count, since two live ones may be two openings."""
+    """Reposts often come back lightly edited. A job that's still listed doesn't count, since two live ones may be two
+    openings: one this pan has seen, or one on a board this pan hasn't read yet."""
     if not posting.description.strip():
         return None
     for row in conn.execute(
         f"SELECT * FROM jobs WHERE company = ? AND last_seen < ? AND description != '' AND NOT ({_ADDED_AND_OVER})",
         (posting.company, started),
     ).fetchall():
-        if norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, row["description"]):
+        if (norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, row["description"])
+                and not _still_listed(conn, row, started)):
             return row
     return None
 
 
+def _still_listed(conn, job, started: str) -> bool:
+    """Whether a job's listing is up as far as anyone knows: this pan has seen it, or its posting isn't marked down and
+    its board hasn't been read since a pan last saw it, as when that board's turn in this pan hasn't come yet or the
+    board couldn't be read. A job in this state that turns up under another listing, on its board or another, is
+    listed twice, not reposted."""
+    if job["last_seen"] >= started:
+        return True
+    if job["posting_closed_at"]:
+        return False
+    board = conn.execute("SELECT last_ok FROM source_status WHERE source_key = ?", (job["source_key"],)).fetchone()
+    return bool(board and board["last_ok"]) and board["last_ok"] <= job["last_seen"]
+
+
 def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, started: str, baseline: bool, stats: dict[str, Any]) -> None:
-    """Another listing for a job already tracked: either the same job in another place, or a repost."""
+    """Another listing for a job already tracked: either the same job listed again while it's still up, in another
+    place or the same one, or a repost."""
     record_listing(conn, job["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
     found_together = job["first_seen"] >= started
-    another_place = job["last_seen"] >= started and posting.location != job["location"]
-    if baseline or found_together or another_place:
+    if baseline or found_together or _still_listed(conn, job, started):
         conn.execute("UPDATE jobs SET last_seen = ? WHERE id = ?", (ts, job["id"]))
         return
 
@@ -1119,6 +1167,14 @@ def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     return verdict, quality.rejection(row["title"], row["description"] or "") if verdict.keep else verdict.reason
 
 
+def _unmeasured_place(reason: str, location: str, cfg: dict[str, Any]) -> bool:
+    """Whether a prospect fails only for a town and state that can't be measured yet, since the Census list that
+    measures miles from home is missing. A rescore leaves it as it was: judged by name alone, a town a few miles away
+    would be dropped. A place that names no town, such as "Remote - US", is judged as ever."""
+    return (reason == "location" and bool(nearby.towns_and_states(location or ""))
+            and nearby.unmeasured(cfg.get("location") or {}))
+
+
 def rescore(conn, cfg=None) -> dict[str, Any]:
     """Re-apply the current scoring and filters to prospects: jobs still new, found on a board.
 
@@ -1139,7 +1195,9 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
     ).fetchall()
     for row in rows:
         verdict, reason = judge(row, cfg)
-        if not reason:
+        if _unmeasured_place(reason, row["location"], cfg):
+            kept += 1
+        elif not reason:
             conn.execute(
                 "UPDATE jobs SET score = ?, score_reasons = ?, track = ?, flags = ?, location_kind = ? WHERE id = ?",
                 (verdict.score, json.dumps(verdict.reasons), verdict.track, json.dumps(verdict.flags), verdict.location_kind, row["id"]),
@@ -1186,6 +1244,8 @@ def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')").fetchall():
         found["total"] += 1
         verdict, reason = judge(row, cfg)
+        if _unmeasured_place(reason, row["location"], cfg):
+            continue
         if reason:
             found["held" if acted_on(conn, row) else "dropped"] += 1
         elif (verdict.score, verdict.track, verdict.location_kind) != (row["score"], row["track"], row["location_kind"]):
@@ -1256,13 +1316,13 @@ def rescore_summary(result: dict[str, Any], names: int = 10) -> str:
 def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
     if _job_id_for_listing(conn, key, posting.source_id) is not None:
         return
-    if _attach_to_existing(conn, posting, ts, key, cfg):
-        return
 
     verdict = scoring.evaluate(posting.title, posting.location, posting.workplace, posting.description, cfg, posting.company)
     # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
     # be one too late to apply for.
-    reason = (quality.rejection(posting.title, posting.description) or gate(posting.description)) if verdict.keep else verdict.reason
+    reason = (quality.rejection(posting.title, posting.description) or gate(posting.description, place=posting.location)) if verdict.keep else verdict.reason
+    if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason):
+        return
     if reason:
         stats["rejected"][reason] = stats["rejected"].get(reason, 0) + 1
         conn.execute(

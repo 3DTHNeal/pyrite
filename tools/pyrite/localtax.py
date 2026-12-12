@@ -110,7 +110,7 @@ def prompt(place: str, today: str) -> str:
 
 def vet(answer: str, seen: set[str]) -> dict[str, Any]:
     """Keep the taxes that cite a page this run came across and that Pyrite can use as a rate over a threshold."""
-    data = outlook._json(answer)
+    data = outlook._json(answer, "list of local taxes")
     sources, unconfirmed = outlook.vetted_sources(data, seen)
     numbers: dict[int, int] = {}
     kept: list[dict[str, Any]] = []

@@ -8,7 +8,8 @@ import json
 import os
 import sqlite3
 import sys
-from datetime import UTC, datetime
+import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import backup, claude_code, discover, doctor, launch, mail, notices, store, words
@@ -25,6 +26,13 @@ WRITERS = (CLAUDE, TAILOR)  # both write drafts, so they take turns
 # for a whole job would let a long tailoring job look dead while it still writes, and a second writer start beside it.
 STEP_MINUTES = claude_code.ASK_MINUTES + 10
 STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES}
+# How long `pyrite run`, as the daily run's timer starts it, waits for a pan or a tailoring batch before it gives up for
+# the day, and how often it looks. A pan takes minutes; a long tailoring batch can take an hour or more.
+WAIT_MINUTES = 120
+WAIT_SECONDS = 30
+# How long it waits for today's pan to start when one looks due, as when the two timers catch up together after the
+# computer was asleep and the pan's random delay puts it after the run's. Then it goes ahead without it.
+PAN_GRACE_MINUTES = 15
 DIED = "The run stopped without finishing."
 STOPPED = "The run was stopped before it finished, and so was the Claude run it had going."
 
@@ -199,6 +207,80 @@ def refusal(conn, kind: str) -> str | None:
     return None
 
 
+def in_the_way(conn, kind: str) -> str | None:
+    """What the daily run waits for before it starts, by its label: the other writing run, since the two take turns,
+    or a pan, so the run judges this morning's postings rather than yesterday's, as after a late wake when the two
+    timers start together. A pan the timer started counts too."""
+    if kind not in WRITERS:
+        return None
+    running = {name for name, run in latest(conn).items() if run["state"] == "running"}
+    for other in WRITERS:
+        if other != kind and other in running:
+            return LABELS[other]
+    if SWEEP in running or _scheduled_sweep_running(conn):
+        return LABELS[SWEEP]
+    return None
+
+
+def pan_due(conn, moment: datetime | None = None) -> bool:
+    """Whether today's pan looks yet to come: a pan started on one of the last three days, none has started today,
+    and it's past the time of day the earliest of those started. A run started by hand in the night, before the
+    pan's time, doesn't wait for it."""
+    moment = (moment or datetime.now(UTC)).astimezone()
+    starts = []
+    for (started,) in conn.execute("SELECT started_at FROM (SELECT started_at FROM tasks WHERE kind = ? ORDER BY id DESC "
+                                   "LIMIT 20) UNION ALL SELECT started_at FROM (SELECT started_at FROM runs ORDER BY id "
+                                   "DESC LIMIT 20)", (SWEEP,)):
+        try:
+            at = datetime.fromisoformat(started)
+        except (TypeError, ValueError):
+            continue
+        at = (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone()
+        if moment - timedelta(days=3) <= at <= moment:
+            starts.append(at)
+    if not starts or any(at.date() == moment.date() for at in starts):
+        return False
+    return moment.time() >= min(at.time() for at in starts)
+
+
+def wait_turn(conn, kind: str, say=print) -> str | None:
+    """Wait, for WAIT_MINUTES at most, while a run this one waits for is going, and for PAN_GRACE_MINUTES at most for
+    a pan that looks due to start. None once nothing's in the way, or the label of what was still going when the time
+    ran out."""
+    begun = time.monotonic()
+    told = None
+    while True:
+        other = in_the_way(conn, kind)
+        waited = time.monotonic() - begun
+        if other is None and kind in WRITERS and waited < 60 * PAN_GRACE_MINUTES and pan_due(conn):
+            if told != "due":
+                say(f"Today's pan hasn't started yet, so the {LABELS[kind]} waits up to {PAN_GRACE_MINUTES} minutes "
+                    "for it, to judge this morning's postings.")
+                told = "due"
+            time.sleep(WAIT_SECONDS)
+            continue
+        if other is None:
+            return None
+        if waited >= 60 * WAIT_MINUTES:
+            return other
+        if other != told:
+            say(f"A {other} is going, so the {LABELS[kind]} waits for it to finish, for up to {WAIT_MINUTES} minutes.")
+            told = other
+        time.sleep(WAIT_SECONDS)
+
+
+def record_refusal(conn, kind: str, why: str) -> None:
+    """Show a run that couldn't start as one that failed, saying why, so a scheduled run that didn't happen isn't
+    missed. Not while one of its kind is going, which the record would hide, and never in the demo."""
+    if IS_EXAMPLE or kind not in LABELS or latest(conn).get(kind, {}).get("state") == "running":
+        return
+    ts = now()
+    conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES (?, ?, ?, ?, 0, ?)",
+                 (kind, ts, ts, ts, why[:1500]))
+    conn.commit()
+    notices.after_task(conn, _config(), kind, ok=False)  # As for a run that failed, if you've asked to be told.
+
+
 def begin(conn, kind: str) -> int:
     """Claim the run, so a double click can't start two."""
     conn.commit()
@@ -267,14 +349,29 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     return f"{said} {mail.summary(result)}"
 
 
+class Unrecorded(RuntimeError):
+    """A run that failed and couldn't record why, since the database stayed busy or the disk was full. `str()` says
+    what happened. The dashboard shows the run as stopped once its process has ended."""
+
+
+def _why(err: Exception) -> str:
+    """What a run that failed says it stopped for: in plain words for a busy database or a full disk (#291)."""
+    if store.busy(err):
+        return store.busy_said()
+    if store.disk_full(err):
+        return store.full_said()
+    return f"{err}" if str(err) else type(err).__name__
+
+
 def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
-    """Do the work of a claimed run, in this process. Returns whether it worked."""
+    """Do the work of a claimed run, in this process. Returns whether it worked. Raises Unrecorded for one that failed
+    and couldn't say so in its row."""
     kind = conn.execute("SELECT kind FROM tasks WHERE id = ?", (task_id,)).fetchone()["kind"]
-    # So it's told from one that died, and from a process that took its id after.
-    conn.execute("UPDATE tasks SET pid = ?, pid_started = ? WHERE id = ?",
-                 (os.getpid(), launch.process_started(os.getpid()), task_id))
-    conn.commit()
     try:
+        # So it's told from one that died, and from a process that took its id after.
+        conn.execute("UPDATE tasks SET pid = ?, pid_started = ? WHERE id = ?",
+                     (os.getpid(), launch.process_started(os.getpid()), task_id))
+        conn.commit()
         if kind == SWEEP:
             said = _sweep(conn, cfg, task_id)
         else:
@@ -285,8 +382,15 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
     except Exception as err:  # Anything uncaught would leave the dashboard saying "running" until it went stale.
         conn.rollback()
         problem = getattr(err, "problem", None)  # one the dashboard offers a way past, such as daily.ProfileChanged
-        _finish(conn, task_id, False, f"{err}" if str(err) else type(err).__name__, problem if isinstance(problem, dict) else None)
-        notices.after_task(conn, cfg, kind, ok=False)
+        said = _why(err)
+        try:
+            _finish(conn, task_id, False, said, problem if isinstance(problem, dict) else None)
+            notices.after_task(conn, cfg, kind, ok=False)
+        except sqlite3.OperationalError as again:
+            if not (store.busy(again) or store.disk_full(again)):
+                raise
+            raise Unrecorded(f"{said} The database couldn't take a note of that either, so the dashboard shows the "
+                             f"{LABELS.get(kind, kind)} as stopped once this has ended.") from err
         return False
     except (KeyboardInterrupt, SystemExit):  # Stopped, by Ctrl+C or a signal: run_process has ended Claude already.
         conn.rollback()

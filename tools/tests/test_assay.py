@@ -234,6 +234,16 @@ class FactChecker(unittest.TestCase):
                                       "Acme", "Staff Engineer, Kubernetes and Terraform")
         self.assertTrue(any("Kubernetes, Terraform" in e for e in errors), errors)
 
+    def test_the_job_title_is_set_aside_only_on_a_resumes_headline(self):
+        # The posting's title may head a resume, as what it's applying for. In a bullet its terms need a source (#286).
+        title = "Firmware Engineer - Kubernetes"
+        errors, _ = checks.check_text(RESUME + "\n- Firmware Engineer - Kubernetes migration for the fleet.\n", "resume", CFG,
+                                      SOURCES, "Acme", title)
+        self.assertTrue(any("Kubernetes" in e for e in errors), errors)
+        headline = RESUME.replace("= Principal Firmware Engineer |", f"= {title} |")
+        self.assertNotEqual(headline, RESUME)
+        self.assertEqual(checks.check_text(headline, "resume", CFG, SOURCES, "Acme", title)[0], [])
+
     def test_invented_skill_that_opens_a_bullet_is_blocked(self):
         self.assertTrue(any("FreeBSD" in e for e in resume_errors(RESUME + "\n- FreeBSD kernel work for the fleet.\n")))
         posting = "We run everything on Kubernetes and Terraform. You will lead the 3D Gives Back program."
@@ -493,6 +503,9 @@ class BriefChecker(unittest.TestCase):
         self.assertTrue(any("confidential term" in e for e in self.check(f"\n- Bring up {CONFIDENTIAL}.\n")[0]))
         self.assertTrue(any("unsupported claim" in e for e in self.check("\n- Say you led ISO 26262 certification.\n")[0]))
         self.assertEqual(self.check("\n- Say plainly: I have not worked under ISO 26262.\n", "ISO 26262 experience")[0], [])
+        self.assertEqual(self.check("\n- Say plainly: I have not worked under ISO 26262.\n")[0], [])
+        # A denial's numbers still need a source (#284).
+        self.assertTrue(any("400" in e for e in self.check("\n- Say: I never reproduced fewer than 400 field failures.\n")[0]))
 
     def test_numbers_must_come_from_the_fact_bank_or_the_posting(self):
         self.assertTrue(any("numbers" in e for e in self.check("\n- They ask for 11 years of firmware.\n")[0]))
@@ -982,6 +995,34 @@ class LeftoverDocuments(ClaudeRun):
         report = pipeline.finish_job(self.conn, CFG, self.job)
         self.assertTrue(report["ok"], report["errors"])
         self.assertFalse([name for name in report["checked"] if "Cover_Letter" in name])
+
+    def test_a_document_built_under_an_old_name_is_never_sealed(self):
+        # After the company or the candidate's name changes, finish builds under the new name and nothing rebuilds or
+        # checks a file left under the old one, so it blocks until it's deleted (#316).
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*LETTER_ROLE, self.job))
+        shutil.copy(MODEL / "resume.md", self.folder / "resume.md")
+        shutil.copy(MODEL / "cover-letter.md", self.folder / "cover-letter.md")
+        for path in MODEL.glob("Alex_Rivera_*"):
+            shutil.copy(path, self.folder / path.name)
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        old = sorted(path.name for path in self.folder.glob("Alex_Rivera_*"))
+        self.assertEqual(len(old), 6)
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", ("Acme Robotics Inc", self.job))
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertFalse(report["ok"])
+        self.assertNotIn("checked", report)
+        for name in old:
+            self.assertTrue(any(name in error and "Alex_Rivera_Resume_Acme_Robotics_Inc" in error
+                                or name in error and "Alex_Rivera_Cover_Letter_Acme_Robotics_Inc" in error
+                                for error in report["errors"]), report["errors"])
+        renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex J. Rivera"}}
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", (LETTER_ROLE[0], self.job))
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        report = checks.check_application(self.folder, renamed, *LETTER_ROLE)
+        self.assertTrue(any("Alex_J_Rivera_Resume_Acme_Robotics" in error for error in report["errors"]), report["errors"])
+        # A file of the folder's that isn't a built document, such as a PDF of the posting, is left alone.
+        (self.folder / "posting-saved.pdf").write_bytes(b"%PDF-1.7\n1 0 obj <</Type /Page>> endobj\n")
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
 
 
 if __name__ == "__main__":

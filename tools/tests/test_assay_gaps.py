@@ -120,6 +120,40 @@ class Titles(unittest.TestCase):
         sources = SOURCES + "\n- Served as Acting Firmware Director during the reorganization.\n"
         self.assertEqual(resume_check(line, sources=sources)[0], [])
 
+    def test_a_title_the_sources_give_someone_else_is_not_yours(self):
+        # Only a role heading, the headline, or a title the sources claim for the candidate counts as held (#283).
+        for fact, line in (
+            ("- Hired 4 engineers; 2 promoted to Staff Engineer.", "- Promoted to Staff Engineer at Northbridge Robotics."),
+            ("- Reported to VP of Engineering.", "- VP of Engineering at Northbridge Robotics."),
+            ("- Mentored by Distinguished Engineer Avery Lin.", "- Distinguished Engineer at Northbridge Robotics."),
+            ("- Interviewed candidates for Staff Engineer roles.", "- Staff Engineer at Northbridge Robotics."),
+            ("- Worked with Chief Robotics Officer Avery Lin on 3 robot launches.", "- Chief Robotics Officer for 3 robot launches."),
+            # Found in review of the first version.
+            ("- VP of Engineering approved the bench.", "- VP of Engineering for the robot fleet."),
+            ("- Worked with the firmware team as well as VP of Engineering Lin.", "- VP of Engineering for the robot fleet."),
+            ("- Promoted 2 engineers to Staff Engineer.", "- Staff Engineer for the robot fleet."),
+            ("- My manager, VP of Engineering, approved the bench.", "- VP of Engineering for the robot fleet."),
+        ):
+            with self.subTest(line):
+                errors, _ = resume_check(line, sources=SOURCES + f"\n{fact}\n")
+                self.assertTrue(any("title your record doesn't hold" in error for error in errors), errors)
+
+    def test_a_title_the_sources_claim_for_the_candidate_is_held(self):
+        for fact, line in (
+            ("- Promoted to Staff Engineer at Northbridge Robotics.", "- Staff Engineer for the robot fleet."),
+            ("- I was promoted to Staff Engineer.", "- Promoted to Staff Engineer."),
+            ("- Joined as Staff Engineer and later became Engineering Director.", "- Engineering Director for the robot fleet."),
+            ("- Formerly Staff Engineer on the robot fleet.", "- Staff Engineer on the robot fleet."),
+            ("- Shipped 3 robot launches. Staff Engineer on each.", "- Staff Engineer on 3 robot launches."),
+            ("- Staff engineer focused on motor control.", "- Staff Engineer for the robot fleet."),
+            ("- **Northbridge Robotics,** Staff Engineer, Madison, WI, 2017 – 2020", "- Staff Engineer for the robot fleet."),
+            # Said of someone else, a draft may still say it as the sources do.
+            ("- Hired 4 engineers; 2 promoted to Staff Engineer.", "- Hired 4 engineers; 2 promoted to Staff Engineer."),
+            ("- Reported to VP of Engineering.", "- Reported to VP of Engineering."),
+        ):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line, sources=SOURCES + f"\n{fact}\n")[0], [])
+
     def test_the_heading_source_counts_when_it_is_not_an_approved_source(self):
         line = "- As Lead Firmware Engineer, ran the bench."
         record = "### Northbridge Robotics | Jun 2017 – Oct 2026\n#### Lead Firmware Engineer | Madison, WI | 2017 – 2018\n"
@@ -145,6 +179,20 @@ class Titles(unittest.TestCase):
         self.assertNotEqual(letter, LETTER)
         errors, _ = letter_check(letter)
         self.assertTrue(any("Senior Principal Firmware Engineer" in error for error in errors), errors)
+
+    def test_a_level_after_a_title_is_part_of_it(self):
+        # "Principal Firmware Engineer III" claims a level the record doesn't hold (#286).
+        letter = LETTER.replace(OPENING, f"{OPENING} I was Principal Firmware Engineer III at Northbridge Robotics.")
+        self.assertNotEqual(letter, LETTER)
+        errors, _ = letter_check(letter)
+        self.assertTrue(any("'Principal Firmware Engineer III'" in error for error in errors), errors)
+        for line in ("- Principal Firmware Engineer II at Northbridge Robotics.", "- Served as senior firmware engineer IV."):
+            with self.subTest(line):
+                self.assertTrue(resume_check(line)[0])
+        # The posting's own title, levels and all, may be named in a letter, and a pronoun after a title isn't a level.
+        self.assertEqual(letter_check(LETTER.replace(OPENING, "I am applying for the Principal Robotics Software Engineer II role."),
+                                      title="Principal Robotics Software Engineer II")[0], [])
+        self.assertEqual(resume_check("- As Senior Firmware Engineer I wrote motor-control firmware.")[0], [])
 
     def test_a_letter_may_name_the_reader_or_their_people(self):
         for extra in ("Your Staff Engineers would gain a bench like this.", "Their Firmware Directors asked for it."):
@@ -189,18 +237,48 @@ class RoleLines(unittest.TestCase):
         # The employer's dates aren't the role's.
         "**Principal Firmware Engineer**, Madison, WI, Jun 2017 – Oct 2026",
         "**Principal Firmware Engineer**, Aug 2012 – Jun 2017",
+        # Found in review of the first version (#312): any order, any separator, any dash, and no date at all.
+        "Lakeshore Instruments, Principal Firmware Engineer, Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer at Lakeshore Instruments (Aug 2012 – Jun 2017)",
+        "Principal Firmware Engineer, Lakeshore Instruments, Aug 2012 to Jun 2017",
+        "Principal Firmware Engineer, Lakeshore Instruments, Aug 2012 to Jun 2017.",
+        "Principal Firmware Engineer / Lakeshore Instruments / Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer; Lakeshore Instruments; Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer: Lakeshore Instruments: Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer\tLakeshore Instruments\tAug 2012 – Jun 2017",
+        "Principal Firmware Engineer \u2012 Lakeshore Instruments \u2012 Aug 2012 \u2012 Jun 2017",
+        "Principal Firmware Engineer \u2212 Lakeshore Instruments \u2212 Aug 2012 \u2212 Jun 2017",
+        "Principal Firmware Engineer \uff5c Lakeshore Instruments \uff5c Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer, Lakeshore Instruments",
+        "Principal Firmware Engineer at Lakeshore Instruments",
+        "Principal Firmware Engineer, built the test bench, Aug 2012 – Jun 2017",
+        # In a sentence, a title and an employer still have to be one role on record.
+        "As Principal Firmware Engineer at Lakeshore Instruments, I built the test bench.",
+        "- Principal Engineer at Lakeshore, wrote embedded software for industrial instruments.",
     )
     TRUE = (
         "**Principal Firmware Engineer**, Northbridge Robotics, Jan 2023 – Oct 2026",
         "Principal Firmware Engineer · Madison, WI · Jan 2023 – Oct 2026",
         "**Embedded Software Engineer** — Lakeshore Instruments — Aug 2012 – Jun 2017",
         "- Embedded Software Engineer | Milwaukee, WI | Aug 2012 – Jun 2017",
+        "Northbridge Robotics, Principal Firmware Engineer, Jan 2023 – Oct 2026",
+        "Principal Firmware Engineer at Northbridge Robotics (Jan 2023 – Oct 2026)",
+        "Principal Firmware Engineer, Northbridge Robotics, January 2023 to October 2026.",
+        "Embedded Software Engineer / Lakeshore Instruments / Aug 2012 – Jun 2017",
+        "Embedded Software Engineer at Lakeshore Instruments",
+        "Embedded Software Engineer \uff5c Milwaukee, WI \uff5c Aug 2012 \u2212 Jun 2017",
     )
     # Prose with commas and years isn't shaped like a role.
     PROSE = (
         "- Wrote firmware in C++, Python and FreeRTOS, 2017 – 2020.",
         "- Senior Firmware Engineer, then manager, from 2017 on.",
         "- B.S., Computer Engineering, University of Wisconsin–Madison, 2012",
+        "As Senior Firmware Engineer, 2017, I wrote motor-control firmware.",
+        "- As Principal Firmware Engineer at Northbridge Robotics, built a simulation of drive, battery and wheel slip.",
+        "Before Northbridge Robotics, I was an Embedded Software Engineer at Lakeshore Instruments.",
+        "At Northbridge Robotics I wrote firmware as Senior Firmware Engineer, then led the team as Firmware Engineering Manager.",
+        "- Hired 4 Test Engineers at Northbridge Robotics.",
+        "- Scope: a team of 7 firmware and test engineers. Hired 4 engineers, and 2 were promoted.",
     )
 
     def resume_errors(self, line):
@@ -234,6 +312,24 @@ class RoleLines(unittest.TestCase):
             CFG, SOURCES, MASTER, *LETTER_ROLE)["cover-letter.md"]
         self.assertEqual(errors, [])
         self.assertFalse([warning for warning in warnings if "timeline" in warning], warnings)
+
+
+class Denials(unittest.TestCase):
+    """A sentence that denies an unsupported claim is set aside from the claims check, but its numbers still need a
+    source: the fact bank, or the line under "Unsupported" it denies (#284)."""
+
+    def test_a_number_in_a_denial_needs_a_source(self):
+        for line in ("- Never reproduced fewer than 400 field failures in a quarter.",
+                     "- I have not reproduced 400 field failures in simulation."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("not in the fact bank: 400" in error for error in errors), errors)
+
+    def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
+        for line in ("- I have not worked under ISO 26262.",
+                     "- I have not reproduced field failures in simulation, only on the 212-test bench."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
 
 
 class TargetCompany(unittest.TestCase):

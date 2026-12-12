@@ -88,6 +88,29 @@ class Binding(unittest.TestCase):
     def test_headings_contact_years_and_denials_need_no_citation(self):
         self.assertEqual(resume_errors(cite_all(RESUME) + "- I have not worked under ISO 26262.\n- Joined in 2017.\n"), [])
 
+    def test_only_a_year_written_as_one_needs_no_citation(self):
+        # Any number from 1900 to 2100 passed as a year (#286). A count is a count, whatever its value.
+        for line in ("- Ran 2017 automated tests on every merge.", "- Shipped 2023 robots to the fleet.",
+                     "- Cut 2017 defects, in 2020.", "- Wrote firmware for a fleet of 2017 robots.",
+                     "- Grew the test suite to 2017.", "- Cut boot time by 2017 ms."):
+            with self.subTest(line):
+                errors = resume_errors(cite_all(RESUME) + line + "\n")
+                self.assertTrue(any("no fact cited" in e for e in errors), errors)
+        for line in ("- Joined in 2017.", "- Since 2017, wrote motor-control firmware.", "- Wrote firmware from 2017 to 2020.",
+                     "- Wrote firmware 2017 – 2020.", "- Wrote firmware (2017–2020).", "- Wrote firmware between 2017 and 2020.",
+                     "- Wrote firmware in Jun 2017.", "- B.S., Computer Engineering, 2012", "**Senior Firmware Engineer**, 2017 – 2020",
+                     "- Wrote firmware through 2020, then led the team.", "- 2017: joined the firmware team.",
+                     "- Wrote firmware in 2017, 2020 and 2023.", "- In 2017 we shipped the firmware.",
+                     "- Wrote firmware by the end of 2017.", "- Wrote firmware in Jun. 2017 and later."):
+            with self.subTest(line):
+                self.assertEqual(resume_errors(cite_all(RESUME) + line + "\n"), [])
+
+    def test_a_number_in_a_denial_is_still_bound(self):
+        # A denial needs no citation for what it denies, but a fact's number in it does (#284).
+        errors = resume_errors(cite_all(RESUME) + "- Never reproduced fewer than 212 field failures in a quarter.\n")
+        self.assertTrue(any("212" in e and "no fact cited" in e for e in errors), errors)
+        self.assertEqual(resume_errors(cite_all(RESUME) + "- Never reproduced fewer than 212 field failures in a quarter. [#hil-bench]\n"), [])
+
     def test_the_example_draft_cited_passes_and_uncited_does_not(self):
         self.assertEqual(resume_errors(cite_all(RESUME)), [])
         self.assertTrue(resume_errors(RESUME))

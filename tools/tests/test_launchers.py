@@ -247,12 +247,12 @@ class SystemdUnits(unittest.TestCase):
         service = (self.units / "pyrite-sweep.service").read_text(encoding="utf-8")
         self.assertIn("Environment=PATH=%h/.local/bin:", service)
 
-    def test_the_dashboard_it_restarts_itself_is_left_running(self):
-        # Update, Put back and setup start a new dashboard and end the old one, which systemd sees as the unit ending.
-        # Ending the unit must not take the new dashboard with it.
+    def test_the_dashboard_stays_under_systemd_after_it_restarts_itself(self):
+        # Update, Put back and setup replace the dashboard's process with the new one under systemd, rather than start
+        # a separate one, so `systemctl --user stop` and `restart` still reach it and stopping the unit stops it (#314).
         service = (self.units / "pyrite-dashboard.service").read_text(encoding="utf-8")
         self.assertIn("tools/pyrite.py serve", service)
-        self.assertIn("\nKillMode=process\n", service)
+        self.assertNotIn("KillMode", service)
 
 
 if __name__ == "__main__":

@@ -29,16 +29,28 @@ from . import net
 # The most a board's answer may be, unzipped. The biggest boards list thousands of postings in a few megabytes.
 MAX_FEED_BYTES = 50_000_000
 TIMEOUT = 60  # Per socket read, so slow but steady downloads still finish.
-_DOLLARS = r"(?<![A-Za-z])(?:US|CA|C|AU|A|NZ|S|MX|HK|R)?\$\s?"
-_FIGURE = r"\d{2,3}(?:,\d{3})?(?:\.\d+)?\s?[kK]?"
+# The currencies pay.parse reads: dollars of any country, euros and pounds.
+_DOLLARS = r"(?<![A-Za-z])(?:(?:US|CA|C|AU|A|NZ|S|MX|HK|R)?\$|[€£])\s?"
+# A figure: thousands with separators, as "8,000", "160,000" or "60.000", or plain digits, as "45" or "100000". A lone
+# digit with no separator is left out, since "$5 - $9" is a stipend or a price, not pay.
+_FIGURE = r"(?:\d{1,3}(?:,\d{3})+|\d{2,7})(?:\.\d+)?\s?[kK]?"
+# A period written after the first figure as well as the second: "$45/hr - $60/hr".
+_EACH = r"(?i:\s*/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b)?"
 # What a range says after it, kept so pay.parse can read it: the currency, then the period it's paid by.
-_PAID = (r"(?:\s*(?:USD|CAD|AUD|NZD|SGD|MXN|HKD|BRL)\b)?"
+_PAID = (r"(?:\s*(?:USD|CAD|AUD|NZD|SGD|MXN|HKD|BRL|EUR|GBP|CHF)\b)?"
          r"(?i:\s*(?:/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b|(?:per|an|a)\s+(?:year|annum|hour|month|week|day)\b"
          r"|annually|hourly|monthly|weekly|daily))?")
 COMP = re.compile(
-    rf"(?i:between)\s+{_DOLLARS}{_FIGURE}\s+and\s+(?:{_DOLLARS})?{_FIGURE}{_PAID}"
-    rf"|{_DOLLARS}{_FIGURE}\s*(?:-|–|—|to)\s*(?:{_DOLLARS})?{_FIGURE}{_PAID}"
+    rf"(?i:between)\s+{_DOLLARS}{_FIGURE}{_EACH}\s+and\s+(?:{_DOLLARS})?{_FIGURE}{_PAID}"
+    rf"|{_DOLLARS}{_FIGURE}{_EACH}\s*(?:-|–|—|to)\s*(?:{_DOLLARS})?{_FIGURE}{_PAID}"
 )
+# The period a range says it's paid by, within the range.
+_PERIOD = re.compile(r"(?i)/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b|\b(?:per|an|a)\s+(?:year|annum|hour|month|week|day)\b"
+                     r"|\b(?:annually|hourly|monthly|weekly|daily)\b")
+_AMOUNTS = re.compile(r"(\d[\d,.]*)\s?([kK]?)")
+# How a currency Lever names is written before its figures, so pay.parse reads it and the dashboard shows it. One with
+# no sign of its own keeps a dollar sign, and pay.parse goes by the code written after the range.
+_SIGNS = {"USD": "$", "EUR": "€", "GBP": "£", "CAD": "CA$", "AUD": "A$", "NZD": "NZ$", "SGD": "S$", "HKD": "HK$", "MXN": "MX$"}
 # A range for something other than base pay, named just before it on its line or just after it.
 _NOT_BASE = re.compile(r"\b(?:sign[\s-]*on|signing|bonus|relocation|stipend|commission|allowance)", re.I)
 _BASE = re.compile(r"\b(?:base|salary|pay|compensation|wage)\b", re.I)
@@ -51,12 +63,15 @@ VOID_TAGS = {"br", "img", "hr", "input", "meta", "link", "area", "base", "col", 
 # Inline styles that hide text from a reader but not from a model. Whitespace and CSS comments are removed first, so
 # "display:\tnone" and "display:/**/none" count. Text too small or faint to read, and text the color of its own
 # background, are judged in _unreadable, since those take numbers and colors rather than one fixed spelling.
+# Each is matched without reaching across the style, so a huge one is read in time.
 HIDING_STYLE = re.compile(
     r"display:none|visibility:(?:hidden|collapse)|(?:^|;)color:transparent"
-    r"|(?:height|width|max-height|max-width):0(?:px)?(?![.\d]).*overflow:hidden|overflow:hidden.*(?:height|width):0(?:px)?(?![.\d])"
     r"|clip(?:-path)?:(?:rect\(0|inset\(50%)|text-indent:-\d{3,}|(?:left|top):-\d{4,}"
-    r"|transform:[^;]*scale(?:x|y|3d)?\((?:0|0?\.0+)[,)]"
 )
+# A box of no height or width hides its text when what overflows it is hidden, whichever is written first.
+ZERO_SIZE = re.compile(r"(?:height|width):0(?:px)?(?![.\d])")
+# Shrunk to nothing, read within the one declaration.
+SCALED_AWAY = re.compile(r"scale(?:x|y|3d)?\((?:0|0?\.0+)[,)]")
 # Below these no one reads the text, though a model still does. font-size:0.9em and opacity:0.5 stay visible.
 TINY_FONT = {"px": 2, "pt": 1.5, "em": 0.15, "rem": 0.15, "%": 15}
 FAINT_OPACITY = 0.05
@@ -113,8 +128,8 @@ class _Text(HTMLParser):
         # An old <font color="white"> is white on a posting's white page.
         if tag == "font" and _color(attr.get("color") or "") == NAMED_COLORS["white"]:
             return True
-        style = re.sub(r"/\*.*?\*/|\s+", "", attr.get("style") or "", flags=re.S).lower()
-        return HIDING_STYLE.search(style) is not None or _unreadable(style)
+        style = _without_comments(re.sub(r"\s+", "", attr.get("style") or "")).lower()
+        return HIDING_STYLE.search(style) is not None or _shrunk(style) or _unreadable(style)
 
     def handle_starttag(self, tag, attrs):
         if tag in VOID_TAGS:
@@ -141,6 +156,27 @@ class _Text(HTMLParser):
     def handle_data(self, data):
         if not self.hidden_stack:
             self.parts.append(data)
+
+
+def _without_comments(style: str) -> str:
+    """A style with its CSS comments taken out, in one pass however many there are. One never closed is left in, so
+    whatever follows it is still judged."""
+    kept, at = [], 0
+    while (start := style.find("/*", at)) >= 0:
+        end = style.find("*/", start + 2)
+        if end < 0:
+            break
+        kept.append(style[at:start])
+        at = end + 2
+    kept.append(style[at:])
+    return "".join(kept)
+
+
+def _shrunk(style: str) -> bool:
+    """Whether a style shrinks its text to nothing: a box of no size with its overflow hidden, or scaled to zero."""
+    if "overflow:hidden" in style and ZERO_SIZE.search(style):
+        return True
+    return any(SCALED_AWAY.search(declaration) for declaration in style.split(";") if "transform:" in declaration)
 
 
 def _color(value: str) -> str:
@@ -196,6 +232,29 @@ def _level_words(text: str) -> set[str]:
     return words & LEVEL_WORDS
 
 
+def _figure(digits: str, scale: str) -> float:
+    """A figure as written in a range: "8,000", "60.000" (thousands with dots), "45.50" or "150" with k after it."""
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", digits):
+        digits = digits.replace(".", "")
+    try:
+        return float(digits.replace(",", "")) * (1000 if scale else 1)
+    except ValueError:
+        return 0.0
+
+
+def _unsaid_period(words: str) -> bool:
+    """Whether a range is a few thousand with no period written, as "$2,000 - $5,000": a bonus, an allowance, or a
+    month's pay that says so elsewhere. pay.parse would take it for a year's pay, and a job for one paying too little to
+    bother with. An hourly rate, "$45 - $60", and a year's pay, "$90,000 - $120,000", are read as ever."""
+    if _PERIOD.search(words):
+        return False
+    found = _AMOUNTS.findall(words)
+    # "$150 - $200k" is thousands at both ends, as pay.parse reads it.
+    thousands = any(scale for _digits, scale in found)
+    figures = [_figure(digits, scale or ("k" if thousands and "," not in digits else "")) for digits, scale in found]
+    return len(figures) >= 2 and min(figures) < 10_000 and max(figures) >= 500
+
+
 def find_comp(text: str, title: str = "") -> str:
     """The pay range in a posting's text. Where it lists a band per level ("Senior: $141,380 - $194,390", then
     "Staff: $163,270 - $224,500"), the band whose label names the title's level, else the first range."""
@@ -212,7 +271,8 @@ def find_comp(text: str, title: str = "") -> str:
         return bool(_NOT_BASE.match(text[match.end():match.end() + 20].lstrip(" :-–—("))
                     or (_NOT_BASE.search(clause) and not _BASE.search(clause)))
 
-    kept = [(match, label) for match, label in zip(found, labels, strict=True) if not other_pay(match, label)]
+    kept = [(match, label) for match, label in zip(found, labels, strict=True)
+            if not other_pay(match, label) and not _unsaid_period(match.group(0))]
     if not kept:
         return ""
     wanted = _level_words(title)
@@ -348,7 +408,8 @@ def _lever_pay(salary: dict[str, Any]) -> str:
     interval = str(salary.get("interval") or "").lower()
     per = next((word for word in ("hour", "day", "week", "month") if word in interval), "year")
     currency = str(salary.get("currency") or "USD").upper()
-    return f"${salary['min']:,} - ${salary['max']:,} {currency} per {per}"
+    sign = _SIGNS.get(currency, "$")
+    return f"{sign}{salary['min']:,} - {sign}{salary['max']:,} {currency} per {per}"
 
 
 def fetch_lever(board: str, company: str, eu: bool = False) -> list[Posting]:

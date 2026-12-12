@@ -627,6 +627,8 @@ def save_rule(body: dict[str, Any]) -> dict[str, Any]:
 KIND = "worksearch"
 TIME_LIMIT_MINUTES = 10
 HEADINGS = ("The weekly rule", "What counts", "Records to keep", "Registering for work", "Exceptions")
+# What a failed lookup calls its answer.
+WHAT = "work search rule"
 
 
 def research_path() -> Path:
@@ -714,8 +716,8 @@ def prompt(state: str, today: str) -> str:
 
 def vet(answer: str, seen: set[str]) -> dict[str, Any]:
     """Keep the rule and the points that cite a page this run came across, in a shape Pyrite can use."""
-    data = outlook._json(answer)
-    sections, kept, dropped = outlook.vet(answer, seen, HEADINGS)
+    data = outlook._json(answer, WHAT)
+    sections, kept, dropped = outlook.vet(answer, seen, HEADINGS, WHAT)
     sources, _ = outlook.vetted_sources(data, seen)
     raw = outlook._dict(data.get("rule"))
     cited = [i for i in outlook._list(raw.get("sources")) if isinstance(i, int) and not isinstance(i, bool) and i in sources]

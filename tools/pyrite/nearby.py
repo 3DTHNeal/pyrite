@@ -325,6 +325,30 @@ def towns_and_states(location: str) -> list[tuple[str, str]]:
     return found
 
 
+def towns(location: str) -> list[tuple[str, str]]:
+    """Each town a place names, as (its name as it's compared, its state or ""): "Madison, Wisconsin | Toronto, ON" gives
+    ("madison", "WI") and ("toronto", ""). A town abroad, or one written without its state, is the first part of its
+    place. "Remote - US" names none."""
+    found: list[tuple[str, str]] = []
+    for place in re.split(r"[|;]|\s+or\s+", location or ""):
+        pairs = towns_and_states(place)
+        if pairs:
+            found.append((normalize(pairs[0][0]), pairs[0][1]))
+            continue
+        parts = [_clean(part) for part in _PARTS.split(_ZIP_IN.sub(" ", place))]
+        parts = [part for part in parts if part and not _COUNTRY.match(part) and not _state(part)]
+        if parts and normalize(parts[0]):
+            found.append((normalize(parts[0]), ""))
+    return found
+
+
+def same_town(one: str, other: str) -> bool:
+    """Whether two places name a town in common. A state written on only one side doesn't tell them apart."""
+    theirs = towns(other)
+    return any(town == match and (not state or not other_state or state == other_state)
+               for town, state in towns(one) for match, other_state in theirs)
+
+
 def points(town: str, state: str) -> list[tuple[float, float]]:
     """Where a town is, from the kept list: more than one point when a state has two places of that name."""
     key = normalize(town)
@@ -443,6 +467,15 @@ def towns_near(loc_cfg: dict[str, Any], limit: int = TOWNS_SHOWN) -> dict[str, A
             near.append((far, name, state))
     near.sort()
     return {"count": len(near), "towns": [{"name": name, "state": state, "miles": round(far)} for far, name, state in near[:limit]]}
+
+
+def unmeasured(loc_cfg: dict[str, Any]) -> bool:
+    """Whether home and radius_miles are set but a list that measures from them isn't here yet, so places are judged by
+    name alone for now."""
+    raw = str(loc_cfg.get("home") or "").strip()
+    if not raw or radius(loc_cfg) is None:
+        return False
+    return not have("place") or (ZIP.fullmatch(raw) is not None and not have("zcta"))
 
 
 def problems(cfg: dict[str, Any]) -> list[str]:

@@ -4,6 +4,7 @@ Pyrite.cmd is a wrapper around this on Windows, and it works the same everywhere
 so only a page that's Pyrite's own counts as the dashboard, and only a process that's Pyrite's own `serve` is ever
 stopped: closing any other program could lose someone's work.
 """
+import contextlib
 import os
 import re
 import signal
@@ -14,7 +15,7 @@ import urllib.request
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from . import dashkey, store
 from .store import CODE_ROOT, NEEDS_SETUP, ROOT
@@ -144,12 +145,9 @@ def _stop(pid: int, port: int) -> None:
         time.sleep(0.25)
 
 
-def start(port: int, home: Path | None = None) -> subprocess.Popen[bytes]:
-    """Start `serve` in the background, with no window, so it keeps going after this ends. `home` is a workspace just
-    made, which this process didn't start on."""
-    python = Path(sys.executable)
-    args = [str(python), str(CODE_ROOT / "tools" / "pyrite.py"), "serve", "--port", str(port)]
-    null = subprocess.DEVNULL
+def _serve_command(port: int, home: Path | None = None) -> tuple[list[str], dict[str, str]]:
+    """The command line and environment of a new dashboard on this port, on `home` if that's a workspace just made."""
+    args = [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), "serve", "--port", str(port)]
     # The workspace this found, by its whole path. The dashboard starts in the code folder, where a relative path from
     # PYRITE_HOME or a .pyrite-home edited since would name some other folder, and it must open this one. With none
     # set yet it's left unnamed, since naming the example would open the demo rather than setup.
@@ -161,14 +159,50 @@ def start(port: int, home: Path | None = None) -> subprocess.Popen[bytes]:
     elif not yours:
         # Marked as this restart's own, so the new dashboard doesn't say a PYRITE_HOME you never set names the workspace.
         env[SET_BY_LAUNCH] = env["PYRITE_HOME"]
+    return args, env
+
+
+def start(port: int, home: Path | None = None) -> subprocess.Popen[bytes]:
+    """Start `serve` in the background, with no window, so it keeps going after this ends. `home` is a workspace just
+    made, which this process didn't start on."""
+    args, env = _serve_command(port, home)
+    null = subprocess.DEVNULL
     if sys.platform == "win32":
         # pythonw has no console of its own, and a detached process doesn't share this one, so closing it stops nothing.
-        windowless = python.with_name("pythonw.exe")
+        windowless = Path(args[0]).with_name("pythonw.exe")
         if windowless.exists():
             args[0] = str(windowless)
         return subprocess.Popen(args, stdin=null, stdout=null, stderr=null, cwd=CODE_ROOT, env=env,
                                 creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
     return subprocess.Popen(args, stdin=null, stdout=null, stderr=null, cwd=CODE_ROOT, env=env, start_new_session=True)
+
+
+def supervised() -> bool:
+    """Whether systemd started this very process, as the pyrite-dashboard unit does. systemd sets INVOCATION_ID for
+    each unit it starts, and SYSTEMD_EXEC_PID to the process it started (since version 248), so a dashboard run by
+    hand from a terminal that a unit started, as GNOME's is, doesn't count. Before 248, its parent is systemd itself.
+    Never on Windows, where a dashboard always starts a separate one."""
+    if sys.platform == "win32" or not os.environ.get("INVOCATION_ID"):
+        return False
+    started = os.environ.get("SYSTEMD_EXEC_PID", "")
+    if started:
+        return started.strip() == str(os.getpid())
+    try:
+        return Path(f"/proc/{os.getppid()}/comm").read_text(encoding="utf-8").strip() == "systemd"
+    except OSError:
+        return False
+
+
+def replace(port: int, home: Path | None = None) -> NoReturn:
+    """Become a new dashboard on this port, in this same process, so the systemd unit that started it still has it:
+    `systemctl --user stop` stops it, and stopping the unit never leaves one running (#314). A port still held makes
+    the new one stop with an error, and the unit's Restart=on-failure starts it again."""
+    args, env = _serve_command(port, home)
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            stream.flush()
+    os.chdir(CODE_ROOT)
+    os.execve(sys.executable, args, env)  # noqa: S606  The same Python and arguments as start(), with no shell.
 
 
 def restart(port: int, home: Path | None = None) -> bool:

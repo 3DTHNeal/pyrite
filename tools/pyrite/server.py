@@ -945,6 +945,12 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "accept":
         offers.accept(conn, job_id, note, follow_up)
     elif action == "offer_terms":
+        if "was" in body:
+            if body["was"] is not None and not isinstance(body["was"], dict):
+                raise ValueError("The terms as the page loaded them should be a set of fields, or none.")
+            wanted = offers.clean(body.get("terms"), pay.settings(cfg)["currency"])
+            _unchanged(conn, job_id, lambda row: offers.read(row) == body["was"] or offers.read(row) == wanted,
+                       "This offer's terms changed after you opened them")
         offers.save(conn, job_id, body.get("terms"), cfg)
     elif action == "wrap_up":
         offers.wrap_up(conn, job_id, body.get("which"), follow_up)
@@ -974,6 +980,13 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         fields = body.get("fields")
         if not isinstance(fields, dict):
             raise ValueError("Say what to change.")
+        if "was" in body:
+            was = body["was"]
+            if not isinstance(was, dict) or not all(key in tracking.EDITABLE and isinstance(value, str) for key, value in was.items()):
+                raise ValueError("What the page loaded should be each field's text.")
+            _unchanged(conn, job_id, lambda row: all(_as_shown(row, key) in (value, _edited(key, fields.get(key, value)))
+                                                     for key, value in was.items()),
+                       "This job changed after you opened Edit")
         tracking.edit(conn, job_id, fields, cfg)
     elif action == "remove":
         tracking.remove(conn, job_id)
@@ -1040,7 +1053,12 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         if not conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job_id, SEEN)).fetchone():
             log_event(conn, job_id, SEEN)
     elif action == "note":
-        conn.execute("UPDATE jobs SET notes = ? WHERE id = ?", (_text(body, "notes", "Your notes", MAX_NOTES), job_id))
+        notes = _text(body, "notes", "Your notes", MAX_NOTES)
+        if "was" in body:
+            if not isinstance(body["was"], str):
+                raise ValueError("Your notes as the page loaded them should be text.")
+            _unchanged(conn, job_id, lambda row: (row["notes"] or "") in (body["was"], notes), "Your notes changed after you opened them")
+        conn.execute("UPDATE jobs SET notes = ? WHERE id = ?", (notes, job_id))
     elif action == "next_action":
         text = _text(body, "text", "The next step", MAX_NEXT_STEP)
         when = _text(body, "date", "The date", 40) or None
@@ -1056,6 +1074,32 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         log_event(conn, job_id, "next_action", f"{text} {when or ''}".strip())
     else:
         raise ValueError(f"Unknown action {action!r}")
+
+
+def _unchanged(conn, job_id: int, still: Callable[[sqlite3.Row], bool], what: str) -> None:
+    """Refuse a save made from what the page loaded, sent as `was`, once `still` says the job no longer has it, unless
+    the save would leave it as it is anyway: another tab or window saved since, and this would silently replace that.
+    A request without `was`, from a page loaded before the check came in or from a script, is saved as before. The
+    write lock is taken first and held to the commit, so no other save can come between this look and the write."""
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    if not still(get_job(conn, job_id)):
+        raise settings.Conflict(f"{what}, probably in another tab or window, so nothing was saved over that. What you "
+                                "typed is still in the box: copy it, reload the page to see what's there now, and add "
+                                "yours to it.")
+
+
+def _as_shown(row: sqlite3.Row, key: str) -> str:
+    """A field Edit offers as the page has it: the link as `_enrich` makes it safe, the rest as stored."""
+    return (safe_url(row[key]) if key == "url" else row[key]) or ""
+
+
+def _edited(key: str, raw: Any) -> str:
+    """A field as Edit would store it, or "" when that would be refused, which `tracking.edit` then says."""
+    try:
+        return tracking._clean(key, raw) or ""
+    except ValueError:
+        return ""
 
 
 def bulk_action(conn, body: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
@@ -1483,6 +1527,10 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 return self._json({"ok": True})
             return self._json({"error": "not found"}, 404)
+        except settings.Conflict as err:
+            # A save from a page whose copy is older than what's saved now, such as notes saved in another tab.
+            conn.rollback()
+            return self._json({"error": str(err)}, 409)
         except (ValueError, KeyError) as err:
             conn.rollback()
             return self._json({"error": str(err)}, 400)
@@ -2026,6 +2074,14 @@ def serve(port: int = 8787) -> None:
         print(f"Your workspace is made at {home}, so the dashboard is starting again on it." if home else
               f"{reason}, so the dashboard is starting again." if reason else
               "Pyrite was updated, so the dashboard is starting again on the new code.", flush=True)
+        if launch.supervised():
+            try:
+                launch.replace(port, home)  # Under systemd, the new dashboard takes this process's place, and the unit's.
+            except OSError as err:
+                # A dashboard started apart would be ended with the unit, so stop with an error, which systemd's
+                # Restart=on-failure answers by starting the unit again.
+                print(f"It couldn't start again ({err}), so systemd starts it again in a few seconds.", flush=True)
+                raise SystemExit(1) from err
         if launch.restart(port, home):
             print(f"It's running in the background at {launch.url(port)}, and keeps going after this window closes.", flush=True)
         else:

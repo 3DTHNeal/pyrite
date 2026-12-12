@@ -282,20 +282,25 @@ function offerTermsForm(job, ctx) {
   const was = { base: terms.base ? String(terms.base) : "", per: terms.per || "year", bonus: terms.bonus || "", equity: terms.equity || "",
     start: terms.start || "", answer_by: terms.answer_by || "" };
   Object.entries(els).forEach(([key, el]) => keepDraft(job.id, OFFER_TERM_DRAFTS[key], el, was[key]));
-  const unsaved = () => { status.textContent = Object.keys(els).some((key) => els[key].value !== was[key]) ? "Not saved yet" : ""; };
+  // The terms as they were when you began changing them, which the save sends so it can't replace another tab's.
+  const unsaved = () => {
+    const changed = Object.keys(els).some((key) => els[key].value !== was[key]);
+    holdBase(job.id, "terms", job.offer_terms || null, changed);
+    status.textContent = changed ? "Not saved yet" : "";
+  };
   Object.values(els).forEach((el) => el.addEventListener("input", unsaved));
   unsaved();
   const save = h("button", { class: "btn small", type: "button", onclick: async () => {
     save.disabled = true;
     const sent = Object.fromEntries(Object.entries(els).map(([key, el]) => [key, el.value.trim()]));
     try {
-      await api(`/api/job/${job.id}/action`, { action: "offer_terms", terms: { ...sent, currency } });
+      await api(`/api/job/${job.id}/action`, { action: "offer_terms", terms: { ...sent, currency }, was: draftBase(job.id, "terms", job.offer_terms || null) });
     } catch (err) {
       save.disabled = false;
       toast(`${job.company}: ${err.message}`);
       return;
     }
-    forgetDraft(job.id, Object.values(OFFER_TERM_DRAFTS));
+    forgetDraft(job.id, [...Object.values(OFFER_TERM_DRAFTS), "terms"]);
     delete (ctx.memo.terms || {})[job.id];
     await refresh();
   } }, "Save terms");
@@ -307,7 +312,7 @@ function offerTermsForm(job, ctx) {
       field("Start date", els.start), field("Answer by", els.answer_by)),
     h("div", { class: "row" }, save,
       job.offer_terms ? h("button", { class: "btn small", type: "button",
-        onclick: () => offerCloseEditor(ctx, job, "terms", Object.values(OFFER_TERM_DRAFTS)) }, "Cancel") : null,
+        onclick: () => offerCloseEditor(ctx, job, "terms", [...Object.values(OFFER_TERM_DRAFTS), "terms"]) }, "Cancel") : null,
       status));
 }
 
@@ -328,7 +333,7 @@ function offerNotes(job, ctx) {
   const save = h("button", { class: "btn small", type: "button", onclick: async () => {
     save.disabled = true;
     try {
-      await api(`/api/job/${job.id}/action`, { action: "note", notes: box.value });
+      await api(`/api/job/${job.id}/action`, { action: "note", notes: box.value, was: draftBase(job.id, "notes", job.notes || "") });
     } catch (err) {
       save.disabled = false;
       toast(`${job.company}: ${err.message}`);
