@@ -14,6 +14,7 @@ import re
 import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -2745,10 +2746,28 @@ ROLE_SINCE = re.compile(
 ROLE_IN = re.compile(rf"\b(?:in|during)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*[–—‐‑-])", re.I)
 STARTS = {"joined", "join", "joining", "joins", "became", "become", "becoming", "promoted", "appointed", "named", "hired",
           "started", "start", "starting", "began", "begun", "rose", "moved", "stepped", "made", "took", "elevated"}
-# Words that say only when, before a year: "since early 2017", "since mid-2017", "since the start of 2017". A role's
-# dates read with them left out, as the year alone.
+# A point a role was held at, with no word for starting governing it: "as of 2017", "By 2017 I was ..." (#384).
+ROLE_AT = re.compile(rf"\b(?:as\s+of|by)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*[–—‐‑-])", re.I)
+# Where a role ended: "until 2023", "through Jan 2023", "up to 2023" (#384). One after a start is read as a range.
+ROLE_UNTIL = re.compile(rf"\b(?:until|till|til|through|thru|up\s+(?:to|until))\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b", re.I)
+# How long a role was held: "for 9 years", "for over 5 years" (#384).
+ROLE_FOR = re.compile(r"\bfor\s+(?:(over|more\s+than|nearly|almost|about|around|roughly|some|close\s+to)\s+)?"
+                      r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)\+?\s+"
+                      r"(?:full\s+)?years?\b", re.I)
+COUNTED = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+           "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20}
+# Words that say only when, before a year: "since early 2017", "since mid-2017", "since the start of 2017", "in the
+# summer of 2017", "in Q3 2017", "in the year 2017". A role's dates read with them left out, as the year alone.
 DATE_QUALIFIER = re.compile(r"\b(?:early|mid|late|spring|summer|fall|autumn|winter|the\s+(?:start|beginning|end|middle|"
-                            rf"close|turn)\s+of)[\s-]+(?=(?:{_MONTH}\s+)?{_YEAR}\b)", re.I)
+                            r"close|turn)\s+of|the\s+(?:(?:early|mid|late)[\s-]+)?(?:spring|summer|fall|autumn|winter|"
+                            r"(?:first|second|1st|2nd)\s+half|(?:first|second|third|fourth|last|1st|2nd|3rd|4th)\s+quarter)"
+                            r"\s+of|the\s+year|[QH][1-4]|[1-4]Q)[\s-]+"
+                            rf"(?=(?:{_MONTH}\s+)?{_YEAR}\b)", re.I)
+# A year that's only roughly when, read as "in" that year: "around 2017", "circa 2017" (#384).
+ROUGHLY = re.compile(rf"\b(?:around|circa|c\.|approximately|approx\.?|about|roughly)\s+(?=(?:{_MONTH}\s+)?{_YEAR}\b)", re.I)
+MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# A month in digits: "06/2017", "2017-06".
+NUMBER_MONTH = re.compile(rf"(?<![\d/])(?:(0?[1-9]|1[0-2])/({_YEAR})|({_YEAR})-(0[1-9]|1[0-2]))(?![\d/-])")
 # A title and an employer joined as one role: "Principal Firmware Engineer at Northbridge Robotics", "Northbridge
 # Robotics, Principal Firmware Engineer", "joined Northbridge Robotics in 2017 as Senior Firmware Engineer".
 ROLE_JOIN = re.compile(r"[\s,()|·•—–-]*(?:(?:at|with|for|as|of|in|from|since|during)\b[\s,()|·•—–-]*)*")
@@ -2830,8 +2849,24 @@ def _date_wrong(found: re.Match[str], kind: str, record: re.Match[str], starts: 
     if kind == "since":
         month, year = next((found.group(i), found.group(i + 1)) for i in range(1, found.re.groups, 2) if found.group(i + 1))
         return not _same_date(month, year, start_month, start_year)
+    if kind == "until":
+        month, year = found.group(1), found.group(2)
+        return int(year) < int(start_year) if ongoing else not _same_date(month, year, end_month, end_year or "")
+    if kind == "for":
+        # Held longer than the record's span, with a year's grace for rounding: "for 9 years" of Jan 2023 – Oct 2026.
+        number = found.group(2).lower()
+        years = int(number) if number.isdigit() else COUNTED[number]
+        last = (date.today().year, date.today().month) if ongoing else (int(end_year), _month_number(end_month, 12))
+        span = (last[0] - int(start_year)) + (last[1] - _month_number(start_month, 1)) / 12
+        return years > span + (0 if found.group(1) and found.group(1).lower() in ("over", "more than") else 1)
     month, year = found.group(1), found.group(2)
-    return not _same_date(month, year, start_month, start_year) if starts else not _within(month, year, record)
+    return (not _same_date(month, year, start_month, start_year) if starts and kind == "in"
+            else not _within(month, year, record))
+
+
+def _month_number(month: str | None, default: int) -> int:
+    """A month's number, from its name or the first three letters of it, or `default` with none."""
+    return MONTH_NAMES.index(month[:3].title()) + 1 if month and month[:3].title() in MONTH_NAMES else default
 
 
 def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list[tuple[str, tuple[str, ...], str]],
@@ -2855,7 +2890,9 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     record = ROLE_RANGE.fullmatch(when)
     if record is None:
         return None
-    text = DATE_QUALIFIER.sub("", _role_text(line))
+    text = NUMBER_MONTH.sub(lambda m: f"{MONTH_NAMES[int(m.group(1) or m.group(4)) - 1]} {m.group(2) or m.group(3)}",
+                            ROUGHLY.sub("in ", DATE_QUALIFIER.sub("", _role_text(line))))
+    text = re.sub(r"\bin\s+in\b", "in", text, flags=re.I)
     text = re.sub(rf"\bbetween\s+((?:{_MONTH}\.?\s+)?{_YEAR})\s+and\s+(?=(?:{_MONTH}\.?\s+)?{_YEAR}\b)", r"\1–", text, flags=re.I)
     text = re.sub(r"\s*–\s*the\s+present\b|\s+to\s+(?:the\s+present|date)\b", "–present", text, flags=re.I)
     title = next(phrase for phrase, key_, _near in _paired(line, roles) if key_ == key)
@@ -2865,7 +2902,9 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     own = list(re.finditer(r"\W+".join(re.escape(word) for word in title.split()), text, re.I))
     at = list(_employer_named(employer, list(roles)).finditer(text)) if near is not None else []
     found_dates = sorted([(m, "range") for m in ROLE_RANGE.finditer(text)] + [(m, "since") for m in ROLE_SINCE.finditer(text)]
-                         + [(m, "in") for m in ROLE_IN.finditer(text)], key=lambda item: (item[0].start(), -item[0].end()))
+                         + [(m, "in") for m in ROLE_IN.finditer(text)] + [(m, "at") for m in ROLE_AT.finditer(text)]
+                         + [(m, "until") for m in ROLE_UNTIL.finditer(text)] + [(m, "for") for m in ROLE_FOR.finditer(text)],
+                         key=lambda item: (item[0].start(), -item[0].end()))
     kept: list[tuple[re.Match[str], str]] = []
     for found, kind in found_dates:
         # Sorted by where each starts, so a date can overlap only the last one kept.

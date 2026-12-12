@@ -742,6 +742,54 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
 
+    # Principal Firmware Engineer is held from Jan 2023 to Oct 2026, Senior Firmware Engineer from Jun 2017 to Mar 2020
+    # and Firmware Engineering Manager from Mar 2020 to Jan 2023, in the date forms of #384.
+    EVEN_MORE_WRONG_DATES = (
+        "I was Principal Firmware Engineer at Northbridge Robotics as of 2017.",
+        "As of 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "By 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "In Q3 2017 I became Principal Firmware Engineer at Northbridge Robotics.",
+        "In H2 2017 I became Principal Firmware Engineer at Northbridge Robotics.",
+        "Around 2017 I became Principal Firmware Engineer at Northbridge Robotics.",
+        "Circa 2017 I became Principal Firmware Engineer at Northbridge Robotics.",
+        "I became Principal Firmware Engineer at Northbridge Robotics in the summer of 2017.",
+        "I became Principal Firmware Engineer at Northbridge Robotics in the year 2017.",
+        "I became Principal Firmware Engineer at Northbridge Robotics in 06/2017.",
+        "I became Principal Firmware Engineer at Northbridge Robotics in 2017-06.",
+        "I was Principal Firmware Engineer at Northbridge Robotics for 9 years.",
+        "- Principal Firmware Engineer as of 2017.",
+        "- Became Principal Firmware Engineer around 2017.",
+        "I was Senior Firmware Engineer at Northbridge Robotics until 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics through 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics up to 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics till 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics until Jan 2023.",
+        "I remained Senior Firmware Engineer at Northbridge Robotics until 2023.",
+        "I was Firmware Engineering Manager at Northbridge Robotics until 2026.",
+    )
+    EVEN_MORE_RIGHT_DATES = (
+        "I was Senior Firmware Engineer at Northbridge Robotics until 2020.",
+        "I was Senior Firmware Engineer at Northbridge Robotics until Mar 2020.",
+        "As of 2026 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "By 2020 I was Senior Firmware Engineer at Northbridge Robotics.",
+        "I became Principal Firmware Engineer at Northbridge Robotics in the first quarter of 2023.",
+        "I was Principal Firmware Engineer at Northbridge Robotics for 3 years.",
+        "I was Principal Firmware Engineer at Northbridge Robotics for nearly four years.",
+        "I have been at Northbridge Robotics for 9 years, most recently as Principal Firmware Engineer.",
+        "I stayed at Northbridge Robotics until 2026, finishing as Principal Firmware Engineer.",
+    )
+
+    def test_a_roles_dates_in_more_forms_are_held_to_the_record(self):
+        for line in self.EVEN_MORE_WRONG_DATES:
+            with self.subTest(line):
+                for errors in (self.resume_errors(line), self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.EVEN_MORE_RIGHT_DATES:
+            with self.subTest(line):
+                self.assertEqual(self.resume_errors(line), [])
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
     def answer_errors(self, line):
         return checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)[0]
 
