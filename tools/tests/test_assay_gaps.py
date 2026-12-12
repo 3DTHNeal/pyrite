@@ -230,18 +230,48 @@ class RoleLines(unittest.TestCase):
         # The employer's dates aren't the role's.
         "**Principal Firmware Engineer**, Madison, WI, Jun 2017 – Oct 2026",
         "**Principal Firmware Engineer**, Aug 2012 – Jun 2017",
+        # Found in review of the first version (#312): any order, any separator, any dash, and no date at all.
+        "Lakeshore Instruments, Principal Firmware Engineer, Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer at Lakeshore Instruments (Aug 2012 – Jun 2017)",
+        "Principal Firmware Engineer, Lakeshore Instruments, Aug 2012 to Jun 2017",
+        "Principal Firmware Engineer, Lakeshore Instruments, Aug 2012 to Jun 2017.",
+        "Principal Firmware Engineer / Lakeshore Instruments / Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer; Lakeshore Instruments; Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer: Lakeshore Instruments: Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer\tLakeshore Instruments\tAug 2012 – Jun 2017",
+        "Principal Firmware Engineer \u2012 Lakeshore Instruments \u2012 Aug 2012 \u2012 Jun 2017",
+        "Principal Firmware Engineer \u2212 Lakeshore Instruments \u2212 Aug 2012 \u2212 Jun 2017",
+        "Principal Firmware Engineer \uff5c Lakeshore Instruments \uff5c Aug 2012 – Jun 2017",
+        "Principal Firmware Engineer, Lakeshore Instruments",
+        "Principal Firmware Engineer at Lakeshore Instruments",
+        "Principal Firmware Engineer, built the test bench, Aug 2012 – Jun 2017",
+        # In a sentence, a title and an employer still have to be one role on record.
+        "As Principal Firmware Engineer at Lakeshore Instruments, I built the test bench.",
+        "- Principal Engineer at Lakeshore, wrote embedded software for industrial instruments.",
     )
     TRUE = (
         "**Principal Firmware Engineer**, Northbridge Robotics, Jan 2023 – Oct 2026",
         "Principal Firmware Engineer · Madison, WI · Jan 2023 – Oct 2026",
         "**Embedded Software Engineer** — Lakeshore Instruments — Aug 2012 – Jun 2017",
         "- Embedded Software Engineer | Milwaukee, WI | Aug 2012 – Jun 2017",
+        "Northbridge Robotics, Principal Firmware Engineer, Jan 2023 – Oct 2026",
+        "Principal Firmware Engineer at Northbridge Robotics (Jan 2023 – Oct 2026)",
+        "Principal Firmware Engineer, Northbridge Robotics, January 2023 to October 2026.",
+        "Embedded Software Engineer / Lakeshore Instruments / Aug 2012 – Jun 2017",
+        "Embedded Software Engineer at Lakeshore Instruments",
+        "Embedded Software Engineer \uff5c Milwaukee, WI \uff5c Aug 2012 \u2212 Jun 2017",
     )
     # Prose with commas and years isn't shaped like a role.
     PROSE = (
         "- Wrote firmware in C++, Python and FreeRTOS, 2017 – 2020.",
         "- Senior Firmware Engineer, then manager, from 2017 on.",
         "- B.S., Computer Engineering, University of Wisconsin–Madison, 2012",
+        "As Senior Firmware Engineer, 2017, I wrote motor-control firmware.",
+        "- As Principal Firmware Engineer at Northbridge Robotics, built a simulation of drive, battery and wheel slip.",
+        "Before Northbridge Robotics, I was an Embedded Software Engineer at Lakeshore Instruments.",
+        "At Northbridge Robotics I wrote firmware as Senior Firmware Engineer, then led the team as Firmware Engineering Manager.",
+        "- Hired 4 Test Engineers at Northbridge Robotics.",
+        "- Scope: a team of 7 firmware and test engineers. Hired 4 engineers, and 2 were promoted.",
     )
 
     def resume_errors(self, line):

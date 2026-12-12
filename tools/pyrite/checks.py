@@ -120,13 +120,24 @@ CLAUSE_END = re.compile(r"[.;:!?(|·•]$|^[–—-]$")
 # Titles a resume or letter names without claiming them.
 ORDINARY_TITLES = (("hiring", "manager"), ("hiring", "team"), ("recruiting", "manager"))
 # A line shaped like a role heading, "Title | place | dates", printed as plain or bold text instead of as a heading.
-# Its parts may be set apart by any of | · • , — or a dash with spaces round it: "Title, Employer, Aug 2012 – Jun 2017".
+# Its parts may be set apart by any of | · • , — / ; : a tab, brackets, "at", or a dash with spaces round it, in any
+# order: "Title, Employer, Aug 2012 – Jun 2017", "Employer, Title", "Title at Employer (Aug 2012 to Jun 2017)" (#312).
 ROLE_LINE = re.compile(r"^[^#@|][^|]*\|[^|]*\|.*\b(?:19|20)\d\d\b")
-ROLE_FIELD_BREAK = re.compile(r"\s*(?:[|·•,—]|\s[–‐‑-]\s)\s*")
-# The dash of a date range, "Aug 2012 – Jun 2017", which joins its two ends rather than setting parts apart.
-RANGE_DASH = re.compile(r"(?<=\d{4})\s*[–—‐‑-]\s*(?=(?:[A-Za-z]{3,9}\.?\s+)?\d{4}\b|present\b|now\b|current\b|today\b)", re.I)
+ROLE_FIELD_BREAK = re.compile(r"\s*(?:[|·•,—/;:()\t]|\s[–‐‑-]\s|\s(?:at|@)\s)\s*")
+# Dashes and bars written with other characters, read as the usual ones: the figure dash, the minus sign, the
+# horizontal bar and the full-width bar.
+ROLE_CHARACTERS = str.maketrans({"\u2012": "–", "\u2212": "–", "\u2015": "–", "\uff5c": "|"})
+# The dash of a date range, "Aug 2012 – Jun 2017", which joins its two ends rather than setting parts apart, and the
+# words that do the same: "Aug 2012 to Jun 2017".
+_RANGE_END = r"(?=(?:[A-Za-z]{3,9}\.?\s+)?\d{4}\b|present\b|now\b|current\b|today\b)"
+RANGE_DASH = re.compile(rf"(?<=\d{{4}})\s*[–—‐‑-]\s*{_RANGE_END}", re.I)
+RANGE_WORD = re.compile(rf"(?<=\d{{4}})\s+(?:to|through|thru|until|till)\s+{_RANGE_END}", re.I)
+# A month written out, read as its first three letters, so "January 2023" is the record's "Jan 2023".
+MONTH_WORD = re.compile(rf"\b({_MONTH})(?=\s+(?:19|20)\d\d\b)", re.I)
 _YEAR = r"(?:19|20)\d\d"
 DATE_FIELD = re.compile(rf"(?:{_MONTH}\s+)?{_YEAR}(?:–(?:(?:{_MONTH}\s+)?{_YEAR}|present|now|current|today))?", re.I)
+# Words a name of a place or employer may hold in lowercase: "University of Wisconsin", "Smith & Sons".
+NAME_JOINERS = {"of", "and", "&", "the", "for", "de", "la", "du", "von", "van", "upon", "on"}
 # Capitalized words a resume or letter uses anyway, which name no skill.
 ORDINARY_CAPS = CALENDAR_WORDS | {
     "i", "dear", "sincerely", "hiring", "manager", "team", "summary",
@@ -763,13 +774,13 @@ def _context(before: list[str]) -> list[str]:
 def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
     """The title-shaped phrases in one line, each as written and as compared. A phrase naming someone else's people
     or a thing, such as "your Staff Engineers" or "Hired 4 Test Engineers", is left out."""
-    return [(phrase, key) for phrase, key, _before in _title_spans(line)]
+    return [(phrase, key) for phrase, key, _before, _start in _title_spans(line)]
 
 
-def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str]]]:
-    """_titles_in's phrases, each with the words before it on its line."""
+def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]:
+    """_titles_in's phrases, each with the words before it on its line and where it starts in _title_line(line)."""
     line = _title_line(line)
-    found: list[tuple[str, tuple[str, ...], list[str]]] = []
+    found: list[tuple[str, tuple[str, ...], list[str], int]] = []
     for run in TITLE_RUN.finditer(line):
         before, words = line[:run.start()].split(), run.group(0).split()
         while words and _title_word(words[0]) in TITLE_LEADS | OTHERS:
@@ -783,7 +794,7 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str]]]:
             continue
         if _plural(words[len(words) - levels - 1]) and not (before and before[-1].lower() == "as"):
             continue
-        found.append((" ".join(words), key, before))
+        found.append((" ".join(words), key, before, run.start() + max(run.group(0).find(words[0]), 0)))
     for ranked in RANKED.finditer(line):
         before = line[:ranked.start()].split()
         words = ranked.group(0).split()
@@ -794,7 +805,7 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str]]]:
         if head is None or _others(before) or (_plural(words[head]) and not (before and before[-1].lower() == "as")):
             continue
         head += _level_after(words, head)
-        found.append((" ".join(words[:head + 1]), key[:head + 1], before))
+        found.append((" ".join(words[:head + 1]), key[:head + 1], before, ranked.start()))
     for promoted in PROMOTED_TO.finditer(line):
         words = promoted.group(1).split()
         cut = next((i for i, word in enumerate(words) if i and word.lower() in _TITLE_BREAKS), len(words))
@@ -803,7 +814,8 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str]]]:
         if head >= 1:
             head += _level_after(words[:cut], head)
             # Read from "promoted" on, whatever came between it and "to": "promoted from Senior Engineer to ...".
-            found.append((" ".join(words[:head + 1]), key[:head + 1], line[:promoted.start()].split() + ["promoted", "to"]))
+            found.append((" ".join(words[:head + 1]), key[:head + 1], line[:promoted.start()].split() + ["promoted", "to"],
+                          promoted.start(1)))
     return found
 
 
@@ -844,7 +856,7 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
         row = row.strip()
         if row.startswith(("#### ", "= ")):
             known.add(_title_key(_title_line(row.removeprefix("= ")).split("|")[0].split()))
-        known.update(key for _phrase, key, before in _title_spans(row) if _owned(before))
+        known.update(key for _phrase, key, before, _start in _title_spans(row) if _owned(before))
     return known
 
 
@@ -871,7 +883,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         allowed = known | headline if on_headline else set(known)
         if role and (on_headline or kind in ("letter", "answer")):
             allowed.add(role)
-        for phrase, key, before in _title_spans(row):
+        for phrase, key, before, _start in _title_spans(row):
             if _held(key, allowed) or _stated(phrase, sources, before):
                 continue
             # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it.
@@ -1044,36 +1056,138 @@ def role_errors(text: str, reference: str) -> list[str]:
     # A line shaped like a role heading, written as plain or bold text, reads as one on the page. Each of its parts has
     # to belong to one role on record: its title, place and dates, and its employer's name.
     held = _held_roles(reference)
+    roles = _record_roles(reference)
     for row in text.splitlines():
         line = row.strip()
-        fields = _role_line(line)
-        if fields is not None and not any(fields <= role for role in held):
-            errors.append(f"Employer, title or dates differ from your record: {line!r}")
+        fields = _role_line(line, set(roles))
+        if fields is not None:
+            if not any(fields <= role for role in held):
+                errors.append(f"Employer, title or dates differ from your record: {line!r}")
+            continue
+        # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
+        # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
+        if line.startswith(("@", "### ", "#### ")):
+            continue
+        paired = _mispaired(line, roles)
+        if paired:
+            errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {paired[0]!r} at "
+                          f"{paired[1]!r}, which your record doesn't hold.")
     return errors
+
+
+def _role_text(line: str) -> str:
+    """A line as its role parts are read: markup out, any dash or bar read as the usual one, a date range written with
+    "to" read as one with a dash, a month as its first three letters, and a full stop after the last date dropped."""
+    line = re.sub(r"^(?:#{1,6}|[-+~=])\s+", "", line.replace("*", "").strip().translate(ROLE_CHARACTERS))
+    line = RANGE_WORD.sub("–", RANGE_DASH.sub("–", line))
+    line = MONTH_WORD.sub(lambda m: m.group(1)[:3], line)
+    return re.sub(r"(?:(?<=\d)|(?<=present)|(?<=current)|(?<=today)|(?<=now))\.$", "", line, flags=re.I)
+
+
+def _role_parts(line: str) -> list[str]:
+    """The parts of a line shaped like a role heading, as written."""
+    return [" ".join(part.split()) for part in ROLE_FIELD_BREAK.split(_role_text(line)) if part.strip()]
 
 
 def _role_fields(line: str) -> list[str]:
     """The parts of a line shaped like a role heading, each as compared: "**Title**, Employer, Aug 2012 – Jun 2017" is
     title, employer and one date range."""
-    line = re.sub(r"^(?:#{1,6}|[-+~=])\s+", "", line.replace("*", "").strip())
-    line = RANGE_DASH.sub("–", line)
-    return [" ".join(part.split()).lower() for part in ROLE_FIELD_BREAK.split(line) if part.strip()]
+    return [part.lower() for part in _role_parts(line)]
 
 
-def _role_line(line: str) -> set[str] | None:
+def _title_field(part: str) -> bool:
+    """Whether a part of a line is a title and nothing else: "Principal Firmware Engineer" or "Director"."""
+    words = _title_line(part).split()
+    if len(words) == 1:
+        return _title_word(words[0]) in ROLE_NOUNS
+    return any(len(phrase.split()) == len(words) for phrase, _key, _before, _start in _title_spans(part))
+
+
+def _name_like(part: str) -> bool:
+    """Whether a part of a line reads as a name, such as a place or an employer, rather than as words of a sentence."""
+    words = part.split()
+    return 0 < len(words) <= 6 and all(word[:1].isupper() or word[:1].isdigit() or word.lower() in NAME_JOINERS
+                                       for word in words)
+
+
+def _role_line(line: str, employers: set[str] | None = None) -> set[str] | None:
     """The parts of a line that isn't a heading but is shaped like a role heading, or None. A line with two pipes and a
-    year is one, as before. Otherwise it opens with a title, as "Director" or "Principal Firmware Engineer", and one of
-    its other parts is a date or a date range, so a sentence with commas and a year isn't one."""
+    year is one, as before, and so is one that opens with a title, as "Director" or "Principal Firmware Engineer", and
+    gives a date or a date range after it. So is a line naming a title with a date or one of `employers`, in any order,
+    whose other parts read as names, so a sentence with commas and a year isn't one (#312)."""
     if not line or line.startswith(("#", "@")):
         return None
-    fields = _role_fields(line)
-    if ROLE_LINE.match(line.replace("*", "")):
+    parts = _role_parts(line)
+    fields = [part.lower() for part in parts]
+    if ROLE_LINE.match(line.replace("*", "").translate(ROLE_CHARACTERS)):
         return set(fields)
-    if len(fields) < 2 or not any(DATE_FIELD.fullmatch(field) for field in fields[1:]):
+    if len(parts) < 2:
         return None
-    first = re.sub(r"^(?:[-+~]\s+)", "", line.replace("*", "").strip())
-    first = ROLE_FIELD_BREAK.split(RANGE_DASH.sub("–", first))[0]
-    return set(fields) if _titles_in(first) or _title_word(first.strip()) in ROLE_NOUNS else None
+    titled = {i for i, part in enumerate(parts) if _title_field(part)}
+    if not titled:
+        return None
+    dated = {i for i, field in enumerate(fields) if DATE_FIELD.fullmatch(field)}
+    if 0 in titled and any(i > 0 for i in dated):
+        return set(fields)
+    named = {i for i, field in enumerate(fields) if field in (employers or set())}
+    if (dated or named) and all(i in titled | dated | named or _name_like(part) for i, part in enumerate(parts)):
+        return set(fields)
+    return None
+
+
+def _record_roles(reference: str) -> dict[str, list[tuple[str, ...]]]:
+    """Each employer on record, as its heading names it in lowercase, with the titles of the roles under it."""
+    roles: dict[str, list[tuple[str, ...]]] = {}
+    employer: str | None = None
+    for row in reference.splitlines():
+        line = row.strip()
+        if line.startswith("## "):
+            employer = None
+        elif line.startswith("### "):
+            fields = _role_fields(line)
+            employer = fields[0] if fields else None
+            if employer:
+                roles.setdefault(employer, [])
+        elif line.startswith("#### ") and employer:
+            roles[employer].append(_title_key(_title_line(line.removeprefix("#### ")).split("|")[0].split()))
+    return roles
+
+
+def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
+    """An employer's name in a line: whole in any case, or its first word alone, capitalized, when that word is long
+    enough to be a name and no other employer on record starts with it."""
+    words = employer.split()
+    whole = r"\s+".join(re.escape(word) for word in words)
+    first = words[0] if len(words) > 1 else ""
+    short = (len(first) >= 4 and first not in ORDINARY_CAPS and _title_word(first) not in ROLE_NOUNS
+             and not any(other.split()[0] == first for other in others if other != employer))
+    alone = rf"|{re.escape(first[0].upper())}(?i:{re.escape(first[1:])})" if short else ""
+    return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone})(?!\w)")
+
+
+def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> tuple[str, str] | None:
+    """A title a line names beside an employer on record that held no such role, as (title, employer as written), or
+    None. Each title is paired with the employer named nearest it, so "Before Northbridge Robotics, I was an Embedded
+    Software Engineer at Lakeshore Instruments" pairs the title with Lakeshore. A title the record doesn't hold at all is
+    title_errors' to report."""
+    if not roles:
+        return None
+    text = _title_line(line)
+    titles = [(phrase, key, start, start + len(phrase)) for phrase, key, _before, start in _title_spans(text)]
+    every = {key for keys in roles.values() for key in keys}
+    mentions = [(found.start(), found.end(), employer, found.group(0))
+                for employer in roles if roles[employer]
+                for found in _employer_named(employer, list(roles)).finditer(text)
+                if not any(start < found.end() and found.start() < end for _p, _k, start, end in titles)]
+    if not mentions:
+        return None
+    for phrase, key, start, end in titles:
+        if not _held(key, every):
+            continue
+        near = min(mentions, key=lambda m: max(m[0] - end, start - m[1], 0))
+        if not _held(key, set(roles[near[2]])):
+            return phrase, near[3]
+    return None
 
 
 def _held_roles(reference: str) -> list[set[str]]:
