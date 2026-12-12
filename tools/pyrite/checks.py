@@ -87,6 +87,12 @@ LEAD_AS_VERB = {"to", "will", "would", "can", "could", "i", "we", "and", "or", "
 # A title in lowercase with no rank is still a claim where a sentence or clause opens with it, or after a word that
 # claims it: "Data engineering manager with eight years", "served as data engineering manager" (#338).
 LOWER_CUES = {"as", "am", "was", "became", "become", "named", "been", "i'm", "being", "remained"}
+# Words that end a title written in lowercase.
+LOWER_STOPS = {"the", "a", "an", "and", "or", "to", "with", "on", "in", "at", "by", "from", "as", "that", "who", "which",
+               "is", "was", "of", "for", "you", "i", "we", "they", "he", "she", "it", "whom", "this", "these", "those",
+               "my", "our", "your", "their", "his", "her", "its", "since", "during", "until", "across", "over", "into",
+               "through", "after", "before", "while", "when", "where", "because", "but", "so", "if", "than", "then",
+               "now", "also", "just", "are", "were", "will", "would", "can", "could", "should", "has", "have", "had"}
 # Short forms read as the words they stand for, so "Sr. Principal" is "Senior Principal".
 TITLE_ABBREVIATIONS = {"sr": "senior", "jr": "junior", "mgr": "manager"}
 _WORD = r"[\w'’+]+"
@@ -807,6 +813,10 @@ def _others(before: list[str], after: str = "") -> bool:
     prev, earlier = words[-1], words[:-1]
     if prev in CLAIM_CUES or prev == "into":
         return False
+    # "Assumed the VP of Engineering role", "served under the VP title": a role taken on, unless applied or hired for.
+    following = [_bare(word) for word in after.split()[:1]]
+    if following and following[0] in ROLE_WORDS and not (prev == "for" and not (earlier and earlier[-1] in MOVES)):
+        return False
     if prev in ("to", "for", "from"):
         while earlier and earlier[-1] in MOVE_PARTICLES:
             earlier = earlier[:-1]
@@ -817,6 +827,11 @@ def _others(before: list[str], after: str = "") -> bool:
         return determiner or bool(earlier) and not (prev == "of" and earlier[-1] in ("title", "role", "position", "rank"))
     # "Hired the VP of Engineering", "built the Battery Manager": a verb before "the" names someone or something else.
     return determiner and _verb(prev)
+
+
+# Nouns after a title that make it a role someone holds: "the VP of Engineering role".
+ROLE_WORDS = {"role", "title", "position", "job", "post", "seat", "hat", "mantle", "level", "slot", "chair", "office",
+              "spot", "function", "rank", "grade", "band"}
 
 
 def _verb(word: str) -> bool:
@@ -836,7 +851,9 @@ IRREGULAR_VERBS = {"built", "wrote", "led", "ran", "met", "told", "gave", "sent"
 
 def _verb_follows(after: str) -> bool:
     """Whether the word after a title is a verb said of it, as in "VP of Engineering approved the plan"."""
-    following = [_bare(word) for word in after.split()[:1]]
+    # "The VP of Engineering, Dana Lee, approved it": a name set off by commas comes before the verb.
+    named = re.match(r"\s*,(?:\s+[A-Z][\w'’.-]*){1,3},\s*(.*)", after)
+    following = [_bare(word) for word in (named.group(1) if named else after).split()[:1]]
     return bool(following) and following[0] not in SAID_OF_SELF and bool(SAID_OF_OTHERS.fullmatch(following[0]))
 
 
@@ -849,24 +866,39 @@ def _bare(word: str) -> str:
     return re.sub(r"^\W+|\W+$", "", word.lower().replace("’", "'"))
 
 
-def _clause(before: list[str]) -> list[str]:
-    """The words before a title back to the start of its clause, lowercase and without punctuation."""
-    start = next((i + 1 for i in range(len(before) - 1, -1, -1) if CLAUSE_END.search(before[i])), 0)
-    return [_bare(word) for word in before[start:] if _bare(word)]
+# How far back a clause is read. Only its last few words decide whose a title is in a draft, and a source's clause
+# longer than this approves nothing, so a long line costs no more than a short one.
+CLAUSE_WORDS = 25
 
 
-def _clause_tokens(before: list[str]) -> list[str]:
-    """The words before a title back to the start of its clause, as written, leaving out bare punctuation."""
-    start = next((i + 1 for i in range(len(before) - 1, -1, -1) if CLAUSE_END.search(before[i])), 0)
+def _clause_tokens(before: list[str], limit: int = CLAUSE_WORDS) -> list[str] | None:
+    """The words before a title back to the start of its clause, as written, leaving out bare punctuation; None when
+    the clause runs on past `limit` words."""
+    floor = max(len(before) - limit, 0)
+    start = next((i + 1 for i in range(len(before) - 1, floor - 1, -1) if CLAUSE_END.search(before[i])), None)
+    if start is None:
+        if floor:
+            return None
+        start = 0
     return [word for word in before[start:] if _bare(word)]
+
+
+def _clause(before: list[str]) -> list[str]:
+    """The last words before a title back to the start of its clause, at most CLAUSE_WORDS of them, lowercase and
+    without punctuation."""
+    tokens = _clause_tokens(before)
+    return [_bare(word) for word in (tokens if tokens is not None else before[-CLAUSE_WORDS:]) if _bare(word)]
 
 
 def _owned(before: list[str], after: str = "") -> bool:
     """Whether the sources claim a title for the candidate, given the words before it on its line and what follows it
     there (#283, #323)."""
-    if _labelled_others(before):
+    if _labelled_others(before) or after.startswith(("'", "’")):
+        return False  # "Mentor: Distinguished Engineer Lin", "the Acting Director's deputy".
+    clause = _clause_tokens(before)
+    if clause is None:
         return False
-    tokens = _clause_tokens(before)
+    tokens = clause
     words = [_bare(word) for word in tokens]
     while words and words[-1] in OWN_LEADS:
         words.pop()
@@ -905,8 +937,14 @@ def _owned(before: list[str], after: str = "") -> bool:
         if not rest or rest[-1] not in MOVES:
             return False  # "2 promoted to", "reported to": no move of the candidate's.
         rest.pop()
-    elif words[-1] == "of" and len(words) > 3 and words[-2] in TITLE_NOUNS and words[-3] == "the" and words[-4] in HOLDS:
-        rest = words[:-4]
+    elif words[-1] == "of" and len(words) > 3 and words[-2] in TITLE_NOUNS and words[-3] == "the":
+        # "Held the title of", "took on the role of", "stepped into the role of".
+        rest = words[:-3]
+        if len(rest) > 1 and rest[-1] in MOVE_PARTICLES | {"into", "to"} and rest[-2] in HOLDS | MOVES:
+            rest.pop()
+        if rest[-1] not in HOLDS | MOVES:
+            return False
+        rest.pop()
     else:
         return False
     return _subject_is_self(rest, tokens[:len(rest)])
@@ -915,10 +953,12 @@ def _owned(before: list[str], after: str = "") -> bool:
 def _labelled_others(before: list[str]) -> bool:
     """Whether the clause holding a title opens after a label naming someone else: "Mentor: Distinguished Engineer Lin",
     "References: Head of Firmware Dana Lee"."""
-    start = next((i for i in range(len(before) - 1, -1, -1) if CLAUSE_END.search(before[i])), None)
+    floor = max(len(before) - CLAUSE_WORDS, 0)
+    start = next((i for i in range(len(before) - 1, floor - 1, -1) if CLAUSE_END.search(before[i])), None)
     if start is None or not before[start].endswith(":"):
         return False
-    begin = next((i + 1 for i in range(start - 1, -1, -1) if CLAUSE_END.search(before[i])), 0)
+    begin = next((i + 1 for i in range(start - 1, max(start - 8, 0) - 1, -1) if CLAUSE_END.search(before[i])),
+                 max(start - 7, 0))
     return any(_title_word(word) in PEOPLE_LABELS | ROLE_NOUNS for word in before[begin:start + 1])
 
 
@@ -937,6 +977,11 @@ def _opens_own(after: str) -> bool:
     if not tokens:
         return True
     first, word = tokens[0], _bare(tokens[0])
+    second = _bare(tokens[1]) if len(tokens) > 1 else ""
+    if (word in OPEN_FOLLOWERS and second in ("whom", "which", "whose")) or (
+            first.startswith(":") and not word and len(tokens) > 1 and tokens[1][:1].isupper()
+            and not _date_word(second)):
+        return False  # "Staff Engineer for whom I built ...", "Staff Engineer: Lin".
     if first.startswith(",") or word in ("and", "or") or first == "&":
         clause = re.split(r"[.;:!?|·•(]|\s[–—-]\s", after, maxsplit=1)[0]
         following = [_bare(token) for token in clause.split() if _bare(token)]
@@ -1054,28 +1099,27 @@ def _lowercase_titles(line: str) -> list[tuple[str, tuple[str, ...], list[str], 
     bare = [_bare(word) for word in raw]
     found: list[tuple[str, tuple[str, ...], list[str], int]] = []
     for i, token in enumerate(tokens):
-        opens = not i or bool(CLAUSE_END.search(raw[i - 1]))
-        cued = bool(i) and (bare[i - 1] in LOWER_CUES or (bare[i - 1] in ("a", "an") and i > 1
+        opens = not i or bool(CLAUSE_END.search(raw[i - 1])) or raw[i - 1] in ("=", "+", "~", "*", "•")
+        cued = bool(i) and (bare[i - 1] in LOWER_CUES or (bare[i - 1] in ("a", "an", "the") and i > 1
                                                           and bare[i - 2] in LOWER_CUES))
         if not (opens or cued):
             continue
         run = [token.group(0)]
-        for following in tokens[i + 1:i + 6]:
-            if not following.group(0)[:1].islower() or _bare(following.group(0)) in _TITLE_BREAKS:
-                break
-            run.append(following.group(0))
-            if re.search(r"[^\w'’+]$", following.group(0)):
-                break
+        if not re.search(r"[^\w'’+]$", run[0]):
+            for following in raw[i + 1:i + 6]:
+                if not following[:1].islower() or _bare(following) in LOWER_STOPS:
+                    break
+                run.append(following)
+                if re.search(r"[^\w'’+]$", following):
+                    break
         first = _bare(run[0])
-        if (first in TITLE_LEADS | OTHERS or first.isdigit()
+        if (len(run) < 2 or first in TITLE_LEADS | OTHERS or first.isdigit()
                 or (len(first) > 4 and first.endswith(("ed", "ing"))) or first in IRREGULAR_VERBS):
             continue
-        key = _title_key(run)
-        head = next((j for j, word in enumerate(key) if j and word in ROLE_NOUNS), None)
-        if head is None or (_plural(run[head]) and not (i and bare[i - 1] == "as")):
+        # The role noun ends the phrase: "Data engineering manager with ...", but not "Cut lead time".
+        if _title_word(run[-1]) not in ROLE_NOUNS or (_plural(run[-1]) and not (i and bare[i - 1] == "as")):
             continue
-        head += _level_after(run, head)
-        phrase = " ".join(re.sub(r"[^\w'’+]+$", "", word) for word in run[:head + 1])
+        phrase = " ".join(re.sub(r"[^\w'’+]+$", "", word) for word in run)
         found.append((phrase, _title_key(phrase.split()), raw[:i], token.start()))
     return found
 
@@ -1138,15 +1182,15 @@ def _copied(line: str, start: int, said: set[tuple[str, ...]]) -> bool:
 AMONG_SELF = {"me", "myself", "us", "we", "ourselves", "among", "amongst", "including", "included", "incl", "inclusive"}
 # Words that count people, as the subject of a promotion: "2 were promoted", "several were promoted".
 COUNTS = {"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty",
-          "dozen", "several", "many", "most", "few", "half", "some", "them", "they", "others", "whom", "who"}
+          "dozen", "several", "many", "most", "few", "half", "some", "them", "they", "others", "whom", "who", "both"}
 # Nouns that name someone who isn't the candidate, as the subject of a promotion: "a report I hired was promoted".
 PEOPLE = {"report", "hire", "mentee", "teammate", "colleague", "peer", "member", "engineer", "developer", "analyst",
           "intern", "person", "people", "staff", "student", "apprentice"}
 # Words between the subject of a promotion and "promoted": "2 of them were later promoted".
 PROMOTION_FILLERS = {"were", "was", "got", "get", "been", "being", "have", "has", "had", "later", "then", "eventually",
-                     "also", "since", "soon", "quickly", "each", "all", "both", "subsequently", "ultimately", "since"}
+                     "also", "since", "soon", "quickly", "each", "all", "both", "subsequently", "ultimately"}
 NOT_PLURAL = {"was", "has", "does", "this", "its", "his", "hers", "ours", "yours", "theirs", "always", "perhaps",
-              "sometimes", "afterwards", "towards", "besides", "plus", "less", "thus", "us", "is", "as", "us"}
+              "sometimes", "afterwards", "towards", "besides", "plus", "less", "thus", "us", "is", "as"}
 
 
 def _counts_others(word: str) -> bool:
@@ -1159,45 +1203,66 @@ def _promotes_others(before: list[str], after: str) -> bool:
     """Whether a draft gives a promotion to the title after these words to other people, and nowhere puts the candidate
     among them: "2 were promoted to Staff Engineer", "two engineers I hired were promoted to Staff Engineer", "Promoted 2
     engineers to Staff Engineer". "One of 2 promoted", "2 promoted, me included" and "2 promoted; then I followed" are
-    claims (#319)."""
-    start = next((i + 1 for i in range(len(before) - 1, -1, -1) if re.search(r"[.!?]$", before[i])), 0)
-    raw = before[start:]
-    tail = re.split(r"(?<=[.!?])\s", after, maxsplit=1)[0].split()
+    claims, and so is anything more the sentence goes on to say after the title, since it may be said of the candidate:
+    "2 promoted to Staff Engineer, then joined them" (#319)."""
+    floor = max(len(before) - 2 * CLAUSE_WORDS, 0)
+    start = next((i + 1 for i in range(len(before) - 1, floor - 1, -1) if re.search(r"[.!?]$", before[i])), None)
+    if start is None and floor:
+        return False  # A sentence too long to read through is left a claim.
+    raw = before[start or 0:]
+    tail = re.split(r"(?<=[.!?])\s", after, maxsplit=1)[0]
+    if re.search(r"[,;:(—–]|\s-\s", tail) or len(tail.split()) > 6:
+        return False
     words = [_bare(word) for word in raw]
     # "I" counts the candidate in, unless it opens a clause about the people promoted: "engineers I hired".
     exempt = {i for i, word in enumerate(words) if word in ("i", "i've", "i'd") and 0 < i < len(words) - 1
               and (_counts_others(words[i - 1]) or words[i - 1] in ("that", "who", "whom"))
-              and (words[i + 1].endswith("ed") or words[i + 1] in IRREGULAR_VERBS)}
-    everything = words + [_bare(word) for word in tail]
-    if any(word in AMONG_SELF or (word in ("i", "i've", "i'd", "i'm") and i not in exempt)
-           for i, word in enumerate(everything)):
+              and words[i + 1] in MANAGED}
+    everything = words + [_bare(word) for word in tail.split()]
+    if any(word in AMONG_SELF or (word in FIRST_PERSON and i not in exempt) for i, word in enumerate(everything)):
         return False
-    if any(word in ("one", "first", "second", "last", "each", "either") and following == "of"
-           for word, following in zip(everything, everything[1:], strict=False)):
+    pairs = list(zip(everything, everything[1:], strict=False))
+    if any((word in ("one", "first", "second", "last", "each", "either") and following == "of")
+           or (word == "my" and following in ("own", "promotion", "turn", "title")) for word, following in pairs):
         return False
     if words[-1:] != ["to"]:
         return False
     words = words[:-1]
+    # "Was promoted, as 2 others were promoted to Staff Engineer": another promotion in the sentence may be the
+    # candidate's.
+    if sum(word.startswith("promot") for word in everything) > 1:
+        return False
     if words[-1:] == ["promoted"]:
         subject = [word for i, word in enumerate(words[:-1]) if i not in exempt and i - 1 not in exempt]
         while subject and subject[-1] in PROMOTION_FILLERS:
             subject.pop()
-        relative = bool(exempt)
+        if len(subject) > 2 and subject[-2] == "of" and subject[-1] in ("whom", "them", "which"):
+            return _counts_others(subject[-3])  # "2 of whom were promoted".
         while subject and subject[-1] in ("that", "who", "whom"):
             subject.pop()
         if not subject:
             return False
         # "An engineer I hired was promoted": one person named as someone else. "Firmware engineer promoted to" is the
         # candidate, as a resume line leaves them out.
-        if subject[-1] in PEOPLE and (relative or any(word in ("a", "an", "another", "one", "the") for word in subject[-3:-1])):
+        if subject[-1] in PEOPLE and (bool(exempt) or any(word in ("a", "an", "another", "one", "the")
+                                                          for word in subject[-3:-1])):
             return True
         return _counts_others(subject[-1])
     # "Promoted 2 engineers to Staff Engineer": a promotion given to someone named after the verb.
-    verb = max((i for i, word in enumerate(words) if word in ("promoted", "elevated", "advanced", "moved", "bumped")),
-               default=None)
-    if verb is None or verb == len(words) - 1:
+    verb = max((i for i, word in enumerate(words) if word in PROMOTES), default=None)
+    if verb is None or verb == len(words) - 1 or any(word in ALONGSIDE for word in words[verb + 1:]):
         return False
     return _counts_others(words[-1]) or raw[-2][:1].isupper()
+
+
+# Verbs that promote someone else to a title: "Promoted 2 engineers to Staff Engineer", "grew 2 engineers to ...".
+PROMOTES = {"promoted", "elevated", "advanced", "moved", "bumped", "grew", "developed", "coached", "mentored",
+            "sponsored", "guided", "helped", "brought"}
+# Words that put the candidate beside the people promoted: "promoted with 2 engineers to Staff Engineer".
+ALONGSIDE = {"with", "alongside", "along", "together", "beside", "like", "and"}
+# What the candidate did to the people "I" names in "engineers I hired were promoted".
+MANAGED = {"hired", "mentored", "managed", "led", "coached", "trained", "recruited", "onboarded", "supervised",
+           "interviewed", "brought", "grew", "taught", "sponsored", "nominated", "recommended", "promoted", "developed"}
 
 
 def known_titles(sources: str) -> set[tuple[str, ...]]:
@@ -1215,7 +1280,8 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
         if _role_line(row) is not None and not _about_others(row):
             known.update(_title_key(_title_line(part).split()) for part in _role_parts(row) if _title_field(part))
         line = _title_line(row)
-        known.update(key for phrase, key, before, start in _title_spans(row) if _owned(before, line[start + len(phrase):]))
+        known.update(key for phrase, key, before, start in _title_spans(row)
+                     if not phrase.endswith(("'s", "’s", "s'", "s’")) and _owned(before, line[start + len(phrase):]))
     return known
 
 
@@ -1235,6 +1301,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
     # role headings are compared with the record whole, by check_resume_structure. Any other heading is a claim (#282).
     sourced = {row.strip() for row in sources.splitlines() if row.strip().startswith("#")}
     said = _source_sentences(sources)
+    stated: dict[str, bool] = {}
     for row in body.splitlines():
         row = row.strip()
         if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
@@ -1246,7 +1313,9 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         line = _title_line(row)
         for phrase, key, before, start in _title_spans(row):
             after = line[start + len(phrase):]
-            if (_held(key, allowed) or _stated(phrase, sources) or _copied(row, start, said)
+            if phrase.lower() not in stated:
+                stated[phrase.lower()] = _stated(phrase, sources)
+            if (_held(key, allowed) or stated[phrase.lower()] or _copied(row, start, said)
                     or (_promotes_others(before, after) and _named(phrase, sources))):
                 continue
             # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it.

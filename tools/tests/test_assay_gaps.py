@@ -382,6 +382,49 @@ class TitleOwnership(unittest.TestCase):
                 self.assertPasses(line)
 
 
+    def test_holes_found_in_review(self):
+        # Found by an adversarial pass over the fixes for #318, #319, #322, #323 and #338.
+        vp = SOURCES + "\n- Reported to the VP of Engineering.\n"
+        for line in ("- Assumed the VP of Engineering role in 2020.", "- Earned the VP of Engineering title in 2020.",
+                     "- Served under the VP of Engineering title for 3 robot launches.",
+                     "- Accepted the VP of Engineering role in 2020."):
+            with self.subTest(line):
+                self.assertBlocked(line, vp)
+        self.assertPasses("- Interviewed candidates for the VP of Engineering role.", vp)
+        self.assertEqual(letter_titles("Their VP of Engineering, Dana Lee, hired me.", vp), [])
+        promoted = SOURCES + "\n- Hired 4 engineers; 2 promoted to Staff Engineer.\n"
+        for line in ("- Hired 4 engineers; 2 promoted to Staff Engineer, Alex Rivera first.",
+                     "- Hired 4 engineers; 2 promoted to Staff Engineer; joined them in 2021.",
+                     "- Promoted with 2 engineers to Staff Engineer.",
+                     "- Engineers I joined were promoted to Staff Engineer.",
+                     "- 3 of 4 promoted to Staff Engineer, my own promotion first.",
+                     "- Was promoted, as 2 others were promoted to Staff Engineer."):
+            with self.subTest(line):
+                self.assertBlocked(line, promoted)
+        for line in ("- Hired 4 engineers, 2 of whom were promoted to Staff Engineer.", "- Grew 2 engineers to Staff Engineer."):
+            with self.subTest(line):
+                self.assertPasses(line, promoted)
+        acting = "- Acting Firmware Director during a reorganization."
+        for fact in ("- Acting Firmware Director: Lin", "- Acting Firmware Director for whom I built the bench",
+                     "- Became the Acting Firmware Director's deputy"):
+            with self.subTest(fact):
+                self.assertBlocked(acting, SOURCES + f"\n{fact}\n")
+        self.assertPasses(acting, SOURCES + "\n- Took on the role of Acting Firmware Director\n")
+        for line in ("- Was the robotics software engineer for 3 robot launches.", "= Robotics software engineer | Motor Control"):
+            with self.subTest(line):
+                self.assertBlocked(line)
+        for line in ("- Cut lead time on the test rig.", "- Would lead firmware engineer hiring."):
+            with self.subTest(line):
+                self.assertPasses(line)
+
+    def test_a_long_line_of_titles_is_checked_in_reasonable_time(self):
+        import time
+        line = "- " + "2 were promoted to Staff Engineer and the VP of Engineering, " * 300
+        start = time.monotonic()
+        resume_check(line, sources=SOURCES + f"\n{line}\n")
+        self.assertLess(time.monotonic() - start, 10)
+
+
 class RoleLines(unittest.TestCase):
     """A role printed as a heading, or as a line shaped like one, says who held what, where and when. Each has to be a
     role the record holds, in a letter as on a resume, however its parts are set apart (#282)."""
