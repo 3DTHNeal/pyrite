@@ -469,6 +469,15 @@ def towns_near(loc_cfg: dict[str, Any], limit: int = TOWNS_SHOWN) -> dict[str, A
     return {"count": len(near), "towns": [{"name": name, "state": state, "miles": round(far)} for far, name, state in near[:limit]]}
 
 
+def unmeasured(loc_cfg: dict[str, Any]) -> bool:
+    """Whether home and radius_miles are set but a list that measures from them isn't here yet, so places are judged by
+    name alone for now."""
+    raw = str(loc_cfg.get("home") or "").strip()
+    if not raw or radius(loc_cfg) is None:
+        return False
+    return not have("place") or (ZIP.fullmatch(raw) is not None and not have("zcta"))
+
+
 def problems(cfg: dict[str, Any]) -> list[str]:
     """What's wrong with home and radius_miles under [location], as search.toml holds them."""
     loc = cfg.get("location")

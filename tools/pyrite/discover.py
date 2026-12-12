@@ -61,6 +61,9 @@ CLOSED_BY_SWEEP = ("new", "shortlisted", "needs_fix")
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
 # "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours.
+# When pans began judging places by name alone because the Census list that measures miles from home was missing. The
+# postings they left out for their place are judged again once it's here.
+PLACES_MISSING_SINCE = "places_missing_since"
 UNPROMPTED_EVENTS = ("found", "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED,
                      "triage_failed", "tailor_failed")
 
@@ -575,6 +578,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
     try:
         if fresh:
             conn.execute("DELETE FROM rejected")
+        _places_measured(conn, unmeasured, started)
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
         rescored = rescore_if_outdated(conn, cfg)
@@ -671,6 +675,22 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         except sqlite3.Error:
             pass  # The database itself is the trouble: the row goes stale as before.
         raise
+
+
+def _places_measured(conn, unmeasured: str | None, started: str) -> None:
+    """While the Census list is missing, places are judged by name alone, so a posting a few miles from home can be left
+    out for its place. Once the list is here, those left out since it went missing that name a town and its state are
+    forgotten, so this pan reads them again and measures them."""
+    since = get_meta(conn, PLACES_MISSING_SINCE)
+    if unmeasured:
+        if not since:
+            set_meta(conn, PLACES_MISSING_SINCE, started)
+    elif since:
+        for row in conn.execute("SELECT source_key, source_id, location FROM rejected WHERE reason = 'location' AND ts >= ?",
+                                (since,)).fetchall():
+            if nearby.towns_and_states(row["location"] or ""):
+                conn.execute("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", (row["source_key"], row["source_id"]))
+        conn.execute("DELETE FROM meta WHERE key = ?", (PLACES_MISSING_SINCE,))
 
 
 def ghost_after_days(cfg: dict[str, Any]) -> int:
@@ -1144,6 +1164,14 @@ def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     return verdict, quality.rejection(row["title"], row["description"] or "") if verdict.keep else verdict.reason
 
 
+def _unmeasured_place(reason: str, location: str, cfg: dict[str, Any]) -> bool:
+    """Whether a prospect fails only for a town and state that can't be measured yet, since the Census list that
+    measures miles from home is missing. A rescore leaves it as it was: judged by name alone, a town a few miles away
+    would be dropped. A place that names no town, such as "Remote - US", is judged as ever."""
+    return (reason == "location" and bool(nearby.towns_and_states(location or ""))
+            and nearby.unmeasured(cfg.get("location") or {}))
+
+
 def rescore(conn, cfg=None) -> dict[str, Any]:
     """Re-apply the current scoring and filters to prospects: jobs still new, found on a board.
 
@@ -1164,7 +1192,9 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
     ).fetchall()
     for row in rows:
         verdict, reason = judge(row, cfg)
-        if not reason:
+        if _unmeasured_place(reason, row["location"], cfg):
+            kept += 1
+        elif not reason:
             conn.execute(
                 "UPDATE jobs SET score = ?, score_reasons = ?, track = ?, flags = ?, location_kind = ? WHERE id = ?",
                 (verdict.score, json.dumps(verdict.reasons), verdict.track, json.dumps(verdict.flags), verdict.location_kind, row["id"]),
@@ -1211,6 +1241,8 @@ def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')").fetchall():
         found["total"] += 1
         verdict, reason = judge(row, cfg)
+        if _unmeasured_place(reason, row["location"], cfg):
+            continue
         if reason:
             found["held" if acted_on(conn, row) else "dropped"] += 1
         elif (verdict.score, verdict.track, verdict.location_kind) != (row["score"], row["track"], row["location_kind"]):

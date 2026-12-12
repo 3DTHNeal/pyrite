@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import re
+import tempfile
 import time
 import unittest
 import unittest.mock as mock
@@ -517,6 +518,63 @@ class Discovery(Base):
         applied = store.get_job(self.conn, ids["2"])
         self.assertEqual(applied["status"], "applied")
         self.assertTrue(applied["posting_closed_at"])
+
+
+class WithoutThePlacesList(Discovery):
+    """Home and radius_miles set, and the Census list that measures from them not yet downloaded: places are judged by
+    name alone until it arrives, and nothing is lost for good meanwhile."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = {**self.cfg, "location": {"local": [], "local_exact": [], "home": "Madison, WI", "radius_miles": 25,
+                                             "accept_remote": True, "accept_relocation": False}}
+        self.real_folder = discover.nearby.folder
+        self.empty = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
+
+    def missing(self):
+        """The list out of reach, as when the Census Bureau's site can't be reached."""
+        return mock.patch.object(discover.nearby, "folder", lambda: self.empty)
+
+    def near(self, sid="1"):
+        return self.posting(sid, location="Fitchburg, WI")
+
+    def test_a_nearby_posting_left_out_without_the_list_is_judged_again_once_it_arrives(self):
+        stub_feed(None, [self.near()])
+        with self.missing():
+            stats = self.sweep()
+        self.assertEqual((stats["new"], stats["rejected"]["location"]), (0, 1))
+        self.assertIn("Distances from home weren't measured", stats["unmeasured"])
+        self.clock.advance()
+        with self.missing():
+            self.assertEqual(self.sweep()["new"], 0)  # Still by name alone, and still left out.
+        self.clock.advance()
+        stats = self.sweep()
+        self.assertEqual(stats["new"], 1)
+        self.assertEqual(self.conn.execute("SELECT location_kind FROM jobs").fetchone()[0], "local")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
+
+    def test_a_rescore_without_the_list_keeps_the_nearby_prospects_it_cannot_measure(self):
+        stub_feed(None, [self.near()])
+        self.sweep()
+        job = self.conn.execute("SELECT * FROM jobs").fetchone()
+        self.clock.advance()
+        with self.missing():
+            self.assertEqual(discover.rescore_due(self.conn, self.cfg)["dropped"], 0)
+            self.assertEqual(discover.rescore(self.conn, self.cfg)["dropped"], 0)
+            self.sweep()
+        row = store.get_job(self.conn, job["id"])
+        self.assertEqual((row["status"], row["score"], row["location_kind"]), ("new", job["score"], "local"))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
+
+    def test_the_settings_prospects_were_scored_with_say_whether_places_were_measured(self):
+        measured = score.settings_key(self.cfg)
+        with self.missing():
+            self.assertNotEqual(score.settings_key(self.cfg), measured)
+        # Without home or the miles, nothing would be measured either way, so nothing changes.
+        bare = {**self.cfg, "location": {**self.cfg["location"], "radius_miles": None}}
+        unmeasured = score.settings_key(bare)
+        with self.missing():
+            self.assertEqual(score.settings_key(bare), unmeasured)
 
 
 class StoppedPan(Base):

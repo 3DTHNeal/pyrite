@@ -584,9 +584,13 @@ def settings_key(cfg: dict[str, Any]) -> str:
     """A short fingerprint of the search.toml settings `evaluate` reads: the places, the role types, [scoring], the
     industries that let a role type or a place through, and min_score. The database keeps the one its prospects were
     scored with, so the next sweep rescores them after any of these change. Settings that only order what you see,
-    such as [freshness] or the points for a city, aren't in it, so changing them drops nothing."""
+    such as [freshness] or the points for a city, aren't in it, so changing them drops nothing. Nor is the Census list
+    that measures miles from home, except while it's missing: then places are judged by name alone, so the next sweep
+    after it arrives rescores them with their miles."""
     promote = cfg.get("promote") or {}
     used = {"location": cfg.get("location"), "scoring": cfg.get("scoring"), "track": cfg.get("track"),
             "industry": promote.get("industry"), "mentions_needed": promote.get("mentions_needed"),
             "min_score": (cfg.get("run") or {}).get("min_score")}
+    if nearby.unmeasured(cfg.get("location") or {}):
+        used["unmeasured"] = True
     return hashlib.sha256(json.dumps(used, sort_keys=True, default=str).encode()).hexdigest()[:16]
