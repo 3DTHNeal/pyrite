@@ -522,14 +522,14 @@ def backspaced(value: Any, path: str = "") -> list[str]:
     return []
 
 
-def _as_written(value: Any) -> Any:
+def as_written(value: Any) -> Any:
     """A setting with each backspace read back as the \\b it was written as (see backspaced)."""
     if isinstance(value, str):
         return value.replace("\b", "\\b")
     if isinstance(value, dict):
-        return {key: _as_written(item) for key, item in value.items()}
+        return {key: as_written(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [_as_written(item) for item in value]
+        return [as_written(item) for item in value]
     return value
 
 
@@ -538,7 +538,7 @@ def parse_config(text: str, name: str) -> dict[str, Any]:
     quotes reads as written, not as a backspace, which is what the example had for its "n't\\b" until #377, so a
     workspace copied from it needs no change; `pyrite doctor` notes where."""
     try:
-        return _as_written(tomllib.loads(text.removeprefix("﻿")))  # A byte order mark, as Notepad can save one.
+        return as_written(tomllib.loads(text.removeprefix("﻿")))  # A byte order mark, as Notepad can save one.
     except tomllib.TOMLDecodeError as err:
         found = re.fullmatch(r"(.*) \(at line (\d+), column \d+\)", str(err), re.S)
         if found:

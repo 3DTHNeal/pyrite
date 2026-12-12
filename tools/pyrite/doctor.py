@@ -460,7 +460,7 @@ def _backspace_todos(root: Path) -> list[dict[str, Any]]:
     if not where:
         return []
     return [{"what": f"{_and(where)} in profile/search.toml {'has' if len(where) == 1 else 'have'} \\b in double quotes, "
-                     "which TOML reads as a backspace. Pyrite reads it as the \\b you wrote, a word boundary.",
+                     "which TOML reads as a backspace. Pyrite reads it as the \\b you wrote, which in a pattern is a word boundary.",
              "fix": "Nothing needs to change. To make it plain to anything else that reads the file, write \\\\b inside "
                     "the double quotes, as in \"n't\\\\b\".", "severity": "info",
              **({"step": "offlimits"} if where[0].startswith("[guard]") else {})}]

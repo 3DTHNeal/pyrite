@@ -103,7 +103,8 @@ def _keep_end(old: str, text: str) -> str:
 
 def _config(text: str) -> dict[str, Any]:
     try:
-        return tomllib.loads(text) if text.strip() else {}
+        # A \b in double quotes reads as written, as store.parse_config reads it (#377).
+        return store.as_written(tomllib.loads(text)) if text.strip() else {}
     except tomllib.TOMLDecodeError as err:
         raise ValueError(f"profile/search.toml can't be read ({err}), so nothing can be changed here until it's fixed.") from err
 
