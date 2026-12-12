@@ -173,6 +173,20 @@ class Titles(unittest.TestCase):
         errors, _ = letter_check(letter)
         self.assertTrue(any("Senior Principal Firmware Engineer" in error for error in errors), errors)
 
+    def test_a_level_after_a_title_is_part_of_it(self):
+        # "Principal Firmware Engineer III" claims a level the record doesn't hold (#286).
+        letter = LETTER.replace(OPENING, f"{OPENING} I was Principal Firmware Engineer III at Northbridge Robotics.")
+        self.assertNotEqual(letter, LETTER)
+        errors, _ = letter_check(letter)
+        self.assertTrue(any("'Principal Firmware Engineer III'" in error for error in errors), errors)
+        for line in ("- Principal Firmware Engineer II at Northbridge Robotics.", "- Served as senior firmware engineer IV."):
+            with self.subTest(line):
+                self.assertTrue(resume_check(line)[0])
+        # The posting's own title, levels and all, may be named in a letter, and a pronoun after a title isn't a level.
+        self.assertEqual(letter_check(LETTER.replace(OPENING, "I am applying for the Principal Robotics Software Engineer II role."),
+                                      title="Principal Robotics Software Engineer II")[0], [])
+        self.assertEqual(resume_check("- As Senior Firmware Engineer I wrote motor-control firmware.")[0], [])
+
     def test_a_letter_may_name_the_reader_or_their_people(self):
         for extra in ("Your Staff Engineers would gain a bench like this.", "Their Firmware Directors asked for it."):
             with self.subTest(extra):

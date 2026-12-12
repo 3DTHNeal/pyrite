@@ -234,6 +234,16 @@ class FactChecker(unittest.TestCase):
                                       "Acme", "Staff Engineer, Kubernetes and Terraform")
         self.assertTrue(any("Kubernetes, Terraform" in e for e in errors), errors)
 
+    def test_the_job_title_is_set_aside_only_on_a_resumes_headline(self):
+        # The posting's title may head a resume, as what it's applying for. In a bullet its terms need a source (#286).
+        title = "Firmware Engineer - Kubernetes"
+        errors, _ = checks.check_text(RESUME + "\n- Firmware Engineer - Kubernetes migration for the fleet.\n", "resume", CFG,
+                                      SOURCES, "Acme", title)
+        self.assertTrue(any("Kubernetes" in e for e in errors), errors)
+        headline = RESUME.replace("= Principal Firmware Engineer |", f"= {title} |")
+        self.assertNotEqual(headline, RESUME)
+        self.assertEqual(checks.check_text(headline, "resume", CFG, SOURCES, "Acme", title)[0], [])
+
     def test_invented_skill_that_opens_a_bullet_is_blocked(self):
         self.assertTrue(any("FreeBSD" in e for e in resume_errors(RESUME + "\n- FreeBSD kernel work for the fleet.\n")))
         posting = "We run everything on Kubernetes and Terraform. You will lead the 3D Gives Back program."

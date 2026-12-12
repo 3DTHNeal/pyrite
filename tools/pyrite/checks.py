@@ -90,6 +90,9 @@ TITLE_RUN = re.compile(r"[A-Z][\w'’+]*(?:[ \t]+(?:(?:of|for)[ \t]+)?[A-Z][\w'�
 RANKED = re.compile(rf"\b(?:{'|'.join(RANKS)})\b(?:[ \t]+{_WORD}){{1,5}}", re.I)
 PROMOTED_TO = re.compile(rf"\bpromoted[ \t]+(?:from[ \t]+.*?[ \t]+)?to[ \t]+(?:an?[ \t]+|the[ \t]+)?((?:{_WORD}[ \t]+){{0,5}}{_WORD})",
                          re.I)
+# A level written after a title is part of it: "Principal Firmware Engineer III" isn't a title the record holds as
+# "Principal Firmware Engineer" (#286). "I" alone is left out, since "As Senior Engineer I wrote" is a pronoun.
+LEVEL = re.compile(r"(?:II|III|IV|V|VI|VII|VIII|IX)[.,;:!?)]*")
 # Words that can open a run of capitals without being part of the title in it: "As Principal ...", "Served as ...".
 TITLE_LEADS = {
     "dear", "as", "a", "an", "the", "my", "our", "former", "formerly", "now", "then", "while", "when", "also",
@@ -378,8 +381,56 @@ SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 ABBREVIATION = re.compile(r"(?:\b(?:[A-Za-z]\.){1,3}|\b(?:vs|etc|approx|incl|req|no|nos|inc|co|corp|ltd|jr|sr|dr|mr|mrs|ms|st|dept"
                           r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|fig|est|cf|al)\.)$", re.I)
 LEADING_CITATIONS = re.compile(r"(?:[ \t]*\[#[a-z0-9][a-z0-9-]{0,40}\])+[ \t]*")
-# What a sentence may hold without citing a fact: dates and years measure nothing.
-UNCITED_KINDS = ("date", "day", "year")
+# What a sentence may hold without citing a fact: dates and years measure nothing. A year is read by its place, not its
+# value, below, since "Ran 2017 automated tests" is a count (#286).
+UNCITED_KINDS = ("date", "day")
+YEAR_NUMBER = re.compile(r"(?<![\d,.$€£])(?:19\d{2}|20\d{2}|2100)(?![\d%×]|[,.]\d)")
+# The words a year follows: "in 2017", "since 2017", "Jun 2017", "fall 2019".
+YEAR_LEADS = {
+    "in", "since", "from", "until", "till", "through", "thru", "by", "of", "during", "between", "before", "after",
+    "circa", "c", "ca", "early", "mid", "late", "around", "year", "fy", "spring", "summer", "fall", "autumn", "winter",
+    "q1", "q2", "q3", "q4", "h1", "h2", "class", "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may",
+    "jun", "june", "jul", "july", "aug", "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec",
+    "december",
+}
+# A year after one of those is still a count when a word it counts follows: "a fleet of 2017 robots". These may follow.
+YEAR_FOLLOWERS = {
+    "and", "or", "to", "through", "until", "till", "when", "while", "we", "i", "the", "a", "an", "as", "at", "on", "for",
+    "with", "after", "before", "in", "into", "onward", "onwards", "then", "he", "she", "they", "it", "our", "my", "its",
+    "where", "alone", "is", "was", "were", "had", "has", "have",
+}
+# What may join one year to the next in a list or range: "2017 – 2020", "2017, 2020 and 2023", "2017 to 2020".
+YEAR_JOIN = re.compile(r"\s*(?:[–—‐‑-]|,|/|&|and|or|to|through|,\s*and|,\s*or)\s*$", re.I)
+YEAR_RANGE_AFTER = re.compile(r"\s*[–—‐‑-]\s*(?:(?:19|20)\d\d|present|now|current|today)\b", re.I)
+# A year standing alone as a part of a line: "B.S., Computer Engineering, 2012", "(2017)", "2017: joined the team".
+YEAR_FIELD_BEFORE = re.compile(r"(?:^|[,(|·•]\s*|^\s*(?:[-+~=]\s+)?(?:\*\*)?)$")
+YEAR_FIELD_AFTER = re.compile(r"^(?:\*\*)?\s*(?:$|[),|·•;:]|\.(?:\s|$))")
+
+
+def _years(text: str) -> Iterator[re.Match[str]]:
+    """The numbers from 1900 to 2100 in text that read as years by where they stand, not by their value alone: after
+    "in", "since" or a month, in a range or list of years, or alone as a part of a line. "Ran 2017 tests" is a count."""
+    last_end = -1
+    for found in YEAR_NUMBER.finditer(text):
+        before, after = text[:found.start()], text[found.end():]
+        lead = re.search(r"([^\W\d_]+)\.?\s*$", before)
+        follower = re.match(r"\s*([a-z][\w'’]*)", after)
+        year = (lead is not None and lead.group(1).lower() in YEAR_LEADS and (not follower or follower.group(1) in YEAR_FOLLOWERS)) \
+            or (last_end >= 0 and bool(YEAR_JOIN.fullmatch(text[last_end:found.start()]))) \
+            or bool(YEAR_RANGE_AFTER.match(after)) \
+            or (bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
+        if year:
+            last_end = found.end()
+            yield found
+
+
+def _without_dates(text: str) -> str:
+    """Text with its dates and years blanked out, as a sentence needs no citation for them."""
+    for kind in UNCITED_KINDS:
+        text = NOT_MEASURED[kind].sub(lambda m: " " * len(m.group(0)), text)
+    for found in reversed(list(_years(text))):
+        text = text[:found.start()] + " " * len(found.group(0)) + text[found.end():]
+    return text
 
 
 def without_citations(text: str) -> str:
@@ -447,9 +498,7 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
             continue
         for sentence in _sentences(line):
             cited = list(dict.fromkeys(CITATION.findall(sentence)))
-            plain = set_aside_text(without_citations(sentence))
-            for kind in UNCITED_KINDS:
-                plain = NOT_MEASURED[kind].sub(lambda m: " " * len(m.group(0)), plain)
+            plain = _without_dates(set_aside_text(without_citations(sentence)))
             quoted = without_citations(sentence).strip()[:120]
             unknown = [name for name in cited if name not in ids]
             errors += [f"{label} cites [#{name}], but no fact in {FACTS_FILE} has that id: {quoted!r}" for name in unknown]
@@ -457,9 +506,7 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
             found = binding.unbound(plain, held)
             for written, read in denied or []:
                 if written in without_citations(sentence):
-                    for kind in UNCITED_KINDS:
-                        read = NOT_MEASURED[kind].sub(lambda m: " " * len(m.group(0)), read)
-                    found += binding.unbound(read, [*held, unsupported])
+                    found += binding.unbound(_without_dates(read), [*held, unsupported])
             if not found:
                 continue
             values = ", ".join(dict.fromkeys(item.text.strip() for item in found))
@@ -532,7 +579,7 @@ def check_text(
     # named anywhere else it can read as experience ("Built data pipelines on Acme"), so a resume names it only as the
     # sources do, and a letter is warned.
     titled = body
-    body = set_aside(body, title)
+    body = _set_aside_title(body, title, kind)
     if kind == "letter":
         warnings += _company_in_body(body, company, label, vocabulary(sources), sources)
     elif kind == "resume" and company.strip() and not _company_named(company, vocabulary(sources)).search(sources):
@@ -567,7 +614,7 @@ def check_text(
     errors += title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", guard, label, kind, title)
 
     def set_aside_text(sentence: str, denials: bool = True) -> str:
-        sentence = set_aside(set_aside(sentence, title), company)
+        sentence = set_aside(_set_aside_title(sentence, title, kind), company)
         if kind == "letter":
             sentence = _set_aside_requisitions(DATE_LINE.sub(" ", sentence), requisition or [])
         if not denials:
@@ -622,6 +669,14 @@ def check_text(
             warnings.append(message)
     warnings += wording_warnings(body, kind, label)
     return errors, warnings
+
+
+def _set_aside_title(text: str, title: str, kind: str) -> str:
+    """Text with the job's own title blanked out where a draft may name it: anywhere in a letter or an answer, and only
+    on a resume's headline, as what it's applying for. In a resume's bullets its words are claims like any other (#286)."""
+    if kind != "resume":
+        return set_aside(text, title)
+    return "\n".join(set_aside(row, title) if row.strip().startswith("= ") else row for row in text.split("\n"))
 
 
 def _title_word(word: str) -> str:
@@ -719,12 +774,14 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str]]]:
         before, words = line[:run.start()].split(), run.group(0).split()
         while words and _title_word(words[0]) in TITLE_LEADS | OTHERS:
             before.append(words.pop(0))
+        levels = len(words) - next((i + 1 for i in range(len(words) - 1, -1, -1) if not LEVEL.fullmatch(words[i])), 0)
         key = _title_key(words)
-        headed = bool(key) and (key[-1] in ROLE_NOUNS or any(
-            word in ROLE_NOUNS and following in ("of", "for") for word, following in zip(key, key[1:], strict=False)))
-        if len(key) < 2 or not headed or _others(before):
+        core = key[:len(key) - levels]
+        headed = bool(core) and (core[-1] in ROLE_NOUNS or any(
+            word in ROLE_NOUNS and following in ("of", "for") for word, following in zip(core, core[1:], strict=False)))
+        if len(core) < 2 or not headed or _others(before):
             continue
-        if _plural(words[-1]) and not (before and before[-1].lower() == "as"):
+        if _plural(words[len(words) - levels - 1]) and not (before and before[-1].lower() == "as"):
             continue
         found.append((" ".join(words), key, before))
     for ranked in RANKED.finditer(line):
@@ -736,6 +793,7 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str]]]:
         head = next((i for i, word in enumerate(key) if i and word in ROLE_NOUNS), None)
         if head is None or _others(before) or (_plural(words[head]) and not (before and before[-1].lower() == "as")):
             continue
+        head += _level_after(words, head)
         found.append((" ".join(words[:head + 1]), key[:head + 1], before))
     for promoted in PROMOTED_TO.finditer(line):
         words = promoted.group(1).split()
@@ -743,9 +801,15 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str]]]:
         key = _title_key(words[:cut])
         head = max((i for i, word in enumerate(key) if word in ROLE_NOUNS), default=-1)
         if head >= 1:
+            head += _level_after(words[:cut], head)
             # Read from "promoted" on, whatever came between it and "to": "promoted from Senior Engineer to ...".
             found.append((" ".join(words[:head + 1]), key[:head + 1], line[:promoted.start()].split() + ["promoted", "to"]))
     return found
+
+
+def _level_after(words: list[str], head: int) -> int:
+    """1 when a level such as "III" follows the role noun at `head`, else 0."""
+    return int(head + 1 < len(words) and bool(LEVEL.fullmatch(words[head + 1])))
 
 
 def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
