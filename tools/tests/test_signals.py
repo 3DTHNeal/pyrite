@@ -254,6 +254,25 @@ class Pay(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(sources.find_comp(text), "")
 
+    def test_revenue_budgets_and_funding_are_not_pay(self):
+        # #321: a range of millions, or one named for revenue, a budget or funding, came before the salary and won.
+        salary = " The base salary range for this role is $90,000 - $120,000 per year."
+        for before in ("You'll own a territory worth $2,000,000 - $4,000,000 in annual revenue.",
+                       "We raised $10,000,000 - $50,000,000 last year.",
+                       "You'll manage a budget of $500,000 to $1,500,000 annually.",
+                       "You'll manage a budget of $300,000 - $500,000.",
+                       "Own a $400,000 - $600,000 book of business.",
+                       "Close deals worth $250,000 - $500,000 each.",
+                       "€2.000.000 - €4.000.000 in revenue."):
+            with self.subTest(before):
+                self.assertEqual(sources.find_comp(before + salary), "$90,000 - $120,000 per year")
+        # A figure that size is no one's pay, so it's left unread rather than read as a year's pay of millions.
+        self.assertEqual(sources.find_comp("Revenue of $2,000,000 - $4,000,000."), "")
+        self.assertEqual(sources.find_comp("$1,000,000 - $2,000,000"), "")
+        # Pay still reads with the words around it.
+        self.assertEqual(sources.find_comp("Annual salary range: $150,000 - $180,000 plus sales commission."), "$150,000 - $180,000")
+        self.assertEqual(sources.find_comp("Pay: $95,000 - $125,000. Our revenue grew 40% last year."), "$95,000 - $125,000")
+
     def test_lever_pay_in_another_currency_is_written_in_its_own(self):
         for currency, written in (("eur", "€50,000 - €60,000 EUR per year"), ("GBP", "£50,000 - £60,000 GBP per year"),
                                   ("USD", "$50,000 - $60,000 USD per year"), ("AUD", "A$50,000 - A$60,000 AUD per year")):

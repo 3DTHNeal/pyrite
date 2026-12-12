@@ -24,7 +24,7 @@ from html.parser import HTMLParser
 from typing import Any, cast
 from xml.parsers import expat
 
-from . import net
+from . import net, pay
 
 # The most a board's answer may be, unzipped. The biggest boards list thousands of postings in a few megabytes.
 MAX_FEED_BYTES = 50_000_000
@@ -54,6 +54,19 @@ _SIGNS = {"USD": "$", "EUR": "€", "GBP": "£", "CAD": "CA$", "AUD": "A$", "NZD
 # A range for something other than base pay, named just before it on its line or just after it.
 _NOT_BASE = re.compile(r"\b(?:sign[\s-]*on|signing|bonus|relocation|stipend|commission|allowance)", re.I)
 _BASE = re.compile(r"\b(?:base|salary|pay|compensation|wage)\b", re.I)
+# Money that's no one's pay: what a role sells, spends or looks after, or what the company raised. Named in the clause
+# before a range, with no word for pay there, or just after it, as in "$2,000,000 - $4,000,000 in annual revenue".
+_BUSINESS = (r"revenue|budgets?|raised|raising|funding|valuation|arr|mrr|gmv|turnover|quotas?|deals?|portfolios?|worth"
+             r"|book of business|invest(?:ment|ments|ed|ors)|spend(?:ing)?|assets|aum|profits?|savings|sales")
+_BUSINESS_BEFORE = re.compile(rf"\b(?:{_BUSINESS.replace('|sales', '')})\b", re.I)
+_BUSINESS_AFTER = re.compile(
+    rf"^[\s,]*(?:(?:in|of|a|an|the|per|each|every|year|annual|annually|yearly|recurring|total|new|net|gross|usd|eur|gbp|cad|aud)\s+){{0,3}}"
+    rf"(?:{_BUSINESS})\b", re.I)
+# Words that make a range pay after all, whatever else its clause says: "a package worth $150,000 - $180,000".
+_PAY_WORDS = re.compile(r"\b(?:base|salary|salaries|pay|paid|compensation|wages?|earn\w*|ote|income|package)\b", re.I)
+# A year's pay at or over this, in a currency worth about a dollar or more, is no one's pay: it's revenue or funding.
+_MOST_PAY = 1_000_000
+_DOLLAR_SIZED = {"USD", "CAD", "AUD", "NZD", "SGD", "EUR", "GBP", "CHF"}
 # The words a pay band's label and a title share when they mean the same level.
 LEVEL_WORDS = {"intern", "junior", "associate", "mid", "senior", "staff", "principal", "lead", "distinguished", "fellow",
                "manager", "director", "head", "vp", "ii", "iii", "iv"}
@@ -271,8 +284,17 @@ def find_comp(text: str, title: str = "") -> str:
         return bool(_NOT_BASE.match(text[match.end():match.end() + 20].lstrip(" :-–—("))
                     or (_NOT_BASE.search(clause) and not _BASE.search(clause)))
 
+    def business(match, label: str) -> bool:
+        """Revenue, a budget or funding rather than pay, by the words around it or a size no pay reaches."""
+        clause = re.split(r"[,;.]\s", label)[-1]
+        named = _BUSINESS_AFTER.match(text[match.end():match.end() + 40]) or _BUSINESS_BEFORE.search(clause)
+        if named and not _PAY_WORDS.search(clause):
+            return True
+        read = pay.parse(re.sub(r"^between\s+(.*?)\s+and\s+", r"\1 - ", match.group(0), flags=re.I))
+        return bool(read and read.currency in _DOLLAR_SIZED and read.high >= _MOST_PAY)
+
     kept = [(match, label) for match, label in zip(found, labels, strict=True)
-            if not other_pay(match, label) and not _unsaid_period(match.group(0))]
+            if not other_pay(match, label) and not _unsaid_period(match.group(0)) and not business(match, label)]
     if not kept:
         return ""
     wanted = _level_words(title)
