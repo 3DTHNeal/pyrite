@@ -33,9 +33,10 @@ TIMEOUT = 60  # Per socket read, so slow but steady downloads still finish.
 # figures, as "EUR 60,000".
 _DOLLARS = rf"(?<![A-Za-z])(?:(?:US|CA|C|AU|A|NZ|S|MX|HK|R)?\$|[€£]|(?:{pay._CODES})(?=\s?\d))\s?"
 # A figure: thousands with separators, as "8,000", "160,000", "60.000", "3.500", "55.000,00", "120'000" or "60 000", or
-# plain digits, as "45" or "100000", never the start of a longer figure. A lone digit with no separator is left out, since "$5 - $9" is a stipend or a price, not pay.
+# plain digits, as "45" or "100000", never the start of a longer figure. A lone digit with no separator is left out,
+# since "$5 - $9" is a stipend or a price, not pay.
 _FIGURE = (r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?(?![\d.])"
-           r"|\d{1,3}(?:['’ \u202f\xa0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d{2,7}(?:\.\d+)?(?![\d,]|['’ \u202f\xa0]\d))\s?[kK]?")
+           r"|\d{1,3}(?:['’ \u202f\xa0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d{2,7}(?:\.\d+)?(?!\d|['’ \u202f\xa0]\d{3}(?![\d%])))\s?[kK]?")
 # A period written after the first figure as well as the second: "$45/hr - $60/hr".
 _EACH = r"(?i:\s*/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b)?"
 # What a range says after it, kept so pay.parse can read it: the currency, then the period it's paid by.
@@ -46,7 +47,7 @@ COMP = re.compile(
     rf"(?i:between)\s+{_DOLLARS}{_FIGURE}{_EACH}\s+and\s+(?:{_DOLLARS})?{_FIGURE}{_PAID}"
     rf"|{_DOLLARS}{_FIGURE}{_EACH}\s*(?:-|–|—|to)\s*(?:{_DOLLARS})?{_FIGURE}{_PAID}"
     # The sign or code after the figures: "60.000 € - 80.000 €", "90,000 - 110,000 EUR".
-    rf"|(?<![\w.,'’$€£]){_FIGURE}(?:\s?[$€£])?{_EACH}\s*(?:-|–|—|to)\s*{_FIGURE}(?:\s?[$€£]|\s?(?:{pay._CODES})(?![\w-])){_PAID}"
+    rf"|(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0]){_FIGURE}(?:\s?[$€£])?{_EACH}\s*(?:-|–|—|to)\s*{_FIGURE}(?:\s?[$€£]|\s?(?:{pay._CODES})(?![\w-])){_PAID}"
 )
 # The period a range says it's paid by, within the range.
 _PERIOD = re.compile(r"(?i)/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b|\b(?:per|an|a)\s+(?:year|annum|hour|month|week|day)\b"
@@ -74,11 +75,10 @@ _BUSINESS_BEFORE = re.compile(rf"\b(?:{_BUSINESS.replace('|sales', '')})\b", re.
 _BUSINESS_AFTER = re.compile(
     rf"^[\s,]*(?:(?:in|of|a|an|the|per|each|every|year|annual|annually|yearly|recurring|total|new|net|gross|usd|eur|gbp|cad|aud)\s+){{0,3}}"
     rf"(?:{_BUSINESS})\b", re.I)
+# A range in millions or billions, "$50 - $100 million" or "$10 - $20M", is never pay, whatever it's for.
+_MILLIONS = re.compile(r"^\s?(?:[mMbB](?![\w/])|(?:million|billion|mn|bn|mil|mio|mrd|mln)\b)", re.I)
 # Words that make a range pay after all, whatever else its clause says: "a package worth $150,000 - $180,000".
 _PAY_WORDS = re.compile(r"\b(?:base|salary|salaries|pay|paid|compensation|wages?|earn\w*|ote|income|package)\b", re.I)
-# A year's pay at or over this, in a currency worth about a dollar or more, is no one's pay: it's revenue or funding.
-_MOST_PAY = 1_000_000
-_DOLLAR_SIZED = {"USD", "CAD", "AUD", "NZD", "SGD", "EUR", "GBP", "CHF"}
 # The words a pay band's label and a title share when they mean the same level.
 LEVEL_WORDS = {"intern", "junior", "associate", "mid", "senior", "staff", "principal", "lead", "distinguished", "fellow",
                "manager", "director", "head", "vp", "ii", "iii", "iv"}
@@ -310,12 +310,14 @@ def find_comp(text: str, title: str = "") -> str:
 
     def business(match, label: str, words: str) -> bool:
         """Revenue, a budget or funding rather than pay, by the words around it or a size no pay reaches."""
+        if _MILLIONS.match(text[match.end():match.end() + 10]):
+            return True
         clause = re.split(r"[,;.]\s", label)[-1]
         named = _BUSINESS_AFTER.match(text[match.end():match.end() + 40]) or _BUSINESS_BEFORE.search(clause)
         if named and not _PAY_WORDS.search(clause):
             return True
         read = pay.parse(words)
-        return bool(read and read.currency in _DOLLAR_SIZED and read.high >= _MOST_PAY)
+        return bool(read and read.implausible)
 
     kept = [(words, label) for match, label in zip(found, labels, strict=True)
             if not other_pay(match, label) and not _unsaid_period(words := written(match, label))

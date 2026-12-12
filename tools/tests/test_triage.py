@@ -54,6 +54,8 @@ class PostingDeadline(unittest.TestCase):
             "Closing: April 2, 2027": "2027-04-02",
             "Deadline: 05/01/2027": "2027-01-05",
             "Application closing date - 2 April 2027": "2027-04-02",
+            "Full time | Deadline: 2 April 2027": "2027-04-02",
+            "Apply now (Deadline: 2 April 2027)": "2027-04-02",
         }
         for text, want in cases.items():
             with self.subTest(text):
@@ -61,7 +63,8 @@ class PostingDeadline(unittest.TestCase):
         # Deadlines that aren't the posting's own closing date stay unread.
         for text in ("We work to tight deadlines. Founded April 2, 2001.", "Project deadline: April 2, 2027 for the launch",
                      "You'll own closing: the books close on schedule. Founded April 2, 2001.",
-                     "Apply before you start. Start date April 2, 2027"):
+                     "Apply before you start. Start date April 2, 2027",
+                     "Applications closed on March 1, 2026 for the last intake.", "We review applications closely by April 2, 2027"):
             with self.subTest(text):
                 self.assertIsNone(deadline.from_posting(text))
 

@@ -1,6 +1,7 @@
 """Deadlines that pass on a job or put the decision first, pay against your floor and similar roles, skills asked for
 longer than they've existed, and roles that rarely come up nearby."""
 import json
+import time
 import unittest
 from collections import Counter
 from datetime import date, timedelta
@@ -290,6 +291,21 @@ class Pay(unittest.TestCase):
                 self.assertIsNone(pay.parse(text))
                 self.assertEqual(sources.find_comp(text), "")
 
+    def test_what_the_review_of_331_found(self):
+        # A figure followed by a comma or a small number isn't cut short: it was "$60" alone, read as an hourly rate.
+        self.assertEqual(sources.find_comp("We pay $60 - $80, depending on experience."), "$60 - $80")
+        self.assertEqual(sources.find_comp("Pay $45 - $60 2 days a week"), "$45 - $60")
+        self.assertEqual((pay.parse("$60 - $80, DOE").low, pay.parse("$60 - $80, DOE").high), (124800, 166400))
+        # A code that begins a longer word isn't a currency.
+        self.assertEqual(sources.find_comp("We are 50 - 100 EUR-based staff"), "")
+        self.assertIsNone(pay.parse("50 - 100 EUR-based"))
+        # A long run of figures spaced as thousands is read in time, not once from every figure in it.
+        started = time.perf_counter()
+        for text in ("1" + " 000" * 20000, "€1" + " 000" * 20000 + " x", "EUR 1" + " 000" * 20000 + " x"):
+            sources.find_comp(text)
+            pay.parse(text)
+        self.assertLess(time.perf_counter() - started, 2)
+
     def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
         for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):
             with self.subTest(currency):
@@ -315,6 +331,10 @@ class Pay(unittest.TestCase):
         # A figure that size is no one's pay, so it's left unread rather than read as a year's pay of millions.
         self.assertEqual(sources.find_comp("Revenue of $2,000,000 - $4,000,000."), "")
         self.assertEqual(sources.find_comp("$1,000,000 - $2,000,000"), "")
+        for text in ("$50 - $100 million in revenue", "USD 50 - 100 million", "$10 - $20M ARR", "€20 - €40 Mio. Umsatz",
+                     "Salary $90,000 - $120,000. Funded with $20 - $40 billion"):
+            with self.subTest(text):
+                self.assertNotIn("0 - ", sources.find_comp(text).replace("$90,000 - $120,000", ""))
         # Pay still reads with the words around it.
         self.assertEqual(sources.find_comp("Annual salary range: $150,000 - $180,000 plus sales commission."), "$150,000 - $180,000 per year")
         self.assertEqual(sources.find_comp("Pay: $95,000 - $125,000. Our revenue grew 40% last year."), "$95,000 - $125,000")
@@ -333,6 +353,11 @@ class Pay(unittest.TestCase):
         self.assertEqual(signals.comp_for({**job, "comp": "$257K – $285K • Offers Equity"}), "$257K – $285K • Offers Equity")
         older = {"comp": "$12,000 - $15,000", "description": "Pays $12,000 - $15,000 per month.", "title": ""}
         self.assertEqual(signals.comp_for(older), "$12,000 - $15,000 per month")
+        # Revenue taken for the pay when it was found gives way to the salary the description gives, or to none.
+        revenue = {"comp": "$2,000,000 - $4,000,000", "title": "",
+                   "description": "A territory worth $2,000,000 - $4,000,000 in revenue. Base salary $90,000 - $120,000."}
+        self.assertEqual(signals.comp_for(revenue), "$90,000 - $120,000")
+        self.assertEqual(signals.comp_for({**revenue, "description": "Revenue of $2,000,000 - $4,000,000."}), "")
 
 
 class SkillAges(unittest.TestCase):

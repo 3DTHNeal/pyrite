@@ -214,7 +214,7 @@ function shortPay(comp) {
   const text = (comp || "").trim();
   // "160,000", "60.000" or "55.000,00", "120'000" or "60 000", or plain digits, never the start of a longer figure.
   const amount = String.raw`(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?(?![\d.])`
-    + String.raw`|\d{1,3}(?:['’   ]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d+(?:\.\d+)?(?![\d,]|['’   ]\d))\s?([kKmM](?![a-z]))?`;
+    + String.raw`|\d{1,3}(?:['’ \u202f\u00a0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d+(?:\.\d+)?(?!\d|['’ \u202f\u00a0]\d{3}(?![\d%])))\s?([kKmM](?![a-z]))?`;
   const to = String.raw`\s*(?:-|–|—|to)\s*`;
   const codes = `(?:${PAY_CODES})`;
   // The sign first, as "$45 - $60" or "CA$250K", the code first, as "EUR 60,000 - 80,000", or either after the figures,
@@ -224,7 +224,7 @@ function shortPay(comp) {
       (m) => ({ country: m[1], symbol: m[2], low: m[3], lowScale: m[4], high: m[5], highScale: m[6] })],
     [new RegExp(String.raw`(?<![A-Za-z])(${codes})\s?${amount}(?:${to}(?:${codes}\s?)?${amount})?`),
       (m) => ({ code: m[1], low: m[2], lowScale: m[3], high: m[4], highScale: m[5] })],
-    [new RegExp(String.raw`(?<![\w.,'’$€£])(?:${amount}(?:\s?[$€£])?${to})?${amount}\s?(?:([$€£])|(${codes})(?![\w-]))`),
+    [new RegExp(String.raw`(?<![\w.,'’$€£])(?<!\d[ \u202f\u00a0])(?:${amount}(?:\s?[$€£])?${to})?${amount}\s?(?:([$€£])|(${codes})(?![\w-]))`),
       (m) => ({ ...(m[1] ? { low: m[1], lowScale: m[2], high: m[3], highScale: m[4] } : { low: m[3], lowScale: m[4] }),
         symbol: m[5], code: m[6] })],
   ];
@@ -241,7 +241,7 @@ function shortPay(comp) {
   const scale = { k: 1e3, m: 1e6 };
   const value = (written, unit, other) => {
     unit = (unit || other || "").toLowerCase();
-    let digits = written.replace(/['’   ](?=\d{3})/g, "");
+    let digits = written.replace(/['’ \u202f\u00a0](?=\d{3})/g, "");
     // No pay is written to a tenth of a cent, so "€194.390" is €194,390 and "€55.000,00" is €55,000. "$1.25M" keeps its point.
     if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(digits) && !(unit && !digits.includes(",") && digits.split(".").length === 2)) {
       digits = digits.replace(/\./g, "").replace(",", ".");

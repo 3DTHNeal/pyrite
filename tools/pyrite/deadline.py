@@ -44,8 +44,8 @@ _HALF_YEAR = 183
 _CUE = re.compile(
     r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|will close|closes? on"
     r"|closing date|application deadline|deadline (?:to apply|for applications)|apply (?:by|before)"
-    r"|applications? (?:will )?close[sd]?\b|last (?:date|day) (?:to apply|for applications|for applying)"
-    r"|(?:^|(?<=[.!?]\s))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing)\s*:"
+    r"|applications? (?:will )?closes?\b|last (?:date|day) (?:to apply|for applications|for applying)"
+    r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing)\s*:"
     r"|(?:apply|applications?|submit\w*|received)\b[^.\n]{0,40}?no later than"
     r"|posting (?:will )?(?:end|expire)s?",
     re.I | re.M,

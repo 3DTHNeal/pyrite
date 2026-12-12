@@ -1,12 +1,13 @@
 """What a posting pays, read from its pay text, and how that compares with what the same kind of role pays elsewhere.
 
 Boards write pay every way there is: "$130,700 to $205,200 USD", "$257K – $285K • Offers Equity", "CA$250K – CA$535K",
-"$45 - $60 an hour", "EUR 60,000 - 80,000", "60.000 € - 80.000 €", "CHF 120'000". This reads the first range, scales k and M, and turns an hourly, daily, weekly or monthly figure
-into a year's (2,080 working hours, 260 working days, 52 weeks, 12 months), so every range compares as annual pay. The
-period is the one written beside the range, so "$120k-$160k/yr; contractors $90/hr" is a year's pay. A figure with three
-places after a point ("$194.390") is a thousands separator typed wrong, and a range whose top is more than MAX_SPREAD
-times its bottom isn't read at all, since one end of it has to be wrong. Nor is a range with no currency, or in one
-not among CODES: unread is better than taken for dollars.
+"$45 - $60 an hour", "EUR 60,000 - 80,000", "60.000 € - 80.000 €", "CHF 120'000". This reads the first range, scales
+k and M, and turns an hourly, daily, weekly or monthly figure into a year's (2,080 working hours, 260 working days, 52
+weeks, 12 months), so every range compares as annual pay. The period is the one written beside the range, so
+"$120k-$160k/yr; contractors $90/hr" is a year's pay. A figure with three places after a point ("$194.390",
+"€55.000,00") has its thousands written with dots, and a range whose top is more than MAX_SPREAD times its bottom isn't
+read at all, since one end of it has to be wrong. Nor is a range with no currency, or in one not among CODES: unread
+is better than taken for dollars.
 
 The yardstick is the position, not you: the median middle of the ranges Pyrite has seen for other postings like this
 one, in the same track and at the same level (level_top or level_mid in the title), widening to the whole track and
@@ -59,7 +60,7 @@ _CODES = "|".join(CODES)
 # A figure: "160,000" or "149,750.00", "60.000" or "55.000,00" as most of Europe writes them, "120'000" or "60 000" as
 # Switzerland and France do, or plain digits. Never the start of a longer figure, so "CHF 120'000" isn't CHF 120.
 _AMOUNT = (r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?(?![\d.])"
-           r"|\d{1,3}(?:['’ \u202f\xa0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d+(?:\.\d+)?(?![\d,]|['’ \u202f\xa0]\d))"
+           r"|\d{1,3}(?:['’ \u202f\xa0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d+(?:\.\d+)?(?!\d|['’ \u202f\xa0]\d{3}(?![\d%])))"
            r"\s?([kKmM](?![a-zA-Z]))?")
 _EACH = r"(?i:\s*/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b)?"
 # A dash, "to", or anything a bad decode made of a dash.
@@ -72,7 +73,7 @@ _RANGE = re.compile(
 _CODED = re.compile(rf"(?<![A-Za-z])({_CODES})\s?{_AMOUNT}{_EACH}(?:{_TO}(?:(?:{_CODES})\s?)?{_AMOUNT})?")
 # The sign or code after: "60.000 € - 80.000 €", "70.000€", "90,000 - 110,000 EUR".
 _TRAILED = re.compile(
-    rf"(?<![\w.,'’$€£])(?:{_AMOUNT}(?:\s?[$€£])?{_EACH}{_TO})?{_AMOUNT}\s?(?:([$€£])|({_CODES})(?![\w-]))")
+    rf"(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0])(?:{_AMOUNT}(?:\s?[$€£])?{_EACH}{_TO})?{_AMOUNT}\s?(?:([$€£])|({_CODES})(?![\w-]))")
 _DOT_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?")
 # A code anywhere in the text, as a dollar range's currency, as it has always been read.
 _CODE = re.compile(r"\b(USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY|MXN|HKD|BRL)\b")
@@ -91,6 +92,12 @@ _PERIODS = {
 _CLAUSE = re.compile(r"[;\n]|\.\s|[$€£]")
 
 
+# A year's pay at or over this, in a currency worth about a dollar or more, is no one's pay: it's revenue, a budget or
+# funding that a posting's text put where pay usually goes.
+MOST_PAY = 1_000_000
+_DOLLAR_SIZED = {"USD", "CAD", "AUD", "NZD", "SGD", "EUR", "GBP", "CHF"}
+
+
 @dataclass(frozen=True)
 class Range:
     low: float  # A year's pay, in `currency`.
@@ -100,6 +107,11 @@ class Range:
     @property
     def middle(self) -> float:
         return (self.low + self.high) / 2
+
+    @property
+    def implausible(self) -> bool:
+        """Whether no one is paid this much a year, so the figure is something else."""
+        return self.currency in _DOLLAR_SIZED and self.high >= MOST_PAY
 
 
 def _found(text: str) -> tuple[re.Match[str], str | None, str, str, str | None, str | None, str | None, str | None] | None:

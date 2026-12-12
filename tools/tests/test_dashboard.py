@@ -21,7 +21,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, pipeline, postings, refresh, server, store
+from pyrite import checks, claude_code, cli, demo, discover, doctor, pay, pipeline, postings, refresh, server, store
 from pyrite import score as scoring
 
 
@@ -1519,6 +1519,8 @@ class ShortPay(unittest.TestCase):
         "CHF 120'000 - 140'000": "CHF 120k–140k",
         "SEK 45.000 - 55.000 per month": "SEK 45k–55k/mo",
         "$600 - $800 per day": "$600–$800/day",
+        "$60 - $80, depending on experience": "$60–$80",
+        "50 - 100 EUR-based": "50 - 100 EUR-based",
         "Competitive": "Competitive",
     }
 
@@ -1540,3 +1542,7 @@ class ShortPay(unittest.TestCase):
             finally:
                 browser.close()
         self.assertEqual(dict(zip(self.CASES, shown, strict=True)), self.CASES)
+
+    def test_the_pay_column_knows_the_currencies_pay_parse_does(self):
+        source = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn(f'const PAY_CODES = "{"|".join(pay.CODES)}";', source)

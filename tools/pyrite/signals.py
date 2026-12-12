@@ -84,9 +84,13 @@ def alone(cfg: dict[str, Any], today: date) -> Context:
 
 def comp_for(job: dict[str, Any]) -> str:
     """The job's pay text. The one stored when it was found, unless reading its description now finds more: a range
-    that was missed then, or the same range with the period or currency that came after it, which older code dropped."""
+    that was missed then, or the same range with the period or currency that came after it, which older code dropped.
+    A stored range too big to be anyone's pay gives way to what the description says, or to none."""
     stored = (job.get("comp") or "").strip()
     found = _find_comp(job.get("description") or "", job.get("title") or "")
+    read = pay.parse(stored)
+    if read and read.implausible:
+        return found  # Revenue or funding that older code took for the pay, as "$2,000,000 - $4,000,000".
     return found if found and (not stored or found.startswith(stored)) else stored
 
 
