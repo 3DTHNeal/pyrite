@@ -1633,6 +1633,49 @@ class TheScheduledRun(Base):
         self.assertIn("nothing ran", said)
         self.assertEqual(tasks.waiting(self.conn), {})
 
+    def hold_the_database(self):
+        """Another connection holding the write lock, as a pan's rescore or a big board's save does, with the wait for
+        it shortened to stand in for the real 30 seconds."""
+        holder = store.connect(Path(self.tmp.name) / "t.db")
+        self.addCleanup(holder.close)
+        holder.execute("BEGIN IMMEDIATE")
+        patcher = mock.patch.object(store, "BUSY_SECONDS", 0.1)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return holder
+
+    def test_a_busy_database_doesnt_stop_the_wait_noting_itself(self):
+        # The note is for the dashboard: a pan holding the write lock as the wait starts mustn't end the run (#358).
+        tasks.begin(self.conn, tasks.SWEEP)
+        self.hold_the_database()
+        with contextlib.closing(store.connect(Path(self.tmp.name) / "t.db")) as conn, \
+                mock.patch.object(tasks.time, "sleep", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            tasks.wait_turn(conn, tasks.CLAUDE, say=lambda text: None)
+
+    def test_the_run_waits_on_through_a_busy_database_and_then_runs(self):
+        batch = tasks.begin(self.conn, tasks.TAILOR)
+        holder = self.hold_the_database()
+
+        def sleep(seconds):
+            holder.rollback()
+            holder.execute("UPDATE tasks SET finished_at = updated_at, ok = 1 WHERE id = ?", (batch,))
+            holder.commit()
+        with mock.patch.object(tasks.time, "sleep", side_effect=sleep):
+            code, said = self.run_command()
+        self.assertIn(code, (0, None), said)
+        self.assertNotIn("Traceback", said)
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "done")
+        self.assertEqual(tasks.waiting(self.conn), {})
+
+    def test_a_database_busy_as_it_looks_whats_in_the_way_is_recorded_not_a_traceback(self):
+        # As #289 intended: a run that can't start says why on the dashboard rather than dying unrecorded (#358).
+        with mock.patch.object(tasks, "in_the_way", side_effect=sqlite3.OperationalError("database is locked")):
+            code, said = self.run_command()
+        self.assertIn("busy", str(code))
+        state = self.state(tasks.CLAUDE)
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("busy", state["detail"])
+
     def test_it_waits_for_the_pan_rather_than_judge_yesterdays_postings(self):
         pan = tasks.begin(self.conn, tasks.SWEEP)
         sleep, slept = self.finish_after(pan, 1)
