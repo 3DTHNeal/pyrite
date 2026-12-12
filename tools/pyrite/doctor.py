@@ -346,7 +346,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "fix": NO_COMPANIES_FIX, "step": "companies",
                       "title": "You aren't watching any companies yet, so a board check reads no job boards.",
                       "detail": "Add each company in Companies to watch. Paste its careers page, and Pyrite finds its job board."})
-    if nearby.unmeasured(cfg.get("location") or {}):
+    if isinstance(cfg.get("location"), dict) and nearby.unmeasured(cfg["location"]):
         todos.append({"what": "home and radius_miles under [location] in profile/search.toml are set, but the Census "
                               "Bureau's list of places that measures miles from home isn't downloaded yet.",
                       "fix": "Each pan tries to download it again. Until then only the towns you name, and your home town, "

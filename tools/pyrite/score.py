@@ -588,10 +588,32 @@ def settings_key(cfg: dict[str, Any]) -> str:
     such as [freshness] or the points for a city, aren't in it, so changing them drops nothing. Nor is the Census list
     that measures miles from home, except while it's missing: then places are judged by name alone, so the next sweep
     after it arrives rescores them with their miles."""
+    return hashlib.sha256(settings_used(cfg).encode()).hexdigest()[:16]
+
+
+def settings_used(cfg: dict[str, Any]) -> str:
+    """The settings settings_key fingerprints, written out as JSON, so what a posting was judged with can be read back
+    (settings_judged) to tell what a change lets in."""
     promote = cfg.get("promote") or {}
     used = {"location": cfg.get("location"), "scoring": cfg.get("scoring"), "track": cfg.get("track"),
             "industry": promote.get("industry"), "mentions_needed": promote.get("mentions_needed"),
             "min_score": (cfg.get("run") or {}).get("min_score")}
     if nearby.unmeasured(cfg.get("location") or {}):
         used["unmeasured"] = True
-    return hashlib.sha256(json.dumps(used, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return json.dumps(used, sort_keys=True, default=str)
+
+
+def settings_judged(used: str | None) -> dict[str, Any] | None:
+    """A config holding the settings settings_used wrote, as much of one as judging a posting's title and place needs,
+    or None when they can't be read back, or were written while the Census list was missing: miles weren't measured
+    then, and judging with them now would measure them."""
+    try:
+        was = json.loads(used or "")
+    except ValueError:
+        return None
+    if not isinstance(was, dict) or was.get("unmeasured"):
+        return None
+    promote = {key: was[key] for key in ("industry", "mentions_needed") if was.get(key) is not None}
+    run = {"min_score": was["min_score"]} if was.get("min_score") is not None else {}
+    return {"location": was.get("location") or {}, "scoring": was.get("scoring") or {}, "track": was.get("track") or [],
+            "promote": promote, "run": run}

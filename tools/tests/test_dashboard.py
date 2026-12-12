@@ -162,6 +162,18 @@ class Dashboard(Base):
         self.assertIn("if (run.left_out) parts.push(`Your filters leave out ", script)
         self.assertIn("left out by your filters: ${r.left_out_why}.", script)
 
+    def test_the_last_check_says_when_miles_were_not_measured_and_what_it_read_again(self):
+        # #333 and #334: what only the terminal said before reaches the line beside Check boards now.
+        ts = store.now()
+        stats = {"partial": False, "sources": 1, "failed": 0, "postings": 10, "new": 2, "read_again": 2,
+                 "unmeasured": "Distances from home weren't measured: Couldn't reach the Census Bureau."}
+        self.conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)", (ts, ts, json.dumps(stats)))
+        run = server.build_state(self.conn, CFG)["last_run"]
+        self.assertEqual((run["stats"]["read_again"], run["stats"]["unmeasured"]), (2, stats["unmeasured"]))
+        script = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("if (run.stats.unmeasured) parts.push(`${run.stats.unmeasured} Places were judged by name alone", script)
+        self.assertIn("if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, \"posting\")} left out before", script)
+
     def test_a_search_that_has_kept_nothing_says_so_first_on_the_to_do_list(self):
         def first(state):
             return next(iter(state["orders"]), {})

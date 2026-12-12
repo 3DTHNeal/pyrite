@@ -61,8 +61,8 @@ CLOSED_BY_SWEEP = ("new", "shortlisted", "needs_fix")
 # When pans began judging places by name alone because the Census list that measures miles from home was missing. The
 # postings they left out for their place are judged again once it's here.
 PLACES_MISSING_SINCE = "places_missing_since"
-# The settings the postings left out for their title or place were last judged with (score.settings_key). Once they
-# change, as a save on the Profile tab changes them, the next pan reads again the ones the filters would now let in.
+# The settings the postings left out for their title or place were last judged with (score.settings_used). Once they
+# change, as a save on the Profile tab changes them, the next pan reads again the ones the change lets in.
 LEFT_OUT_SETTINGS = "left_out_settings"
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
@@ -692,23 +692,38 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
 
 
 def _let_in_again(conn, cfg: dict[str, Any]) -> int:
-    """Forget each posting left out for its title or place that the filters would let in now, once the settings have
-    changed since what was left out was last judged, so this pan reads it again as it would a new one, and returns how
-    many. A pan otherwise passes over a posting it left out before, so a wider filter would never bring one back.
+    """Forget each posting left out for its title or place that a change to the settings lets in, so this pan reads
+    it again as it would a new one, and return how many. A pan otherwise passes over a posting it left out before, so
+    a wider filter would never bring one back.
 
-    It judges as a board check does before it reads a whole posting, from the title and place kept with each, as
-    Profile's preview of what a change lets in does. A posting left out before Pyrite kept those can't be judged, so
-    it stays left out. A workspace that never recorded the settings judges them all once."""
-    key = scoring.settings_key(cfg)
-    if get_meta(conn, LEFT_OUT_SETTINGS) == key:
+    It judges as a board check does before it reads a whole posting, from the title and place kept with each, and as
+    Profile's preview of what a change lets in does: one the settings it was last judged with would let past too was
+    left out for what only the whole posting says, such as its industry, so it stays left out. Where those settings
+    aren't known, as in a workspace from before they were kept, or were judged while the Census list was missing, each
+    one the settings now let past is read again, once. A posting left out before Pyrite kept its title and place can't
+    be judged, so it stays left out."""
+    used = scoring.settings_used(cfg)
+    had = get_meta(conn, LEFT_OUT_SETTINGS)
+    if had == used:
         return 0
-    judged = _gate_cfg(cfg)
+    judged, was = _gate_cfg(cfg), scoring.settings_judged(had)
+    before = _gate_cfg(was) if was is not None else None
+
+    def let_in(row) -> bool:
+        args = (row["title"] or "", row["location"] or "")
+        named = (row["workplace"] or "", row["company"] or "")
+        if not _is_candidate(*args, judged, *named):
+            return False
+        try:
+            return before is None or not _is_candidate(*args, before, *named)
+        except (re.error, TypeError, ValueError, KeyError, AttributeError):
+            return True  # Settings kept from before that can't be judged with any more: read it again.
+
     gone = [(row["source_key"], row["source_id"]) for row in conn.execute(
         "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
-        "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall()
-        if _is_candidate(row["title"] or "", row["location"] or "", judged, row["workplace"] or "", row["company"] or "")]
+        "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall() if let_in(row)]
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
-    set_meta(conn, LEFT_OUT_SETTINGS, key)
+    set_meta(conn, LEFT_OUT_SETTINGS, used)
     return len(gone)
 
 

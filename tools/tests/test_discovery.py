@@ -458,6 +458,25 @@ class Discovery(Base):
             said = tasks._sweep(self.conn, self.cfg, task)
         self.assertIn("1 posting left out before was read again, as your filters changed", said)
 
+    def test_a_change_brings_back_only_what_it_lets_in(self):
+        # One the filters let past before and after was left out for what only its whole posting says, such as its
+        # industry, so another change doesn't read it again: only what the change itself lets in.
+        stub_feed(None, [self.posting()])
+        self.sweep()
+        self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                          "VALUES ('greenhouse:acme', '8', 'title', ?, 'Acme', 'Principal Firmware Engineer', 'Madison, WI', '')",
+                          (store.now(),))
+        self.conn.commit()
+        self.clock.advance()
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": self.cfg["run"]["min_score"] - 1}}
+        self.assertEqual(self.sweep().get("read_again", 0), 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected WHERE source_id = '8'").fetchone()[0], 1)
+        # Kept settings that can't be read back judge everything the settings now let past.
+        self.conn.execute("UPDATE meta SET value = 'not json' WHERE key = ?", (discover.LEFT_OUT_SETTINGS,))
+        self.conn.commit()
+        self.clock.advance()
+        self.assertEqual(self.sweep()["read_again"], 1)
+
     def test_a_posting_left_out_before_this_version_is_judged_once_by_the_settings_now(self):
         # A workspace that ran a version which didn't record what its left-out postings were judged with, as one whose
         # Census list was missing then and is here now (#333).
