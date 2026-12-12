@@ -341,9 +341,16 @@ class Pay(unittest.TestCase):
                 self.assertEqual((found.low, found.high, found.currency), parsed)
         # A figure the sign or code opens on the same line is still the range's, not the number before it.
         for text, want in (("Grades 7 - 8 EUR 60k - 70k", "EUR 60k - 70k"), ("Grades 7 - 8 € 60.000 - € 70.000", "€ 60.000 - € 70.000"),
-                           ("Grades 7 - 8 EUR 6000 - 7000 per month", "EUR 6000 - 7000 per month")):
+                           ("Grades 7 - 8 EUR 6000 - 7000 per month", "EUR 6000 - 7000 per month"),
+                           ("Grades 7 - 8 EUR 2000 - 3000 per month", "EUR 2000 - 3000 per month"),
+                           ("Salary: 55,000 - 65,000 GBP 2027 intake", "55,000 - 65,000 GBP")):
             with self.subTest(text):
                 self.assertEqual(sources.find_comp(text), want)
+        # A rate the sign opens, as in "€ 25 per hour", is the pay, not the hours before it.
+        for text in ("Hours: 30 - 40 € 25 per hour", "Hours: 30 - 40 € 25/hr"):
+            with self.subTest(text):
+                found = pay.parse(text)
+                self.assertEqual((found.low, found.high, found.currency), (52000, 52000, "EUR"))
 
     def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
         for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):

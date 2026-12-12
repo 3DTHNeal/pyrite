@@ -218,7 +218,9 @@ function shortPay(comp) {
   const to = String.raw`\s*(?:-|–|—|to)\s*`;
   const codes = `(?:${PAY_CODES})`;
   // A figure a sign or code after a range opens instead, as pay.py's _OPENS reads it.
-  const opens = String.raw`(?!\d|[^\S\n]?[$€£]?[^\S\n]?(?:\d{1,3}[,.'’ \u202f\u00a0]\d{3}(?!\d)|\d{4}|\d{1,3}\s?[kK](?![a-zA-Z])))`;
+  const opens = String.raw`(?!\d|[^\S\n]?[$€£]?[^\S\n]?(?:\d{1,3}[,.'’ \u202f\u00a0]\d{3}(?!\d)`
+    + String.raw`|(?!(?:19|20)\d\d(?!\d|\s*(?:-|–|—|to)\s*\d))\d{4}|\d{1,3}\s?[kK](?![a-zA-Z])`
+    + String.raw`|\d{1,4}(?:[.,]\d{1,2})?\s*(?:\/\s*(?:hr|hour|h|day|wk|week|mo|month)\b|(?:[Pp]er|[Aa]n?)\s+(?:hour|day|week|month)\b|[Hh]ourly\b)))`;
   // The sign first, as "$45 - $60" or "CA$250K", the code first, as "EUR 60,000 - 80,000", or either after the figures,
   // as "60.000 € - 80.000 €" or "90,000 - 110,000 EUR", unless it opens the next figure, as the next range's sign does. The
   // one that starts first is the range.

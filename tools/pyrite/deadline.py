@@ -133,14 +133,21 @@ _CUE = re.compile(
     r"|(?:applications?|vacancy|position|role|posting|job)\b[^.\n]{0,20}?\bopen until|accepting applications until"
     r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
     rf"|\b(?:apply|{_APPLYING})\b[^.\n]{{0,40}}?no later than"
-    rf"|\bsubmit\b[^.\n]{{0,30}}?\b(?:{_APPLYING})\b[^.\n]{{0,30}}?\b(?:by|before)\b"
+    rf"|\bsubmit\b[^.\n]{{0,40}}?\b(?:{_APPLYING})\b[^.\n]{{0,60}}?\b(?:by|before)\b"
     rf"|\b(?:{_APPLYING})\b[^.\n]{{0,30}}?\b(?:received|submitted) (?:by|before)\b|submissions? (?:will )?close"
     r"|posting (?:will )?(?:end|expire)s?",
     re.I | re.M,
 )
-# What says a loose cue is about applying, in its sentence or the one before it.
-_APPLY_WORD = re.compile(rf"\b(?:apply|applying|{_APPLYING})\b", re.I)
+# What says a loose cue is about applying, in its sentence or the one before it. Not "applications" alone, as a posting
+# builds web applications or reviews grant applications.
+_APPLY_WORD = re.compile(
+    r"\b(?:apply|applying|applicants?|candidates?|CVs?|r[eé]sum[eé]s?|cover letters?|candidac(?:y|ies)|your application"
+    r"|applications? (?:are|is|will|must|should|close|received|submitted|accepted))\b", re.I)
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n")
+# A time of day after a closing date, which says nothing of what it's for: "at 5pm", "11:59 PM Pacific Time", "(midnight)".
+_TIME_AFTER = re.compile(
+    r"^[\s,(]*(?:(?:at|by|@|before)?\s*(?:\d{1,2}(?:[:.]\d{2})?\s*(?:[ap]\.?m\b\.?|h\b|hrs\b)?|midnight|noon|end of (?:the )?day)"
+    r"(?:\s+(?:[A-Za-z]+\s+){0,2}time\b|\s*\(?(?-i:[A-Z]{2,5})\b\)?)?)?(?:,?\s*at the latest)?[\s)]*", re.I)
 # Long enough for "will close at 11:59 PM Pacific Standard Time on Monday, November 16, 2026".
 _CUE_REACH = 90
 # Where the words after a cue stop being about it: the end of the sentence, "until the position is filled", or a date
@@ -384,16 +391,19 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
             when, guessed = _without_year(near, today), True
         if not when:
             continue
-        # "The deadline is 15 October for phase one" may be any deadline at all. Tied to applying, in its sentence or
-        # the one before, it's the closing date. Otherwise it counts only with nothing after its date, and even then it
-        # isn't sure enough to pass on the job by itself, so it's read as a floor: shown, but never a reason to drop.
+        # "The deadline is 15 October for phase one" may be any deadline at all. Tied to applying in its own sentence,
+        # it's the closing date. Otherwise it counts only with nothing but a time after its date, and then it's firm
+        # only after a sentence about applying. Without one it isn't sure enough to pass on the job by itself, so it's
+        # read as a floor: shown, but never a reason to drop.
         unsure = False
         if cue["loose"]:
-            before = " ".join(_SENTENCES.split(description[max(0, cue.start() - 200):cue.start()])[-2:])
-            if not _APPLY_WORD.search(before + near):
-                if re.search(r"\w", near[_date_end(near):]):
-                    continue
-                unsure = True
+            sentences = _SENTENCES.split(description[max(0, cue.start() - 200):cue.start()])
+            if not _APPLY_WORD.search(f"{sentences[-1]} {near}"):
+                rest = near[_date_end(near):]
+                rest = rest[_TIME_AFTER.match(rest).end():] if _TIME_AFTER.match(rest) else rest  # type: ignore[union-attr]
+                if re.search(r"\w", rest):
+                    continue  # "The deadline is 15 October for phase one" names what it's for, and it isn't applying.
+                unsure = len(sentences) < 2 or not _APPLY_WORD.search(sentences[-2])
         # "Or until the position is filled" sits past the stop, so the floor test reads the whole reach.
         floor = unsure or bool(_FLOOR.search(cue.group(0) + after)) or (guessed and today is not None and when < today)
         return when.isoformat(), not floor

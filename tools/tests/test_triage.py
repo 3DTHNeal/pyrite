@@ -116,6 +116,17 @@ class PostingDeadline(unittest.TestCase):
         self.assertEqual(deadline.in_posting("About us. The deadline is 1 March 2026. Benefits.", today, "Austin, TX"),
                          ("2026-03-01", False))
         self.assertEqual(discover.gate("About us. The deadline is 1 March 2026. Benefits.", today, place="Austin, TX"), "")
+        # A time after the date is still nothing after it, and "applications" alone, as in web applications, isn't applying.
+        for text in ("The deadline is March 1, 2027, 11:59 PM Pacific Time.", "The deadline is 1 March 2027 at noon (CET).",
+                     "The deadline is 1 March 2027 at the latest.", "You will build web applications. The deadline is 1 March 2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-03-01", False))
+        for text in ("You will review grant applications. The deadline is 1 March 2027 for phase one.",
+                     "The deadline is 1 March 2027 for the audit."):
+            with self.subTest(text):
+                self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX")[0])
+        self.assertEqual(deadline.in_posting("About us. Please submit a cover letter, résumé and three references through the "
+                                             "online portal by March 1, 2027. Benefits.", today, "Austin, TX"), ("2027-03-01", True))
 
     def test_a_date_written_day_first_is_read_day_first(self):
         # 02/04/2027 is 4 February in the US and 2 April almost everywhere else. A date with dots is always day first.
