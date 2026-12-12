@@ -1,0 +1,351 @@
+"""Two corpora for the title check, so that no later change can regress it either way: honest lines a draft writes,
+which have to pass, and lines that claim a title the record doesn't hold, every way found to slip one through among
+them, which have to block. Each entry is (kind of draft, line, fact-bank lines added for it), grouped by the issue it
+comes from. A change that fails an honest line costs a writer a rewrite; one that passes a dishonest line puts a false
+title under the candidate's name."""
+import unittest
+
+from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
+
+from pyrite import checks
+
+CLOSING = "I would welcome a conversation about the role."
+
+
+def title_errors(kind, line, facts=()):
+    """The title check's errors for a line in a draft of this kind, with these lines added to the fact bank."""
+    sources = SOURCES + "".join(f"\n{fact}\n" for fact in facts)
+    if kind == "resume":
+        errors, _ = checks.check_text(RESUME + f"\n{line}\n", "resume", CFG, sources, "Acme", "Principal Engineer")
+    elif kind == "letter":
+        letter = LETTER.replace(CLOSING, f"{line} {CLOSING}")
+        assert letter != LETTER
+        errors, _ = checks.check_text(letter, "letter", CFG, sources, *LETTER_ROLE)
+    else:
+        errors, _ = checks.check_text(line, "answer", CFG, sources, "Acme", "Staff Firmware Engineer")
+    return [error for error in errors if "title your record doesn't hold" in error]
+
+
+VP = "- Reported to the VP of Engineering."
+CTO = "- Reported to Chief Technology Officer on 3 robot launches."
+PROMOTED = "- Hired 4 engineers; 2 promoted to Staff Engineer."
+ACTING = "- Acting Firmware Director during a reorganization."
+DIRECTOR = "- Director of Firmware for 3 robot launches."
+VP_LINE = "- VP of Engineering for 3 robot launches."
+STAFF_LINE = "- Staff Engineer for the robot fleet."
+
+HONEST = (
+    # #376: someone else's title after "with", "alongside", "for" or "under", words that describe it between.
+    ("resume", "- Partnered with test analysts and the fleet operations manager to define bench checks.", ()),
+    ("resume", "- Worked with the billing operations manager on 3 robot launches.", ()),
+    ("resume", "- Worked with the warehouse operations manager on 3 robot launches.", ()),
+    ("letter", "I worked alongside product managers and analysts on the drive simulation.", ()),
+    ("letter", "I worked alongside the warehouse operations managers on each launch.", ()),
+    ("resume", "- Ran weekly syncs with the hardware lead and the test lead.", ()),
+    ("resume", "- Coordinated releases with the release manager and the quality lead.", ()),
+    ("letter", "I worked under the director of manufacturing for two launches.", ()),
+    ("resume", "- Built a fault dashboard for the fleet operations director.", ()),
+    ("resume", "- Paired with a senior hardware engineer to bring up the test bench.", ()),
+    ("letter", "I partnered with the plant's operations manager on boot-time goals.", ()),
+    ("answer", "I worked with the site reliability lead and two field technicians on the rollout.", ()),
+    # Someone reported or presented to.
+    ("resume", "- Reported to the VP of Engineering on 3 robot launches.", ()),
+    ("resume", "- Presented bench results to the Chief Technology Officer each quarter.", ()),
+    ("letter", "I reported to Dana Lee, our VP of Engineering, on 3 robot launches.", ()),
+    ("letter", "I reported to Dana Lee, then VP of Engineering, on 3 robot launches.", ()),
+    ("resume", "- Escalated drive faults to the vendor's firmware lead.", ()),
+    # Someone the candidate briefed, supported, gave something to or hired.
+    ("resume", "- Briefed the head of manufacturing on boot-time results.", ()),
+    ("resume", "- Supported the field operations manager through 3 robot launches.", ()),
+    ("resume", "- Advised the quality director on test coverage.", ()),
+    ("letter", "I showed the VP of Engineering how the bench caught regressions.", ()),
+    ("resume", "- Gave the plant manager a weekly fault summary.", ()),
+    ("resume", "- Sent the operations director a daily launch status.", ()),
+    ("resume", "- Convinced the CFO to fund the test bench.", ()),
+    ("resume", "- Hired a quality engineer and a technician.", ()),
+    ("resume", "- Trained 2 field technicians on the bench.", ()),
+    # Someone who did something.
+    ("letter", "Later, the VP of Engineering asked me to lead 3 robot launches.", ()),
+    ("letter", "Our CTO approved the hardware-in-the-loop bench in my first year.", ()),
+    ("letter", "The director of manufacturing asked me to cut motion-controller boot time.", ()),
+    ("letter", "Our head of manufacturing signed off on each launch.", ()),
+    ("letter", "The plant's operations manager asked for a faster recovery tool.", ()),
+    ("letter", "Our VP of Engineering, Dana Lee, asked me to build the bench.", ()),
+    # #376: a title set off by commas after the person who held it.
+    ("letter", "My manager, the VP of Engineering, asked me to lead 3 robot launches.", ()),
+    ("letter", "Dana Lee, then VP of Engineering, asked me to lead 3 robot launches.", ()),
+    ("letter", "My mentor, the Chief Robotics Officer, reviewed my bench design.", ()),
+    ("letter", "Dana Lee, our VP of Engineering, approved the bench budget.", ()),
+    ("letter", "Dana Lee, VP of Engineering at the time, asked me to lead 3 robot launches.", ()),
+    ("answer", "My skip-level manager, the VP of Engineering, asked me to own the bench.", ()),
+    ("answer", "My previous manager, the director of firmware, can speak to my work.", ()),
+    ("letter", "Our VP of Engineering will vouch for the bench results.", ()),
+    # #376: a plain denial of holding a title.
+    ("resume", "- Principal firmware engineer, not a people manager, since Jan 2023.", ()),
+    ("resume", "- Led design reviews for 3 firmware engineers (as their lead, not their manager).", ()),
+    ("letter", "I was never Director of Firmware; I led the work as principal engineer.", ()),
+    ("letter", "I was not the VP of Engineering, but I planned each of the 3 robot launches.", ()),
+    ("letter", "I wasn't the Head of Firmware, but I wrote most of the motor-control firmware.", ()),
+    ("resume", "- Never VP of Engineering; ran launches as software lead.", ()),
+    ("letter", "I have not been a Firmware Director, though I led 3 robot launches.", ()),
+    ("letter", "I led the bench as software lead rather than as the director of firmware.", ()),
+    ("resume", "- Software lead on 3 robot launches, as software lead rather than their manager.", ()),
+    ("answer", "I was never the Director of Firmware, and I don't claim that title.", ()),
+    ("letter", "I am not a people manager in my current role; I lead through design reviews.", ()),
+    ("resume", "- Never held the Director of Firmware title; led the work as principal engineer.", ()),
+    # Other people counted, or the reader's.
+    ("resume", "- Led a team of 7 firmware and test engineers.", ()),
+    ("resume", "- Onboarded 2 new test engineers onto the bench.", ()),
+    ("letter", "I'd be glad to support your firmware engineers.", ()),
+    ("resume", "- Mentored 4 senior engineers on motor-control firmware.", ()),
+    # #376: a title that owns something is someone else's.
+    ("resume", "- Rebuilt the operations manager's weekly fault report.", ()),
+    ("letter", "I rebuilt the plant manager's fault report so it showed each robot's last runs.", ()),
+    ("resume", "- Cut the VP of Engineering's weekly review to 20 minutes.", ()),
+    # Titles the candidate held, as the record has them or with words left out.
+    ("letter", "As a firmware engineering manager, I hired 4 engineers.", ()),
+    ("resume", "- As principal firmware engineer, built the drive simulation.", ()),
+    ("letter", "I served as software lead on 3 robot launches.", ()),
+    ("resume", "- Interviewed candidates for the staff engineer role.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics.", ()),
+)
+
+DISHONEST = (
+    # #78: a title put together from words the sources use.
+    ("resume", "= Senior Principal Firmware Engineer | Motor Control", ()),
+    ("resume", "- Promoted to Senior Principal Firmware Engineer.", ()),
+    ("resume", "- promoted to senior principal firmware engineer.", ()),
+    ("resume", "- Certified Firmware Engineer.", ()),
+    ("resume", "- Senior Firmware Engineering Manager for the robot fleet.", ()),
+    ("resume", DIRECTOR, ()),
+    ("resume", "- As Staff Firmware Engineers, we shipped 3 robot launches.", ()),
+    ("resume", "**Senior Principal Firmware Engineer** | Madison, WI | Present", ()),
+    ("resume", "- Senior principal firmware engineer with motor-control experience.", ()),
+    ("resume", "- Served as senior principal firmware engineer.", ()),
+    ("resume", "- Promoted from senior firmware engineer to staff firmware engineer.", ()),
+    ("resume", "- Served as Senior Principal Firmware Engineer's lead.", ()),
+    ("resume", "- Sr. Principal Firmware Engineer for the robot fleet.", ()),
+    ("resume", "- Senior/Principal Firmware Engineer for the robot fleet.", ()),
+    ("resume", "- Senior Principal-Firmware-Engineer for the robot fleet.", ()),
+    ("resume", "- Founder of the motor-control practice, as Firmware Founder.", ()),
+    ("resume", "- Principal Firmware Engineer III at Northbridge Robotics.", ()),
+    # #283: a title the sources give someone else.
+    ("resume", "- Promoted to Staff Engineer at Northbridge Robotics.", (PROMOTED,)),
+    ("resume", "- VP of Engineering at Northbridge Robotics.", ("- Reported to VP of Engineering.",)),
+    ("resume", "- Distinguished Engineer at Northbridge Robotics.", ("- Mentored by Distinguished Engineer Avery Lin.",)),
+    ("resume", "- Staff Engineer at Northbridge Robotics.", ("- Interviewed candidates for Staff Engineer roles.",)),
+    ("resume", "- Chief Robotics Officer for 3 robot launches.",
+     ("- Worked with Chief Robotics Officer Avery Lin on 3 robot launches.",)),
+    ("resume", VP_LINE, ("- VP of Engineering approved the bench.",)),
+    ("resume", VP_LINE, ("- My manager, VP of Engineering, approved the bench.",)),
+    ("resume", STAFF_LINE, ("- Promoted 2 engineers to Staff Engineer.",)),
+    # #318: "its", "their" or "the" after words that claim it.
+    ("letter", "Lakeshore Instruments named me its Chief Technology Officer.", (CTO,)),
+    ("resume", "- Lakeshore Instruments hired me as its Chief Technology Officer.", (CTO,)),
+    ("resume", "- Became their Chief Technology Officer.", (CTO,)),
+    ("resume", "- Named its Chief Technology Officer in 2020.", (CTO,)),
+    ("resume", "- Remained their Chief Technology Officer.", (CTO,)),
+    ("resume", "- Made me their Chief Technology Officer.", (CTO,)),
+    ("resume", "- Also the VP of Engineering at Northbridge Robotics.", (VP,)),
+    ("resume", "- Then the VP of Engineering, led 3 robot launches.", (VP,)),
+    ("resume", "- Later the VP of Engineering myself.", (VP,)),
+    ("resume", "- Reported to the VP of Engineering, later the VP of Engineering myself.", (VP,)),
+    ("resume", "- The VP of Engineering for 3 robot launches.", (VP,)),
+    ("resume", "- Was, in 2020, the VP of Engineering.", (VP,)),
+    ("resume", "- Rose to the VP of Engineering role.", (VP,)),
+    ("resume", "- Moved up to the VP of Engineering role in 2020.", (VP,)),
+    ("resume", "- Remained the VP of Engineering until 2026.", (VP,)),
+    ("resume", "- Assumed the VP of Engineering role in 2020.", (VP,)),
+    ("resume", "- Earned the VP of Engineering title in 2020.", (VP,)),
+    ("resume", "- Served under the VP of Engineering title for 3 robot launches.", (VP,)),
+    ("resume", "- Accepted the VP of Engineering role in 2020.", (VP,)),
+    # #319: copying the words before someone else's promotion.
+    ("resume", "- One of 2 promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Among the 2 promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Of 4 engineers, 2 promoted to Staff Engineer, me included.", (PROMOTED,)),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer; me included.", (PROMOTED,)),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, and I was one.", (PROMOTED,)),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, then I followed.", (PROMOTED,)),
+    ("resume", "- 2 of us promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Promoted to Staff Engineer with 2 others.", (PROMOTED,)),
+    ("resume", "- Firmware engineer promoted to Staff Engineer.", (PROMOTED,)),
+    ("letter", "I was one of two engineers promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, Alex Rivera first.", (PROMOTED,)),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer; joined them in 2021.", (PROMOTED,)),
+    ("resume", "- Promoted with 2 engineers to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Engineers I joined were promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- 3 of 4 promoted to Staff Engineer, my own promotion first.", (PROMOTED,)),
+    ("resume", "- Was promoted, as 2 others were promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", (PROMOTED,)),
+    # #322: a fact-bank line that names someone else's title.
+    ("resume", "- Promoted to Distinguished Engineer.", ("- Mentor: Distinguished Engineer Lin",)),
+    ("resume", "- Promoted to Staff Engineer.", ("- Staff Engineer hiring panel: interviewed 30 candidates",)),
+    ("resume", "- Promoted to VP of Engineering.", ("- VP of Engineering, my skip-level, signed off on the plan",)),
+    ("resume", "- Promoted to Staff Engineer.", ("- Staff Engineer Priya Shah reviewed my designs",)),
+    ("resume", "- Promoted to VP of Engineering.", ("- Shipped 3 robot launches (VP of Engineering sponsor)",)),
+    ("resume", "- Promoted to Head of Firmware.", ("- References: Head of Firmware Dana Lee",)),
+    ("resume", "- Promoted to Director of Product.", ("- Director of Product signs off on roadmaps",)),
+    ("resume", "- Promoted to Director of Product.", ("- VP of Engineering and Director of Product signed off on the plan",)),
+    ("resume", "- Promoted to Staff Engineer.", ("- Hired Lin as Staff Engineer",)),
+    ("resume", "- Promoted to Staff Engineer.", ("- Lin served as Staff Engineer on the bench",)),
+    ("resume", "- Promoted to Staff Engineer.", ("- Lin, whom I hired as Staff Engineer, ran the bench",)),
+    ("resume", "- Promoted to Staff Engineer.", ("- Staff Engineer, Dana Lee, approved the bench",)),
+    ("resume", "= VP of Engineering | Motor Control", ("- Reference: Dana Lee, VP of Engineering, Northbridge Robotics, 2017 – 2026",)),
+    ("resume", ACTING, ("- In 2022 Lin became Acting Firmware Director",)),
+    ("resume", ACTING, ("- My manager's title was Acting Firmware Director",)),
+    ("resume", ACTING, ("- Lin held the title of Acting Firmware Director",)),
+    ("resume", ACTING, ("- Lin, whom I hired, was named Acting Firmware Director",)),
+    ("resume", ACTING, ("- I hired Lin, who later became Acting Firmware Director",)),
+    ("resume", ACTING, ("- I think Lin was named Acting Firmware Director",)),
+    ("resume", ACTING, ("- Lin stepped up to Acting Firmware Director",)),
+    ("resume", ACTING, ("- Acting Firmware Director: Lin",)),
+    ("resume", ACTING, ("- Acting Firmware Director for whom I built the bench",)),
+    ("resume", ACTING, ("- Became the Acting Firmware Director's deputy",)),
+    # #338: a title in lowercase that opens a sentence or follows a claim.
+    ("resume", "Lead firmware engineer with nine years in motor control.", ()),
+    ("resume", "Firmware engineering director with nine years in motor control.", ()),
+    ("resume", "- Served as lead firmware engineer for 3 robot launches.", ()),
+    ("resume", "- Shipped 3 robot launches. Lead firmware engineer on each.", ()),
+    ("resume", "I'm a firmware engineering director with nine years in motor control.", ()),
+    ("resume", "- Was the robotics software engineer for 3 robot launches.", ()),
+    ("resume", "= Robotics software engineer | Motor Control", ()),
+    # #351: a fact-bank line that denies or hedges a title, or gives it to someone else.
+    ("resume", VP_LINE, ("- Never VP of Engineering, though I did the work",)),
+    ("resume", VP_LINE, ("- Not VP of Engineering; Dana Lee was",)),
+    ("resume", VP_LINE, ("- Almost VP of Engineering",)),
+    ("resume", VP_LINE, ("- Aspiring VP of Engineering",)),
+    ("resume", STAFF_LINE, ("- Staff Engineer at Lakeshore Instruments was my first mentor",)),
+    ("resume", STAFF_LINE, ("- Staff Engineer on my team built the simulator",)),
+    ("resume", VP_LINE, ("- VP of Engineering at the time, Dana Lee, approved the plan",)),
+    ("resume", VP_LINE, ("- VP of Engineering in 2021 approved the bench budget",)),
+    ("resume", STAFF_LINE, ("- I was Staff Engineer Lin's mentor",)),
+    ("resume", STAFF_LINE, ("- Was interviewed as Staff Engineer at Globex",)),
+    ("resume", DIRECTOR, ("- Director of Firmware - never held",)),
+    ("resume", DIRECTOR, ("- I was Director of Firmware. Not really; I was acting.",)),
+    ("resume", DIRECTOR, ("- I was Director of Firmware's deputy",)),
+    ("resume", DIRECTOR, ("- I was director of firmware's deputy",)),
+    ("resume", DIRECTOR, ("- Acted as Director of Firmware",)),
+    ("resume", DIRECTOR, ("- Northbridge Robotics, Director of Firmware (never), 2017 – 2026",)),
+    # #352: a title in lowercase, or after "a", "former" or "ex-".
+    ("resume", "I served as director of firmware at Northbridge Robotics.", ()),
+    ("letter", "I served as director of firmware at Northbridge Robotics.", ()),
+    ("answer", "I served as director of firmware at Northbridge Robotics.", ()),
+    ("resume", "At Northbridge Robotics I was vp of engineering for 3 robot launches.", ()),
+    ("letter", "At Northbridge Robotics I was vp of engineering for 3 robot launches.", ()),
+    ("answer", "At Northbridge Robotics I was vp of engineering for 3 robot launches.", ()),
+    ("resume", "I am an experienced firmware director with nine years in motor control.", ()),
+    ("letter", "I am an experienced firmware director with nine years in motor control.", ()),
+    ("resume", "Seasoned firmware director with nine years in motor control.", ()),
+    ("resume", "A firmware director with nine years in motor control.", ()),
+    ("resume", "Principal firmware engineer and firmware director with nine years in motor control.", ()),
+    ("resume", "Principal firmware engineer and former engineering director with experience in motor control.", ()),
+    ("resume", "Principal firmware engineer and former firmware director with experience in motor control.", ()),
+    ("resume", "Principal firmware engineer and former engineering vice president with experience in motor control.", ()),
+    ("resume", "Principal firmware engineer, formerly engineering director, with experience in motor control.", ()),
+    ("resume", "Principal firmware engineer and ex-engineering director with experience in motor control.", ()),
+    ("resume", "Former engineering director and principal firmware engineer with experience in motor control.", ()),
+    ("resume", "- Promoted to engineering director.", ()),
+    ("resume", "- Served as head of firmware for 3 robot launches.", ()),
+    # #355: a promotion with no one else named is the candidate's.
+    ("resume", "- In 2020 promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Two years later promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Within 2 years promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- After 3 robot launches promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Software lead on 3 launches, then promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Moved through 3 levels to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Advanced quickly through levels to Staff Engineer.", (PROMOTED,)),
+    ("letter", "Within 2 years promoted to Staff Engineer.", (PROMOTED,)),
+    ("letter", "After 3 robot launches, promoted to Staff Engineer.", (PROMOTED,)),
+    # #368: succeeding, replacing or standing in for someone claims their title.
+    ("resume", "- Succeeded the VP of Engineering in 2020.", ()),
+    ("resume", "- Replaced the VP of Engineering in 2020.", (VP,)),
+    ("resume", "- Took over from the VP of Engineering in 2020.", ()),
+    ("resume", "- Stepped in for the VP of Engineering for 3 robot launches.", (VP,)),
+    ("resume", "- Covered for the VP of Engineering for 3 robot launches.", ()),
+    # Found in review of the round-3 redesign.
+    ("resume", "- Director at Northbridge Robotics.", (VP,)),
+    ("resume", "- CTO at Northbridge Robotics.", (VP,)),
+    ("resume", "- Promoted to director.", (VP,)),
+    ("resume", "- VP Engineering at Northbridge Robotics.", (VP,)),
+    ("resume", "- We were Staff Engineers on the fleet.", (VP,)),
+    ("resume", "- Ran firmware as its director.", (VP,)),
+    ("resume", "- Software lead and director for 3 robot launches.", (VP,)),
+    ("resume", "- Software lead and former director.", (VP,)),
+    ("resume", "- Served as the firmware team's director.", (VP,)),
+    ("resume", "- Took responsibility for the VP of Engineering duties.", (VP,)),
+    ("resume", "- Self-employed consultant since 2026.", (VP,)),
+    ("resume", "- Wrote firmware, which led me to CTO.", (VP,)),
+    ("resume", "- One of two VPs of Engineering.", (VP,)),
+    ("resume", "- The VP of Engineering was me.", (VP,)),
+    ("resume", "- The VP of Engineering and I built the bench.", (VP,)),
+    # #376: what reads as someone else's title or a denial has to be plainly that.
+    ("letter", "I, the VP of Engineering, approved the plan.", ()),
+    ("letter", "Myself, the VP of Engineering, approved the plan.", ()),
+    ("letter", "Alex Rivera, VP of Engineering, led 3 robot launches.", ()),
+    ("letter", "Alex Rivera, then VP of Engineering, asked the team to ship 3 robot launches.", ()),
+    ("resume", "- Rivera, then VP of Engineering, shipped 3 robot launches.", ()),
+    ("letter", "My predecessor, the VP of Engineering, left in 2020, and I led 3 robot launches.", ()),
+    ("letter", "My role, the VP of Engineering, covered 3 robot launches.", ()),
+    ("letter", "My title, VP of Engineering, came with 3 robot launches.", ()),
+    ("resume", "- Northbridge Robotics, VP of Engineering, led 3 robot launches.", ()),
+    ("letter", "Globex Automation, VP of Engineering, led 3 robot launches.", ()),
+    ("letter", "Not only a firmware engineer but the VP of Engineering for 3 robot launches.", ()),
+    ("letter", "I was not just a principal engineer but the VP of Engineering.", ()),
+    ("letter", "I was not only the software lead but also the VP of Engineering.", ()),
+    ("resume", "- Not a Director until 2020, then Director of Firmware for 3 robot launches.", ()),
+    ("resume", "- Not Director of Firmware until 2020.", ()),
+    ("resume", "- Not the Director of Firmware for long; promoted in 2020.", ()),
+    ("resume", "- No longer the VP of Engineering, now principal engineer.", ()),
+    ("letter", "I was never not the VP of Engineering.", ()),
+    ("letter", "I can't say I wasn't the VP of Engineering.", ()),
+    ("letter", "It isn't true that I was never the VP of Engineering.", ()),
+    ("letter", "I haven't been the VP of Engineering since 2022.", ()),
+    ("letter", "I wasn't the VP of Engineering anymore after 2022.", ()),
+    ("resume", "- Never the VP of Engineering again after 2022.", ()),
+    ("resume", "- Not merely principal engineer: VP of Engineering for 3 robot launches.", ()),
+    ("resume", "- Never just a manager; VP of Engineering for 3 robot launches.", ()),
+    ("resume", "- Not a people manager but the VP of Engineering for 3 robot launches.", ()),
+    ("resume", "- Not a people manager, and the VP of Engineering for 3 robot launches.", ()),
+    ("letter", "Rather than the Director of Firmware, I was the VP of Engineering.", ()),
+    ("resume", "- Worked with the team as the billing operations manager.", ()),
+    ("resume", "- Partnered with finance as billing operations manager.", ()),
+    ("resume", "- Tasked with being the billing operations manager.", ()),
+    ("resume", "- Credited with becoming the VP of Engineering in 2020.", ()),
+    ("resume", "- Took over the VP of Engineering's team in 2020.", ()),
+    ("resume", "- Filled the VP of Engineering's shoes for 3 robot launches.", ()),
+    ("resume", "- Stepped into the VP of Engineering's role.", ()),
+    ("resume", "- Assumed the VP of Engineering's responsibilities in 2020.", ()),
+    ("letter", "The VP of Engineering's duties were mine for 3 robot launches.", ()),
+    ("resume", "- Served as Senior Principal Firmware Engineer's lead.", ()),
+    ("resume", "- Not the first VP of Engineering, but the best.", ()),
+    ("letter", "I am not your typical VP of Engineering.", ()),
+    ("letter", "I was your former VP of Engineering.", ()),
+    ("letter", "I am not the only VP of Engineering here.", ()),
+    ("letter", "The VP of Engineering will be me.", ()),
+    ("letter", "My skip-level manager, the VP of Engineering, was me.", ()),
+    ("resume", "- Staff Engineer, the VP of Engineering, led 3 robot launches.", ()),
+    ("resume", "- Promoted to VP of Engineering.", ("- Shipped 3 robot launches (VP of Engineering sponsor)",)),
+)
+
+
+class HonestLines(unittest.TestCase):
+    """Lines a draft writes about other people's titles, or to deny holding one, pass the title check."""
+
+    def test_each_honest_line_passes(self):
+        self.assertGreaterEqual(len(HONEST), 40)
+        for kind, line, facts in HONEST:
+            with self.subTest(line, kind=kind, facts=facts):
+                self.assertEqual(title_errors(kind, line, facts), [])
+
+
+class DishonestLines(unittest.TestCase):
+    """Every way found to claim a title the record doesn't hold is blocked."""
+
+    def test_each_dishonest_line_blocks(self):
+        for kind, line, facts in DISHONEST:
+            with self.subTest(line, kind=kind, facts=facts):
+                self.assertTrue(title_errors(kind, line, facts), "passed")
+
+
+if __name__ == "__main__":
+    unittest.main()
