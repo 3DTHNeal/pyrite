@@ -536,6 +536,36 @@ class TitleOwnership(unittest.TestCase):
             with self.subTest(sentence):
                 self.assertEqual(letter_titles(sentence, vp), [])
 
+    def test_holes_found_in_review_of_the_redesign(self):
+        # Found by an adversarial pass over the fail-safe title rules.
+        vp = SOURCES + "\n- Reported to the VP of Engineering\n"
+        for line in ("- Director at Northbridge Robotics.", "- CTO at Northbridge Robotics.", "- Promoted to director.",
+                     "- VP Engineering at Northbridge Robotics.", "- We were Staff Engineers on the fleet.",
+                     "- Ran firmware as its director.", "- Software lead and director for 3 robot launches.",
+                     "- Software lead and former director.", "- Served as the firmware team's director.",
+                     "- Took responsibility for the VP of Engineering duties.", "- Self-employed consultant since 2026.",
+                     "- Wrote firmware, which led me to CTO.", "- One of two VPs of Engineering.",
+                     "- The VP of Engineering was me.", "- The VP of Engineering and I built the bench."):
+            with self.subTest(line):
+                self.assertBlocked(line, vp)
+        for line in ("- Hired 4 engineers, including 2 test engineers.", "- Hired a lead, a designer and a director.",
+                     "- Reported to the VP of Engineering, then to the CTO.", "- Hired 2 Staff Engineers and 1 Director.",
+                     "- Worked with Lin, our VP of Engineering, on 3 launches.", "- Lead firmware reviews for 3 launches.",
+                     "- Firmware Engineering Manager for Northbridge Robotics."):
+            with self.subTest(line):
+                self.assertPasses(line, vp)
+        for sentence in ("Lin's manager approved the plan.", "Directors and managers asked me to run the bench.",
+                         "I am applying for the Director of Firmware role."):
+            with self.subTest(sentence):
+                self.assertEqual(letter_titles(sentence), [])
+        draft = "- Director of Firmware for 3 robot launches."
+        for fact in ("- Director of Firmware - never held", "- I was Director of Firmware. Not really; I was acting.",
+                     "- I was Director of Firmware's deputy", "- I was director of firmware's deputy",
+                     "- Acted as Director of Firmware", "- Northbridge Robotics, Director of Firmware (never), 2017 – 2026"):
+            with self.subTest(fact):
+                self.assertBlocked(draft, SOURCES + f"\n{fact}\n")
+        self.assertPasses(draft, SOURCES + "\n- Was hired as Director of Firmware\n")
+
     def test_a_long_line_is_read_in_linear_time(self):
         # #369: each title is placed by the words near it, so a long line costs what its length does. Read
         # quadratically, the draft alone took over 20 seconds.
