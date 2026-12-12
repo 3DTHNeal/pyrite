@@ -1,5 +1,6 @@
 """Update available: telling that GitHub's main is ahead of this copy, the one-click update, and the restart after it."""
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -637,6 +638,65 @@ class Restart(unittest.TestCase):
         restart.assert_called_once_with(8790, None)
         # The code it started on, so it can tell when the folder moves under it.
         remember.assert_called_once_with()
+
+    def test_under_systemd_the_dashboard_replaces_itself_rather_than_starting_another(self):
+        # A separate process would be outside the unit: `systemctl --user stop` couldn't reach it (#314).
+        stopped = mock.Mock(restarting=True, restart_home=None, restart_reason="")
+        with mock.patch.object(server, "make_server", return_value=stopped), \
+                mock.patch.object(launch, "restart") as restart, \
+                mock.patch.object(launch.os, "execve", side_effect=SystemExit(0)) as execve, \
+                mock.patch.object(launch.os, "chdir"), \
+                mock.patch.object(launch.sys, "platform", "linux"), \
+                mock.patch.dict("os.environ", {"INVOCATION_ID": "0123abcd", "SYSTEMD_EXEC_PID": str(os.getpid())}), \
+                mock.patch.object(update, "remember_start"), \
+                mock.patch("builtins.print"):
+            with self.assertRaises(SystemExit):
+                server.serve(8790)
+        stopped.server_close.assert_called_once()
+        restart.assert_not_called()
+        program, args, env = execve.call_args.args
+        self.assertEqual(program, launch.sys.executable)
+        self.assertEqual(args[-3:], ["serve", "--port", "8790"])
+        self.assertEqual(env["INVOCATION_ID"], "0123abcd")
+
+    def test_under_systemd_a_replacement_that_cant_start_fails_the_unit_so_systemd_starts_it_again(self):
+        stopped = mock.Mock(restarting=True, restart_home=None, restart_reason="")
+        with mock.patch.object(server, "make_server", return_value=stopped), \
+                mock.patch.object(launch, "restart") as restart, \
+                mock.patch.object(launch.os, "execve", side_effect=FileNotFoundError("no such file")), \
+                mock.patch.object(launch.os, "chdir"), \
+                mock.patch.object(launch.sys, "platform", "linux"), \
+                mock.patch.dict("os.environ", {"INVOCATION_ID": "0123abcd", "SYSTEMD_EXEC_PID": str(os.getpid())}), \
+                mock.patch.object(update, "remember_start"), \
+                mock.patch("builtins.print"):
+            with self.assertRaises(SystemExit) as stop:
+                server.serve(8790)
+        self.assertEqual(stop.exception.code, 1)
+        restart.assert_not_called()
+
+    def test_on_windows_the_dashboard_starts_another_as_before_whatever_the_environment(self):
+        stopped = mock.Mock(restarting=True, restart_home=None, restart_reason="")
+        with mock.patch.object(server, "make_server", return_value=stopped), \
+                mock.patch.object(launch, "restart", return_value=True) as restart, \
+                mock.patch.object(launch.os, "execve") as execve, \
+                mock.patch.object(launch.sys, "platform", "win32"), \
+                mock.patch.dict("os.environ", {"INVOCATION_ID": "0123abcd", "SYSTEMD_EXEC_PID": str(os.getpid())}), \
+                mock.patch.object(update, "remember_start"), \
+                mock.patch("builtins.print"):
+            server.serve(8790)
+        restart.assert_called_once_with(8790, None)
+        execve.assert_not_called()
+
+    def test_only_the_process_systemd_started_counts_as_under_systemd(self):
+        # A dashboard run by hand from a terminal a unit started, as GNOME's is, has INVOCATION_ID too, and goes on
+        # starting a separate dashboard that outlives the terminal.
+        with mock.patch.object(launch.sys, "platform", "linux"):
+            with mock.patch.dict("os.environ", {"INVOCATION_ID": "0123abcd", "SYSTEMD_EXEC_PID": str(os.getpid() + 1)}):
+                self.assertFalse(launch.supervised())
+            with mock.patch.dict("os.environ", {"INVOCATION_ID": "0123abcd", "SYSTEMD_EXEC_PID": str(os.getpid())}):
+                self.assertTrue(launch.supervised())
+            with mock.patch.dict("os.environ", {"SYSTEMD_EXEC_PID": str(os.getpid())}, clear=True):
+                self.assertFalse(launch.supervised())
 
     def test_serve_looks_for_updates_to_install_until_it_stops(self):
         stopped = mock.Mock(restarting=False)

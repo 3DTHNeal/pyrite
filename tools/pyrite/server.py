@@ -2026,6 +2026,14 @@ def serve(port: int = 8787) -> None:
         print(f"Your workspace is made at {home}, so the dashboard is starting again on it." if home else
               f"{reason}, so the dashboard is starting again." if reason else
               "Pyrite was updated, so the dashboard is starting again on the new code.", flush=True)
+        if launch.supervised():
+            try:
+                launch.replace(port, home)  # Under systemd, the new dashboard takes this process's place, and the unit's.
+            except OSError as err:
+                # A dashboard started apart would be ended with the unit, so stop with an error, which systemd's
+                # Restart=on-failure answers by starting the unit again.
+                print(f"It couldn't start again ({err}), so systemd starts it again in a few seconds.", flush=True)
+                raise SystemExit(1) from err
         if launch.restart(port, home):
             print(f"It's running in the background at {launch.url(port)}, and keeps going after this window closes.", flush=True)
         else:
