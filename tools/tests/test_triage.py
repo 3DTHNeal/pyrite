@@ -41,6 +41,30 @@ class PostingDeadline(unittest.TestCase):
         for text, want in cases.items():
             self.assertEqual(deadline.from_posting(f"About us. {text} Benefits."), want, text)
 
+    def test_the_usual_uk_and_eu_cues(self):
+        # #335: these were never read, so such a posting showed no deadline and never reached Closing soon.
+        cases = {
+            "Deadline: April 2, 2027": "2027-04-02",
+            "Applications close: 2 April 2027": "2027-04-02",
+            "Applications close 02/04/2027": "2027-04-02",
+            "Applications close 15/01/2027.": "2027-01-15",
+            "Apply before April 2, 2027": "2027-04-02",
+            "Last date to apply: April 2, 2027": "2027-04-02",
+            "Last day to apply: April 2, 2027": "2027-04-02",
+            "Closing: April 2, 2027": "2027-04-02",
+            "Deadline: 05/01/2027": "2027-01-05",
+            "Application closing date - 2 April 2027": "2027-04-02",
+        }
+        for text, want in cases.items():
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", place="Leeds, UK")[0], want)
+        # Deadlines that aren't the posting's own closing date stay unread.
+        for text in ("We work to tight deadlines. Founded April 2, 2001.", "Project deadline: April 2, 2027 for the launch",
+                     "You'll own closing: the books close on schedule. Founded April 2, 2001.",
+                     "Apply before you start. Start date April 2, 2027"):
+            with self.subTest(text):
+                self.assertIsNone(deadline.from_posting(text))
+
     def test_a_date_written_day_first_is_read_day_first(self):
         # 02/04/2027 is 4 February in the US and 2 April almost everywhere else. A date with dots is always day first.
         self.assertEqual(deadline.in_posting("Closing date: 15.01.2027."), ("2027-01-15", True))

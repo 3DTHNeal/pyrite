@@ -39,13 +39,16 @@ _NO_YEAR = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s*20\d\
 _HALF_YEAR = 183
 
 # What a posting says just before its closing date. The date has to follow within a few words. "No later than" counts
-# only about applying, as "relocate no later than March 1" isn't a closing date.
+# only about applying, as "relocate no later than March 1" isn't a closing date. A bare "Deadline:" or "Closing:" counts
+# as a label of its own, at the start of a line or a sentence, so "project deadline: April 2" doesn't.
 _CUE = re.compile(
     r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|will close|closes? on"
-    r"|closing date|application deadline|deadline (?:to apply|for applications)|apply by"
+    r"|closing date|application deadline|deadline (?:to apply|for applications)|apply (?:by|before)"
+    r"|applications? (?:will )?close[sd]?\b|last (?:date|day) (?:to apply|for applications|for applying)"
+    r"|(?:^|(?<=[.!?]\s))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing)\s*:"
     r"|(?:apply|applications?|submit\w*|received)\b[^.\n]{0,40}?no later than"
     r"|posting (?:will )?(?:end|expire)s?",
-    re.I,
+    re.I | re.M,
 )
 # Long enough for "will close at 11:59 PM Pacific Standard Time on Monday, November 16, 2026".
 _CUE_REACH = 90
