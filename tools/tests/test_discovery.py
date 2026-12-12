@@ -656,6 +656,36 @@ class DiscoveryMatching(Discovery):
         self.assertIn("linked", kinds)
         self.assertNotIn("reposted", kinds)
 
+    def test_the_boards_identical_second_listing_joins_the_job_you_added(self):
+        # #328: two identical listings are one job, and so they are once the first is linked to a job you added with
+        # your own description, which doesn't share the board's text.
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="https://www.linkedin.com/jobs/view/1",
+                       description="Notes of my own on this role, from the recruiter's call.")
+        self.conn.commit()
+        stub_feed(None, [self.posting("102"), self.posting("103")])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+        self.assertEqual(sorted(r["source_id"] for r in self.conn.execute("SELECT source_id FROM listings WHERE job_id = ?", (job,))),
+                         ["102", "103"])
+        self.assertEqual(store.get_job(self.conn, job)["description"], "Notes of my own on this role, from the recruiter's call.")
+
+    def test_a_later_identical_listing_joins_a_linked_job_whose_text_is_the_boards(self):
+        # Your description, as pasted from the posting, is the board's text: a third city listed next week joins it too.
+        desc = "firmware embedded c++ python robot hardware " + " ".join(f"word{i}" for i in range(30))
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="", description=desc + " apply now")
+        self.conn.commit()
+        stub_feed(None, [self.posting("102", desc=desc), self.posting("103", desc=desc)])
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [self.posting("102", desc=desc), self.posting("103", desc=desc),
+                         self.posting("104", location="Remote - US", desc=desc)])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings WHERE job_id = ?", (job,)).fetchone()[0], 3)
+
     def test_a_job_you_added_without_a_place_is_linked_to_a_listing_that_passes_the_filters(self):
         job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
                        location="", status="ready", url="")

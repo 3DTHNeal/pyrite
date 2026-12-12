@@ -620,6 +620,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
         # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
         saved = []
+        # What this pan has learned that the database doesn't hold, which the boards saved after it need.
+        pan: dict[str, Any] = {}
         pool = ThreadPoolExecutor(max_workers=3)
         try:
             futures = [
@@ -635,7 +637,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             for future in as_completed(futures):
                 result = future.result()
                 try:
-                    _save_result(conn, result, cfg, started, stats)
+                    _save_result(conn, result, cfg, started, stats, pan)
                     saved.append(result)
                 except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
                     conn.rollback()
@@ -761,7 +763,7 @@ def _ghosted_by_sweep(conn, job_id: int) -> bool:
     return bool(last and last["kind"] == "ghosted" and (last["detail"] or "").startswith(AUTO_GHOSTED))
 
 
-def _save_result(conn, result, cfg, started, stats):
+def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None = None):
     key = result["source_key"]
     ts = now()
     if result["error"]:
@@ -800,9 +802,9 @@ def _save_result(conn, result, cfg, started, stats):
     # A job you added is linked to the board's listing in its own city before any other, wherever that comes in the list.
     for posting in result["postings"]:
         if _job_id_for_listing(conn, key, posting.source_id) is None:
-            _attach_to_existing(conn, posting, ts, key, cfg)
+            _attach_to_existing(conn, posting, ts, key, cfg, pan=pan)
     for posting in result["postings"]:
-        _ingest(conn, posting, cfg, stats, ts, key, started, baseline)
+        _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan)
 
     # Kept with the board for the Sources tab, and added up over the boards this check read for its own summary.
     out, in_all = _left_out_of(conn, key, result["seen"], ts), stats.setdefault("left_out", {})
@@ -1040,7 +1042,7 @@ def _requisition_twin(conn, key: str, posting):
 _ADDED_AND_OVER = "source_key IN ('seed', 'manual') AND status NOT IN (" + ",".join(f"'{status}'" for status in ACTIVE) + ")"
 
 
-def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None) -> bool:
+def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None, pan: dict[str, Any] | None = None) -> bool:
     """If you already added this job by hand and it's still in play, link it up rather than listing it twice.
 
     The same title in another city is another opening, so where both name a town, the posting is linked only to a job
@@ -1056,13 +1058,17 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None)
         placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
         if not (nearby.same_town(row["location"], posting.location) if placed else passes):
             continue
-        _link(conn, row, posting, ts, key, cfg)
+        _link(conn, row, posting, ts, key, cfg, pan)
         return True
     return False
 
 
-def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
-    """Link a job you added to a board's listing of it, keeping what you wrote and filling in what you left out."""
+def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any], pan: dict[str, Any] | None = None) -> None:
+    """Link a job you added to a board's listing of it, keeping what you wrote and filling in what you left out.
+
+    The board's text is what tells its other listings of the same posting, so where yours is the same, the job's
+    fingerprint becomes the board's. Where you wrote your own, the pan keeps the board's text, so another listing of
+    it read in the same pan joins the job too (`pan["linked"]`)."""
     posted = row["posted_at"] or posting.posted_at
     conn.execute(
         """UPDATE jobs SET source_key = ?, source_id = ?, last_seen = ?, url = ?, description = ?, comp = ?,
@@ -1072,7 +1078,23 @@ def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
     )
     record_listing(conn, row["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
     log_event(conn, row["id"], "linked", "Matched to the live posting, so the sweep now watches whether it stays up")
+    if posting.description.strip():
+        fingerprint = dedupe_key(posting.company, posting.title, posting.description)
+        if _same_text(posting.description, row["description"] or ""):
+            conn.execute("UPDATE jobs SET dedupe_key = ? WHERE id = ?", (fingerprint, row["id"]))
+        if pan is not None:
+            pan.setdefault("linked", {}).setdefault(fingerprint, []).append((row["id"], posting.description))
     _fill_in(conn, get_job(conn, row["id"]), cfg)
+
+
+def _linked_twin(conn, posting, fingerprint: str, pan: dict[str, Any] | None):
+    """A job you added that this pan linked to another listing with this one's text: the same posting listed twice."""
+    for job_id, text in (pan or {}).get("linked", {}).get(fingerprint, []):
+        if _same_text(posting.description, text):
+            row = conn.execute(f"SELECT * FROM jobs WHERE id = ? AND NOT ({_ADDED_AND_OVER})", (job_id,)).fetchone()
+            if row:
+                return row
+    return None
 
 
 def _same_text(one: str, other: str) -> bool:
@@ -1318,7 +1340,7 @@ def rescore_summary(result: dict[str, Any], names: int = 10) -> str:
     return " ".join(said)
 
 
-def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
+def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str, Any] | None = None):
     if _job_id_for_listing(conn, key, posting.source_id) is not None:
         return
 
@@ -1326,7 +1348,7 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
     # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
     # be one too late to apply for.
     reason = (quality.rejection(posting.title, posting.description) or gate(posting.description, place=posting.location)) if verdict.keep else verdict.reason
-    if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason):
+    if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason, pan=pan):
         return
     if reason:
         stats["rejected"][reason] = stats["rejected"].get(reason, 0) + 1
@@ -1339,12 +1361,12 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
 
     fingerprint = dedupe_key(posting.company, posting.title, posting.description)
     # One requisition is one job, on the first look at a board too, so its postings for other places don't list it twice.
-    twin = _exact_twin(conn, posting, fingerprint) or _requisition_twin(conn, key, posting)
+    twin = _exact_twin(conn, posting, fingerprint) or _requisition_twin(conn, key, posting) or _linked_twin(conn, posting, fingerprint, pan)
     if not twin and not baseline:
         twin = _near_twin(conn, posting, started)
     if twin and twin["source_key"] in ("seed", "manual"):
         # A job you added that no board had listed yet, whose text this listing shares: its first sighting, not a repost.
-        _link(conn, twin, posting, ts, key, cfg)
+        _link(conn, twin, posting, ts, key, cfg, pan)
         return
     if twin:
         _add_listing(conn, twin, posting, fingerprint, ts, key, started, baseline, stats)
