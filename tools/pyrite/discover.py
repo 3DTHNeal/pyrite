@@ -1088,14 +1088,16 @@ def _exact_twin(conn, posting, fingerprint: str):
 
 
 def _near_twin(conn, posting, started: str):
-    """Reposts often come back lightly edited. A job that's still listed doesn't count, since two live ones may be two openings."""
+    """Reposts often come back lightly edited. A job that's still listed doesn't count, since two live ones may be two
+    openings: one this pan has seen, or one on a board this pan hasn't read yet."""
     if not posting.description.strip():
         return None
     for row in conn.execute(
         f"SELECT * FROM jobs WHERE company = ? AND last_seen < ? AND description != '' AND NOT ({_ADDED_AND_OVER})",
         (posting.company, started),
     ).fetchall():
-        if norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, row["description"]):
+        if (norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, row["description"])
+                and not _still_listed(conn, row, started)):
             return row
     return None
 

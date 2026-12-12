@@ -813,7 +813,7 @@ class Reposts(Discovery):
     def test_a_second_listing_listed_before_the_first_is_not_a_repost_either(self):
         self.assert_another_listing("2", "1")
 
-    def test_a_second_listing_counts_as_a_repost_once_the_first_is_gone(self):
+    def test_a_job_with_a_second_listing_stays_up_once_the_first_is_gone(self):
         self.first_sweep(self.posting("1"))
         stub_feed(None, [self.posting("1"), self.posting("2")])
         self.sweep()
@@ -1014,6 +1014,19 @@ class BoardHiccups(Discovery):
         job = self.conn.execute("SELECT * FROM jobs WHERE source_id = '1'").fetchone()
         self.assertEqual(job["reposts"], 0)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings WHERE job_id = ?", (job["id"],)).fetchone()[0], 2)
+
+    def test_a_lightly_edited_listing_on_another_board_while_the_first_is_up_is_another_opening(self):
+        text = "firmware embedded c++ python robot hardware " + " ".join(f"word{i}" for i in range(60))
+        stub_feed(None, [self.posting("1", desc=text), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()
+        self.clock.advance()
+        self.order = ["lever:acme", "greenhouse:acme"]
+        self.on_lever = [sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "",
+                                         text + " extra")]
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (1, 0))
 
     def test_the_same_listing_on_another_board_after_the_first_came_down_is_a_repost(self):
         twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
