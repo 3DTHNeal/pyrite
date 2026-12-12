@@ -44,6 +44,10 @@ COMP = re.compile(
     rf"(?i:between)\s+{_DOLLARS}{_FIGURE}{_EACH}\s+and\s+(?:{_DOLLARS})?{_FIGURE}{_PAID}"
     rf"|{_DOLLARS}{_FIGURE}{_EACH}\s*(?:-|–|—|to)\s*(?:{_DOLLARS})?{_FIGURE}{_PAID}"
 )
+# The period a range says it's paid by, within the range.
+_PERIOD = re.compile(r"(?i)/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b|\b(?:per|an|a)\s+(?:year|annum|hour|month|week|day)\b"
+                     r"|\b(?:annually|hourly|monthly|weekly|daily)\b")
+_AMOUNTS = re.compile(r"(\d[\d,.]*)\s?([kK]?)")
 # How a currency Lever names is written before its figures, so pay.parse reads it and the dashboard shows it. One with
 # no sign of its own keeps a dollar sign, and pay.parse goes by the code written after the range.
 _SIGNS = {"USD": "$", "EUR": "€", "GBP": "£", "CAD": "CA$", "AUD": "A$", "NZD": "NZ$", "SGD": "S$", "HKD": "HK$", "MXN": "MX$"}
@@ -228,6 +232,29 @@ def _level_words(text: str) -> set[str]:
     return words & LEVEL_WORDS
 
 
+def _figure(digits: str, scale: str) -> float:
+    """A figure as written in a range: "8,000", "60.000" (thousands with dots), "45.50" or "150" with k after it."""
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", digits):
+        digits = digits.replace(".", "")
+    try:
+        return float(digits.replace(",", "")) * (1000 if scale else 1)
+    except ValueError:
+        return 0.0
+
+
+def _unsaid_period(words: str) -> bool:
+    """Whether a range is a few thousand with no period written, as "$2,000 - $5,000": a bonus, an allowance, or a
+    month's pay that says so elsewhere. pay.parse would take it for a year's pay, and a job for one paying too little to
+    bother with. An hourly rate, "$45 - $60", and a year's pay, "$90,000 - $120,000", are read as ever."""
+    if _PERIOD.search(words):
+        return False
+    found = _AMOUNTS.findall(words)
+    # "$150 - $200k" is thousands at both ends, as pay.parse reads it.
+    thousands = any(scale for _digits, scale in found)
+    figures = [_figure(digits, scale or ("k" if thousands and "," not in digits else "")) for digits, scale in found]
+    return len(figures) >= 2 and min(figures) < 10_000 and max(figures) >= 500
+
+
 def find_comp(text: str, title: str = "") -> str:
     """The pay range in a posting's text. Where it lists a band per level ("Senior: $141,380 - $194,390", then
     "Staff: $163,270 - $224,500"), the band whose label names the title's level, else the first range."""
@@ -244,7 +271,8 @@ def find_comp(text: str, title: str = "") -> str:
         return bool(_NOT_BASE.match(text[match.end():match.end() + 20].lstrip(" :-–—("))
                     or (_NOT_BASE.search(clause) and not _BASE.search(clause)))
 
-    kept = [(match, label) for match, label in zip(found, labels, strict=True) if not other_pay(match, label)]
+    kept = [(match, label) for match, label in zip(found, labels, strict=True)
+            if not other_pay(match, label) and not _unsaid_period(match.group(0))]
     if not kept:
         return ""
     wanted = _level_words(title)

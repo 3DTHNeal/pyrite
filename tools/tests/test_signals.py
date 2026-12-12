@@ -237,6 +237,9 @@ class Pay(unittest.TestCase):
             "Pays $1,200 - $1,500 per week.": ("$1,200 - $1,500 per week", (62400, 78000, "USD")),
             "Base: $100000 - $150000": ("$100000 - $150000", (100000, 150000, "USD")),
             "Contract at $45/hr - $60/hr.": ("$45/hr - $60/hr", (93600, 124800, "USD")),
+            "Range: $150 - $200k.": ("$150 - $200k", (150000, 200000, "USD")),
+            "Range: $90k - $120k.": ("$90k - $120k", (90000, 120000, "USD")),
+            "Range: $15,000 - $18,000.": ("$15,000 - $18,000", (15000, 18000, "USD")),
         }
         for text, (comp, (low, high, currency)) in cases.items():
             with self.subTest(text):
@@ -244,7 +247,10 @@ class Pay(unittest.TestCase):
                 found = pay.parse(comp)
                 self.assertEqual((found.low, found.high, found.currency), (low, high, currency))
         # Still not pay: a count, a lone figure, a year.
-        for text in ("We have 100 - 200 staff", "A $5 - $9 lunch stipend", "Founded 2010 - 2015"):
+        # A range of a few thousand that doesn't say what period it's for is a bonus or an allowance, or a month's pay
+        # that says so elsewhere, never a year's: taken for one, it would make a job look too low to bother with.
+        for text in ("We have 100 - 200 staff", "A $5 - $9 lunch stipend", "Founded 2010 - 2015", "A $2,000 - $5,000 annual bonus",
+                     "Equity of $8,000 - $10,000", "Monthly: £3,000 - £3,500", "A $5k - $8k bonus"):
             with self.subTest(text):
                 self.assertEqual(sources.find_comp(text), "")
 
