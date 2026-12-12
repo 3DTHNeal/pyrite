@@ -82,6 +82,10 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
             except re.error:
                 continue
     far, reach = nearby.distance(location, loc), nearby.radius(loc)
+    unmeasured = nearby.unmeasured(loc)
+    if far is None and nearby.at_home(location, loc):
+        return ("It's your home town, which counts as local by name while miles from home can't be measured."
+                + (" The Census Bureau's list of places isn't downloaded yet." if unmeasured else ""))
     if far is not None and reach is not None and far <= reach:
         return f"It's {_miles(far)} from home, within your {_miles(reach)}."
     if far is not None and reach is not None and not score.REMOTE.search(location):
@@ -102,6 +106,10 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
         return "It reads as a remote role open only somewhere else."
     if remote:
         return "It reads as remote, and you don't take remote roles."
+    if unmeasured and nearby.towns_and_states(location):
+        return ("Miles from home can't be measured until the Census Bureau's list of places is downloaded, which the next "
+                "check of the boards tries again. Until then it's judged by name: it isn't one of your places, and you "
+                "won't relocate.")
     return "It isn't one of your places, and you won't relocate."
 
 

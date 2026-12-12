@@ -327,8 +327,9 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any]) -> str
     text = location or ""
     if _any(local_patterns(loc_cfg), text) or _any(loc_cfg.get("local_exact", []), text, flags=0):
         return "local"
-    # Within radius_miles of home, by the Census Bureau's list of places, once it's downloaded.
-    if nearby.within(text, loc_cfg):
+    # Within radius_miles of home, by the Census Bureau's list of places, once it's downloaded. Home itself is within any
+    # radius, so it counts by name before then.
+    if nearby.within(text, loc_cfg) or nearby.at_home(text, loc_cfg):
         return "local"
 
     is_remote = workplace.lower() == "remote" or bool(REMOTE.search(text))

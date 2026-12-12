@@ -474,6 +474,20 @@ def within(location: str, loc_cfg: dict[str, Any]) -> bool:
     return far is not None and far <= limit
 
 
+def at_home(location: str, loc_cfg: dict[str, Any]) -> bool:
+    """Whether a posting names the town home is, written as a town and its state, with radius_miles set. That town is
+    within any radius, so it counts as local by its name even while miles can't be measured, as before the Census list
+    is downloaded. A home written as a ZIP code names no town until the list says where it is."""
+    raw = " ".join(str(loc_cfg.get("home") or "").split())
+    if not raw or radius(loc_cfg) is None:
+        return False
+    homes = towns_and_states(raw)
+    if not homes:
+        return False
+    town, state = _town_name(homes[0][0]), homes[0][1]
+    return any(_town_name(there) == town and where == state for there, where in towns_and_states(location))
+
+
 def towns_near(loc_cfg: dict[str, Any], limit: int = TOWNS_SHOWN) -> dict[str, Any] | None:
     """How many other places on the list are within the radius of home, and the nearest few with their miles, or None
     when there's no home or radius to measure from."""

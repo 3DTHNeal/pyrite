@@ -459,6 +459,8 @@ function renderSweep() {
     parts.push(`Boards checked ${ago(run.finished_at)}: ${run.stats.postings.toLocaleString()} postings read across ${plural(run.stats.sources, "source")}, ${run.stats.new} new${reposted}.`);
     // "0 new" reads the same on a quiet day as when every title misses the role types, so what the filters leave out is said with why.
     if (run.left_out) parts.push(`Your filters leave out ${run.left_out.toLocaleString()} of them: ${run.left_out_why}.`);
+    // Without the Census list, places were judged by name alone, so a town near home may be among those left out.
+    if (run.stats.unmeasured) parts.push(`${run.stats.unmeasured} Places were judged by name alone, and the next check tries again.`);
     // A save that widened a filter brings back what it now lets in, which this check read again.
     if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
     // A sweep after an update that changed scoring rescores prospects first. What it dropped is named, as nothing else of it is left.

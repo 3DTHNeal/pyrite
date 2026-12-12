@@ -19,7 +19,7 @@ from typing import Any
 
 from assay.factbank import uncommented
 
-from . import discover, factsdoc, inbox, mail, score, util
+from . import discover, factsdoc, inbox, mail, nearby, score, util
 from .checks import listed_terms, unenforced_claims
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
@@ -346,6 +346,17 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "fix": NO_COMPANIES_FIX, "step": "companies",
                       "title": "You aren't watching any companies yet, so a board check reads no job boards.",
                       "detail": "Add each company in Companies to watch. Paste its careers page, and Pyrite finds its job board."})
+    if nearby.unmeasured(cfg.get("location") or {}):
+        todos.append({"what": "home and radius_miles under [location] in profile/search.toml are set, but the Census "
+                              "Bureau's list of places that measures miles from home isn't downloaded yet.",
+                      "fix": "Each pan tries to download it again. Until then only the towns you name, and your home town, "
+                             "count as local. If it keeps failing, check this computer can reach www2.census.gov.",
+                      "step": "where",
+                      "title": "Miles from home can't be measured yet, so only the towns you name and your home town count "
+                               "as local.",
+                      "detail": "The Census Bureau's list of places hasn't been downloaded. Each board check tries again, "
+                                "and once it's here, the postings left out meanwhile are read again. If it keeps failing, "
+                                "check this computer can reach www2.census.gov."})
     for problem in discover.watch_problems(cfg):
         todos.append({"what": problem, "fix": 'Until then a pan skips that company and lists it as failing. See "Adding companies" '
                                               "in docs/prospects.md.", "step": "companies",

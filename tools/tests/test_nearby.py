@@ -224,6 +224,19 @@ class Distances(unittest.TestCase):
 
 
 class WithoutTheList(NoList):
+    def test_home_itself_is_local_by_name_while_nothing_is_measured(self):
+        # #333: with the list missing, your own home town isn't dropped for want of miles.
+        cfg = config(**HOME)
+        for location in ("Madison, WI", "Madison, Wisconsin", "Hybrid in Madison, WI 53703", "US-WI-Madison"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        for location in ("Madison, AL", "Middleton, WI", "Madison"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        # Home without the miles makes nothing local, nor does a home written as a ZIP code say which town it is.
+        self.assertEqual(score.classify_location("Madison, WI", "", config(home="Madison, WI")), "out")
+        self.assertEqual(score.classify_location("Madison, WI", "", config(home="53703", radius_miles=25)), "out")
+
     def test_without_the_list_nothing_is_measured_and_nothing_is_downloaded(self):
         self.assertFalse(nearby.have("place"))
         self.assertIsNone(nearby.distance("Middleton, WI", HOME))

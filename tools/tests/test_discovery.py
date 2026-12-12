@@ -591,6 +591,18 @@ class WithoutThePlacesList(Discovery):
         self.assertEqual(self.conn.execute("SELECT location_kind FROM jobs").fetchone()[0], "local")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
 
+    def test_home_itself_is_kept_and_the_check_says_miles_were_not_measured(self):
+        # #333: the home town counts by name meanwhile, and the dashboard's line for the check says why others may not.
+        stub_feed(None, [self.posting("1", location="Madison, WI"), self.near("2")])
+        task = tasks.begin(self.conn, tasks.SWEEP)
+        with self.missing(), mock.patch.object(tasks.mail, "check", return_value={}), \
+                mock.patch.object(tasks.mail, "summary", return_value=""), mock.patch.object(tasks.notices, "mail_found"), \
+                mock.patch.object(tasks.notices, "closing"):
+            said = tasks._sweep(self.conn, self.cfg, task)
+        self.assertEqual(self.conn.execute("SELECT source_id FROM jobs").fetchall()[0][0], "1")
+        self.assertIn("Distances from home weren't measured", said)
+        self.assertIn("Places were judged by name alone", said)
+
     def test_a_nearby_posting_left_out_by_an_older_version_is_judged_again_once_the_list_arrives(self):
         # #333: an older version kept no record of when the list went missing, nor what anything was judged with.
         stub_feed(None, [self.near()])
