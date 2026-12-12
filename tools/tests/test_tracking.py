@@ -363,13 +363,99 @@ class ReviewFindings(Base):
         row = store.get_job(self.conn, made["id"])
         self.assertEqual((row["response_at"], row["interview_at"], row["status_changed_at"]), ("2026-03-02T12:00:00+00:00",) * 3)
 
-    def test_already_applied_on_a_link_already_tracked_changes_nothing(self):
+    def test_already_applied_on_a_link_already_tracked_records_it_on_that_job(self):
+        # #315: a job you never applied to has no application yet, so this one is it, on the job you have.
         job = self.add(status="ready", url="https://x.test/r")
         made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": "https://x.test/r",
                                                    "applied_on": YESTERDAY, "outcome": "rejected"})
-        self.assertEqual((made["id"], made["existing"]), (job, True))
+        self.assertEqual((made["id"], made["existing"], made["application"], made["was"]), (job, True, "recorded", "ready"))
         row = store.get_job(self.conn, job)
-        self.assertEqual((row["status"], row["applied_at"]), ("ready", None))
+        self.assertEqual((row["status"], row["applied_at"]), ("rejected", f"{YESTERDAY}T12:00:00+00:00"))
+        self.assertEqual(made["status"], "rejected")
+
+
+class ReaddedAsApplied315(Base):
+    """Adding again, as Already applied, a posting that's tracked. It's a new application only once the job was taken
+    away entirely, or for the same application to a new posting. Otherwise it's the one application on record, which
+    you closed in Pyrite while it was still live, so that one is put back rather than a second recorded."""
+
+    LINK = "https://x.test/jobs/1"
+
+    def readd(self, outcome="", **extra):
+        return server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": self.LINK,
+                                                   "applied_on": YESTERDAY, "outcome": outcome, **extra})
+
+    def applications(self):
+        return self.conn.execute("SELECT COUNT(*) FROM jobs WHERE applied_at IS NOT NULL").fetchone()[0]
+
+    def test_a_withdrawn_application_is_put_back_rather_than_a_second_recorded(self):
+        applied = "2026-11-02T12:00:00+00:00"
+        job = self.add(company="Acme", title="Lead", url=self.LINK, status="withdrawn", applied_at=applied,
+                       closed_out_at=store.now())
+        made = self.readd()
+        self.assertEqual((made["id"], made["existing"], made["application"], made["was"], made["status"]),
+                         (job, True, "moved", "withdrawn", "applied"))
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["applied_at"], row["closed_out_at"]), ("applied", applied, None))
+        self.assertEqual(row["next_action"], "Follow up")
+        self.assertEqual(self.applications(), 1)
+        (_, detail), = events(self.conn, job, "applied")
+        self.assertIn("one application", detail)
+        # From the job's panel, Undo takes it back, as after any status button.
+        server.apply_action(self.conn, job, {"action": "undo"}, CFG)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "withdrawn")
+
+    def test_what_came_of_it_moves_the_one_application_dated_the_day_it_was_sent(self):
+        applied = "2026-11-02T12:00:00+00:00"
+        job = self.add(company="Acme", title="Lead", url=self.LINK, status="ghosted", applied_at=applied)
+        made = self.readd("interviewing")
+        self.assertEqual((made["application"], made["status"]), ("moved", "interviewing"))
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["applied_at"], row["interview_at"]), ("interviewing", applied, applied))
+        self.assertEqual(self.applications(), 1)
+
+    def test_a_live_application_or_an_offer_taken_is_left_as_it_is(self):
+        applied = "2026-11-02T12:00:00+00:00"
+        for status in ("applied", "interviewing", "accepted"):
+            with self.subTest(status):
+                job = self.add(source_id=status, company="Acme", title="Lead", url=f"{self.LINK}/{status}",
+                               status=status, applied_at=applied)
+                before = dict(store.get_job(self.conn, job))
+                made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": f"{self.LINK}/{status}",
+                                                           "applied_on": YESTERDAY, "outcome": "rejected"})
+                self.assertEqual((made["id"], made["application"], made["status"], made["applied_at"]), (job, "kept", status, applied))
+                self.assertEqual(dict(store.get_job(self.conn, job)), before)
+
+    def test_the_same_outcome_again_changes_nothing(self):
+        job = self.add(company="Acme", title="Lead", url=self.LINK, status="rejected", applied_at="2026-11-02T12:00:00+00:00")
+        self.assertEqual(self.readd("rejected")["application"], "kept")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "rejected")
+
+    def test_once_the_job_was_taken_away_entirely_it_is_a_new_application(self):
+        job = self.add(source_key="manual", source_id="gone", company="Acme", title="Lead", url=self.LINK,
+                       status="withdrawn", applied_at="2026-11-02T12:00:00+00:00")
+        tracking.remove(self.conn, job)
+        made = self.readd()
+        self.assertNotIn("existing", made)
+        self.assertEqual(store.get_job(self.conn, made["id"])["applied_at"], f"{YESTERDAY}T12:00:00+00:00")
+        self.assertEqual(self.applications(), 1)
+
+    def test_the_same_application_to_a_new_posting_is_a_new_application(self):
+        job = self.add(company="Acme", title="Lead", url=self.LINK, status="withdrawn", applied_at="2026-11-02T12:00:00+00:00")
+        asked = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": "https://x.test/jobs/2",
+                                                    "applied_on": YESTERDAY})
+        self.assertEqual(asked["same"]["id"], job)
+        made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": "https://x.test/jobs/2",
+                                                   "applied_on": YESTERDAY, "anyway": True})
+        self.assertNotEqual(made["id"], job)
+        self.assertEqual(self.applications(), 2)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "withdrawn")
+
+    def test_without_a_day_applied_a_tracked_posting_is_only_opened(self):
+        job = self.add(company="Acme", title="Lead", url=self.LINK, status="withdrawn", applied_at="2026-11-02T12:00:00+00:00")
+        made = server.add_posting(self.conn, CFG, {"company": "Acme", "title": "Lead", "url": self.LINK})
+        self.assertEqual((made["id"], made["existing"], made.get("application")), (job, True, None))
+        self.assertEqual(store.get_job(self.conn, job)["status"], "withdrawn")
 
     def test_undo_of_i_applied_keeps_a_sent_copy_made_by_hand(self):
         job = self.add(status="ready", app_folder="applications/hand")
@@ -568,9 +654,11 @@ class JobActionFindings(Base):
     def test_a_posting_added_again_without_a_link_says_its_already_tracked(self):
         first = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead"})
         again = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Lead", "applied_on": YESTERDAY})
-        self.assertEqual(again, {"id": first["id"], "existing": True, "status": "new"})
-        # As for one at a link already tracked, it's marked on its own panel, where Undo can take it back.
-        self.assertIsNone(store.get_job(self.conn, first["id"])["applied_at"])
+        self.assertEqual({key: again[key] for key in ("id", "existing", "application", "was")},
+                         {"id": first["id"], "existing": True, "application": "recorded", "was": "new"})
+        # As for one at a link already tracked, the application goes on the job you have, not a second job (#315).
+        self.assertEqual(store.get_job(self.conn, first["id"])["applied_at"], f"{YESTERDAY}T12:00:00+00:00")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE company = 'Initech'").fetchone()[0], 1)
 
     def test_a_press_that_changes_nothing_leaves_undo_for_the_one_that_did(self):
         # A stale second tab's I applied changes nothing, so the first tab's Undo still takes its own back.

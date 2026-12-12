@@ -756,6 +756,8 @@ function renderStatus(error = "") {
   else if (busy) text = RUNS[busy].busy;
   else text = run ? `Boards checked ${ago(run.finished_at)}` : "Boards not checked yet";
   if (!error && !kept && !busy && problems) text += ` · ${plural(problems, "problem")}`;
+  // A scheduled run waiting its turn hasn't started, and would otherwise look as if it never will (#345).
+  if (!error && !kept) text += waitingRuns().map((kind) => ` · ${RUNS[kind].name} waiting`).join("");
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
   const paused = !error && !kept && state && state.paused;
   if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
@@ -2274,8 +2276,16 @@ function tailorWhy() {
   return writes || !waiting.length ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
 }
 
+// The scheduled runs waiting their turn behind a pan or the other writing run, by kind, and not going yet.
+function waitingRuns() {
+  const tasks = state ? state.tasks || {} : {};
+  const waiting = state ? state.waiting || {} : {};
+  return Object.keys(RUNS).filter((kind) => waiting[kind] && !(tasks[kind] && tasks[kind].state === "running"));
+}
+
 function renderRuns() {
   const tasks = state.tasks || {};
+  const waits = waitingRuns();
   const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
   let running = false;
   for (const [kind, run] of Object.entries(RUNS)) {
@@ -2291,6 +2301,11 @@ function renderRuns() {
       button.disabled = busy || Boolean(state.demo) || Boolean(why);
       button.textContent = busy ? run.busy : run.idle;
       button.title = state.demo ? DEMO_NO_RUNS : why || button.dataset.idleTitle;
+    }
+    if (waits.includes(kind)) {
+      const wait = state.waiting[kind];
+      lines.push(h("span", {}, `${run.name} began waiting ${ago(wait.since)}: ${wait.detail}`));
+      continue;
     }
     if (!task || (kind === "sweep" && sweepShownAbove(task))) continue;
     const ended = task.finished_at || task.started_at;
@@ -2312,6 +2327,8 @@ function renderRuns() {
   // While something is running, look again soon so its progress and its results show up.
   clearTimeout(runWatch);
   if (running) runWatch = setTimeout(refresh, 5000);
+  // A waiting run starts by itself, so look now and then for it to.
+  else if (waits.length) runWatch = setTimeout(refresh, 15000);
 }
 
 const RUN_QUESTIONS = {
@@ -2485,6 +2502,11 @@ function holdBase(id, key, base, unsaved) {
 function draftBase(id, key, saved) {
   const bases = draftBases.get(id);
   return bases && key in bases ? bases[key] : saved;
+}
+
+// The next step as the edit of it began, text and date, sent as `was` with a save of it (#341).
+function nextStepBase(job) {
+  return { text: draftBase(job.id, "nextText", job.next_action || ""), date: draftBase(job.id, "nextDate", job.next_action_date || "") };
 }
 
 function keepDraft(id, field, el, saved, status) {
@@ -3550,7 +3572,7 @@ async function openJob(id, list, advance = false) {
       h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
       h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
-          onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value }, undefined, ["nextText", "nextDate"]) }, "Save"),
+          onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: nextStepBase(job) }, undefined, ["nextText", "nextDate"]) }, "Save"),
         job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
         nextStatus))),
       roundsBlock(job),
@@ -3645,7 +3667,7 @@ function roundsBlock(job) {
     const field = `round${r.id}Notes`;
     keepDraft(job.id, field, notes, r.notes || "");
     const editor = h("div", { class: "stack", hidden: !(field in (drafts.get(job.id) || {})) }, notes, h("div", { class: "row" },
-      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value } }, "Couldn't save the notes", [field]) }, "Save notes"),
+      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
     return h("li", { class: "round", "data-round": r.id },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
@@ -4885,7 +4907,7 @@ $("add-form").addEventListener("submit", async (e) => {
   $("add-error").textContent = "";
   try {
     const applied = $("add-applied").checked;
-    const { id, existing, status, same } = await api("/api/jobs", {
+    const { id, existing, status, same, application, was, applied_at: sent } = await api("/api/jobs", {
       company: field("company"), title: field("title"), url: field("url"), location: field("location"), description: field("description"),
       anyway: addAnyway, applied_on: applied ? field("applied-on") : "", outcome: applied ? field("outcome") : "",
     });
@@ -4897,9 +4919,14 @@ $("add-form").addEventListener("submit", async (e) => {
     $("add-dialog").close();
     await refresh();
     await openJob(id);
-    // A posting already tracked opens that job rather than adding it again, which would tailor it a second time.
-    if (existing) toast(applied ? `Already tracked (${statusName(status)}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
-      : `Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
+    // A posting already tracked opens that job rather than adding it again, which would tailor it a second time. Marked
+    // as already applied, it's that job's one application, recorded or put back, rather than a second one (#315).
+    const undo = async () => { await api(`/api/job/${id}/action`, { action: "undo" }); await openJob(id); };
+    if (!existing) return;
+    if (application === "recorded") toast(`Already tracked, so it wasn't added again. Its application is recorded on it instead, sent ${shortDate(sent)}.`, undo);
+    else if (application === "moved") toast(`Already tracked, with its application sent ${shortDate(sent)}. That's one application, so it's back from ${statusName(was)} to ${statusName(status)} rather than added again.`, undo);
+    else if (application === "kept") toast(`Already tracked (${statusName(status)}), with its application sent ${shortDate(sent)}, so nothing was added or changed.`);
+    else toast(`Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {
     $("add-error").textContent = err.message;
   } finally {

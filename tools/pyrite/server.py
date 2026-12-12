@@ -733,6 +733,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "work_search": worksearch.this_week(conn, cfg),
         "usage": claude_code.usage(conn),
         "tasks": tasks.latest(conn),
+        # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
+        "waiting": tasks.waiting(conn),
         # Runs this workspace can't start at all yet, with why, so their buttons say so instead of being pressed.
         "not_ready": {kind: why for kind in tasks.LABELS if (why := tasks.not_ready(kind))},
         "demo": IS_EXAMPLE,
@@ -965,6 +967,16 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         if action == "add_round":
             interviews.add_round(conn, job_id, fields)
         elif action == "update_round":
+            if "was" in body and "notes" in fields:
+                if not isinstance(body["was"], str):
+                    raise ValueError("The notes as the page loaded them should be text.")
+                typed = fields["notes"].strip() if isinstance(fields["notes"], str) else fields["notes"]
+
+                def round_notes(_row: sqlite3.Row) -> bool:
+                    found = conn.execute("SELECT notes FROM rounds WHERE id = ? AND job_id = ?", (which, job_id)).fetchone()
+                    # A round gone since is for update_round to say.
+                    return found is None or (found[0] or "") in (body["was"], typed)
+                _unchanged(conn, job_id, round_notes, "The notes on this round changed after you opened them")
             interviews.update_round(conn, job_id, which, fields)
         elif action == "delete_round":
             interviews.delete_round(conn, job_id, which)
@@ -1070,6 +1082,14 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
                 date.fromisoformat(when)
             except ValueError:
                 raise ValueError(f"{when} isn't a date. Give it as YYYY-MM-DD.") from None
+        if "was" in body:
+            was = body["was"]
+            if not isinstance(was, dict) or set(was) != {"text", "date"} or not all(isinstance(v, str) for v in was.values()):
+                raise ValueError("The next step as the page loaded it should be its text and date.")
+            # Compared as the page has them: trimmed text, and an empty date for none.
+            _unchanged(conn, job_id, lambda row: ((row["next_action"] or "").strip(), row["next_action_date"] or "")
+                       in ((was["text"].strip(), was["date"]), (text, when or "")),
+                       "The next step changed after you opened it")
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (text, when, job_id))
         log_event(conn, job_id, "next_action", f"{text} {when or ''}".strip())
     else:

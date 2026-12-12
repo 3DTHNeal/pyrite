@@ -16,7 +16,7 @@ Either one stops only Pyrite's own dashboard. If another program holds the port,
 
 ## Starting it when you sign in
 
-On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` in your Startup folder (Win+R, then `shell:startup`), with Pyrite's folder as its working directory. On Linux, copy `tools/pyrite/systemd/pyrite-dashboard.service` to `~/.config/systemd/user/` and run `systemctl --user enable --now pyrite-dashboard.service`. On a Mac, add `Pyrite.command` under System Settings › General › Login Items. Settings can't set this up yet.
+On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` in your Startup folder (Win+R, then `shell:startup`), with Pyrite's folder as its working directory. On Linux, copy `tools/pyrite/systemd/pyrite-dashboard.service` to `~/.config/systemd/user/` and run `systemctl --user enable --now pyrite-dashboard.service`. A run started from a dashboard the unit runs goes in a systemd scope of its own, so restarting the unit doesn't stop it halfway. On a Mac, add `Pyrite.command` under System Settings › General › Login Items. Settings can't set this up yet.
 
 ## Backups, and putting one back
 

@@ -246,9 +246,11 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
     SQLite's backup holds the database for writing from its first page until the copy is whole, so in WAL mode the copy
     saved first is taken once it's held: no write can land after the one and before the other, where it would be in
     neither. Outside WAL mode, as where a network share can't have it, the backup holds the database whole, so nothing
-    could read it then: the copy is made just before the backup starts instead, once no run is going (#313). A write
-    that's still going holds it off for WAIT seconds, and then the backup is given up, rather than waiting for ever, as
-    SQLite's backup otherwise would."""
+    could read it then: the copy is made just before the backup starts instead, once no run is going (#313), with the
+    write lock held from before the copy until the backup is about to take it (#344). A write that lands as the one
+    lets go and the other takes hold moves the file's change counter, so the backup stops then, before it has changed
+    anything. A write that's still going holds it off for WAIT seconds, and then the backup is given up, rather than
+    waiting for ever, as SQLite's backup otherwise would."""
     from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
 
     database = root / "data" / "pyrite.db"
@@ -259,6 +261,7 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
         raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
     saved: dict[str, Any] = {}
     started: list[bool] = []
+    counted: list[int] = []
 
     def going_now() -> None:
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
@@ -274,15 +277,24 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
             raise sqlite3.OperationalError("database is locked")
         started.append(True)
         if not wal:
-            return  # The copy was made before the backup started.
+            # The copy was made before the backup started. Its first page is only in memory yet, so the file still has
+            # the change counter of the last write to it: moved since, a write landed after the copy, and stopping here
+            # leaves the database as it is, with that write in it.
+            if _change_counter(database) != counted[0]:
+                raise ValueError("A save landed just as the copy was being put back, so nothing was put back. Try again.")
+            return
         # The first page is written, and not yet seen by anything else, so the database is held from here. A Pyrite
         # database has more than one page, so this is always before the last.
         going_now()
         saved.update(make(root, "auto", spare=name))
 
     if not wal:
-        saved.update(make(root, "auto", spare=name))
-        going_now()
+        # Held for writing, which still lets the copy be read, so no write lands between the copy and the backup.
+        with closing(sqlite3.connect(database, timeout=WAIT, isolation_level=None)) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            counted.append(_change_counter(database))
+            saved.update(make(root, "auto", spare=name))
+            going_now()
     try:
         with closing(sqlite3.connect(database, timeout=WAIT)) as target:
             chosen.backup(target, pages=1, progress=held)
@@ -291,6 +303,13 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
             raise ValueError(f"{name} couldn't be put back: {err}. The database is as it was, and {saved['name']} has it too.") from err
         raise
     return saved
+
+
+def _change_counter(database: Path) -> int:
+    """The database file's change counter, which a write outside WAL mode moves as it commits. Read from the file's
+    header, since SQLite itself can't read a database that a backup into it holds."""
+    with open(database, "rb") as file:
+        return int.from_bytes(file.read(28)[24:28], "big")
 
 
 def _chosen_by() -> str:
@@ -309,16 +328,21 @@ def _git_state(root: Path) -> dict[str, Any]:
     try:
         top = _git(root, "rev-parse", "--show-toplevel")
     except (OSError, ValueError):
-        return {"repo": False, "inside": "", "tracked": False, "changed": False, "committed": "", "remote": False}
+        return {"repo": False, "inside": "", "tracked": False, "ignored": False, "changed": False, "committed": "",
+                "remote": False}
     outer = Path(top.stdout.strip()).resolve() if top.returncode == 0 and top.stdout.strip() else None
     if outer != root.resolve():
         # A repository further up, such as this code's own, which must never commit the workspace.
-        return {"repo": False, "inside": str(outer or ""), "tracked": False, "changed": False, "committed": "", "remote": False}
+        return {"repo": False, "inside": str(outer or ""), "tracked": False, "ignored": False, "changed": False, "committed": "",
+                "remote": False}
     tracked = _git(root, "ls-files", "--error-unmatch", "data/pyrite.db").returncode == 0
+    # Not kept yet, as before the first commit after init --git, or left out by a .gitignore that names it (#342).
+    ignored = not tracked and _git(root, "check-ignore", "-q", "data/pyrite.db").returncode == 0
     changed = bool(_git(root, "status", "--porcelain", "--", "data/pyrite.db").stdout.strip()) if tracked else False
     committed = _git(root, "log", "-1", "--format=%cI", "--", "data/pyrite.db").stdout.strip() if tracked else ""
     remote = bool(_git(root, "remote").stdout.strip())
-    return {"repo": True, "inside": "", "tracked": tracked, "changed": changed, "committed": committed, "remote": remote}
+    return {"repo": True, "inside": "", "tracked": tracked, "ignored": ignored, "changed": changed, "committed": committed,
+            "remote": remote}
 
 
 def about(root: Path) -> dict[str, Any]:

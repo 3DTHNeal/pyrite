@@ -985,6 +985,11 @@ def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", 
         raise ValueError("Give the day as YYYY-MM-DD.") from None
     if day > today:
         raise ValueError("That day hasn't come yet. Log reaching out once you have.")
+    from .tracking import oldest_day  # tracking imports this module
+    # The floor the day applied has (#343): a year mistyped in the date box, such as 1900, isn't a day anyone wrote.
+    if day < (oldest := oldest_day(today)):
+        raise ValueError(f"That day, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
+                         f"takes is {oldest.isoformat()}.")
     to, note = " ".join(to.split())[:120], note.strip()[:2000]
     detail = f"On {day:%b} {day.day}" + (f", to {to}" if to else "") + "." + (f" {note}" if note else "")
     if job["status"] == "applied" and job["next_action"] == "Follow up":

@@ -726,6 +726,24 @@ class ToolsAndWorkspace(Profile):
         self.assertTrue(state["committed"].startswith("20"))
 
 
+    def test_a_git_workspace_not_yet_committed_says_so_with_the_commit_to_run(self):
+        # init --git means data/pyrite.db to go in the repository, so before the first commit it isn't committed yet,
+        # rather than left out (#342). Only a .gitignore that names it leaves it out.
+        if not shutil.which("git"):
+            self.skipTest("git isn't installed")
+        self.database()
+        subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True, timeout=60)
+        state = backup.about(self.root)["git"]
+        self.assertEqual((state["repo"], state["tracked"], state["ignored"]), (True, False, False))
+        (self.root / ".gitignore").write_text("data/*.db\n", encoding="utf-8")
+        self.assertTrue(backup.about(self.root)["git"]["ignored"])
+        script = (server.STATIC / "profile" / "workspace.js").read_text(encoding="utf-8")
+        untracked = script[script.index("!git.tracked"):script.index("} else {", script.index("!git.tracked"))]
+        self.assertIn("isn't committed yet", untracked)
+        self.assertIn("commands", untracked)
+        self.assertIn("git.ignored", untracked)
+
+
 class PageScripts(unittest.TestCase):
     def test_every_script_the_page_loads_is_served_and_every_section_file_is_loaded(self):
         page = server.page().decode()

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from support import CFG, CODE_ROOT, CONFIDENTIAL, WORKSPACE, ClaudeRun
 
-from pyrite import checks, cli, fill, pipeline, prep, refresh, server, store, workday
+from pyrite import checks, claude_code, cli, fill, pipeline, prep, refresh, server, store, workday
 
 
 class FillSheet(ClaudeRun):
@@ -580,9 +580,12 @@ class Autofill(ClaudeRun):
         self.enterContext(playwright_installed())
         detail = server.job_detail(self.conn, self.job, CFG)
         self.assertTrue(detail["can_autofill"], detail["autofill_refusal"])
-        with mock.patch.object(workday.subprocess, "Popen") as popen:
+        scope = ("systemd-run", "--user", "--scope", "--quiet", "--collect", "--")
+        # Under systemd it goes in a scope of its own, as every worker the dashboard starts does (#340).
+        with mock.patch.object(workday.subprocess, "Popen") as popen, mock.patch.object(claude_code, "_scope", return_value=scope):
             server.apply_action(self.conn, self.job, {"action": "autofill"}, CFG)
         args = popen.call_args.args[0]
+        self.assertEqual(tuple(args[:6]), scope)
         self.assertEqual(args[-4:], ["autofill", str(self.job), "--no-pause", "--worker"])
         self.assertEqual(popen.call_args.kwargs["cwd"], self.root)
         self.assertTrue((self.folder / workday.LOG).exists())

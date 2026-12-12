@@ -326,7 +326,8 @@ def start(conn, job_id: int, cfg: dict[str, Any] | None = None) -> None:
     try:
         with log.open("w", encoding="utf-8") as out:
             subprocess.Popen(
-                [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), "autofill", str(job_id), "--no-pause", "--worker"],
+                claude_code.detached([sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), "autofill", str(job_id), "--no-pause",
+                                      "--worker"]),
                 cwd=store.ROOT, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                 creationflags=claude_code.NO_WINDOW | claude_code.NEW_GROUP,
             )
