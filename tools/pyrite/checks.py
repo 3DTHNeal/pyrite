@@ -51,8 +51,10 @@ DRAFTER_VERSION = "3"
 # and citations in the order the builder takes them out, checks titles in headings, and holds a letter's roles, and
 # role lines set apart by commas or dashes, to the record. 5 approves only the titles the sources claim for the
 # candidate, checks the numbers of a denial, sets the job's title aside only on a resume's headline, and holds role
-# lines in any order and with any separator to the record.
-CHECKS_VERSION = "6"
+# lines in any order and with any separator to the record. 7 reads a second negative before a denied claim as making
+# it, holds an employer's dates to its heading and role dates in more sentence forms, pairs a title with an employer
+# named before it, and gives the job's title only as the role applied for.
+CHECKS_VERSION = "7"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -933,7 +935,7 @@ def check_text(
     warnings += wording_warnings(body, kind, label)
     if kind == "answer":
         # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
-        errors += prose_role_errors(titled, cfg, record, company, title)
+        errors += prose_role_errors(titled, cfg, record, company, title, sources)
     return errors, warnings
 
 
@@ -1649,7 +1651,7 @@ def _role_headings(doc: str) -> set[str]:
     return {row.strip() for row in doc.splitlines() if row.strip().startswith(("### ", "#### "))}
 
 
-def role_errors(text: str, reference: str, company: str = "", target: str = "") -> list[str]:
+def role_errors(text: str, reference: str, company: str = "", target: str = "", sources: str = "") -> list[str]:
     """The employers, titles and dates a resume or letter prints that the heading source doesn't hold as written. The
     builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282). `company`
     and `target` are the employer and title applied for: a letter may name that title at that company, as what it's
@@ -1689,10 +1691,17 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "") 
             errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {paired[0]!r} at "
                           f"{paired[1]!r}, which your record doesn't hold.")
             continue
-        elsewhere = _held_elsewhere(line, roles, company, target)
+        elsewhere = _held_elsewhere(line, roles, company, target, sources or reference)
         if elsewhere:
             errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {elsewhere[0]!r} at "
-                          f"{elsewhere[1]!r}, which isn't an employer on your record{elsewhere[2]}.")
+                          f"{elsewhere[1]!r}, which isn't an employer on your record{elsewhere[2]}. Name a title only "
+                          "where your record holds it, and the job's own only as the role you're applying for.")
+            continue
+        aimed = _job_title_held(line, roles, target)
+        if aimed:
+            errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} reads as holding {aimed!r}, "
+                          "the job's own title, which your record doesn't hold. Name it only as the role you're applying "
+                          f"for, as in \"applying for the {aimed} role\".")
             continue
         # And the dates it gives that role, however they're written: "since 2017", "2017 onward", "from 2017 to 2026" (#337).
         for sentence in _sentences(line):
@@ -1792,31 +1801,135 @@ def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone})(?!\w)")
 
 
-# An employer named right after a title: "Senior Firmware Engineer at Globex Automation".
-TITLE_AT = re.compile(r"\s*,?\s+at\s+(?:the\s+)?([A-Z][\w&'’.-]*(?:[ \t]+(?:[A-Z][\w&'’.-]*|of|and|&|de|du|la|von|van))*)")
+# An employer's name, as a draft may write one: words in capitals or starting with a digit, or one like "iRobot".
+_EMPLOYER_WORD = r"(?:[A-Z0-9][\w&'’.-]*|[a-z]+[A-Z][\w&'’.-]*)"
+_EMPLOYER_NAME = rf"{_EMPLOYER_WORD}(?:[ \t]+(?:{_EMPLOYER_WORD}|of|and|&|de|du|la|von|van))*?"
+# What may follow a name that ends there: the end of a clause, a date, or a word that starts a new phrase.
+_NAME_END = (r"(?=\s*(?:$|[.,;:!?)\]|—–(]|\s[-‐‑]\s)|\s+(?:as|from|since|in|until|till|through|between|and|or|for|where|"
+             r"when|during|on|before|after|then|while|to|at|with|until|(?-i:I|We|we))\b|\s+(?:19|20)\d\d\b)")
+# An employer named right after a title: "Senior Firmware Engineer at Globex Automation", "... with Globex Automation",
+# "... for Globex Automation", "... — Globex Automation", "... (Globex Automation)".
+TITLE_AT = re.compile(rf"\s*,?\s*(?:(?:at|with|for|@)\s+(?:the\s+)?|[—–|]\s*|\s[-‐‑]\s+|\(\s*)({_EMPLOYER_NAME}){_NAME_END}")
+# One named before it: "At Globex Automation I was ...", "I joined Globex Automation as ...", "I worked for Globex
+# Automation as ...".
+AT_EMPLOYER = re.compile(rf"\b(?i:at|joined|join|joining|joins|for|with)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
+# Or opening a line before it, as a role heading does: "Globex Automation — Senior Firmware Engineer".
+LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–|:]|\s[-‐‑]\s)\s*")
+# A name after "with" or "for" that the sources use is more likely a tool or a customer than an employer.
+LOOSE_INTRODUCERS = {"with", "for"}
+
+# Words before a title, in its clause, that say it's held or was: "I was ...", "As a former ...", "I have worked as ...".
+HOLD_WORDS = {"was", "were", "been", "served", "serving", "serve", "serves", "worked", "working", "work", "works", "held",
+              "holding", "joined", "former", "formerly", "previously", "already", "currently", "once", "spent", "remained",
+              "stayed", "hired", "promoted", "employed", "rose", "became"}
+# Right before the title, these claim it now: "I am a Principal ...".
+HOLDS_NOW = {"am", "i'm", "im", "is", "are"}
+# A hold word after one of these is a wish: "I'd love to work as ...", "eager to serve as ...".
+WISHED = {"to", "would", "will", "could", "can", "might", "should", "i'd", "i'll", "we'd", "love", "like"}
+# A held role's time after the title: "... since 2023", "... for three years", "... from 2017 to 2020".
+HELD_FOR = re.compile(r"\bsince\b|\bfor\s+(?:\w+\s+)?(?:years?|months?)\b|\b(?:19|20)\d\d\s*(?:[–—-]|to|until|through)\s*"
+                      r"(?:(?:19|20)\d\d|present|now)\b|\bbetween\s+(?:19|20)\d\d\b", re.I)
+# Words that make a sentence about the role applied for: "applying for", "the ... role", "would", "your posting".
+APPLYING = re.compile(r"\b(?:would|will|could|apply|applying|applied|application|role|position|opening|posting|vacancy|"
+                      r"opportunity|job|your|you|hiring|join|joining|interest|interested|excited|eager|hope|hoping|want|"
+                      r"wanted|love|like|bring|bringing|candidate|candidacy|fit|seeking|consider|next)\b|['’](?:d|ll)\b"
+                      r"|^\s*(?:re|subject|position|role|job|application)\s*[:–—-]", re.I)
 
 
-def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company: str, target: str) -> tuple[str, str, str] | None:
+def _applying(text: str, start: int, end: int) -> bool:
+    """Whether a sentence names the title at text[start:end] as the role applied for, not as one held: nothing in its
+    clause says it's held ("I was", "As a former", "I have worked as", "since 2023"), and something says it's the
+    application ("applying for", "the ... role", "would"). A sentence that says neither can't be read with confidence,
+    so it isn't (#353)."""
+    opening = max([0] + [m.end() for m in re.finditer(r"[.;!?]\s|,\s+(?:and|but|so)\b", text[:start])])
+    before = re.findall(r"[\w'’]+", text[opening:start].lower().replace("’", "'"))
+    for i, word in enumerate(before):
+        if word in HOLD_WORDS and not any(w in WISHED for w in before[max(0, i - 3):i]):
+            return False
+    plain = [w for w in before if w not in ("a", "an", "the")]
+    if plain and plain[-1] in HOLDS_NOW:
+        return False
+    closing = re.search(r"[.;!?](?:\s|$)", text[end:])
+    after = text[end:end + closing.start()] if closing else text[end:]
+    if HELD_FOR.search(after):
+        return False
+    return bool(APPLYING.search(text[opening:end + len(after)]))
+
+
+def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company: str, target: str,
+                    sources: str = "") -> tuple[str, str, str] | None:
     """A title the line gives as held at an employer the record doesn't have, as (title, employer, what it is), or
-    None: "I was Senior Firmware Engineer at Globex Automation". The job's title at the company applied to is the
-    application itself. A title the record doesn't hold at all is title_errors' to report, unless it's the job's own,
-    which a letter may name freely."""
+    None: "I was Senior Firmware Engineer at Globex Automation". The employer may come after the title, by "at",
+    "with", "for", a dash or brackets, or before it, as in "At Globex Automation I was ..." or "I joined Globex
+    Automation as ...", and is the one named nearest the title (#353). At the company applied to, a title is only the
+    application itself, as "applying for the ... role" says. A title the record doesn't hold at all is title_errors' to
+    report, unless it's the job's own, which a letter may name freely, or one with words left out of it."""
+    if line.startswith("= "):
+        return None  # A resume's headline says what you are, with the areas you work in after it.
     every = {key for keys in roles.values() for key in keys}
     aim = _title_key(_title_line(target).split()) if target.strip() else None
     text = _title_line(line)
     applied = _company_named(company, set()) if company.strip() else None
-    for phrase, key, _before, start in _title_spans(text):
-        named = TITLE_AT.match(text, start + len(phrase))
-        if not named or not (_held(key, every) or key == aim):
+    spans = _title_spans(text)
+    covered = [(start, start + len(phrase)) for phrase, _key, _before, start in spans]
+
+    def recorded(name: str) -> bool:
+        return any(_employer_named(known, list(roles)).match(name) for known in roles)
+
+    # Every employer the line names, as (start, end, name as written, what it is, the title it follows or -1). One
+    # named by "at", "joined" and the like pairs only with a title after it: "As Senior Firmware Engineer, I worked
+    # with Claude Code" says nothing of an employer.
+    mentions: list[tuple[int, int, str, str, int]] = []
+    for known in roles:
+        mentions += [(m.start(), m.end(), m.group(0), "record", -1) for m in _employer_named(known, list(roles)).finditer(text)]
+    loose: list[tuple[re.Match[str], int]] = [(m, -2) for m in AT_EMPLOYER.finditer(text)]
+    leading = LEADING_EMPLOYER.match(text)
+    if leading and any(start == leading.end() for _phrase, _key, _before, start in spans):
+        loose.append((leading, -2))
+    for phrase, _key, _before, start in spans:
+        found = TITLE_AT.match(text, start + len(phrase))
+        if found:
+            loose.append((found, start))
+    for found, follows in loose:
+        name = found.group(1).rstrip(".")
+        at = found.start(1)
+        introducer = found.group(0)[:at - found.start()].strip().lower()
+        if applied is not None and applied.match(name) and not recorded(name):
+            mentions.append((at, at + len(name), name, "applied", follows))
             continue
-        employer = named.group(1).rstrip(".")
-        if any(_employer_named(known, list(roles)).match(employer) for known in roles):
+        if (recorded(name) or any(at < end and start < at + len(name) for start, end in covered)
+                or name in ORDINARY_CAPS or name.lower() in DATE_WORDS
+                or (introducer in LOOSE_INTRODUCERS and sources and _phrase_pattern(name).search(sources))):
+            continue
+        mentions.append((at, at + len(name), name, "unknown", follows))
+    for phrase, key, _before, start in spans:
+        end = start + len(phrase)
+        near = [m for m in mentions if m[4] == -1 or m[4] == start or (m[4] == -2 and m[1] <= start)]
+        if not near or not (_held(key, every) or (aim is not None and _held(key, {aim}))):
+            continue
+        nearest = min(near, key=lambda m: (max(m[0] - end, start - m[1], 0), m[3] != "record"))
+        if nearest[3] == "record":
             continue  # One on record, which _mispaired judges.
-        if applied is not None and applied.match(employer):
-            if key == aim:
+        if nearest[3] == "applied":
+            if _applying(text, start, end):
                 continue
-            return phrase, employer, ", but the company you're applying to"
-        return phrase, employer, ""
+            return phrase, nearest[2], ", but the company you're applying to"
+        return phrase, nearest[2], ""
+    return None
+
+
+def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: str) -> str | None:
+    """The job's own title, or one with words left out of it, given as one held where the record holds no such title,
+    or None: "I already work as a Principal Robotics Software Engineer". A letter or an answer names it only as the role
+    applied for, and a sentence that can't be read as that is blocked, since it could be read as a claim (#353)."""
+    if not target.strip():
+        return None
+    every = {key for keys in roles.values() for key in keys}
+    aim = _title_key(_title_line(target).split())
+    text = _title_line(line)
+    for phrase, key, _before, start in _title_spans(text):
+        if _held(key, {aim}) and not _held(key, every) and not _applying(text, start, start + len(phrase)):
+            return phrase
     return None
 
 
@@ -2212,11 +2325,13 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
     return {"pct": pct, "covered": covered, "missing": missing}
 
 
-def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None, company: str = "", title: str = "") -> list[str]:
+def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None, company: str = "", title: str = "",
+                      sources: str = "") -> list[str]:
     """The roles a letter or an answer gives, held to the record as a resume's are. Either has no timeline to keep
-    whole, and with no heading source a resume is blocked for it already."""
+    whole, and with no heading source a resume is blocked for it already. `sources` are the approved sources' text,
+    whose names after "with" or "for" are tools or customers more often than employers."""
     reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
-    return role_errors(text, reference, company, title) if reference is not None else []
+    return role_errors(text, reference, company, title, sources) if reference is not None else []
 
 
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
@@ -2238,7 +2353,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
-        found["cover-letter.md"] = (errors + prose_role_errors(letter, cfg, heading_source, company, title), warnings)
+        found["cover-letter.md"] = (errors + prose_role_errors(letter, cfg, heading_source, company, title, sources), warnings)
     return found
 
 

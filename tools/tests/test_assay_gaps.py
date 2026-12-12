@@ -600,6 +600,70 @@ class RoleLines(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(self.letter_errors(line), [])
 
+    # A title held at the company applied to, or at an employer the record doesn't have, however the sentence puts the
+    # employer, and the job's own title given as one held (#353). The job is Principal Robotics Software Engineer.
+    HELD_ELSEWHERE = (
+        "At Acme Robotics I was Senior Firmware Engineer from 2017 to 2020.",
+        "I previously worked at Acme Robotics as Principal Robotics Software Engineer.",
+        "I served as Principal Robotics Software Engineer at Acme Robotics from 2017 to 2020.",
+        "I was Principal Robotics Software Engineer at Acme Robotics.",
+        "As a former Principal Robotics Software Engineer at Acme Robotics, I know your stack.",
+        "I was a Robotics Software Engineer at Acme Robotics.",
+        "I joined Globex Automation as Senior Firmware Engineer.",
+        "At Globex Automation, I served as Senior Firmware Engineer.",
+        "Senior Firmware Engineer — Globex Automation",
+        "Senior Firmware Engineer (Globex Automation)",
+        "I was Senior Firmware Engineer with Globex Automation.",
+        "I was Senior Firmware Engineer at 3D Motion Labs.",
+        "At Globex Automation I was Senior Firmware Engineer.",
+        "I worked for Globex Automation as Senior Firmware Engineer.",
+        "I was Senior Firmware Engineer at iRobotix.",
+        "I have worked as a Principal Robotics Software Engineer for three years.",
+        "I already work as a Principal Robotics Software Engineer.",
+        "I have been a Principal Robotics Software Engineer since 2023.",
+        "I am a Principal Robotics Software Engineer.",
+        "Principal Robotics Software Engineer at Acme Robotics",
+    )
+    # The job's title as the role applied for, and titles held where the record has them.
+    APPLYING = (
+        "I am applying for the Principal Robotics Software Engineer role at Acme Robotics.",
+        "I would bring that work to Principal Robotics Software Engineer at Acme Robotics.",
+        "As Principal Robotics Software Engineer, I would lead the simulation work.",
+        "The Principal Robotics Software Engineer role at Acme Robotics fits my work.",
+        "I'd like to join Acme Robotics as Principal Robotics Software Engineer.",
+        "I am eager to work as a Principal Robotics Software Engineer at Acme Robotics.",
+        "Your posting for a Principal Robotics Software Engineer asks for simulation experience.",
+        "At Northbridge Robotics I was Senior Firmware Engineer from 2017 to 2020.",
+        "I joined Northbridge Robotics as Senior Firmware Engineer in 2017.",
+        "As Senior Firmware Engineer at Northbridge Robotics, I wrote motor-control firmware with FreeRTOS.",
+        "As Senior Firmware Engineer, I worked with Claude Code daily.",
+        "As Senior Firmware Engineer, I wrote firmware for Acme Robotics customers.",
+    )
+
+    def test_a_title_is_held_only_where_the_record_has_it_however_the_employer_is_named(self):
+        for line in self.HELD_ELSEWHERE:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        errors = self.letter_errors("I already work as a Principal Robotics Software Engineer.")
+        self.assertTrue(any("the role you're applying for" in error for error in errors), errors)
+        for line in self.APPLYING:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
+    def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
+        # The candidate holds the job's own title at an employer on record, and still never worked at the company.
+        title = ("Nordlicht Logistics", "Senior Firmware Engineer")
+        for line in ("I was Senior Firmware Engineer at Nordlicht Logistics.",
+                     "As a former Senior Firmware Engineer at Nordlicht Logistics, I know your stack.",
+                     "I previously worked at Nordlicht Logistics as Senior Firmware Engineer."):
+            with self.subTest(line):
+                errors = checks.check_text(line, "answer", CFG, SOURCES, *title, record=MASTER)[0]
+                self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        self.assertEqual(checks.check_text("I am applying for the Senior Firmware Engineer role at Nordlicht Logistics.",
+                                           "answer", CFG, SOURCES, *title, record=MASTER)[0], [])
+
     def resume_errors(self, line):
         return checks.check_resume_structure(RESUME.replace("## Education", f"{line}\n\n## Education"), CFG)[0]
 
