@@ -830,6 +830,44 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
 
+    # The job's own title given as held, in a sentence that also says "you", "fit", "bring", "role" or "would" (#378).
+    JOB_TITLE_HELD = (
+        "As a Principal Robotics Software Engineer for the past three years, I'd bring deep firmware skill.",
+        "I lead firmware as a Principal Robotics Software Engineer, so I know your needs.",
+        "I've spent three years as a Principal Robotics Software Engineer, and I'm excited by your posting.",
+        "Three years as a Principal Robotics Software Engineer have made me a strong fit.",
+        "In my current Principal Robotics Software Engineer role I lead launches.",
+        "In my previous role as Principal Robotics Software Engineer, I shipped 3 robot launches.",
+        "In my last job as a Principal Robotics Software Engineer, I shipped 3 robot launches.",
+        "My experience as a Principal Robotics Software Engineer fits your posting.",
+        "I spent three years as a Principal Robotics Software Engineer and would bring that to you.",
+        "Over three years as a Principal Robotics Software Engineer, I shipped 3 robot launches like the ones you need.",
+        "I would note that I spent three years as a Principal Robotics Software Engineer.",
+        "I would bring the work I did as Principal Robotics Software Engineer to your team.",
+        "I hope you will consider me, a Principal Robotics Software Engineer with 3 robot launches.",
+        "I'd bring my years as a Principal Robotics Software Engineer to your team.",
+    )
+    # And as the role applied for, in the ways a letter says so.
+    JOB_TITLE_APPLIED = (
+        "I'm excited about the Principal Robotics Software Engineer role.",
+        "Thank you for considering me for the Principal Robotics Software Engineer position.",
+        "I am writing about your Principal Robotics Software Engineer opening.",
+        "Principal Robotics Software Engineer is the role I am applying for.",
+        "I hope to join your team as Principal Robotics Software Engineer.",
+        "As Principal Robotics Software Engineer, I'd focus on simulation first.",
+        "I am applying for the role of Principal Robotics Software Engineer.",
+    )
+
+    def test_the_jobs_title_is_named_only_as_the_role_applied_for(self):
+        for line in self.JOB_TITLE_HELD:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("the job's own title" in error for error in errors), errors)
+        for line in self.JOB_TITLE_APPLIED:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
     def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
         # The candidate holds the job's own title at an employer on record, and still never worked at the company.
         title = ("Nordlicht Logistics", "Senior Firmware Engineer")

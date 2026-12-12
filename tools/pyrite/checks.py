@@ -2444,24 +2444,49 @@ RETURNS = {"return", "returning", "returned", "rejoin", "rejoining", "again"}
 HOLDS_NOW = {"am", "i'm", "im", "is", "are"}
 # A hold word after one of these is a wish: "I'd love to work as ...", "eager to serve as ...".
 WISHED = {"to", "would", "will", "could", "can", "might", "should", "i'd", "i'll", "we'd", "love", "like"}
-# A held role's time after the title: "... since 2023", "... for three years", "... from 2017 to 2020".
-HELD_FOR = re.compile(r"\bsince\b|\bfor\s+(?:\w+\s+)?(?:years?|months?)\b|\b(?:19|20)\d\d\s*(?:[–—-]|to|until|through)\s*"
+# A held role's time after the title: "... since 2023", "... for three years", "... for the past three years", "...
+# from 2017 to 2020".
+HELD_FOR = re.compile(r"\bsince\b|\bfor\s+(?:\w+\s+){0,3}(?:years?|months?|decades?)\b|\b(?:19|20)\d\d\s*(?:[–—-]|to|until|through)\s*"
                       r"(?:(?:19|20)\d\d|present|now)\b|\b(?:between|from|until|till)\s+(?:\w+\s+)?(?:19|20)\d\d\b"
                       r"|\b(?:again|return\w*|rejoin\w*)\b", re.I)
-# Words that make a sentence about the role applied for: "applying for", "the ... role", "would", "your posting".
-APPLYING = re.compile(r"\b(?:would|will|could|apply|applying|applied|application|role|position|opening|posting|vacancy|"
-                      r"opportunity|job|your|you|hiring|join|joining|interest|interested|excited|eager|hope|hoping|want|"
-                      r"wanted|love|like|bring|bringing|candidate|candidacy|fit|seeking|consider|next|needs?|seeks?|"
-                      r"looking|hire|hires|listing|advert\w*|asks|requires|description|become|becoming|ready|step|"
-                      r"toward|towards|aspire|goal|req|requisition)\b|['’](?:d|ll)\b"
-                      r"|^\s*(?:re|subject|position|role|job|application)\s*[:–—-]", re.I)
+# Words before a title that say it's sought: "I'd like to join ... as", "applying for the", "your posting for a",
+# "preparing to become a". The one nearest the title, of these and HELD_BEFORE, says which it is (#378).
+SOUGHT = {"would", "will", "could", "can", "might", "should", "i'd", "i'll", "we'd", "we'll", "like", "love", "hope",
+          "hoping", "hoped", "want", "wanting", "wanted", "wish", "eager", "excited", "keen", "aspire", "aspiring",
+          "apply", "applying", "applied", "application", "candidacy", "candidate", "join", "joining", "become",
+          "becoming", "considered", "consider", "considering", "interest", "interested", "seeking", "seek", "pursue",
+          "pursuing", "next", "toward", "towards", "ready", "goal", "prepared", "preparing", "forward", "posting",
+          "opening", "vacancy", "opportunity", "listing", "advert", "advertised", "req", "requisition", "hiring",
+          "hire", "needs", "seeks", "wants"}
+# Words before a title that say it was held, however a sentence goes on: "I spent three years as", "In my previous role
+# as", "My experience as", "my time as" (#378).
+HELD_BEFORE = {"spent", "spending", "years", "months", "decade", "decades", "previous", "previously", "prior", "last",
+               "past", "current", "experience", "tenure", "career", "background", "time", "days", "stint"}
+# Words right after a title that make it something held: "My Principal ... experience", "years of Principal ...
+# experience".
+HELD_AFTER = re.compile(r"\s*(?:-\s*)?(?:experience|background|expertise|tenure|career|track\s+record|days|years|stint)\b", re.I)
+# Words right after a title that make it the opening: "the Principal ... role", "your Principal ... opening".
+ROLE_AFTER = re.compile(r"\s+(?:role|position|opening|posting|vacancy|opportunity|job|post|req|requisition|listing)\b", re.I)
+# Determiners that, before a title and a role noun, make it the opening rather than one's own: "the ... role", not "my
+# ... role".
+OPENING_DETERMINERS = {"the", "this", "that", "your", "a", "an"}
+# A title the sentence says next is the one applied for: "Principal ... is the role I am applying for".
+APPLIED_AFTER = re.compile(r"(?:\s*,)?\s+(?:is|as)\s+(?:the|a|this)\s+(?:role|position|job|opening|post)\s+(?:that\s+|which\s+)?"
+                           r"(?:I['’]m|I\s+am|I['’]d|I\s+would|we['’]re|we\s+are)\s+(?:applying|interested|hoping|keen|eager|excited)",
+                           re.I)
+# "As Principal ..., I would ...": the role applied for, as what you'd do in it.
+AS_WOULD = re.compile(r"\s*,\s*(?:I|we)(?:\s+(?:would|will|could|can|might|plan|intend|hope|aim|expect|want)\b|['’](?:d|ll)\b)",
+                      re.I)
+# A sentence that's a subject line: "Re: Principal ...", "Position — Principal ...".
+SUBJECT_LINE = re.compile(r"^\s*(?:re|subject|position|role|job|application)\s*[:–—-]", re.I)
 
 
 def _applying(text: str, start: int, end: int) -> bool:
-    """Whether a sentence names the title at text[start:end] as the role applied for, not as one held: nothing in its
-    clause says it's held ("I was", "As a former", "I have worked as", "since 2023"), and something says it's the
-    application ("applying for", "the ... role", "would"). A sentence that says neither can't be read with confidence,
-    so it isn't (#353)."""
+    """Whether a sentence names the title at text[start:end] as the role applied for, not as one held. It has to say
+    so: nothing in its clause says it's held ("I was", "As a former", "I have worked as", "since 2023", "I spent three
+    years as", "my ... experience"), and something frames it as the application ("applying for the", "the ... role",
+    "I'd like to join ... as", "As ..., I would"). A sentence that says neither can't be read with confidence, so it
+    isn't (#353), and a word for the application anywhere else in it, "you", "fit" or "role", doesn't make it one (#378)."""
     opening = max([0] + [m.end() for m in re.finditer(r"[.;!?]\s|,\s+(?:and|but|so)\b", text[:start])])
     before = re.findall(r"[\w'’]+", text[opening:start].lower().replace("’", "'"))
     for i, word in enumerate(before):
@@ -2476,14 +2501,35 @@ def _applying(text: str, start: int, end: int) -> bool:
         return False
     closing = re.search(r"[.;!?](?:\s|$)", text[end:])
     after = text[end:end + closing.start()] if closing else text[end:]
-    if HELD_FOR.search(after):
+    if HELD_FOR.search(after) or HELD_AFTER.match(after):
         return False
     sentence = text[opening:end + len(after)]
-    # "A Principal Engineer at Acme Robotics owns ..." is about the role, in a sentence that says nothing of you.
-    if before and before[-1] in DETERMINERS | {"this", "that", "any", "every"} and not re.search(
-            r"\b(?:i|me|my|mine|myself|we|our|us)\b|\bi['’]", sentence, re.I):
+    at = next((i for i in range(len(before) - 1, -1, -1) if before[i] in SOUGHT or before[i] in HELD_BEFORE), None)
+    cue = before[at] if at is not None else None
+    if cue in HELD_BEFORE:
+        return False
+    # Something you did after the wish is what's held: "I would bring the work I did as ...", "I hope you'll consider
+    # me, a Principal ...".
+    if at is not None and any(word in ("i've", "we've") or (word in ("i", "we") and i + 1 < len(before)
+                                                            and before[i + 1] not in SOUGHT | WISHED | {"am", "to"})
+                              for i, word in enumerate(before[at + 1:], at + 1)):
+        return False
+    if re.search(r"\b(?:me|myself|I)\s*,\s*(?:(?:an?|the)\s+)?$", text[opening:start]):
+        return False
+    if cue is not None or SUBJECT_LINE.match(sentence) or APPLIED_AFTER.match(after):
         return True
-    return bool(APPLYING.search(sentence))
+    # "The Principal ... role", "your Principal ... opening", "the role of Principal ...", not "my Principal ... role".
+    if plain and plain[-1] in ("of", "as") and len(plain) > 1 and plain[-2] in ROLE_WORDS and (
+            len(plain) < 3 or plain[-3] in OPENING_DETERMINERS):
+        return True
+    if ROLE_AFTER.match(after) and (not before or before[-1] in OPENING_DETERMINERS):
+        return True
+    # "As Principal ..., I would lead the simulation work."
+    if re.fullmatch(r"\W*as(?:\s+(?:a|an|the))?\s*", text[opening:start], re.I) and AS_WOULD.match(after):
+        return True
+    # "A Principal Engineer at Acme Robotics owns ..." is about the role, in a sentence that says nothing of you.
+    return bool(before and before[-1] in DETERMINERS | {"this", "that", "any", "every"} and not re.search(
+        r"\b(?:i|me|my|mine|myself|we|our|us)\b|\bi['’]", sentence, re.I))
 
 
 def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company: str, target: str,
