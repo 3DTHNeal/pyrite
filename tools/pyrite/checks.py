@@ -502,13 +502,17 @@ YEAR_FOLLOWERS = {
 # What may join one year to the next in a list or range: "2017 – 2020", "2017, 2020 and 2023", "2017 to 2020".
 YEAR_JOIN = re.compile(r"\s*(?:[–—‐‑-]|,|/|&|and|or|to|through|thru|until|till|,\s*and|,\s*or)\s*$", re.I)
 YEAR_RANGE = re.compile(r"\s*(?:[–—‐‑-]|to|through|thru|until|till)\s*$", re.I)
-YEAR_RANGE_AFTER = re.compile(r"\s*(?:[–—‐‑-]\s*|\s(?:to|through|thru|until|till)\s+)(?:present|now|current|today)\b", re.I)
+YEAR_RANGE_AFTER = re.compile(r"\s*(?:[–—‐‑-]\s*|\s(?:to|through|thru|until|till)\s+)(?:present|now|current|today)\b"
+                              r"|\s+(?:onwards?|forward)\b", re.I)
 # A year standing alone as a part of a line: "B.S., Computer Engineering, 2012", "(2017)", "2017: joined the team".
 YEAR_FIELD_BEFORE = re.compile(r"(?:^|[,(|·•]\s*|^\s*(?:[-+~=]\s+)?(?:\*\*)?)$")
 YEAR_FIELD_AFTER = re.compile(r"^(?:\*\*)?\s*(?:$|[),|·•;:]|\.(?:\s|$))")
 # Or ending a line after a degree or a school's name in capitals: "B.S. Computer Engineering 2012". Any other name
 # could be a label for a count, as in "Robot Fleet 2017".
 YEAR_AFTER_NAME = re.compile(r"\b[A-Z][\w.&'’]*\s+$")
+# A field before a year that names an amount makes the number a count: "Fleet size, 2017", "Robots in fleet (2017)".
+COUNT_LABELS = {"size", "count", "total", "number", "headcount", "volume", "quantity", "amount", "fleet", "units",
+                "population", "budget", "revenue", "tally", "sum", "users", "customers", "robots", "tests", "runs"}
 SCHOOLING = re.compile(r"(?:\b|^)(?:[BM]\.?[AS]\.?|B\.?Sc|M\.?Sc|B\.?Eng|M\.?Eng|Ph\.?D|MBA|Bachelor\w*|Master\w*|Doctor\w*"
                        r"|Degree|Diploma|Certificat\w*|University|College|Institute|School|Academy)(?:\b|$)")
 
@@ -529,8 +533,8 @@ def _named_year(before: str, after: str) -> bool:
 
 
 def _led(before: str) -> bool:
-    """Whether the words before a number make it a year: "in 2017", "mid-2017", "the end of 2017"."""
-    lead = re.search(r"([^\W\d_]+)[.-]?\s*$", before)
+    """Whether the words before a number make it a year: "in 2017", "mid-2017", "the end of 2017", "Q3 2017"."""
+    lead = re.search(r"(\b[QqHh][1-4]|[^\W\d_]+)[.-]?\s*$", before)
     if lead is None:
         return False
     word = lead.group(1).lower()
@@ -538,8 +542,24 @@ def _led(before: str) -> bool:
         return False
     if word == "of":
         noun = re.search(r"([^\W\d_]+)\s+of\s*$", before, re.I)
-        return noun is not None and noun.group(1).lower() in OF_TIME
+        return noun is not None and (noun.group(1).lower() in OF_TIME or noun.group(1).lower() == "as")
     return not (word == "by" and CHANGED.search(re.split(r"[;:,(]", before)[-1]))
+
+
+def _named_field(before: str) -> bool:
+    """Whether the field a year stands after, as in "Computer Engineering, 2012", is a name, such as a school's, an
+    employer's or a degree, rather than a label for an amount, as in "Fleet size, 2017" or "Test count | 2017" (#367).
+    Words in lowercase could be either, so the year isn't read as one: a draft says "in 2017" for that."""
+    field = re.split(r"[,(|·•]", before.rstrip()[:-1])[-1] if before.strip() else ""
+    field = re.sub(r"^\s*(?:[-+~=*]\s+)?", "", field).replace("*", "").strip()
+    if not field:
+        return True
+    if SCHOOLING.search(field):
+        return True
+    words = field.split()
+    return (_name_like(field) or (len(words) <= 8 and all(w[:1].isupper() or w[:1].isdigit() or w.lower() in NAME_JOINERS
+                                                         for w in words))) \
+        and _title_word(words[-1]) not in COUNT_LABELS and words[-1].lower() not in COUNT_LABELS
 
 
 def _years(text: str) -> Iterator[re.Match[str]]:
@@ -557,13 +577,15 @@ def _years(text: str) -> Iterator[re.Match[str]]:
         first, last = run[0], run[-1]
         before, after = text[:first.start()], text[last.end():]
         ranged = len(run) > 1 and any(YEAR_RANGE.fullmatch(text[a.end():b.start()]) for a, b in zip(run, run[1:], strict=False))
-        field = bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after))
+        field = bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after)) and _named_field(before)
         clause = re.split(r"[;:.!?]\s", before)[-1]
         if field and before.rstrip().endswith("(") and CHANGED.search(clause):
             field = False  # "Grew the fleet (2017)" says by how much.
         year = _led(before) or ranged or bool(YEAR_RANGE_AFTER.match(after)) or field \
             or (bool(YEAR_AFTER_NAME.search(before)) and bool(SCHOOLING.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
-        if (year and not _counted(after)) or (len(run) == 1 and _named_year(before, after)):
+        # "The 2020 and 2023 robot launches" are years whatever follows, since two counts of one thing aren't listed so.
+        listed = len(run) > 1 and not ranged and bool(re.search(r"\b(?:the|its|our|my|their)\s+$", before, re.I))
+        if (year and not _counted(after)) or (len(run) == 1 and _named_year(before, after)) or listed:
             yield from run
 
 
@@ -751,12 +773,15 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
             if not found:
                 continue
             values = ", ".join(dict.fromkeys(item.text.strip() for item in found))
+            # A number that could be a year, read as a count where it stands, is a year once the draft says so (#367).
+            year = next((item.text.strip() for item in found if YEAR_NUMBER.fullmatch(item.text.strip())), None)
+            hint = f" If {year} is a year, say so, as in \"in {year}\"." if year else ""
             if not cited:
-                errors.append(f"{label} gives {values} with no fact cited: {quoted!r}. Cite the fact each comes from, as [#id].")
+                errors.append(f"{label} gives {values} with no fact cited: {quoted!r}. Cite the fact each comes from, as [#id].{hint}")
             elif len(unknown) < len(cited):
                 names = ", ".join(f"[#{name}]" for name in cited if name in ids)
                 errors.append(f"{label} cites {names} for {values}, which that fact doesn't hold: {quoted!r}. "
-                              "Cite the fact that holds it, or say only what the fact says.")
+                              f"Cite the fact that holds it, or say only what the fact says.{hint}")
     return errors
 
 
