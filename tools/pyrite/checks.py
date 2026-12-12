@@ -780,6 +780,9 @@ def check_text(
         else:
             warnings.append(message)
     warnings += wording_warnings(body, kind, label)
+    if kind == "answer":
+        # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
+        errors += prose_role_errors(titled, cfg, record, company, title)
     return errors, warnings
 
 
