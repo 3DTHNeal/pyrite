@@ -182,6 +182,24 @@ class Filtering(unittest.TestCase):
         # Only places: a title that ends in what looks like a state is left as written.
         self.assertIsNone(re.search(score.plain_pattern("Product Manager, ME"), "Product Manager, Maine", re.I))
 
+    def test_a_place_that_ends_in_a_country_matches_without_it(self):
+        # #363: boards write a town abroad bare, with the country's code or with the country first, and the one-click
+        # "Add Berlin, Germany as a place" takes them all. The American namesakes stay out.
+        cfg = {**CFG, "location": {"local": [], "local_exact": [], "places": ["Berlin, Germany", "London, United Kingdom",
+                                                                               "Toronto, Canada"], "accept_remote": False}}
+        for location in ("Berlin", "Berlin, DE", "Berlin, Germany", "Berlin (Germany)", "DE-Berlin", "Germany - Berlin",
+                         "Hybrid in Berlin", "Berlin, Deutschland", "London", "London, UK", "London, England, GB",
+                         "Toronto, ON", "Toronto, ON, Canada", "Toronto, CA"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        for location in ("Berlin, NH", "Berlin, Connecticut", "Berlin, NJ, United States", "London, KY", "London, ON",
+                         "London, Ontario, Canada", "Toronto, OH", "Berliner Strasse", "New Berlin, WI", "Munich, Germany"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        # A country alone, or a town that names none, reads as before.
+        self.assertIsNotNone(re.search(score.plain_pattern("Germany", place=True), "Munich, Germany", re.I))
+        self.assertIsNotNone(re.search(score.plain_pattern("Berlin", place=True), "Berlin, NH", re.I))
+
     def test_exclusions_match_word_starts_only(self):
         # "hr" must not exclude "Three" or "Shrink"; "intern" must not exclude "Internal".
         self.assertIsNotNone(score.match_track("Principal Engineer, Internal AI Tools", CFG))
