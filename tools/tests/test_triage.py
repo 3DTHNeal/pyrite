@@ -84,6 +84,13 @@ class PostingDeadline(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", place="London, UK")[0])
 
+    def test_two_more_closing_date_labels(self):
+        # #393: neither gave a deadline.
+        for text in ("Deadline for submissions: 03/02/2027", "Last date of application: 03.02.2027",
+                     "Last date for application: 3 February 2027", "Deadline for applying: 03/02/2027"):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", place="London, UK")[0], "2027-02-03")
+
     def test_a_duty_date_isnt_a_closing_date(self):
         # #388: these read as the closing date, so a pan dropped the posting as expired.
         today = date(2026, 12, 12)
