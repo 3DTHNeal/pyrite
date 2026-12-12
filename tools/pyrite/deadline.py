@@ -400,7 +400,8 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
             sentences = _SENTENCES.split(description[max(0, cue.start() - 200):cue.start()])
             if not _APPLY_WORD.search(f"{sentences[-1]} {near}"):
                 rest = near[_date_end(near):]
-                rest = rest[_TIME_AFTER.match(rest).end():] if _TIME_AFTER.match(rest) else rest  # type: ignore[union-attr]
+                time = _TIME_AFTER.match(rest)
+                rest = rest[time.end():] if time else rest
                 if re.search(r"\w", rest):
                     continue  # "The deadline is 15 October for phase one" names what it's for, and it isn't applying.
                 unsure = len(sentences) < 2 or not _APPLY_WORD.search(sentences[-2])
