@@ -103,7 +103,9 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
     """The Add a posting form: a posting you found, or with a day applied, one you've already sent, and with an outcome,
     an earlier application and what came of it, as `profile/seed.toml` has them. Nothing is added unless all of it
     goes in. Answers the job's number, with `existing` and its status for one already tracked, at that link or with all
-    the same details, or `same` for a company and title already tracked, which the form asks about before adding."""
+    the same details, or `same` for a company and title already tracked, which the form asks about before adding. With
+    a day applied, one already tracked says, as `application`, what tracking.readd_applied did, with the status it
+    `was` and the day it was sent."""
     applied_on, outcome = str(body.get("applied_on") or ""), str(body.get("outcome") or "")
     if outcome and not applied_on:
         raise ValueError("An outcome goes with the day you applied. Give that day too.")
@@ -112,6 +114,7 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
     if applied_on:
         tracking.past_day(applied_on, "The day you applied")
     newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0]
+    application, was = "", ""
     conn.execute("SAVEPOINT add_posting")
     try:
         job_id = add_manual_job(
@@ -119,11 +122,17 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
             str(body.get("url", "")), str(body.get("location", "")), str(body.get("description", "")),
             anyway=body.get("anyway") is True,
         )
-        # Only a job this added: one already tracked is yours to mark on its own panel, where Undo can take it back.
+        follow_up = cfg["run"]["follow_up_days"]
         if applied_on and job_id > newest:
-            follow_up = cfg["run"]["follow_up_days"]
             tracking.record_applied(conn, job_id, applied_on, "", follow_up)
             tracking.record_outcome(conn, job_id, outcome or "applied", follow_up)
+        elif applied_on:
+            # One already tracked has its one application recorded or put back, not a second (#315). Undo on its panel
+            # takes that back, as after a status button there.
+            was = store.get_job(conn, job_id)["status"]
+            before = tracking.before_change(conn, job_id)
+            application = tracking.readd_applied(conn, job_id, applied_on, outcome, follow_up)
+            tracking.keep_undo(conn, job_id, before)
     except SameRole as same:
         conn.execute("ROLLBACK TO add_posting")
         conn.execute("RELEASE add_posting")
@@ -135,5 +144,9 @@ def add_posting(conn, cfg, body: dict[str, Any]) -> dict[str, Any]:
         raise
     conn.execute("RELEASE add_posting")
     if job_id <= newest:
-        return {"id": job_id, "existing": True, "status": store.get_job(conn, job_id)["status"]}
+        job = store.get_job(conn, job_id)
+        found = {"id": job_id, "existing": True, "status": job["status"]}
+        if application:
+            found.update(application=application, was=was, applied_at=job["applied_at"])
+        return found
     return {"id": job_id}

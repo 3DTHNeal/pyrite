@@ -4870,7 +4870,7 @@ $("add-form").addEventListener("submit", async (e) => {
   $("add-error").textContent = "";
   try {
     const applied = $("add-applied").checked;
-    const { id, existing, status, same } = await api("/api/jobs", {
+    const { id, existing, status, same, application, was, applied_at: sent } = await api("/api/jobs", {
       company: field("company"), title: field("title"), url: field("url"), location: field("location"), description: field("description"),
       anyway: addAnyway, applied_on: applied ? field("applied-on") : "", outcome: applied ? field("outcome") : "",
     });
@@ -4882,9 +4882,14 @@ $("add-form").addEventListener("submit", async (e) => {
     $("add-dialog").close();
     await refresh();
     await openJob(id);
-    // A posting already tracked opens that job rather than adding it again, which would tailor it a second time.
-    if (existing) toast(applied ? `Already tracked (${statusName(status)}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
-      : `Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
+    // A posting already tracked opens that job rather than adding it again, which would tailor it a second time. Marked
+    // as already applied, it's that job's one application, recorded or put back, rather than a second one (#315).
+    const undo = async () => { await api(`/api/job/${id}/action`, { action: "undo" }); await openJob(id); };
+    if (!existing) return;
+    if (application === "recorded") toast(`Already tracked, so it wasn't added again. Its application is recorded on it instead, sent ${shortDate(sent)}.`, undo);
+    else if (application === "moved") toast(`Already tracked, with its application sent ${shortDate(sent)}. That's one application, so it's back from ${statusName(was)} to ${statusName(status)} rather than added again.`, undo);
+    else if (application === "kept") toast(`Already tracked (${statusName(status)}), with its application sent ${shortDate(sent)}, so nothing was added or changed.`);
+    else toast(`Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {
     $("add-error").textContent = err.message;
   } finally {
