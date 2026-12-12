@@ -2424,6 +2424,26 @@ async function holdButtons(root, work) {
 // would otherwise throw it away. It lives only as long as the page.
 const drafts = new Map();
 
+// What was saved when each unsaved edit began, by job and field. A save sends it, as `was`, and the server refuses the
+// save if another tab has saved over it since (409). A redraw from a newer copy, after some other save in the panel,
+// doesn't move it: what you typed started from the older text.
+const draftBases = new Map();
+
+// Notes `base` as where the edit of `key` began, once it's unsaved, and forgets it once it's saved or put back.
+function holdBase(id, key, base, unsaved) {
+  const bases = draftBases.get(id) || {};
+  if (!unsaved) delete bases[key];
+  else if (!(key in bases)) bases[key] = base;
+  if (Object.keys(bases).length) draftBases.set(id, bases);
+  else draftBases.delete(id);
+}
+
+// What the edit of `key` began from, or `saved` for one with no unsaved edit.
+function draftBase(id, key, saved) {
+  const bases = draftBases.get(id);
+  return bases && key in bases ? bases[key] : saved;
+}
+
 function keepDraft(id, field, el, saved, status) {
   const draft = drafts.get(id) || {};
   el.value = field in draft ? draft[field] : saved;
@@ -2432,6 +2452,7 @@ function keepDraft(id, field, el, saved, status) {
     const now = drafts.get(id) || {};
     if (el.value === saved) delete now[field];
     else now[field] = el.value;
+    holdBase(id, field, saved, field in now);
     if (Object.keys(now).length) drafts.set(id, now);
     else drafts.delete(id);
     show();
@@ -2440,6 +2461,7 @@ function keepDraft(id, field, el, saved, status) {
 }
 
 function forgetDraft(id, fields) {
+  fields.forEach((field) => holdBase(id, field, null, false));
   const draft = drafts.get(id);
   if (!draft) return;
   fields.forEach((field) => { delete draft[field]; });
@@ -2670,8 +2692,10 @@ function showEditForm(job) {
       return;
     }
     error.textContent = "";
+    // Each field as the form was filled in, so a change another tab saved since isn't silently replaced.
+    const was = Object.fromEntries(Object.keys(changed).map((key) => [key, inputs[key].value]));
     try {
-      await act(job.id, { action: "edit", fields: changed });
+      await act(job.id, { action: "edit", fields: changed, was });
     } catch (err) {
       error.textContent = err.message;
     }
@@ -3487,7 +3511,7 @@ async function openJob(id, list, advance = false) {
       peopleBlock(job),
       outreachBlock(job),
       h("div", {}, h("h3", {}, "Your notes"), h("div", { class: "stack" }, notesEl, h("div", { class: "row" },
-        h("button", { class: "btn", type: "button", onclick: () => tryAct(job.id, { action: "note", notes: notesEl.value }, undefined, ["notes"]) }, "Save notes"),
+        h("button", { class: "btn", type: "button", onclick: () => tryAct(job.id, { action: "note", notes: notesEl.value, was: draftBase(id, "notes", job.notes || "") }, undefined, ["notes"]) }, "Save notes"),
         notesStatus))),
     ],
     // The draft, the check that covers it, and the runs that rewrite or prepare.

@@ -608,6 +608,64 @@ class LeavingASection269(Dashboard):
         self.assertEqual(where, "#profile/basics")
 
 
+class TwoTabs303(Dashboard):
+    """A save made from what one tab loaded is refused once another tab has saved over it, and the page says so."""
+
+    def setUp(self):
+        self.js("() => { if (openJobId) closeDrawer(); }")
+
+    def other_tab(self, sql, *args):
+        self.conn.execute(sql, args)
+        self.conn.commit()
+
+    def test_notes_saved_over_another_tabs_are_refused_even_after_the_panel_redraws(self):
+        job = self.job_at("applied")
+        self.open_panel(job)
+        self.js("() => pickDrawerTab('overview')")
+        box = self.page.locator("#drawer textarea[aria-label='Your notes']")
+        box.fill("Mine")
+        self.other_tab("UPDATE jobs SET notes = ? WHERE id = ?", "Another tab's", job)
+        # Saving the next step draws the panel again from the newer copy. That copy isn't what your notes started from.
+        self.page.locator("#drawer input[aria-label='Next step']").fill("Call back")
+        with self.page.expect_response(lambda r: r.url.endswith(f"/api/job/{job}")):
+            self.page.locator("#drawer").get_by_role("button", name="Save", exact=True).click()
+        self.page.wait_for_function("() => document.querySelector('#drawer textarea[aria-label=\"Your notes\"]')?.value === 'Mine'")
+        with self.page.expect_response(lambda r: r.url.endswith("/action")) as answer:
+            self.page.locator("#drawer").get_by_role("button", name="Save notes", exact=True).click()
+        self.assertEqual(answer.value.status, 409)
+        self.page.wait_for_selector("#refresh-error .callout.bad")
+        self.assertIn("another tab", self.page.locator("#refresh-error").text_content())
+        self.assertEqual(self.page.locator("#drawer textarea[aria-label='Your notes']").input_value(), "Mine")
+        self.assertEqual(self.conn.execute("SELECT notes FROM jobs WHERE id = ?", (job,)).fetchone()[0], "Another tab's")
+
+    def test_an_edit_over_another_tabs_is_refused_in_the_form(self):
+        job = self.job_at("new")
+        self.open_panel(job)
+        self.page.locator("#drawer details.more summary").click()
+        self.page.locator("#drawer").get_by_role("button", name="Edit", exact=True).click()
+        self.page.locator("#drawer .edit-form input[type=date]").fill("2031-01-31")
+        self.other_tab("UPDATE jobs SET closes_on = '2031-02-28' WHERE id = ?", job)
+        self.page.locator("#drawer .edit-form").get_by_role("button", name="Save changes").click()
+        self.page.wait_for_function("() => /another tab/.test(document.querySelector('#drawer .edit-form .error')?.textContent || '')")
+        self.assertEqual(self.conn.execute("SELECT closes_on FROM jobs WHERE id = ?", (job,)).fetchone()[0], "2031-02-28")
+
+    def test_offer_terms_saved_over_another_tabs_are_refused_with_a_message(self):
+        job = self.job_at("offer")
+        self.page.evaluate("() => { location.hash = '#pipeline/offer'; }")
+        card = self.page.locator(f".offer-card[data-offer='{job}']")
+        card.wait_for()
+        opener = card.locator("[data-open=terms]")
+        if opener.count():
+            opener.click()
+        card.locator("input[aria-label^='Bonus from']").fill("A signing bonus")
+        self.other_tab("UPDATE jobs SET offer_terms = ? WHERE id = ?", json.dumps({"base": 170000, "per": "year", "currency": "USD"}), job)
+        with self.page.expect_response(lambda r: r.url.endswith("/action")) as answer:
+            card.get_by_role("button", name="Save terms").click()
+        self.assertEqual(answer.value.status, 409)
+        self.page.wait_for_function("() => /another tab/.test(document.getElementById('toast').textContent)")
+        self.assertEqual(json.loads(self.conn.execute("SELECT offer_terms FROM jobs WHERE id = ?", (job,)).fetchone()[0])["base"], 170000)
+
+
 class Server156(Base):
     def test_sources_carry_their_failure_in_words(self):
         state = mock.patch.object(discover, "watched_status", return_value=[
