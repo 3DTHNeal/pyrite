@@ -52,7 +52,10 @@ def tracked_by_url(conn, url: str):
     wanted = _same_posting(safe_url(url))
     if not wanted:
         return None
-    rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' ORDER BY id").fetchall()
+    # Only links with the same path can be the same posting, so only those are read in full.
+    path = urlparse(safe_url(url)).path.rstrip("/")
+    rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' AND instr(url, ?) > 0 "
+                        "ORDER BY id", (path,)).fetchall()
     return next((row for row in rows if _same_posting(row["url"]) == wanted), None)
 
 
