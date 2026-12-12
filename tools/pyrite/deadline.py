@@ -47,6 +47,41 @@ _COUNTRY_CODES = frozenset(_ISO_CODES.split())
 # are common, and the Philippines.
 _MONTH_FIRST_CODES = frozenset({"US", "CA", "PH", "PR", "GU", "VI", "AS", "MP", "UM", "FM", "MH", "PW",
                                 "ON", "BC", "QC", "AB", "MB", "SK", "NS", "NB"})
+# Those of them that name somewhere writing the day first too: SK is Slovakia's code as well as Saskatchewan's, MH, MP
+# and AS are Indian states' (Maharashtra, Madhya Pradesh, Assam) as well as US territories', and PR is Paraná's in
+# Brazil as well as Puerto Rico's. Each with the money that says it's the place abroad.
+_SHARED_MONTH_FIRST = {
+    "SK": re.compile(r"€|\bEUR\b"),
+    "MH": re.compile(r"₹|\bINR\b|\bRs\.?\s?\d|\blakhs?\b|\bLPA\b", re.I),
+    "MP": re.compile(r"₹|\bINR\b|\bRs\.?\s?\d|\blakhs?\b|\bLPA\b", re.I),
+    "AS": re.compile(r"₹|\bINR\b|\bRs\.?\s?\d|\blakhs?\b|\bLPA\b", re.I),
+    "PR": re.compile(r"\bR\$|\bBRL\b"),
+}
+# Cities abroad after a code that is a US state's or territory's too, by that code, as `nearby.normalize` writes them.
+# Each names the place abroad without the Census list or any pay to say so: "Hamburg, DE" is in Germany. None is a
+# town of the same name in that state. A city not here needs the list, or pay in the country's money.
+_TOWNS_ABROAD = {
+    "DE": "berlin munich munchen hamburg frankfurt koln cologne stuttgart dusseldorf dortmund essen leipzig dresden bremen "
+          "hannover nuremberg nurnberg bonn karlsruhe mannheim heidelberg aachen freiburg darmstadt wiesbaden mainz "
+          "potsdam augsburg regensburg erlangen ingolstadt wolfsburg kiel munster bielefeld jena ulm braunschweig",
+    "IN": "bengaluru bangalore hyderabad pune chennai mumbai delhi new_delhi gurgaon gurugram noida kolkata ahmedabad "
+          "jaipur kochi cochin coimbatore thiruvananthapuram trivandrum mysore mysuru chandigarh indore nagpur lucknow "
+          "vadodara visakhapatnam bhubaneswar mangalore mangaluru surat bhopal",
+    "IL": "tel_aviv jerusalem haifa herzliya raanana petah_tikva netanya rehovot beersheba beer_sheva yokneam "
+          "hod_hasharon kfar_saba rosh_haayin",
+    "CO": "bogota medellin cali barranquilla cartagena bucaramanga pereira",
+    "AR": "buenos_aires cordoba rosario mendoza mar_del_plata tucuman",
+    "ID": "jakarta surabaya bandung medan yogyakarta denpasar bali semarang tangerang batam",
+    "SK": "bratislava kosice zilina nitra presov trnava banska_bystrica trencin",
+    "MH": "mumbai pune nagpur nashik thane navi_mumbai aurangabad",
+    "MP": "indore bhopal gwalior jabalpur",
+    "AS": "guwahati",
+    "PR": "curitiba londrina maringa ponta_grossa cascavel foz_do_iguacu",
+}
+_TOWNS_ABROAD_BY_CODE = {code: frozenset(name.replace("_", " ") for name in names.split())
+                         for code, names in _TOWNS_ABROAD.items()}
+# A place written code first, as Workday and other boards do: "NL-Utrecht", or with its region, "DE-HH-Hamburg".
+_CODE_FIRST = re.compile(r"^\s*([A-Z]{2})-(?:([A-Z0-9]{1,3})-)?(\S.*?)\s*$")
 # A place's country written as its name, in English or its own language. Georgia is left to the state, and a country's
 # name that is also a US town's is read as the country only when no state follows it, as in "Lebanon, PA".
 _COUNTRY_NAME = re.compile(
@@ -143,8 +178,9 @@ _OPENING = re.compile(
 
 def day_first(text: str, place: str = "") -> bool:
     """Whether a posting writes 02/04/2027 for 2 April rather than 4 February. Its place decides first: in the US, or in
-    Canada, where both are written, it's the month first, and elsewhere abroad the day. Without a place that says, as
-    for a remote role, pay in euros or pounds means the day first. Otherwise it's the US way."""
+    Canada, where both are written, it's the month first, and elsewhere abroad the day. A code the US shares with a
+    country needs more to say which it is (`_country_way`). Without a place that says, as for a remote role, pay in
+    euros or pounds means the day first. Otherwise it's the US way."""
     # The Census list's time is part of the answer, as a list downloaded since can place a town it couldn't.
     return _day_first(text or "", place or "", nearby._stamp("place"))
 
@@ -171,12 +207,23 @@ def _day_first(text: str, place: str, _places: tuple[str, float]) -> bool:
 def _country_way(place: str, text: str) -> bool | None:
     """How the country one place names writes its dates: True for day first, False for month first, None when it names
     no country. The last part that names one decides, so "Lebanon, PA" is in Pennsylvania and "Hamburg, DE, Germany" in
-    Germany. A part may be a US state, a country's code or a country's name."""
+    Germany. A part may be a US state, a country's code or a country's name. A place written code first, as
+    "NL-Utrecht" or "DE-HH-Hamburg", is read as "Utrecht, NL" or "Hamburg, HH, DE".
+
+    A code means one place unless it's shared. One that is only a US state's, as TX, is the state, and one that is only
+    a country's, as NL, the country. Where a code is shared, the reading the code would give needs something else to
+    back it, by `_state_or_country` for a US state's (DE, IN, IL, CO, AR, ID) and `_shared_way` for a US territory's or
+    Canadian province's (SK, MH, MP, AS, PR)."""
     if score.US_MARKER.search(place):
         return False
+    coded = _CODE_FIRST.match(place)
+    if coded:
+        place = ", ".join(part for part in (coded[3], coded[2], coded[1]) if part)
     for part in reversed([part for part in _PLACE_PARTS.split(place) if part]):
         part = part.strip(" .-–—")
         if re.fullmatch(r"[A-Z]{2}", part):
+            if part in _SHARED_MONTH_FIRST:
+                return _shared_way(part, place, text)
             if part in _MONTH_FIRST_CODES:
                 return False
             if part in score.COUNTRY_CODES:
@@ -196,21 +243,73 @@ def _country_way(place: str, text: str) -> bool | None:
 
 def _state_or_country(code: str, place: str, text: str) -> bool:
     """Whether a code that is both a US state's and a country's, such as DE, names the country, which writes the day
-    first. A town Pyrite knows abroad, as Berlin, names the country, and a town the Census list has in that state names
-    the state. Otherwise pay in the country's money names the country, and pay in dollars the state. Failing those, a
-    town the Census list doesn't have in that state is abroad, since the list has every town there. A code with no
-    town, as "Remote - DE", or a town before the list is downloaded, is the state, as it always was."""
-    if score._foreign(place):
+    first. In this order:
+
+    1. A town Pyrite knows abroad (`_TOWNS_ABROAD`, and the cities `score` knows), as Hamburg, names the country.
+    2. A town the Census list has in that state names the state, and so does one that starts or ends with such a town,
+       as "Chicago Loop" or "West Loop Chicago", since the list has incorporated places but not their neighbourhoods.
+    3. A region's code between the town and the country, as HH in "Hamburg, HH, DE" or "DE-HH-Hamburg", names the
+       country, and so does pay in the country's money. Pay in dollars names the state.
+    4. Once the list is here, a town that has nothing of it in that state is abroad.
+    5. Otherwise it's the state, as it always was: a code with no town, as "Remote - DE", or a town Pyrite doesn't know
+       before the list is downloaded, which is only once home and miles are set."""
+    if _known_abroad(code, place):
         return True
     towns = [(town, state) for town, state in nearby.towns_and_states(place)
              if state == code and not score.REMOTE.search(town)]
-    if any(nearby.points(town, state) for town, state in towns):
+    if any(_on_census_list(town, state) for town, state in towns):
         return False
-    if _COUNTRY_MONEY[code].search(text):
+    if _region_between(place, code) or _COUNTRY_MONEY[code].search(text):
         return True
     if _US_DOLLARS.search(text):
         return False
     return bool(towns) and nearby.have("place")
+
+
+def _shared_way(code: str, place: str, text: str) -> bool | None:
+    """How a place ending in a code that is a US territory's or Canadian province's, and somewhere's abroad too, writes
+    its dates. A town Pyrite knows abroad, as Bratislava in "Bratislava, SK", or pay in that place's money, as euros
+    there, makes it day first. A town the Census list has there, as San Juan, PR, or pay in dollars, makes it month
+    first. Otherwise the code says nothing either way, so the posting's pay decides as it does for a remote role, and
+    with none, it's month first."""
+    if _known_abroad(code, place) or _SHARED_MONTH_FIRST[code].search(text):
+        return True
+    words = [part.strip(" .-–—") for part in _PLACE_PARTS.split(place) if part.strip(" .-–—")]
+    town = words[-2] if len(words) > 1 and words[-1] == code else ""
+    if (town and _on_census_list(town, code)) or _US_DOLLARS.search(text) or re.search(r"\bC\$|\bCAD\b", text):
+        return False
+    return None
+
+
+def _known_abroad(code: str, place: str) -> bool:
+    """Whether a place names a city abroad that Pyrite knows, after a code that is a US state's or territory's too."""
+    if score._foreign(place):
+        return True
+    known = _TOWNS_ABROAD_BY_CODE.get(code, frozenset())
+    for part in _PLACE_PARTS.split(place):
+        name = nearby.normalize(part)
+        # "Frankfurt am Main" is Frankfurt.
+        if name in known or any(name.startswith(f"{town} ") for town in known):
+            return True
+    return False
+
+
+def _region_between(place: str, code: str) -> bool:
+    """Whether a region's code that isn't a US state's sits just before the country's, as HH in "Hamburg, HH, DE"."""
+    words = [part.strip(" .-–—") for part in _PLACE_PARTS.split(place) if part.strip(" .-–—")]
+    if len(words) < 3 or words[-1] != code:
+        return False
+    region = words[-2]
+    return bool(re.fullmatch(r"[A-Z0-9]{1,3}", region)) and region not in score.US_STATES
+
+
+def _on_census_list(town: str, state: str) -> bool:
+    """Whether the Census list has a town in that state, or one the name starts or ends with, word for word."""
+    if nearby.points(town, state):
+        return True
+    words = nearby.normalize(town).split()
+    return any(nearby.points(" ".join(run), state)
+               for size in range(len(words) - 1, 0, -1) for run in (words[:size], words[-size:]))
 
 
 def first_date(text: str, days_first: bool = False) -> date | None:

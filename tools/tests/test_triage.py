@@ -177,17 +177,74 @@ class PostingDeadline(unittest.TestCase):
         # A US town the list does place in that state stays month first, whatever money the posting names, and so does
         # one paying in dollars, or a code with no town, which could as well be the state.
         for place, text in (("Wilmington, DE", f"Berlin office: €70.000. {closing}"), ("Chicago, IL", f"£50,000. {closing}"),
-                            ("Hamburg, DE", f"Pay: $90,000 - $110,000. {closing}"), ("Remote - DE", closing), ("DE", closing),
+                            ("Kassel, DE", f"Pay: $90,000 - $110,000. {closing}"), ("Remote - DE", closing), ("DE", closing),
                             ("Boston, MA", f"€70.000. {closing}"), ("Paris, Texas", closing), ("Toronto, CA", closing),
                             ("Manila, PH", closing), ("Remote - Canada", closing), ("Mexico, MO", closing),
-                            ("Hamburg, DE | Austin, TX", f"€70.000. {closing}"), ("Hamburg, DE", f"US$90,000. {closing}"),
+                            ("Hamburg, DE | Austin, TX", f"€70.000. {closing}"), ("Kassel, DE", f"US$90,000. {closing}"),
                             ("London, ON", closing), ("Remote - North America", closing)):
             with self.subTest(place):
                 self.assertEqual(deadline.in_posting(text, place=place)[0], "2027-05-01")
-        # Without the list, a town is taken at its code's word, as before.
+        # Without the list, a town Pyrite doesn't know is taken at its code's word, as before.
         with mock.patch.object(deadline.nearby, "folder", lambda: Path("/nonexistent-places")):
-            self.assertEqual(deadline.in_posting(closing, place="Hamburg, DE")[0], "2027-05-01")
-            self.assertEqual(deadline.in_posting(f"€70.000. {closing}", place="Hamburg, DE")[0], "2027-01-05")
+            self.assertEqual(deadline.in_posting(closing, place="Kassel, DE")[0], "2027-05-01")
+            self.assertEqual(deadline.in_posting(f"€70.000. {closing}", place="Kassel, DE")[0], "2027-01-05")
+
+    def test_a_code_shared_with_a_country_doesnt_force_month_first(self):
+        # #390: SK is Slovakia's as well as Saskatchewan's, MH and MP Indian states' as well as US territories', and PR
+        # Paraná's as well as Puerto Rico's.
+        closing = "Closing date: 05/01/2027."
+        for place, text in (("Bratislava, SK", f"Salary: 30 000 - 40 000 EUR per year. {closing}"), ("Bratislava, SK", closing),
+                            ("Pune, MH", closing), ("Curitiba, PR", closing), ("Indore, MP", closing),
+                            ("Nitra, SK", f"Salary: 30 000 - 40 000 EUR per year. {closing}"), ("Aurangabad, MH", f"₹12,00,000. {closing}"),
+                            ("Londrina, PR", f"R$ 9.000 por mês. {closing}")):
+            with self.subTest(place=place, text=text):
+                self.assertEqual(deadline.in_posting(text, place=place)[0], "2027-01-05")
+        # Without anything that says it's abroad, the province or territory still reads month first.
+        for place, text in (("Regina, SK", closing), ("Saskatoon, SK", closing), ("San Juan, PR", closing),
+                            ("Saipan, MP", closing), ("Pago Pago, AS", closing), ("Regina, SK, Canada", f"€70.000. {closing}"),
+                            ("San Juan, PR", f"$60,000. {closing}")):
+            with self.subTest(place=place, text=text):
+                self.assertEqual(deadline.in_posting(text, place=place)[0], "2027-05-01")
+
+    def test_a_place_written_code_first_names_its_country(self):
+        # #390: Workday and other boards write "NL-Utrecht" or "DE-HH-Hamburg".
+        closing = "Closing date: 05/01/2027."
+        for place in ("NL-Utrecht", "NL-UT-Utrecht", "FR-ARA-Lyon", "DE-Hamburg", "DE-HH-Hamburg", "IN-MH-Pune",
+                      "DE-BY-Munich", "ES-Valencia | NL-Utrecht"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-01-05")
+        for place in ("US-TX-Austin", "USA-WI-Madison", "TX-Austin", "CA-ON-Toronto", "DE-Wilmington", "IL-Chicago",
+                      "IL-CHI-Chicago"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-05-01")
+        # A region's code says the first is a country's, even for a town Pyrite doesn't know and before the Census list.
+        with mock.patch.object(deadline.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for place in ("DE-NW-Gütersloh", "Gütersloh, NW, DE"):
+                with self.subTest(place):
+                    self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-01-05")
+
+    def test_a_german_city_reads_day_first_without_euros_or_the_census_list(self):
+        # #390: "Hamburg, DE" needed euro pay or the Census list, which is downloaded only once home and miles are set.
+        closing = "The deadline is 12/01/2027."
+        with mock.patch.object(deadline.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for place in ("Hamburg, DE", "Bremen, DE", "Frankfurt am Main, DE", "Düsseldorf, DE", "Gurgaon, IN", "Haifa, IL",
+                          "Bogotá, CO", "Buenos Aires, AR", "Jakarta, ID"):
+                with self.subTest(place):
+                    self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-01-12")
+            for place in ("Wilmington, DE", "Kassel, DE", "Chicago, IL", "Boise, ID", "Remote - DE"):
+                with self.subTest(place):
+                    self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01")
+
+    def test_a_us_place_the_census_list_doesnt_name_stays_month_first(self):
+        # #390: the list has incorporated places, not neighbourhoods or business districts, so "Chicago Loop, IL" isn't
+        # on it, but Chicago is.
+        for place in ("Chicago Loop, IL", "West Loop Chicago, IL", "Downtown Chicago, IL", "Chicago, IL",
+                      "Indianapolis Northside, IN", "Wilmington Riverfront, DE"):
+            with self.subTest(place):
+                self.assertTrue(deadline.nearby.have("place"))
+                self.assertFalse(deadline.day_first("Apply by 02/04/2027", place))
+        # A town abroad that only shares a word with nothing on the list is still abroad.
+        self.assertTrue(deadline.day_first("Apply by 02/04/2027", "Ramat Gan, IL"))
 
     def test_the_date_the_job_was_posted_or_starts_is_not_the_deadline(self):
         for text in ("Applications accepted until the position is filled. Posted: 2026-10-01",
