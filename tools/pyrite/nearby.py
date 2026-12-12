@@ -541,5 +541,7 @@ def ensure_for(cfg: dict[str, Any]) -> str | None:
         if ZIP.fullmatch(raw):
             ensure("zcta")
     except Unavailable as err:
-        return f"Distances from home weren't measured: {err}"
+        # A network's own reason ends with no full stop, and what's said here is followed by another sentence.
+        said = f"Distances from home weren't measured: {str(err).strip()}"
+        return said if said.endswith((".", "!", "?", "…")) else f"{said}."
     return None
