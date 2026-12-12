@@ -265,7 +265,7 @@ unsupported = [
   '\d+(\.\d+)?\s*%[^.]{0,60}(uptime|field defect)',
   '(uptime|field defect)[^.]{0,60}\d+(\.\d+)?\s*%',
 ]
-disclaimers = ['\bnot\b', '\bnever\b', '\bno\b', "n't\b", '\bwithout\b', '\byet to\b']
+disclaimers = ['\bnot\b', '\bnever\b', '\bno\b', "n't\\b", '\bwithout\b', '\byet to\b']
 # Sources of truth. Numbers, job headings and specialist terms must appear in these.
 # profile/resume.md and profile/cover-letter.md are the master resume and letter: replace them with your own.
 # heading_source is the one whose employers, titles and dates every draft must match.

@@ -36,6 +36,12 @@ class EditList(unittest.TestCase):
         new = tomledit.edit_list(text, "guard", "forbidden", remove=["Gamma"])
         self.assertEqual(new, "[guard]\nforbidden = [\n  'Alpha',  # about Alpha\n  'Beta',   # about Beta\n]\n")
 
+    def test_a_word_boundary_in_double_quotes_goes_by_the_value_pyrite_reads(self):
+        # Pyrite reads "\bSkyLift\b" as written, not with backspaces, so that's the value a section removes (#377).
+        text = '[guard]\nforbidden = ["\\bSkyLift\\b", \'Falconer\']\n'
+        new = tomledit.edit_list(text, "guard", "forbidden", remove=["\\bSkyLift\\b"])
+        self.assertEqual(new, "[guard]\nforbidden = ['Falconer']\n")
+
     def test_a_new_item_gets_its_own_line_before_the_bracket(self):
         new = tomledit.edit_list(self.TEXT, "guard", "unsupported", add=["\\bKubernetes\\b"], literal=True)
         self.assertIn("  'field failures',\n  '\\bKubernetes\\b',\n]", new)

@@ -1,5 +1,6 @@
 """Two gaps the probe found, closed by decision (#78): a job title put together from words the sources use, and the
 company being applied to approving its own name as a skill. docs/assay.md records the decisions."""
+import tomllib
 import unittest
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
@@ -953,6 +954,21 @@ class Denials(unittest.TestCase):
                      "- No safety certification yet."):
             with self.subTest(line):
                 self.assertEqual(resume_check(line)[0], [])
+
+    def test_a_contraction_denies(self):
+        # "n't\b" in a TOML basic string is "n't" and a backspace, so a contraction never denied anything (#377).
+        for line in ("- I haven't worked under ISO 26262.", "- I didn't hold a safety certification.",
+                     "- I don't have ISO 26262 experience.", "- I haven't reproduced field failures in simulation yet."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+        raw = tomllib.loads((store.EXAMPLE_ROOT / "profile" / "search.toml").read_text(encoding="utf-8"))
+        self.assertIn("n't\\b", raw["guard"]["disclaimers"])
+        # A workspace copied from the example before the fix reads as it was written.
+        old = store.parse_config('[guard]\ndisclaimers = [\'\\bnot\\b\', "n\'t\\b"]\n', "search.toml")
+        self.assertEqual(old["guard"]["disclaimers"], ["\\bnot\\b", "n't\\b"])
+        errors, _ = checks.check_text(RESUME + "\n- I haven't worked under ISO 26262.\n", "resume",
+                                      {**CFG, "guard": {**CFG["guard"], **old["guard"]}}, SOURCES, "Acme", "Principal Engineer")
+        self.assertEqual(errors, [])
 
     def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
         for line in ("- I have not worked under ISO 26262.",

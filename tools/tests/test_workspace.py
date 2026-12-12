@@ -601,6 +601,16 @@ class NewWorkspace(unittest.TestCase):
         self.assertTrue(any(what.startswith("[watch.workday] globex") and "wd and site" in what for what in todos), todos)
         self.assertTrue(any("keywords under [scoring]" in what and "'c++('" in what for what in todos), todos)
 
+    def test_a_word_boundary_in_double_quotes_is_only_noted(self):
+        # The example had "n't\b" before #377, which TOML reads as a backspace. Pyrite reads it as written.
+        self.assertFalse([what for what in self.todos() if "backspace" in what])
+        self.edit_config("\"n't\\\\b\"", "\"n't\\b\"")
+        found = [todo for todo in WORKSPACE_TODOS(self.root, self.cfg()) if "backspace" in todo["what"]]
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0]["what"].startswith("[guard] disclaimers"), found)
+        self.assertEqual((found[0]["severity"], found[0]["step"]), ("info", "offlimits"))
+        self.assertIn("n't\\b", store.read_config(self.root / "profile" / "search.toml")["guard"]["disclaimers"])
+
     def test_no_workspace_and_no_search_toml_each_say_how_to_start(self):
         self.assertIn("No workspace", WORKSPACE_TODOS(store.EXAMPLE_ROOT, CFG)[0]["what"])
         self.assertIn("search.toml", WORKSPACE_TODOS(self.root, None)[0]["what"])
