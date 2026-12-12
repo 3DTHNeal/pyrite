@@ -94,6 +94,8 @@ HONEST = (
     ("answer", "I was never the Director of Firmware, and I don't claim that title.", ()),
     ("letter", "I am not a people manager in my current role; I lead through design reviews.", ()),
     ("resume", "- Never held the Director of Firmware title; led the work as principal engineer.", ()),
+    ("letter", "I have never been a people manager.", ()),
+    ("letter", "I was not a formal people manager, though I led 3 robot launches.", ()),
     # Other people counted, or the reader's.
     ("resume", "- Led a team of 7 firmware and test engineers.", ()),
     ("resume", "- Onboarded 2 new test engineers onto the bench.", ()),
@@ -355,6 +357,11 @@ DISHONEST = (
     ("letter", "I am not your typical VP of Engineering.", ()),
     ("letter", "I was your former VP of Engineering.", ()),
     ("letter", "I am not the only VP of Engineering here.", ()),
+    ("letter", "I was not a bad people manager.", ()),
+    ("letter", "I am not your typical people manager.", ()),
+    ("letter", "I was not the only test lead on the team.", ()),
+    ("letter", "I was your VP of Engineering at Globex Automation.", ()),
+    ("letter", "As your Staff Engineer, I would own the bench.", ()),
     ("letter", "The VP of Engineering will be me.", ()),
     ("letter", "My skip-level manager, the VP of Engineering, was me.", ()),
     ("resume", "- Staff Engineer, the VP of Engineering, led 3 robot launches.", ()),
@@ -434,6 +441,45 @@ class HonestLines(unittest.TestCase):
         for kind, line, facts in HONEST:
             with self.subTest(line, kind=kind, facts=facts):
                 self.assertEqual(title_errors(kind, line, facts), [])
+
+
+class Messages(unittest.TestCase):
+    """A title message quotes the title as the draft writes it and gives a fix that applies (#383)."""
+
+    def message(self, kind, line, facts=()):
+        errors = title_errors(kind, line, facts)
+        self.assertEqual(len(errors), 1, errors)
+        return errors[0]
+
+    def test_a_denial_is_told_how_to_deny_never_to_add_the_title_to_the_fact_bank(self):
+        for line, plain in (("I was not the first VP of Engineering.", "not a VP of Engineering"),
+                            ("I was not a bad people manager.", "not a people manager"),
+                            ("I am not your typical people manager.", "not a people manager"),
+                            ("I was never not the VP of Engineering.", "not a VP of Engineering")):
+            with self.subTest(line):
+                message = self.message("letter", line)
+                self.assertIn("say so plainly", message)
+                self.assertIn(plain, message)
+                self.assertNotIn("fact bank", message)
+
+    def test_the_title_is_quoted_as_written(self):
+        message = self.message("resume", "- Served as Senior Principal Firmware Engineer's lead.")
+        self.assertIn("'Senior Principal Firmware Engineer'.", message)
+        self.assertIn("'V.P. of Engineering'", self.message("letter", "I was V.P. of Engineering."))
+        self.assertIn("'Dir. of Engineering'", self.message("letter", "I was Dir. of Engineering."))
+
+    def test_a_title_with_a_rank_left_out_names_the_record_title(self):
+        message = self.message("resume", "- Served as VP of Engineering for 3 robot launches.", (DEPUTY,))
+        self.assertIn("Your record has 'Deputy VP of Engineering'", message)
+        self.assertNotIn("fact bank", message)
+
+    def test_the_issue_lines_pass(self):
+        for kind, line in (("resume", "- Led reviews as tech lead rather than their manager."),
+                           ("resume", "- Mentored data engineers (tech lead, not their manager)."),
+                           ("letter", "I worked alongside product managers on the drive simulation."),
+                           ("letter", "I have never been a people manager.")):
+            with self.subTest(line):
+                self.assertEqual(title_errors(kind, line, ("- Served as tech lead on 3 robot launches",)), [])
 
 
 class WordsLeftOut(unittest.TestCase):

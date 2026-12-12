@@ -61,7 +61,8 @@ DRAFTER_VERSION = "3"
 # holding one as no claim, and approves no title from a source line that gives it to someone else or names it as a goal,
 # from a section for other people or goals, or from a term alone on its line. Leaving words out of a title keeps its
 # head noun and any word that lowers its rank, such as Deputy, Assistant, Vice, Acting or Intern. Partner, chair, dean,
-# leader, board member, product owner, SWE and short forms such as V.P. and Dir. are read as titles.
+# leader, board member, product owner, SWE and short forms such as V.P. and Dir. are read as titles, and "your" after a
+# word that claims a title, or a denial opened by a word that says it was held, is a claim.
 CHECKS_VERSION = "8"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -1484,7 +1485,10 @@ def _others(before: list[str], after: str = "", plural: bool = False, possessive
     following = [_bare(word) for word in after.split()[:1]]
     role = bool(following) and following[0] in ROLE_WORDS
     if words and words[-1] == "your":
-        return True
+        # The reader's, unless the line says the candidate is it: "I was your VP", "I am not your typical people
+        # manager", "as your Staff Engineer" (#376).
+        return plural or not (len(words) > 1 and (words[-2] in CLAIM_CUES or words[-2] in NOT_HELD
+                                                  or words[-2].endswith("n't")))
     # A count says which as "the" does: "hired 1 Director of Firmware", "we were 2 Staff Engineers".
     determiner = words[-1] if words and (words[-1] in DETERMINERS or _counts(words[-1])) else None
     rest = words[:-1] if determiner else list(words)
@@ -1689,15 +1693,15 @@ HELD_AFTER_ALL = {"until", "till", "before", "since", "after", "anymore", "longe
                   "save"}
 
 
-def _denied(before: list[str], after: str) -> bool:
+def _denied(before: list[str], after: str, phrase: str = "") -> bool:
     """Whether a draft denies holding the title after these words, in one plain negative right before it, with nothing
     after it in its clause that says it was held at some other time: "Tech lead, not a people manager, for a team of
     3", "I have never been the VP of Engineering", "as software lead rather than as the director of firmware". Two
     negatives affirm it ("I was never not the VP", "I can't say I wasn't the VP"), and "not only", "not just", "no
     longer", "not ... until 2020" and the like say it was held (#376)."""
     tokens = _clause_tokens(before)
-    if not tokens:
-        return False
+    if not tokens or _bare(phrase.split()[0] if phrase else "") in HELD_ANYWAY:
+        return False  # "not a bad people manager", "not the only test lead": held after all.
     # Nothing else may stand between: "not the first VP", "not your typical VP" and "not the best VP" say it was held.
     words = [_bare(word) for word in tokens]
     k = len(words)
@@ -1712,6 +1716,14 @@ def _denied(before: list[str], after: str) -> bool:
     elif not (negative in NOT_HELD or negative.endswith("n't")) or _negatives(" ".join(tokens), []) != 1:
         return False
     return not _held_after_all(after)
+
+
+# Words opening a title read in lowercase that, denied, say it was held: "not a bad people manager", "not your typical
+# engineering manager", "never the only test lead" (#376).
+HELD_ANYWAY = ADJECTIVAL | DESCRIPTORS | {
+    "typical", "bad", "average", "ordinary", "usual", "normal", "regular", "traditional", "conventional", "classic",
+    "standard", "worst", "perfect", "ideal", "model", "mere", "simple", "terrible", "poor", "lousy", "weak", "mediocre",
+    "boring", "stereotypical", "textbook", "archetypal", "last", "token", "everyday", "generic"}
 
 
 def _held_after_all(after: str) -> bool:
@@ -2201,7 +2213,7 @@ def _claims(words: _Words, own: frozenset[str] = frozenset()) -> list[tuple[str,
             continue
         seen.add((start, end))
         after = words.after(end)
-        denied = _denied(before, after)
+        denied = _denied(before, after, phrase)
         given = denied or _others(before, after, plural, phrase.endswith(("'s", "’s", "s'", "s’")), own)
         if (not given and last is not None and last[1] and last[0] <= start
                 and _joined(words.text[last[0]:start], denied=last[2])
@@ -2547,24 +2559,83 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
                     named[phrase.lower()] = _named(phrase, rows)
                 if named[phrase.lower()]:
                     continue
-            # Quoted as the draft writes it, "Staff-level" and "Sr." included, so a search of the draft finds it. Once
-            # one isn't found, the rest of the line is quoted as read.
-            written = re.compile(r"[\s/.\-‐‑*_`]+".join(re.escape(word) for word in phrase.split()), re.I).search(row, cursor)
+            # Quoted as the draft writes it, "Staff-level", "Sr." and "V.P." included, and without a possessive, so a
+            # search of the draft finds it. Once one isn't found, the rest of the line is quoted as read (#383).
+            phrase = re.sub(r"(?:'s|’s|(?<=s)'|(?<=s)’)$", "", phrase)
+            written = re.compile(r"[\s/.\-‐‑*_`]+".join(_written_word(word) for word in phrase.split()), re.I).search(
+                row, cursor)
             cursor = written.start() if written else len(row)
             phrase = written.group(0) if written else phrase
             hint = ", or add it to headline_titles under [guard] in profile/search.toml" if on_headline else ""
-            # Read with the rest of the line, a title is a claim unless the line plainly gives it to someone else, so
-            # the message says how to write either (#352).
-            whose = (f"If they're other people, say how you worked with them, as in worked with the {phrase} or hired "
-                     f"2 {phrase}." if several else
-                     f"If it's someone else's, say whose, as in reported to or worked with the {phrase}. If you held "
-                     f"it, your fact bank has to say so, as in Served as {phrase}.")
-            message = (f"{label} gives a title your record doesn't hold: {phrase!r}. Use a title from your role headings, "
-                       f"or one with words left out{hint}. {whose}")
+            if rows is None:
+                rows = [_title_line(row) for row in sources.splitlines()]
+            message = _title_message(label, phrase, several, hint, _looks_denied(before), _fuller(key, allowed, rows))
             if message not in given:
                 given.add(message)
                 errors.append(message)
     return errors
+
+
+def _title_message(label: str, phrase: str, several: bool, hint: str, denied: bool, record: str | None) -> str:
+    """What to say of a title a draft gives that the record doesn't hold, with a fix that applies: a line that reads as
+    denying it is told how to deny it plainly, never to add it to the fact bank; one that leaves out a word the record's
+    title keeps is told the record's title; anything else how to write it as someone else's or as held (#352, #383)."""
+    found = f"{label} gives a title your record doesn't hold: {phrase!r}."
+    if denied:
+        words = phrase.split()
+        while len(words) > 1 and _bare(words[0]) in HELD_ANYWAY:
+            words.pop(0)
+        plain = " ".join(words)
+        return (f"{found} If you mean you didn't hold it, say so plainly, with the negative right before the title and "
+                f"nothing after it that says you held it at another time, as in not {_article(plain)} {plain}.")
+    whose = (f"If they're other people, say how you worked with them, as in worked with the {phrase} or hired 2 "
+             f"{phrase}." if several else f"If it's someone else's, say whose, as in reported to or worked with the "
+             f"{phrase}.")
+    if record is not None:
+        return (f"{found} Your record has {record!r}, and leaving words out of a title keeps its head noun and any word "
+                f"such as Deputy, Assistant, Vice, Acting or Intern, so write {record!r}{hint}. {whose}")
+    held = "" if several else f" If you held it, your fact bank has to say so, as in Served as {phrase}."
+    return f"{found} Use a title from your role headings, or one with words left out{hint}. {whose}{held}"
+
+
+def _article(phrase: str) -> str:
+    return "an" if phrase[:1].lower() in "aeiou" else "a"
+
+
+def _written_word(word: str) -> str:
+    """A pattern for one word of a title as a draft may write it: an abbreviation in capitals with or without stops or
+    hyphens between its letters, as "V.P." or "V-P" for VP (#383)."""
+    if word.isupper() and 1 < len(word) <= 5:
+        return r"[.\-]?".join(re.escape(letter) for letter in word)
+    return re.escape(word)
+
+
+def _looks_denied(before: list[str]) -> bool:
+    """Whether a negative stands right before a title, past words that may stand between it and what it denies or that
+    describe the title: "never been a", "not the first", "rather than their". The message then says how to deny it,
+    not how to claim it (#383)."""
+    words = [_bare(word) for word in (_clause_tokens(before) or [])]
+    k = len(words)
+    while k and len(words) - k < 6 and (words[k - 1] in DENIED_THROUGH or _inside(words[k - 1])):
+        k -= 1
+    if not k:
+        return False
+    word = words[k - 1]
+    return word in NOT_HELD | {"no", "nor"} or word.endswith("n't") or (word == "than" and k > 1 and words[k - 2] == "rather")
+
+
+def _fuller(key: tuple[str, ...], known: set[tuple[str, ...]], rows: list[str]) -> str | None:
+    """The title on record that a title leaves words out of, where one of them is a word leaving words out keeps, as
+    the sources write it: "Deputy VP of Engineering" for "VP of Engineering". None when there's none (#381, #383)."""
+    for title in sorted(known):
+        rest = iter(title)
+        if title in ORDINARY_TITLES or title == key or not all(word in rest for word in key):
+            continue
+        pattern = re.compile(r"(?<!\w)" + r"[\s/.\-]+".join(re.escape(word) + r"\w*'?\w*" for word in title) + r"(?!\w)",
+                             re.I)
+        written = next((match.group(0) for row in rows if (match := pattern.search(row))), None)
+        return written or " ".join(title)
+    return None
 
 
 # A letter's sign-off, which ends its prose: everything from it on is the closing.
