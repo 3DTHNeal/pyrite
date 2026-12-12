@@ -69,6 +69,21 @@ class PostingDeadline(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNone(deadline.from_posting(text))
 
+    def test_more_uk_and_eu_closing_wordings(self):
+        # #372: each of these gave no deadline.
+        for text in ("The deadline is 03/02/2027.", "Closes: 3 February 2027", "Applications are open until 03/02/2027.",
+                     "Submit your application by 03/02/2027.", "Applications must be received by 03/02/2027",
+                     "Vacancy closes 03/02/2027", "Expiry date: 03/02/2027", "Closing on 3 February 2027.",
+                     "Please submit your CV and cover letter by 3 February 2027.", "We are accepting applications until 03/02/2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", place="London, UK")[0], "2027-02-03")
+        # The same words about something else aren't a closing date.
+        for text in ("Our office is open until 6pm. Founded 03/02/2001.", "The project deadline is tight. Founded 03/02/2001.",
+                     "Submit your expenses by the 5th. Posted 03/02/2027.", "Store closes: 9pm daily. Founded 03/02/2001.",
+                     "Your visa expiry date: we sponsor. Posted 03/02/2027."):
+            with self.subTest(text):
+                self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", place="London, UK")[0])
+
     def test_a_date_written_day_first_is_read_day_first(self):
         # 02/04/2027 is 4 February in the US and 2 April almost everywhere else. A date with dots is always day first.
         self.assertEqual(deadline.in_posting("Closing date: 15.01.2027."), ("2027-01-15", True))

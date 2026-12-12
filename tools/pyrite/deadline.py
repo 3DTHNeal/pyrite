@@ -80,15 +80,19 @@ _NO_YEAR = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s*20\d\
 # A date without a year is read as the one nearest today, within this many days of it.
 _HALF_YEAR = 183
 
-# What a posting says just before its closing date. The date has to follow within a few words. "No later than" counts
-# only about applying, as "relocate no later than March 1" isn't a closing date. A bare "Deadline:" or "Closing:" counts
-# as a label of its own, at the start of a line or a sentence, so "project deadline: April 2" doesn't.
+# What a posting says just before its closing date. The date has to follow within a few words. "No later than" and "by"
+# count only about applying, as "relocate no later than March 1" isn't a closing date. A bare "Deadline:", "Closing:",
+# "Closes:" or "Expiry date:" counts as a label of its own, at the start of a line or a sentence, so "project deadline:
+# April 2" doesn't.
 _CUE = re.compile(
-    r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|will close|closes? on"
-    r"|closing date|application deadline|deadline (?:to apply|for applications)|apply (?:by|before)"
-    r"|applications? (?:will )?closes?\b|last (?:date|day) (?:to apply|for applications|for applying)"
-    r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing)\s*:"
+    r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on"
+    r"|closing date|application deadline|deadline (?:to apply|for applications)|\bthe deadline (?:is|will be)\b"
+    r"|apply (?:by|before)|applications? (?:will )?closes?\b|last (?:date|day) (?:to apply|for applications|for applying)"
+    r"|(?:vacancy|vacancies|posting|advert|role|position|job) (?:will )?closes?\b"
+    r"|(?:applications?|vacancy|position|role|posting|job)\b[^.\n]{0,20}?\bopen until|accepting applications until"
+    r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
     r"|(?:apply|applications?|submit\w*|received)\b[^.\n]{0,40}?no later than"
+    r"|\bsubmit\w*\b[^.\n]{0,50}?\b(?:by|before)\b|must be (?:received|submitted) (?:by|before)"
     r"|posting (?:will )?(?:end|expire)s?",
     re.I | re.M,
 )
