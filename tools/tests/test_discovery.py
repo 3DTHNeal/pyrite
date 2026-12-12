@@ -458,6 +458,34 @@ class Discovery(Base):
             said = tasks._sweep(self.conn, self.cfg, task)
         self.assertIn("1 posting left out before was read again, as your filters changed", said)
 
+    def test_lowering_the_score_limit_brings_back_the_postings_left_out_for_their_score(self):
+        # #362: a posting left out for its score is read again once the settings that score it change, so a lower
+        # limit, or a skill weighed more, brings it back without `discover --fresh`.
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 99}}
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
+        self.assertEqual(self.sweep()["rejected"]["score"], 1)
+        self.clock.advance()
+        # A higher limit can't let it in, so nothing is read again.
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 100}}
+        self.assertEqual(self.sweep().get("read_again", 0), 0)
+        self.clock.advance()
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 10}}
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["read_again"]), (1, 1))
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT source_id FROM rejected")], ["2"])
+
+    def test_a_posting_read_again_for_its_score_that_still_falls_short_stays_left_out(self):
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 99}}
+        stub_feed(None, [self.posting()])
+        self.sweep()
+        self.clock.advance()
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 98}}
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["read_again"], stats["rejected"]["score"]), (0, 1, 1))
+        self.assertEqual(self.conn.execute("SELECT reason, title FROM rejected").fetchone()[:], ("score", "Principal Firmware Engineer"))
+        self.clock.advance()
+        self.assertEqual(self.sweep().get("read_again", 0), 0)  # Once only.
+
     def test_a_change_brings_back_only_what_it_lets_in(self):
         # One the filters let past before and after was left out for what only its whole posting says, such as its
         # industry, so another change doesn't read it again: only what the change itself lets in.
