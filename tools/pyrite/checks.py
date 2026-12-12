@@ -469,6 +469,57 @@ def unsupported_text(cfg: dict[str, Any], facts: str | None = None) -> str:
     return "\n".join(dict.fromkeys(line for text in texts for line in unsupported_claims(text)))
 
 
+# A claim negated within a word, as in "No field failures went unreproduced", is affirmed by the negative before it.
+FUSED_NEGATIVE = re.compile(r"\b(?:un|non-?)[a-z]{3,}(?:ed|ible|able)\b", re.I)
+
+
+def denials(text: str, disclaimed: list[str], label: str) -> tuple[list[str], list[str]]:
+    """The denials that deny, and an error for each that negates twice and so makes its claim: "No field failures went
+    unreproduced" says every one was (#326). The claim's words are read whole, since a pattern may end inside one."""
+    errors, kept = [], []
+    for span in disclaimed:
+        found = re.search(re.escape(span) + r"\w*", text)
+        if found and FUSED_NEGATIVE.search(found.group(0)):
+            line = text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0].strip()
+            message = f"{label} makes an unsupported claim: {line[:140]!r}. A negative before a negated word affirms it."
+            if message not in errors:
+                errors.append(message)
+        else:
+            kept.append(span)
+    return errors, kept
+
+
+def denied_line(span: str, patterns: list[str], lines: list[str]) -> str:
+    """The lines under "Unsupported" that a denial denies: each that a pattern matching the denial matches too. A
+    pattern about a percentage needs one, so each line is also tried with one on either side, as unenforced_claims
+    does. A line about something else isn't what the denial is about, so its numbers aren't the denial's to use."""
+    matching = []
+    for pattern in patterns:
+        try:
+            compiled = re.compile(pattern, re.I)
+        except re.error:
+            continue
+        if compiled.search(span):
+            matching.append(compiled)
+    return "\n".join(line for line in lines if any(p.search(text) for p in matching for text in (line, f"50% {line} 50%")))
+
+
+def denial_errors(label: str, denied: list[tuple[str, str]], patterns: list[str], unsupported: str, also: str = "") -> list[str]:
+    """Each number a denial uses that the line it denies doesn't hold. A denial cites nothing for the claim it denies,
+    so its numbers can only be that claim's: one borrowed from another fact, cited or not, or from another line under
+    "Unsupported", would let a misread denial hide its claim (#284, #326). `denied` holds each denial as written and as
+    its numbers are read. `also` is text a denial may use too, such as a brief's posting."""
+    errors: list[str] = []
+    lines = unsupported.splitlines()
+    for span, read in denied:
+        held = f"{denied_line(span, patterns, lines)}\n{also}"
+        for error in number_errors(label, read, held, f"in its denial of {span.strip()[:80]!r} that the line it denies "
+                                   "under \"Unsupported\" doesn't hold"):
+            if error not in errors:
+                errors.append(error + ". A denial may use only the numbers of what it denies.")
+    return errors
+
+
 def fact_bank(cfg: dict[str, Any]) -> str:
     """The fact bank's own text, ids and all, when it's an approved source."""
     return _source_text(FACTS_FILE) if FACTS_FILE in cfg["guard"]["approved_sources"] else ""
@@ -495,16 +546,12 @@ def _sentences(line: str) -> list[str]:
     return parts
 
 
-def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str],
-                   denied: list[tuple[str, str]] | None = None, unsupported: str = "") -> list[str]:
+def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str]) -> list[str]:
     """Each number a sentence uses that no fact it cites holds (#210). Only once the fact bank gives its facts ids:
     until then, as before, a number anywhere in your sources approves it anywhere. Headings, the contact line and
     the headline aren't claims of a measurement, and neither are dates and years. `set_aside_text` takes out of a
-    sentence what the other checks set aside, such as the job's title, a letter's requisition and a denial.
-
-    `denied` holds each denial as written and as its numbers are read. A denial cites nothing for the claim it denies,
-    so `unsupported`, the lines your sources list under "Unsupported", holds its numbers as a cited fact would, but a
-    number from anywhere else in it needs a citation like any other (#284)."""
+    sentence what the other checks set aside, such as the job's title, a letter's requisition and a denial. A denial's
+    own numbers are held to the line it denies, by denial_errors, whatever the sentence cites (#326)."""
     ids = binding.fact_ids(facts)
     if not ids:
         return []
@@ -522,9 +569,6 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
             errors += [f"{label} cites [#{name}], but no fact in {FACTS_FILE} has that id: {quoted!r}" for name in unknown]
             held = [ids[name] for name in cited if name in ids]
             found = binding.unbound(plain, held)
-            for written, read in denied or []:
-                if written in without_citations(sentence):
-                    found += binding.unbound(_without_dates(read), [*held, unsupported])
             if not found:
                 continue
             values = ", ".join(dict.fromkeys(item.text.strip() for item in found))
@@ -580,6 +624,8 @@ def check_text(
     # Unsupported claims, unless the sentence disclaims them before naming them.
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], label)
     errors += unsupported
+    twice, disclaimed = denials(text, disclaimed, label)
+    errors += [error for error in twice if error not in errors]
 
     if contact_line is None:
         contact_line = next((row for row in sources.splitlines() if row.startswith("@ ")), None)
@@ -644,19 +690,14 @@ def check_text(
             sentence = sentence.replace(span, " ")
         return sentence
     # A denial is set aside from the claims check, but not its numbers: a misread denial would otherwise hide both the
-    # claim and its number (#284). It may use what the lines under "Unsupported" hold, since those are what it denies.
+    # claim and its number (#284). It may use only what the line under "Unsupported" it denies holds (#326).
     denied = [(span, set_aside_text(span, denials=False)) for span in dict.fromkeys(disclaimed)]
-    unsupported_lines = unsupported_text(cfg, facts)
-    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text,
-                             denied, unsupported_lines)
+    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text)
 
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
     errors += number_errors(label, body, without_contact(sources), "not in the fact bank")
-    for error in number_errors(label, "\n".join(read for _span, read in denied),
-                               f"{without_contact(sources)}\n{unsupported_lines}", "not in the fact bank"):
-        if error not in errors:
-            errors.append(error)
+    errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
 
     # Specialist terms need a source. A resume can't name a skill you've never claimed, and a title
     # from a job board is no source: on a resume only the exact title was set aside above. A letter
@@ -987,6 +1028,8 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
             errors.append(confidential("Brief", match, where))
 
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], "Brief")
+    twice, disclaimed = denials(text, disclaimed, "Brief")
+    unsupported += twice
     errors += unsupported
 
     body = set_aside(set_aside(text, company), title)
@@ -1002,11 +1045,9 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
 
     known = without_contact(sources) + "\n" + posting
     errors += number_errors("Brief", body, known, "that aren't in the fact bank or the posting")
-    # A denial's numbers still need a source, or the lines under "Unsupported" it denies (#284).
-    denials = "\n".join(set_aside(set_aside(span, company), title) for span in dict.fromkeys(disclaimed))
-    for error in number_errors("Brief", denials, f"{known}\n{unsupported_text(cfg)}", "that aren't in the fact bank or the posting"):
-        if error not in errors:
-            errors.append(error)
+    # A denial's numbers are the line under "Unsupported" it denies, or the posting's (#284, #326).
+    denied = [(span, set_aside(set_aside(span, company), title)) for span in dict.fromkeys(disclaimed)]
+    errors += denial_errors("Brief", denied, guard["unsupported"], unsupported_text(cfg), posting)
 
     # A term from the posting alone is a requirement, not something you can claim.
     plain = "\n".join(_clean_markup(line) for line in body.splitlines())

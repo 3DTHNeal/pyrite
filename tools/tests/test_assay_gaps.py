@@ -323,7 +323,28 @@ class Denials(unittest.TestCase):
                      "- I have not reproduced 400 field failures in simulation."):
             with self.subTest(line):
                 errors, _ = resume_check(line)
-                self.assertTrue(any("not in the fact bank: 400" in error for error in errors), errors)
+                self.assertTrue(any("doesn't hold: 400" in error for error in errors), errors)
+
+    def test_a_denials_numbers_are_only_those_of_the_line_it_denies(self):
+        # A number borrowed from another fact, or from another line under "Unsupported", would let a misread denial
+        # hide its claim, as "never fewer than 212" claims 212 or more (#326).
+        for line, number in (("- Never reproduced fewer than 212 field failures in a quarter.", "212"),
+                             ("- Never reproduced fewer than 60 field failures in simulation", "60"),
+                             ("- Never reproduced fewer than 26262 field failures", "26262")):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any(f"doesn't hold: {number}" in error and "denies" in error for error in errors), errors)
+        for line in ("- I have not worked under ISO 26262.", "- No ISO 26262 experience."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+
+    def test_a_double_negative_is_a_claim(self):
+        for line in ("- No field failures went unreproduced in simulation.",
+                     "- Not once missed: reproduced every field failure in simulation.",
+                     "- Never left a field failure non-reproducible in simulation."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
 
     def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
         for line in ("- I have not worked under ISO 26262.",

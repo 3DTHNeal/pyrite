@@ -1,3 +1,4 @@
 ### Fixed
 
 - After the company's name or yours changes, **Check again**, **Draft again** and `pyrite finish` build the documents under the new name and move the old ones into the folder's `superseded/`, rather than blocking every draft until you delete them. A document under an old name no longer uses up Claude's tries, `pyrite check <folder>` by path no longer calls every built document old, and a job you've applied to is never told to delete what it sent.
+- A denial may use only the numbers of the line under "Unsupported" it denies. "Never reproduced fewer than 212 field failures" is blocked when 212 belongs to another fact, even one it cites, and a denial can't borrow a number from another unsupported line. A double negative such as "No field failures went unreproduced" is blocked as the claim it makes.
