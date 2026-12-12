@@ -76,6 +76,12 @@ const stageIcon = (name, size = 24, extra = "") => (name
 const emptyState = (icon, text, tag = "div", attrs = {}) => h(tag, { ...attrs, class: "empty-state" }, stageIcon(icon, 48), h("span", {}, text));
 const capitalized = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
+// Text as a search compares it: lower case, without accents, so "creme" finds Crème and "angstrom" finds Ångström. NFKD
+// splits a letter from its accent and a ligature into its letters. A few letters that don't split are spelled out.
+const SPELLED_OUT = { ß: "ss", æ: "ae", œ: "oe", ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i" };
+const searchText = (text) => String(text || "").normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase()
+  .replace(/[ßæœøłđðþı]/g, (ch) => SPELLED_OUT[ch]);
+
 // Long text cut to fit a card or a table cell, at the end of a word. The job panel always shows all of it.
 function clip(text, limit) {
   if (!text || text.length <= limit) return text || "";
@@ -1051,10 +1057,10 @@ function renderRadar() {
   fill(trackSel, h("option", { value: "" }, "Any track"), tracks.map((t) => h("option", { value: t }, t)));
   trackSel.value = tracks.includes(picked) ? picked : "";
 
-  const query = $("radar-search").value.trim().toLowerCase();
+  const query = searchText($("radar-search").value.trim());
   const place = $("radar-place").value;
   const prospects = state.jobs.filter((j) => j.status === "new");
-  const narrowed = prospects.filter((j) => (!query || `${j.company} ${j.title} ${j.location || ""}`.toLowerCase().includes(query))
+  const narrowed = prospects.filter((j) => (!query || searchText(`${j.company} ${j.title} ${j.location || ""}`).includes(query))
     && (!trackSel.value || j.track === trackSel.value)
     && (!place || j.location_kind === place)
     && RADAR_SHOWS[$("radar-show").value](j));
@@ -1266,9 +1272,9 @@ const closingNote = (job) => job.closing_note || (job.status === "passed" ? job.
 function renderArchive() {
   const all = state.jobs.filter((j) => CLOSED_LABELS[j.status]);
   const outcome = $("archive-outcome").value;
-  const query = $("archive-search").value.trim().toLowerCase();
+  const query = searchText($("archive-search").value.trim());
   const rows = all.filter((j) => (!outcome || j.status === outcome)
-    && (!query || `${j.company} ${j.title} ${closingNote(j)}`.toLowerCase().includes(query)))
+    && (!query || searchText(`${j.company} ${j.title} ${closingNote(j)}`).includes(query)))
     .sort((a, b) => (b.closed_out_at || b.status_changed_at || "").localeCompare(a.closed_out_at || a.status_changed_at || ""));
   const ids = rows.map((j) => j.id);
   $("archive-count").textContent = rows.length < all.length ? `${rows.length} of ${plural(all.length, "job")}.` : `${plural(all.length, "job")}.`;
@@ -1631,9 +1637,9 @@ function pausePanel() {
 // Pyrite's table of city and county taxes to pick from, your own as a rate over a threshold, and a lookup with Claude
 // that proposes yours with sources. Nothing a lookup finds is saved until you add it.
 
-const localWords = (text) => text.toLowerCase().split(/[\s,]+/).filter(Boolean);
+const localWords = (text) => searchText(text).split(/[\s,]+/).filter(Boolean);
 const matchesLocal = (tax, words) => {
-  const text = [tax.key, tax.name, tax.state_name, tax.where, tax.note].join(" ").toLowerCase();
+  const text = searchText([tax.key, tax.name, tax.state_name, tax.where, tax.note].join(" "));
   return words.every((word) => text.includes(word) || word.toUpperCase() === tax.state);
 };
 
@@ -2661,7 +2667,9 @@ async function removeJob(job) {
     fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't remove it"), h("p", {}, err.message)));
     return;
   }
-  forgetDraft(job.id, ["update", "notes", "nextText", "nextDate"]);
+  // Whatever was typed for it goes with it.
+  drafts.delete(job.id);
+  draftBases.delete(job.id);
   nav = nav.filter((id) => id !== job.id);
   closeDrawer();
   await refresh();
@@ -3430,12 +3438,13 @@ function outreachBlock(job) {
 
 // `list` is the order of the list it was opened from, for Previous and Next, and `advance` says whether a pass or a
 // tailor moves on to the next one in it, as Prospects and To do do. Returns whether the job could be opened.
+// Answers whether it opened: false when it couldn't, and null when the server says there's no such job.
 async function openJob(id, list, advance = false) {
   let job;
   try {
     job = await api(`/api/job/${id}`);
   } catch (err) {
-    return false;
+    return err.status === 404 ? null : false;
   }
   if (list) {
     nav = list;
@@ -3572,14 +3581,22 @@ const roundWhen = (at) => (at.includes("T")
   ? `${dayName(at.slice(0, 10))}, ${toDate(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
   : dayName(at));
 
-// A form's error shown beside the form, so the panel doesn't jump to the top to say what's wrong.
-async function actHere(job, body, errorEl) {
+// A form's error shown beside the form, so the panel doesn't jump to the top to say what's wrong. `saves` are the
+// draft fields the form's boxes keep, dropped once it goes through, as act() has them.
+async function actHere(job, body, errorEl, saves = []) {
   errorEl.textContent = "";
   try {
-    await act(job.id, body);
+    await act(job.id, body, saves);
   } catch (err) {
     errorEl.textContent = err.message;
   }
+}
+
+// A form's boxes keep what's typed in them through a redraw of the panel, such as Save notes makes, as the notes do.
+// `boxes` maps each draft field to its box, whose value as built is the empty form's. Answers whether any holds text.
+function keepForm(id, boxes) {
+  Object.entries(boxes).forEach(([field, el]) => keepDraft(id, field, el, el.value));
+  return Object.keys(boxes).some((field) => field in (drafts.get(id) || {}));
 }
 
 function roundsBlock(job) {
@@ -3588,10 +3605,11 @@ function roundsBlock(job) {
   const list = (job.rounds || []).map((r) => {
     const notes = h("textarea", { rows: 3, maxlength: "5000", "aria-label": "What was asked and how it went",
       placeholder: "What was asked, and how it went" });
-    notes.value = r.notes || "";
-    const editor = h("div", { class: "stack", hidden: true }, notes, h("div", { class: "row" },
-      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value } }, "Couldn't save the notes") }, "Save notes"),
-      h("button", { class: "btn small", type: "button", onclick: () => { editor.hidden = true; } }, "Cancel")));
+    const field = `round${r.id}Notes`;
+    keepDraft(job.id, field, notes, r.notes || "");
+    const editor = h("div", { class: "stack", hidden: !(field in (drafts.get(job.id) || {})) }, notes, h("div", { class: "row" },
+      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value } }, "Couldn't save the notes", [field]) }, "Save notes"),
+      h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
     return h("li", { class: "round", "data-round": r.id },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
         r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
@@ -3607,10 +3625,13 @@ function roundsBlock(job) {
   const kind = h("select", { "aria-label": "Kind of round" }, Object.entries(kinds).map(([key, name]) => h("option", { value: key }, name)));
   const who = h("input", { placeholder: "With whom (optional)", "aria-label": "Who it's with", maxlength: "300" });
   const roundError = h("p", { class: "error", role: "alert" });
-  const add = () => actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } }, roundError);
+  const boxes = { roundDay: day, roundTime: time, roundKind: kind, roundWho: who };
+  const begun = keepForm(job.id, boxes);
+  const add = () => actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
+    roundError, Object.keys(boxes));
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
-    h("details", { class: "add-round" }, h("summary", {}, "Add a round"),
+    h("details", { class: "add-round", open: begun }, h("summary", {}, "Add a round"),
       h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
         h("div", { class: "row" }, day, time, kind), who,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
@@ -3626,13 +3647,15 @@ function peopleBlock(job) {
   const role = h("select", { "aria-label": "Their role" }, Object.entries(roles).map(([key, label]) => h("option", { value: key }, label)));
   const email = h("input", { type: "email", placeholder: "Email (optional)", "aria-label": "Their email" });
   const personError = h("p", { class: "error", role: "alert" });
+  const boxes = { personName: name, personRole: role, personEmail: email };
+  const begun = keepForm(job.id, boxes);
   return h("div", { class: "people-block" }, h("h3", {}, "People"),
     list.length ? h("ul", { class: "people" }, list) : null,
-    h("details", { class: "add-person" }, h("summary", {}, "Add a person"),
+    h("details", { class: "add-person", open: begun }, h("summary", {}, "Add a person"),
       h("div", { class: "stack" }, h("p", { class: "muted" }, "Mail from an address here counts as about this employer's applications when Pyrite looks for replies, so add outside recruiters and personal addresses."),
         h("div", { class: "row" }, name, role), email,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button",
-          onclick: () => actHere(job, { action: "add_person", fields: { name: name.value, role: role.value, email: email.value } }, personError) }, "Add person")),
+          onclick: () => actHere(job, { action: "add_person", fields: { name: name.value, role: role.value, email: email.value } }, personError, Object.keys(boxes)) }, "Add person")),
         personError)));
 }
 
@@ -3815,13 +3838,13 @@ function paletteEntries() {
 // its status and its place. One that starts the name itself counts for most. With nothing typed, the views, sections
 // and actions show, and jobs wait for a search.
 function paletteMatch(entries, query) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchText(query).split(/\s+/).filter(Boolean);
   if (!words.length) return entries.filter((e) => e.kind !== "Job");
   const order = { View: 0, Section: 1, Action: 2, Job: 3 };
   const scored = [];
   entries.forEach((entry, index) => {
-    const name = entry.label.toLowerCase();
-    const starts = ` ${name} ${entry.where || ""} ${entry.also || ""}`.toLowerCase().replace(/[^a-z0-9\s]+/g, " ");
+    const name = searchText(entry.label);
+    const starts = searchText(` ${name} ${entry.where || ""} ${entry.also || ""}`).replace(/[^\p{L}\p{N}\s]+/gu, " ");
     if (!words.every((w) => starts.includes(` ${w}`) || name.includes(w))) return;
     const points = (name.startsWith(words[0]) ? 4 : 0) + words.filter((w) => ` ${name}`.includes(` ${w}`)).length;
     scored.push({ entry, points, index });
@@ -4562,6 +4585,7 @@ function showTab(name, focus = false) {
   const tab = named || tabs[0];
   if (base && !named) addressMissed(base, `the ${tab.querySelector(".rail-label").textContent} view`);
   const stage = tab.dataset.tab === "pipeline" && stageColumn(rest.join("/")) ? rest.join("/") : "";
+  if (tab.dataset.tab === "pipeline" && rest.join("/") && !stage) addressMissed(rest.join("/"), "the Pipeline board");
   const view = stage ? "stage" : tab.dataset.tab;
   // On a stage's page, the rail marks that stage as the page, and Pipeline as the part of the dashboard it's in, which
   // is all a narrow screen's strip of views can show.
@@ -4635,8 +4659,11 @@ async function followAddress() {
   if (!id) {
     if (openJobId) closeDrawer();
     showTab(addressNamed());
-  } else if (id !== openJobId && !await openJob(id)) {
+  } else if (id !== openJobId) {
+    const opened = await openJob(id);
+    if (opened) return;
     showTab("");  // No such job, so the address goes back to the first tab rather than naming it.
+    if (opened === null) toast(`There's no job ${id} here, so this is the ${tabs[0].querySelector(".rail-label").textContent} view.`);
   }
 }
 

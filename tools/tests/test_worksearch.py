@@ -446,6 +446,16 @@ class Lookup(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def test_an_answer_with_no_rule_in_it_says_so_in_its_own_words(self):
+        for said in ("Sorry, I couldn't search today.", "{not json}"):
+            with self.subTest(said=said), self.assertRaises(outlook.ClaudeFailed) as caught:
+                worksearch.vet(said, set())
+            self.assertIn("work search rule", str(caught.exception))
+            self.assertNotIn("outlook", str(caught.exception))
+        # An industry outlook's still says outlook.
+        with self.assertRaisesRegex(outlook.ClaudeFailed, "no outlook in it"):
+            outlook.vet("Nothing here", set())
+
     def test_only_what_cites_a_page_the_run_saw_is_kept(self):
         found = worksearch.vet(answer(), {PAGE, HANDBOOK})
         self.assertEqual(found["rule"], {"per_week": 4, "employer_contacts": 2, "other_activities": None, "week_starts": "sunday", "sources": [1]})

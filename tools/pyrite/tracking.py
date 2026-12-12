@@ -18,8 +18,19 @@ OUTCOMES = ("applied", "responded", "interviewing", "offer", "rejected", "ghoste
 NO_COPY = "Applied without a draft from Pyrite, so no copy of what you sent is on record."
 
 
+# The furthest back a day applied goes, in years: room enough for an earlier application and its outcome, where a
+# year mistyped in a date box, such as 1900, would say "No reply in 46365 days".
+OLDEST_YEARS = 5
+
+
+def oldest_day(today: date) -> date:
+    """The same day OLDEST_YEARS ago, or February 28th for the 29th."""
+    year = today.year - OLDEST_YEARS
+    return today.replace(year=year, day=28) if (today.month, today.day) == (2, 29) else today.replace(year=year)
+
+
 def past_day(raw: str, label: str = "The day") -> date:
-    """A day given as YYYY-MM-DD that has come, today if empty."""
+    """A day given as YYYY-MM-DD that has come, today if empty, and no more than OLDEST_YEARS ago."""
     today = datetime.now().astimezone().date()
     if not raw:
         return today
@@ -32,6 +43,10 @@ def past_day(raw: str, label: str = "The day") -> date:
         raise ValueError(f"{label} isn't a date. Give it as YYYY-MM-DD.") from None
     if day > today:
         raise ValueError(f"{label} hasn't come yet. Record an application once you've sent it.")
+    oldest = oldest_day(today)
+    if day < oldest:
+        raise ValueError(f"{label}, {day.isoformat()}, is more than five years ago. Check the year: the earliest it "
+                         f"takes is {oldest.isoformat()}.")
     return day
 
 
