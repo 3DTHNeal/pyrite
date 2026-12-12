@@ -82,6 +82,10 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
             except re.error:
                 continue
     far, reach = nearby.distance(location, loc), nearby.radius(loc)
+    unmeasured = nearby.unmeasured(loc)
+    if far is None and nearby.at_home(location, loc):
+        return ("It's your home town, which counts as local by name while miles from home can't be measured."
+                + (" The Census Bureau's list of places isn't downloaded yet." if unmeasured else ""))
     if far is not None and reach is not None and far <= reach:
         return f"It's {_miles(far)} from home, within your {_miles(reach)}."
     if far is not None and reach is not None and not score.REMOTE.search(location):
@@ -102,6 +106,10 @@ def _why_place(location: str, cfg: dict[str, Any]) -> str:
         return "It reads as a remote role open only somewhere else."
     if remote:
         return "It reads as remote, and you don't take remote roles."
+    if unmeasured and nearby.towns_and_states(location):
+        return ("Miles from home can't be measured until the Census Bureau's list of places is downloaded, which the next "
+                "check of the boards tries again. Until then it's judged by name: it isn't one of your places, and you "
+                "won't relocate.")
     return "It isn't one of your places, and you won't relocate."
 
 
@@ -328,7 +336,8 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         notes.append("Prospects already found keep their place and score until they're scored again: by Rescore now "
                      "under Your prospects once you've saved, or else by the next pan, before it reads the boards. Either "
                      "drops the ones that no longer pass, unless you've acted on them, as `pyrite rescore` does. "
-                     "`pyrite discover --fresh` gives postings dropped before another look.")
+                     "The next check of the boards also reads again the postings left out before that these settings "
+                     "let in.")
     notes += _where_remote_notes(after)
     # Named when the edit changes which onsite places count, so a change to remote roles or the area doesn't repeat it.
     onsite_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_relocation", "home",

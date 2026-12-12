@@ -647,8 +647,8 @@ def _roles(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
     if changed:
         notes.append("Saving changes search.toml, not your prospects. Once it's saved, Rescore now under Your prospects "
                      "scores them again as the preview shows. Left alone, they're scored again by the next pan, before it "
-                     "reads the boards, or by `pyrite rescore`. Postings dropped before come back only with "
-                     "`pyrite discover --fresh`.")
+                     "reads the boards, or by `pyrite rescore`. The next check of the boards also reads again the "
+                     "postings left out before that the new settings let in.")
     test = _one_line(edits.get("test"), "The title to try")
     return Draft(out, count, notes, {
         "test": try_title(test, new_cfg) if test else None,

@@ -75,6 +75,9 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     ) if stats.get(key)]
     if moved:
         lines.append(_sentence(", ".join(moved)))
+    if stats.get("read_again"):
+        count = stats["read_again"]
+        lines.append(f"{plural(count, 'posting')} left out before {'was' if count == 1 else 'were'} read again, as your filters changed.")
     if stats.get("unmeasured"):
         lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
     best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))

@@ -431,6 +431,63 @@ class Discovery(Base):
         self.assertEqual([(row["title"], row["location"]) for row in found["let_in"]],
                          [("Principal Firmware Engineer", "Berlin, Germany")])
 
+    def test_widening_a_filter_brings_back_the_postings_it_now_lets_in(self):
+        # #334: a save on the Profile tab that lets in what a check left out needs no `discover --fresh`: the next
+        # check reads those postings again, and only those.
+        berlin = "firmware embedded c++ python robot hardware for the Berlin office"
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener"), self.posting("3", location="Berlin, Germany", desc=berlin),
+                         self.posting("4", title="Pastry Chef", location="Berlin, Germany")])
+        self.sweep()
+        self.clock.advance()
+        again = self.sweep()  # Nothing changed, so nothing left out is read again.
+        self.assertEqual((again["new"], again.get("read_again", 0)), (0, 0))
+        self.clock.advance()
+        self.cfg = {**self.cfg, "location": {**self.cfg["location"], "places": ["Berlin, Germany"]}}
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["read_again"]), (1, 1))
+        self.assertEqual(self.conn.execute("SELECT location FROM jobs WHERE source_id = '3'").fetchone()[0], "Berlin, Germany")
+        self.assertEqual(sorted(r[0] for r in self.conn.execute("SELECT source_id FROM rejected")), ["2", "4"])
+        self.clock.advance()
+        self.assertEqual(self.sweep().get("read_again", 0), 0)  # Once only.
+        # The dashboard's line for the check says so.
+        self.clock.advance()
+        self.cfg = {**self.cfg, "track": [*self.cfg["track"], {"name": "Gardens", "titles": ["gardener"]}]}
+        task = tasks.begin(self.conn, tasks.SWEEP)
+        with mock.patch.object(tasks.mail, "check", return_value={}), mock.patch.object(tasks.mail, "summary", return_value=""), \
+                mock.patch.object(tasks.notices, "mail_found"), mock.patch.object(tasks.notices, "closing"):
+            said = tasks._sweep(self.conn, self.cfg, task)
+        self.assertIn("1 posting left out before was read again, as your filters changed", said)
+
+    def test_a_change_brings_back_only_what_it_lets_in(self):
+        # One the filters let past before and after was left out for what only its whole posting says, such as its
+        # industry, so another change doesn't read it again: only what the change itself lets in.
+        stub_feed(None, [self.posting()])
+        self.sweep()
+        self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts, company, title, location, workplace) "
+                          "VALUES ('greenhouse:acme', '8', 'title', ?, 'Acme', 'Principal Firmware Engineer', 'Madison, WI', '')",
+                          (store.now(),))
+        self.conn.commit()
+        self.clock.advance()
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": self.cfg["run"]["min_score"] - 1}}
+        self.assertEqual(self.sweep().get("read_again", 0), 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected WHERE source_id = '8'").fetchone()[0], 1)
+        # Kept settings that can't be read back judge everything the settings now let past.
+        self.conn.execute("UPDATE meta SET value = 'not json' WHERE key = ?", (discover.LEFT_OUT_SETTINGS,))
+        self.conn.commit()
+        self.clock.advance()
+        self.assertEqual(self.sweep()["read_again"], 1)
+
+    def test_a_posting_left_out_before_this_version_is_judged_once_by_the_settings_now(self):
+        # A workspace that ran a version which didn't record what its left-out postings were judged with, as one whose
+        # Census list was missing then and is here now (#333).
+        stub_feed(None, [self.posting("3", location="Berlin, Germany")])
+        self.sweep()
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (discover.LEFT_OUT_SETTINGS,))
+        self.conn.commit()
+        self.cfg = {**self.cfg, "location": {**self.cfg["location"], "places": ["Berlin, Germany"]}}
+        self.clock.advance()
+        self.assertEqual(self.sweep()["new"], 1)
+
     def test_a_posting_still_listed_counts_however_long_ago_it_was_first_left_out(self):
         stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
         self.sweep()
@@ -553,6 +610,30 @@ class WithoutThePlacesList(Discovery):
         self.assertEqual(self.conn.execute("SELECT location_kind FROM jobs").fetchone()[0], "local")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
 
+    def test_home_itself_is_kept_and_the_check_says_miles_were_not_measured(self):
+        # #333: the home town counts by name meanwhile, and the dashboard's line for the check says why others may not.
+        stub_feed(None, [self.posting("1", location="Madison, WI"), self.near("2")])
+        task = tasks.begin(self.conn, tasks.SWEEP)
+        with self.missing(), mock.patch.object(tasks.mail, "check", return_value={}), \
+                mock.patch.object(tasks.mail, "summary", return_value=""), mock.patch.object(tasks.notices, "mail_found"), \
+                mock.patch.object(tasks.notices, "closing"):
+            said = tasks._sweep(self.conn, self.cfg, task)
+        self.assertEqual(self.conn.execute("SELECT source_id FROM jobs").fetchall()[0][0], "1")
+        self.assertIn("Distances from home weren't measured", said)
+        self.assertIn("Places were judged by name alone", said)
+
+    def test_a_nearby_posting_left_out_by_an_older_version_is_judged_again_once_the_list_arrives(self):
+        # #333: an older version kept no record of when the list went missing, nor what anything was judged with.
+        stub_feed(None, [self.near()])
+        with self.missing():
+            self.sweep()
+        for key in (discover.PLACES_MISSING_SINCE, discover.LEFT_OUT_SETTINGS):
+            self.conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+        self.conn.commit()
+        self.clock.advance()
+        self.assertEqual(self.sweep()["new"], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
+
     def test_a_rescore_without_the_list_keeps_the_nearby_prospects_it_cannot_measure(self):
         stub_feed(None, [self.near()])
         self.sweep()
@@ -618,6 +699,73 @@ class DiscoveryMatching(Discovery):
         row = store.get_job(self.conn, job)
         self.assertEqual((row["source_key"], row["source_id"], row["status"]), ("greenhouse:acme", "2", "applied"))
         self.assertEqual([r["source_id"] for r in self.conn.execute("SELECT source_id FROM listings WHERE job_id = ?", (job,))], ["2"])
+
+    def test_a_job_you_added_is_linked_however_the_board_spells_its_town(self):
+        # #327: the board's own way of writing the town you wrote is the same town, and a listing elsewhere still isn't.
+        for yours, theirs in (("Madison, WI", "Hybrid in Madison, WI"), ("Washington, DC", "Washington, D.C."),
+                              ("New York, NY", "New York City, NY"), ("San Francisco, CA", "San Francisco Bay Area")):
+            with self.subTest(yours=yours, theirs=theirs):
+                self.conn.execute("DELETE FROM listings")
+                self.conn.execute("DELETE FROM events")
+                self.conn.execute("DELETE FROM jobs")
+                job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                               location=yours, status="applied", url="")
+                stub_feed(None, [self.posting("1", location="Hybrid in Toronto, ON"), self.posting("2", location=theirs)])
+                self.assertEqual(self.sweep()["new"], 0)
+                self.assertEqual(store.get_job(self.conn, job)["source_id"], "2")
+                self.clock.advance()
+
+    def test_a_job_you_added_with_the_boards_own_text_is_linked_not_reposted(self):
+        # The board's listing has the very text you added, though in a town the job doesn't name: the same posting,
+        # seen on a board for the first time, so it's linked, not counted as a repost.
+        desc = "firmware embedded c++ python robot hardware"
+        stub_feed(None, [self.posting("9", title="Staff Embedded Engineer", desc="other team embedded")])
+        self.sweep()
+        self.clock.advance()
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="", description=desc,
+                       dedupe_key=discover.dedupe_key("Acme", "Principal Firmware Engineer", desc))
+        self.conn.commit()
+        self.clock.advance()
+        stub_feed(None, [self.posting("9", title="Staff Embedded Engineer", desc="other team embedded"),
+                         self.posting("2", location="Fitchburg, WI")])
+        stats = self.sweep()
+        row = store.get_job(self.conn, job)
+        self.assertEqual((stats["new"], stats["reposted"], row["reposts"]), (0, 0, 0))
+        self.assertEqual((row["source_key"], row["source_id"], row["status"]), ("greenhouse:acme", "2", "applied"))
+        kinds = [r["kind"] for r in self.conn.execute("SELECT kind FROM events WHERE job_id = ?", (job,))]
+        self.assertIn("linked", kinds)
+        self.assertNotIn("reposted", kinds)
+
+    def test_the_boards_identical_second_listing_joins_the_job_you_added(self):
+        # #328: two identical listings are one job, and so they are once the first is linked to a job you added with
+        # your own description, which doesn't share the board's text.
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="https://www.linkedin.com/jobs/view/1",
+                       description="Notes of my own on this role, from the recruiter's call.")
+        self.conn.commit()
+        stub_feed(None, [self.posting("102"), self.posting("103")])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+        self.assertEqual(sorted(r["source_id"] for r in self.conn.execute("SELECT source_id FROM listings WHERE job_id = ?", (job,))),
+                         ["102", "103"])
+        self.assertEqual(store.get_job(self.conn, job)["description"], "Notes of my own on this role, from the recruiter's call.")
+
+    def test_a_later_identical_listing_joins_a_linked_job_whose_text_is_the_boards(self):
+        # Your description, as pasted from the posting, is the board's text: a third city listed next week joins it too.
+        desc = "firmware embedded c++ python robot hardware " + " ".join(f"word{i}" for i in range(30))
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="", description=desc + " apply now")
+        self.conn.commit()
+        stub_feed(None, [self.posting("102", desc=desc), self.posting("103", desc=desc)])
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [self.posting("102", desc=desc), self.posting("103", desc=desc),
+                         self.posting("104", location="Remote - US", desc=desc)])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings WHERE job_id = ?", (job,)).fetchone()[0], 3)
 
     def test_a_job_you_added_without_a_place_is_linked_to_a_listing_that_passes_the_filters(self):
         job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
@@ -1040,6 +1188,113 @@ class BoardHiccups(Discovery):
         stub_feed(None, [self.other()])
         self.on_lever = [twin]
         self.assertEqual(self.sweep()["reposted"], 1)
+
+    def moved_to_lever(self, order, text="firmware embedded c++ python robot hardware", lever_text=None):
+        """The job comes down on Greenhouse and goes up on Lever in the same pan, the boards saved in `order`."""
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               lever_text or text)
+        stub_feed(None, [self.posting("1", desc=text), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [self.other()])
+        self.on_lever = [twin]
+        self.order = order
+        stats = self.sweep()
+        job = self.conn.execute("SELECT * FROM jobs WHERE source_id IN ('1', 'L1')").fetchone()
+        return stats, job
+
+    def test_a_repost_is_counted_whichever_board_is_saved_first(self):
+        # #330: boards finish in whatever order the network allows, and the same boards must say the same thing.
+        for order in (["greenhouse:acme", "lever:acme"], ["lever:acme", "greenhouse:acme"]):
+            with self.subTest(order=order):
+                self.reset()
+                stats, job = self.moved_to_lever(order)
+                self.assertEqual((stats["new"], stats["reposted"], stats["closed"]), (0, 1, 0))
+                self.assertEqual((job["source_key"], job["source_id"], job["reposts"], job["posting_closed_at"]),
+                                 ("lever:acme", "L1", 1, None))
+
+    def test_a_lightly_edited_repost_is_found_whichever_board_is_saved_first(self):
+        text = "firmware embedded c++ python robot hardware " + " ".join(f"word{i}" for i in range(60))
+        for order in (["greenhouse:acme", "lever:acme"], ["lever:acme", "greenhouse:acme"]):
+            with self.subTest(order=order):
+                self.reset()
+                stats, job = self.moved_to_lever(order, text, text + " extra")
+                self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
+                self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 1)
+
+    def test_a_repost_on_two_boards_follows_the_same_listing_whichever_is_saved_first(self):
+        text = "firmware embedded c++ python robot hardware"
+        self.cfg = {**self.cfg, "watch": {**self.cfg["watch"], "ashby": {"acme": "Acme"}}}
+        on_ashby: list[sources.Posting] = []
+        sources.FEEDS["ashby"] = lambda board, company: on_ashby
+        followed = set()
+        for order in (["greenhouse:acme", "lever:acme", "ashby:acme"], ["ashby:acme", "lever:acme", "greenhouse:acme"],
+                      ["lever:acme", "ashby:acme", "greenhouse:acme"]):
+            with self.subTest(order=order):
+                self.reset()
+                self.order = order
+                on_ashby.clear()
+                stub_feed(None, [self.posting("1", desc=text), self.other()])
+                self.sweep()
+                self.clock.advance()
+                self.sweep()
+                self.clock.advance()
+                stub_feed(None, [self.other()])
+                self.on_lever = [sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "", text)]
+                on_ashby.append(sources.Posting("ashby:acme", "A1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "", text))
+                stats = self.sweep()
+                job = self.conn.execute("SELECT * FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()
+                self.assertEqual((stats["new"], stats["reposted"], job["reposts"]), (0, 1, 1))
+                followed.add(job["source_key"])
+        self.assertEqual(len(followed), 1)
+
+    def reset(self):
+        for table in ("listings", "events", "jobs", "source_status", "rejected", "runs"):
+            self.conn.execute(f"DELETE FROM {table}")
+        self.conn.commit()
+        self.on_lever = []
+        self.order = ["greenhouse:acme", "lever:acme"]
+        self.clock.advance()
+
+    def test_a_job_on_a_board_no_longer_watched_is_not_still_up_for_good(self):
+        # #346: a board taken off the watch list is never read again, so a job it listed can't be up as far as Pyrite
+        # knows, and the same posting on a board still watched is a repost.
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               "firmware embedded c++ python robot hardware")
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()
+        self.clock.advance()
+        self.cfg = {**self.cfg, "watch": {**self.cfg["watch"], "greenhouse": {}}}
+        self.on_lever = [twin]
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
+        self.assertEqual(self.conn.execute("SELECT source_key FROM jobs WHERE reposts = 1").fetchone()[0], "lever:acme")
+
+    def test_a_job_on_a_watched_board_that_failed_is_still_up_as_far_as_anyone_knows(self):
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               "firmware embedded c++ python robot hardware")
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()
+        self.clock.advance()
+        for order in (["greenhouse:acme", "lever:acme"], ["lever:acme", "greenhouse:acme"]):
+            with self.subTest(order=order):
+                stub_feed(None, error=urllib.error.URLError("dns"))
+                self.on_lever = [twin]
+                self.order = order
+                stats = self.sweep()
+                self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+                self.conn.execute("DELETE FROM listings WHERE source_key = 'lever:acme'")
+                self.conn.commit()
+                self.clock.advance()
+        # Nor when only Lever is read, as `pyrite discover lever` does.
+        stats = discover.run(conn=self.conn, cfg=self.cfg, only="lever")
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
 
     def test_a_job_still_listed_on_another_board_is_not_closed_by_the_board_that_dropped_it(self):
         twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
