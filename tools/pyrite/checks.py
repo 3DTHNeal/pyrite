@@ -2481,7 +2481,7 @@ TITLE_AT_LOWER = re.compile(r"\s+at\s+(?!(?:the|a|an|that|this|first|last|once|s
                             rf"([a-z][\w&'’.-]*(?:[ \t]+[a-z][\w&'’.-]*)?){_NAME_END}")
 # One named before it: "At Globex Automation I was ...", "I joined Globex Automation as ...", "I worked for Globex
 # Automation as ...".
-AT_EMPLOYER = re.compile(rf"\b(?i:at|joined|join|joining|joins|for|with)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
+AT_EMPLOYER = re.compile(rf"\b(?i:at|joined|join|joining|joins|for|with|served|serving|left|leaving|quit)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
 # Or opening a line before it, as a role heading does: "Globex Automation — Senior Firmware Engineer".
 LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–|]|\s[-‐‑]\s)\s*")
 # An employer that hired you, named before the title: "Acme Robotics hired me as ...", "I was employed by Acme Robotics
@@ -2498,6 +2498,9 @@ POSSESSIVE_EMPLOYER = re.compile(rf"({_EMPLOYER_NAME})['’]s?\s+(?:(?i:former|t
 # Where a title's clause ends, for an employer named later in it.
 CLAUSE_AFTER_TITLE = re.compile(r"[,.;:!?()|·•—–]|\s[-‐‑]\s|\b(?:and|but|while|whereas|where|which|who|then|so|because|"
                                 r"before|after|when|until|though|although)\b|(?<=\s)(?:I|we)\b", re.I)
+# A time set apart within it: ", for three years,", " (2017 – 2020)".
+TIME_APART = re.compile(r"[,(]\s*(?:(?:for|over|from|between|since|in|during|until|till|through)\s+)?[^,;.()]{0,30}?"
+                        r"(?:years?|months?|decades?|(?:19|20)\d\d|present|now)\s*[,)]", re.I)
 # One later in it after "at": "Senior Firmware Engineer for three years at Globex Automation", "... at Globex
 # Automation taught me CAN".
 LATER_AT = re.compile(rf"\b(?i:at|inside|within)\s+(?:the\s+)?({_EMPLOYER_NAME})(?:{_NAME_END}|(?=\s+[a-z])|$)")
@@ -2540,7 +2543,8 @@ SOUGHT = {"would", "will", "could", "can", "might", "should", "i'd", "i'll", "we
 # Words before a title that say it was held, however a sentence goes on: "I spent three years as", "In my previous role
 # as", "My experience as", "my time as" (#378).
 HELD_BEFORE = {"spent", "spending", "years", "months", "decade", "decades", "previous", "previously", "prior", "last",
-               "past", "current", "experience", "tenure", "career", "background", "time", "days", "stint"}
+               "past", "current", "experience", "tenure", "career", "background", "time", "days", "stint", "keep",
+               "keeping", "continue", "continuing", "still", "remain", "remaining", "stay", "staying"}
 # Words right after a title that make it something held: "My Principal ... experience", "years of Principal ...
 # experience".
 HELD_AFTER = re.compile(r"\s*(?:-\s*)?(?:experience|background|expertise|tenure|career|track\s+record|days|years|stint)\b", re.I)
@@ -2658,6 +2662,8 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
     leading = LEADING_EMPLOYER.match(text)
     if leading and any(start == leading.end() for _phrase, _key, _before, start in spans):
         add(leading, -2)
+    # A time set apart in commas or brackets doesn't end the clause: "Senior Firmware Engineer, for three years, at ...".
+    timeless = TIME_APART.sub(lambda m: re.sub(r"[,()]", " ", m.group(0)), text)
     for phrase, _key, _before, start in spans:
         end = start + len(phrase)
         add(TITLE_AT.match(text, end) or TITLE_AT_LOWER.match(text, end), start)
@@ -2666,8 +2672,8 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
         add(POSSESSIVE_EMPLOYER.search(text[reach:start]), start, "'s", reach)
         # Or later in the title's clause, after the time it was held or before a team: "Senior Firmware Engineer for
         # three years at Acme Robotics", "... on the Acme Robotics motor team", "... in Acme Robotics' motor group".
-        stop = CLAUSE_AFTER_TITLE.search(text, end)
-        clause = text[end:stop.start() if stop else len(text)]
+        stop = CLAUSE_AFTER_TITLE.search(timeless, end)
+        clause = timeless[end:stop.start() if stop else len(text)]
         add(LATER_AT.search(clause), start, "at", end)
         add(EMPLOYER_TEAM.search(clause), start, ",", end)
     for at, written, introducer, follows in loose:
@@ -2795,8 +2801,8 @@ ROLE_AT = re.compile(rf"\b(?:as\s+of|by)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s
 ROLE_UNTIL = re.compile(rf"\b(?:until|till|til|through|thru|up\s+(?:to|until))\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b", re.I)
 # How long a role was held: "for 9 years", "for over 5 years" (#384).
 ROLE_FOR = re.compile(r"\bfor\s+(?:(over|more\s+than|nearly|almost|about|around|roughly|some|close\s+to)\s+)?"
-                      r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)\+?\s+"
-                      r"(?:full\s+)?years?\b", re.I)
+                      r"(?:(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)\+?\s+"
+                      r"(?:full\s+)?years?|(a)\s+(?:full\s+)?decade)\b", re.I)
 COUNTED = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
            "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20}
 # Words that say only when, before a year: "since early 2017", "since mid-2017", "since the start of 2017", "in the
@@ -2897,8 +2903,8 @@ def _date_wrong(found: re.Match[str], kind: str, record: re.Match[str], starts: 
         return int(year) < int(start_year) if ongoing else not _same_date(month, year, end_month, end_year or "")
     if kind == "for":
         # Held longer than the record's span, with a year's grace for rounding: "for 9 years" of Jan 2023 – Oct 2026.
-        number = found.group(2).lower()
-        years = int(number) if number.isdigit() else COUNTED[number]
+        number = (found.group(2) or "").lower()
+        years = 10 if found.group(3) else int(number) if number.isdigit() else COUNTED[number]
         last = (date.today().year, date.today().month) if ongoing else (int(end_year), _month_number(end_month, 12))
         span = (last[0] - int(start_year)) + (last[1] - _month_number(start_month, 1)) / 12
         return years > span + (0 if found.group(1) and found.group(1).lower() in ("over", "more than") else 1)

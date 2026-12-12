@@ -506,20 +506,18 @@ def read_config(path: Path) -> dict[str, Any]:
     return parse_config(text, _relative(path))
 
 
-def backspaced(value: Any, path: str = "") -> list[str]:
+def backspaced(value: Any, keys: tuple[str, ...] = ()) -> list[str]:
     """Each setting in a search.toml as TOML reads it whose text has a backspace in it, by where it is, as
     "[guard] disclaimers". In double quotes TOML reads \\b as a backspace, which no one types on purpose: it's a
     pattern's word boundary, or a Windows path, written as it would be in single quotes (#377)."""
     if isinstance(value, str):
-        return [path] if "\b" in value else []
+        return [f"[{'.'.join(keys[:-1])}] {keys[-1]}" if len(keys) > 1 else keys[0] if keys else ""] if "\b" in value else []
+    found: list[str] = []
     if isinstance(value, dict):
-        table = path.strip("[]")
-        return [found for key, item in value.items() for found in backspaced(
-            item, f"[{table}.{key}]" if isinstance(item, dict) and table else f"[{key}]" if isinstance(item, dict)
-            else f"{path} {key}".strip())]
-    if isinstance(value, list):
-        return list(dict.fromkeys(found for item in value for found in backspaced(item, path)))
-    return []
+        found = [where for key, item in value.items() for where in backspaced(item, (*keys, key))]
+    elif isinstance(value, list):
+        found = [where for item in value for where in backspaced(item, keys)]
+    return list(dict.fromkeys(found))
 
 
 def as_written(value: Any) -> Any:

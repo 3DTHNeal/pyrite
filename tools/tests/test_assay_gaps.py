@@ -765,6 +765,7 @@ class RoleLines(unittest.TestCase):
         "I was Senior Firmware Engineer at Northbridge Robotics till 2023.",
         "I was Senior Firmware Engineer at Northbridge Robotics until Jan 2023.",
         "I remained Senior Firmware Engineer at Northbridge Robotics until 2023.",
+        "I was Principal Firmware Engineer at Northbridge Robotics for a decade.",
         "I was Firmware Engineering Manager at Northbridge Robotics until 2026.",
     )
     EVEN_MORE_RIGHT_DATES = (
@@ -894,6 +895,7 @@ class RoleLines(unittest.TestCase):
         "I would bring the work I did as Principal Robotics Software Engineer to your team.",
         "I hope you will consider me, a Principal Robotics Software Engineer with 3 robot launches.",
         "I'd bring my years as a Principal Robotics Software Engineer to your team.",
+        "I hope to keep growing as a Principal Robotics Software Engineer.",
     )
     # And as the role applied for, in the ways a letter says so.
     JOB_TITLE_APPLIED = (
@@ -935,6 +937,10 @@ class RoleLines(unittest.TestCase):
         "I was Globex Automation's Senior Firmware Engineer.",
         "My time as Senior Firmware Engineer at Globex Automation taught me CAN.",
         "I was Senior Firmware Engineer from 2017 to 2020 at Globex Automation.",
+        # Found by an adversarial pass.
+        "I was Senior Firmware Engineer, for three years, at Globex Automation.",
+        "I served Globex Automation as Senior Firmware Engineer.",
+        "Globex Automation promoted me to Senior Firmware Engineer in 2017.",
     )
     # The same shapes where the record has the role, or about someone else's employer.
     EMPLOYER_RIGHT = (
