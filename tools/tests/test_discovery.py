@@ -182,6 +182,26 @@ class Filtering(unittest.TestCase):
         # Only places: a title that ends in what looks like a state is left as written.
         self.assertIsNone(re.search(score.plain_pattern("Product Manager, ME"), "Product Manager, Maine", re.I))
 
+    def test_a_place_that_ends_in_a_country_matches_without_it(self):
+        # #363: boards write a town abroad bare, with the country's code or with the country first, and the one-click
+        # "Add Berlin, Germany as a place" takes them all. The American namesakes stay out.
+        cfg = {**CFG, "location": {"local": [], "local_exact": [], "places": ["Berlin, Germany", "London, United Kingdom",
+                                                                               "Toronto, Canada"], "accept_remote": False}}
+        for location in ("Berlin", "Berlin, DE", "Berlin, Germany", "Berlin (Germany)", "DE-Berlin", "Germany - Berlin",
+                         "Hybrid in Berlin", "Berlin, Deutschland", "London", "London, UK", "London, England, GB",
+                         "Toronto, ON", "Toronto, ON, Canada", "Toronto, CA", "Berlin or Munich", "Berlin, in person",
+                         "Berlin, me or remote"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        for location in ("Berlin, NH", "Berlin, Connecticut", "Berlin, NJ, United States", "London, KY", "London, ON",
+                         "London, Ontario, Canada", "Toronto, OH", "Berliner Strasse", "New Berlin, WI", "Munich, Germany",
+                         "Berlin, New Hampshire", "Berlin, United States", "Berlin, USA", "London, U.S.", "Berlin, France"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        # A country alone, or a town that names none, reads as before.
+        self.assertIsNotNone(re.search(score.plain_pattern("Germany", place=True), "Munich, Germany", re.I))
+        self.assertIsNotNone(re.search(score.plain_pattern("Berlin", place=True), "Berlin, NH", re.I))
+
     def test_exclusions_match_word_starts_only(self):
         # "hr" must not exclude "Three" or "Shrink"; "intern" must not exclude "Internal".
         self.assertIsNotNone(score.match_track("Principal Engineer, Internal AI Tools", CFG))
@@ -457,6 +477,34 @@ class Discovery(Base):
                 mock.patch.object(tasks.notices, "mail_found"), mock.patch.object(tasks.notices, "closing"):
             said = tasks._sweep(self.conn, self.cfg, task)
         self.assertIn("1 posting left out before was read again, as your filters changed", said)
+
+    def test_lowering_the_score_limit_brings_back_the_postings_left_out_for_their_score(self):
+        # #362: a posting left out for its score is read again once the settings that score it change, so a lower
+        # limit, or a skill weighed more, brings it back without `discover --fresh`.
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 99}}
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
+        self.assertEqual(self.sweep()["rejected"]["score"], 1)
+        self.clock.advance()
+        # A higher limit can't let it in, so nothing is read again.
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 100}}
+        self.assertEqual(self.sweep().get("read_again", 0), 0)
+        self.clock.advance()
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 10}}
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["read_again"]), (1, 1))
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT source_id FROM rejected")], ["2"])
+
+    def test_a_posting_read_again_for_its_score_that_still_falls_short_stays_left_out(self):
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 99}}
+        stub_feed(None, [self.posting()])
+        self.sweep()
+        self.clock.advance()
+        self.cfg = {**self.cfg, "run": {**self.cfg["run"], "min_score": 98}}
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["read_again"], stats["rejected"]["score"]), (0, 1, 1))
+        self.assertEqual(self.conn.execute("SELECT reason, title FROM rejected").fetchone()[:], ("score", "Principal Firmware Engineer"))
+        self.clock.advance()
+        self.assertEqual(self.sweep().get("read_again", 0), 0)  # Once only.
 
     def test_a_change_brings_back_only_what_it_lets_in(self):
         # One the filters let past before and after was left out for what only its whole posting says, such as its
@@ -751,6 +799,46 @@ class DiscoveryMatching(Discovery):
         self.assertEqual(sorted(r["source_id"] for r in self.conn.execute("SELECT source_id FROM listings WHERE job_id = ?", (job,))),
                          ["102", "103"])
         self.assertEqual(store.get_job(self.conn, job)["description"], "Notes of my own on this role, from the recruiter's call.")
+
+    def test_the_boards_identical_listing_in_a_later_pan_joins_the_job_you_added(self):
+        # #360: the board's text is kept with the link, so its identical listing joins the job a pan or more later too.
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="https://www.linkedin.com/jobs/view/1",
+                       description="Notes of my own on this role, from the recruiter's call.")
+        self.conn.commit()
+        stub_feed(None, [self.posting("102")])
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [self.posting("102"), self.posting("103")])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+        self.assertEqual(sorted(r["source_id"] for r in self.conn.execute("SELECT source_id FROM listings WHERE job_id = ?", (job,))),
+                         ["102", "103"])
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["status"], row["description"]), ("applied", "Notes of my own on this role, from the recruiter's call."))
+        # The board's copy is for matching only: nothing that shows or hands on a job carries it.
+        self.assertNotIn("board_text", store.job_dict(row, include_description=True))
+
+    def test_the_boards_listing_reposted_later_follows_the_job_you_added(self):
+        # The board takes its listing down and lists it again under a new id: the job you added with your own notes
+        # follows it as a repost, rather than the repost becoming a prospect beside it.
+        job = self.add(source_key="manual", source_id="m1", company="Acme", title="Principal Firmware Engineer",
+                       location="Madison, WI", status="applied", url="https://www.linkedin.com/jobs/view/1",
+                       description="Notes of my own on this role, from the recruiter's call.")
+        self.conn.commit()
+        stub_feed(None, [self.posting("102")])
+        self.sweep()
+        self.clock.advance()
+        other = self.posting("9", title="Staff Embedded Engineer", desc="other team embedded")
+        stub_feed(None, [other])
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [other, self.posting("103")])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 1)
+        self.assertEqual(store.get_job(self.conn, job)["source_id"], "103")
 
     def test_a_later_identical_listing_joins_a_linked_job_whose_text_is_the_boards(self):
         # Your description, as pasted from the posting, is the board's text: a third city listed next week joins it too.
@@ -1064,7 +1152,7 @@ class Reposts(Discovery):
             stub_feed(None, [self.posting("2", desc="")])
             stats = self.sweep()
         self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 1)
 
     def test_rescore_can_still_drop_a_job_with_listings(self):
         self.first_sweep(self.posting("1"))

@@ -632,9 +632,9 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
         saved = []
         # What this pan knows that the database doesn't: the boards it has yet to save, the ones it read, the ones you
-        # watch, the text of listings it linked to jobs you added, and the listings left until every board is read.
+        # watch, and the listings left until every board is read.
         pan: dict[str, Any] = {"pending": {f"{kind}:{ident}" for kind, ident, _ in items}, "read": set(),
-                               "watched": {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}, "linked": {}, "deferred": []}
+                               "watched": {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}, "deferred": []}
         pool = ThreadPoolExecutor(max_workers=3)
         try:
             futures = [
@@ -697,45 +697,69 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
 
 
 def _let_in_again(conn, cfg: dict[str, Any]) -> int:
-    """Forget each posting left out for its title or place that a change to the settings lets in, so this pan reads
-    it again as it would a new one, and return how many. A pan otherwise passes over a posting it left out before, so
-    a wider filter would never bring one back.
+    """Forget each posting left out for its title, place or score that a change to the settings may let in, so this
+    pan reads it again as it would a new one, and return how many. A pan otherwise passes over a posting it left out
+    before, so a wider filter would never bring one back.
 
     It judges as a board check does before it reads a whole posting, from the title and place kept with each, and as
     Profile's preview of what a change lets in does: one the settings it was last judged with would let past too was
     left out for what only the whole posting says, such as its industry, so it stays left out. Where those settings
     aren't known, as in a workspace from before they were kept, or were judged while the Census list was missing, each
     one the settings now let past is read again, once. A posting left out before Pyrite kept its title and place can't
-    be judged, so it stays left out."""
+    be judged, so it stays left out.
+
+    A score comes from the whole posting, which isn't kept, so one left out for its score is read again whenever its
+    title and place still pass and the change could raise a score: anything that scores it, or a lower `min_score`.
+    A higher limit alone lets none in. One that still falls short is left out again."""
     used = scoring.settings_used(cfg)
     had = get_meta(conn, LEFT_OUT_SETTINGS)
     if had == used:
         return 0
     judged, was = _gate_cfg(cfg), scoring.settings_judged(had)
     before = _gate_cfg(was) if was is not None else None
+    reasons = ("title", "location", "score") if _score_may_rise(had, used) else ("title", "location")
 
     def let_in(row) -> bool:
         args = (row["title"] or "", row["location"] or "")
         named = (row["workplace"] or "", row["company"] or "")
         if not _is_candidate(*args, judged, *named):
             return False
+        if row["reason"] == "score":
+            return True
         try:
             return before is None or not _is_candidate(*args, before, *named)
         except (re.error, TypeError, ValueError, KeyError, AttributeError):
             return True  # Settings kept from before that can't be judged with any more: read it again.
 
     gone = [(row["source_key"], row["source_id"]) for row in conn.execute(
-        "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
-        "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall() if let_in(row)]
+        "SELECT source_key, source_id, reason, company, title, location, workplace FROM rejected "
+        f"WHERE reason IN ({','.join('?' * len(reasons))}) AND title IS NOT NULL", reasons).fetchall() if let_in(row)]
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
     set_meta(conn, LEFT_OUT_SETTINGS, used)
     return len(gone)
 
 
+def _score_may_rise(had: str | None, used: str) -> bool:
+    """Whether a change from the settings `had` to `used` (as score.settings_used writes them) could let in a posting
+    left out for its score: anything but `min_score` changed, or it went down. Settings that can't be read back may."""
+    try:
+        was, now_ = json.loads(had or ""), json.loads(used)
+    except ValueError:
+        return True
+    if not isinstance(was, dict) or not isinstance(now_, dict):
+        return True
+    old, new = was.pop("min_score", None), now_.pop("min_score", None)
+    if was != now_:
+        return True
+    try:
+        return new is None or old is None or float(new) < float(old)
+    except (TypeError, ValueError):
+        return old != new
+
+
 def _pan_copy(pan: dict[str, Any]) -> dict[str, Any]:
     """What a pan knows, as it was before a board's save that may be rolled back."""
-    return {**pan, "pending": set(pan["pending"]), "read": set(pan["read"]),
-            "linked": {key: list(found) for key, found in pan["linked"].items()}, "deferred": list(pan["deferred"])}
+    return {**pan, "pending": set(pan["pending"]), "read": set(pan["read"]), "deferred": list(pan["deferred"])}
 
 
 def _take_in_deferred(conn, pan: dict[str, Any], items, cfg: dict[str, Any], stats: dict[str, Any], started: str) -> None:
@@ -880,7 +904,7 @@ def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None =
     # A job you added is linked to the board's listing in its own city before any other, wherever that comes in the list.
     for posting in result["postings"]:
         if _job_id_for_listing(conn, key, posting.source_id) is None:
-            _attach_to_existing(conn, posting, ts, key, cfg, pan=pan)
+            _attach_to_existing(conn, posting, ts, key, cfg)
     for posting in result["postings"]:
         _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan)
 
@@ -1121,7 +1145,7 @@ def _requisition_twin(conn, key: str, posting):
 _ADDED_AND_OVER = "source_key IN ('seed', 'manual') AND status NOT IN (" + ",".join(f"'{status}'" for status in ACTIVE) + ")"
 
 
-def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None, pan: dict[str, Any] | None = None) -> bool:
+def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None) -> bool:
     """If you already added this job by hand and it's still in play, link it up rather than listing it twice.
 
     The same title in another city is another opening, so where both name a town, the posting is linked only to a job
@@ -1137,17 +1161,17 @@ def _attach_to_existing(conn, posting, ts, key, cfg, passes: bool | None = None,
         placed = bool(nearby.towns(row["location"] or "")) and bool(nearby.towns(posting.location))
         if not (nearby.same_town(row["location"], posting.location) if placed else passes):
             continue
-        _link(conn, row, posting, ts, key, cfg, pan)
+        _link(conn, row, posting, ts, key, cfg)
         return True
     return False
 
 
-def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any], pan: dict[str, Any] | None = None) -> None:
+def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any]) -> None:
     """Link a job you added to a board's listing of it, keeping what you wrote and filling in what you left out.
 
-    The board's text is what tells its other listings of the same posting, so where yours is the same, the job's
-    fingerprint becomes the board's. Where you wrote your own, the pan keeps the board's text, so another listing of
-    it read in the same pan joins the job too (`pan["linked"]`)."""
+    The board's text is what tells its other listings of the same posting, so the job's fingerprint becomes the
+    board's. Where you wrote your own, the board's text is kept beside it (`board_text`), so another listing of the
+    same posting joins the job, in this pan or a later one, and a repost of it is followed. Only matching reads it."""
     posted = row["posted_at"] or posting.posted_at
     conn.execute(
         """UPDATE jobs SET source_key = ?, source_id = ?, last_seen = ?, url = ?, description = ?, comp = ?,
@@ -1159,21 +1183,14 @@ def _link(conn, row, posting, ts: str, key: str, cfg: dict[str, Any], pan: dict[
     log_event(conn, row["id"], "linked", "Matched to the live posting, so the sweep now watches whether it stays up")
     if posting.description.strip():
         fingerprint = dedupe_key(posting.company, posting.title, posting.description)
-        if _same_text(posting.description, row["description"] or ""):
-            conn.execute("UPDATE jobs SET dedupe_key = ? WHERE id = ?", (fingerprint, row["id"]))
-        if pan is not None:
-            pan.setdefault("linked", {}).setdefault(fingerprint, []).append((row["id"], posting.description))
+        board_text = None if _same_text(posting.description, row["description"] or "") else posting.description
+        conn.execute("UPDATE jobs SET dedupe_key = ?, board_text = ? WHERE id = ?", (fingerprint, board_text, row["id"]))
     _fill_in(conn, get_job(conn, row["id"]), cfg)
 
 
-def _linked_twin(conn, posting, fingerprint: str, pan: dict[str, Any] | None):
-    """A job you added that this pan linked to another listing with this one's text: the same posting listed twice."""
-    for job_id, text in (pan or {}).get("linked", {}).get(fingerprint, []):
-        if _same_text(posting.description, text):
-            row = conn.execute(f"SELECT * FROM jobs WHERE id = ? AND NOT ({_ADDED_AND_OVER})", (job_id,)).fetchone()
-            if row:
-                return row
-    return None
+def _text(row) -> str:
+    """The text that tells a job's listings: the board's, kept apart where the description is one you wrote."""
+    return row["board_text"] or row["description"] or ""
 
 
 def _same_text(one: str, other: str) -> bool:
@@ -1188,7 +1205,7 @@ def _exact_twin(conn, posting, fingerprint: str):
     """A job with the same opening text. The fingerprint reads only the first 600 characters, which many
     employers fill with the same paragraph about themselves, so the rest of the text has to agree too."""
     for row in conn.execute(f"SELECT * FROM jobs WHERE dedupe_key = ? AND NOT ({_ADDED_AND_OVER})", (fingerprint,)).fetchall():
-        if _same_text(posting.description, row["description"]):
+        if _same_text(posting.description, _text(row)):
             return row
     return None
 
@@ -1200,10 +1217,11 @@ def _near_twin(conn, posting, started: str, pan: dict[str, Any] | None = None) -
     if not posting.description.strip():
         return None, False
     for row in conn.execute(
-        f"SELECT * FROM jobs WHERE company = ? AND last_seen < ? AND description != '' AND NOT ({_ADDED_AND_OVER})",
+        f"SELECT * FROM jobs WHERE company = ? AND last_seen < ? AND COALESCE(NULLIF(board_text, ''), description) != '' "
+        f"AND NOT ({_ADDED_AND_OVER})",
         (posting.company, started),
     ).fetchall():
-        if norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, row["description"]):
+        if norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, _text(row)):
             listed = _still_listed(conn, row, started, pan)
             if listed is None or (listed is False and _deciding_later(pan)):
                 return None, True
@@ -1258,8 +1276,9 @@ def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, starte
     earliest = job["first_posted_at"] or job["posted_at"] or job["first_seen"]
     conn.execute(
         """UPDATE jobs SET source_key = ?, source_id = ?, dedupe_key = ?, url = COALESCE(NULLIF(?, ''), url),
-               posted_at = COALESCE(?, posted_at), first_posted_at = ?, last_seen = ?, posting_closed_at = NULL WHERE id = ?""",
-        (key, posting.source_id, fingerprint, posting.url, posting.posted_at, earliest, ts, job["id"]),
+               posted_at = COALESCE(?, posted_at), first_posted_at = ?, last_seen = ?, posting_closed_at = NULL,
+               board_text = CASE WHEN board_text IS NULL THEN NULL ELSE ? END WHERE id = ?""",
+        (key, posting.source_id, fingerprint, posting.url, posting.posted_at, earliest, ts, posting.description, job["id"]),
     )
     _count_repost(conn, job["id"], ts, f"Came back under a new listing, {posting.source_id}", stats)
     _reopen_if_closed(conn, job, ts)
@@ -1452,7 +1471,7 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
     # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
     # be one too late to apply for.
     reason = (quality.rejection(posting.title, posting.description) or gate(posting.description, place=posting.location)) if verdict.keep else verdict.reason
-    if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason, pan=pan):
+    if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason):
         return
     if reason:
         stats["rejected"][reason] = stats["rejected"].get(reason, 0) + 1
@@ -1465,13 +1484,13 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
 
     fingerprint = dedupe_key(posting.company, posting.title, posting.description)
     # One requisition is one job, on the first look at a board too, so its postings for other places don't list it twice.
-    twin = _exact_twin(conn, posting, fingerprint) or _requisition_twin(conn, key, posting) or _linked_twin(conn, posting, fingerprint, pan)
+    twin = _exact_twin(conn, posting, fingerprint) or _requisition_twin(conn, key, posting)
     undecided = False
     if not twin and not baseline:
         twin, undecided = _near_twin(conn, posting, started, pan)
     if twin and twin["source_key"] in ("seed", "manual"):
         # A job you added that no board had listed yet, whose text this listing shares: its first sighting, not a repost.
-        _link(conn, twin, posting, ts, key, cfg, pan)
+        _link(conn, twin, posting, ts, key, cfg)
         return
     if twin and _add_listing(conn, twin, posting, fingerprint, ts, key, started, baseline, stats, pan):
         return
