@@ -1177,6 +1177,22 @@ class BoardHiccups(Discovery):
         self.order = ["greenhouse:acme", "lever:acme"]
         self.clock.advance()
 
+    def test_a_job_on_a_board_no_longer_watched_is_not_still_up_for_good(self):
+        # #346: a board taken off the watch list is never read again, so a job it listed can't be up as far as Pyrite
+        # knows, and the same posting on a board still watched is a repost.
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               "firmware embedded c++ python robot hardware")
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()
+        self.clock.advance()
+        self.cfg = {**self.cfg, "watch": {**self.cfg["watch"], "greenhouse": {}}}
+        self.on_lever = [twin]
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
+        self.assertEqual(self.conn.execute("SELECT source_key FROM jobs WHERE reposts = 1").fetchone()[0], "lever:acme")
+
     def test_a_job_on_a_watched_board_that_failed_is_still_up_as_far_as_anyone_knows(self):
         twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
                                "firmware embedded c++ python robot hardware")

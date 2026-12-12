@@ -1172,8 +1172,9 @@ def _deciding_later(pan: dict[str, Any] | None) -> bool:
 
 def _still_listed(conn, job, started: str, pan: dict[str, Any] | None = None) -> bool | None:
     """Whether a job's listing is up as far as anyone knows: this pan has seen it, or its posting isn't marked down and
-    its board is one this pan couldn't read, or didn't read, as `pyrite discover lever` reads one. A job
-    in this state that turns up under another listing, on its board or another, is listed twice, not reposted.
+    its board is one you watch that this pan couldn't read, or didn't read, as `pyrite discover lever` reads one. A job
+    in this state that turns up under another listing, on its board or another, is listed twice, not reposted. A board
+    taken off the watch list is never read again, so what it listed isn't up as far as anyone knows.
 
     None while its board's turn in this pan hasn't come: the boards are saved as they finish, in whatever order the
     network allows, so a listing that waits on one is decided once every board is read, and the same boards always
@@ -1188,7 +1189,7 @@ def _still_listed(conn, job, started: str, pan: dict[str, Any] | None = None) ->
         return bool(board and board["last_ok"]) and board["last_ok"] <= job["last_seen"]
     if job["source_key"] in pan["pending"]:
         return None
-    return job["source_key"] not in pan["read"]
+    return job["source_key"] in pan["watched"] and job["source_key"] not in pan["read"]
 
 
 def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, started: str, baseline: bool, stats: dict[str, Any],
