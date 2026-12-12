@@ -128,6 +128,11 @@ class Titles(unittest.TestCase):
             ("- Mentored by Distinguished Engineer Avery Lin.", "- Distinguished Engineer at Northbridge Robotics."),
             ("- Interviewed candidates for Staff Engineer roles.", "- Staff Engineer at Northbridge Robotics."),
             ("- Worked with Chief Robotics Officer Avery Lin on 3 robot launches.", "- Chief Robotics Officer for 3 robot launches."),
+            # Found in review of the first version.
+            ("- VP of Engineering approved the bench.", "- VP of Engineering for the robot fleet."),
+            ("- Worked with the firmware team as well as VP of Engineering Lin.", "- VP of Engineering for the robot fleet."),
+            ("- Promoted 2 engineers to Staff Engineer.", "- Staff Engineer for the robot fleet."),
+            ("- My manager, VP of Engineering, approved the bench.", "- VP of Engineering for the robot fleet."),
         ):
             with self.subTest(line):
                 errors, _ = resume_check(line, sources=SOURCES + f"\n{fact}\n")
@@ -140,6 +145,8 @@ class Titles(unittest.TestCase):
             ("- Joined as Staff Engineer and later became Engineering Director.", "- Engineering Director for the robot fleet."),
             ("- Formerly Staff Engineer on the robot fleet.", "- Staff Engineer on the robot fleet."),
             ("- Shipped 3 robot launches. Staff Engineer on each.", "- Staff Engineer on 3 robot launches."),
+            ("- Staff engineer focused on motor control.", "- Staff Engineer for the robot fleet."),
+            ("- **Northbridge Robotics,** Staff Engineer, Madison, WI, 2017 – 2020", "- Staff Engineer for the robot fleet."),
             # Said of someone else, a draft may still say it as the sources do.
             ("- Hired 4 engineers; 2 promoted to Staff Engineer.", "- Hired 4 engineers; 2 promoted to Staff Engineer."),
             ("- Reported to VP of Engineering.", "- Reported to VP of Engineering."),

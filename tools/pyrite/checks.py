@@ -115,6 +115,13 @@ OWN_FILLERS = {"i", "i've", "i'd", "i'm", "later", "then", "eventually", "soon",
 # Words that can open a clause before its title without changing whose title it is: "Formerly Staff Engineer".
 OWN_LEADS = {"former", "formerly", "previously", "currently", "now", "then", "also", "later", "most", "recently",
              "eventually", "finally", "first"}
+# A title opening a clause is someone else's when a verb follows it, as in "VP of Engineering approved the plan": a fact
+# bank's own lines leave the candidate out, and go on with what they did ("Software lead on 3 launches").
+SAID_OF_OTHERS = re.compile(r"(?:[a-z]+ed|said|gave|wrote|told|made|took|saw|sent|signed|asked|thought|became|was|is|has|"
+                            r"had|led|ran|hired|approves|says)[.,;:]?")
+# Words ending in -ed that describe the candidate in a fact bank's own lines: "Software lead focused on launches".
+SAID_OF_SELF = {"focused", "skilled", "experienced", "based", "specialized", "specialised", "dedicated", "versed",
+                "certified", "trained", "located", "seasoned", "accomplished", "credited"}
 # Where a clause ends, so a title opening the next one opens it: "Shipped 3 launches. Staff Engineer on each."
 CLAUSE_END = re.compile(r"[.;:!?(|·•]$|^[–—-]$")
 # Titles a resume or letter names without claiming them.
@@ -741,19 +748,21 @@ def _clause(before: list[str]) -> list[str]:
     return [_bare(word) for word in before[start:] if _bare(word)]
 
 
-def _owned(before: list[str]) -> bool:
-    """Whether the sources claim a title for the candidate, given the words before it on its line (#283)."""
+def _owned(before: list[str], after: str = "") -> bool:
+    """Whether the sources claim a title for the candidate, given the words before it on its line and what follows it
+    there (#283)."""
     words = _clause(before)
     while words and words[-1] in OWN_LEADS:
         words.pop()
     if not words:
-        return True
+        following = [_bare(word) for word in after.split()[:1]]
+        return not (following and following[0] not in SAID_OF_SELF and SAID_OF_OTHERS.fullmatch(following[0]))
     if words[-1] in ("a", "an", "the"):
         words.pop()
         if not words:
             return False  # "The Staff Engineer reviewed it": someone else, or a thing.
     if words[-1] == "as":
-        return True
+        return len(words) < 2 or words[-2] not in ("well", "such", "same", "so")
     if words[-1] in OWN_CUES:
         rest = words[:-1]
     elif words[-2:] == ["promoted", "to"]:
@@ -843,7 +852,7 @@ def _stated(phrase: str, sources: str, before: list[str] | None = None) -> bool:
         row = _title_line(row)
         for found in pattern.finditer(row):
             said = row[:found.start()].split()
-            if _owned(said) or _context(said) == context:
+            if _owned(said, row[found.end():]) or (context and _context(said) == context):
                 return True
     return False
 
@@ -856,7 +865,12 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
         row = row.strip()
         if row.startswith(("#### ", "= ")):
             known.add(_title_key(_title_line(row.removeprefix("= ")).split("|")[0].split()))
-        known.update(key for _phrase, key, before, _start in _title_spans(row) if _owned(before))
+        # A role line in a fact bank's timeline names the candidate's title: "Lakeshore Instruments, Embedded Software
+        # Engineer, Milwaukee, WI, Aug 2012 – Jun 2017".
+        if _role_line(row) is not None:
+            known.update(_title_key(_title_line(part).split()) for part in _role_parts(row) if _title_field(part))
+        line = _title_line(row)
+        known.update(key for phrase, key, before, start in _title_spans(row) if _owned(before, line[start + len(phrase):]))
     return known
 
 
