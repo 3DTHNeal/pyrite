@@ -6,3 +6,7 @@
 
 - A title after "its", "their" or "the" is checked as a claim when the words before claim it, as in "named me its Chief Technology Officer", "became their VP" or "also the VP of Engineering". It's left alone only where the line gives it to someone else, as in "reported to the VP of Engineering" or "The VP of Engineering approved the plan".
 - A draft that copies the few words before a title your sources give someone else no longer gets that title approved: "One of 2 promoted to Staff Engineer" is blocked when your facts say "2 promoted to Staff Engineer". A draft may repeat such a sentence word for word, or say in its own words that others were promoted to a title your sources name, such as "Hired 4 engineers, and 2 were promoted to Staff Engineer", as long as nothing in the sentence puts you among them.
+
+### Fixed
+
+- Honest ways to write a title in your fact bank approve it again: "In 2022 I became Acting Firmware Director", "After the reorganization, I was named …", "My title was …", "Held the title of …", "Became the team's …" and "Stepped up to …". The same lines with someone else as the subject, such as "In 2022 Lin became …", still approve nothing.

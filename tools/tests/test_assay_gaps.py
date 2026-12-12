@@ -311,6 +311,37 @@ class TitleOwnership(unittest.TestCase):
         # The title still has to be one the sources name.
         self.assertBlocked("- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", sources)
 
+    def test_honest_fact_lines_approve_their_title(self):
+        # #323: common ways to write a fact claim the title for the candidate.
+        line = "- Acting Firmware Director during a reorganization."
+        for fact in ("- In 2022 I became Acting Firmware Director",
+                     "- In March 2020 I was named Acting Firmware Director",
+                     "- After the reorganization, I was named Acting Firmware Director",
+                     "- My title was Acting Firmware Director",
+                     "- My official title at Northbridge Robotics was Acting Firmware Director",
+                     "- Held the title of Acting Firmware Director",
+                     "- Became the team's Acting Firmware Director",
+                     "- Stepped up to Acting Firmware Director",
+                     "- In 2022 became Acting Firmware Director",
+                     "- Joined Northbridge Robotics as Acting Firmware Director",
+                     "- Acting Firmware Director (2022 – 2023)",
+                     "- Acting Firmware Director, 2022 – 2023"):
+            with self.subTest(fact):
+                self.assertPasses(line, SOURCES + f"\n{fact}\n")
+
+    def test_someone_elses_title_in_those_forms_approves_nothing(self):
+        # Found while fixing #323: the same forms with someone else as the subject.
+        line = "- Acting Firmware Director during a reorganization."
+        for fact in ("- In 2022 Lin became Acting Firmware Director",
+                     "- My manager's title was Acting Firmware Director",
+                     "- Lin held the title of Acting Firmware Director",
+                     "- Lin, whom I hired, was named Acting Firmware Director",
+                     "- I hired Lin, who later became Acting Firmware Director",
+                     "- I think Lin was named Acting Firmware Director",
+                     "- Lin stepped up to Acting Firmware Director"):
+            with self.subTest(fact):
+                self.assertBlocked(line, SOURCES + f"\n{fact}\n")
+
 class RoleLines(unittest.TestCase):
     """A role printed as a heading, or as a line shaped like one, says who held what, where and when. Each has to be a
     role the record holds, in a letter as on a resume, however its parts are set apart (#282)."""

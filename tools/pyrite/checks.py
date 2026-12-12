@@ -131,10 +131,28 @@ BESIDE_OTHERS = {"with", "by", "under", "alongside", "beside", "behind", "about"
 # lines do ("Software lead on 3 robot launches"), or after "as", "was", "became" or "promoted to" with no one else
 # before them ("I was promoted to Staff Engineer"). "2 promoted to Staff Engineer", "reported to VP of Engineering" and
 # "mentored by Distinguished Engineer Lin" are someone else's (#283).
-OWN_CUES = {"was", "is", "became", "named", "been", "am", "appointed"}
+# The cue may also be "stepped up to", "held the title of" or "became the team's" (#323).
+OWN_CUES = {"was", "is", "became", "become", "named", "been", "am", "appointed", "elected", "made", "remained", "stayed",
+            "titled", "designated"}
 # Words that can stand between the start of a clause and a cue without naming anyone else.
-OWN_FILLERS = {"i", "i've", "i'd", "i'm", "later", "then", "eventually", "soon", "also", "subsequently", "since", "was",
-               "been", "have", "had", "has", "got", "get", "being", "now", "once", "first", "finally"}
+OWN_FILLERS = {"later", "then", "eventually", "soon", "also", "subsequently", "since", "was", "been", "have", "had",
+               "has", "got", "get", "being", "now", "once", "first", "finally", "officially", "formally", "quickly"}
+FIRST_PERSON = {"i", "i've", "i'd", "i'm"}
+# Words that open a clause about someone named before them: "Lin, whom I hired, was named ...".
+RELATIVES = {"who", "whom", "whose", "which", "that"}
+# Words before "I" that leave it the subject of what follows: "In 2022 I became", "After the reorganization, I was".
+BEFORE_I = {"and", "then", "so", "when", "after", "once", "until", "since", "before", "while", "because", "but",
+            "eventually", "later", "soon", "finally", "there"}
+# Words of a date that can open a clause before its cue: "In March 2020 became ...".
+DATE_WORDS = {"in", "on", "by", "since", "from", "during", "after", "around", "circa", "early", "late", "mid", "the",
+              "of", "until", "spring", "summer", "fall", "autumn", "winter"}
+# "Held the title of Acting Firmware Director": verbs that hold a title named after "the title of".
+HOLDS = {"held", "had", "hold", "holds", "holding", "given", "granted", "earned", "took", "assumed", "received",
+         "carried", "got", "gained", "bore", "promoted"}
+# "My official title at Northbridge was ...": words that may stand between "my" and the title it names.
+MY_TITLE = {"official", "current", "last", "final", "first", "new", "formal", "actual", "job", "previous", "former",
+            "own", "working"}
+TITLE_NOUNS = {"title", "role", "position", "rank", "level", "job"}
 # Words that can open a clause before its title without changing whose title it is: "Formerly Staff Engineer".
 OWN_LEADS = {"former", "formerly", "previously", "currently", "now", "then", "also", "later", "most", "recently",
              "eventually", "finally", "first"}
@@ -815,15 +833,30 @@ def _clause(before: list[str]) -> list[str]:
     return [_bare(word) for word in before[start:] if _bare(word)]
 
 
+def _clause_tokens(before: list[str]) -> list[str]:
+    """The words before a title back to the start of its clause, as written, leaving out bare punctuation."""
+    start = next((i + 1 for i in range(len(before) - 1, -1, -1) if CLAUSE_END.search(before[i])), 0)
+    return [word for word in before[start:] if _bare(word)]
+
+
 def _owned(before: list[str], after: str = "") -> bool:
     """Whether the sources claim a title for the candidate, given the words before it on its line and what follows it
-    there (#283)."""
-    words = _clause(before)
+    there (#283, #323)."""
+    tokens = _clause_tokens(before)
+    words = [_bare(word) for word in tokens]
     while words and words[-1] in OWN_LEADS:
         words.pop()
     if not words:
         following = [_bare(word) for word in after.split()[:1]]
         return not (following and following[0] not in SAID_OF_SELF and SAID_OF_OTHERS.fullmatch(following[0]))
+    # "Became the team's Acting Director", "became their VP": whose team it is doesn't change who became it.
+    if len(words) > 1 and (words[-1] in OTHERS | {"our", "my"} or words[-1].endswith(("'s", "s'"))):
+        while len(words) > 1 and (words[-1] in OTHERS | {"our", "my"} or words[-1].endswith(("'s", "s'"))):
+            words.pop()
+        if words[-1] == "the":
+            words.pop()
+        if not words or not (words[-1] in OWN_CUES or words[-1] == "as"):
+            return False
     if words[-1] in ("a", "an", "the"):
         words.pop()
         if not words:
@@ -832,14 +865,58 @@ def _owned(before: list[str], after: str = "") -> bool:
         return len(words) < 2 or words[-2] not in ("well", "such", "same", "so")
     if words[-1] in OWN_CUES:
         rest = words[:-1]
-    elif words[-2:] == ["promoted", "to"]:
-        rest = words[:-2]
+    elif words[-1] in ("to", "into"):
+        rest = words[:-1]
+        while rest and rest[-1] in MOVE_PARTICLES:
+            rest.pop()
+        if not rest or rest[-1] not in MOVES:
+            return False  # "2 promoted to", "reported to": no move of the candidate's.
+        rest.pop()
+    elif words[-1] == "of" and len(words) > 3 and words[-2] in TITLE_NOUNS and words[-3] == "the" and words[-4] in HOLDS:
+        rest = words[:-4]
     else:
         return False
-    while rest and rest[-1] in OWN_FILLERS:
-        rest.pop()
-    # "Joined as Staff Engineer and later became Director": the clause before "and" has the same subject.
-    return not rest or rest[-1] in ("and", "then")
+    return _subject_is_self(rest, tokens[:len(rest)])
+
+
+def _date_word(word: str) -> bool:
+    """Whether a word is a year or a month: "2022", "March"."""
+    return bool(re.fullmatch(_YEAR, word) or re.fullmatch(_MONTH, word, re.I))
+
+
+def _subject_is_self(words: list[str], tokens: list[str]) -> bool:
+    """Whether the words of a source's clause before its cue leave the candidate its subject: none, as a fact bank
+    writes ("Promoted to Staff Engineer"), "I" ("In 2022 I became ..."), a date ("In 2022 became ..."), "my title"
+    ("My title was ..."), or a clause before "and" that has the same subject ("Joined as ... and later became ...")."""
+    words = list(words)
+    while words and words[-1] in OWN_FILLERS:
+        words.pop()
+    if not words:
+        return True
+    if words[-1] in FIRST_PERSON:
+        prefix, raw = words[:-1], tokens[:len(words) - 1]
+        if any(word in RELATIVES for word in prefix):
+            return False  # "Lin, whom I hired as ...".
+        return not prefix or raw[-1].endswith(",") or prefix[-1] in BEFORE_I or _date_word(prefix[-1])
+    if any(word in RELATIVES for word in words):
+        return False
+    if words[-1] in ("and", "then"):
+        first = words[0]
+        return first in FIRST_PERSON or (first.endswith("ed") and first not in SAID_OF_SELF) or first in IRREGULAR_VERBS
+    if any(_date_word(word) for word in words) and all(word in DATE_WORDS or _date_word(word) for word in words):
+        return True
+    if words[0] == "my":
+        rest = words[1:]
+        while rest and rest[0] in MY_TITLE:
+            rest = rest[1:]
+        if not rest or rest[0] not in TITLE_NOUNS:
+            return False
+        rest = rest[1:]
+        # "My title at Northbridge Robotics was ...", but not "My title under Lin's manager".
+        return not rest or (rest[0] in ("at", "in", "on", "with", "there") and len(rest) <= 5
+                            and not any(word.endswith(("'s", "s'")) or _title_word(word) in ROLE_NOUNS | PEOPLE
+                                        for word in rest))
+    return False
 
 
 def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
