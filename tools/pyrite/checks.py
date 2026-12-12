@@ -57,8 +57,12 @@ DRAFTER_VERSION = "3"
 # as a claim unless the line plainly gives it to someone else, approves one from the sources only where a line plainly
 # says the candidate held it, reads a second negative before a denied claim as making it, holds an employer's dates to
 # its heading and role dates in more sentence forms, pairs a title with an employer named before it, and gives the
-# job's title only as the role applied for.
-CHECKS_VERSION = "7"
+# job's title only as the role applied for. 8 reads a \b in double quotes in search.toml as written, so a contraction
+# denies, reads a negative before a word for difficulty or inexperience, or after a claim about it, as making it,
+# names the job's title only in a frame that applies for it, pairs a title with an employer named as subject, after
+# "by", as a possessive or later in its clause, holds role dates in more forms, and holds a letter's signature to your
+# name.
+CHECKS_VERSION = "8"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
