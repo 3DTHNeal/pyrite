@@ -59,12 +59,15 @@ VOID_TAGS = {"br", "img", "hr", "input", "meta", "link", "area", "base", "col", 
 # Inline styles that hide text from a reader but not from a model. Whitespace and CSS comments are removed first, so
 # "display:\tnone" and "display:/**/none" count. Text too small or faint to read, and text the color of its own
 # background, are judged in _unreadable, since those take numbers and colors rather than one fixed spelling.
+# Each is matched without reaching across the style, so a huge one is read in time.
 HIDING_STYLE = re.compile(
     r"display:none|visibility:(?:hidden|collapse)|(?:^|;)color:transparent"
-    r"|(?:height|width|max-height|max-width):0(?:px)?(?![.\d]).*overflow:hidden|overflow:hidden.*(?:height|width):0(?:px)?(?![.\d])"
     r"|clip(?:-path)?:(?:rect\(0|inset\(50%)|text-indent:-\d{3,}|(?:left|top):-\d{4,}"
-    r"|transform:[^;]*scale(?:x|y|3d)?\((?:0|0?\.0+)[,)]"
 )
+# A box of no height or width hides its text when what overflows it is hidden, whichever is written first.
+ZERO_SIZE = re.compile(r"(?:height|width):0(?:px)?(?![.\d])")
+# Shrunk to nothing, read within the one declaration.
+SCALED_AWAY = re.compile(r"scale(?:x|y|3d)?\((?:0|0?\.0+)[,)]")
 # Below these no one reads the text, though a model still does. font-size:0.9em and opacity:0.5 stay visible.
 TINY_FONT = {"px": 2, "pt": 1.5, "em": 0.15, "rem": 0.15, "%": 15}
 FAINT_OPACITY = 0.05
@@ -121,8 +124,8 @@ class _Text(HTMLParser):
         # An old <font color="white"> is white on a posting's white page.
         if tag == "font" and _color(attr.get("color") or "") == NAMED_COLORS["white"]:
             return True
-        style = re.sub(r"/\*.*?\*/|\s+", "", attr.get("style") or "", flags=re.S).lower()
-        return HIDING_STYLE.search(style) is not None or _unreadable(style)
+        style = _without_comments(re.sub(r"\s+", "", attr.get("style") or "")).lower()
+        return HIDING_STYLE.search(style) is not None or _shrunk(style) or _unreadable(style)
 
     def handle_starttag(self, tag, attrs):
         if tag in VOID_TAGS:
@@ -149,6 +152,27 @@ class _Text(HTMLParser):
     def handle_data(self, data):
         if not self.hidden_stack:
             self.parts.append(data)
+
+
+def _without_comments(style: str) -> str:
+    """A style with its CSS comments taken out, in one pass however many there are. One never closed is left in, so
+    whatever follows it is still judged."""
+    kept, at = [], 0
+    while (start := style.find("/*", at)) >= 0:
+        end = style.find("*/", start + 2)
+        if end < 0:
+            break
+        kept.append(style[at:start])
+        at = end + 2
+    kept.append(style[at:])
+    return "".join(kept)
+
+
+def _shrunk(style: str) -> bool:
+    """Whether a style shrinks its text to nothing: a box of no size with its overflow hidden, or scaled to zero."""
+    if "overflow:hidden" in style and ZERO_SIZE.search(style):
+        return True
+    return any(SCALED_AWAY.search(declaration) for declaration in style.split(";") if "transform:" in declaration)
 
 
 def _color(value: str) -> str:

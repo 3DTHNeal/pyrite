@@ -41,6 +41,28 @@ class PostingDeadline(unittest.TestCase):
         for text, want in cases.items():
             self.assertEqual(deadline.from_posting(f"About us. {text} Benefits."), want, text)
 
+    def test_a_date_written_day_first_is_read_day_first(self):
+        # 02/04/2027 is 4 February in the US and 2 April almost everywhere else. A date with dots is always day first.
+        self.assertEqual(deadline.in_posting("Closing date: 15.01.2027."), ("2027-01-15", True))
+        self.assertEqual(deadline.in_posting("Closing date: 02.04.2027."), ("2027-04-02", True))
+        self.assertEqual(deadline.in_posting("Closing date: 15/01/2027."), ("2027-01-15", True))
+        # Where it can be either, the posting's place says, then the currency it pays in, and otherwise it's the US way.
+        for place in ("London, England, United Kingdom", "Berlin, Germany", "Remote - EMEA"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting("Closing date: 02/04/2027.", place=place)[0], "2027-04-02")
+        for place in ("Madison, WI", "Remote - US", "Toronto, ON, Canada", ""):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting("Closing date: 02/04/2027.", place=place)[0], "2027-02-04")
+        self.assertEqual(deadline.in_posting("Salary £50,000. Closing date: 02-04-2027.")[0], "2027-04-02")
+        self.assertEqual(deadline.in_posting("Salary €50,000. Closing date: 02/04/2027.", place="Remote")[0], "2027-04-02")
+        self.assertEqual(deadline.in_posting("Salary £50,000. Closing date: 02/04/2027.", place="Austin, TX")[0], "2027-02-04")
+        self.assertEqual(deadline.in_posting("Pay $50,000. Closing date: 02/04/2027.")[0], "2027-02-04")
+        # The job's place reaches the deadline the dashboard shows, and the check that drops a posting too late to apply for.
+        uk = "Closing date: 02/04/2027."
+        self.assertEqual(deadline.for_job(uk, None, date(2027, 3, 1), place="Leeds, UK")["days_to_deadline"], 32)
+        self.assertEqual(discover.gate(uk, date(2027, 3, 1), place="Leeds, UK"), "")
+        self.assertEqual(discover.gate(uk, date(2027, 3, 1)), "expired")
+
     def test_the_date_the_job_was_posted_or_starts_is_not_the_deadline(self):
         for text in ("Applications accepted until the position is filled. Posted: 2026-10-01",
                      "Apply by sending your resume. Start date: January 4, 2027",

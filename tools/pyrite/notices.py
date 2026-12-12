@@ -92,12 +92,12 @@ def closing(conn, cfg: dict[str, Any], today: date | None = None) -> None:
     if store.get_meta(conn, CLOSING_META) == today.isoformat():
         return
     marks = ", ".join("?" * len(WORKING_ON))
-    rows = conn.execute(f"SELECT description, app_folder FROM jobs WHERE status IN ({marks}) AND posting_closed_at IS NULL",
+    rows = conn.execute(f"SELECT description, app_folder, location FROM jobs WHERE status IN ({marks}) AND posting_closed_at IS NULL",
                         WORKING_ON).fetchall()
     soon = 0
     for row in rows:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
-        days = deadline.for_job(row["description"] or "", folder, today)["days_to_deadline"]
+        days = deadline.for_job(row["description"] or "", folder, today, place=row["location"] or "")["days_to_deadline"]
         soon += days is not None and 0 <= days <= CLOSING_DAYS
     if not soon:
         return

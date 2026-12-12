@@ -18,13 +18,20 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from . import nearby, score
+
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 _ISO = re.compile(r"\b(20\d\d)-(\d{2})-(\d{2})\b")
 _MONTH_FIRST = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(20\d\d)\b", re.I)
 _DAY_FIRST = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH},?\s+(20\d\d)\b", re.I)
-# 11/30/2026, as US boards write it. One whose first number can't be a month is read the other way round.
-_SLASHED = re.compile(r"\b(\d{1,2})/(\d{1,2})/(20\d\d)\b")
+# 11/30/2026 as US boards write it, 30/11/2026 or 30-11-2026 as most of the world does, and 30.11.2026, which is always
+# day first. Where either number could be the month, `day_first` decides, and one that can't be is read the other way.
+_NUMBERED = re.compile(r"\b(\d{1,2})([/.-])(\d{1,2})\2(20\d\d)\b")
+# What says a posting writes 02/04/2027 for 2 April: pay in euros or pounds, when its place doesn't say.
+_DAY_FIRST_MONEY = re.compile(r"[€£]|\b(?:EUR|GBP)\b")
+# Places abroad that write dates month first as the US does, or as often that way as the other.
+_MONTH_FIRST_ABROAD = re.compile(r"\b(?:canada|canadian|toronto|vancouver|montreal|ontario|philippines)\b", re.I)
 # "December 1" and "1 December" with no year after them, as a posting near its closing date often writes them.
 _NO_YEAR = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s*20\d\d)"
                       rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}(?!,?\s*20\d\d)", re.I)
@@ -75,8 +82,21 @@ _OPENING = re.compile(
     r"^(?:the (?:posting|role|job|position)|it|this (?:role|job|posting))\s+(?:requires|asks for|wants|needs|is|says)\s+", re.I)
 
 
-def first_date(text: str) -> date | None:
-    """The earliest full date written in the text: 2026-11-08, November 8th, 2026 or 8 Nov 2026."""
+def day_first(text: str, place: str = "") -> bool:
+    """Whether a posting writes 02/04/2027 for 2 April rather than 4 February. Its place decides first: in the US, or in
+    Canada, where both are written, it's the month first, and elsewhere abroad the day. Without a place that says, as
+    for a remote role, pay in euros or pounds means the day first. Otherwise it's the US way."""
+    if place:
+        if score.US_MARKER.search(place) or nearby.towns_and_states(place):
+            return False
+        if score._foreign(place):
+            return not _MONTH_FIRST_ABROAD.search(place)
+    return _DAY_FIRST_MONEY.search(text or "") is not None
+
+
+def first_date(text: str, days_first: bool = False) -> date | None:
+    """The earliest full date written in the text: 2026-11-08, November 8th, 2026, 8 Nov 2026 or 11/08/2026, which
+    `days_first` reads as 11 August."""
     found = []
     for match in _ISO.finditer(text):
         found.append((match.start(), int(match[1]), int(match[2]), int(match[3])))
@@ -84,10 +104,13 @@ def first_date(text: str) -> date | None:
         found.append((match.start(), int(match[3]), _MONTHS.index(match[1][:3].lower()) + 1, int(match[2])))
     for match in _DAY_FIRST.finditer(text):
         found.append((match.start(), int(match[3]), _MONTHS.index(match[2][:3].lower()) + 1, int(match[1])))
-    for match in _SLASHED.finditer(text):
-        first, second = int(match[1]), int(match[2])
-        month, day = (second, first) if first > 12 else (first, second)
-        found.append((match.start(), int(match[3]), month, day))
+    for match in _NUMBERED.finditer(text):
+        first, second = int(match[1]), int(match[3])
+        by_day = days_first or match[2] == "."
+        if (second if by_day else first) > 12:
+            by_day = not by_day
+        month, day = (second, first) if by_day else (first, second)
+        found.append((match.start(), int(match[4]), month, day))
     for _, year, month, day in sorted(found):
         try:
             return date(year, month, day)
@@ -115,15 +138,19 @@ def _without_year(text: str, today: date) -> date | None:
 
 # The dashboard reads every job's deadline on each refresh, from text that rarely changes.
 @lru_cache(maxsize=5000)
-def in_posting(description: str, today: date | None = None) -> tuple[str | None, bool]:
+def in_posting(description: str, today: date | None = None, place: str = "") -> tuple[str | None, bool]:
     """The closing date a posting states, as an ISO date or None, and whether it's firm rather than a floor. Given
     `today`, a date written without a year is read as the one nearest today. That year is a guess, so once the date
-    has gone by it counts as a floor: it never passes on a job by itself."""
+    has gone by it counts as a floor: it never passes on a job by itself. `place`, where the job is, says whether
+    02/04/2027 is 2 April or 4 February, as `day_first` reads it."""
+    by_day: bool | None = None
     for cue in _CUE.finditer(description or ""):
         after = description[cue.end():cue.end() + _CUE_REACH]
         stop = _CUE_STOP.search(after)
         near = after[:stop.start()] if stop else after
-        when, guessed = first_date(near), False
+        if by_day is None:
+            by_day = day_first(description, place)
+        when, guessed = first_date(near, by_day), False
         if not when and today:
             when, guessed = _without_year(near, today), True
         if when:
@@ -239,7 +266,7 @@ def read_notes(folder: Path) -> tuple[str | None, list[str]]:
     return deadline, [whole for _label, whole in blockers]
 
 
-def for_job(description: str, folder: Path | None, today: date, closes_on: str | None = None) -> dict[str, Any]:
+def for_job(description: str, folder: Path | None, today: date, closes_on: str | None = None, place: str = "") -> dict[str, Any]:
     """A job's deadline and the things to settle before applying. Returns deadline (ISO or None), deadline_firm,
     days_to_deadline, blockers as whole sentences, and blocker_labels, the short label of each, keyed by its sentence,
     which a list shows in its place.
@@ -247,10 +274,11 @@ def for_job(description: str, folder: Path | None, today: date, closes_on: str |
     A deadline in the notes wins: it was read from the whole posting, or set by you, where the posting's own words
     are matched by pattern. The posting's is the fallback for a job with no notes yet. Notes that restate the
     posting's floor date without its "at least" don't make it firm, since the posting's own words say it isn't.
-    A closing date you set on the job's panel, `closes_on`, wins over both, and is firm.
+    A closing date you set on the job's panel, `closes_on`, wins over both, and is firm. `place` is where the job is,
+    which says how the posting writes a date in numbers.
     """
     when, firm, blockers = _notes(folder) if folder else (None, True, [])
-    posted, posted_firm = in_posting(description, today)
+    posted, posted_firm = in_posting(description, today, place or "")
     if closes_on:
         when, firm = closes_on, True
     elif not when:

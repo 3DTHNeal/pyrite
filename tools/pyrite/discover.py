@@ -732,7 +732,8 @@ def settle_expired(conn, today: date | None = None) -> list[int]:
     marks = ",".join("?" * len(NOT_SENT))
     passed = []
     for job in conn.execute(f"SELECT * FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL", NOT_SENT).fetchall():
-        info = deadline.for_job(job["description"] or "", ROOT / job["app_folder"] if job["app_folder"] else None, today, job["closes_on"])
+        info = deadline.for_job(job["description"] or "", ROOT / job["app_folder"] if job["app_folder"] else None, today, job["closes_on"],
+                                job["location"] or "")
         if not deadline.expired(info):
             continue
         if conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?",
@@ -745,11 +746,11 @@ def settle_expired(conn, today: date | None = None) -> list[int]:
     return passed
 
 
-def gate(description: str, today: date | None = None) -> str:
+def gate(description: str, today: date | None = None, place: str = "") -> str:
     """Why a posting that passed the filters still isn't worth storing: "expired" when its own firm deadline has gone by,
     or nothing. Only a new posting is held to this. A rescore mustn't drop a job for a date: the sweep passes on those
-    instead, so their record stays."""
-    return "expired" if deadline.expired(deadline.for_job(description, None, today or date.today())) else ""
+    instead, so their record stays. `place` is where the job is, which says how it writes a date in numbers."""
+    return "expired" if deadline.expired(deadline.for_job(description, None, today or date.today(), place=place)) else ""
 
 
 def _ghosted_by_sweep(conn, job_id: int) -> bool:
@@ -1317,7 +1318,7 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline):
     verdict = scoring.evaluate(posting.title, posting.location, posting.workplace, posting.description, cfg, posting.company)
     # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
     # be one too late to apply for.
-    reason = (quality.rejection(posting.title, posting.description) or gate(posting.description)) if verdict.keep else verdict.reason
+    reason = (quality.rejection(posting.title, posting.description) or gate(posting.description, place=posting.location)) if verdict.keep else verdict.reason
     if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason):
         return
     if reason:
