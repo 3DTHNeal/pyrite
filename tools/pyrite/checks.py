@@ -602,12 +602,19 @@ FUSED_NEGATIVE = re.compile(r"\b(?:un|non-?)[a-z]{3,}(?:ed|ible|able)\b|\b(?:few
 NEGATIVE = re.compile(
     r"\b(?:not|no|never|none|nobody|nothing|nowhere|neither|nor|without|cannot|absent|hardly|barely|rarely|seldom|beyond"
     r"|false|untrue|incorrect|wrong|den(?:y|ies|ied|ying))\b"
-    r"|n['’]t\b|\bshort\s+of\b|\bfree\s+of\b|\b(?:under|below|beneath|fewer|less)\s+(?:than\s+)?\d"
+    r"|n['’]t\b|\bshort\s+(?:of|on)\b|\bfree\s+of\b|\b(?:under|below|beneath|fewer|less)\s+(?:than\s+)?\d"
     r"|\b(?:fail(?:s|ed|ing)?|lack(?:s|ed|ing)?|miss(?:es|ed|ing)?|escap(?:e|es|ed|ing)|avoid(?:s|ed|ing)?"
     r"|omit(?:s|ted|ting)?|neglect(?:s|ed|ing)?|refus(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|stop(?:s|ped|ping)?"
     r"|ceas(?:e|es|ed|ing))\b"
     r"|\b(?:un|non)-?[a-z]{3,}(?:ed|ible|able)\b|\b(?:un|non)-[a-z]{3,}|\b(?:ir|im|il|in)[a-z]{3,}(?:ible|able)\b",
     re.I)
+# A word for difficulty, doubt or inexperience before a claim, which a negative turns into praise: "Never had trouble
+# reproducing X", "Not a beginner at X", "No gaps in X", "Not inexperienced in X" (#382). Only before it: in the claim's
+# own words, as in a denied "gap analysis", it's what's claimed.
+DOUBT = re.compile(
+    r"\b(?:troubl(?:e|es|ed|ing)|struggl(?:e|es|ed|ing)|hesita(?:te|tes|ted|ting|tion|nt)|reluctan(?:t|tly|ce)|afraid"
+    r"|fear(?:s|ed|ful)?|sh(?:y|ied|ies|ying)|difficult(?:y|ies)?|hurdles?|newcomers?|beginners?|novices?|rookies?"
+    r"|strangers?|slouch|gaps?|shortages?|(?:in|un)experienced?|unfamiliar(?:ity)?)\b", re.I)
 # Where a sentence starts: after a full stop, a question or exclamation mark, or a line break.
 SENTENCE_BREAK = re.compile(r"[.!?]\s|\n")
 # Where a clause starts, as the assay reads one, but not at a new subject: "Never have I not reproduced X" negates
@@ -616,9 +623,10 @@ DENIAL_CLAUSE = re.compile(r"[;,:()]|\s[-–]\s|—|\b(?:but|however|although|th
                            r"who|where|since|because|then)\b", re.I)
 
 
-def _negatives(text: str, disclaimers: list[str]) -> int:
-    """How many negatives text holds, each counted once however many patterns find it."""
-    spans: list[tuple[int, int]] = [m.span() for m in NEGATIVE.finditer(text)]
+def _negatives(text: str, disclaimers: list[str], before: int = 0) -> int:
+    """How many negatives text holds, each counted once however many patterns find it, with the words for doubt in its
+    first `before` characters, the clause that leads up to a claim."""
+    spans: list[tuple[int, int]] = [m.span() for m in NEGATIVE.finditer(text)] + [m.span() for m in DOUBT.finditer(text, 0, before)]
     for pattern in disclaimers:
         try:
             spans += [m.span() for m in re.finditer(pattern, text, re.I) if m.end() > m.start()]
@@ -650,7 +658,7 @@ def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str]
             before = text[max(0, found.start() - claims.DENIAL_WINDOW):found.start()]
             opening = list(SENTENCE_BREAK.finditer(before))
             clause = DENIAL_CLAUSE.split(before[opening[-1].end() if opening else 0:])[-1]
-            if _negatives(clause + found.group(0), disclaimers or []) >= 2:
+            if _negatives(clause + found.group(0), disclaimers or [], len(clause)) >= 2:
                 twice = True
                 break
         if fused:
@@ -658,7 +666,7 @@ def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str]
                        "comparison such as \"fewer than\", affirms it.")
         elif twice:
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. It's denied with two negatives, as in \"never "
-                       "failed to\" or \"none that weren't\", and two negatives affirm it. Deny it with one plain negative, "
+                       "failed to\", \"none that weren't\" or \"never had trouble\", and two negatives affirm it. Deny it with one plain negative, "
                        "as in \"I have not ...\", or leave it out.")
         else:
             continue

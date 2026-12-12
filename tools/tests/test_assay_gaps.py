@@ -955,6 +955,39 @@ class Denials(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(resume_check(line)[0], [])
 
+    def test_a_negative_before_a_word_for_difficulty_or_inexperience_is_a_claim(self):
+        # Each affirms what facts.md lists as unsupported, as "no stranger to" does (#382).
+        for line in ("- Never had trouble reproducing field failures in simulation.",
+                     "- Never struggled to reproduce field failures in simulation.",
+                     "- Never hesitated to reproduce field failures in simulation.",
+                     "- Not inexperienced in safety certification.",
+                     "- No newcomer to safety certification.",
+                     "- Never short on safety certification experience.",
+                     "- Not a beginner at safety certification.",
+                     "- No gaps in safety certification.",
+                     "- Never had any difficulty reproducing field failures in simulation.",
+                     "- Not a novice at safety certification.",
+                     "- Never shied away from safety certification.",
+                     "- Never afraid of safety certification work.",
+                     "- Not unacquainted with safety certification.",
+                     "- Never reluctant to reproduce field failures in simulation.",
+                     "- No shortage of safety certification experience."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+        errors, _ = resume_check("- Never had trouble reproducing field failures in simulation.")
+        self.assertTrue(any("never had trouble" in error and "one plain negative" in error for error in errors), errors)
+        # One negative still denies, a word that only looks like one included, and so does one before a claim whose own
+        # words are about a gap.
+        cfg = {**CFG, "guard": {**CFG["guard"], "unsupported": CFG["guard"]["unsupported"] + ["gap analys[ie]s"]}}
+        self.assertEqual(resume_check("- I have not led a gap analysis.", cfg=cfg)[0], [])
+        for line in ("- I have not troubleshot field failures in simulation.",
+                     "- I have no safety certification, a gap I am closing.",
+                     "- I have never held a safety certification.",
+                     "- I have not reproduced field failures in simulation."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+
     def test_a_contraction_denies(self):
         # "n't\b" in a TOML basic string is "n't" and a backspace, so a contraction never denied anything (#377).
         for line in ("- I haven't worked under ISO 26262.", "- I didn't hold a safety certification.",
