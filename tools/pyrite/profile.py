@@ -531,15 +531,20 @@ def guide(steps: list[dict[str, Any]], setting_up: bool, finished: bool = False)
     the answer that ended it, so the page can say so once."""
     required = [step for step in steps if step["required"]]
     left = [step["id"] for step in required if step["status"] != "set"]
-    return {"active": setting_up, "finished": finished, "required": len(required), "set": len(required) - len(left),
-            "left": left, "next": left[0] if left else None}
+    # Once ended, it says so, and when, for a while after too, so a page that didn't see the answer that ended it, as
+    # when the last sections were finished in the files, still says setup is done (#374).
+    at = None if setting_up else workspace.setup_finished_at()
+    return {"active": setting_up, "finished": finished or bool(at), "finished_at": at, "required": len(required),
+            "set": len(required) - len(left), "left": left, "next": left[0] if left else None}
 
 
 def progress() -> dict[str, Any] | None:
     """The guided setup's progress for the rail, or None when no setup is going. Reading every section takes a
-    moment, so it's only worked out while a new workspace is being set up."""
+    moment, so it's only worked out while a new workspace is being set up. For a while after it ended, it says only
+    that, and when."""
     if not workspace.setting_up():
-        return None
+        at = workspace.setup_finished_at()
+        return {"active": False, "finished": True, "finished_at": at} if at else None
     found = view()["guide"]
     return found if found["active"] or found["finished"] else None
 
