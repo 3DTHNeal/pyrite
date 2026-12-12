@@ -80,7 +80,7 @@ class PostingDeadline(unittest.TestCase):
         # The same words about something else aren't a closing date.
         for text in ("Our office is open until 6pm. Founded 03/02/2001.", "The project deadline is tight. Founded 03/02/2001.",
                      "Submit your expenses by the 5th. Posted 03/02/2027.", "Store closes: 9pm daily. Founded 03/02/2001.",
-                     "Your visa expiry date: we sponsor. Posted 03/02/2027."):
+                     "Your visa expiry date: we sponsor. Posted 03/02/2027.", "Submitted by HR on 03/02/2027."):
             with self.subTest(text):
                 self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", place="London, UK")[0])
 
@@ -127,7 +127,8 @@ class PostingDeadline(unittest.TestCase):
         for place in ("Lyon, FR", "Utrecht, NL", "Eindhoven, NL", "Rome, IT", "Valencia, ES", "Porto, PT", "Ghent, BE",
                       "Graz, AT", "Milan, IT", "Wien, AT", "Remote - NL", "Remote (FR)", "Hamburg, Germany",
                       "Cologne, Deutschland", "Remote - Germany", "Germany - Remote", "Remote in Spain", "Leeds, UK",
-                      "Stuttgart, DE, Germany", "Utrecht, Netherlands | Remote - EU", "Mexico City, Mexico"):
+                      "Stuttgart, DE, Germany", "Utrecht, Netherlands | Remote - EU", "Mexico City, Mexico",
+                      "Remote - Latin America", "Remote - LATAM"):
             with self.subTest(place):
                 self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-01-05")
         # A code that is a US state's too is the country when the posting pays in that country's money...
@@ -146,7 +147,8 @@ class PostingDeadline(unittest.TestCase):
                             ("Hamburg, DE", f"Pay: $90,000 - $110,000. {closing}"), ("Remote - DE", closing), ("DE", closing),
                             ("Boston, MA", f"€70.000. {closing}"), ("Paris, Texas", closing), ("Toronto, CA", closing),
                             ("Manila, PH", closing), ("Remote - Canada", closing), ("Mexico, MO", closing),
-                            ("Hamburg, DE | Austin, TX", f"€70.000. {closing}")):
+                            ("Hamburg, DE | Austin, TX", f"€70.000. {closing}"), ("Hamburg, DE", f"US$90,000. {closing}"),
+                            ("London, ON", closing), ("Remote - North America", closing)):
             with self.subTest(place):
                 self.assertEqual(deadline.in_posting(text, place=place)[0], "2027-05-01")
         # Without the list, a town is taken at its code's word, as before.

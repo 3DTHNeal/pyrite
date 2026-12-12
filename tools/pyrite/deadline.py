@@ -34,21 +34,24 @@ _DAY_FIRST_MONEY = re.compile(r"[€£]|\b(?:EUR|GBP)\b")
 _MONTH_FIRST_ABROAD = re.compile(r"\b(?:canada|canadian|toronto|vancouver|montreal|ontario|philippines)\b", re.I)
 # A place's country, written as its two-letter code (ISO 3166), as in "Lyon, FR" or "Remote - NL", with UK and EU as
 # boards write them. NA is left out, since a board means North America by it.
-_COUNTRY_CODES = frozenset("""
+_ISO_CODES = """
     AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC
     CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD
     GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH
     KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW
     MX MY MZ NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD
     SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ
-    VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW UK EU""".split())
-# Codes of places that write dates the US way: the US and its territories, Canada, where both ways are common, and the
-# Philippines.
-_MONTH_FIRST_CODES = frozenset({"US", "CA", "PH", "PR", "GU", "VI", "AS", "MP", "UM", "FM", "MH", "PW"})
+    VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW UK EU"""
+_COUNTRY_CODES = frozenset(_ISO_CODES.split())
+# Codes of places that write dates the US way: the US and its territories, Canada and its provinces, where both ways
+# are common, and the Philippines.
+_MONTH_FIRST_CODES = frozenset({"US", "CA", "PH", "PR", "GU", "VI", "AS", "MP", "UM", "FM", "MH", "PW",
+                                "ON", "BC", "QC", "AB", "MB", "SK", "NS", "NB"})
 # A place's country written as its name, in English or its own language. Georgia is left to the state, and a country's
 # name that is also a US town's is read as the country only when no state follows it, as in "Lebanon, PA".
 _COUNTRY_NAME = re.compile(
-    r"\b(?:(?P<month>united states|america|canada|philippines|puerto rico|guam)|albania|algeria|andorra|angola"
+    r"\b(?:latin america|south america|central america|latam|(?P<month>united states|america|canada|philippines"
+    r"|puerto rico|guam)|albania|algeria|andorra|angola"
     r"|argentina|armenia|australia|austria|österreich|azerbaijan|bahrain|bangladesh|belarus|belgium|belgique|belgië"
     r"|bolivia|bosnia|botswana|brazil|brasil|bulgaria|cambodia|cameroon|chile|china|colombia|costa rica|croatia|cyprus"
     r"|czechia|czech republic|denmark|danmark|dominican republic|ecuador|egypt|el salvador|england|estonia|ethiopia"
@@ -72,8 +75,8 @@ _COUNTRY_MONEY = {
     "AR": re.compile(r"\bARS\b"),
     "ID": re.compile(r"\bIDR\b|\bRp\.?\s?\d"),
 }
-# Pay in US dollars: a dollar sign with no country's letters before it, or USD.
-_US_DOLLARS = re.compile(r"(?<![A-Za-z$])\$\s?\d|\bUSD\b")
+# Pay in US dollars: a dollar sign with no other country's letters before it, US$, or USD.
+_US_DOLLARS = re.compile(r"(?:(?<![A-Za-z$])|(?<=\bUS))\$\s?\d|\bUSD\b")
 # "December 1" and "1 December" with no year after them, as a posting near its closing date often writes them.
 _NO_YEAR = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s*20\d\d)"
                       rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}(?!,?\s*20\d\d)", re.I)
@@ -92,7 +95,7 @@ _CUE = re.compile(
     r"|(?:applications?|vacancy|position|role|posting|job)\b[^.\n]{0,20}?\bopen until|accepting applications until"
     r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
     r"|(?:apply|applications?|submit\w*|received)\b[^.\n]{0,40}?no later than"
-    r"|\bsubmit\w*\b[^.\n]{0,50}?\b(?:by|before)\b|must be (?:received|submitted) (?:by|before)"
+    r"|\bsubmit\b[^.\n]{0,50}?\b(?:by|before)\b|must be (?:received|submitted) (?:by|before)|submissions? (?:will )?close"
     r"|posting (?:will )?(?:end|expire)s?",
     re.I | re.M,
 )

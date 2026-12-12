@@ -47,8 +47,9 @@ COMP = re.compile(
     rf"(?i:between)\s+{_DOLLARS}{_FIGURE}{_EACH}\s+and\s+(?:{_DOLLARS})?{_FIGURE}{_PAID}"
     rf"|{_DOLLARS}{_FIGURE}{_EACH}\s*(?:-|–|—|to)\s*(?:{_DOLLARS})?{_FIGURE}{_PAID}"
     # The sign or code after the figures: "60.000 € - 80.000 €", "90,000 - 110,000 EUR". One with a figure just after it
-    # opens the next range, as in "Hours: 30 - 40 $25 - $30", so it trails nothing.
-    rf"|(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0]){_FIGURE}(?:\s?[$€£])?{_EACH}\s*(?:-|–|—|to)\s*{_FIGURE}(?:\s?[$€£]|\s?(?:{pay._CODES})(?![\w-]))(?!\s?\d){_PAID}"
+    # opens the next range, as in "Hours: 30 - 40 $25 - $30", so it trails nothing, unless the first figure has one too.
+    rf"|(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0]){_FIGURE}(?:\s?(?P<mid>[$€£]))?{_EACH}\s*(?:-|–|—|to)\s*{_FIGURE}"
+    rf"(?:\s?[$€£]|\s?(?:{pay._CODES})(?![\w-]))(?(mid)|(?!\s?\d)){_PAID}"
 )
 # The period a range says it's paid by, within the range.
 _PERIOD = re.compile(r"(?i)/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b|\b(?:per|an|a)\s+(?:year|annum|hour|month|week|day)\b"
@@ -73,13 +74,15 @@ _BASE = re.compile(r"\b(?:base|salary|pay|compensation|wage)\b", re.I)
 _BUSINESS = (r"revenue|budgets?|raised|raising|raise|funding|valuation|arr|mrr|gmv|turnover|quotas?|portfolios?|worth"
              r"|book of business|invest(?:ment|ments|ed|ors)|spend(?:ing)?|assets|aum|profits?|p&l|savings|saves?|saved"
              r"|grants?|costs|valued|donors?|donations?|deals?|sales")
-_BUSINESS_BEFORE = re.compile(rf"\b(?:{_BUSINESS.replace('|sales', '')})(?!\w)", re.I)
+# Before a range, "grants" only as a sum, "grants of", since a Grants Manager's pay is labelled with it.
+_GRANTS_OF = r"grants?(?=\s+(?:of|totall?ing|worth|ranging|averaging)\b)"
+_BUSINESS_BEFORE = re.compile(rf"\b(?:{_BUSINESS.replace('|sales', '').replace('grants?', _GRANTS_OF)})(?!\w)", re.I)
 _BUSINESS_AFTER = re.compile(
     rf"^[\s,]*(?:(?:in|of|a|an|the|per|each|every|year|annual|annually|yearly|recurring|total|new|net|gross|usd|eur|gbp|cad|aud)\s+){{0,3}}"
     rf"(?:{_BUSINESS})(?!\w)", re.I)
-# The same named a few words later in the sentence, "in annual cloud spend", but not sales or deals, which pay's
-# commission is often on.
-_BUSINESS_LATER = re.compile(rf"^[\s,]*(?:[^\s.;,]+[\s,]+){{0,4}}?(?:{_BUSINESS.replace('|deals?|sales', '')})(?!\w)", re.I)
+# The same named a few words on, after "in", "of" or "from", as in "in annual cloud spend", but not sales or deals,
+# which pay's commission is often on. "Plus profit sharing" doesn't count.
+_BUSINESS_LATER = re.compile(rf"^[\s,]*(?:in|of|from)\s+(?:[^\s.;,]+\s+){{0,3}}?(?:{_BUSINESS.replace('|deals?|sales', '')})(?!\w)", re.I)
 # A range in millions or billions, "$50 - $100 million" or "$10 - $20M", is never pay, whatever it's for. "M-F", Monday
 # to Friday, isn't millions.
 _MILLIONS = re.compile(
@@ -91,6 +94,9 @@ _PAY_WORDS = re.compile(
     r"|budget(?:ed)? for (?:this|the) (?:role|position|hire|job|opening))\b", re.I)
 # A rate by the hour or the day, which no revenue or budget is written as.
 _RATE = re.compile(r"(?i)/\s*(?:hr|hour|day)\b|\b(?:per|an|a)\s+(?:hour|day)\b|\b(?:hourly|daily)\b")
+# Words that say a range in a sentence is likely the pay, though not enough to outweigh revenue or a budget named with
+# it: "The range for this role is", "We're offering", "Starting at".
+_PAY_HINT = re.compile(r"\b(?:range|hiring|offer\w*|target|expected|starting|for this (?:role|position|job))\b", re.I)
 # A label of a few words before a range, as "Senior:" or "Base pay:", rather than a sentence it sits in.
 _SHORT_LABEL = re.compile(r"\s*(?:[-*•]\s*)?[^\W\d][^:\n]{0,40}:\s*")
 # The words a pay band's label and a title share when they mean the same level.
@@ -331,14 +337,22 @@ def find_comp(text: str, title: str = "") -> str:
             return True
         if clause.strip(" \t-*•"):
             return False
-        above = text[:max(text.rfind("\n", 0, match.start()), 0)].rstrip().rsplit("\n", 1)[-1]
-        return len(above.split()) <= 6 and _PAY_WORDS.search(above) is not None
+        end = text.rfind("\n", 0, match.start())
+        for _ in range(3):  # Past a blank line or two, as a heading's markup leaves them.
+            if end <= 0:
+                return False
+            start = text.rfind("\n", 0, end) + 1
+            above = text[start:end]
+            if above.strip():
+                return len(above.split()) <= 6 and _PAY_WORDS.search(above) is not None
+            end = start - 1
+        return False
 
     def in_prose(label: str) -> bool:
         """Whether a range sits in a sentence, as "You will manage $250,000 - $400,000 in spend", rather than on a line
-        of its own or after a short label."""
+        of its own, after a short label, or after words that hint at pay."""
         clause = re.split(r"[,;.]\s", label)[-1]
-        return bool(clause.strip(" \t-*•")) and not _SHORT_LABEL.fullmatch(clause)
+        return bool(clause.strip(" \t-*•")) and not _SHORT_LABEL.fullmatch(clause) and not _PAY_HINT.search(clause)
 
     def business(match, label: str, words: str) -> bool:
         """Revenue, a budget, spend or funding rather than pay, by the words around it or a size no pay reaches. Words for

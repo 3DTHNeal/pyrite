@@ -388,6 +388,18 @@ class Pay(unittest.TestCase):
         self.assertEqual(sources.find_comp("Compensation\n$120,000 - $140,000 plus quarterly sales commission"),
                          "$120,000 - $140,000")
         self.assertEqual(sources.find_comp("We offer $120,000 - $140,000 depending on experience."), "$120,000 - $140,000")
+        self.assertEqual(sources.find_comp("The US range for this role is $150,000 - $180,000. Canada salary range: CA$140,000 - "
+                                           "CA$160,000"), "$150,000 - $180,000")
+        self.assertEqual(sources.find_comp("Compensation\n\n$120,000 - $140,000 plus quarterly sales commission"),
+                         "$120,000 - $140,000")
+        self.assertEqual(sources.find_comp("Grants Manager: $60,000 - $70,000"), "$60,000 - $70,000")
+        for text in ("$90,000 - $110,000 plus profit sharing", "$120,000 - $140,000 plus equity worth more"):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), text.split(" plus")[0])
+        # A sign after both figures trails them, whatever number comes next.
+        self.assertEqual(sources.find_comp("Gehalt: 60.000 € - 70.000 € 13 Gehälter"), "60.000 € - 70.000 €")
+        self.assertEqual((pay.parse("60.000 € - 70.000 € 13 Gehälter").low, pay.parse("60.000 € - 70.000 € 13 Gehälter").high),
+                         (60000, 70000))
 
     def test_lever_pay_in_another_currency_is_written_in_its_own(self):
         for currency, written in (("eur", "€50,000 - €60,000 EUR per year"), ("GBP", "£50,000 - £60,000 GBP per year"),
