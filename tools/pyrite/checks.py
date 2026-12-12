@@ -1671,13 +1671,14 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "") 
     held = _held_roles(reference)
     roles = _record_roles(reference)
     dates = _record_dates(reference)
+    employed = _employer_dates(reference)
     for row in text.splitlines():
         line = row.strip()
         fields = _role_line(line, set(roles))
         if fields is not None:
             if not any(_comparable(fields) <= role for role in held):
                 errors.append(f"Employer, title or dates differ from your record: {line!r}"
-                              f"{_dates_wrong(line, roles, dates) or ''}")
+                              f"{_dates_wrong(line, roles, dates, employed) or ''}")
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
@@ -1695,7 +1696,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "") 
             continue
         # And the dates it gives that role, however they're written: "since 2017", "2017 onward", "from 2017 to 2026" (#337).
         for sentence in _sentences(line):
-            wrong = _dates_wrong(sentence, roles, dates)
+            wrong = _dates_wrong(sentence, roles, dates, employed)
             if wrong:
                 errors.append(f"Employer, title or dates differ from your record: {sentence.strip()[:160]!r}{wrong}")
     return errors
@@ -1880,10 +1881,25 @@ STATES = dict(zip((
 _PRESENT = r"present|now|current|today"
 ROLE_RANGE = re.compile(rf"(?:({_MONTH})\.?\s+)?({_YEAR})\s*–\s*(?:(?:({_MONTH})\.?\s+)?({_YEAR})|({_PRESENT}))\b", re.I)
 # A start with no end: "since 2017", "from 2017", "2017 onward". "From 2019 on the bench" isn't one.
+# "From 2017 I was ..." opens with one too (#357), and so does a range left open: "2017 –".
 ROLE_SINCE = re.compile(
     rf"\b(?:since|starting(?:\s+in)?)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)"
-    rf"|\bfrom\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)(?=\s*(?:$|[.,;:)]|on\s*(?:$|[.,;:)])|onwards?\b|forward\b))"
-    rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s+(?:onwards?|forward|on(?=\s*(?:$|[.,;:)])))", re.I)
+    rf"|\bfrom\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)(?=\s*(?:$|[.,;:)]|on\s*(?:$|[.,;:)])|onwards?\b|forward\b"
+    rf"|(?-i:I|[Ww]e)\b))"
+    rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s+(?:onwards?|forward|on(?=\s*(?:$|[.,;:)])))"
+    rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s*[–—‐‑-](?=\s*(?:$|[.,;:)]))", re.I)
+# A point in a role: "in 2023", "during Mar 2024". With a word for starting, "became ... in 2023" or "joined ... in
+# 2017", it's when the role began; otherwise the role has to have been held then (#357).
+ROLE_IN = re.compile(rf"\b(?:in|during)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*[–—‐‑-])", re.I)
+STARTS = {"joined", "join", "joining", "joins", "became", "become", "becoming", "promoted", "appointed", "named", "hired",
+          "started", "start", "starting", "began", "begun", "rose", "moved", "stepped", "made", "took", "elevated"}
+# Words that say only when, before a year: "since early 2017", "since mid-2017", "since the start of 2017". A role's
+# dates read with them left out, as the year alone.
+DATE_QUALIFIER = re.compile(r"\b(?:early|mid|late|spring|summer|fall|autumn|winter|the\s+(?:start|beginning|end|middle|"
+                            rf"close|turn)\s+of)[\s-]+(?=(?:{_MONTH}\s+)?{_YEAR}\b)", re.I)
+# A title and an employer joined as one role: "Principal Firmware Engineer at Northbridge Robotics", "Northbridge
+# Robotics, Principal Firmware Engineer", "joined Northbridge Robotics in 2017 as Senior Firmware Engineer".
+ROLE_JOIN = re.compile(r"[\s,()|·•—–-]*(?:(?:at|with|for|as|of|in|from|since|during)\b[\s,()|·•—–-]*)*")
 
 
 # How far from a role's title or employer, in characters, a date can stand and still be that role's.
@@ -1927,10 +1943,52 @@ def _same_date(month: str | None, year: str, record_month: str | None, record_ye
     return year == record_year and (not month or not record_month or month[:3].lower() == record_month[:3].lower())
 
 
-def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list[tuple[str, tuple[str, ...], str]]) -> str | None:
+def _employer_dates(reference: str) -> dict[str, str]:
+    """Each employer on record, as its heading names it in lowercase, with its own dates as the heading writes them."""
+    found: dict[str, str] = {}
+    for row in reference.splitlines():
+        line = row.strip()
+        if line.startswith("### "):
+            parts = _role_parts(line)
+            when = next((part for part in parts if ROLE_RANGE.fullmatch(part)), None)
+            if parts and when:
+                found.setdefault(parts[0].lower(), when)
+    return found
+
+
+def _within(month: str | None, year: str, record: re.Match[str]) -> bool:
+    """Whether a point in time, its month optional, falls within a range on record."""
+    start_month, start_year, end_month, end_year, ongoing = record.groups()
+    months = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+    def at(m: str | None, y: str, default: int) -> tuple[int, int]:
+        return int(y), months.get((m or "")[:3].lower(), default) if m else default
+    point_low, point_high = at(month, year, 1), at(month, year, 12)
+    return at(start_month, start_year, 1) <= point_high and (bool(ongoing) or point_low <= at(end_month, end_year or "", 12))
+
+
+def _date_wrong(found: re.Match[str], kind: str, record: re.Match[str], starts: bool) -> bool:
+    """Whether a date a line gives disagrees with a range on record: a range has to be it, a start has to be its start,
+    and a point within it, or its start where a word for starting governs it."""
+    start_month, start_year, end_month, end_year, ongoing = record.groups()
+    if kind == "range":
+        month, year, to_month, to_year, now = found.groups()
+        end_right = (bool(now) and bool(ongoing)) if now or ongoing else _same_date(to_month, to_year, end_month, end_year or "")
+        return not (_same_date(month, year, start_month, start_year) and end_right)
+    if kind == "since":
+        month, year = next((found.group(i), found.group(i + 1)) for i in range(1, found.re.groups, 2) if found.group(i + 1))
+        return not _same_date(month, year, start_month, start_year)
+    month, year = found.group(1), found.group(2)
+    return not _same_date(month, year, start_month, start_year) if starts else not _within(month, year, record)
+
+
+def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list[tuple[str, tuple[str, ...], str]],
+                 employer_dates: dict[str, str] | None = None) -> str | None:
     """What's wrong with the dates a line gives the one role it names, as the end of a sentence saying so, or None.
     The role is the title the line names at the employer named nearest it, or with no employer named, the one role on
-    record with that title. A line naming two titles, or a title more than one role fits, isn't read for dates."""
+    record with that title. A line naming two titles, or a title more than one role fits, isn't read for dates.
+    A date beside the employer that the sentence doesn't join to the title, as in "I have been at Northbridge Robotics
+    since 2017, most recently as ...", is the employer's, held to its heading in `employer_dates` (#357)."""
     every = {key for keys in roles.values() for key in keys}
     # A title is found once by its capitals and again by its rank, so each is counted once.
     named = list(dict.fromkeys((key, near) for _phrase, key, near in _paired(line, roles) if _held(key, every)))
@@ -1945,34 +2003,72 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     record = ROLE_RANGE.fullmatch(when)
     if record is None:
         return None
-    start_month, start_year, end_month, end_year, ongoing = record.groups()
-    text = _role_text(line)
+    text = DATE_QUALIFIER.sub("", _role_text(line))
+    text = re.sub(rf"\bbetween\s+((?:{_MONTH}\.?\s+)?{_YEAR})\s+and\s+(?=(?:{_MONTH}\.?\s+)?{_YEAR}\b)", r"\1–", text, flags=re.I)
+    text = re.sub(r"\s*–\s*the\s+present\b|\s+to\s+(?:the\s+present|date)\b", "–present", text, flags=re.I)
     title = next(phrase for phrase, key_, _near in _paired(line, roles) if key_ == key)
     # A date gives this role only when it stands beside it, by its title or employer, and no nearer another employer:
     # "..., after Lakeshore Instruments from 2012 to 2017" and "firmware my old team wrote 2012 – 2017" give it none.
     others = [m for other in roles if other != employer for m in _employer_named(other, list(roles)).finditer(text)]
     own = list(re.finditer(r"\W+".join(re.escape(word) for word in title.split()), text, re.I))
-    if near is not None:
-        own += list(_employer_named(employer, list(roles)).finditer(text))
+    at = list(_employer_named(employer, list(roles)).finditer(text)) if near is not None else []
+    found_dates = sorted([(m, "range") for m in ROLE_RANGE.finditer(text)] + [(m, "since") for m in ROLE_SINCE.finditer(text)]
+                         + [(m, "in") for m in ROLE_IN.finditer(text)], key=lambda item: (item[0].start(), -item[0].end()))
+    kept: list[tuple[re.Match[str], str]] = []
+    for found, kind in found_dates:
+        if not any(found.start() < other.end() and other.start() < found.end() for other, _kind in kept):
+            kept.append((found, kind))
+    undated = text
+    for found, _kind in kept:
+        undated = undated[:found.start()] + " " * (found.end() - found.start()) + undated[found.end():]
 
-    def ours(found: re.Match[str]) -> bool:
-        apart = lambda m: max(m.start() - found.end(), found.start() - m.end(), 0)
-        closest = min(map(apart, own), default=ROLE_DATE_REACH + 1)
-        return closest <= ROLE_DATE_REACH and (not others or closest <= min(map(apart, others)))
-    wrong = []
-    for found in (found for found in ROLE_RANGE.finditer(text) if ours(found)):
-        month, year, to_month, to_year, now = found.groups()
-        end_right = (bool(now) and bool(ongoing)) if now or ongoing else _same_date(to_month, to_year, end_month, end_year or "")
-        if not (_same_date(month, year, start_month, start_year) and end_right):
+    def apart(found: re.Match[str], m: re.Match[str]) -> int:
+        return max(m.start() - found.end(), found.start() - m.end(), 0)
+
+    def joined() -> bool:
+        """Whether the sentence joins the title to the employer as one role, with only dates between them."""
+        return any(ROLE_JOIN.fullmatch(undated[min(t.end(), e.end()):max(t.start(), e.start())]) for t in own for e in at)
+
+    def whose(found: re.Match[str]) -> str | None:
+        """'role' for a date this role's, 'employer' for one its employer's, or None for one about something else."""
+        by_title = min((apart(found, m) for m in own), default=ROLE_DATE_REACH + 1)
+        by_employer = min((apart(found, m) for m in at), default=ROLE_DATE_REACH + 1)
+        closest = min(by_title, by_employer)
+        if closest > ROLE_DATE_REACH or (others and closest > min(apart(found, m) for m in others)):
+            return None
+        if by_employer < by_title and not joined():
+            return "employer"
+        # "..., where I have worked since 2017" is about the place the clause names.
+        if by_employer < by_title and any(re.search(r"\bwhere\b", text[min(e.end(), found.end()):max(e.start(), found.start())], re.I)
+                                          for e in at):
+            return "employer"
+        return "role"
+
+    def clause(found: re.Match[str]) -> str:
+        start = max([0] + [m.end() for m in re.finditer(r"[,;:(]|\band\b", text[:found.start()])])
+        end = min([len(text)] + [found.end() + m.start() for m in re.finditer(r"[,;:)]|\band\b", text[found.end():])])
+        return text[start:end]
+
+    wrong, against = [], set()
+    employed = (employer_dates or {}).get(employer)
+    for found, kind in kept:
+        owner = whose(found)
+        if owner is None:
+            continue
+        span = when if owner == "role" else employed
+        held = ROLE_RANGE.fullmatch(span) if span else None
+        if held is None:
+            continue
+        starts = kind == "in" and any(word.lower() in STARTS for word in re.findall(r"[A-Za-z]+", clause(found)))
+        if _date_wrong(found, kind, held, starts):
             wrong.append(found.group(0))
-    for found in (found for found in ROLE_SINCE.finditer(text) if ours(found)):
-        month, year = next((found.group(i), found.group(i + 1)) for i in (1, 3, 5) if found.group(i + 1))
-        if not _same_date(month, year, start_month, start_year):
-            wrong.append(found.group(0))
+            against.add(owner)
     if not wrong:
         return None
-    return (f" gives {', '.join(repr(' '.join(w.replace('–', ' – ').split())) for w in wrong)} for {title} at {employer.title()}, which your "
-            f"record has as {when.replace('–', ' – ')}.")
+    said = ", ".join(repr(" ".join(w.replace("–", " – ").split())) for w in wrong)
+    if against == {"employer"} and employed:
+        return f" gives {said} for {employer.title()}, which your record has as {employed.replace('–', ' – ')}."
+    return f" gives {said} for {title} at {employer.title()}, which your record has as {when.replace('–', ' – ')}."
 
 
 def _employers(doc: str) -> dict[str, str | None]:

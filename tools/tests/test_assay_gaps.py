@@ -525,6 +525,63 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.resume_errors(line), [])
                 self.assertEqual(self.letter_errors(line), [])
 
+    # The employer's own dates beside a role named in the same sentence, true of Northbridge from Jun 2017 (#357).
+    EMPLOYER_DATES = (
+        "I have been at Northbridge Robotics since 2017, most recently as Principal Firmware Engineer.",
+        "At Northbridge Robotics since 2017, I became Principal Firmware Engineer in 2023.",
+        "Principal Firmware Engineer at Northbridge Robotics, where I have worked since 2017.",
+        "From 2017 to 2026 I worked at Northbridge Robotics, finishing as Principal Firmware Engineer.",
+        "At Northbridge Robotics (Jun 2017 – Oct 2026) I rose to Principal Firmware Engineer.",
+        "I joined Northbridge Robotics in 2017 and became Principal Firmware Engineer in 2023.",
+    )
+    # Role dates that are right, however the sentence puts them.
+    MORE_RIGHT_DATES = (
+        "I became Principal Firmware Engineer at Northbridge Robotics in 2023.",
+        "In 2017 I joined Northbridge Robotics as Senior Firmware Engineer.",
+        "I joined Northbridge Robotics in 2017 as Senior Firmware Engineer.",
+        "I was Principal Firmware Engineer at Northbridge Robotics between 2023 and 2026.",
+        "Principal Firmware Engineer at Northbridge Robotics since early 2023.",
+        "Principal Firmware Engineer, Northbridge Robotics, 2023 –",
+        "As Principal Firmware Engineer in 2023, I led the firmware team.",
+        "From 2023 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "As Principal Firmware Engineer at Northbridge Robotics, I led the firmware team in 2023 and 2026.",
+    )
+    # Principal Firmware Engineer is held only from Jan 2023, in sentences that put the date before the title, give
+    # one year with "in", "between", a part of the year, "to the present" or an open dash.
+    MORE_WRONG_DATES = (
+        "In 2017 I joined Northbridge Robotics as Principal Firmware Engineer.",
+        "I became Principal Firmware Engineer at Northbridge Robotics in 2017.",
+        "I was Principal Firmware Engineer at Northbridge Robotics between 2017 and 2026.",
+        "Principal Firmware Engineer at Northbridge Robotics since early 2017.",
+        "Principal Firmware Engineer at Northbridge Robotics since mid-2017.",
+        "Principal Firmware Engineer at Northbridge Robotics since the start of 2017.",
+        "Principal Firmware Engineer, Northbridge Robotics, Jun 2017 to the present",
+        # The role ended in Oct 2026, so it isn't held to the present.
+        "Principal Firmware Engineer, Northbridge Robotics, Jan 2023 to the present",
+        "Principal Firmware Engineer, Northbridge Robotics, 2017 –",
+        "In 2017 I became Principal Firmware Engineer at Northbridge Robotics.",
+        "From 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "I joined Northbridge Robotics in 2017 as Principal Firmware Engineer.",
+        "- Joined Northbridge Robotics in 2017 as Principal Firmware Engineer.",
+        "In 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        # The employer's dates are held to its own heading.
+        "I have been at Northbridge Robotics since 2012, most recently as Principal Firmware Engineer.",
+    )
+
+    def test_a_roles_dates_in_a_sentence_are_held_to_the_record(self):
+        for line in self.MORE_WRONG_DATES:
+            with self.subTest(line):
+                for errors in (self.resume_errors(line), self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.EMPLOYER_DATES + self.MORE_RIGHT_DATES:
+            with self.subTest(line):
+                self.assertEqual(self.resume_errors(line), [])
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
+    def answer_errors(self, line):
+        return checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)[0]
+
     def test_a_letter_names_no_title_at_an_employer_that_didnt_give_it(self):
         # The job's own title may be named anywhere in a letter, but not as held at a past employer, and no title is
         # held at the company applied to or at an employer the record doesn't have (#324).
