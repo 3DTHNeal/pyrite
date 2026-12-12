@@ -287,6 +287,17 @@ def roles_summary(tracks: list[str]) -> str:
     return f"{util.plural(len(tracks), 'role type')}: {' · '.join(tracks[:3])}{'…' if len(tracks) > 3 else ''}"
 
 
+def _off_limits_count(facts: str, kind: str, patterns: Any) -> int:
+    """How many things Off limits lists under one of its lists, never or nottrue: the lines under its section of
+    facts.md, which a pattern only stands behind, or with none, the patterns under [guard] (#373)."""
+    from .sections.offlimits import _excluded
+
+    doc = factsdoc.Doc(facts)
+    section = _excluded(doc, kind)
+    lines = len(doc.items(section)) if section else 0
+    return lines or (len(patterns) if isinstance(patterns, list) else 0)
+
+
 def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: list[dict[str, Any]],
                found: dict[str, Any] | None = None) -> dict[str, tuple[bool, str]]:
     """Each section's one-line summary, and whether it's set at all."""
@@ -297,7 +308,8 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     facts = sum(1 for section in sections if section["kind"] == "facts" for item in section["items"] if item["level"] == 0)
     themes = sum(1 for section in sections if section["kind"] == "facts" and section["items"])
     guard = cfg.get("guard", {})
-    never, not_done = len(guard.get("forbidden", [])), len(guard.get("unsupported", []))
+    never, not_done = (_off_limits_count(texts["facts"], kind, guard.get(key, []))
+                       for kind, key in (("never", "forbidden"), ("nottrue", "unsupported")))
     terms = len(_terms(texts["terms"]))
     # Every draft's headings are checked against heading_source, which needn't be profile/resume.md.
     heading = str(guard.get("heading_source", "") or "")
