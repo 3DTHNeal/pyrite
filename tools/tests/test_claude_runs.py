@@ -1484,6 +1484,55 @@ class RunsYouStart(Base):
         self.assertEqual(self.state(tasks.SWEEP)["state"], "done")
 
 
+class WorkersOutliveTheDashboard340(unittest.TestCase):
+    """Under systemd, a worker the dashboard starts goes in a scope of its own, outside the dashboard unit's control
+    group, so restarting the unit or a crash of the dashboard doesn't end a run halfway (#340). Linux only."""
+
+    def setUp(self):
+        claude_code._scope.cache_clear()
+        self.addCleanup(claude_code._scope.cache_clear)
+
+    def spawn(self, *, platform="linux", supervised=True, found="/usr/bin/systemd-run", probe=0):
+        with mock.patch.object(claude_code.sys, "platform", platform), \
+                mock.patch.object(claude_code.launch, "supervised", return_value=supervised), \
+                mock.patch.object(claude_code.shutil, "which", return_value=found), \
+                mock.patch.object(claude_code.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], probe, "", "")) as run, \
+                mock.patch.object(claude_code.subprocess, "Popen") as popen:
+            claude_code.spawn_worker("task", 7, cwd=Path("."))
+        return popen.call_args.args[0], run
+
+    def test_under_systemd_a_worker_goes_in_a_scope_of_its_own(self):
+        argv, probe = self.spawn()
+        self.assertEqual(argv[:5], ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect"])
+        self.assertEqual(argv[argv.index("--") + 1:][-3:], ["task", "7", "--worker"])
+        self.assertEqual(argv[argv.index("--") + 1], sys.executable)
+        probe.assert_called_once()
+        # Asked once: the next worker doesn't try systemd-run again first.
+        self.assertEqual(self.spawn()[1].call_count, 0)
+
+    def test_a_scope_systemd_cant_make_falls_back_to_a_plain_worker(self):
+        # As where the user manager doesn't answer, or an older systemd-run doesn't know --collect.
+        argv, probe = self.spawn(probe=1)
+        self.assertEqual(argv[0], sys.executable)
+        probe.assert_called_once()
+        for trouble in (OSError("gone"), subprocess.TimeoutExpired("systemd-run", 10)):
+            claude_code._scope.cache_clear()
+            with self.subTest(trouble=trouble), mock.patch.object(claude_code.sys, "platform", "linux"), \
+                    mock.patch.object(claude_code.launch, "supervised", return_value=True), \
+                    mock.patch.object(claude_code.shutil, "which", return_value="/usr/bin/systemd-run"), \
+                    mock.patch.object(claude_code.subprocess, "run", side_effect=trouble):
+                self.assertEqual(claude_code._scope(), ())
+
+    def test_elsewhere_a_worker_starts_as_before_without_asking_systemd(self):
+        for kwargs in ({"supervised": False}, {"platform": "win32"}, {"platform": "darwin"}, {"found": None}):
+            with self.subTest(**kwargs):
+                claude_code._scope.cache_clear()
+                argv, probe = self.spawn(**kwargs)
+                self.assertEqual(argv[0], sys.executable)
+                probe.assert_not_called()
+
+
 class TheScheduledRun(Base):
     """`pyrite run`, as the daily run's timer starts it: it waits for the pan or a tailoring batch, and a run that can't
     start says why on the dashboard (#289)."""

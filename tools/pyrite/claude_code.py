@@ -6,6 +6,7 @@ and hand back what they wrote in their closing message for the code to save. Tai
 Edit, with rules that let it edit only the application's own drafts and never read or change the private
 parts of the workspace.
 """
+import functools
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import launch
 from .store import CODE_ROOT, get_job, log_event, now
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -454,10 +456,35 @@ def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -
     return found
 
 
+@functools.cache
+def _scope() -> tuple[str, ...]:
+    """What starts a worker in a systemd scope of its own, or nothing. A dashboard the pyrite-dashboard unit runs is in
+    that unit's control group, and so is any process it starts plainly, so restarting the unit, or the dashboard
+    crashing, would end a run halfway (#340). In a scope it's apart from the unit, as a run started from a terminal is.
+    Only on Linux under systemd, and only once systemd-run has shown it can make one here, as it can't where the user's
+    systemd doesn't answer: elsewhere, nothing, and the worker starts as it always has. Asked once a process."""
+    if not sys.platform.startswith("linux") or not launch.supervised():
+        return ()
+    tool = shutil.which("systemd-run")
+    if not tool:
+        return ()
+    scope = (tool, "--user", "--scope", "--quiet", "--collect", "--")
+    try:
+        tried = subprocess.run([*scope, sys.executable, "-c", ""], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    return scope if tried.returncode == 0 else ()
+
+
+def detached(argv: list[str]) -> list[str]:
+    """A worker's command, in a scope of its own under systemd, so it outlives the dashboard that starts it."""
+    return [*_scope(), *argv]
+
+
 def spawn_worker(*argv: object, cwd: Path) -> None:
     """`pyrite <argv> --worker` in its own process, so restarting the dashboard doesn't kill a run halfway through."""
     subprocess.Popen(
-        [sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *map(str, argv), "--worker"],
+        detached([sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *map(str, argv), "--worker"]),
         cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=NO_WINDOW | NEW_GROUP,
     )

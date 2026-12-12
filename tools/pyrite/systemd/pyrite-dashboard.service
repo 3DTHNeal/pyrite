@@ -10,7 +10,8 @@ ExecStart=%h/pyrite/.venv/bin/python tools/pyrite.py serve
 Restart=on-failure
 RestartSec=5
 # Update, Put back and setup restart the dashboard in its own process, so it stays this unit's: stopping the unit
-# stops it, and a port still held makes it stop with an error that Restart= tries again.
+# stops it, and a port still held makes it stop with an error that Restart= tries again. A run started from the
+# dashboard goes in a systemd scope of its own, so restarting or stopping this unit doesn't end it halfway.
 
 [Install]
 WantedBy=default.target
