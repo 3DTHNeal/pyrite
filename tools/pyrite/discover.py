@@ -61,6 +61,9 @@ CLOSED_BY_SWEEP = ("new", "shortlisted", "needs_fix")
 # When pans began judging places by name alone because the Census list that measures miles from home was missing. The
 # postings they left out for their place are judged again once it's here.
 PLACES_MISSING_SINCE = "places_missing_since"
+# The settings the postings left out for their title or place were last judged with (score.settings_key). Once they
+# change, as a save on the Profile tab changes them, the next pan reads again the ones the filters would now let in.
+LEFT_OUT_SETTINGS = "left_out_settings"
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
 # "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours.
@@ -579,6 +582,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         if fresh:
             conn.execute("DELETE FROM rejected")
         _places_measured(conn, unmeasured, started)
+        read_again = _let_in_again(conn, cfg)
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
         rescored = rescore_if_outdated(conn, cfg)
@@ -616,6 +620,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             stats["rescored"] = rescored
         if unmeasured:
             stats["unmeasured"] = unmeasured
+        if read_again:
+            stats["read_again"] = read_again
 
         # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
         # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
@@ -683,6 +689,27 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         except sqlite3.Error:
             pass  # The database itself is the trouble: the row goes stale as before.
         raise
+
+
+def _let_in_again(conn, cfg: dict[str, Any]) -> int:
+    """Forget each posting left out for its title or place that the filters would let in now, once the settings have
+    changed since what was left out was last judged, so this pan reads it again as it would a new one, and returns how
+    many. A pan otherwise passes over a posting it left out before, so a wider filter would never bring one back.
+
+    It judges as a board check does before it reads a whole posting, from the title and place kept with each, as
+    Profile's preview of what a change lets in does. A posting left out before Pyrite kept those can't be judged, so
+    it stays left out. A workspace that never recorded the settings judges them all once."""
+    key = scoring.settings_key(cfg)
+    if get_meta(conn, LEFT_OUT_SETTINGS) == key:
+        return 0
+    judged = _gate_cfg(cfg)
+    gone = [(row["source_key"], row["source_id"]) for row in conn.execute(
+        "SELECT source_key, source_id, company, title, location, workplace FROM rejected "
+        "WHERE reason IN ('title', 'location') AND title IS NOT NULL").fetchall()
+        if _is_candidate(row["title"] or "", row["location"] or "", judged, row["workplace"] or "", row["company"] or "")]
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
+    set_meta(conn, LEFT_OUT_SETTINGS, key)
+    return len(gone)
 
 
 def _pan_copy(pan: dict[str, Any]) -> dict[str, Any]:
@@ -883,7 +910,8 @@ def left_out_sample(conn, reason: str, cfg: dict[str, Any], before: dict[str, An
     out for what only the whole posting says, such as its industry. Only rows that kept their title count: a check
     before this was built kept none.
 
-    It says what a change would bring back. It doesn't bring them back: `pyrite discover --fresh` does that."""
+    It says what a change would bring back. It doesn't bring them back: the next pan after the change is saved does
+    that (_let_in_again)."""
     after, was = _gate_cfg(cfg), _gate_cfg(before) if before is not None else None
     since = (datetime.now(UTC) - timedelta(days=LEFT_OUT_DAYS)).isoformat(timespec="seconds")
     rows = conn.execute("SELECT company, title, location, workplace FROM rejected WHERE reason = ? AND title IS NOT NULL "

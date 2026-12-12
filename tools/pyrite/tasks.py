@@ -336,6 +336,9 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     out = stats.get("left_out") or {}
     if out:
         said += f" Your filters leave out {sum(out.values()):,} of them: {words.left_out(out)}."
+    if stats.get("read_again"):
+        count = stats["read_again"]
+        said += f" {words.plural(count, 'posting')} left out before {'was' if count == 1 else 'were'} read again, as your filters changed."
     if stats.get("rescored"):
         said += " " + discover.rescore_summary(stats["rescored"])
     progress(conn, task_id, "Checking mail for replies")

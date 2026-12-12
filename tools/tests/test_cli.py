@@ -256,6 +256,9 @@ class Words(unittest.TestCase):
         # On the first pan the two are the same, so it's said once.
         first = {**stats, "rejected": {"title": 588, "location": 80}}
         self.assertEqual(len(words.discover(first, []).splitlines()), 1)
+        # A pan after a filter was widened reads again what it now lets in (#334).
+        self.assertIn("3 postings left out before were read again, as your filters changed.",
+                      words.discover({**stats, "read_again": 3}, []).splitlines())
 
     def test_rescore_names_what_it_dropped_and_counts_what_it_held(self):
         removed = ["Acme: Lead\x1b[2J (scam)"] + [f"Acme: Role {n} (title)" for n in range(1, 12)]

@@ -459,6 +459,8 @@ function renderSweep() {
     parts.push(`Boards checked ${ago(run.finished_at)}: ${run.stats.postings.toLocaleString()} postings read across ${plural(run.stats.sources, "source")}, ${run.stats.new} new${reposted}.`);
     // "0 new" reads the same on a quiet day as when every title misses the role types, so what the filters leave out is said with why.
     if (run.left_out) parts.push(`Your filters leave out ${run.left_out.toLocaleString()} of them: ${run.left_out_why}.`);
+    // A save that widened a filter brings back what it now lets in, which this check read again.
+    if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
     // A sweep after an update that changed scoring rescores prospects first. What it dropped is named, as nothing else of it is left.
     const r = run.stats.rescored;
     if (r) parts.push(`Scoring changed, so ${plural(r.kept, "prospect")} got new scores${r.dropped ? ` and ${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} dropped: ${r.removed.join("; ")}` : ""}.`);

@@ -431,6 +431,44 @@ class Discovery(Base):
         self.assertEqual([(row["title"], row["location"]) for row in found["let_in"]],
                          [("Principal Firmware Engineer", "Berlin, Germany")])
 
+    def test_widening_a_filter_brings_back_the_postings_it_now_lets_in(self):
+        # #334: a save on the Profile tab that lets in what a check left out needs no `discover --fresh`: the next
+        # check reads those postings again, and only those.
+        berlin = "firmware embedded c++ python robot hardware for the Berlin office"
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener"), self.posting("3", location="Berlin, Germany", desc=berlin),
+                         self.posting("4", title="Pastry Chef", location="Berlin, Germany")])
+        self.sweep()
+        self.clock.advance()
+        again = self.sweep()  # Nothing changed, so nothing left out is read again.
+        self.assertEqual((again["new"], again.get("read_again", 0)), (0, 0))
+        self.clock.advance()
+        self.cfg = {**self.cfg, "location": {**self.cfg["location"], "places": ["Berlin, Germany"]}}
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["read_again"]), (1, 1))
+        self.assertEqual(self.conn.execute("SELECT location FROM jobs WHERE source_id = '3'").fetchone()[0], "Berlin, Germany")
+        self.assertEqual(sorted(r[0] for r in self.conn.execute("SELECT source_id FROM rejected")), ["2", "4"])
+        self.clock.advance()
+        self.assertEqual(self.sweep().get("read_again", 0), 0)  # Once only.
+        # The dashboard's line for the check says so.
+        self.clock.advance()
+        self.cfg = {**self.cfg, "track": [*self.cfg["track"], {"name": "Gardens", "titles": ["gardener"]}]}
+        task = tasks.begin(self.conn, tasks.SWEEP)
+        with mock.patch.object(tasks.mail, "check", return_value={}), mock.patch.object(tasks.mail, "summary", return_value=""), \
+                mock.patch.object(tasks.notices, "mail_found"), mock.patch.object(tasks.notices, "closing"):
+            said = tasks._sweep(self.conn, self.cfg, task)
+        self.assertIn("1 posting left out before was read again, as your filters changed", said)
+
+    def test_a_posting_left_out_before_this_version_is_judged_once_by_the_settings_now(self):
+        # A workspace that ran a version which didn't record what its left-out postings were judged with, as one whose
+        # Census list was missing then and is here now (#333).
+        stub_feed(None, [self.posting("3", location="Berlin, Germany")])
+        self.sweep()
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (discover.LEFT_OUT_SETTINGS,))
+        self.conn.commit()
+        self.cfg = {**self.cfg, "location": {**self.cfg["location"], "places": ["Berlin, Germany"]}}
+        self.clock.advance()
+        self.assertEqual(self.sweep()["new"], 1)
+
     def test_a_posting_still_listed_counts_however_long_ago_it_was_first_left_out(self):
         stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
         self.sweep()
@@ -551,6 +589,18 @@ class WithoutThePlacesList(Discovery):
         stats = self.sweep()
         self.assertEqual(stats["new"], 1)
         self.assertEqual(self.conn.execute("SELECT location_kind FROM jobs").fetchone()[0], "local")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
+
+    def test_a_nearby_posting_left_out_by_an_older_version_is_judged_again_once_the_list_arrives(self):
+        # #333: an older version kept no record of when the list went missing, nor what anything was judged with.
+        stub_feed(None, [self.near()])
+        with self.missing():
+            self.sweep()
+        for key in (discover.PLACES_MISSING_SINCE, discover.LEFT_OUT_SETTINGS):
+            self.conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+        self.conn.commit()
+        self.clock.advance()
+        self.assertEqual(self.sweep()["new"], 1)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
 
     def test_a_rescore_without_the_list_keeps_the_nearby_prospects_it_cannot_measure(self):

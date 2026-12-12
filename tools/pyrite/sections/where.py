@@ -328,7 +328,8 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
         notes.append("Prospects already found keep their place and score until they're scored again: by Rescore now "
                      "under Your prospects once you've saved, or else by the next pan, before it reads the boards. Either "
                      "drops the ones that no longer pass, unless you've acted on them, as `pyrite rescore` does. "
-                     "`pyrite discover --fresh` gives postings dropped before another look.")
+                     "The next check of the boards also reads again the postings left out before that these settings "
+                     "let in.")
     notes += _where_remote_notes(after)
     # Named when the edit changes which onsite places count, so a change to remote roles or the area doesn't repeat it.
     onsite_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_relocation", "home",
