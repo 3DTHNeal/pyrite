@@ -26,6 +26,21 @@ class Basics(support.ProfileSection):
         self.assertEqual((config["candidate"]["name"], config["documents"]["paper"]), ("Alex Q. Rivera", "a4"))
         self.assertEqual(result["code"], [])
 
+    def test_a_name_change_names_the_drafts_that_still_open_with_the_old_name(self):
+        # Check again doesn't change a draft, so one that opens with the old name can't pass until it's edited or
+        # drafted again, and saving says so (#364). A draft that's been sent is a record, and isn't named.
+        for folder in ("2026-11-draft", "2026-11-sent"):
+            (self.root / "applications" / folder).mkdir(parents=True)
+            shutil.copy(self.root / "profile" / "resume.md", self.root / "applications" / folder / "resume.md")
+        (self.root / "applications" / "2026-11-sent" / "sent").mkdir()
+        (self.root / "applications" / "2026-11-sent" / "sent" / "resume.md").write_text("# Alex Rivera\n", encoding="utf-8")
+        result = self.draft("basics", {"name": "Alex Q. Rivera"})
+        note = next((note for note in result["notes"] if "2026-11-draft" in note), None)
+        self.assertIsNotNone(note, result["notes"])
+        self.assertIn("“# Alex Rivera”", note)
+        self.assertIn("Check again", note)
+        self.assertFalse([note for note in result["notes"] if "2026-11-sent" in note], result["notes"])
+
     def test_the_contact_line_is_split_into_parts_by_kind(self):
         kinds = [p["kind"] for p in self.view["contact_parts"]["parts"]]
         self.assertEqual(kinds, ["place", "phone", "email", "link"])

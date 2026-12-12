@@ -245,11 +245,13 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
                 print(built, file=sys.stderr)
         except subprocess.CalledProcessError as err:
             report["ok"] = False
+            report.pop("superseded", None)  # Nothing was built, so nothing was put aside.
             # The end, where the builder says what went wrong: a traceback's first lines say only where it started.
             said = (err.stderr or err.stdout or "").strip()
             report["errors"].append(f"Build failed: {said if len(said) <= 300 else '...' + said[-300:]}")
         except subprocess.TimeoutExpired:
             report["ok"] = False
+            report.pop("superseded", None)
             report["errors"].append(f"Build failed: making the documents took over {BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
         else:
             moved = _put_aside(folder, report.get("superseded") or [], (f"{prefix}_Resume_{token}", f"{prefix}_Cover_Letter_{token}"))

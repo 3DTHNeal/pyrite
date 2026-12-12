@@ -102,8 +102,34 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
     if name != old_name and heading and not _written(heading):
         notes.append(f"Your master resume, {heading}, opens with your name. This section doesn't change it, so change "
                      f"“# {old_name}” there too.")
+    if name != old_name and old_name:
+        stale = _opening_with(f"# {old_name}")
+        if stale:
+            notes.append(f"{len(stale)} draft{'s' if len(stale) != 1 else ''} you haven't sent still open with “# {old_name}”: "
+                         f"{', '.join(stale[:5])}{' and more' if len(stale) > 5 else ''}. The fact check holds each to "
+                         f"“# {name}”, and Check again doesn't change your drafts, so change that line with Edit on the "
+                         "job, or Draft again.")
     count = (name != old_name) + (contact != old_contact) + (paper != (old_paper or "letter")) + added
     return Draft(out, count, notes, {"name": name, "contact": contact, "paper": paper})
+
+
+def _opening_with(name_line: str) -> list[str]:
+    """The application folders whose resume or letter has this name line and that haven't been sent, whose documents
+    are then a record of what went."""
+    apps = store.ROOT / "applications"
+    found = []
+    for folder in sorted(apps.iterdir()) if apps.is_dir() else []:
+        if not folder.is_dir() or store.sent_copies(folder):
+            continue
+        for draft in ("resume.md", "cover-letter.md"):
+            try:
+                rows = (folder / draft).read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if any(row.strip() == name_line for row in rows):
+                found.append(folder.name)
+                break
+    return found
 
 
 @view_part("basics")

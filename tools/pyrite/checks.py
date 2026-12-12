@@ -53,8 +53,10 @@ DRAFTER_VERSION = "3"
 # role lines set apart by commas or dashes, to the record. 5 approves only the titles the sources claim for the
 # candidate, checks the numbers of a denial, sets the job's title aside only on a resume's headline, and holds role
 # lines in any order and with any separator to the record. 7 reads a title in lowercase or capitals wherever it stands
-# as a claim unless the line plainly gives it to someone else, and approves one from the sources only where a line
-# plainly says the candidate held it.
+# as a claim unless the line plainly gives it to someone else, approves one from the sources only where a line plainly
+# says the candidate held it, reads a second negative before a denied claim as making it, holds an employer's dates to
+# its heading and role dates in more sentence forms, pairs a title with an employer named before it, and gives the
+# job's title only as the role applied for.
 CHECKS_VERSION = "7"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -473,13 +475,17 @@ YEAR_FOLLOWERS = {
 # What may join one year to the next in a list or range: "2017 – 2020", "2017, 2020 and 2023", "2017 to 2020".
 YEAR_JOIN = re.compile(r"\s*(?:[–—‐‑-]|,|/|&|and|or|to|through|thru|until|till|,\s*and|,\s*or)\s*$", re.I)
 YEAR_RANGE = re.compile(r"\s*(?:[–—‐‑-]|to|through|thru|until|till)\s*$", re.I)
-YEAR_RANGE_AFTER = re.compile(r"\s*(?:[–—‐‑-]\s*|\s(?:to|through|thru|until|till)\s+)(?:present|now|current|today)\b", re.I)
+YEAR_RANGE_AFTER = re.compile(r"\s*(?:[–—‐‑-]\s*|\s(?:to|through|thru|until|till)\s+)(?:present|now|current|today)\b"
+                              r"|\s+(?:onwards?|forward)\b", re.I)
 # A year standing alone as a part of a line: "B.S., Computer Engineering, 2012", "(2017)", "2017: joined the team".
 YEAR_FIELD_BEFORE = re.compile(r"(?:^|[,(|·•]\s*|^\s*(?:[-+~=]\s+)?(?:\*\*)?)$")
 YEAR_FIELD_AFTER = re.compile(r"^(?:\*\*)?\s*(?:$|[),|·•;:]|\.(?:\s|$))")
 # Or ending a line after a degree or a school's name in capitals: "B.S. Computer Engineering 2012". Any other name
 # could be a label for a count, as in "Robot Fleet 2017".
 YEAR_AFTER_NAME = re.compile(r"\b[A-Z][\w.&'’]*\s+$")
+# A field before a year that names an amount makes the number a count: "Fleet size, 2017", "Robots in fleet (2017)".
+COUNT_LABELS = {"size", "count", "total", "number", "headcount", "volume", "quantity", "amount", "fleet", "units",
+                "population", "budget", "revenue", "tally", "sum", "users", "customers", "robots", "tests", "runs"}
 SCHOOLING = re.compile(r"(?:\b|^)(?:[BM]\.?[AS]\.?|B\.?Sc|M\.?Sc|B\.?Eng|M\.?Eng|Ph\.?D|MBA|Bachelor\w*|Master\w*|Doctor\w*"
                        r"|Degree|Diploma|Certificat\w*|University|College|Institute|School|Academy)(?:\b|$)")
 
@@ -500,8 +506,8 @@ def _named_year(before: str, after: str) -> bool:
 
 
 def _led(before: str) -> bool:
-    """Whether the words before a number make it a year: "in 2017", "mid-2017", "the end of 2017"."""
-    lead = re.search(r"([^\W\d_]+)[.-]?\s*$", before)
+    """Whether the words before a number make it a year: "in 2017", "mid-2017", "the end of 2017", "Q3 2017"."""
+    lead = re.search(r"(\b[QqHh][1-4]|[^\W\d_]+)[.-]?\s*$", before)
     if lead is None:
         return False
     word = lead.group(1).lower()
@@ -509,8 +515,24 @@ def _led(before: str) -> bool:
         return False
     if word == "of":
         noun = re.search(r"([^\W\d_]+)\s+of\s*$", before, re.I)
-        return noun is not None and noun.group(1).lower() in OF_TIME
+        return noun is not None and (noun.group(1).lower() in OF_TIME or noun.group(1).lower() == "as")
     return not (word == "by" and CHANGED.search(re.split(r"[;:,(]", before)[-1]))
+
+
+def _named_field(before: str) -> bool:
+    """Whether the field a year stands after, as in "Computer Engineering, 2012", is a name, such as a school's, an
+    employer's or a degree, rather than a label for an amount, as in "Fleet size, 2017" or "Test count | 2017" (#367).
+    Words in lowercase could be either, so the year isn't read as one: a draft says "in 2017" for that."""
+    field = re.split(r"[,(|·•]", before.rstrip()[:-1])[-1] if before.strip() else ""
+    field = re.sub(r"^\s*(?:[-+~=*]\s+)?", "", field).replace("*", "").strip()
+    if not field:
+        return True
+    if SCHOOLING.search(field):
+        return True
+    words = field.split()
+    return (_name_like(field) or (len(words) <= 8 and all(w[:1].isupper() or w[:1].isdigit() or w.lower() in NAME_JOINERS
+                                                         for w in words))) \
+        and _title_word(words[-1]) not in COUNT_LABELS and words[-1].lower() not in COUNT_LABELS
 
 
 def _years(text: str) -> Iterator[re.Match[str]]:
@@ -528,13 +550,15 @@ def _years(text: str) -> Iterator[re.Match[str]]:
         first, last = run[0], run[-1]
         before, after = text[:first.start()], text[last.end():]
         ranged = len(run) > 1 and any(YEAR_RANGE.fullmatch(text[a.end():b.start()]) for a, b in zip(run, run[1:], strict=False))
-        field = bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after))
+        field = bool(YEAR_FIELD_BEFORE.search(before)) and bool(YEAR_FIELD_AFTER.match(after)) and _named_field(before)
         clause = re.split(r"[;:.!?]\s", before)[-1]
         if field and before.rstrip().endswith("(") and CHANGED.search(clause):
             field = False  # "Grew the fleet (2017)" says by how much.
         year = _led(before) or ranged or bool(YEAR_RANGE_AFTER.match(after)) or field \
             or (bool(YEAR_AFTER_NAME.search(before)) and bool(SCHOOLING.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
-        if (year and not _counted(after)) or (len(run) == 1 and _named_year(before, after)):
+        # "The 2020 and 2023 robot launches" are years whatever follows, since two counts of one thing aren't listed so.
+        listed = len(run) > 1 and not ranged and bool(re.search(r"\b(?:the|its|our|my|their)\s+$", before, re.I))
+        if (year and not _counted(after)) or (len(run) == 1 and _named_year(before, after)) or listed:
             yield from run
 
 
@@ -571,21 +595,77 @@ FUSED_NEGATIVE = re.compile(r"\b(?:un|non-?)[a-z]{3,}(?:ed|ible|able)\b|\b(?:few
                             r"|\bat\s+(?:least|most)\b", re.I)
 
 
-def denials(text: str, disclaimed: list[str], label: str) -> tuple[list[str], list[str]]:
+# A word that negates, besides the disclaimers in [guard]. Two in the clause that leads up to a denied claim, or in the
+# claim's own words, cancel each other, so the sentence makes the claim: "Never once failed to reproduce X", "No X
+# that wasn't reproduced", "Not under 60 X" (#354). A failure, a lack or an escape is one too, and so is a word
+# negated within itself, "un-reproduced" or "irreproducible". "Failures" is a noun, so it isn't.
+NEGATIVE = re.compile(
+    r"\b(?:not|no|never|none|nobody|nothing|nowhere|neither|nor|without|cannot|absent|hardly|barely|rarely|seldom|beyond"
+    r"|false|untrue|incorrect|wrong|den(?:y|ies|ied|ying))\b"
+    r"|n['’]t\b|\bshort\s+of\b|\bfree\s+of\b|\b(?:under|below|beneath|fewer|less)\s+(?:than\s+)?\d"
+    r"|\b(?:fail(?:s|ed|ing)?|lack(?:s|ed|ing)?|miss(?:es|ed|ing)?|escap(?:e|es|ed|ing)|avoid(?:s|ed|ing)?"
+    r"|omit(?:s|ted|ting)?|neglect(?:s|ed|ing)?|refus(?:e|es|ed|ing)|declin(?:e|es|ed|ing)|stop(?:s|ped|ping)?"
+    r"|ceas(?:e|es|ed|ing))\b"
+    r"|\b(?:un|non)-?[a-z]{3,}(?:ed|ible|able)\b|\b(?:un|non)-[a-z]{3,}|\b(?:ir|im|il|in)[a-z]{3,}(?:ible|able)\b",
+    re.I)
+# Where a sentence starts: after a full stop, a question or exclamation mark, or a line break.
+SENTENCE_BREAK = re.compile(r"[.!?]\s|\n")
+# Where a clause starts, as the assay reads one, but not at a new subject: "Never have I not reproduced X" negates
+# twice whoever's speaking.
+DENIAL_CLAUSE = re.compile(r"[;,:()]|\s[-–]\s|—|\b(?:but|however|although|though|whereas|while|and|after|before|when|which|"
+                           r"who|where|since|because|then)\b", re.I)
+
+
+def _negatives(text: str, disclaimers: list[str]) -> int:
+    """How many negatives text holds, each counted once however many patterns find it."""
+    spans: list[tuple[int, int]] = [m.span() for m in NEGATIVE.finditer(text)]
+    for pattern in disclaimers:
+        try:
+            spans += [m.span() for m in re.finditer(pattern, text, re.I) if m.end() > m.start()]
+        except re.error:
+            continue
+    count, reach = 0, -1
+    for start, end in sorted(spans):
+        if start >= reach:
+            count += 1
+        reach = max(reach, end)
+    return count
+
+
+def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str] | None = None) -> tuple[list[str], list[str]]:
     """The denials that deny, and an error for each that negates twice and so makes its claim: "No field failures went
-    unreproduced" says every one was (#326). The claim's words are read whole, since a pattern may end inside one."""
-    errors, kept = [], []
-    for span in disclaimed:
-        found = re.search(re.escape(span) + r"\w*", text)
-        if found and FUSED_NEGATIVE.search(found.group(0)):
+    unreproduced" says every one was (#326), and so does "No field failures I could not reproduce" (#354). The claim's
+    words are read whole, since a pattern may end inside one, with the clause that leads up to them: a negative in a
+    clause before it, as in "Without a budget, I have not ...", is about something else."""
+    errors, refused = [], set()
+    for span in dict.fromkeys(disclaimed):
+        twice = fused = False
+        line = ""
+        for found in re.finditer(re.escape(span) + r"\w*", text):
             line = text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0].strip()
+            if FUSED_NEGATIVE.search(found.group(0)):
+                fused = True
+                break
+            # The assay reads no further back than this for the negative that denies a claim.
+            before = text[max(0, found.start() - claims.DENIAL_WINDOW):found.start()]
+            opening = list(SENTENCE_BREAK.finditer(before))
+            clause = DENIAL_CLAUSE.split(before[opening[-1].end() if opening else 0:])[-1]
+            if _negatives(clause + found.group(0), disclaimers or []) >= 2:
+                twice = True
+                break
+        if fused:
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. A negative before a negated word, or before a "
                        "comparison such as \"fewer than\", affirms it.")
-            if message not in errors:
-                errors.append(message)
+        elif twice:
+            message = (f"{label} makes an unsupported claim: {line[:140]!r}. It's denied with two negatives, as in \"never "
+                       "failed to\" or \"none that weren't\", and two negatives affirm it. Deny it with one plain negative, "
+                       "as in \"I have not ...\", or leave it out.")
         else:
-            kept.append(span)
-    return errors, kept
+            continue
+        refused.add(span)
+        if message not in errors:
+            errors.append(message)
+    return errors, [span for span in disclaimed if span not in refused]
 
 
 def denied_line(span: str, patterns: list[str], lines: list[str]) -> str:
@@ -671,12 +751,15 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
             if not found:
                 continue
             values = ", ".join(dict.fromkeys(item.text.strip() for item in found))
+            # A number that could be a year, read as a count where it stands, is a year once the draft says so (#367).
+            year = next((item.text.strip() for item in found if YEAR_NUMBER.fullmatch(item.text.strip())), None)
+            hint = f" If {year} is a year, say so, as in \"in {year}\"." if year else ""
             if not cited:
-                errors.append(f"{label} gives {values} with no fact cited: {quoted!r}. Cite the fact each comes from, as [#id].")
+                errors.append(f"{label} gives {values} with no fact cited: {quoted!r}. Cite the fact each comes from, as [#id].{hint}")
             elif len(unknown) < len(cited):
                 names = ", ".join(f"[#{name}]" for name in cited if name in ids)
                 errors.append(f"{label} cites {names} for {values}, which that fact doesn't hold: {quoted!r}. "
-                              "Cite the fact that holds it, or say only what the fact says.")
+                              f"Cite the fact that holds it, or say only what the fact says.{hint}")
     return errors
 
 
@@ -723,7 +806,7 @@ def check_text(
     # Unsupported claims, unless the sentence disclaims them before naming them.
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], label)
     errors += unsupported
-    twice, disclaimed = denials(text, disclaimed, label)
+    twice, disclaimed = denials(text, disclaimed, label, guard["disclaimers"])
     errors += [error for error in twice if error not in errors]
 
     if contact_line is None:
@@ -734,7 +817,12 @@ def check_text(
             errors.append(f"{label} contact line doesn't match the approved one.")
         name_line = f"# {cfg['candidate']['name']}"
         if not any(line == matchable(name_line).strip() for line in lines):
-            errors.append(f"{label} doesn't open with '{name_line}'.")
+            # Most often the name from before a change in Name and contact, which no rebuild changes (#364).
+            opened = next((line for line in lines if line.startswith("# ")), None)
+            errors.append(f"{label} doesn't open with '{name_line}'." + (
+                f" It opens with '{opened}': if that's your name from before you changed it, change that line to "
+                f"'{name_line}' with Edit on the job, or Draft again, since Check again doesn't change your drafts."
+                if opened else ""))
 
     # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
     body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
@@ -828,7 +916,7 @@ def check_text(
     warnings += wording_warnings(body, kind, label)
     if kind == "answer":
         # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
-        errors += prose_role_errors(titled, cfg, record, company, title)
+        errors += prose_role_errors(titled, cfg, record, company, title, sources)
     return errors, warnings
 
 
@@ -2097,7 +2185,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
             errors.append(confidential("Brief", match, where))
 
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], "Brief")
-    twice, disclaimed = denials(text, disclaimed, "Brief")
+    twice, disclaimed = denials(text, disclaimed, "Brief", guard["disclaimers"])
     unsupported += twice
     errors += unsupported
 
@@ -2162,7 +2250,7 @@ def _role_headings(doc: str) -> set[str]:
     return {row.strip() for row in doc.splitlines() if row.strip().startswith(("### ", "#### "))}
 
 
-def role_errors(text: str, reference: str, company: str = "", target: str = "") -> list[str]:
+def role_errors(text: str, reference: str, company: str = "", target: str = "", sources: str = "") -> list[str]:
     """The employers, titles and dates a resume or letter prints that the heading source doesn't hold as written. The
     builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282). `company`
     and `target` are the employer and title applied for: a letter may name that title at that company, as what it's
@@ -2184,13 +2272,14 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "") 
     held = _held_roles(reference)
     roles = _record_roles(reference)
     dates = _record_dates(reference)
+    employed = _employer_dates(reference)
     for row in text.splitlines():
         line = row.strip()
         fields = _role_line(line, set(roles))
         if fields is not None:
             if not any(_comparable(fields) <= role for role in held):
                 errors.append(f"Employer, title or dates differ from your record: {line!r}"
-                              f"{_dates_wrong(line, roles, dates) or ''}")
+                              f"{_dates_wrong(line, roles, dates, employed) or ''}")
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
@@ -2201,14 +2290,21 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "") 
             errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {paired[0]!r} at "
                           f"{paired[1]!r}, which your record doesn't hold.")
             continue
-        elsewhere = _held_elsewhere(line, roles, company, target)
+        elsewhere = _held_elsewhere(line, roles, company, target, sources or reference)
         if elsewhere:
             errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {elsewhere[0]!r} at "
-                          f"{elsewhere[1]!r}, which isn't an employer on your record{elsewhere[2]}.")
+                          f"{elsewhere[1]!r}, which isn't an employer on your record{elsewhere[2]}. Name a title only "
+                          "where your record holds it, and the job's own only as the role you're applying for.")
+            continue
+        aimed = _job_title_held(line, roles, target)
+        if aimed:
+            errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} reads as holding {aimed!r}, "
+                          "the job's own title, which your record doesn't hold. Name it only as the role you're applying "
+                          f"for, as in \"applying for the {aimed} role\".")
             continue
         # And the dates it gives that role, however they're written: "since 2017", "2017 onward", "from 2017 to 2026" (#337).
         for sentence in _sentences(line):
-            wrong = _dates_wrong(sentence, roles, dates)
+            wrong = _dates_wrong(sentence, roles, dates, employed)
             if wrong:
                 errors.append(f"Employer, title or dates differ from your record: {sentence.strip()[:160]!r}{wrong}")
     return errors
@@ -2304,31 +2400,159 @@ def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone})(?!\w)")
 
 
-# An employer named right after a title: "Senior Firmware Engineer at Globex Automation".
-TITLE_AT = re.compile(r"\s*,?\s+at\s+(?:the\s+)?([A-Z][\w&'’.-]*(?:[ \t]+(?:[A-Z][\w&'’.-]*|of|and|&|de|du|la|von|van))*)")
+# An employer's name, as a draft may write one: words in capitals or starting with a digit, or one like "iRobot".
+_EMPLOYER_WORD = r"(?:[A-Z0-9][\w&'’.-]*|[a-z]+[A-Z][\w&'’.-]*)"
+_EMPLOYER_NAME = rf"{_EMPLOYER_WORD}(?:[ \t]+(?:{_EMPLOYER_WORD}|of|and|&|de|du|la|von|van))*?"
+# What may follow a name that ends there: the end of a clause, a date, or a word that starts a new phrase.
+_NAME_END = (r"(?=\s*(?:$|[.,;:!?)\]|—–(]|\s[-‐‑]\s)|\s+(?:as|from|since|in|until|till|through|between|and|or|for|where|"
+             r"when|during|on|before|after|then|while|to|at|with|until|(?-i:I|We|we))\b|\s+(?:19|20)\d\d\b)")
+# An employer named right after a title: "Senior Firmware Engineer at Globex Automation", "... with Globex Automation",
+# "... for Globex Automation", "... — Globex Automation", "... (Globex Automation)", "..., Globex Automation", and
+# "... title at Globex Automation".
+_TITLE_FILLER = r"(?:\s+(?:over|title|role|position|job|post|seat|level|here|there|then|also|too|back)){0,2}"
+TITLE_AT = re.compile(rf"(?:{_TITLE_FILLER}\s*,?\s*(?:at|with|for|inside|within|@)\s+(?:the\s+)?|\s*(?:[—–|,]\s*|\s[-‐‑]\s+|\(\s*))"
+                      rf"({_EMPLOYER_NAME}){_NAME_END}")
+# Or one in lowercase right after "at": "Senior Firmware Engineer at globex automation". "At the time", "at scale" and
+# the like aren't names.
+TITLE_AT_LOWER = re.compile(r"\s+at\s+(?!(?:the|a|an|that|this|first|last|once|scale|work|home|heart|night|times?|least|most|"
+                            r"all|best|length|large|present|speed|ease|will|my|our|their|its|his|her)\b)"
+                            rf"([a-z][\w&'’.-]*(?:[ \t]+[a-z][\w&'’.-]*)?){_NAME_END}")
+# One named before it: "At Globex Automation I was ...", "I joined Globex Automation as ...", "I worked for Globex
+# Automation as ...".
+AT_EMPLOYER = re.compile(rf"\b(?i:at|joined|join|joining|joins|for|with)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
+# Or opening a line before it, as a role heading does: "Globex Automation — Senior Firmware Engineer".
+LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–|]|\s[-‐‑]\s)\s*")
+# A name after "with", "for" or a comma that the sources use is more likely a tool, a customer or a place than an
+# employer.
+LOOSE_INTRODUCERS = {"with", "for", ","}
+
+# Words before a title, in its clause, that say it's held or was: "I was ...", "As a former ...", "I have worked as ...".
+HOLD_WORDS = {"was", "were", "been", "served", "serving", "serve", "serves", "worked", "working", "held",
+              "holding", "joined", "former", "formerly", "previously", "already", "currently", "once", "remained",
+              "stayed", "hired", "promoted", "employed", "rose", "became"}
+# Going back says you were there before, however it's wished for: "I'd love to return to Acme Robotics as ...".
+RETURNS = {"return", "returning", "returned", "rejoin", "rejoining", "again"}
+# Right before the title, these claim it now: "I am a Principal ...".
+HOLDS_NOW = {"am", "i'm", "im", "is", "are"}
+# A hold word after one of these is a wish: "I'd love to work as ...", "eager to serve as ...".
+WISHED = {"to", "would", "will", "could", "can", "might", "should", "i'd", "i'll", "we'd", "love", "like"}
+# A held role's time after the title: "... since 2023", "... for three years", "... from 2017 to 2020".
+HELD_FOR = re.compile(r"\bsince\b|\bfor\s+(?:\w+\s+)?(?:years?|months?)\b|\b(?:19|20)\d\d\s*(?:[–—-]|to|until|through)\s*"
+                      r"(?:(?:19|20)\d\d|present|now)\b|\b(?:between|from|until|till)\s+(?:\w+\s+)?(?:19|20)\d\d\b"
+                      r"|\b(?:again|return\w*|rejoin\w*)\b", re.I)
+# Words that make a sentence about the role applied for: "applying for", "the ... role", "would", "your posting".
+APPLYING = re.compile(r"\b(?:would|will|could|apply|applying|applied|application|role|position|opening|posting|vacancy|"
+                      r"opportunity|job|your|you|hiring|join|joining|interest|interested|excited|eager|hope|hoping|want|"
+                      r"wanted|love|like|bring|bringing|candidate|candidacy|fit|seeking|consider|next|needs?|seeks?|"
+                      r"looking|hire|hires|listing|advert\w*|asks|requires|description|become|becoming|ready|step|"
+                      r"toward|towards|aspire|goal|req|requisition)\b|['’](?:d|ll)\b"
+                      r"|^\s*(?:re|subject|position|role|job|application)\s*[:–—-]", re.I)
 
 
-def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company: str, target: str) -> tuple[str, str, str] | None:
+def _applying(text: str, start: int, end: int) -> bool:
+    """Whether a sentence names the title at text[start:end] as the role applied for, not as one held: nothing in its
+    clause says it's held ("I was", "As a former", "I have worked as", "since 2023"), and something says it's the
+    application ("applying for", "the ... role", "would"). A sentence that says neither can't be read with confidence,
+    so it isn't (#353)."""
+    opening = max([0] + [m.end() for m in re.finditer(r"[.;!?]\s|,\s+(?:and|but|so)\b", text[:start])])
+    before = re.findall(r"[\w'’]+", text[opening:start].lower().replace("’", "'"))
+    for i, word in enumerate(before):
+        # Wished for only right after the wish: "I'd love to work as", not "I would say I was".
+        wished = i and (before[i - 1] in WISHED or (before[i - 1] == "be" and i > 1 and before[i - 2] in WISHED))
+        # "Work" is a verb only before "as", "at" or "for": "I work as ...", not "I would bring that work to ...".
+        verb = word in ("work", "works") and i + 1 < len(before) and before[i + 1] in ("as", "at", "for")
+        if word in RETURNS or ((word in HOLD_WORDS or verb) and not wished):
+            return False
+    plain = [w for w in before if w not in ("a", "an", "the")]
+    if plain and plain[-1] in HOLDS_NOW:
+        return False
+    closing = re.search(r"[.;!?](?:\s|$)", text[end:])
+    after = text[end:end + closing.start()] if closing else text[end:]
+    if HELD_FOR.search(after):
+        return False
+    sentence = text[opening:end + len(after)]
+    # "A Principal Engineer at Acme Robotics owns ..." is about the role, in a sentence that says nothing of you.
+    if before and before[-1] in DETERMINERS | {"this", "that", "any", "every"} and not re.search(
+            r"\b(?:i|me|my|mine|myself|we|our|us)\b|\bi['’]", sentence, re.I):
+        return True
+    return bool(APPLYING.search(sentence))
+
+
+def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company: str, target: str,
+                    sources: str = "") -> tuple[str, str, str] | None:
     """A title the line gives as held at an employer the record doesn't have, as (title, employer, what it is), or
-    None: "I was Senior Firmware Engineer at Globex Automation". The job's title at the company applied to is the
-    application itself. A title the record doesn't hold at all is title_errors' to report, unless it's the job's own,
-    which a letter may name freely."""
+    None: "I was Senior Firmware Engineer at Globex Automation". The employer may come after the title, by "at",
+    "with", "for", a dash or brackets, or before it, as in "At Globex Automation I was ..." or "I joined Globex
+    Automation as ...", and is the one named nearest the title (#353). At the company applied to, a title is only the
+    application itself, as "applying for the ... role" says. A title the record doesn't hold at all is title_errors' to
+    report, unless it's the job's own, which a letter may name freely, or one with words left out of it."""
+    if line.startswith("= "):
+        return None  # A resume's headline says what you are, with the areas you work in after it.
     every = {key for keys in roles.values() for key in keys}
     aim = _title_key(_title_line(target).split()) if target.strip() else None
     text = _title_line(line)
     applied = _company_named(company, set()) if company.strip() else None
-    for phrase, key, _before, start in _title_spans(text):
-        named = TITLE_AT.match(text, start + len(phrase))
-        if not named or not (_held(key, every) or key == aim):
+    spans = _title_spans(text)
+    covered = [(start, start + len(phrase)) for phrase, _key, _before, start in spans]
+
+    def recorded(name: str) -> bool:
+        return any(_employer_named(known, list(roles)).match(name) for known in roles)
+
+    # Every employer the line names, as (start, end, name as written, what it is, the title it follows or -1). One
+    # named by "at", "joined" and the like pairs only with a title after it: "As Senior Firmware Engineer, I worked
+    # with Claude Code" says nothing of an employer.
+    mentions: list[tuple[int, int, str, str, int]] = []
+    for known in roles:
+        mentions += [(m.start(), m.end(), m.group(0), "record", -1) for m in _employer_named(known, list(roles)).finditer(text)]
+    loose: list[tuple[re.Match[str], int]] = [(m, -2) for m in AT_EMPLOYER.finditer(text)]
+    leading = LEADING_EMPLOYER.match(text)
+    if leading and any(start == leading.end() for _phrase, _key, _before, start in spans):
+        loose.append((leading, -2))
+    for phrase, _key, _before, start in spans:
+        found = TITLE_AT.match(text, start + len(phrase)) or TITLE_AT_LOWER.match(text, start + len(phrase))
+        if found:
+            loose.append((found, start))
+    for found, follows in loose:
+        name = found.group(1).rstrip(".")
+        at = found.start(1)
+        introducer = found.group(0)[:at - found.start()].strip().lower()
+        if applied is not None and applied.match(name) and not recorded(name):
+            mentions.append((at, at + len(name), name, "applied", follows))
             continue
-        employer = named.group(1).rstrip(".")
-        if any(_employer_named(known, list(roles)).match(employer) for known in roles):
+        if (recorded(name) or any(at < end and start < at + len(name) for start, end in covered)
+                or re.fullmatch(r"[\d\s.,–-]+", name) or re.match(r"(?i:req|requisition|ref|job|id|no)\b", name)
+                or name in ORDINARY_CAPS or name.lower() in DATE_WORDS
+                or (introducer in LOOSE_INTRODUCERS and sources and _phrase_pattern(name).search(sources))):
+            continue
+        mentions.append((at, at + len(name), name, "unknown", follows))
+    for phrase, key, _before, start in spans:
+        end = start + len(phrase)
+        near = [m for m in mentions if m[4] == -1 or m[4] == start or (m[4] == -2 and m[1] <= start)]
+        if not near or not (_held(key, every) or (aim is not None and _held(key, {aim}))):
+            continue
+        nearest = min(near, key=lambda m: (max(m[0] - end, start - m[1], 0), m[3] != "record"))
+        if nearest[3] == "record":
             continue  # One on record, which _mispaired judges.
-        if applied is not None and applied.match(employer):
-            if key == aim:
+        if nearest[3] == "applied":
+            if _applying(text, start, end):
                 continue
-            return phrase, employer, ", but the company you're applying to"
-        return phrase, employer, ""
+            return phrase, nearest[2], ", but the company you're applying to"
+        return phrase, nearest[2], ""
+    return None
+
+
+def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: str) -> str | None:
+    """The job's own title, or one with words left out of it, given as one held where the record holds no such title,
+    or None: "I already work as a Principal Robotics Software Engineer". A letter or an answer names it only as the role
+    applied for, and a sentence that can't be read as that is blocked, since it could be read as a claim (#353)."""
+    if not target.strip():
+        return None
+    every = {key for keys in roles.values() for key in keys}
+    aim = _title_key(_title_line(target).split())
+    text = _title_line(line)
+    for phrase, key, _before, start in _title_spans(text):
+        if _held(key, {aim}) and not _held(key, every) and not _applying(text, start, start + len(phrase)):
+            return phrase
     return None
 
 
@@ -2393,10 +2617,25 @@ STATES = dict(zip((
 _PRESENT = r"present|now|current|today"
 ROLE_RANGE = re.compile(rf"(?:({_MONTH})\.?\s+)?({_YEAR})\s*–\s*(?:(?:({_MONTH})\.?\s+)?({_YEAR})|({_PRESENT}))\b", re.I)
 # A start with no end: "since 2017", "from 2017", "2017 onward". "From 2019 on the bench" isn't one.
+# "From 2017 I was ..." opens with one too (#357), and so does a range left open: "2017 –".
 ROLE_SINCE = re.compile(
     rf"\b(?:since|starting(?:\s+in)?)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)"
-    rf"|\bfrom\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)(?=\s*(?:$|[.,;:)]|on\s*(?:$|[.,;:)])|onwards?\b|forward\b))"
-    rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s+(?:onwards?|forward|on(?=\s*(?:$|[.,;:)])))", re.I)
+    rf"|\bfrom\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*–)(?=\s*(?:$|[.,;:)]|on\s*(?:$|[.,;:)])|onwards?\b|forward\b"
+    rf"|(?-i:I|[Ww]e)\b))"
+    rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s+(?:onwards?|forward|on(?=\s*(?:$|[.,;:)])))"
+    rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s*[–—‐‑-](?=\s*(?:$|[.,;:)]))", re.I)
+# A point in a role: "in 2023", "during Mar 2024". With a word for starting, "became ... in 2023" or "joined ... in
+# 2017", it's when the role began; otherwise the role has to have been held then (#357).
+ROLE_IN = re.compile(rf"\b(?:in|during)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s*[–—‐‑-])", re.I)
+STARTS = {"joined", "join", "joining", "joins", "became", "become", "becoming", "promoted", "appointed", "named", "hired",
+          "started", "start", "starting", "began", "begun", "rose", "moved", "stepped", "made", "took", "elevated"}
+# Words that say only when, before a year: "since early 2017", "since mid-2017", "since the start of 2017". A role's
+# dates read with them left out, as the year alone.
+DATE_QUALIFIER = re.compile(r"\b(?:early|mid|late|spring|summer|fall|autumn|winter|the\s+(?:start|beginning|end|middle|"
+                            rf"close|turn)\s+of)[\s-]+(?=(?:{_MONTH}\s+)?{_YEAR}\b)", re.I)
+# A title and an employer joined as one role: "Principal Firmware Engineer at Northbridge Robotics", "Northbridge
+# Robotics, Principal Firmware Engineer", "joined Northbridge Robotics in 2017 as Senior Firmware Engineer".
+ROLE_JOIN = re.compile(r"[\s,()|·•—–-]*(?:(?:at|with|for|as|of|in|from|since|during)\b[\s,()|·•—–-]*)*")
 
 
 # How far from a role's title or employer, in characters, a date can stand and still be that role's.
@@ -2440,10 +2679,52 @@ def _same_date(month: str | None, year: str, record_month: str | None, record_ye
     return year == record_year and (not month or not record_month or month[:3].lower() == record_month[:3].lower())
 
 
-def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list[tuple[str, tuple[str, ...], str]]) -> str | None:
+def _employer_dates(reference: str) -> dict[str, str]:
+    """Each employer on record, as its heading names it in lowercase, with its own dates as the heading writes them."""
+    found: dict[str, str] = {}
+    for row in reference.splitlines():
+        line = row.strip()
+        if line.startswith("### "):
+            parts = _role_parts(line)
+            when = next((part for part in parts if ROLE_RANGE.fullmatch(part)), None)
+            if parts and when:
+                found.setdefault(parts[0].lower(), when)
+    return found
+
+
+def _within(month: str | None, year: str, record: re.Match[str]) -> bool:
+    """Whether a point in time, its month optional, falls within a range on record."""
+    start_month, start_year, end_month, end_year, ongoing = record.groups()
+    months = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+    def at(m: str | None, y: str, default: int) -> tuple[int, int]:
+        return int(y), months.get((m or "")[:3].lower(), default) if m else default
+    point_low, point_high = at(month, year, 1), at(month, year, 12)
+    return at(start_month, start_year, 1) <= point_high and (bool(ongoing) or point_low <= at(end_month, end_year or "", 12))
+
+
+def _date_wrong(found: re.Match[str], kind: str, record: re.Match[str], starts: bool) -> bool:
+    """Whether a date a line gives disagrees with a range on record: a range has to be it, a start has to be its start,
+    and a point within it, or its start where a word for starting governs it."""
+    start_month, start_year, end_month, end_year, ongoing = record.groups()
+    if kind == "range":
+        month, year, to_month, to_year, now = found.groups()
+        end_right = (bool(now) and bool(ongoing)) if now or ongoing else _same_date(to_month, to_year, end_month, end_year or "")
+        return not (_same_date(month, year, start_month, start_year) and end_right)
+    if kind == "since":
+        month, year = next((found.group(i), found.group(i + 1)) for i in range(1, found.re.groups, 2) if found.group(i + 1))
+        return not _same_date(month, year, start_month, start_year)
+    month, year = found.group(1), found.group(2)
+    return not _same_date(month, year, start_month, start_year) if starts else not _within(month, year, record)
+
+
+def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list[tuple[str, tuple[str, ...], str]],
+                 employer_dates: dict[str, str] | None = None) -> str | None:
     """What's wrong with the dates a line gives the one role it names, as the end of a sentence saying so, or None.
     The role is the title the line names at the employer named nearest it, or with no employer named, the one role on
-    record with that title. A line naming two titles, or a title more than one role fits, isn't read for dates."""
+    record with that title. A line naming two titles, or a title more than one role fits, isn't read for dates.
+    A date beside the employer that the sentence doesn't join to the title, as in "I have been at Northbridge Robotics
+    since 2017, most recently as ...", is the employer's, held to its heading in `employer_dates` (#357)."""
     every = {key for keys in roles.values() for key in keys}
     # A title is found once by its capitals and again by its rank, so each is counted once.
     named = list(dict.fromkeys((key, near) for _phrase, key, near in _paired(line, roles) if _held(key, every)))
@@ -2458,34 +2739,91 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     record = ROLE_RANGE.fullmatch(when)
     if record is None:
         return None
-    start_month, start_year, end_month, end_year, ongoing = record.groups()
-    text = _role_text(line)
+    text = DATE_QUALIFIER.sub("", _role_text(line))
+    text = re.sub(rf"\bbetween\s+((?:{_MONTH}\.?\s+)?{_YEAR})\s+and\s+(?=(?:{_MONTH}\.?\s+)?{_YEAR}\b)", r"\1–", text, flags=re.I)
+    text = re.sub(r"\s*–\s*the\s+present\b|\s+to\s+(?:the\s+present|date)\b", "–present", text, flags=re.I)
     title = next(phrase for phrase, key_, _near in _paired(line, roles) if key_ == key)
     # A date gives this role only when it stands beside it, by its title or employer, and no nearer another employer:
     # "..., after Lakeshore Instruments from 2012 to 2017" and "firmware my old team wrote 2012 – 2017" give it none.
     others = [m for other in roles if other != employer for m in _employer_named(other, list(roles)).finditer(text)]
     own = list(re.finditer(r"\W+".join(re.escape(word) for word in title.split()), text, re.I))
-    if near is not None:
-        own += list(_employer_named(employer, list(roles)).finditer(text))
+    at = list(_employer_named(employer, list(roles)).finditer(text)) if near is not None else []
+    found_dates = sorted([(m, "range") for m in ROLE_RANGE.finditer(text)] + [(m, "since") for m in ROLE_SINCE.finditer(text)]
+                         + [(m, "in") for m in ROLE_IN.finditer(text)], key=lambda item: (item[0].start(), -item[0].end()))
+    kept: list[tuple[re.Match[str], str]] = []
+    for found, kind in found_dates:
+        # Sorted by where each starts, so a date can overlap only the last one kept.
+        if not kept or kept[-1][0].end() <= found.start():
+            kept.append((found, kind))
+    pieces, last = [], 0
+    for found, _kind in kept:
+        pieces += [text[last:found.start()], " " * (found.end() - found.start())]
+        last = found.end()
+    undated = "".join(pieces) + text[last:]
 
-    def ours(found: re.Match[str]) -> bool:
-        apart = lambda m: max(m.start() - found.end(), found.start() - m.end(), 0)
-        closest = min(map(apart, own), default=ROLE_DATE_REACH + 1)
-        return closest <= ROLE_DATE_REACH and (not others or closest <= min(map(apart, others)))
-    wrong = []
-    for found in (found for found in ROLE_RANGE.finditer(text) if ours(found)):
-        month, year, to_month, to_year, now = found.groups()
-        end_right = (bool(now) and bool(ongoing)) if now or ongoing else _same_date(to_month, to_year, end_month, end_year or "")
-        if not (_same_date(month, year, start_month, start_year) and end_right):
+    def apart(found: re.Match[str], m: re.Match[str]) -> int:
+        return max(m.start() - found.end(), found.start() - m.end(), 0)
+
+    # Whether the sentence joins the title to the employer as one role, with only dates between them.
+    one_role = any(ROLE_JOIN.fullmatch(undated[min(t.end(), e.end()):max(t.start(), e.start())]) for t in own for e in at)
+
+    def joined() -> bool:
+        return one_role
+
+    def whose(found: re.Match[str]) -> str | None:
+        """'role' for a date this role's, 'employer' for one its employer's, or None for one about something else. A
+        clause that names one of them and not the other gives its date to that one: "I joined Northbridge Robotics in
+        2017 and in 2023 became Principal Firmware Engineer", unless the line joins them as one role, as a role line
+        does."""
+        by_title = min((apart(found, m) for m in own), default=ROLE_DATE_REACH + 1)
+        by_employer = min((apart(found, m) for m in at), default=ROLE_DATE_REACH + 1)
+        closest = min(by_title, by_employer)
+        if closest > ROLE_DATE_REACH or (others and closest > min(apart(found, m) for m in others)):
+            return None
+        start, end = clause(found, alone=False)
+        titled, employed = (any(start <= m.start() and m.end() <= end for m in spans) for spans in (own, at))
+        if titled != employed and not joined():
+            return "role" if titled else "employer"
+        if by_employer < by_title and not joined():
+            return "employer"
+        # "..., where I have worked since 2017" is about the place the clause names.
+        if by_employer < by_title and any(re.search(r"\bwhere\b", text[min(e.end(), found.end()):max(e.start(), found.start())], re.I)
+                                          for e in at):
+            return "employer"
+        return "role"
+
+    opens = [m.end() for m in re.finditer(r"[,;:(]|\band\b", text)]
+    closes = [m.start() for m in re.finditer(r"[,;:)]|\band\b", text)] + [len(text), len(text)]
+
+    def clause(found: re.Match[str], alone: bool = True) -> tuple[int, int]:
+        """Where the clause a date is in starts and ends, or with the one after it when it stands alone, as in "In
+        2024, I became ..."."""
+        at_open = bisect.bisect_right(opens, found.start())
+        start = opens[at_open - 1] if at_open else 0
+        at_close = bisect.bisect_left(closes, found.end())
+        bare = not re.search(r"[A-Za-z]", text[start:found.start()] + text[found.end():closes[at_close]])
+        return start, closes[at_close + 1] if alone and bare and at_close + 1 < len(closes) else closes[at_close]
+
+    wrong, against = [], set()
+    employed = (employer_dates or {}).get(employer)
+    for found, kind in kept:
+        owner = whose(found)
+        if owner is None:
+            continue
+        span = when if owner == "role" else employed
+        held = ROLE_RANGE.fullmatch(span) if span else None
+        if held is None:
+            continue
+        starts = kind == "in" and any(word.lower() in STARTS for word in re.findall(r"[A-Za-z]+", text[slice(*clause(found))]))
+        if _date_wrong(found, kind, held, starts):
             wrong.append(found.group(0))
-    for found in (found for found in ROLE_SINCE.finditer(text) if ours(found)):
-        month, year = next((found.group(i), found.group(i + 1)) for i in (1, 3, 5) if found.group(i + 1))
-        if not _same_date(month, year, start_month, start_year):
-            wrong.append(found.group(0))
+            against.add(owner)
     if not wrong:
         return None
-    return (f" gives {', '.join(repr(' '.join(w.replace('–', ' – ').split())) for w in wrong)} for {title} at {employer.title()}, which your "
-            f"record has as {when.replace('–', ' – ')}.")
+    said = ", ".join(repr(" ".join(w.replace("–", " – ").split())) for w in wrong)
+    if against == {"employer"} and employed:
+        return f" gives {said} for {employer.title()}, which your record has as {employed.replace('–', ' – ')}."
+    return f" gives {said} for {title} at {employer.title()}, which your record has as {when.replace('–', ' – ')}."
 
 
 def _employers(doc: str) -> dict[str, str | None]:
@@ -2629,11 +2967,13 @@ def keyword_overlap(resume: str, description: str, cfg: dict[str, Any]) -> dict[
     return {"pct": pct, "covered": covered, "missing": missing}
 
 
-def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None, company: str = "", title: str = "") -> list[str]:
+def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None, company: str = "", title: str = "",
+                      sources: str = "") -> list[str]:
     """The roles a letter or an answer gives, held to the record as a resume's are. Either has no timeline to keep
-    whole, and with no heading source a resume is blocked for it already."""
+    whole, and with no heading source a resume is blocked for it already. `sources` are the approved sources' text,
+    whose names after "with" or "for" are tools or customers more often than employers."""
     reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
-    return role_errors(text, reference, company, title) if reference is not None else []
+    return role_errors(text, reference, company, title, sources) if reference is not None else []
 
 
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
@@ -2655,7 +2995,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
-        found["cover-letter.md"] = (errors + prose_role_errors(letter, cfg, heading_source, company, title), warnings)
+        found["cover-letter.md"] = (errors + prose_role_errors(letter, cfg, heading_source, company, title, sources), warnings)
     return found
 
 
@@ -2704,6 +3044,22 @@ def old_names(folder: Path, cfg: dict[str, Any], company: str) -> list[Path]:
 # Where finish puts a document it built under an older name, when it builds the new one. Pyrite never deletes your
 # documents unasked, so the old one is kept, out of the way of the pass.
 SUPERSEDED_FOLDER = "superseded"
+
+
+def stale_names(folder: Path, cfg: dict[str, Any]) -> dict[str, str]:
+    """The drafts in a folder that don't open with your name as it is now, each with the name line it opens with: after
+    a change in Name and contact, a draft keeps the old one, and nothing but an edit or a new draft changes it (#364)."""
+    name = matchable(f"# {cfg['candidate']['name']}").strip()
+    found: dict[str, str] = {}
+    for draft in ("resume.md", "cover-letter.md"):
+        try:
+            rows = [matchable(row).strip() for row in (folder / draft).read_text(encoding="utf-8").splitlines()]
+        except (OSError, UnicodeDecodeError):
+            continue
+        opened = next((row for row in rows if row.startswith("# ")), None)
+        if name not in rows and opened:
+            found[draft] = opened
+    return found
 
 
 def unfixable(report: dict[str, Any]) -> bool:
@@ -2803,8 +3159,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter}
     if blocked_terms:
         report["blocked_terms"] = blocked_terms
-    if stale:
+    if stale and (report["ok"] or not rebuilding):
         # Under its own key while finish rebuilds, since then they're its to put aside, not something the check found.
+        # A check that fails builds nothing, so finish puts nothing aside, and the report names none (#364).
         report["superseded" if rebuilding else "old_names"] = [path.name for path in stale]
     if report["ok"]:
         # What exactly passed, so a later change to any of it shows on the dashboard.
