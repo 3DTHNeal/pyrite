@@ -623,6 +623,11 @@ DENIAL_CLAUSE = re.compile(r"[;,:()]|\s[-–]\s|—|\b(?:but|however|although|th
                            r"who|where|since|because|then)\b", re.I)
 
 
+# A negative after a denied claim, in a clause about it with a subject of its own: "...an X audit I couldn't pass",
+# "...no X audit we haven't passed".
+NEGATED_AFTER = re.compile(r"\b(?:I|we|that)\b(?:\s+[\w'’]+)?(?:\s+(?:not|never)\b|n['’]t\b)", re.I)
+
+
 def _negatives(text: str, disclaimers: list[str], before: int = 0) -> int:
     """How many negatives text holds, each counted once however many patterns find it, with the words for doubt in its
     first `before` characters, the clause that leads up to a claim."""
@@ -659,6 +664,11 @@ def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str]
             opening = list(SENTENCE_BREAK.finditer(before))
             clause = DENIAL_CLAUSE.split(before[opening[-1].end() if opening else 0:])[-1]
             if _negatives(clause + found.group(0), disclaimers or [], len(clause)) >= 2:
+                twice = True
+                break
+            # Or one after it, of what you did to it: "I haven't met an X audit I couldn't pass" says you passed them all.
+            rest = DENIAL_CLAUSE.split(text[found.end():found.end() + claims.DENIAL_WINDOW].split("\n", 1)[0])[0]
+            if _negatives(clause, disclaimers or []) and NEGATED_AFTER.search(SENTENCE_BREAK.split(rest)[0]):
                 twice = True
                 break
         if fused:

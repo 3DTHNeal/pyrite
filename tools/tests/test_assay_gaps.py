@@ -1032,6 +1032,18 @@ class Denials(unittest.TestCase):
                      "- I don't have ISO 26262 experience.", "- I haven't reproduced field failures in simulation yet."):
             with self.subTest(line):
                 self.assertEqual(resume_check(line)[0], [])
+        # A second negative after the claim, about it, still affirms it, now that "haven't" denies.
+        for line in ("- I haven't met an ISO 26262 audit I couldn't pass.",
+                     "- I haven't seen a safety certification that I couldn't earn.",
+                     "- There's no ISO 26262 audit we haven't passed."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+        for line in ("- I haven't worked under ISO 26262, and I don't claim to.",
+                     "- I haven't worked under ISO 26262 and I don't claim to.",
+                     "- I have not worked under ISO 26262 that I know of."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
         raw = tomllib.loads((store.EXAMPLE_ROOT / "profile" / "search.toml").read_text(encoding="utf-8"))
         self.assertIn("n't\\b", raw["guard"]["disclaimers"])
         # A workspace copied from the example before the fix reads as it was written.
