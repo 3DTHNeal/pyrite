@@ -1484,6 +1484,55 @@ class RunsYouStart(Base):
         self.assertEqual(self.state(tasks.SWEEP)["state"], "done")
 
 
+class WorkersOutliveTheDashboard340(unittest.TestCase):
+    """Under systemd, a worker the dashboard starts goes in a scope of its own, outside the dashboard unit's control
+    group, so restarting the unit or a crash of the dashboard doesn't end a run halfway (#340). Linux only."""
+
+    def setUp(self):
+        claude_code._scope.cache_clear()
+        self.addCleanup(claude_code._scope.cache_clear)
+
+    def spawn(self, *, platform="linux", supervised=True, found="/usr/bin/systemd-run", probe=0):
+        with mock.patch.object(claude_code.sys, "platform", platform), \
+                mock.patch.object(claude_code.launch, "supervised", return_value=supervised), \
+                mock.patch.object(claude_code.shutil, "which", return_value=found), \
+                mock.patch.object(claude_code.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], probe, "", "")) as run, \
+                mock.patch.object(claude_code.subprocess, "Popen") as popen:
+            claude_code.spawn_worker("task", 7, cwd=Path("."))
+        return popen.call_args.args[0], run
+
+    def test_under_systemd_a_worker_goes_in_a_scope_of_its_own(self):
+        argv, probe = self.spawn()
+        self.assertEqual(argv[:5], ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect"])
+        self.assertEqual(argv[argv.index("--") + 1:][-3:], ["task", "7", "--worker"])
+        self.assertEqual(argv[argv.index("--") + 1], sys.executable)
+        probe.assert_called_once()
+        # Asked once: the next worker doesn't try systemd-run again first.
+        self.assertEqual(self.spawn()[1].call_count, 0)
+
+    def test_a_scope_systemd_cant_make_falls_back_to_a_plain_worker(self):
+        # As where the user manager doesn't answer, or an older systemd-run doesn't know --collect.
+        argv, probe = self.spawn(probe=1)
+        self.assertEqual(argv[0], sys.executable)
+        probe.assert_called_once()
+        for trouble in (OSError("gone"), subprocess.TimeoutExpired("systemd-run", 10)):
+            claude_code._scope.cache_clear()
+            with self.subTest(trouble=trouble), mock.patch.object(claude_code.sys, "platform", "linux"), \
+                    mock.patch.object(claude_code.launch, "supervised", return_value=True), \
+                    mock.patch.object(claude_code.shutil, "which", return_value="/usr/bin/systemd-run"), \
+                    mock.patch.object(claude_code.subprocess, "run", side_effect=trouble):
+                self.assertEqual(claude_code._scope(), ())
+
+    def test_elsewhere_a_worker_starts_as_before_without_asking_systemd(self):
+        for kwargs in ({"supervised": False}, {"platform": "win32"}, {"platform": "darwin"}, {"found": None}):
+            with self.subTest(**kwargs):
+                claude_code._scope.cache_clear()
+                argv, probe = self.spawn(**kwargs)
+                self.assertEqual(argv[0], sys.executable)
+                probe.assert_not_called()
+
+
 class TheScheduledRun(Base):
     """`pyrite run`, as the daily run's timer starts it: it waits for the pan or a tailoring batch, and a run that can't
     start says why on the dashboard (#289)."""
@@ -1530,6 +1579,59 @@ class TheScheduledRun(Base):
         self.assertEqual(len(slept), 2)
         self.assertIn("tailoring batch", said)
         self.assertEqual(self.state(tasks.CLAUDE)["detail"], "Judged 3, tailored 1.")
+
+    def test_the_dashboard_shows_it_waiting_and_stops_once_it_starts(self):
+        # Without a word on the dashboard, a run that waits looks like one that never started (#345).
+        batch = tasks.begin(self.conn, tasks.TAILOR)
+        seen = []
+
+        def sleep(seconds):
+            with contextlib.closing(store.connect(Path(self.tmp.name) / "t.db")) as other:
+                seen.append(server.build_state(other, CFG)["waiting"])
+                other.execute("UPDATE tasks SET finished_at = updated_at, ok = 1 WHERE id = ?", (batch,))
+                other.commit()
+        with mock.patch.object(tasks.time, "sleep", side_effect=sleep):
+            code, said = self.run_command()
+        self.assertIn(code, (0, None), said)
+        (waiting,), = [list(found.values()) for found in seen]
+        self.assertEqual(list(seen[0]), [tasks.CLAUDE])
+        self.assertEqual(waiting["behind"], "tailoring batch")
+        self.assertIn("waits for the tailoring batch to finish", waiting["detail"])
+        self.assertTrue(waiting["since"])
+        self.assertEqual(tasks.waiting(self.conn), {})
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "done")
+
+    def test_a_wait_whose_process_has_ended_isnt_shown(self):
+        # As when the computer restarted while it waited, or it was killed outright: nothing cleared its note.
+        tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+        self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
+        with mock.patch.object(tasks.launch, "process_started", return_value=None):
+            self.assertEqual(tasks.waiting(self.conn), {})
+        tasks._note_wait(self.conn, tasks.CLAUDE, None)
+        self.assertEqual(tasks.waiting(self.conn), {})
+        # One from a process that couldn't say when it started counts while its id is in use, as a run's does.
+        with mock.patch.object(tasks.launch, "process_started", return_value=None):
+            tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+            self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
+            with mock.patch.object(tasks, "_alive", return_value=False):
+                self.assertEqual(tasks.waiting(self.conn), {})
+        tasks._note_wait(self.conn, tasks.CLAUDE, None)
+
+    def test_a_second_run_waiting_beside_the_first_keeps_showing_once_the_first_stops(self):
+        # As a run started by hand beside the timer's: each notes and clears its own wait.
+        self.conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (f"{tasks.WAITING}{tasks.CLAUDE}:{os.getpid() + 1}",
+                          json.dumps({"behind": "pan", "since": store.now(), "pid": os.getpid(),
+                                      "pid_started": launch.process_started(os.getpid())})))
+        tasks._note_wait(self.conn, tasks.CLAUDE, "pan")
+        tasks._note_wait(self.conn, tasks.CLAUDE, None)
+        self.assertEqual(list(tasks.waiting(self.conn)), [tasks.CLAUDE])
+
+    def test_a_wait_stopped_by_ctrl_c_clears_its_note(self):
+        tasks.begin(self.conn, tasks.TAILOR)
+        with mock.patch.object(tasks.time, "sleep", side_effect=KeyboardInterrupt):
+            code, said = self.run_command()
+        self.assertIn("nothing ran", said)
+        self.assertEqual(tasks.waiting(self.conn), {})
 
     def test_it_waits_for_the_pan_rather_than_judge_yesterdays_postings(self):
         pan = tasks.begin(self.conn, tasks.SWEEP)

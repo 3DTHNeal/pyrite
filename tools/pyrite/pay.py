@@ -1,11 +1,13 @@
 """What a posting pays, read from its pay text, and how that compares with what the same kind of role pays elsewhere.
 
 Boards write pay every way there is: "$130,700 to $205,200 USD", "$257K – $285K • Offers Equity", "CA$250K – CA$535K",
-"$45 - $60 an hour". This reads the first range, scales k and M, and turns an hourly, daily, weekly or monthly figure
-into a year's (2,080 working hours, 260 working days, 52 weeks, 12 months), so every range compares as annual pay. The
-period is the one written beside the range, so "$120k-$160k/yr; contractors $90/hr" is a year's pay. A figure with three
-places after a point ("$194.390") is a thousands separator typed wrong, and a range whose top is more than MAX_SPREAD
-times its bottom isn't read at all, since one end of it has to be wrong.
+"$45 - $60 an hour", "EUR 60,000 - 80,000", "60.000 € - 80.000 €", "CHF 120'000". This reads the first range, scales
+k and M, and turns an hourly, daily, weekly or monthly figure into a year's (2,080 working hours, 260 working days, 52
+weeks, 12 months), so every range compares as annual pay. The period is the one written beside the range, so
+"$120k-$160k/yr; contractors $90/hr" is a year's pay. A figure with three places after a point ("$194.390",
+"€55.000,00") has its thousands written with dots, and a range whose top is more than MAX_SPREAD times its bottom isn't
+read at all, since one end of it has to be wrong. Nor is a range with no currency, or in one not among CODES: unread
+is better than taken for dollars.
 
 The yardstick is the position, not you: the median middle of the ranges Pyrite has seen for other postings like this
 one, in the same track and at the same level (level_top or level_mid in the title), widening to the whole track and
@@ -48,15 +50,35 @@ _ROLE_MANAGER = re.compile(
 _ENTRY = re.compile(
     r"\b(?:entry[\s-]*level|junior|jr\.?|intern(?:ship)?|new[\s-]*grad(?:uate)?|early[\s-]*career|apprentice(?:ship)?)(?!\w)", re.I)
 
-_AMOUNT = r"((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?([kKmM](?![a-zA-Z]))?"
-# The first amount, with its period if it has one ("$45/hr - $60/hr"), then optionally a second after a dash, "to" or
-# anything a bad decode made of a dash.
+# Currencies a range can name by code, before its figures or after them. One not here is a currency Pyrite doesn't
+# know, and a range in it is left unread rather than taken for dollars. Codes that are also common words or names in a
+# posting, such as PHP and TRY, are left out for the same reason.
+CODES = ("USD", "CAD", "AUD", "NZD", "EUR", "GBP", "CHF", "SGD", "INR", "JPY", "MXN", "HKD", "BRL", "SEK", "NOK", "DKK",
+         "ISK", "PLN", "CZK", "HUF", "RON", "BGN", "RSD", "UAH", "ILS", "AED", "QAR", "ZAR", "NGN", "KES", "EGP", "CNY",
+         "TWD", "KRW", "MYR", "THB", "IDR", "VND", "PKR", "BDT", "LKR", "ARS", "CLP", "COP", "UYU")
+_CODES = "|".join(CODES)
+# A figure: "160,000" or "149,750.00", "60.000" or "55.000,00" as most of Europe writes them, "120'000" or "60 000" as
+# Switzerland and France do, or plain digits. Never the start of a longer figure, so "CHF 120'000" isn't CHF 120.
+_AMOUNT = (r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?(?![\d.])"
+           r"|\d{1,3}(?:['’ \u202f\xa0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d+(?:\.\d+)?(?!\d|['’ \u202f\xa0]\d{3}(?![\d%])))"
+           r"\s?([kKmM](?![a-zA-Z]))?")
+_EACH = r"(?i:\s*/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b)?"
+# A dash, "to", or anything a bad decode made of a dash.
+_TO = r"\s*(?:-|–|—|�|to|and)\s*"
+# The first amount, with its period if it has one ("$45/hr - $60/hr"), then optionally a second.
 _RANGE = re.compile(
-    rf"(?<![A-Za-z])([A-Z]{{1,2}})?([$€£])\s?{_AMOUNT}(?i:\s*/\s*(?:yr|year|hr|hour|mo|month|wk|week|day)\b)?"
-    rf"(?:\s*(?:-|–|—|�|to|and)\s*(?:[A-Z]{{1,2}})?[$€£]?\s?{_AMOUNT})?"
+    rf"(?<![A-Za-z])([A-Z]{{1,2}})?([$€£])\s?{_AMOUNT}{_EACH}(?:{_TO}(?:[A-Z]{{1,2}})?[$€£]?\s?{_AMOUNT})?"
 )
-_DOT_THOUSANDS = re.compile(r"\d{1,3}\.\d{3}")
+# The code first: "EUR 60,000 - 80,000", "CHF 120,000 - CHF 140,000".
+_CODED = re.compile(rf"(?<![A-Za-z])({_CODES})\s?{_AMOUNT}{_EACH}(?:{_TO}(?:(?:{_CODES})\s?)?{_AMOUNT})?")
+# The sign or code after: "60.000 € - 80.000 €", "70.000€", "90,000 - 110,000 EUR".
+_TRAILED = re.compile(
+    rf"(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0])(?:{_AMOUNT}(?:\s?[$€£])?{_EACH}{_TO})?{_AMOUNT}\s?(?:([$€£])|({_CODES})(?![\w-]))")
+_DOT_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?")
+# A code anywhere in the text, as a dollar range's currency, as it has always been read.
 _CODE = re.compile(r"\b(USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY|MXN|HKD|BRL)\b")
+# A code just after a range: "$120,000 - $140,000 SEK".
+_CODE_AFTER = re.compile(rf"\s*\(?({_CODES})(?![\w-])")
 _SYMBOL = {"$": "USD", "€": "EUR", "£": "GBP"}
 _PREFIX = {"US": "USD", "CA": "CAD", "C": "CAD", "A": "AUD", "AU": "AUD", "NZ": "NZD", "S": "SGD"}
 _PERIODS = {
@@ -70,6 +92,12 @@ _PERIODS = {
 _CLAUSE = re.compile(r"[;\n]|\.\s|[$€£]")
 
 
+# A year's pay at or over this, in a currency worth about a dollar or more, is no one's pay: it's revenue, a budget or
+# funding that a posting's text put where pay usually goes.
+MOST_PAY = 1_000_000
+_DOLLAR_SIZED = {"USD", "CAD", "AUD", "NZD", "SGD", "EUR", "GBP", "CHF"}
+
+
 @dataclass(frozen=True)
 class Range:
     low: float  # A year's pay, in `currency`.
@@ -80,20 +108,53 @@ class Range:
     def middle(self) -> float:
         return (self.low + self.high) / 2
 
+    @property
+    def implausible(self) -> bool:
+        """Whether no one is paid this much a year, so the figure is something else."""
+        return self.currency in _DOLLAR_SIZED and self.high >= MOST_PAY
+
+
+def _found(text: str) -> tuple[re.Match[str], str | None, str, str, str | None, str | None, str | None, str | None] | None:
+    """The first range in the text, however its currency is written: (match, its prefix such as CA, its sign or code,
+    low, low's scale, high, high's scale, a code written with it)."""
+    best = None
+    for pattern in (_RANGE, _CODED, _TRAILED):
+        found = pattern.search(text)
+        if found and (best is None or found.start() < best.start()):
+            best = found
+    if not best:
+        return None
+    groups = best.groups()
+    if best.re is _RANGE:
+        prefix, symbol, low, low_scale, high, high_scale = groups
+        return best, prefix, symbol, low, low_scale, high, high_scale, None
+    if best.re is _CODED:
+        code, low, low_scale, high, high_scale = groups
+        return best, None, code, low, low_scale, high, high_scale, code
+    first, first_scale, last, last_scale, symbol, code = groups
+    low, low_scale, high, high_scale = (first, first_scale, last, last_scale) if first else (last, last_scale, None, None)
+    return best, None, symbol or code, low, low_scale, high, high_scale, code
+
 
 def parse(text: str) -> Range | None:
-    """The first pay range in the text, as a year's pay, or None if there's no figure to read."""
+    """The first pay range in the text, as a year's pay, or None if there's no figure to read, or no currency
+    Pyrite knows."""
     text = (text or "").strip()
-    found = _RANGE.search(text)
-    if not found:
+    read = _found(text)
+    if not read:
         return None
-    prefix, symbol, low, low_scale, high, high_scale = found.groups()
+    found, prefix, symbol, low, low_scale, high, high_scale, own_code = read
     scale = {"k": 1e3, "m": 1e6}
 
     def value(digits: str, unit: str | None, other: str | None) -> float:
         unit = (unit or other or "").lower()
-        if not unit and _DOT_THOUSANDS.fullmatch(digits):
-            digits = digits.replace(".", "")  # No pay is written to a tenth of a cent, so "$194.390" is $194,390.
+        # No pay is written to a tenth of a cent, so "$194.390" is $194,390 and "€55.000,00" is €55,000. "$1.25M" keeps
+        # its point.
+        digits = re.sub(r"['’ \u202f\xa0](?=\d{3})", "", digits)
+        if _DOT_THOUSANDS.fullmatch(digits) and not (unit and "," not in digits and digits.count(".") == 1):
+            digits = digits.replace(".", "").replace(",", ".")
+        elif re.search(r",\d{1,2}$", digits) and digits.count(",") == 1:
+            digits = digits.replace(",", ".")  # "120 000,50" as France writes it.
         return float(digits.replace(",", "")) * scale.get(unit, 1)
 
     # "$150-200k" means thousands at both ends.
@@ -106,9 +167,10 @@ def parse(text: str) -> Range | None:
     per = _period(text, found.start(), found.end()) or ("hour" if hi < 500 else "year")
     if hi * PER_YEAR[per] < 1000:
         return None  # A bonus percentage or a stipend, not pay.
-    code = _CODE.search(text)
+    after = _CODE_AFTER.match(text, found.end())
+    code = own_code or (after[1] if after else None) or (found_code[1] if (found_code := _CODE.search(text)) else None)
     if code:
-        currency = code[1]
+        currency = code
     elif prefix and symbol == "$":
         # Dollars of a country this doesn't know, such as MX$ or R$, are still not US dollars.
         currency = _PREFIX.get(prefix, f"{prefix}$")

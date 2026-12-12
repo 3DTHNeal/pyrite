@@ -204,6 +204,36 @@ class AppliedWithoutADraftInThePanel(Browsing):
         row = store.get_job(self.conn, int(number.split()[-1]))
         self.assertEqual((row["company"], row["status"], row["applied_at"]), ("Umbrella Systems", "rejected", "2026-10-01T12:00:00+00:00"))
 
+    def test_adding_a_withdrawn_job_again_as_applied_puts_its_application_back_with_undo(self):
+        # #315: the one application on record, closed in Pyrite while it was still live, rather than a second one.
+        job = server.add_manual_job(self.conn, CFG, "Umbrella Systems", "Test Rig Lead", "https://example.com/jobs/rig-lead")
+        self.conn.execute("UPDATE jobs SET status = 'withdrawn', applied_at = '2026-11-02T12:00:00+00:00' WHERE id = ?", (job,))
+        self.conn.commit()
+        row = store.get_job(self.conn, job)
+
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"{base}/#pipeline")
+            page.click("#add-open")
+            page.fill("#add-company", row["company"])
+            page.fill("#add-title", row["title"])
+            page.fill("#add-url", row["url"])
+            page.check("#add-applied")
+            page.click("#add-save")
+            page.wait_for_selector("#toast:not([hidden]) button:text-is('Undo')")
+            said, status = page.text_content("#toast"), store.get_job(self.conn, job)["status"]
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_function("() => document.getElementById('toast').hidden")
+            page.wait_for_timeout(300)
+            return said, status, page.text_content("#drawer .job-number")
+
+        said, status, number = self.browse(look)
+        self.assertEqual(status, "applied")
+        self.assertIn("one application", said)
+        self.assertEqual(number, f"Job {job}")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "withdrawn")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE url = ?", (row["url"],)).fetchone()[0], 1)
+
 
 class PuttingItRight(Browsing):
     def open(self, page, base, job):

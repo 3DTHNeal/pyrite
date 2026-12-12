@@ -687,6 +687,9 @@ def _application_folder(text: str) -> Path:
 def cmd_check(args):
     cfg = load_config()
     company, title, posting = args.company, args.title, {}
+    # Whether a built document under another name is one left from before a change: only for a job's own employer,
+    # and only while its documents can still be rebuilt. A folder named by path brings no employer of its own.
+    names = False
     if args.folder.isdigit():
         # A job's number checks its folder as `finish` would, with its own employer, title and posting, so neither
         # name is questioned as a term the sources don't hold.
@@ -698,6 +701,7 @@ def cmd_check(args):
         folder = ROOT / job["app_folder"]
         if not folder.is_dir():
             _no_folder(f"Job {args.folder}'s folder, {job['app_folder']}, isn't in the workspace any more.")
+        names = not company and not job["applied_at"]
         company, title = company or job["company"], title or job["title"]
         posting = {"description": job["description"], "source_key": job["source_key"], "source_id": job["source_id"]}
     else:
@@ -709,9 +713,9 @@ def cmd_check(args):
                   "settings, not your workspace's.", file=sys.stderr)
             with checks.judged_in(store.EXAMPLE_ROOT):
                 report = checks.check_application(folder, store.read_config(store.EXAMPLE_ROOT / "profile" / "search.toml"),
-                                                  company, title)
+                                                  company, title, names=False)
             return _check_said(args, report)
-    report = checks.check_application(folder, cfg, company, title, **posting)
+    report = checks.check_application(folder, cfg, company, title, **posting, names=names)
     _check_said(args, report)
 
 

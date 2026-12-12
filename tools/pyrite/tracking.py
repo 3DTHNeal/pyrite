@@ -91,6 +91,37 @@ def record_outcome(conn, job_id: int, outcome: str, follow_up_days: int = 7) -> 
 
 
 
+def readd_applied(conn, job_id: int, on: str, outcome: str, follow_up_days: int = 7) -> str:
+    """A posting already tracked, added again as already applied on the day `on` with what came of it (#315). Answers
+    what that did: "recorded", "moved" or "kept".
+
+    It's a new application only once the job was taken away entirely, or for the same application to a new posting,
+    and both of those add a job of their own. Here the job is still on record, so this is the one application: on a
+    job never sent, it's recorded, as I applied without a draft and Add a posting record one. On a job already sent
+    and since closed, as by Withdrawn while the application was still live, that application is put back, with the day
+    it was sent kept, rather than a second one recorded. One still going, or an offer you took, is left as it is."""
+    job = get_job(conn, job_id)
+    if not job["applied_at"]:
+        record_applied(conn, job_id, on, "", follow_up_days)
+        record_outcome(conn, job_id, outcome or "applied", follow_up_days)
+        return "recorded"
+    if outcome and outcome not in OUTCOMES:
+        raise ValueError(f"Unknown outcome {outcome!r}. Pick one of the outcomes listed.")
+    target = outcome or "applied"
+    if job["status"] in ACTIVE or job["status"] == "accepted" or job["status"] == target:
+        return "kept"
+    set_status(conn, job_id, target, f"Added again as already applied: one application, sent "
+               f"{job['applied_at'][:10]}, put back from {words.status_name(job['status'])} rather than a second one.",
+               follow_up_days)
+    # What it reached on the way goes on the day it was sent, as for an earlier application added, not on today.
+    after = get_job(conn, job_id)
+    moved = [key for key in OUTCOME_STAMPS[1:] if after[key] and after[key] != job[key]]
+    if moved:
+        conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in moved)} WHERE id = ?",
+                     (*[job["applied_at"]] * len(moved), job_id))
+    return "moved"
+
+
 # ---- Correcting a posting (#158) ----
 
 # What Edit changes, with the name its timeline line gives it. A board's posting takes only what the board left out.

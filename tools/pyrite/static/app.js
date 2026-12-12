@@ -206,27 +206,60 @@ function markdown(text, opts = {}) {
 // A company or title as a table cell shows it: three lines at most, however long a board made it. The panel has all of it.
 const clamped = (text) => h("span", { class: "clamp" }, text);
 
-// Pay as a table can show it: "$255,850.00-361,200.00 USD" reads as $256k–$361k, and "$45 - $60 an hour" as $45–$60/hr.
+// Pay as a table can show it: "$255,850.00-361,200.00 USD" reads as $256k–$361k, "€95.000 - €115.000" as €95k–€115k,
+// "EUR 60,000 - 80,000" as EUR 60k–80k and "$45 - $60 an hour" as $45–$60/hr, each figure read as pay.parse reads it.
 // Anything it can't read is shown as the posting wrote it.
+const PAY_CODES = "USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY|MXN|HKD|BRL|SEK|NOK|DKK|ISK|PLN|CZK|HUF|RON|BGN|RSD|UAH|ILS|AED|QAR|ZAR|NGN|KES|EGP|CNY|TWD|KRW|MYR|THB|IDR|VND|PKR|BDT|LKR|ARS|CLP|COP|UYU";
 function shortPay(comp) {
   const text = (comp || "").trim();
-  const amount = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?([kKmM](?![a-z]))?`;
-  const found = text.match(new RegExp(String.raw`(?<![A-Za-z])([A-Z]{1,2})?([$€£])\s?${amount}(?:\s*(?:-|–|—|to)\s*(?:[A-Z]{1,2})?[$€£]?\s?${amount})?`));
-  if (!found) return text;
-  const [, country, symbol, low, lowScale, high, highScale] = found;
+  // "160,000", "60.000" or "55.000,00", "120'000" or "60 000", or plain digits, never the start of a longer figure.
+  const amount = String.raw`(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?(?![\d.])`
+    + String.raw`|\d{1,3}(?:['’ \u202f\u00a0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d+(?:\.\d+)?(?!\d|['’ \u202f\u00a0]\d{3}(?![\d%])))\s?([kKmM](?![a-z]))?`;
+  const to = String.raw`\s*(?:-|–|—|to)\s*`;
+  const codes = `(?:${PAY_CODES})`;
+  // The sign first, as "$45 - $60" or "CA$250K", the code first, as "EUR 60,000 - 80,000", or either after the figures,
+  // as "60.000 € - 80.000 €" or "90,000 - 110,000 EUR". The one that starts first is the range.
+  const forms = [
+    [new RegExp(String.raw`(?<![A-Za-z])([A-Z]{1,2})?([$€£])\s?${amount}(?:${to}(?:[A-Z]{1,2})?[$€£]?\s?${amount})?`),
+      (m) => ({ country: m[1], symbol: m[2], low: m[3], lowScale: m[4], high: m[5], highScale: m[6] })],
+    [new RegExp(String.raw`(?<![A-Za-z])(${codes})\s?${amount}(?:${to}(?:${codes}\s?)?${amount})?`),
+      (m) => ({ code: m[1], low: m[2], lowScale: m[3], high: m[4], highScale: m[5] })],
+    [new RegExp(String.raw`(?<![\w.,'’$€£])(?<!\d[ \u202f\u00a0])(?:${amount}(?:\s?[$€£])?${to})?${amount}\s?(?:([$€£])|(${codes})(?![\w-]))`),
+      (m) => ({ ...(m[1] ? { low: m[1], lowScale: m[2], high: m[3], highScale: m[4] } : { low: m[3], lowScale: m[4] }),
+        symbol: m[5], code: m[6] })],
+  ];
+  let read = null;
+  let at = Infinity;
+  for (const [pattern, take] of forms) {
+    const found = text.match(pattern);
+    if (found && found.index < at) [read, at] = [take(found), found.index];
+  }
+  if (!read) return text;
+  const { country, symbol, low, lowScale, high, highScale } = read;
   // US$ is the plain dollar. CA$ and A$ stay as they are.
   const prefix = country && country !== "US" ? country : "";
   const scale = { k: 1e3, m: 1e6 };
-  const value = (digits, unit, other) => Number(digits.replace(/,/g, "")) * (scale[(unit || other || "").toLowerCase()] || 1);
+  const value = (written, unit, other) => {
+    unit = (unit || other || "").toLowerCase();
+    let digits = written.replace(/['’ \u202f\u00a0](?=\d{3})/g, "");
+    // No pay is written to a tenth of a cent, so "€194.390" is €194,390 and "€55.000,00" is €55,000. "$1.25M" keeps its point.
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(digits) && !(unit && !digits.includes(",") && digits.split(".").length === 2)) {
+      digits = digits.replace(/\./g, "").replace(",", ".");
+    } else if (/^[^,]*,\d{1,2}$/.test(digits)) {
+      digits = digits.replace(",", ".");
+    }
+    return Number(digits.replace(/,/g, "")) * (scale[unit] || 1);
+  };
   // "$150-200k" means thousands at both ends.
   const values = [value(low, lowScale, highScale), ...(high ? [value(high, highScale, lowScale)] : [])];
   const per = /\b(hour|hourly|hr)\b|\/\s*h(?:ou)?r\b/i.test(text) ? "/hr"
+    : /\b(day|daily)\b/i.test(text) ? "/day"
     : /\b(week|weekly|wk)\b/i.test(text) ? "/wk" : /\b(month|monthly|mo)\b/i.test(text) ? "/mo" : "";
-  const code = (text.match(/\b(USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY)\b/) || [])[1];
+  const code = read.code || (text.match(new RegExp(String.raw`\b(${PAY_CODES})\b`)) || [])[1];
   const brief = (n, unit) => `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)}${unit}`;
-  const money = (n) => `${prefix}${symbol}${n >= 1e6 ? brief(n / 1e6, "M") : n >= 1e3 ? brief(n / 1e3, "k")
-    : Number.isInteger(n) ? n : n.toFixed(2)}`;
-  const shown = [...new Set(values.map(money))].join("–");
+  const figure = (n) => (n >= 1e6 ? brief(n / 1e6, "M") : n >= 1e3 ? brief(n / 1e3, "k") : Number.isInteger(n) ? n : n.toFixed(2));
+  if (!symbol) return `${code} ${[...new Set(values.map(figure))].join("–")}${per}`;
+  const shown = [...new Set(values.map((n) => `${prefix}${symbol}${figure(n)}`))].join("–");
   // A dollar amount in another country's dollars says which. A euro or pound sign already does.
   return `${shown}${per}${symbol === "$" && !prefix && code && code !== "USD" ? ` ${code}` : ""}`;
 }
@@ -459,6 +492,10 @@ function renderSweep() {
     parts.push(`Boards checked ${ago(run.finished_at)}: ${run.stats.postings.toLocaleString()} postings read across ${plural(run.stats.sources, "source")}, ${run.stats.new} new${reposted}.`);
     // "0 new" reads the same on a quiet day as when every title misses the role types, so what the filters leave out is said with why.
     if (run.left_out) parts.push(`Your filters leave out ${run.left_out.toLocaleString()} of them: ${run.left_out_why}.`);
+    // Without the Census list, places were judged by name alone, so a town near home may be among those left out.
+    if (run.stats.unmeasured) parts.push(`${run.stats.unmeasured} Places were judged by name alone, and the next check tries again.`);
+    // A save that widened a filter brings back what it now lets in, which this check read again.
+    if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
     // A sweep after an update that changed scoring rescores prospects first. What it dropped is named, as nothing else of it is left.
     const r = run.stats.rescored;
     if (r) parts.push(`Scoring changed, so ${plural(r.kept, "prospect")} got new scores${r.dropped ? ` and ${r.dropped} that no longer pass ${r.dropped === 1 ? "was" : "were"} dropped: ${r.removed.join("; ")}` : ""}.`);
@@ -719,6 +756,8 @@ function renderStatus(error = "") {
   else if (busy) text = RUNS[busy].busy;
   else text = run ? `Boards checked ${ago(run.finished_at)}` : "Boards not checked yet";
   if (!error && !kept && !busy && problems) text += ` · ${plural(problems, "problem")}`;
+  // A scheduled run waiting its turn hasn't started, and would otherwise look as if it never will (#345).
+  if (!error && !kept) text += waitingRuns().map((kind) => ` · ${RUNS[kind].name} waiting`).join("");
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
   const paused = !error && !kept && state && state.paused;
   if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
@@ -2237,8 +2276,16 @@ function tailorWhy() {
   return writes || !waiting.length ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
 }
 
+// The scheduled runs waiting their turn behind a pan or the other writing run, by kind, and not going yet.
+function waitingRuns() {
+  const tasks = state ? state.tasks || {} : {};
+  const waiting = state ? state.waiting || {} : {};
+  return Object.keys(RUNS).filter((kind) => waiting[kind] && !(tasks[kind] && tasks[kind].state === "running"));
+}
+
 function renderRuns() {
   const tasks = state.tasks || {};
+  const waits = waitingRuns();
   const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
   let running = false;
   for (const [kind, run] of Object.entries(RUNS)) {
@@ -2254,6 +2301,11 @@ function renderRuns() {
       button.disabled = busy || Boolean(state.demo) || Boolean(why);
       button.textContent = busy ? run.busy : run.idle;
       button.title = state.demo ? DEMO_NO_RUNS : why || button.dataset.idleTitle;
+    }
+    if (waits.includes(kind)) {
+      const wait = state.waiting[kind];
+      lines.push(h("span", {}, `${run.name} began waiting ${ago(wait.since)}: ${wait.detail}`));
+      continue;
     }
     if (!task || (kind === "sweep" && sweepShownAbove(task))) continue;
     const ended = task.finished_at || task.started_at;
@@ -2275,6 +2327,8 @@ function renderRuns() {
   // While something is running, look again soon so its progress and its results show up.
   clearTimeout(runWatch);
   if (running) runWatch = setTimeout(refresh, 5000);
+  // A waiting run starts by itself, so look now and then for it to.
+  else if (waits.length) runWatch = setTimeout(refresh, 15000);
 }
 
 const RUN_QUESTIONS = {
@@ -2448,6 +2502,11 @@ function holdBase(id, key, base, unsaved) {
 function draftBase(id, key, saved) {
   const bases = draftBases.get(id);
   return bases && key in bases ? bases[key] : saved;
+}
+
+// The next step as the edit of it began, text and date, sent as `was` with a save of it (#341).
+function nextStepBase(job) {
+  return { text: draftBase(job.id, "nextText", job.next_action || ""), date: draftBase(job.id, "nextDate", job.next_action_date || "") };
 }
 
 function keepDraft(id, field, el, saved, status) {
@@ -3513,7 +3572,7 @@ async function openJob(id, list, advance = false) {
       h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
       h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
-          onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value }, undefined, ["nextText", "nextDate"]) }, "Save"),
+          onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: nextStepBase(job) }, undefined, ["nextText", "nextDate"]) }, "Save"),
         job.next_action_date ? calendarLink(`/api/job/${job.id}/next-step.ics`, "Add the next step to your calendar") : null,
         nextStatus))),
       roundsBlock(job),
@@ -3608,7 +3667,7 @@ function roundsBlock(job) {
     const field = `round${r.id}Notes`;
     keepDraft(job.id, field, notes, r.notes || "");
     const editor = h("div", { class: "stack", hidden: !(field in (drafts.get(job.id) || {})) }, notes, h("div", { class: "row" },
-      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value } }, "Couldn't save the notes", [field]) }, "Save notes"),
+      h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
     return h("li", { class: "round", "data-round": r.id },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
@@ -4848,7 +4907,7 @@ $("add-form").addEventListener("submit", async (e) => {
   $("add-error").textContent = "";
   try {
     const applied = $("add-applied").checked;
-    const { id, existing, status, same } = await api("/api/jobs", {
+    const { id, existing, status, same, application, was, applied_at: sent } = await api("/api/jobs", {
       company: field("company"), title: field("title"), url: field("url"), location: field("location"), description: field("description"),
       anyway: addAnyway, applied_on: applied ? field("applied-on") : "", outcome: applied ? field("outcome") : "",
     });
@@ -4860,9 +4919,14 @@ $("add-form").addEventListener("submit", async (e) => {
     $("add-dialog").close();
     await refresh();
     await openJob(id);
-    // A posting already tracked opens that job rather than adding it again, which would tailor it a second time.
-    if (existing) toast(applied ? `Already tracked (${statusName(status)}), so nothing was added or marked applied. Use I applied without a draft on it if you did.`
-      : `Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
+    // A posting already tracked opens that job rather than adding it again, which would tailor it a second time. Marked
+    // as already applied, it's that job's one application, recorded or put back, rather than a second one (#315).
+    const undo = async () => { await api(`/api/job/${id}/action`, { action: "undo" }); await openJob(id); };
+    if (!existing) return;
+    if (application === "recorded") toast(`Already tracked, so it wasn't added again. Its application is recorded on it instead, sent ${shortDate(sent)}.`, undo);
+    else if (application === "moved") toast(`Already tracked, with its application sent ${shortDate(sent)}. That's one application, so it's back from ${statusName(was)} to ${statusName(status)} rather than added again.`, undo);
+    else if (application === "kept") toast(`Already tracked (${statusName(status)}), with its application sent ${shortDate(sent)}, so nothing was added or changed.`);
+    else toast(`Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {
     $("add-error").textContent = err.message;
   } finally {

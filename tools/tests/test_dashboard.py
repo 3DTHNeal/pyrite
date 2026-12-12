@@ -21,7 +21,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, pipeline, postings, refresh, server, store
+from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store
 from pyrite import score as scoring
 
 
@@ -161,6 +161,18 @@ class Dashboard(Base):
         script = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn("if (run.left_out) parts.push(`Your filters leave out ", script)
         self.assertIn("left out by your filters: ${r.left_out_why}.", script)
+
+    def test_the_last_check_says_when_miles_were_not_measured_and_what_it_read_again(self):
+        # #333 and #334: what only the terminal said before reaches the line beside Check boards now.
+        ts = store.now()
+        stats = {"partial": False, "sources": 1, "failed": 0, "postings": 10, "new": 2, "read_again": 2,
+                 "unmeasured": "Distances from home weren't measured: Couldn't reach the Census Bureau."}
+        self.conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)", (ts, ts, json.dumps(stats)))
+        run = server.build_state(self.conn, CFG)["last_run"]
+        self.assertEqual((run["stats"]["read_again"], run["stats"]["unmeasured"]), (2, stats["unmeasured"]))
+        script = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("if (run.stats.unmeasured) parts.push(`${run.stats.unmeasured} Places were judged by name alone", script)
+        self.assertIn("if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, \"posting\")} left out before", script)
 
     def test_a_search_that_has_kept_nothing_says_so_first_on_the_to_do_list(self):
         def first(state):
@@ -414,6 +426,18 @@ class Outreach(Base):
             with self.subTest(target=target, day=day), self.assertRaises(ValueError):
                 server.apply_action(self.conn, target, {"action": "reached_out", "date": day}, CFG)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reached_out'").fetchone()[0], 0)
+
+    def test_a_day_long_before_any_job_search_is_refused(self):
+        # A mistyped year, such as 1900, is refused as the day applied is (#343), so no timeline line reads "On Jan 1".
+        from pyrite import tracking
+        job = self.applied(2)
+        oldest = tracking.oldest_day(date.today())
+        for day in ("1900-01-01", "0001-01-01", (oldest - timedelta(days=1)).isoformat()):
+            with self.subTest(day), self.assertRaisesRegex(ValueError, "Check the year"):
+                server.apply_action(self.conn, job, {"action": "reached_out", "date": day}, CFG)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reached_out'").fetchone()[0], 0)
+        server.apply_action(self.conn, job, {"action": "reached_out", "date": oldest.isoformat()}, CFG)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'reached_out'").fetchone()[0], 1)
 
 
 class WhatTheBoxesTake(Base):
@@ -1373,6 +1397,54 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TwoTabs341(Base):
+    """A round's notes and the next step carry what the page loaded, as `was`, as the job's notes do (#303), so a save
+    from another tab opened earlier is refused rather than silently replacing a change made since."""
+
+    def act(self, job, **body):
+        server.apply_action(self.conn, job, body, CFG)
+        return store.get_job(self.conn, job)
+
+    def test_a_next_step_saved_from_an_older_copy_is_refused(self):
+        job = self.add()
+        empty = {"text": "", "date": ""}
+        self.act(job, action="next_action", text="Call A", date="2030-01-02", was=empty)
+        with self.assertRaisesRegex(server.settings.Conflict, "next step changed after you opened it"):
+            self.act(job, action="next_action", text="Call B", date="", was=empty)
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["next_action"], row["next_action_date"]), ("Call A", "2030-01-02"))
+        # From the step as it is now, it goes through, and so does a repeat of the same save.
+        self.act(job, action="next_action", text="Call B", date="2030-01-03", was={"text": "Call A", "date": "2030-01-02"})
+        row = self.act(job, action="next_action", text="Call B", date="2030-01-03", was={"text": "Call A", "date": "2030-01-02"})
+        self.assertEqual((row["next_action"], row["next_action_date"]), ("Call B", "2030-01-03"))
+        # Without `was`, from an older page or a script, it saves as before.
+        self.assertEqual(self.act(job, action="next_action", text="Call C", date="")["next_action"], "Call C")
+        for was in ("Call C", {"text": "Call C"}, {"text": 5, "date": ""}, {"text": "Call C", "date": None}):
+            with self.subTest(was=was), self.assertRaisesRegex(ValueError, "text and date") as caught:
+                self.act(job, action="next_action", text="Call D", date="", was=was)
+            self.assertNotIsInstance(caught.exception, server.settings.Conflict)
+
+    def test_a_rounds_notes_saved_from_an_older_copy_are_refused(self):
+        job = self.add(status="interviewing", applied_at=store.now())
+        first = interviews.add_round(self.conn, job, {"at": "2030-01-02T09:00", "kind": "phone_screen"})
+        other = interviews.add_round(self.conn, job, {"at": "2030-01-03T09:00", "kind": "onsite"})
+        self.act(job, action="update_round", id=first, fields={"notes": "Asked about firmware"}, was="")
+        with self.assertRaisesRegex(server.settings.Conflict, "notes on this round changed after you opened them"):
+            self.act(job, action="update_round", id=first, fields={"notes": "Went well"}, was="")
+        notes = {r["id"]: r["notes"] for r in interviews.rounds(self.conn, job)}
+        self.assertEqual(notes[first], "Asked about firmware")
+        # Another round's notes are its own, a repeat save is never refused, and no `was` saves as before.
+        self.act(job, action="update_round", id=other, fields={"notes": "Whiteboard"}, was="")
+        self.act(job, action="update_round", id=first, fields={"notes": " Asked about firmware "}, was="")
+        self.act(job, action="update_round", id=first, fields={"notes": "Both"}, was="Asked about firmware")
+        self.act(job, action="update_round", id=other, fields={"notes": "Overwritten"})
+        notes = {r["id"]: r["notes"] for r in interviews.rounds(self.conn, job)}
+        self.assertEqual((notes[first], notes[other]), ("Both", "Overwritten"))
+        with self.assertRaisesRegex(ValueError, "should be text") as caught:
+            self.act(job, action="update_round", id=first, fields={"notes": "x"}, was=5)
+        self.assertNotIsInstance(caught.exception, server.settings.Conflict)
+
+
 class TwoTabs303(Base):
     """Notes, an offer's terms and Edit carry what the page loaded, as `was`, and a save over a change made since in
     another tab is refused rather than silently replacing it."""
@@ -1499,3 +1571,50 @@ class TwoTabs303(Base):
             httpd.shutdown()
             httpd.server_close()
         self.assertEqual(store.get_job(self.conn, job)["notes"], "First")
+
+
+class ShortPay(unittest.TestCase):
+    """#332: Prospects' Pay column reads a range the way pay.parse does, so "€95.000" is €95k, not €95."""
+
+    CASES = {
+        "€95.000 - €115.000 per year": "€95k–€115k",
+        "$255,850.00-361,200.00 USD": "$256k–$361k",
+        "$45 - $60 an hour": "$45–$60/hr",
+        "€55.000,00 - €65.000,00": "€55k–€65k",
+        "€3.500 - €4.500 per month": "€3.5k–€4.5k/mo",
+        "$150,000 - $200,000 CAD": "$150k–$200k CAD",
+        "CA$250K – CA$535K": "CA$250k–CA$535k",
+        "EUR 60,000 - 80,000 per year": "EUR 60k–80k",
+        "90,000 - 110,000 EUR": "EUR 90k–110k",
+        "60.000 € - 80.000 € per year": "€60k–€80k",
+        "70.000€ - 85.000€": "€70k–€85k",
+        "CHF 120'000 - 140'000": "CHF 120k–140k",
+        "SEK 45.000 - 55.000 per month": "SEK 45k–55k/mo",
+        "$600 - $800 per day": "$600–$800/day",
+        "$60 - $80, depending on experience": "$60–$80",
+        "50 - 100 EUR-based": "50 - 100 EUR-based",
+        "Competitive": "Competitive",
+    }
+
+    def test_the_pay_column_reads_every_way_pay_is_written(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        source = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        start = source.index("const PAY_CODES")
+        body = source[start:source.index("\n}\n", start) + 2]
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                shown = page.evaluate(f"(cases) => {{ {body}; return cases.map(shortPay); }}", list(self.CASES))
+            finally:
+                browser.close()
+        self.assertEqual(dict(zip(self.CASES, shown, strict=True)), self.CASES)
+
+    def test_the_pay_column_knows_the_currencies_pay_parse_does(self):
+        source = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn(f'const PAY_CODES = "{"|".join(pay.CODES)}";', source)

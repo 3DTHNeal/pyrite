@@ -9,6 +9,7 @@ import os
 import sqlite3
 import sys
 import time
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -243,20 +244,86 @@ def pan_due(conn, moment: datetime | None = None) -> bool:
     return moment.time() >= min(at.time() for at in starts)
 
 
+# A scheduled run waiting its turn notes it in `meta` under this and its kind, so the dashboard can say so rather than
+# look as if it never started (#345). "due" stands for a pan that looks due to start.
+WAITING = "waiting:"
+DUE = "due"
+
+
+def _wait_key(kind: str) -> str:
+    """This process's note for its run of `kind`, apart from another's, as a run started by hand beside the timer's."""
+    return f"{WAITING}{kind}:{os.getpid()}"
+
+
+def _note_wait(conn, kind: str, behind: str | None) -> None:
+    """Note that this process's run of `kind` waits behind `behind`, by its label, or that it no longer waits (None)."""
+    key = _wait_key(kind)
+    if behind is None:
+        conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+    else:
+        pid = os.getpid()
+        note = {"behind": behind, "since": now(), "pid": pid, "pid_started": launch.process_started(pid)}
+        found = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        with suppress(ValueError, TypeError, KeyError):
+            before = json.loads(found[0]) if found else {}
+            if before.get("pid_started") == note["pid_started"]:
+                note["since"] = before["since"]  # The same wait, now behind something else.
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, json.dumps(note)))
+    conn.commit()
+
+
+def waiting(conn) -> dict[str, dict[str, Any]]:
+    """The scheduled runs waiting their turn now, by kind: what each waits behind, since when, and that in words. One
+    whose process has ended, as when the computer restarted while it waited, isn't, and as for a run, a process that
+    couldn't say when it started counts while one has its id."""
+    found = {}
+    for key, value in conn.execute("SELECT key, value FROM meta WHERE key LIKE ? ORDER BY key", (WAITING + "%",)):
+        kind = key[len(WAITING):].partition(":")[0]
+        try:
+            note = json.loads(value)
+            pid, behind, since = int(note["pid"]), str(note["behind"]), str(note["since"])
+        except (ValueError, TypeError, KeyError):
+            continue
+        started = note.get("pid_started")
+        if kind not in LABELS or kind in found or not (launch.process_started(pid) == started if started else _alive(pid)):
+            continue
+        if behind == DUE:
+            detail = (f"The scheduled {LABELS[kind]} waits up to {PAN_GRACE_MINUTES} minutes for today's pan to start, "
+                      "to judge this morning's postings.")
+        else:
+            detail = (f"The scheduled {LABELS[kind]} waits for the {behind} to finish, for up to {WAIT_MINUTES} minutes, "
+                      "and then starts by itself.")
+        found[kind] = {"behind": behind, "since": since, "detail": detail}
+    return found
+
+
 def wait_turn(conn, kind: str, say=print) -> str | None:
     """Wait, for WAIT_MINUTES at most, while a run this one waits for is going, and for PAN_GRACE_MINUTES at most for
     a pan that looks due to start. None once nothing's in the way, or the label of what was still going when the time
-    ran out."""
+    ran out. While it waits, the dashboard says so."""
+    try:
+        return _wait_turn(conn, kind, say)
+    finally:
+        # A note left by a database that stayed busy counts for nothing once this process ends, and the dashboard
+        # doesn't show a run waiting while one of its kind is going.
+        with suppress(sqlite3.Error):
+            if conn.execute("SELECT 1 FROM meta WHERE key = ?", (_wait_key(kind),)).fetchone():
+                conn.rollback()
+                _note_wait(conn, kind, None)
+
+
+def _wait_turn(conn, kind: str, say) -> str | None:
     begun = time.monotonic()
     told = None
     while True:
         other = in_the_way(conn, kind)
         waited = time.monotonic() - begun
         if other is None and kind in WRITERS and waited < 60 * PAN_GRACE_MINUTES and pan_due(conn):
-            if told != "due":
+            if told != DUE:
                 say(f"Today's pan hasn't started yet, so the {LABELS[kind]} waits up to {PAN_GRACE_MINUTES} minutes "
                     "for it, to judge this morning's postings.")
-                told = "due"
+                told = DUE
+                _note_wait(conn, kind, DUE)
             time.sleep(WAIT_SECONDS)
             continue
         if other is None:
@@ -266,6 +333,7 @@ def wait_turn(conn, kind: str, say=print) -> str | None:
         if other != told:
             say(f"A {other} is going, so the {LABELS[kind]} waits for it to finish, for up to {WAIT_MINUTES} minutes.")
             told = other
+            _note_wait(conn, kind, other)
         time.sleep(WAIT_SECONDS)
 
 
@@ -336,6 +404,11 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     out = stats.get("left_out") or {}
     if out:
         said += f" Your filters leave out {sum(out.values()):,} of them: {words.left_out(out)}."
+    if stats.get("read_again"):
+        count = stats["read_again"]
+        said += f" {words.plural(count, 'posting')} left out before {'was' if count == 1 else 'were'} read again, as your filters changed."
+    if stats.get("unmeasured"):
+        said += f" {stats['unmeasured']} Places were judged by name alone, and the next check tries again."
     if stats.get("rescored"):
         said += " " + discover.rescore_summary(stats["rescored"])
     progress(conn, task_id, "Checking mail for replies")

@@ -22,9 +22,14 @@ profileStep("workspace", {
       } else if (!git.repo) {
         said = h("p", {}, "This folder isn't a git repository. ", h("code", {}, "pyrite init --git"),
           " on it makes one that keeps data/pyrite.db as its backup, and changes nothing else.");
-      } else if (!git.tracked) {
-        said = h("p", {}, "This folder is a git repository, but data/pyrite.db isn't kept in it, so the repository doesn't back it up. "
+      } else if (!git.tracked && git.ignored) {
+        said = h("p", {}, "This folder is a git repository, but its .gitignore leaves data/pyrite.db out, so the repository doesn't back it up. "
           + "Copies made here, or your own, are its backup.");
+      } else if (!git.tracked) {
+        said = h("div", { class: "stack" },
+          h("p", {}, "This folder is a git repository, but data/pyrite.db isn't committed yet, so the repository doesn't back it up until it is. "
+            + "Commit when nothing is running, with no board check, Claude run or save under way, so the copy is whole:"),
+          commands);
       } else {
         said = h("div", { class: "stack" },
           h("p", {}, "This folder is a git repository that keeps data/pyrite.db. ",

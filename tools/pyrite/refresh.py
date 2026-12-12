@@ -301,7 +301,7 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
         if report["ok"]:
             _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask)
             return summary
-        if any(error.startswith("Build failed") for error in report["errors"]):
+        if checks.unfixable(report):
             raise RefreshFailed("; ".join(report["errors"]))
         feedback = "\n".join(f"- {error}" for error in report["errors"])
     if missing:

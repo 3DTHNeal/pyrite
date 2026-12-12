@@ -698,6 +698,20 @@ class Restart(unittest.TestCase):
             with mock.patch.dict("os.environ", {"SYSTEMD_EXEC_PID": str(os.getpid())}, clear=True):
                 self.assertFalse(launch.supervised())
 
+    def test_a_dashboard_a_units_wrapper_script_started_counts_while_it_writes_to_the_journal(self):
+        # A script in ExecStart that runs `pyrite serve` without exec: a separate dashboard would end with the unit once
+        # the script ends (#345). Its errors still go to the unit's journal, unlike a terminal's.
+        stream = os.fstat(2)
+        here = {"INVOCATION_ID": "0123abcd", "SYSTEMD_EXEC_PID": str(os.getpid() + 1)}
+        with mock.patch.object(launch.sys, "platform", "linux"):
+            with mock.patch.dict("os.environ", {**here, "JOURNAL_STREAM": f"{stream.st_dev}:{stream.st_ino}"}):
+                self.assertTrue(launch.supervised())
+            for other in (f"{stream.st_dev}:{stream.st_ino + 1}", "", "nonsense", "1:2:3"):
+                with self.subTest(other), mock.patch.dict("os.environ", {**here, "JOURNAL_STREAM": other}):
+                    self.assertFalse(launch.supervised())
+            with mock.patch.dict("os.environ", {"JOURNAL_STREAM": f"{stream.st_dev}:{stream.st_ino}"}, clear=True):
+                self.assertFalse(launch.supervised())
+
     def test_serve_looks_for_updates_to_install_until_it_stops(self):
         stopped = mock.Mock(restarting=False)
         seen = []

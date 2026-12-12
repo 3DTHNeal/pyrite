@@ -314,6 +314,26 @@ class Sweeping(Base):
         self.assertFalse(result["complete"])
 
 
+class ReDates(unittest.TestCase):
+    """#347: every board whose posted date is the day it was published, and so can move, is checked for re-dates."""
+
+    def dates(self, kind: str) -> dict:
+        posting = sources.Posting(f"{kind}:acme", "1", "Acme", "Barista", "Madison, WI", "", "u", posted_at="2026-12-01")
+        with mock.patch.dict(sources.FEEDS, {kind: lambda board, company: [posting]}):
+            return discover._fetch_one((kind, "acme", "Acme"), CFG, set(), set(), float("inf"))["dates"]
+
+    def test_boards_that_publish_a_posted_date_are_checked(self):
+        for kind in ("ashby", "smartrecruiters", "recruitee", "teamtailor", "workable"):
+            with self.subTest(kind):
+                self.assertEqual(self.dates(kind), {"1": "2026-12-01"})
+
+    def test_boards_whose_date_is_when_a_listing_was_created_are_not(self):
+        # Greenhouse falls back to the date a listing was last edited, which moves with every edit.
+        for kind in ("greenhouse", "lever", "personio"):
+            with self.subTest(kind):
+                self.assertEqual(self.dates(kind), {})
+
+
 class Elsewhere(unittest.TestCase):
     def test_the_new_boards_count_as_the_company_site_on_a_form(self):
         for kind in NEW_KINDS:

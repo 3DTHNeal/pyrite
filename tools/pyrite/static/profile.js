@@ -137,7 +137,7 @@ function profileLeftOut(box, left, what) {
     left.let_in_count ? h("div", { class: "callout good stack" },
       h("b", {}, `These changes would let in ${profileCount(left.let_in_count, "posting")} left out for ${left.let_in_count === 1 ? "its" : "their"} ${what}:`),
       h("ul", {}, left.let_in.map(named)), more(left.let_in_count, left.let_in.length),
-      h("small", { class: "muted" }, "Saving doesn't bring them back by itself: the boards' next check passes over a posting it left out before. `pyrite discover --fresh` reads them again.")) : null,
+      h("small", { class: "muted" }, "Once you save, the boards' next check reads them again, as it does a posting it hasn't seen.")) : null,
     h("details", {}, h("summary", {}, `Listed in the last 30 days and left out for their ${what}s: ${left.total}`),
       h("ul", { class: "muted" }, left.sample.map(named)), more(left.total, left.sample.length)));
 }

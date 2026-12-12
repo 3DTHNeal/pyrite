@@ -1,6 +1,7 @@
 """Deadlines that pass on a job or put the decision first, pay against your floor and similar roles, skills asked for
 longer than they've existed, and roles that rarely come up nearby."""
 import json
+import time
 import unittest
 from collections import Counter
 from datetime import date, timedelta
@@ -250,9 +251,93 @@ class Pay(unittest.TestCase):
         # A range of a few thousand that doesn't say what period it's for is a bonus or an allowance, or a month's pay
         # that says so elsewhere, never a year's: taken for one, it would make a job look too low to bother with.
         for text in ("We have 100 - 200 staff", "A $5 - $9 lunch stipend", "Founded 2010 - 2015", "A $2,000 - $5,000 annual bonus",
-                     "Equity of $8,000 - $10,000", "Monthly: £3,000 - £3,500", "A $5k - $8k bonus"):
+                     "Equity of $8,000 - $10,000", "A $5k - $8k bonus"):
             with self.subTest(text):
                 self.assertEqual(sources.find_comp(text), "")
+
+    def test_currency_codes_trailing_signs_and_decimal_commas(self):
+        # #331: as the German and Swiss boards write pay, each read by pay.parse and found in a posting by find_comp.
+        cases = {
+            "Salary: EUR 60,000 - 80,000 per year.": ("EUR 60,000 - 80,000 per year", (60000, 80000, "EUR")),
+            "GBP 50,000 - 60,000 per annum": ("GBP 50,000 - 60,000 per annum", (50000, 60000, "GBP")),
+            "Salary CHF 120,000 - 140,000, plus equity.": ("CHF 120,000 - 140,000", (120000, 140000, "CHF")),
+            "Pay: 90,000 - 110,000 EUR.": ("90,000 - 110,000 EUR", (90000, 110000, "EUR")),
+            "Gehalt 60.000 € - 80.000 € per year": ("60.000 € - 80.000 € per year", (60000, 80000, "EUR")),
+            "Salary: 70.000€ - 85.000€": ("70.000€ - 85.000€", (70000, 85000, "EUR")),
+            "Salary: €55.000,00 - €65.000,00": ("€55.000,00 - €65.000,00", (55000, 65000, "EUR")),
+            "Salary: €3.500 - €4.500 per month": ("€3.500 - €4.500 per month", (42000, 54000, "EUR")),
+            "Lön SEK 45.000 - 55.000 per month": ("SEK 45.000 - 55.000 per month", (540000, 660000, "SEK")),
+            "Pay: PLN 15,000 - 20,000 monthly": ("PLN 15,000 - 20,000 monthly", (180000, 240000, "PLN")),
+            "Salary: CHF 120'000 - 140'000": ("CHF 120'000 - 140'000", (120000, 140000, "CHF")),
+            "Salaire 45 000 € - 55 000 € par an": ("45 000 € - 55 000 €", (45000, 55000, "EUR")),
+            # The period written first, as a label, goes with the range, so it isn't read as a year's pay.
+            "Monthly salary: $8,000 - $10,000": ("$8,000 - $10,000 per month", (96000, 120000, "USD")),
+            "Monthly: £3,000 - £3,500": ("£3,000 - £3,500 per month", (36000, 42000, "GBP")),
+            "Daily rate: $600 - $800": ("$600 - $800 per day", (156000, 208000, "USD")),
+            "Hourly rate: €45 - €60.": ("€45 - €60 per hour", (93600, 124800, "EUR")),
+            "Annual salary: $12,000 - $15,000": ("$12,000 - $15,000 per year", (12000, 15000, "USD")),
+        }
+        for text, (comp, (low, high, currency)) in cases.items():
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), comp)
+                found = pay.parse(comp)
+                self.assertEqual((found.low, found.high, found.currency), (low, high, currency))
+        # Old Lever text, stored before #331, names its currency after a dollar sign.
+        self.assertEqual(pay.parse("$120,000 - $140,000 SEK per year").currency, "SEK")
+        # A range with no currency at all, or one Pyrite doesn't know, is left unread rather than taken for dollars.
+        for text in ("60,000 - 80,000", "XYZ 60,000 - 80,000", "We have 100 - 200 staff", "Founded 2010 - 2015 in Berlin",
+                     "60,000 - 80,000 OTE", "Team of 10 - 20 people"):
+            with self.subTest(text):
+                self.assertIsNone(pay.parse(text))
+                self.assertEqual(sources.find_comp(text), "")
+
+    def test_what_the_review_of_331_found(self):
+        # A figure followed by a comma or a small number isn't cut short: it was "$60" alone, read as an hourly rate.
+        self.assertEqual(sources.find_comp("We pay $60 - $80, depending on experience."), "$60 - $80")
+        self.assertEqual(sources.find_comp("Pay $45 - $60 2 days a week"), "$45 - $60")
+        self.assertEqual((pay.parse("$60 - $80, DOE").low, pay.parse("$60 - $80, DOE").high), (124800, 166400))
+        # A code that begins a longer word isn't a currency.
+        self.assertEqual(sources.find_comp("We are 50 - 100 EUR-based staff"), "")
+        self.assertIsNone(pay.parse("50 - 100 EUR-based"))
+        # A long run of figures spaced as thousands is read in time, not once from every figure in it.
+        started = time.perf_counter()
+        for text in ("1" + " 000" * 20000, "€1" + " 000" * 20000 + " x", "EUR 1" + " 000" * 20000 + " x"):
+            sources.find_comp(text)
+            pay.parse(text)
+        self.assertLess(time.perf_counter() - started, 2)
+
+    def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
+        for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):
+            with self.subTest(currency):
+                comp = sources._lever_pay({"currency": currency, "interval": "per-year-salary", "min": 120000, "max": 140000})
+                self.assertEqual(comp, f"{currency} 120,000 - 140,000 per year")
+                found = pay.parse(comp)
+                self.assertEqual((found.low, found.high, found.currency), (120000, 140000, currency))
+        # A currency Pyrite doesn't know is no pay it can read, never pay in dollars.
+        self.assertEqual(sources._lever_pay({"currency": "XYZ", "interval": "per-year-salary", "min": 120000, "max": 140000}), "")
+
+    def test_revenue_budgets_and_funding_are_not_pay(self):
+        # #321: a range of millions, or one named for revenue, a budget or funding, came before the salary and won.
+        salary = " The base salary range for this role is $90,000 - $120,000 per year."
+        for before in ("You'll own a territory worth $2,000,000 - $4,000,000 in annual revenue.",
+                       "We raised $10,000,000 - $50,000,000 last year.",
+                       "You'll manage a budget of $500,000 to $1,500,000 annually.",
+                       "You'll manage a budget of $300,000 - $500,000.",
+                       "Own a $400,000 - $600,000 book of business.",
+                       "Close deals worth $250,000 - $500,000 each.",
+                       "€2.000.000 - €4.000.000 in revenue."):
+            with self.subTest(before):
+                self.assertEqual(sources.find_comp(before + salary), "$90,000 - $120,000 per year")
+        # A figure that size is no one's pay, so it's left unread rather than read as a year's pay of millions.
+        self.assertEqual(sources.find_comp("Revenue of $2,000,000 - $4,000,000."), "")
+        self.assertEqual(sources.find_comp("$1,000,000 - $2,000,000"), "")
+        for text in ("$50 - $100 million in revenue", "USD 50 - 100 million", "$10 - $20M ARR", "€20 - €40 Mio. Umsatz",
+                     "Salary $90,000 - $120,000. Funded with $20 - $40 billion"):
+            with self.subTest(text):
+                self.assertNotIn("0 - ", sources.find_comp(text).replace("$90,000 - $120,000", ""))
+        # Pay still reads with the words around it.
+        self.assertEqual(sources.find_comp("Annual salary range: $150,000 - $180,000 plus sales commission."), "$150,000 - $180,000 per year")
+        self.assertEqual(sources.find_comp("Pay: $95,000 - $125,000. Our revenue grew 40% last year."), "$95,000 - $125,000")
 
     def test_lever_pay_in_another_currency_is_written_in_its_own(self):
         for currency, written in (("eur", "€50,000 - €60,000 EUR per year"), ("GBP", "£50,000 - £60,000 GBP per year"),
@@ -268,6 +353,11 @@ class Pay(unittest.TestCase):
         self.assertEqual(signals.comp_for({**job, "comp": "$257K – $285K • Offers Equity"}), "$257K – $285K • Offers Equity")
         older = {"comp": "$12,000 - $15,000", "description": "Pays $12,000 - $15,000 per month.", "title": ""}
         self.assertEqual(signals.comp_for(older), "$12,000 - $15,000 per month")
+        # Revenue taken for the pay when it was found gives way to the salary the description gives, or to none.
+        revenue = {"comp": "$2,000,000 - $4,000,000", "title": "",
+                   "description": "A territory worth $2,000,000 - $4,000,000 in revenue. Base salary $90,000 - $120,000."}
+        self.assertEqual(signals.comp_for(revenue), "$90,000 - $120,000")
+        self.assertEqual(signals.comp_for({**revenue, "description": "Revenue of $2,000,000 - $4,000,000."}), "")
 
 
 class SkillAges(unittest.TestCase):

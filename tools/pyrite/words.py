@@ -75,6 +75,9 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     ) if stats.get(key)]
     if moved:
         lines.append(_sentence(", ".join(moved)))
+    if stats.get("read_again"):
+        count = stats["read_again"]
+        lines.append(f"{plural(count, 'posting')} left out before {'was' if count == 1 else 'were'} read again, as your filters changed.")
     if stats.get("unmeasured"):
         lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
     best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))
@@ -161,7 +164,7 @@ EVENT_NAMES = {
     "reply_detected": "Possible reply in your mail", "reply_dismissed": "Dismissed a possible reply", "reached_out": "Reached out",
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
     "posting_down": "Posting came down", "posting_up": "Posting back up", "offer_terms": "Offer terms", "next_action": "Next step",
-    "fill_sheet": "Wrote the fill sheet",
+    "fill_sheet": "Wrote the fill sheet", "superseded": "Old-name documents put aside",
     "polished": "Polished", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
     "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
     # A rewrite's done and failed kinds are shared by all three; the detail says which document it was.

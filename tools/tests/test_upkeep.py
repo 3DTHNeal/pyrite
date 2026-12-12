@@ -276,6 +276,63 @@ class PutBack(Workspace):
         with closing(sqlite3.connect(self.db)) as conn:
             self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'held'").fetchone(), ("1",))
 
+    def no_wal(self):
+        """store.connect, patched as where WAL can't be had, and the database as it would be there."""
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.execute("PRAGMA journal_mode=DELETE")
+        real = store.connect
+
+        def connect(*args, **kwargs):
+            conn = real(*args, **kwargs)
+            conn.execute("PRAGMA journal_mode=DELETE")
+            return conn
+        return mock.patch.object(backup.store, "connect", connect)
+
+    def test_outside_wal_nothing_can_write_between_the_copy_saved_first_and_the_put_back(self):
+        # The write lock is held from before the copy is made until the backup takes the database (#344).
+        old = backup.make(self.root)
+        real = backup.make
+        wrote = []
+
+        def make(*args, **kwargs):
+            made = real(*args, **kwargs)
+            try:
+                with closing(sqlite3.connect(self.db, timeout=0.1)) as other:
+                    self.add(other, "late")
+                    other.commit()
+                wrote.append("written")
+            except sqlite3.OperationalError as err:
+                wrote.append(str(err))
+            return made
+
+        with self.no_wal(), mock.patch.object(backup, "make", side_effect=make):
+            done = backup.restore(self.root, old["name"])
+        self.assertEqual(wrote, ["database is locked"])
+        self.assertEqual(self.ids(), ["1"])
+        self.assertTrue((self.root / backup.FOLDER / done["saved_first"]["name"]).is_file())
+
+    def test_outside_wal_a_write_that_slips_in_as_the_lock_passes_to_the_backup_stops_it(self):
+        # Between letting go of the lock and the backup taking it, a write could land, in neither the copy saved first
+        # nor the database put back. The file's change counter says one did, and nothing is put back.
+        old = backup.make(self.root)
+        with closing(store.connect()) as conn:
+            self.add(conn, "2")
+            conn.commit()
+        real = backup._change_counter
+        calls = []
+
+        def counter(path):
+            calls.append(path)
+            if len(calls) == 2:  # As the backup takes the database: a write came in after the first look.
+                return real(path) + 1
+            return real(path)
+
+        with self.no_wal(), mock.patch.object(backup, "_change_counter", side_effect=counter):
+            with self.assertRaisesRegex(ValueError, "Try again"):
+                backup.restore(self.root, old["name"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.ids(), ["1", "2"])
+
     def test_the_demo_has_nothing_to_put_back(self):
         with mock.patch.object(backup.store, "EXAMPLE_ROOT", self.root.resolve()):
             with self.assertRaisesRegex(ValueError, "demo"):

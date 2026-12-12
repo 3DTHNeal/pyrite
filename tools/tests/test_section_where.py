@@ -242,6 +242,16 @@ class Where(unittest.TestCase):
         self.assertEqual(past["after"], "out")
         self.assertRegex(past["why"], r"^It's 35 miles from home, past your 25 miles, and isn't one of your places\.$")
 
+    def test_a_tested_place_says_when_miles_from_home_cannot_be_measured(self):
+        # #333: no Census list here, so home itself counts by name, and anything else says why it wasn't measured.
+        home = self.where(local=[], local_exact=[], test="Madison, WI")["preview"]["test"]
+        self.assertEqual(home["after"], "local")
+        self.assertEqual(home["why"], "It's your home town, which counts as local by name while miles from home can't be "
+                                      "measured. The Census Bureau's list of places isn't downloaded yet.")
+        near = self.where(local=[], local_exact=[], test="Middleton, WI")["preview"]["test"]
+        self.assertEqual(near["after"], "out")
+        self.assertIn("Miles from home can't be measured until the Census Bureau's list of places is downloaded", near["why"])
+
     # ---- The card on the hub ----
 
     def test_the_card_counts_places_and_patterns_apart(self):

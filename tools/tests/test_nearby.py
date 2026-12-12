@@ -70,6 +70,29 @@ class Reading(unittest.TestCase):
         self.assertFalse(nearby.same_town("Madison, WI", "Madison, AL"))
         self.assertFalse(nearby.same_town("Madison, WI", "Toronto, Ontario"))
 
+    def test_a_town_is_the_same_however_a_board_spells_it(self):
+        # How boards commonly write a town you wrote another way (#327).
+        for yours, theirs in (("Madison, WI", "Hybrid in Madison, WI"), ("Austin, TX", "Onsite in Austin, Texas"),
+                              ("Washington, DC", "Washington, D.C."), ("Washington, DC", "Washington D.C."),
+                              ("Washington, DC", "Washington, District of Columbia"),
+                              ("New York, NY", "New York City, NY"), ("New York, NY", "NYC"),
+                              ("San Francisco, CA", "San Francisco Bay Area"), ("San Francisco, CA", "SF Bay Area")):
+            with self.subTest(yours=yours, theirs=theirs):
+                self.assertTrue(nearby.same_town(yours, theirs))
+                self.assertTrue(nearby.same_town(theirs, yours))
+        # Still another city, however it's written.
+        for yours, theirs in (("Madison, WI", "Hybrid in Toronto, ON"), ("Washington, DC", "Seattle, Washington"),
+                              ("New York, NY", "Brooklyn Park, MN"), ("San Francisco, CA", "Green Bay Area, WI"),
+                              ("Jersey City, NJ", "Jersey, NJ")):
+            with self.subTest(yours=yours, theirs=theirs):
+                self.assertFalse(nearby.same_town(yours, theirs))
+        self.assertEqual(nearby.towns_and_states("Hybrid in Madison, WI")[0], ("Madison", "WI"))
+        self.assertEqual(nearby.towns_and_states("Washington, D.C.")[0], ("Washington", "DC"))
+        # "in" and a country name no town.
+        for location in ("Remote in US", "Remote in the United States", "Based in the U.S."):
+            with self.subTest(location):
+                self.assertEqual(nearby.towns(location), [])
+
     def test_names_are_compared_the_way_people_write_them(self):
         self.assertEqual(nearby.normalize("Saint Louis"), nearby.normalize("St. Louis"))
         self.assertEqual(nearby.normalize("Ft. Wayne"), "fort wayne")
@@ -201,6 +224,19 @@ class Distances(unittest.TestCase):
 
 
 class WithoutTheList(NoList):
+    def test_home_itself_is_local_by_name_while_nothing_is_measured(self):
+        # #333: with the list missing, your own home town isn't dropped for want of miles.
+        cfg = config(**HOME)
+        for location in ("Madison, WI", "Madison, Wisconsin", "Hybrid in Madison, WI 53703", "US-WI-Madison"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        for location in ("Madison, AL", "Middleton, WI", "Madison"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        # Home without the miles makes nothing local, nor does a home written as a ZIP code say which town it is.
+        self.assertEqual(score.classify_location("Madison, WI", "", config(home="Madison, WI")), "out")
+        self.assertEqual(score.classify_location("Madison, WI", "", config(home="53703", radius_miles=25)), "out")
+
     def test_without_the_list_nothing_is_measured_and_nothing_is_downloaded(self):
         self.assertFalse(nearby.have("place"))
         self.assertIsNone(nearby.distance("Middleton, WI", HOME))
