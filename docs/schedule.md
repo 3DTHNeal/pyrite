@@ -11,7 +11,7 @@ any    You               read each draft, apply on the company's site, log what 
 ```
 
 - **The pan** is `pyrite sweep`, which is `pyrite discover` followed by `pyrite inbox`.
-- **The daily run** is `pyrite run`, for after the pan. It needs Claude Code installed and signed in.
+- **The daily run** is `pyrite run`, for after the pan. It needs Claude Code installed and signed in. While a pan or a tailoring batch is going, it waits for it to finish, for up to two hours, so it judges this morning's postings and never writes drafts beside the batch. When today's pan looks due and hasn't started, as when both catch up after the computer was asleep, it waits up to 15 minutes for it. A run that can't start, because it waited too long or Pyrite isn't ready for it, shows on the dashboard as failed, with why.
 
 ### Setting them up
 

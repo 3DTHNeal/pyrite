@@ -1483,6 +1483,159 @@ class RunsYouStart(Base):
         self.assertEqual(self.state(tasks.SWEEP)["state"], "done")
 
 
+class TheScheduledRun(Base):
+    """`pyrite run`, as the daily run's timer starts it: it waits for the pan or a tailoring batch, and a run that can't
+    start says why on the dashboard (#289)."""
+
+    def setUp(self):
+        super().setUp()
+        for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
+                        mock.patch.object(tasks, "not_ready", return_value=None),
+                        mock.patch.object(daily, "run", return_value="Judged 3, tailored 1.")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def state(self, kind):
+        return tasks.latest(self.conn)[kind]
+
+    def run_command(self):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                cli.main(["run"])
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue() + err.getvalue() + (code if isinstance(code, str) else "")
+
+    def finish_after(self, task, waits):
+        """A sleep that ends the run `task` once it has been waited on `waits` times."""
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            if len(slept) == waits:
+                with contextlib.closing(store.connect(Path(self.tmp.name) / "t.db")) as other:
+                    other.execute("UPDATE tasks SET finished_at = updated_at, ok = 1 WHERE id = ?", (task,))
+                    other.commit()
+        return sleep, slept
+
+    def test_it_waits_for_a_tailoring_batch_then_runs(self):
+        batch = tasks.begin(self.conn, tasks.TAILOR)
+        sleep, slept = self.finish_after(batch, 2)
+        with mock.patch.object(tasks.time, "sleep", side_effect=sleep):
+            code, said = self.run_command()
+        self.assertIn(code, (0, None), said)
+        self.assertEqual(len(slept), 2)
+        self.assertIn("tailoring batch", said)
+        self.assertEqual(self.state(tasks.CLAUDE)["detail"], "Judged 3, tailored 1.")
+
+    def test_it_waits_for_the_pan_rather_than_judge_yesterdays_postings(self):
+        pan = tasks.begin(self.conn, tasks.SWEEP)
+        sleep, slept = self.finish_after(pan, 1)
+        with mock.patch.object(tasks.time, "sleep", side_effect=sleep):
+            code, said = self.run_command()
+        self.assertIn(code, (0, None), said)
+        self.assertEqual(len(slept), 1)
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "done")
+
+    def test_it_waits_for_a_pan_the_timer_started_too(self):
+        self.conn.execute("INSERT INTO runs (started_at) VALUES (?)", (store.now(),))
+        self.conn.commit()
+
+        def sleep(seconds):
+            self.conn.execute("UPDATE runs SET finished_at = started_at")
+            self.conn.commit()
+        with mock.patch.object(tasks.time, "sleep", side_effect=sleep) as slept:
+            code, said = self.run_command()
+        self.assertIn(code, (0, None), said)
+        slept.assert_called_once()
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "done")
+
+    def test_a_run_that_waited_its_fill_is_shown_as_not_started(self):
+        tasks.begin(self.conn, tasks.TAILOR)
+        clock = iter(range(0, 10 ** 6, 600))
+        with mock.patch.object(tasks.time, "sleep"), mock.patch.object(tasks.time, "monotonic", side_effect=lambda: next(clock)):
+            code, said = self.run_command()
+        self.assertNotIn(code, (0, None))
+        state = self.state(tasks.CLAUDE)
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("tailoring batch was still going", state["detail"])
+        self.assertIn(state["detail"], said)
+        daily.run.assert_not_called()
+
+    def test_a_run_that_cant_start_says_why_on_the_dashboard(self):
+        with mock.patch.object(tasks, "not_ready", return_value="profile/facts.md is still blank."), \
+                mock.patch.object(tasks.notices, "after_task") as told:
+            code, said = self.run_command()
+        told.assert_called_once_with(mock.ANY, mock.ANY, tasks.CLAUDE, ok=False)  # As a failed run is, when asked.
+        self.assertNotIn(code, (0, None))
+        self.assertIn("still blank", said)
+        state = self.state(tasks.CLAUDE)
+        self.assertEqual((state["state"], state["detail"]), ("failed", "profile/facts.md is still blank."))
+
+    def test_a_claude_run_already_going_is_left_showing_as_going(self):
+        tasks.begin(self.conn, tasks.CLAUDE)
+        with mock.patch.object(tasks.time, "sleep") as slept:
+            code, said = self.run_command()
+        self.assertNotIn(code, (0, None))
+        self.assertIn("already going", said)
+        slept.assert_not_called()
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "running")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 1)
+
+    def pan_at(self, when):
+        self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES (?, ?, ?, ?, 1, 'Done')",
+                          (tasks.SWEEP, when.isoformat(), when.isoformat(), when.isoformat()))
+        self.conn.commit()
+
+    def test_a_pan_due_today_is_waited_for_when_both_timers_catch_up_together(self):
+        # After a late wake, the run's timer can fire before the pan's, whose random delay puts it later.
+        today = datetime.now().astimezone()
+        self.pan_at(today.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1))
+        started = []
+
+        def sleep(seconds):
+            started.append(seconds)
+            if len(started) == 1:  # The pan starts while it waits, and then ends.
+                tasks.begin(self.conn, tasks.SWEEP)
+            elif len(started) == 2:
+                self.conn.execute("UPDATE tasks SET finished_at = updated_at, ok = 1")
+                self.conn.commit()
+        with mock.patch.object(tasks.time, "sleep", side_effect=sleep):
+            code, said = self.run_command()
+        self.assertIn(code, (0, None), said)
+        self.assertEqual(len(started), 2)
+        self.assertIn("hasn't started yet", said)
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "done")
+
+    def test_a_pan_that_never_comes_holds_it_up_only_a_while(self):
+        today = datetime.now().astimezone()
+        self.pan_at(today.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1))
+        clock = iter(range(0, 10 ** 6, 60))
+        with mock.patch.object(tasks.time, "sleep") as slept, \
+                mock.patch.object(tasks.time, "monotonic", side_effect=lambda: next(clock)):
+            code, said = self.run_command()
+        self.assertIn(code, (0, None), said)
+        self.assertTrue(0 < slept.call_count <= tasks.PAN_GRACE_MINUTES)
+        self.assertEqual(self.state(tasks.CLAUDE)["state"], "done")
+
+    def test_when_a_pan_is_due(self):
+        moment = datetime(2026, 12, 12, 7, 0).astimezone()
+        self.assertFalse(tasks.pan_due(self.conn, moment))  # No pans at all: nothing to wait for.
+        self.pan_at(datetime(2026, 12, 11, 5, 15).astimezone())
+        self.assertTrue(tasks.pan_due(self.conn, moment))
+        self.assertFalse(tasks.pan_due(self.conn, datetime(2026, 12, 12, 1, 0).astimezone()))  # Before its time.
+        self.assertFalse(tasks.pan_due(self.conn, datetime(2026, 12, 20, 7, 0).astimezone()))  # Not panning lately.
+        self.pan_at(datetime(2026, 12, 12, 5, 20).astimezone())
+        self.assertFalse(tasks.pan_due(self.conn, moment))  # Today's has started.
+
+    def test_the_unit_and_the_dashboard_say_the_same(self):
+        unit = (store.CODE_ROOT / "tools" / "pyrite" / "systemd" / "pyrite-run.service").read_text(encoding="utf-8")
+        self.assertIn("waits", unit)
+        self.assertIn("pan", unit)
+
+
 class ModelNames(Base):
     """A model's name is asked about when it's saved, so a typo is found then, not when every run of the next morning
     fails on it. An alias Claude Code always takes isn't asked about, and asking costs one turn with no tools."""

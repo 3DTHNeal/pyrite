@@ -456,14 +456,31 @@ def stop_on_signals() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def _run_task(kind: str) -> None:
-    """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there."""
+def _run_task(kind: str, wait: bool = False) -> None:
+    """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there. With `wait`, as
+    the daily run has, it first waits its turn behind a pan or the other writing run, and a run that can't start is
+    shown on the dashboard as failed, with why, rather than lost without a word (#289)."""
     from . import tasks
 
     with stop_on_signals(), closing(_open_db()) as conn:
+        if wait:
+            why = tasks.not_ready(kind)
+            if not why:
+                try:
+                    still = tasks.wait_turn(conn, kind, say=lambda text: print(text, file=sys.stderr, flush=True))
+                except KeyboardInterrupt:
+                    sys.exit("Stopped while it waited, so nothing ran.")
+                if still:
+                    why = (f"A {still} was still going after {tasks.WAIT_MINUTES} minutes, so the {tasks.LABELS[kind]} "
+                           "didn't start. Run Claude now on the dashboard starts it once that's done.")
+            if why:
+                tasks.record_refusal(conn, kind, why)
+                sys.exit(why)
         try:
             task_id = tasks.begin(conn, kind)
         except ValueError as err:
+            if wait:
+                tasks.record_refusal(conn, kind, str(err))
             sys.exit(str(err))
         try:
             ok = tasks.run(conn, load_config(), task_id)
@@ -607,7 +624,7 @@ def cmd_sweep(args):
 def cmd_run(args):
     """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
     if not _held(args):
-        _run_task("claude")
+        _run_task("claude", wait=True)
 
 
 @_with_db
