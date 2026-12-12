@@ -97,6 +97,18 @@ class ClosingSoon(Sent):
         notices.closing(self.conn, ON)
         self.assertEqual(self.sent, [])
 
+    def test_a_closing_date_set_on_the_panel_counts(self):
+        # #339: no deadline in the posting or notes, only the date you set on the job's panel.
+        self.add(status="shortlisted", source_id="panel", description="No date here.",
+                 closes_on=(date.today() + timedelta(days=1)).isoformat())
+        notices.closing(self.conn, ON)
+        self.assertIn("1 job closes within two days", self.said())
+
+    def test_a_closing_date_set_on_the_panel_wins_over_the_postings(self):
+        self.posting(1, closes_on=(date.today() + timedelta(days=10)).isoformat())
+        notices.closing(self.conn, ON)
+        self.assertEqual(self.sent, [])
+
 
 class TheTaskRunnerCallsThem(Sent):
     def test_a_failed_run_notifies(self):
