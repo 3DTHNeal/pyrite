@@ -68,6 +68,16 @@ class PostingDeadline(unittest.TestCase):
             self.assertEqual(deadline.for_job(uk, Path(tmp), date(2027, 3, 1), place="Leeds, UK")["deadline"], "2027-04-02")
             self.assertEqual(deadline.for_job(uk, Path(tmp), date(2027, 3, 1), place="Austin, TX")["deadline"], "2027-02-04")
 
+    def test_a_country_code_that_is_also_a_state_code_is_the_country(self):
+        # #329: "DE" after Berlin is Germany, not Delaware, and "IN" after Pune is India, not Indiana.
+        for place in ("Berlin, DE", "Munich, DE", "Pune, IN", "Tel Aviv, IL", "Berlin, DE | Munich, Germany"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting("Closing date: 02/04/2027.", place=place)[0], "2027-04-02")
+        # The American towns of those names, and a list that names a US place too, stay month first.
+        for place in ("Wilmington, DE", "Indianapolis, IN", "Chicago, IL", "Berlin, NH", "Austin, TX | Berlin, DE"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting("Closing date: 02/04/2027.", place=place)[0], "2027-02-04")
+
     def test_the_date_the_job_was_posted_or_starts_is_not_the_deadline(self):
         for text in ("Applications accepted until the position is filled. Posted: 2026-10-01",
                      "Apply by sending your resume. Start date: January 4, 2027",

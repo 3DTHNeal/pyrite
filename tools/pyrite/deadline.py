@@ -88,7 +88,10 @@ def day_first(text: str, place: str = "") -> bool:
     Canada, where both are written, it's the month first, and elsewhere abroad the day. Without a place that says, as
     for a remote role, pay in euros or pounds means the day first. Otherwise it's the US way."""
     if place:
-        if score.US_MARKER.search(place) or nearby.towns_and_states(place):
+        # Each place a posting lists on its own, so a country code that is also a state's, as in "Berlin, DE", names
+        # the country it follows, and a US place anywhere in the list still makes it the US way.
+        parts = [part for part in re.split(r"[|;]|\s+or\s+", place) if part.strip()]
+        if any(score.US_MARKER.search(part) or (not score._foreign(part) and nearby.towns_and_states(part)) for part in parts):
             return False
         if score._foreign(place):
             return not _MONTH_FIRST_ABROAD.search(place)
