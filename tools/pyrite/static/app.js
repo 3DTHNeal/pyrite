@@ -206,27 +206,60 @@ function markdown(text, opts = {}) {
 // A company or title as a table cell shows it: three lines at most, however long a board made it. The panel has all of it.
 const clamped = (text) => h("span", { class: "clamp" }, text);
 
-// Pay as a table can show it: "$255,850.00-361,200.00 USD" reads as $256k–$361k, and "$45 - $60 an hour" as $45–$60/hr.
+// Pay as a table can show it: "$255,850.00-361,200.00 USD" reads as $256k–$361k, "€95.000 - €115.000" as €95k–€115k,
+// "EUR 60,000 - 80,000" as EUR 60k–80k and "$45 - $60 an hour" as $45–$60/hr, each figure read as pay.parse reads it.
 // Anything it can't read is shown as the posting wrote it.
+const PAY_CODES = "USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY|MXN|HKD|BRL|SEK|NOK|DKK|ISK|PLN|CZK|HUF|RON|BGN|RSD|UAH|ILS|AED|QAR|ZAR|NGN|KES|EGP|CNY|TWD|KRW|MYR|THB|IDR|VND|PKR|BDT|LKR|ARS|CLP|COP|UYU";
 function shortPay(comp) {
   const text = (comp || "").trim();
-  const amount = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?([kKmM](?![a-z]))?`;
-  const found = text.match(new RegExp(String.raw`(?<![A-Za-z])([A-Z]{1,2})?([$€£])\s?${amount}(?:\s*(?:-|–|—|to)\s*(?:[A-Z]{1,2})?[$€£]?\s?${amount})?`));
-  if (!found) return text;
-  const [, country, symbol, low, lowScale, high, highScale] = found;
+  // "160,000", "60.000" or "55.000,00", "120'000" or "60 000", or plain digits, never the start of a longer figure.
+  const amount = String.raw`(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?(?![\d.])`
+    + String.raw`|\d{1,3}(?:['’ \u202f\u00a0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d+(?:\.\d+)?(?!\d|['’ \u202f\u00a0]\d{3}(?![\d%])))\s?([kKmM](?![a-z]))?`;
+  const to = String.raw`\s*(?:-|–|—|to)\s*`;
+  const codes = `(?:${PAY_CODES})`;
+  // The sign first, as "$45 - $60" or "CA$250K", the code first, as "EUR 60,000 - 80,000", or either after the figures,
+  // as "60.000 € - 80.000 €" or "90,000 - 110,000 EUR". The one that starts first is the range.
+  const forms = [
+    [new RegExp(String.raw`(?<![A-Za-z])([A-Z]{1,2})?([$€£])\s?${amount}(?:${to}(?:[A-Z]{1,2})?[$€£]?\s?${amount})?`),
+      (m) => ({ country: m[1], symbol: m[2], low: m[3], lowScale: m[4], high: m[5], highScale: m[6] })],
+    [new RegExp(String.raw`(?<![A-Za-z])(${codes})\s?${amount}(?:${to}(?:${codes}\s?)?${amount})?`),
+      (m) => ({ code: m[1], low: m[2], lowScale: m[3], high: m[4], highScale: m[5] })],
+    [new RegExp(String.raw`(?<![\w.,'’$€£])(?<!\d[ \u202f\u00a0])(?:${amount}(?:\s?[$€£])?${to})?${amount}\s?(?:([$€£])|(${codes})(?![\w-]))`),
+      (m) => ({ ...(m[1] ? { low: m[1], lowScale: m[2], high: m[3], highScale: m[4] } : { low: m[3], lowScale: m[4] }),
+        symbol: m[5], code: m[6] })],
+  ];
+  let read = null;
+  let at = Infinity;
+  for (const [pattern, take] of forms) {
+    const found = text.match(pattern);
+    if (found && found.index < at) [read, at] = [take(found), found.index];
+  }
+  if (!read) return text;
+  const { country, symbol, low, lowScale, high, highScale } = read;
   // US$ is the plain dollar. CA$ and A$ stay as they are.
   const prefix = country && country !== "US" ? country : "";
   const scale = { k: 1e3, m: 1e6 };
-  const value = (digits, unit, other) => Number(digits.replace(/,/g, "")) * (scale[(unit || other || "").toLowerCase()] || 1);
+  const value = (written, unit, other) => {
+    unit = (unit || other || "").toLowerCase();
+    let digits = written.replace(/['’ \u202f\u00a0](?=\d{3})/g, "");
+    // No pay is written to a tenth of a cent, so "€194.390" is €194,390 and "€55.000,00" is €55,000. "$1.25M" keeps its point.
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(digits) && !(unit && !digits.includes(",") && digits.split(".").length === 2)) {
+      digits = digits.replace(/\./g, "").replace(",", ".");
+    } else if (/^[^,]*,\d{1,2}$/.test(digits)) {
+      digits = digits.replace(",", ".");
+    }
+    return Number(digits.replace(/,/g, "")) * (scale[unit] || 1);
+  };
   // "$150-200k" means thousands at both ends.
   const values = [value(low, lowScale, highScale), ...(high ? [value(high, highScale, lowScale)] : [])];
   const per = /\b(hour|hourly|hr)\b|\/\s*h(?:ou)?r\b/i.test(text) ? "/hr"
+    : /\b(day|daily)\b/i.test(text) ? "/day"
     : /\b(week|weekly|wk)\b/i.test(text) ? "/wk" : /\b(month|monthly|mo)\b/i.test(text) ? "/mo" : "";
-  const code = (text.match(/\b(USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY)\b/) || [])[1];
+  const code = read.code || (text.match(new RegExp(String.raw`\b(${PAY_CODES})\b`)) || [])[1];
   const brief = (n, unit) => `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)}${unit}`;
-  const money = (n) => `${prefix}${symbol}${n >= 1e6 ? brief(n / 1e6, "M") : n >= 1e3 ? brief(n / 1e3, "k")
-    : Number.isInteger(n) ? n : n.toFixed(2)}`;
-  const shown = [...new Set(values.map(money))].join("–");
+  const figure = (n) => (n >= 1e6 ? brief(n / 1e6, "M") : n >= 1e3 ? brief(n / 1e3, "k") : Number.isInteger(n) ? n : n.toFixed(2));
+  if (!symbol) return `${code} ${[...new Set(values.map(figure))].join("–")}${per}`;
+  const shown = [...new Set(values.map((n) => `${prefix}${symbol}${figure(n)}`))].join("–");
   // A dollar amount in another country's dollars says which. A euro or pound sign already does.
   return `${shown}${per}${symbol === "$" && !prefix && code && code !== "USD" ? ` ${code}` : ""}`;
 }

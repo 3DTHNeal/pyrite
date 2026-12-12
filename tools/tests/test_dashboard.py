@@ -21,7 +21,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, pipeline, postings, refresh, server, store
+from pyrite import checks, claude_code, cli, demo, discover, doctor, pay, pipeline, postings, refresh, server, store
 from pyrite import score as scoring
 
 
@@ -1499,3 +1499,50 @@ class TwoTabs303(Base):
             httpd.shutdown()
             httpd.server_close()
         self.assertEqual(store.get_job(self.conn, job)["notes"], "First")
+
+
+class ShortPay(unittest.TestCase):
+    """#332: Prospects' Pay column reads a range the way pay.parse does, so "€95.000" is €95k, not €95."""
+
+    CASES = {
+        "€95.000 - €115.000 per year": "€95k–€115k",
+        "$255,850.00-361,200.00 USD": "$256k–$361k",
+        "$45 - $60 an hour": "$45–$60/hr",
+        "€55.000,00 - €65.000,00": "€55k–€65k",
+        "€3.500 - €4.500 per month": "€3.5k–€4.5k/mo",
+        "$150,000 - $200,000 CAD": "$150k–$200k CAD",
+        "CA$250K – CA$535K": "CA$250k–CA$535k",
+        "EUR 60,000 - 80,000 per year": "EUR 60k–80k",
+        "90,000 - 110,000 EUR": "EUR 90k–110k",
+        "60.000 € - 80.000 € per year": "€60k–€80k",
+        "70.000€ - 85.000€": "€70k–€85k",
+        "CHF 120'000 - 140'000": "CHF 120k–140k",
+        "SEK 45.000 - 55.000 per month": "SEK 45k–55k/mo",
+        "$600 - $800 per day": "$600–$800/day",
+        "$60 - $80, depending on experience": "$60–$80",
+        "50 - 100 EUR-based": "50 - 100 EUR-based",
+        "Competitive": "Competitive",
+    }
+
+    def test_the_pay_column_reads_every_way_pay_is_written(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        source = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        start = source.index("const PAY_CODES")
+        body = source[start:source.index("\n}\n", start) + 2]
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                shown = page.evaluate(f"(cases) => {{ {body}; return cases.map(shortPay); }}", list(self.CASES))
+            finally:
+                browser.close()
+        self.assertEqual(dict(zip(self.CASES, shown, strict=True)), self.CASES)
+
+    def test_the_pay_column_knows_the_currencies_pay_parse_does(self):
+        source = (Path(server.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn(f'const PAY_CODES = "{"|".join(pay.CODES)}";', source)

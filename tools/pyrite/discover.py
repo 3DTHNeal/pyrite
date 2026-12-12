@@ -145,6 +145,12 @@ def watch_problems(cfg: dict[str, Any]) -> list[str]:
     return [problem for kind, ident, spec in _watchlist(cfg) if (problem := watch_problem(kind, ident, spec))]
 
 
+# The boards whose posted date is the day a listing was published, which a board can move forward to make an old
+# listing look new, so a pan checks it for re-dates (Workday's comes from its search). Lever and Personio report the day
+# a listing was created, which never moves, and Greenhouse falls back to the day it was last edited, which moves with
+# every edit.
+REDATED_BOARDS = ("ashby", "smartrecruiters", "recruitee", "teamtailor", "workable")
+
 # The boards Pyrite reads, as the Profile tab names them.
 BOARD_KINDS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "smartrecruiters": "SmartRecruiters",
                "recruitee": "Recruitee", "personio": "Personio", "teamtailor": "Teamtailor", "workable": "Workable",
@@ -548,8 +554,7 @@ def _fetch_one(item: tuple[str, str, Any], cfg: dict[str, Any], known: set[str],
         # A board read short may still list what it didn't send, so only what it confirms counts as closed.
         result["complete"] = getattr(postings, "complete", True)
         result["seen"] = [p.source_id for p in postings]
-        # Greenhouse and Lever report the date a listing was first created, which never moves.
-        if kind == "ashby":
+        if kind in REDATED_BOARDS:
             result["dates"] = {p.source_id: p.posted_at for p in postings}
         for posting in postings:
             if posting.source_id in known or posting.source_id in rejected:
