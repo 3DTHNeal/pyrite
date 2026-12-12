@@ -1108,6 +1108,97 @@ class BoardHiccups(Discovery):
         self.on_lever = [twin]
         self.assertEqual(self.sweep()["reposted"], 1)
 
+    def moved_to_lever(self, order, text="firmware embedded c++ python robot hardware", lever_text=None):
+        """The job comes down on Greenhouse and goes up on Lever in the same pan, the boards saved in `order`."""
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               lever_text or text)
+        stub_feed(None, [self.posting("1", desc=text), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()
+        self.clock.advance()
+        stub_feed(None, [self.other()])
+        self.on_lever = [twin]
+        self.order = order
+        stats = self.sweep()
+        job = self.conn.execute("SELECT * FROM jobs WHERE source_id IN ('1', 'L1')").fetchone()
+        return stats, job
+
+    def test_a_repost_is_counted_whichever_board_is_saved_first(self):
+        # #330: boards finish in whatever order the network allows, and the same boards must say the same thing.
+        for order in (["greenhouse:acme", "lever:acme"], ["lever:acme", "greenhouse:acme"]):
+            with self.subTest(order=order):
+                self.reset()
+                stats, job = self.moved_to_lever(order)
+                self.assertEqual((stats["new"], stats["reposted"], stats["closed"]), (0, 1, 0))
+                self.assertEqual((job["source_key"], job["source_id"], job["reposts"], job["posting_closed_at"]),
+                                 ("lever:acme", "L1", 1, None))
+
+    def test_a_lightly_edited_repost_is_found_whichever_board_is_saved_first(self):
+        text = "firmware embedded c++ python robot hardware " + " ".join(f"word{i}" for i in range(60))
+        for order in (["greenhouse:acme", "lever:acme"], ["lever:acme", "greenhouse:acme"]):
+            with self.subTest(order=order):
+                self.reset()
+                stats, job = self.moved_to_lever(order, text, text + " extra")
+                self.assertEqual((stats["new"], stats["reposted"]), (0, 1))
+                self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()[0], 1)
+
+    def test_a_repost_on_two_boards_follows_the_same_listing_whichever_is_saved_first(self):
+        text = "firmware embedded c++ python robot hardware"
+        self.cfg = {**self.cfg, "watch": {**self.cfg["watch"], "ashby": {"acme": "Acme"}}}
+        on_ashby: list[sources.Posting] = []
+        sources.FEEDS["ashby"] = lambda board, company: on_ashby
+        followed = set()
+        for order in (["greenhouse:acme", "lever:acme", "ashby:acme"], ["ashby:acme", "lever:acme", "greenhouse:acme"],
+                      ["lever:acme", "ashby:acme", "greenhouse:acme"]):
+            with self.subTest(order=order):
+                self.reset()
+                self.order = order
+                on_ashby.clear()
+                stub_feed(None, [self.posting("1", desc=text), self.other()])
+                self.sweep()
+                self.clock.advance()
+                self.sweep()
+                self.clock.advance()
+                stub_feed(None, [self.other()])
+                self.on_lever = [sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "", text)]
+                on_ashby.append(sources.Posting("ashby:acme", "A1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "", text))
+                stats = self.sweep()
+                job = self.conn.execute("SELECT * FROM jobs WHERE title = 'Principal Firmware Engineer'").fetchone()
+                self.assertEqual((stats["new"], stats["reposted"], job["reposts"]), (0, 1, 1))
+                followed.add(job["source_key"])
+        self.assertEqual(len(followed), 1)
+
+    def reset(self):
+        for table in ("listings", "events", "jobs", "source_status", "rejected", "runs"):
+            self.conn.execute(f"DELETE FROM {table}")
+        self.conn.commit()
+        self.on_lever = []
+        self.order = ["greenhouse:acme", "lever:acme"]
+        self.clock.advance()
+
+    def test_a_job_on_a_watched_board_that_failed_is_still_up_as_far_as_anyone_knows(self):
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               "firmware embedded c++ python robot hardware")
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()
+        self.clock.advance()
+        for order in (["greenhouse:acme", "lever:acme"], ["lever:acme", "greenhouse:acme"]):
+            with self.subTest(order=order):
+                stub_feed(None, error=urllib.error.URLError("dns"))
+                self.on_lever = [twin]
+                self.order = order
+                stats = self.sweep()
+                self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+                self.conn.execute("DELETE FROM listings WHERE source_key = 'lever:acme'")
+                self.conn.commit()
+                self.clock.advance()
+        # Nor when only Lever is read, as `pyrite discover lever` does.
+        stats = discover.run(conn=self.conn, cfg=self.cfg, only="lever")
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+
     def test_a_job_still_listed_on_another_board_is_not_closed_by_the_board_that_dropped_it(self):
         twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
                                "firmware embedded c++ python robot hardware")

@@ -620,8 +620,10 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
         # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
         saved = []
-        # What this pan has learned that the database doesn't hold, which the boards saved after it need.
-        pan: dict[str, Any] = {}
+        # What this pan knows that the database doesn't: the boards it has yet to save, the ones it read, the ones you
+        # watch, the text of listings it linked to jobs you added, and the listings left until every board is read.
+        pan: dict[str, Any] = {"pending": {f"{kind}:{ident}" for kind, ident, _ in items}, "read": set(),
+                               "watched": {f"{kind}:{ident}" for kind, ident, _ in _watchlist(cfg)}, "linked": {}, "deferred": []}
         pool = ThreadPoolExecutor(max_workers=3)
         try:
             futures = [
@@ -636,17 +638,21 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             ]
             for future in as_completed(futures):
                 result = future.result()
+                before = _pan_copy(pan)
                 try:
                     _save_result(conn, result, cfg, started, stats, pan)
                     saved.append(result)
                 except Exception as err:  # One board's bad data mustn't cost the sweep every board after it.
                     conn.rollback()
-                    _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats)
+                    pan.clear()
+                    pan.update(before)
+                    _save_result(conn, {**result, "error": f"Couldn't be saved. {type(err).__name__}: {err}"[:300]}, cfg, started, stats, pan)
         except BaseException:
             # Stopped, or failed: the boards not yet started are dropped, rather than read while the pan waits to end.
             pool.shutdown(wait=False, cancel_futures=True)
             raise
         pool.shutdown()
+        _take_in_deferred(conn, pan, items, cfg, stats, started)
 
         # Only once every board is saved, so a job one board dropped but another still lists stays as it is.
         for result in saved:
@@ -677,6 +683,27 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         except sqlite3.Error:
             pass  # The database itself is the trouble: the row goes stale as before.
         raise
+
+
+def _pan_copy(pan: dict[str, Any]) -> dict[str, Any]:
+    """What a pan knows, as it was before a board's save that may be rolled back."""
+    return {**pan, "pending": set(pan["pending"]), "read": set(pan["read"]),
+            "linked": {key: list(found) for key, found in pan["linked"].items()}, "deferred": list(pan["deferred"])}
+
+
+def _take_in_deferred(conn, pan: dict[str, Any], items, cfg: dict[str, Any], stats: dict[str, Any], started: str) -> None:
+    """The listings that are reposts, or may be, now that every board is read, in the watch list's order, so it
+    doesn't matter which board finished first. One that can't be saved is left to the next
+    pan, which meets it as a listing it hasn't seen."""
+    pan["pending"], pan["final"] = set(), True
+    order = {f"{kind}:{ident}": at for at, (kind, ident, _) in enumerate(items)}
+    deferred, pan["deferred"] = sorted(pan["deferred"], key=lambda entry: order.get(entry[1], len(order))), []
+    for posting, key, ts, baseline in deferred:
+        try:
+            _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan)
+            conn.commit()
+        except Exception:
+            conn.rollback()
 
 
 def _places_measured(conn, unmeasured: str | None, started: str) -> None:
@@ -766,6 +793,10 @@ def _ghosted_by_sweep(conn, job_id: int) -> bool:
 def _save_result(conn, result, cfg, started, stats, pan: dict[str, Any] | None = None):
     key = result["source_key"]
     ts = now()
+    if pan is not None:
+        pan["pending"].discard(key)
+        # Read as far as this pan goes: a job it listed that it doesn't list now isn't up any more.
+        (pan["read"].discard if result["error"] else pan["read"].add)(key)
     if result["error"]:
         stats["failed"] += 1
         conn.execute(
@@ -1114,42 +1145,65 @@ def _exact_twin(conn, posting, fingerprint: str):
     return None
 
 
-def _near_twin(conn, posting, started: str):
+def _near_twin(conn, posting, started: str, pan: dict[str, Any] | None = None) -> tuple[Any, bool]:
     """Reposts often come back lightly edited. A job that's still listed doesn't count, since two live ones may be two
-    openings: one this pan has seen, or one on a board this pan hasn't read yet."""
+    openings: one this pan has seen, or one on a board that couldn't be read. Returns the job, or None, and whether
+    that waits on a board this pan hasn't read yet, which only the end of the pan can tell (see _still_listed)."""
     if not posting.description.strip():
-        return None
+        return None, False
     for row in conn.execute(
         f"SELECT * FROM jobs WHERE company = ? AND last_seen < ? AND description != '' AND NOT ({_ADDED_AND_OVER})",
         (posting.company, started),
     ).fetchall():
-        if (norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, row["description"])
-                and not _still_listed(conn, row, started)):
-            return row
-    return None
+        if norm_title(row["title"]) == norm_title(posting.title) and _same_text(posting.description, row["description"]):
+            listed = _still_listed(conn, row, started, pan)
+            if listed is None or (listed is False and _deciding_later(pan)):
+                return None, True
+            if not listed:
+                return row, False
+    return None, False
 
 
-def _still_listed(conn, job, started: str) -> bool:
+def _deciding_later(pan: dict[str, Any] | None) -> bool:
+    """Whether a repost is left until every board in the pan is read. All of them are, so that which job a listing is
+    a repost of, and which listing it follows from then on, don't depend on which board finished first."""
+    return pan is not None and not pan.get("final")
+
+
+def _still_listed(conn, job, started: str, pan: dict[str, Any] | None = None) -> bool | None:
     """Whether a job's listing is up as far as anyone knows: this pan has seen it, or its posting isn't marked down and
-    its board hasn't been read since a pan last saw it, as when that board's turn in this pan hasn't come yet or the
-    board couldn't be read. A job in this state that turns up under another listing, on its board or another, is
-    listed twice, not reposted."""
+    its board is one this pan couldn't read, or didn't read, as `pyrite discover lever` reads one. A job
+    in this state that turns up under another listing, on its board or another, is listed twice, not reposted.
+
+    None while its board's turn in this pan hasn't come: the boards are saved as they finish, in whatever order the
+    network allows, so a listing that waits on one is decided once every board is read, and the same boards always
+    tell the same story. `pan` says which boards those are; without it, as outside a pan, a board that hasn't been
+    read since a pan last saw the job counts as still listing it."""
     if job["last_seen"] >= started:
         return True
     if job["posting_closed_at"]:
         return False
-    board = conn.execute("SELECT last_ok FROM source_status WHERE source_key = ?", (job["source_key"],)).fetchone()
-    return bool(board and board["last_ok"]) and board["last_ok"] <= job["last_seen"]
+    if pan is None:
+        board = conn.execute("SELECT last_ok FROM source_status WHERE source_key = ?", (job["source_key"],)).fetchone()
+        return bool(board and board["last_ok"]) and board["last_ok"] <= job["last_seen"]
+    if job["source_key"] in pan["pending"]:
+        return None
+    return job["source_key"] not in pan["read"]
 
 
-def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, started: str, baseline: bool, stats: dict[str, Any]) -> None:
+def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, started: str, baseline: bool, stats: dict[str, Any],
+                 pan: dict[str, Any] | None = None) -> bool:
     """Another listing for a job already tracked: either the same job listed again while it's still up, in another
-    place or the same one, or a repost."""
-    record_listing(conn, job["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
+    place or the same one, or a repost. Returns False, having changed nothing, when that waits on a board this pan
+    hasn't read yet, or that's a repost left until every board is read."""
     found_together = job["first_seen"] >= started
-    if baseline or found_together or _still_listed(conn, job, started):
+    listed = True if baseline or found_together else _still_listed(conn, job, started, pan)
+    if listed is None or (not listed and _deciding_later(pan)):
+        return False
+    record_listing(conn, job["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
+    if listed:
         conn.execute("UPDATE jobs SET last_seen = ? WHERE id = ?", (ts, job["id"]))
-        return
+        return True
 
     # The job now follows its newest listing, so "posting down" reflects the one that's live.
     earliest = job["first_posted_at"] or job["posted_at"] or job["first_seen"]
@@ -1160,6 +1214,7 @@ def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, starte
     )
     _count_repost(conn, job["id"], ts, f"Came back under a new listing, {posting.source_id}", stats)
     _reopen_if_closed(conn, job, ts)
+    return True
 
 
 def last_full_sweep(conn):
@@ -1362,14 +1417,18 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
     fingerprint = dedupe_key(posting.company, posting.title, posting.description)
     # One requisition is one job, on the first look at a board too, so its postings for other places don't list it twice.
     twin = _exact_twin(conn, posting, fingerprint) or _requisition_twin(conn, key, posting) or _linked_twin(conn, posting, fingerprint, pan)
+    undecided = False
     if not twin and not baseline:
-        twin = _near_twin(conn, posting, started)
+        twin, undecided = _near_twin(conn, posting, started, pan)
     if twin and twin["source_key"] in ("seed", "manual"):
         # A job you added that no board had listed yet, whose text this listing shares: its first sighting, not a repost.
         _link(conn, twin, posting, ts, key, cfg, pan)
         return
-    if twin:
-        _add_listing(conn, twin, posting, fingerprint, ts, key, started, baseline, stats)
+    if twin and _add_listing(conn, twin, posting, fingerprint, ts, key, started, baseline, stats, pan):
+        return
+    if twin or undecided:
+        # A repost, or one that may be, waiting on a board this pan hasn't read yet: taken in once every board is.
+        cast(dict[str, Any], pan)["deferred"].append((posting, key, ts, baseline))
         return
 
     cursor = conn.execute(
