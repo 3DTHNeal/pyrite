@@ -841,7 +841,12 @@ def check_text(
             errors.append(f"{label} contact line doesn't match the approved one.")
         name_line = f"# {cfg['candidate']['name']}"
         if not any(line == matchable(name_line).strip() for line in lines):
-            errors.append(f"{label} doesn't open with '{name_line}'.")
+            # Most often the name from before a change in Name and contact, which no rebuild changes (#364).
+            opened = next((line for line in lines if line.startswith("# ")), None)
+            errors.append(f"{label} doesn't open with '{name_line}'." + (
+                f" It opens with '{opened}': if that's your name from before you changed it, change that line to "
+                f"'{name_line}' with Edit on the job, or Draft again, since Check again doesn't change your drafts."
+                if opened else ""))
 
     # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
     body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
@@ -2404,6 +2409,22 @@ def old_names(folder: Path, cfg: dict[str, Any], company: str) -> list[Path]:
 SUPERSEDED_FOLDER = "superseded"
 
 
+def stale_names(folder: Path, cfg: dict[str, Any]) -> dict[str, str]:
+    """The drafts in a folder that don't open with your name as it is now, each with the name line it opens with: after
+    a change in Name and contact, a draft keeps the old one, and nothing but an edit or a new draft changes it (#364)."""
+    name = matchable(f"# {cfg['candidate']['name']}").strip()
+    found: dict[str, str] = {}
+    for draft in ("resume.md", "cover-letter.md"):
+        try:
+            rows = [matchable(row).strip() for row in (folder / draft).read_text(encoding="utf-8").splitlines()]
+        except (OSError, UnicodeDecodeError):
+            continue
+        opened = next((row for row in rows if row.startswith("# ")), None)
+        if name not in rows and opened:
+            found[draft] = opened
+    return found
+
+
 def unfixable(report: dict[str, Any]) -> bool:
     """Whether what a check found is something no rewrite of the drafts can fix, so that asking Claude again would only
     use up tries: a build that failed, or a document left under an older name."""
@@ -2501,8 +2522,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter}
     if blocked_terms:
         report["blocked_terms"] = blocked_terms
-    if stale:
+    if stale and (report["ok"] or not rebuilding):
         # Under its own key while finish rebuilds, since then they're its to put aside, not something the check found.
+        # A check that fails builds nothing, so finish puts nothing aside, and the report names none (#364).
         report["superseded" if rebuilding else "old_names"] = [path.name for path in stale]
     if report["ok"]:
         # What exactly passed, so a later change to any of it shows on the dashboard.

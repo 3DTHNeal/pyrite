@@ -1126,6 +1126,16 @@ class Gate(ClaudeRun):
         (self.folder / "cover-letter.md").write_text("A letter nobody checked.", encoding="utf-8")
         self.assertEqual(self.detail()["changed_since_check"], ["cover-letter.md"])
 
+    def test_a_draft_that_opens_with_an_old_name_is_named_so(self):
+        # After a name change, Check again can't pass a draft that opens with the old name, so the Ready desk says so
+        # rather than that checking again puts it back in line (#364).
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex J. Rivera"}}
+        (self.folder / "resume.md").write_text(self.draft + "\n- Added later.\n", encoding="utf-8")
+        detail = server.job_detail(self.conn, self.job, renamed)
+        self.assertEqual(detail["stale_name"], {"resume.md": "# Alex Rivera"})
+        self.assertEqual(self.detail()["stale_name"], {})
+
     def test_applying_freezes_the_documents_and_keeps_a_sent_copy(self):
         self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         server.apply_action(self.conn, self.job, {"action": "status", "status": "applied"}, CFG)

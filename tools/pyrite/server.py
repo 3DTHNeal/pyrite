@@ -220,6 +220,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["quiet"] = job["status"] == "applied" and (job["days_since_applied"] or 0) >= run["quiet_days"]
     job["url"] = safe_url(job["url"])
     job["changed_since_check"] = _changed_since_check(job, cfg)
+    # A draft that still opens with your name from before you changed it can't pass Check again, which doesn't change
+    # drafts, so the Ready desk says what to do instead (#364).
+    job["stale_name"] = checks.stale_names(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
     # Once sent, the documents are a record, not a draft: nothing rebuilds or refreshes them.
     job["frozen"] = bool(job["applied_at"])
     if job["frozen"]:

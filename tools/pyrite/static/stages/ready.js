@@ -301,10 +301,16 @@ function readyCheckButton(ctx, ids, label, cls = "btn small") {
 
 // A draft whose files changed after the assay passed it: the pass no longer covers what you'd send, so it goes back
 // in line only once it's checked again.
+// A draft that still opens with your name from before you changed it can't pass, since checking again doesn't change
+// the drafts, so it says what will (#364).
 function readyRecheckDesk(ctx, job) {
+  const stale = Object.entries(job.stale_name || {});
+  const said = stale.length
+    ? `${stale.map(([file, line]) => `${file} still opens with “${line}”`).join(", and ")}, not your name as it is now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change that line with Edit on the job, or Draft again, and then it goes back in line.`
+    : "Check again rebuilds the documents and runs the assay over them, and once it passes, the draft goes back in line.";
   return readyCard(job, readyStops(job), h("div", { class: "callout bad ready-held" },
     h("strong", {}, "Changed since the assay passed it"),
-    h("p", {}, `${job.changed_since_check.join(", ")} changed after the check, so its pass no longer covers what you'd send. Check again rebuilds the documents and runs the assay over them, and once it passes, the draft goes back in line.`),
+    h("p", {}, `${job.changed_since_check.join(", ")} changed after the check, so its pass no longer covers what you'd send. ${said}`),
     h("div", { class: "row" }, readyCheckButton(ctx, [job.id], "Check again", "btn primary"), stageTriage(job, "pass", "Pass"))));
 }
 
