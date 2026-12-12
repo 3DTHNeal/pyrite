@@ -116,18 +116,19 @@ class Binding(unittest.TestCase):
         for line in ("- Wrote firmware for a fleet of 2017.", "- Wrote firmware for a fleet of 2017 in Madison.",
                      "- Grew the fleet by 2017.", "- Grew the fleet (2017).", "- Ran 2017–2020 automated tests.",
                      "- Ran tests in 2017 and 2020 robots.", "- Shipped the 2017 automated tests.",
-                     "- Ran 2017 to 2020 tests a night."):
+                     "- Ran 2017 to 2020 tests a night.", "- Robot Fleet 2017"):
             with self.subTest(line):
                 errors = resume_errors(cite_all(RESUME) + line + "\n")
                 self.assertTrue(any("no fact cited" in e for e in errors), errors)
 
     def test_a_number_in_a_denial_is_still_bound(self):
-        # A denial needs no citation for what it denies, but a fact's number in it does (#284).
-        errors = resume_errors(cite_all(RESUME) + "- Never reproduced fewer than 212 field failures in a quarter.\n")
-        self.assertTrue(any("212" in e and "denies" in e for e in errors), errors)
-        # Nor does citing the fact it's borrowed from help: a denial's numbers are the line it denies (#326).
-        errors = resume_errors(cite_all(RESUME) + "- Never reproduced fewer than 212 field failures in a quarter. [#hil-bench]\n")
-        self.assertTrue(any("212" in e and "denies" in e for e in errors), errors)
+        # A denial needs no citation for what it denies, but a number in it does need a source (#284), and citing the
+        # fact it's borrowed from doesn't help: a denial's numbers are the line it denies (#326).
+        for line in ("- I have not reproduced 212 field failures in simulation.",
+                     "- I have not reproduced 212 field failures in simulation. [#hil-bench]"):
+            with self.subTest(line):
+                errors = resume_errors(cite_all(RESUME) + line + "\n")
+                self.assertTrue(any("212" in e and "denies" in e for e in errors), errors)
         self.assertEqual(resume_errors(cite_all(RESUME) + "- I have not worked under ISO 26262. [#hil-bench]\n"), [])
 
     def test_the_example_draft_cited_passes_and_uncited_does_not(self):

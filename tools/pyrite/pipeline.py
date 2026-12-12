@@ -170,14 +170,24 @@ def _build(source: Path, name: str, author: str, paper: str = "letter", letter: 
                           creationflags=NO_WINDOW).stdout.strip()
 
 
-def _put_aside(folder: Path, names: list[str]) -> list[str]:
+def _put_aside(folder: Path, names: list[str], current: tuple[str, ...] = ()) -> list[str]:
     """Move documents built under an older name into the folder's superseded/, now that the new ones are built. They
     are kept, never deleted, and one already there under the same name isn't written over. Returns what was moved; a
-    file that can't be moved stays, and the check after the build says so."""
+    file that can't be moved stays, and the check after the build says so.
+
+    Where names differ only in case, as Windows reads them, the build wrote the new document over the old one, which
+    keeps the old spelling: that file is the new document, so it takes the new name instead."""
     moved = []
     for name in names:
         path = folder / name
         if not path.is_file():
+            continue
+        same = [new for stem in current if (new := folder / f"{stem}{path.suffix}").exists() and _same_file(path, new)]
+        if same:
+            try:
+                path.rename(same[0])
+            except OSError:
+                pass
             continue
         aside = folder / checks.SUPERSEDED_FOLDER
         target, number = aside / name, 2
@@ -190,6 +200,13 @@ def _put_aside(folder: Path, names: list[str]) -> list[str]:
             continue
         moved.append(name)
     return moved
+
+
+def _same_file(one: Path, other: Path) -> bool:
+    try:
+        return one.samefile(other)
+    except OSError:
+        return False
 
 
 def collect_files(folder: Path) -> list[str]:
@@ -235,7 +252,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             report["ok"] = False
             report["errors"].append(f"Build failed: making the documents took over {BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped.")
         else:
-            moved = _put_aside(folder, report.get("superseded") or [])
+            moved = _put_aside(folder, report.get("superseded") or [], (f"{prefix}_Resume_{token}", f"{prefix}_Cover_Letter_{token}"))
             if moved:
                 log_event(conn, job_id, "superseded", f"Built under the new name, so the documents under the old one went into "
                           f"{checks.SUPERSEDED_FOLDER}/: {', '.join(moved)}.")

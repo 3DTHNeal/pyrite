@@ -437,14 +437,17 @@ YEAR_RANGE_AFTER = re.compile(r"\s*(?:[–—‐‑-]\s*|\s(?:to|through|thru|un
 # A year standing alone as a part of a line: "B.S., Computer Engineering, 2012", "(2017)", "2017: joined the team".
 YEAR_FIELD_BEFORE = re.compile(r"(?:^|[,(|·•]\s*|^\s*(?:[-+~=]\s+)?(?:\*\*)?)$")
 YEAR_FIELD_AFTER = re.compile(r"^(?:\*\*)?\s*(?:$|[),|·•;:]|\.(?:\s|$))")
-# Or ending a line after a name in capitals, as a degree or an employer is written: "B.S. Computer Engineering 2012".
+# Or ending a line after a degree or a school's name in capitals: "B.S. Computer Engineering 2012". Any other name
+# could be a label for a count, as in "Robot Fleet 2017".
 YEAR_AFTER_NAME = re.compile(r"\b[A-Z][\w.&'’]*\s+$")
+SCHOOLING = re.compile(r"(?:\b|^)(?:[BM]\.?[AS]\.?|B\.?Sc|M\.?Sc|B\.?Eng|M\.?Eng|Ph\.?D|MBA|Bachelor\w*|Master\w*|Doctor\w*"
+                       r"|Degree|Diploma|Certificat\w*|University|College|Institute|School|Academy)(?:\b|$)")
 
 
 def _counted(after: str) -> bool:
     """Whether a word that counts something follows a number: "2017 robots". A word that may follow a year doesn't."""
     follower = re.match(r"\s*([a-z][\w'’]*)", after)
-    return bool(follower) and follower.group(1) not in YEAR_FOLLOWERS
+    return follower is not None and follower.group(1) not in YEAR_FOLLOWERS
 
 
 def _named_year(before: str, after: str) -> bool:
@@ -452,7 +455,7 @@ def _named_year(before: str, after: str) -> bool:
     the words after it, so they aren't what it counts, as in "the 2017 automated tests"."""
     lead = re.search(r"([^\W\d_]+)\s+$", before)
     phrase = re.match(r"(?:\s+[a-z][\w'’-]*){1,4}", after)
-    return bool(lead) and lead.group(1).lower() in YEAR_DETERMINERS and bool(phrase) \
+    return lead is not None and lead.group(1).lower() in YEAR_DETERMINERS and phrase is not None \
         and not any(w.endswith("s") for w in phrase.group(0).split())
 
 
@@ -466,7 +469,7 @@ def _led(before: str) -> bool:
         return False
     if word == "of":
         noun = re.search(r"([^\W\d_]+)\s+of\s*$", before, re.I)
-        return bool(noun) and noun.group(1).lower() in OF_TIME
+        return noun is not None and noun.group(1).lower() in OF_TIME
     return not (word == "by" and CHANGED.search(re.split(r"[;:,(]", before)[-1]))
 
 
@@ -490,7 +493,7 @@ def _years(text: str) -> Iterator[re.Match[str]]:
         if field and before.rstrip().endswith("(") and CHANGED.search(clause):
             field = False  # "Grew the fleet (2017)" says by how much.
         year = _led(before) or ranged or bool(YEAR_RANGE_AFTER.match(after)) or field \
-            or (bool(YEAR_AFTER_NAME.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
+            or (bool(YEAR_AFTER_NAME.search(before)) and bool(SCHOOLING.search(before)) and bool(YEAR_FIELD_AFTER.match(after)))
         if (year and not _counted(after)) or (len(run) == 1 and _named_year(before, after)):
             yield from run
 
@@ -523,7 +526,9 @@ def unsupported_text(cfg: dict[str, Any], facts: str | None = None) -> str:
 
 
 # A claim negated within a word, as in "No field failures went unreproduced", is affirmed by the negative before it.
-FUSED_NEGATIVE = re.compile(r"\b(?:un|non-?)[a-z]{3,}(?:ed|ible|able)\b", re.I)
+# So is one compared with an amount: "never reproduced fewer than 212" claims 212 or more.
+FUSED_NEGATIVE = re.compile(r"\b(?:un|non-?)[a-z]{3,}(?:ed|ible|able)\b|\b(?:fewer|less|more|greater)\s+than\b"
+                            r"|\bat\s+(?:least|most)\b", re.I)
 
 
 def denials(text: str, disclaimed: list[str], label: str) -> tuple[list[str], list[str]]:
@@ -534,7 +539,8 @@ def denials(text: str, disclaimed: list[str], label: str) -> tuple[list[str], li
         found = re.search(re.escape(span) + r"\w*", text)
         if found and FUSED_NEGATIVE.search(found.group(0)):
             line = text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0].strip()
-            message = f"{label} makes an unsupported claim: {line[:140]!r}. A negative before a negated word affirms it."
+            message = (f"{label} makes an unsupported claim: {line[:140]!r}. A negative before a negated word, or before a "
+                       "comparison such as \"fewer than\", affirms it.")
             if message not in errors:
                 errors.append(message)
         else:
@@ -1386,6 +1392,10 @@ ROLE_SINCE = re.compile(
     rf"|(?:({_MONTH})\.?\s+)?({_YEAR})\s+(?:onwards?|forward|on(?=\s*(?:$|[.,;:)])))", re.I)
 
 
+# How far from a role's title or employer, in characters, a date can stand and still be that role's.
+ROLE_DATE_REACH = 25
+
+
 def _comparable(fields: set[str], years: bool = False) -> set[str]:
     """A role line's parts as compared: "Sr." read as Senior, a state's name as its abbreviation, and, with `years`, a
     date range on record given also as its years alone, since "2012 – 2017" says no more than "Aug 2012 – Jun 2017"."""
@@ -1443,13 +1453,18 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
         return None
     start_month, start_year, end_month, end_year, ongoing = record.groups()
     text = _role_text(line)
-    # A date nearer another employer than this one is that employer's: "..., after Lakeshore Instruments from 2012 to 2017".
+    title = next(phrase for phrase, key_, _near in _paired(line, roles) if key_ == key)
+    # A date gives this role only when it stands beside it, by its title or employer, and no nearer another employer:
+    # "..., after Lakeshore Instruments from 2012 to 2017" and "firmware my old team wrote 2012 – 2017" give it none.
     others = [m for other in roles if other != employer for m in _employer_named(other, list(roles)).finditer(text)]
-    own = list(_employer_named(employer, list(roles)).finditer(text)) if near is not None else []
+    own = list(re.finditer(r"\W+".join(re.escape(word) for word in title.split()), text, re.I))
+    if near is not None:
+        own += list(_employer_named(employer, list(roles)).finditer(text))
 
     def ours(found: re.Match[str]) -> bool:
         apart = lambda m: max(m.start() - found.end(), found.start() - m.end(), 0)
-        return not others or bool(own) and min(map(apart, own)) <= min(map(apart, others))
+        closest = min(map(apart, own), default=ROLE_DATE_REACH + 1)
+        return closest <= ROLE_DATE_REACH and (not others or closest <= min(map(apart, others)))
     wrong = []
     for found in (found for found in ROLE_RANGE.finditer(text) if ours(found)):
         month, year, to_month, to_year, now = found.groups()
@@ -1462,7 +1477,6 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
             wrong.append(found.group(0))
     if not wrong:
         return None
-    title = next(phrase for phrase, key_, _near in _paired(line, roles) if key_ == key)
     return (f" gives {', '.join(repr(' '.join(w.replace('–', ' – ').split())) for w in wrong)} for {title} at {employer.title()}, which your "
             f"record has as {when.replace('–', ' – ')}.")
 

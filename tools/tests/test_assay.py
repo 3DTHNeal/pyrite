@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -1089,6 +1090,36 @@ class LeftoverDocuments(ClaudeRun):
         refresh.begin(self.conn, self.job)
         self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
         self.assertEqual(len(self.prompts), 1)
+
+    def test_a_build_that_wrote_over_an_old_name_keeps_it_as_the_new_one(self):
+        # On Windows a name that differs only in case is the same file, so the build writes the new document over the
+        # old one, which keeps its old spelling. That file is the new document: it's renamed, never put aside.
+        old = self.finished()
+        self.conn.execute("UPDATE jobs SET company = ? WHERE id = ?", ("Acme robotics", self.job))
+
+        # Where the file system tells case apart, as on Linux, a hard link stands in for the one file both names reach.
+        blind = (self.folder / "resume.md".upper()).exists()
+
+        def build(source, name, author, paper="letter", letter=None):
+            for path in [self.folder / f"{stem}{suffix}" for stem in (name, letter[1]) for suffix in (".docx", ".pdf", ".txt")]:
+                if not blind:
+                    os.link(self.folder / path.name.replace("Acme_robotics", "Acme_Robotics"), path)
+            return ""
+        self.build.side_effect = build
+        real = os.rename
+
+        def rename(src, dst):
+            # A case-blind rename onto the same file only changes its spelling.
+            if not blind and os.path.exists(dst) and os.path.samefile(src, dst):
+                os.unlink(src)
+                return
+            real(src, dst)
+        with mock.patch("os.rename", rename):
+            report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertFalse((self.folder / "superseded").exists())
+        self.assertEqual(sorted(path.name for path in self.folder.glob("Alex_Rivera_*")),
+                         sorted(name.replace("Acme_Robotics", "Acme_robotics") for name in old))
 
     def test_no_employer_or_a_sent_folder_calls_no_name_old(self):
         # A folder named by path brings no employer, so the name finish would give is unknown, and a folder you've sent
