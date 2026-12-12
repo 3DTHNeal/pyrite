@@ -741,10 +741,30 @@ class Reposts(Discovery):
         self.assertEqual(self.sweep()["reposted"], 0)
         self.assertEqual(self.job()["reposts"], 0)
 
-    def test_same_place_opened_again_while_the_old_one_is_up_is_a_repost(self):
+    def assert_another_listing(self, *order):
+        self.first_sweep(self.posting("1"))
+        stub_feed(None, [self.posting(sid) for sid in order])
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"], self.job()["reposts"]), (0, 0, 0))
+        self.assertEqual(self.job()["source_id"], "1")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0], 2)
+
+    def test_a_second_listing_in_the_same_place_while_the_first_is_up_is_not_a_repost(self):
+        self.assert_another_listing("1", "2")
+
+    def test_a_second_listing_listed_before_the_first_is_not_a_repost_either(self):
+        self.assert_another_listing("2", "1")
+
+    def test_a_second_listing_counts_as_a_repost_once_the_first_is_gone(self):
         self.first_sweep(self.posting("1"))
         stub_feed(None, [self.posting("1"), self.posting("2")])
-        self.assertEqual(self.sweep()["reposted"], 1)
+        self.sweep()
+        self.advance()
+        stub_feed(None, [self.posting("2")])
+        stats = self.sweep()
+        # The job is still listed, so nothing came down and nothing came back.
+        self.assertEqual((stats["closed"], stats["reposted"]), (0, 0))
+        self.assertIsNone(self.job()["posting_closed_at"])
 
     def test_first_look_at_a_board_sets_a_baseline(self):
         job = self.add(source_id="1", dedupe_key=discover.dedupe_key("Acme", "Principal Firmware Engineer", "firmware embedded c++ python robot hardware"),
@@ -919,6 +939,36 @@ class BoardHiccups(Discovery):
         stub_feed(None, [self.posting("2"), self.other()])
         self.assertEqual(self.sweep()["reposted"], 1)
         self.assertEqual(self.status(job), "closed")
+
+    def test_the_same_listing_on_another_board_while_the_first_is_up_is_not_a_repost(self):
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               "firmware embedded c++ python robot hardware")
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()  # Lever's first look, its baseline, with nothing on it.
+        self.clock.advance()
+        # Lever is saved before Greenhouse, which still lists the job.
+        self.order = ["lever:acme", "greenhouse:acme"]
+        self.on_lever = [twin]
+        stats = self.sweep()
+        self.assertEqual((stats["new"], stats["reposted"]), (0, 0))
+        job = self.conn.execute("SELECT * FROM jobs WHERE source_id = '1'").fetchone()
+        self.assertEqual(job["reposts"], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM listings WHERE job_id = ?", (job["id"],)).fetchone()[0], 2)
+
+    def test_the_same_listing_on_another_board_after_the_first_came_down_is_a_repost(self):
+        twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",
+                               "firmware embedded c++ python robot hardware")
+        stub_feed(None, [self.posting("1"), self.other()])
+        self.sweep()
+        self.clock.advance()
+        self.sweep()
+        self.clock.advance()
+        # Greenhouse is read first and no longer lists it.
+        stub_feed(None, [self.other()])
+        self.on_lever = [twin]
+        self.assertEqual(self.sweep()["reposted"], 1)
 
     def test_a_job_still_listed_on_another_board_is_not_closed_by_the_board_that_dropped_it(self):
         twin = sources.Posting("lever:acme", "L1", "Acme", "Principal Firmware Engineer", "Madison, WI", "", "https://x.test/L1",

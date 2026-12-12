@@ -1079,12 +1079,25 @@ def _near_twin(conn, posting, started: str):
     return None
 
 
+def _still_listed(conn, job, started: str) -> bool:
+    """Whether a job's listing is up as far as anyone knows: this pan has seen it, or its posting isn't marked down and
+    its board hasn't been read since a pan last saw it, as when that board's turn in this pan hasn't come yet or the
+    board couldn't be read. A job in this state that turns up under another listing, on its board or another, is
+    listed twice, not reposted."""
+    if job["last_seen"] >= started:
+        return True
+    if job["posting_closed_at"]:
+        return False
+    board = conn.execute("SELECT last_ok FROM source_status WHERE source_key = ?", (job["source_key"],)).fetchone()
+    return bool(board and board["last_ok"]) and board["last_ok"] <= job["last_seen"]
+
+
 def _add_listing(conn, job, posting, fingerprint: str, ts: str, key: str, started: str, baseline: bool, stats: dict[str, Any]) -> None:
-    """Another listing for a job already tracked: either the same job in another place, or a repost."""
+    """Another listing for a job already tracked: either the same job listed again while it's still up, in another
+    place or the same one, or a repost."""
     record_listing(conn, job["id"], key, posting.source_id, posting.location, posting.posted_at, ts)
     found_together = job["first_seen"] >= started
-    another_place = job["last_seen"] >= started and posting.location != job["location"]
-    if baseline or found_together or another_place:
+    if baseline or found_together or _still_listed(conn, job, started):
         conn.execute("UPDATE jobs SET last_seen = ? WHERE id = ?", (ts, job["id"]))
         return
 
