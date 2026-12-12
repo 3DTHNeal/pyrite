@@ -256,7 +256,19 @@ def _wait_key(kind: str) -> str:
 
 
 def _note_wait(conn, kind: str, behind: str | None) -> None:
-    """Note that this process's run of `kind` waits behind `behind`, by its label, or that it no longer waits (None)."""
+    """Note that this process's run of `kind` waits behind `behind`, by its label, or that it no longer waits (None).
+    Only for the dashboard, so a database another write holds past the wait, as a pan's rescore can, leaves the note
+    unwritten rather than stop the run (#358)."""
+    try:
+        _write_wait(conn, kind, behind)
+    except sqlite3.OperationalError as err:
+        if not store.busy(err):
+            raise
+        with suppress(sqlite3.Error):
+            conn.rollback()
+
+
+def _write_wait(conn, kind: str, behind: str | None) -> None:
     key = _wait_key(kind)
     if behind is None:
         conn.execute("DELETE FROM meta WHERE key = ?", (key,))

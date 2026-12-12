@@ -146,6 +146,33 @@ class FirstRun(unittest.TestCase):
         for said in ("Runs every morning by itself", "Notices replies in your mail", "A backup of what it tracks", "Set it up"):
             self.assertIn(said, shown)
 
+    def test_setup_finished_in_the_files_is_said_once_the_page_opens(self):
+        # #374: the dashboard's first build, before any page asks, can be what sees the last sections finished by hand.
+        finished = {step["id"]: (True, "") for step in profile.STEPS}
+        patches = (mock.patch.object(profile, "needs", return_value=[]), mock.patch.object(profile, "_summaries", return_value=finished))
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.assertTrue(profile.view()["guide"]["finished"])
+        self.assertFalse(workspace.setting_up())
+
+        def look(page, base):
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-setup.done")
+            shown = page.inner_text(".profile-setup.done")
+            page.get_by_role("button", name="Hide").click()
+            page.wait_for_selector(".profile-setup.done", state="detached")
+            # Hidden, it stays hidden, here and after a reload.
+            page.reload()
+            page.wait_for_selector(".profile-hub, .profile-top")
+            page.wait_for_timeout(300)
+            return shown, page.locator(".profile-setup.done").count()
+
+        shown, after = self.browse(look)
+        for said in ("Setup done", "Check the boards now", "Runs every morning by itself"):
+            self.assertIn(said, shown)
+        self.assertEqual(after, 0)
+
     def first_steps(self, page, base, last_run, sources, jobs=()):
         """To do's first steps for a search with these boards and postings, as the page would draw them."""
         page.goto(f"{base}/")

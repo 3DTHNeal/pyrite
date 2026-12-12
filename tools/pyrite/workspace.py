@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tomllib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,10 @@ INIT_SKIP = ("seed.toml",)
 # Made with a new workspace and deleted once its required Profile sections are all set. While it's there, changes
 # need no code, since there's nothing of the person's yet to loosen. See setting_up().
 SETTING_UP = "data/setting-up.json"
+# Made when setup ends, with when, so the Profile tab says setup is done even when the page that would have seen it end
+# wasn't open, as when the last sections were finished in the files (#374). Said for SETUP_DONE_DAYS at most.
+SETUP_DONE = "data/setup-done.json"
+SETUP_DONE_DAYS = 14
 
 # `pyrite init --blank` writes these profile files, with headings and comments on what goes where and nothing of the
 # fictional candidate's. Their `# Your Name` lines get the name. search.toml is made from the example's, below.
@@ -190,7 +195,23 @@ def setting_up(root: Path | None = None) -> bool:
 
 def finish_setup(root: Path | None = None) -> None:
     """Setup is done: from now on, a change that loosens a check needs a code."""
-    (root or store.ROOT).joinpath(SETTING_UP).unlink(missing_ok=True)
+    root = root or store.ROOT
+    with contextlib.suppress(OSError):  # Only for saying so. Setup ends whether or not this is written.
+        root.joinpath(SETUP_DONE).write_text(json.dumps({"at": store.now()}) + "\n", encoding="utf-8")
+    root.joinpath(SETTING_UP).unlink(missing_ok=True)
+
+
+def setup_finished_at(root: Path | None = None) -> str | None:
+    """When setup ended here, in the last SETUP_DONE_DAYS, or None: never, longer ago, or in the demo."""
+    if store.IS_EXAMPLE:
+        return None
+    try:
+        at = str(json.loads((root or store.ROOT).joinpath(SETUP_DONE).read_text(encoding="utf-8"))["at"])
+        when = datetime.fromisoformat(at)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    when = when if when.tzinfo else when.replace(tzinfo=UTC)
+    return at if datetime.now(UTC) - when <= timedelta(days=SETUP_DONE_DAYS) else None
 
 
 def _start_setup(folder: Path) -> None:

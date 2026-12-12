@@ -470,11 +470,21 @@ def _run_task(kind: str, wait: bool = False) -> None:
                     still = tasks.wait_turn(conn, kind, say=lambda text: print(text, file=sys.stderr, flush=True))
                 except KeyboardInterrupt:
                     sys.exit("Stopped while it waited, so nothing ran.")
+                except sqlite3.OperationalError as err:
+                    if not store.busy(err):
+                        raise
+                    with suppress(sqlite3.Error):
+                        conn.rollback()
+                    still, why = None, store.busy_said()
                 if still:
                     why = (f"A {still} was still going after {tasks.WAIT_MINUTES} minutes, so the {tasks.LABELS[kind]} "
                            "didn't start. Run Claude now on the dashboard starts it once that's done.")
             if why:
-                tasks.record_refusal(conn, kind, why)
+                try:
+                    tasks.record_refusal(conn, kind, why)
+                except sqlite3.OperationalError as err:
+                    if not store.busy(err):
+                        raise
                 sys.exit(why)
         try:
             task_id = tasks.begin(conn, kind)

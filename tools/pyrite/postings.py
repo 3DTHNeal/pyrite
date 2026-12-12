@@ -6,7 +6,7 @@ front of the line, scored in full, and never twice under the same link.
 import hashlib
 import json
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 from . import discover, store, tracking, words
 from . import score as scoring
@@ -21,10 +21,30 @@ def safe_url(url: str) -> str:
     return url if urlparse(url).scheme in ("http", "https") else ""
 
 
+# Parameters a link picks up from where it was shared, which say nothing of which posting it is (#365): a board's own
+# "where from", as ?gh_src= and ?lever-source[]=, and the usual campaign and click tags. Any other parameter, as a
+# careers page's ?gh_jid=, can name the posting, so it's kept.
+TRACKING_PARAMS = {"gh_src", "lever-source", "lever-origin", "lever-via", "ashby_src", "fbclid", "gclid", "dclid",
+                   "msclkid", "mc_cid", "mc_eid", "_hsenc", "_hsmi", "igshid", "trk", "trackingid", "refid"}
+# Hosts that serve the same postings at the same paths.
+SAME_HOSTS = {"job-boards.greenhouse.io": "boards.greenhouse.io"}
+
+
+def _tracking(name: str) -> bool:
+    name = name.lower().removesuffix("[]")
+    return name.startswith("utm_") or name in TRACKING_PARAMS
+
+
 def _same_posting(url: str) -> str:
-    """A link in the form two copies of it share: no fragment, no trailing slash, and the host in lower case."""
+    """A link in the form two copies of it share: no fragment, no trailing slash, the host in lower case, and no
+    tracking parameter, with the rest in order."""
     parts = urlparse(url.strip())
-    return f"{parts.netloc.lower()}{parts.path.rstrip('/')}?{parts.query}" if parts.netloc else ""
+    if not parts.netloc:
+        return ""
+    host = parts.netloc.lower()
+    query = urlencode(sorted((name, value) for name, value in parse_qsl(parts.query, keep_blank_values=True)
+                             if not _tracking(name)))
+    return f"{SAME_HOSTS.get(host, host)}{parts.path.rstrip('/')}?{query}"
 
 
 def tracked_by_url(conn, url: str):
@@ -32,7 +52,10 @@ def tracked_by_url(conn, url: str):
     wanted = _same_posting(safe_url(url))
     if not wanted:
         return None
-    rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' ORDER BY id").fetchall()
+    # Only links with the same path can be the same posting, so only those are read in full.
+    path = urlparse(safe_url(url)).path.rstrip("/")
+    rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' AND instr(url, ?) > 0 "
+                        "ORDER BY id", (path,)).fetchall()
     return next((row for row in rows if _same_posting(row["url"]) == wanted), None)
 
 

@@ -730,7 +730,7 @@ function renderRail() {
   count("count-sources", failing, failing ? "bad" : "", failing ? `${plural(failing, "source")} failing` : null);
   // While a new workspace is set up, Profile shows how many of its required sections are set.
   profileRailCount(state.guide);
-  if (state.guide && state.guide.finished) profileDone = true;
+  profileAnnounce(state.guide);
   // The funnel's first stage is Prospects, which has its own place in the rail. The rest line up with the board's columns.
   const stages = state.funnel.filter((f) => f.stage !== "Prospects");
   fill($("rail-stages"), stages.map((f, index) => h("button", {
@@ -4927,6 +4927,8 @@ $("add-form").addEventListener("submit", async (e) => {
     if (!existing) return;
     if (application === "recorded") toast(`Already tracked, so it wasn't added again. Its application is recorded on it instead, sent ${shortDate(sent)}.`, undo);
     else if (application === "moved") toast(`Already tracked, with its application sent ${shortDate(sent)}. That's one application, so it's back from ${statusName(was)} to ${statusName(status)} rather than added again.`, undo);
+    // The employer's rejection stands, as one application's outcome, rather than going back to Waiting to hear (#371).
+    else if (application === "kept" && status === "rejected") toast(`Already tracked, with its application sent ${shortDate(sent)}, and the employer's rejection on record stands, so nothing was added or changed. If the rejection is wrong, change the status here.`);
     else if (application === "kept") toast(`Already tracked (${statusName(status)}), with its application sent ${shortDate(sent)}, so nothing was added or changed.`);
     else toast(`Already tracked (${statusName(status)}), so it wasn't added again. Here it is.`);
   } catch (err) {

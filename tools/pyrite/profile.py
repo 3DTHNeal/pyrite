@@ -287,6 +287,17 @@ def roles_summary(tracks: list[str]) -> str:
     return f"{util.plural(len(tracks), 'role type')}: {' · '.join(tracks[:3])}{'…' if len(tracks) > 3 else ''}"
 
 
+def _off_limits_count(facts: str, kind: str, patterns: Any) -> int:
+    """How many things Off limits lists under one of its lists, never or nottrue: the lines under its section of
+    facts.md, which a pattern only stands behind, or with none, the patterns under [guard] (#373)."""
+    from .sections.offlimits import _excluded
+
+    doc = factsdoc.Doc(facts)
+    section = _excluded(doc, kind)
+    lines = len(doc.items(section)) if section else 0
+    return lines or (len(patterns) if isinstance(patterns, list) else 0)
+
+
 def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: list[dict[str, Any]],
                found: dict[str, Any] | None = None) -> dict[str, tuple[bool, str]]:
     """Each section's one-line summary, and whether it's set at all."""
@@ -297,7 +308,8 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
     facts = sum(1 for section in sections if section["kind"] == "facts" for item in section["items"] if item["level"] == 0)
     themes = sum(1 for section in sections if section["kind"] == "facts" and section["items"])
     guard = cfg.get("guard", {})
-    never, not_done = len(guard.get("forbidden", [])), len(guard.get("unsupported", []))
+    never, not_done = (_off_limits_count(texts["facts"], kind, guard.get(key, []))
+                       for kind, key in (("never", "forbidden"), ("nottrue", "unsupported")))
     terms = len(_terms(texts["terms"]))
     # Every draft's headings are checked against heading_source, which needn't be profile/resume.md.
     heading = str(guard.get("heading_source", "") or "")
@@ -519,15 +531,20 @@ def guide(steps: list[dict[str, Any]], setting_up: bool, finished: bool = False)
     the answer that ended it, so the page can say so once."""
     required = [step for step in steps if step["required"]]
     left = [step["id"] for step in required if step["status"] != "set"]
-    return {"active": setting_up, "finished": finished, "required": len(required), "set": len(required) - len(left),
-            "left": left, "next": left[0] if left else None}
+    # Once ended, it says so, and when, for a while after too, so a page that didn't see the answer that ended it, as
+    # when the last sections were finished in the files, still says setup is done (#374).
+    at = None if setting_up else workspace.setup_finished_at()
+    return {"active": setting_up, "finished": finished or bool(at), "finished_at": at, "required": len(required),
+            "set": len(required) - len(left), "left": left, "next": left[0] if left else None}
 
 
 def progress() -> dict[str, Any] | None:
     """The guided setup's progress for the rail, or None when no setup is going. Reading every section takes a
-    moment, so it's only worked out while a new workspace is being set up."""
+    moment, so it's only worked out while a new workspace is being set up. For a while after it ended, it says only
+    that, and when."""
     if not workspace.setting_up():
-        return None
+        at = workspace.setup_finished_at()
+        return {"active": False, "finished": True, "finished_at": at} if at else None
     found = view()["guide"]
     return found if found["active"] or found["finished"] else None
 

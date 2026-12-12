@@ -443,6 +443,26 @@ class Hub(Profile):
         (self.root / "profile" / "search.toml").write_bytes(config.encode())
         self.assertEqual(self.section("masters")["summary"], "Headings checked against applications/model/resume.md")
 
+    def test_off_limits_counts_what_its_section_shows(self):
+        # #373: the lines under Do not use or Unsupported, or with none, the patterns under [guard].
+        def card():
+            found = self.section("offlimits")
+            return found["status"], found["summary"]
+        self.assertEqual(card(), ("set", "3 never mentioned, 3 not done"))
+        facts, config = self.root / "profile" / "facts.md", self.root / "profile" / "search.toml"
+        written = facts.read_text(encoding="utf-8")
+        facts.write_text(written.replace("- Internal names: Bluebird, Falconer, the Hive\n- Unreleased robot model SkyLift 900\n",
+                                         "- Internal names: Bluefin, Project Harrow\n"), encoding="utf-8")
+        blank = tomledit.set_value(tomledit.set_value(profile.read("config"), "guard", "forbidden", []), "guard", "unsupported", [])
+        config.write_bytes(blank.encode())
+        self.assertEqual(card(), ("set", "2 never mentioned, 3 not done"))
+        # Patterns kept by hand under [guard], with no line, count as they are.
+        facts.write_text(written.split("## Do not use")[0], encoding="utf-8")
+        config.write_bytes(tomledit.set_value(blank, "guard", "forbidden", ["Globex", "Initrode"]).encode())
+        self.assertEqual(card(), ("set", "2 never mentioned, 0 not done"))
+        config.write_bytes(blank.encode())
+        self.assertEqual(card(), ("not_set", "0 never mentioned, 0 not done"))
+
     def test_a_master_with_only_its_headings_isnt_set(self):
         # Work history writes the headings, so the form can be whole with nothing under it, and every draft starts there.
         def masters():
