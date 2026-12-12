@@ -94,6 +94,13 @@ class Research(Base):
         report, _ = self.research(empty)
         self.assertEqual((report["sections"], report["nothing_found"]), ([], list(culture.HEADINGS)))
 
+    def test_an_answer_with_no_research_in_it_says_so_in_its_own_words(self):
+        for final in ("Sorry, I couldn't search today.", "{not json}", "[1, 2]"):
+            with self.subTest(final=final), self.assertRaises(culture.ClaudeFailed) as caught:
+                self.research(final)
+            self.assertIn("employer research", str(caught.exception))
+            self.assertNotIn("outlook", str(caught.exception))
+
     def test_a_failed_redo_keeps_the_last_report(self):
         self.research()
         with self.assertRaisesRegex(culture.ClaudeFailed, "actually found"):

@@ -57,6 +57,23 @@ class AppliedWithoutADraft(Base):
         with self.assertRaisesRegex(ValueError, "already on record as sent"):
             tracking.record_applied(self.conn, job, YESTERDAY, "", follow_up_days=7)
 
+    def test_a_day_long_before_any_job_search_is_refused(self):
+        # As a date box gives it when its year is mistyped: "No reply in 46365 days" helps nobody.
+        job = self.add()
+        oldest = tracking.oldest_day(TODAY)
+        for day in ("1900-01-01", "0001-01-01", (oldest - timedelta(days=1)).isoformat()):
+            with self.subTest(day), self.assertRaisesRegex(ValueError, "Check the year"):
+                tracking.record_applied(self.conn, job, day, "", follow_up_days=7)
+        with self.assertRaisesRegex(ValueError, "Check the year"):
+            server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Firmware Lead", "applied_on": "1900-01-01"})
+        self.assertIsNone(store.get_job(self.conn, job)["applied_at"])
+        # The oldest it takes still goes in, as an earlier application would: the same day five years ago.
+        tracking.record_applied(self.conn, job, oldest.isoformat(), "", follow_up_days=7)
+        self.assertEqual(store.get_job(self.conn, job)["applied_at"][:10], oldest.isoformat())
+        self.assertEqual((oldest.month, oldest.day), (TODAY.month, TODAY.day) if (TODAY.month, TODAY.day) != (2, 29) else (2, 28))
+        self.assertEqual(tracking.oldest_day(date(2028, 2, 29)), date(2023, 2, 28))
+        self.assertEqual(tracking.oldest_day(date(2029, 3, 1)), date(2024, 3, 1))
+
     def test_the_dashboard_action_takes_the_day(self):
         job = self.add()
         server.apply_action(self.conn, job, {"action": "applied_without_draft", "date": YESTERDAY, "note": "Quick apply"}, CFG)

@@ -183,7 +183,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> di
         model = str((cfg.get("culture") or {}).get("model") or outlook.DEFAULT_MODEL)
         text = prompt(company, job["title"] or "", job["url"] or "", date.today().isoformat())
         answer, seen = outlook.ask_web(conn, claude, KIND, text, model, TIME_LIMIT_MINUTES)
-        sections, kept, dropped = outlook.vet(answer, seen, HEADINGS)
+        sections, kept, dropped = outlook.vet(answer, seen, HEADINGS, "employer research")
         empty = _nothing_found(answer, sections)
         if not sections and not empty:
             raise ClaudeFailed("None of the research cited a page Claude had actually found, so none of it was kept.")

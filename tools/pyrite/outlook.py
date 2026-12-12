@@ -240,27 +240,30 @@ def _text(value, limit: int) -> str:
     return CONTROL.sub(" ", value).strip()[:limit] if isinstance(value, str) else ""
 
 
-def _json(answer: str) -> dict[str, Any]:
+def _json(answer: str, what: str = "outlook") -> dict[str, Any]:
+    """The JSON object in Claude's answer. `what` names the run in the failure, as "employer research" for that one,
+    since each of the runs built on this one reads its answer here."""
     start, end = answer.find("{"), answer.rfind("}")
     if start < 0 or end <= start:
-        raise ClaudeFailed("Claude's answer had no outlook in it.")
+        raise ClaudeFailed(f"Claude's answer had no {what} in it.")
     try:
         data = json.loads(answer[start:end + 1])
     except ValueError as err:
-        raise ClaudeFailed("Claude's outlook wasn't readable.") from err
+        raise ClaudeFailed(f"Claude's {what} wasn't readable.") from err
     if not isinstance(data, dict):
-        raise ClaudeFailed("Claude's outlook wasn't readable.")
+        raise ClaudeFailed(f"Claude's {what} wasn't readable.")
     return data
 
 
-def vet(answer: str, seen: Iterable[str], headings: tuple[str, ...] = HEADINGS) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+def vet(answer: str, seen: Iterable[str], headings: tuple[str, ...] = HEADINGS,
+        what: str = "outlook") -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """Keep the points whose sources this run's own tools came across. Returns sections, sources and what was dropped.
 
     A source counts only if its whole address, give or take its scheme, a www., a fragment or a closing slash, is one
     the run opened or its searches listed: not a site's home page, a shortened address, or one a fetched page mentioned.
     Anything in the answer of the wrong shape is left out rather than trusted. Sections come in the order of
-    `headings`, and any other heading is dropped."""
-    data = _json(answer)
+    `headings`, and any other heading is dropped. `what` names the run in a failure, as `_json` says."""
+    data = _json(answer, what)
     sources, unconfirmed = vetted_sources(data, seen)
     numbers: dict[int, int] = {}
     sections, dropped = [], 0

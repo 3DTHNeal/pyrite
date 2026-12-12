@@ -580,6 +580,13 @@ class LocalTaxResearch(Base):
         self.assertEqual(found["dropped"], {"taxes": 2, "sources": 1})
         self.assertEqual([s["url"] for s in found["sources"]], ["https://pawnee.example/taxes"])
 
+    def test_an_answer_with_no_taxes_in_it_says_so_in_its_own_words(self):
+        for answer in ("Sorry, I couldn't search today.", "{not json}"):
+            with self.subTest(answer=answer), self.assertRaises(localtax.ClaudeFailed) as caught:
+                localtax.vet(answer, set())
+            self.assertIn("local tax", str(caught.exception))
+            self.assertNotIn("outlook", str(caught.exception))
+
     def test_none_found_needs_a_source(self):
         empty = {"taxes": [], "none_found": True, "sources": []}
         self.assertFalse(localtax.vet(json.dumps(empty), set())["none_found"])

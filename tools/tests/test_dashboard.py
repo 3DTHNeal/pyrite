@@ -5,6 +5,7 @@ import io
 import json
 import re
 import shutil
+import sqlite3
 import struct
 import tempfile
 import threading
@@ -1370,3 +1371,131 @@ class ReopenNeverSkipsTheAssay(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TwoTabs303(Base):
+    """Notes, an offer's terms and Edit carry what the page loaded, as `was`, and a save over a change made since in
+    another tab is refused rather than silently replacing it."""
+
+    def act(self, job, **body):
+        server.apply_action(self.conn, job, body, CFG)
+        return store.get_job(self.conn, job)
+
+    def test_notes_saved_from_an_older_copy_are_refused(self):
+        job = self.add()
+        self.act(job, action="note", notes="First tab's notes", was="")
+        with self.assertRaisesRegex(server.settings.Conflict, "Your notes changed after you opened them"):
+            self.act(job, action="note", notes="Second tab's notes", was="")
+        self.assertEqual(store.get_job(self.conn, job)["notes"], "First tab's notes")
+        # Saved from the notes as they are now, it goes through.
+        self.assertEqual(self.act(job, action="note", notes="Both", was="First tab's notes")["notes"], "Both")
+
+    def test_emptied_notes_still_count_as_a_change(self):
+        job = self.add()
+        self.act(job, action="note", notes="Keep this", was="")
+        self.act(job, action="note", notes="", was="Keep this")
+        with self.assertRaises(server.settings.Conflict):
+            self.act(job, action="note", notes="Stale", was="Keep this")
+        self.assertEqual(store.get_job(self.conn, job)["notes"], "")
+
+    def test_a_save_that_changes_nothing_is_never_refused(self):
+        job = self.add()
+        self.act(job, action="note", notes="Same", was="")
+        self.assertEqual(self.act(job, action="note", notes="Same", was="")["notes"], "Same")
+
+    def test_a_request_without_was_saves_as_before(self):
+        # A page loaded before the check came in, or a script, sends none.
+        job = self.add()
+        self.act(job, action="note", notes="One")
+        self.assertEqual(self.act(job, action="note", notes="Two")["notes"], "Two")
+
+    def test_was_has_to_be_text_for_notes(self):
+        job = self.add()
+        for was in (None, 5, ["a"]):
+            with self.subTest(was=was), self.assertRaisesRegex(ValueError, "should be text"):
+                self.act(job, action="note", notes="x", was=was)
+
+    def test_offer_terms_saved_from_an_older_copy_are_refused(self):
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        store.set_status(self.conn, job, "offer")
+        self.act(job, action="offer_terms", terms={"base": "150,000"}, was=None)
+        kept = server.job_detail(self.conn, job, CFG)["offer_terms"]
+        with self.assertRaisesRegex(server.settings.Conflict, "terms changed after you opened them"):
+            self.act(job, action="offer_terms", terms={"base": "160,000"}, was=None)
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["offer_terms"]["base"], 150000)
+        # As the page has them, from the job's own answer, they compare equal.
+        self.act(job, action="offer_terms", terms={"base": "160,000"}, was=json.loads(json.dumps(kept)))
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["offer_terms"]["base"], 160000)
+        for was in ("terms", 5, ["base"]):
+            with self.subTest(was=was), self.assertRaisesRegex(ValueError, "set of fields") as caught:
+                self.act(job, action="offer_terms", terms={"base": "170,000"}, was=was)
+            self.assertNotIsInstance(caught.exception, server.settings.Conflict)
+
+    def test_an_edit_from_an_older_copy_is_refused_for_the_fields_it_changes(self):
+        job = self.add(source_key="manual", location="Austin, TX", url="https://example.com/jobs/1")
+        shown = server.job_detail(self.conn, job, CFG)
+        self.act(job, action="edit", fields={"title": "Firmware Lead"}, was={"title": shown["title"]})
+        with self.assertRaisesRegex(server.settings.Conflict, "changed after you opened Edit"):
+            self.act(job, action="edit", fields={"title": "Something else"}, was={"title": shown["title"]})
+        # A field the other tab didn't touch saves from the same older copy, link included as the page shows it.
+        self.act(job, action="edit", fields={"location": "Remote"}, was={"location": shown["location"]})
+        self.act(job, action="edit", fields={"url": "https://example.com/jobs/2"}, was={"url": shown["url"]})
+        row = store.get_job(self.conn, job)
+        self.assertEqual((row["title"], row["location"], row["url"]), ("Firmware Lead", "Remote", "https://example.com/jobs/2"))
+        for was in ("title", {"nope": "x"}, {"title": 5}):
+            with self.subTest(was=was), self.assertRaises(ValueError):
+                self.act(job, action="edit", fields={"title": "x"}, was=was)
+
+    def test_no_other_save_comes_between_the_look_and_the_write(self):
+        # Two tabs' saves land at once. Each holds the write lock from its look to its commit, so the second can't save
+        # between the first's look and its write, which would leave the first writing over the second unseen.
+        job = self.add()
+        self.conn.commit()
+        other = store.connect(Path(self.tmp.name) / "t.db")
+        other.execute("PRAGMA busy_timeout = 100")
+        looked, second = [], []
+        read = server.get_job
+
+        def look(conn, job_id):
+            row = read(conn, job_id)
+            looked.append(conn)
+            if len(looked) == 2:  # The first save's look, after the job read every action starts with.
+                try:
+                    server.apply_action(other, job, {"action": "note", "notes": "Second", "was": ""}, CFG)
+                    other.commit()
+                    second.append("saved")
+                except sqlite3.OperationalError as err:
+                    other.rollback()
+                    second.append(str(err))
+            return row
+
+        try:
+            with mock.patch.object(server, "get_job", side_effect=look):
+                server.apply_action(self.conn, job, {"action": "note", "notes": "First", "was": ""}, CFG)
+            self.conn.commit()
+        finally:
+            other.close()
+        self.assertEqual(second, ["database is locked"])
+        self.assertEqual(store.get_job(self.conn, job)["notes"], "First")
+
+    def test_the_page_is_told_with_a_409(self):
+        job = self.add()
+        self.act(job, action="note", notes="First", was="")
+        self.conn.commit()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"):
+                request = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/job/{job}/action", method="POST",
+                                                 headers={"Content-Type": "application/json"},
+                                                 data=json.dumps({"action": "note", "notes": "Second", "was": ""}).encode())
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(request, timeout=5)
+                with caught.exception as err:
+                    self.assertEqual(err.code, 409)
+                    self.assertIn("another tab", json.loads(err.read())["error"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertEqual(store.get_job(self.conn, job)["notes"], "First")
