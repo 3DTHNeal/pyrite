@@ -2440,6 +2440,31 @@ TITLE_AT_LOWER = re.compile(r"\s+at\s+(?!(?:the|a|an|that|this|first|last|once|s
 AT_EMPLOYER = re.compile(rf"\b(?i:at|joined|join|joining|joins|for|with)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
 # Or opening a line before it, as a role heading does: "Globex Automation — Senior Firmware Engineer".
 LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–|]|\s[-‐‑]\s)\s*")
+# An employer that hired you, named before the title: "Acme Robotics hired me as ...", "I was employed by Acme Robotics
+# as ..." (#379).
+EMPLOYER_SUBJECT = re.compile(rf"({_EMPLOYER_NAME})\s+(?:hired|employed|promoted|appointed|named|made|recruited|engaged|"
+                              r"contracted|retained|brought|took|kept|moved|onboarded|poached|headhunted)\s+me\b")
+EMPLOYED_BY = re.compile(rf"\b(?i:employed|hired|recruited|engaged|contracted|retained|promoted|appointed|named|poached|"
+                         rf"headhunted|onboarded|taken\s+on|brought\s+on|brought\s+in)\s+(?i:by)\s+(?:the\s+)?({_EMPLOYER_NAME})"
+                         rf"(?:{_NAME_END}|(?=\s+[a-z]))")
+# One whose title it is, right before the title: "As Acme Robotics' former Senior Firmware Engineer", "I was Globex
+# Automation's Senior Firmware Engineer".
+POSSESSIVE_EMPLOYER = re.compile(rf"({_EMPLOYER_NAME})['’]s?\s+(?:(?i:former|then|first|last|lead|own|founding|previous|"
+                                 r"old|longtime|long-time|sole|new|current|very|only)\s+)?$")
+# Where a title's clause ends, for an employer named later in it.
+CLAUSE_AFTER_TITLE = re.compile(r"[,.;:!?()|·•—–]|\s[-‐‑]\s|\b(?:and|but|while|whereas|where|which|who|then|so|because|"
+                                r"before|after|when|until|though|although)\b|(?<=\s)(?:I|we)\b", re.I)
+# One later in it after "at": "Senior Firmware Engineer for three years at Globex Automation", "... at Globex
+# Automation taught me CAN".
+LATER_AT = re.compile(rf"\b(?i:at|inside|within)\s+(?:the\s+)?({_EMPLOYER_NAME})(?:{_NAME_END}|(?=\s+[a-z])|$)")
+# Or before a team or group: "... on the Acme Robotics motor team", "... in Acme Robotics' motor group".
+EMPLOYER_TEAM = re.compile(rf"\b(?i:in|on|within|inside|across|for|at|with|of|joined)\s+(?:the\s+)?({_EMPLOYER_NAME})['’]?s?\s+"
+                           r"(?:[a-z][\w-]*\s+){0,3}(?:team|teams|group|groups|division|unit|org|organi[sz]ation|lab|labs|"
+                           r"department|office|site|plant|business|squad|crew|staff)\b")
+# Capitalized words that open a sentence before a name: "Then Acme Robotics hired me", "As Acme Robotics' Senior ...".
+NAME_OPENERS = {"then", "later", "eventually", "yes", "so", "and", "but", "when", "as", "at", "before", "after", "once",
+                "initially", "first", "finally", "today", "now", "also", "there", "back", "in", "while", "since",
+                "previously", "formerly", "recently", "soon", "subsequently", "meanwhile", "indeed", "no", "my", "our"}
 # A name after "with", "for" or a comma that the sources use is more likely a tool, a customer or a place than an
 # employer.
 LOOSE_INTRODUCERS = {"with", "for", ","}
@@ -2568,24 +2593,51 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
     mentions: list[tuple[int, int, str, str, int]] = []
     for known in roles:
         mentions += [(m.start(), m.end(), m.group(0), "record", -1) for m in _employer_named(known, list(roles)).finditer(text)]
-    loose: list[tuple[re.Match[str], int]] = [(m, -2) for m in AT_EMPLOYER.finditer(text)]
+    # Each as (where its name starts, the name, the word that introduced it, the title it follows or -2 for one before
+    # every title after it).
+    loose: list[tuple[int, str, str, int]] = []
+
+    def add(found: re.Match[str] | None, follows: int, introducer: str | None = None, offset: int = 0) -> None:
+        if found:
+            loose.append((found.start(1) + offset, found.group(1),
+                          found.group(0)[:found.start(1) - found.start()].strip().lower() if introducer is None else introducer,
+                          follows))
+
+    for m in AT_EMPLOYER.finditer(text):
+        add(m, -2)
+    # The employer as the subject, or after "by": "Acme Robotics hired me as ...", "I was employed by Acme Robotics as
+    # ..." (#379).
+    for m in EMPLOYER_SUBJECT.finditer(text):
+        add(m, -2, "by")
+    for m in EMPLOYED_BY.finditer(text):
+        add(m, -2, "by")
     leading = LEADING_EMPLOYER.match(text)
     if leading and any(start == leading.end() for _phrase, _key, _before, start in spans):
-        loose.append((leading, -2))
+        add(leading, -2)
     for phrase, _key, _before, start in spans:
-        found = TITLE_AT.match(text, start + len(phrase)) or TITLE_AT_LOWER.match(text, start + len(phrase))
-        if found:
-            loose.append((found, start))
-    for found, follows in loose:
-        name = found.group(1).rstrip(".")
-        at = found.start(1)
-        introducer = found.group(0)[:at - found.start()].strip().lower()
+        end = start + len(phrase)
+        add(TITLE_AT.match(text, end) or TITLE_AT_LOWER.match(text, end), start)
+        # One whose title it is: "As Acme Robotics' former Senior Firmware Engineer", "Globex Automation's Senior ...".
+        reach = max(0, start - AFTER_CHARS)
+        add(POSSESSIVE_EMPLOYER.search(text[reach:start]), start, "'s", reach)
+        # Or later in the title's clause, after the time it was held or before a team: "Senior Firmware Engineer for
+        # three years at Acme Robotics", "... on the Acme Robotics motor team", "... in Acme Robotics' motor group".
+        stop = CLAUSE_AFTER_TITLE.search(text, end)
+        clause = text[end:stop.start() if stop else len(text)]
+        add(LATER_AT.search(clause), start, "at", end)
+        add(EMPLOYER_TEAM.search(clause), start, ",", end)
+    for at, written, introducer, follows in loose:
+        name = re.sub(r"['’]s?$", "", written.rstrip("."))
+        # A capitalized word that opens the sentence isn't part of the name: "Then Acme Robotics hired me".
+        while " " in name and name.split()[0].lower() in NAME_OPENERS | ORDINARY_CAPS | DATE_WORDS:
+            name = name.split(None, 1)[1]
+        at += max(written.find(name), 0)
         if applied is not None and applied.match(name) and not recorded(name):
             mentions.append((at, at + len(name), name, "applied", follows))
             continue
         if (recorded(name) or any(at < end and start < at + len(name) for start, end in covered)
                 or re.fullmatch(r"[\d\s.,–-]+", name) or re.match(r"(?i:req|requisition|ref|job|id|no)\b", name)
-                or name in ORDINARY_CAPS or name.lower() in DATE_WORDS
+                or name in ORDINARY_CAPS or name.lower() in DATE_WORDS | NAME_OPENERS
                 or (introducer in LOOSE_INTRODUCERS and sources and _phrase_pattern(name).search(sources))):
             continue
         mentions.append((at, at + len(name), name, "unknown", follows))

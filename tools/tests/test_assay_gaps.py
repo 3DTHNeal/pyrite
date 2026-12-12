@@ -868,6 +868,47 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
 
+    # A title held at the company applied to, or at an employer the record doesn't have, with the employer as the
+    # subject, after "by", as a possessive, after a team or group, or after the time it was held (#379).
+    EMPLOYER_ANYWHERE = (
+        "Acme Robotics hired me as Senior Firmware Engineer in 2017.",
+        "Acme Robotics employed me as a Senior Firmware Engineer from 2017 to 2020.",
+        "Yes, I was previously employed by Acme Robotics as Senior Firmware Engineer.",
+        "I was Senior Firmware Engineer for three years at Acme Robotics.",
+        "I was Senior Firmware Engineer in Acme Robotics' motor group.",
+        "I was Senior Firmware Engineer on the Acme Robotics motor team.",
+        "As Acme Robotics' former Senior Firmware Engineer, I know the stack.",
+        "As Acme Robotics's Senior Firmware Engineer from 2017 to 2020, I built the stack.",
+        "Globex Automation hired me as Senior Firmware Engineer in 2017.",
+        "I was hired by Globex Automation as Senior Firmware Engineer.",
+        "I was Senior Firmware Engineer for three years at Globex Automation.",
+        "I was Senior Firmware Engineer in Globex Automation's motor group.",
+        "I was Senior Firmware Engineer on the Globex Automation motor team.",
+        "I was Globex Automation's Senior Firmware Engineer.",
+        "My time as Senior Firmware Engineer at Globex Automation taught me CAN.",
+        "I was Senior Firmware Engineer from 2017 to 2020 at Globex Automation.",
+    )
+    # The same shapes where the record has the role, or about someone else's employer.
+    EMPLOYER_RIGHT = (
+        "Northbridge Robotics hired me as Senior Firmware Engineer in 2017.",
+        "I was hired by Northbridge Robotics as Senior Firmware Engineer.",
+        "I was Senior Firmware Engineer for three years at Northbridge Robotics.",
+        "I was Senior Firmware Engineer on the Northbridge Robotics firmware team.",
+        "As Senior Firmware Engineer, I spoke at ROS meetups.",
+        "I was Senior Firmware Engineer and spoke at ROS meetups.",
+        "As Senior Firmware Engineer at Northbridge Robotics, I studied FreeRTOS's scheduler.",
+    )
+
+    def test_a_title_is_paired_with_an_employer_however_the_sentence_names_it(self):
+        for line in self.EMPLOYER_ANYWHERE:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.EMPLOYER_RIGHT:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
     def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
         # The candidate holds the job's own title at an employer on record, and still never worked at the company.
         title = ("Nordlicht Logistics", "Senior Firmware Engineer")
