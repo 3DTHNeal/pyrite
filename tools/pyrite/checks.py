@@ -393,6 +393,13 @@ def printed(text: str) -> str:
     return without_citations(COMMENT.sub("", text))
 
 
+def unsupported_text(cfg: dict[str, Any], facts: str | None = None) -> str:
+    """The lines your approved sources list under "Unsupported", and the fact bank given for a check's, if any. A
+    denial may use the numbers they hold, as in "I have not worked under ISO 26262" (#284)."""
+    texts = [_source_text(rel) for rel in dict.fromkeys(cfg["guard"]["approved_sources"])] + [facts or ""]
+    return "\n".join(dict.fromkeys(line for text in texts for line in unsupported_claims(text)))
+
+
 def fact_bank(cfg: dict[str, Any]) -> str:
     """The fact bank's own text, ids and all, when it's an approved source."""
     return _source_text(FACTS_FILE) if FACTS_FILE in cfg["guard"]["approved_sources"] else ""
@@ -419,11 +426,16 @@ def _sentences(line: str) -> list[str]:
     return parts
 
 
-def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str]) -> list[str]:
+def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str],
+                   denied: list[tuple[str, str]] | None = None, unsupported: str = "") -> list[str]:
     """Each number a sentence uses that no fact it cites holds (#210). Only once the fact bank gives its facts ids:
     until then, as before, a number anywhere in your sources approves it anywhere. Headings, the contact line and
     the headline aren't claims of a measurement, and neither are dates and years. `set_aside_text` takes out of a
-    sentence what the other checks set aside, such as the job's title, a letter's requisition and a denial."""
+    sentence what the other checks set aside, such as the job's title, a letter's requisition and a denial.
+
+    `denied` holds each denial as written and as its numbers are read. A denial cites nothing for the claim it denies,
+    so `unsupported`, the lines your sources list under "Unsupported", holds its numbers as a cited fact would, but a
+    number from anywhere else in it needs a citation like any other (#284)."""
     ids = binding.fact_ids(facts)
     if not ids:
         return []
@@ -441,7 +453,13 @@ def binding_errors(text: str, label: str, facts: str, contact_line: str | None, 
             quoted = without_citations(sentence).strip()[:120]
             unknown = [name for name in cited if name not in ids]
             errors += [f"{label} cites [#{name}], but no fact in {FACTS_FILE} has that id: {quoted!r}" for name in unknown]
-            found = binding.unbound(plain, [ids[name] for name in cited if name in ids])
+            held = [ids[name] for name in cited if name in ids]
+            found = binding.unbound(plain, held)
+            for written, read in denied or []:
+                if written in without_citations(sentence):
+                    for kind in UNCITED_KINDS:
+                        read = NOT_MEASURED[kind].sub(lambda m: " " * len(m.group(0)), read)
+                    found += binding.unbound(read, [*held, unsupported])
             if not found:
                 continue
             values = ", ".join(dict.fromkeys(item.text.strip() for item in found))
@@ -548,18 +566,32 @@ def check_text(
 
     errors += title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", guard, label, kind, title)
 
-    def set_aside_text(sentence: str) -> str:
+    def set_aside_text(sentence: str, denials: bool = True) -> str:
         sentence = set_aside(set_aside(sentence, title), company)
         if kind == "letter":
             sentence = _set_aside_requisitions(DATE_LINE.sub(" ", sentence), requisition or [])
+        if not denials:
+            # A denial's own numbers, read as the body's are: a confidential term is reported above.
+            for pattern, _where in blocked:
+                sentence = re.sub(pattern, " ", sentence, flags=re.I)
+            return sentence
         for span in disclaimed:
             sentence = sentence.replace(span, " ")
         return sentence
-    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text)
+    # A denial is set aside from the claims check, but not its numbers: a misread denial would otherwise hide both the
+    # claim and its number (#284). It may use what the lines under "Unsupported" hold, since those are what it denies.
+    denied = [(span, set_aside_text(span, denials=False)) for span in dict.fromkeys(disclaimed)]
+    unsupported_lines = unsupported_text(cfg, facts)
+    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text,
+                             denied, unsupported_lines)
 
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
     errors += number_errors(label, body, without_contact(sources), "not in the fact bank")
+    for error in number_errors(label, "\n".join(read for _span, read in denied),
+                               f"{without_contact(sources)}\n{unsupported_lines}", "not in the fact bank"):
+        if error not in errors:
+            errors.append(error)
 
     # Specialist terms need a source. A resume can't name a skill you've never claimed, and a title
     # from a job board is no source: on a resume only the exact title was set aside above. A letter
@@ -880,6 +912,11 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
 
     known = without_contact(sources) + "\n" + posting
     errors += number_errors("Brief", body, known, "that aren't in the fact bank or the posting")
+    # A denial's numbers still need a source, or the lines under "Unsupported" it denies (#284).
+    denials = "\n".join(set_aside(set_aside(span, company), title) for span in dict.fromkeys(disclaimed))
+    for error in number_errors("Brief", denials, f"{known}\n{unsupported_text(cfg)}", "that aren't in the fact bank or the posting"):
+        if error not in errors:
+            errors.append(error)
 
     # A term from the posting alone is a requirement, not something you can claim.
     plain = "\n".join(_clean_markup(line) for line in body.splitlines())

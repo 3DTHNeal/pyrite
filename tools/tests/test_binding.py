@@ -88,6 +88,12 @@ class Binding(unittest.TestCase):
     def test_headings_contact_years_and_denials_need_no_citation(self):
         self.assertEqual(resume_errors(cite_all(RESUME) + "- I have not worked under ISO 26262.\n- Joined in 2017.\n"), [])
 
+    def test_a_number_in_a_denial_is_still_bound(self):
+        # A denial needs no citation for what it denies, but a fact's number in it does (#284).
+        errors = resume_errors(cite_all(RESUME) + "- Never reproduced fewer than 212 field failures in a quarter.\n")
+        self.assertTrue(any("212" in e and "no fact cited" in e for e in errors), errors)
+        self.assertEqual(resume_errors(cite_all(RESUME) + "- Never reproduced fewer than 212 field failures in a quarter. [#hil-bench]\n"), [])
+
     def test_the_example_draft_cited_passes_and_uncited_does_not(self):
         self.assertEqual(resume_errors(cite_all(RESUME)), [])
         self.assertTrue(resume_errors(RESUME))

@@ -493,6 +493,9 @@ class BriefChecker(unittest.TestCase):
         self.assertTrue(any("confidential term" in e for e in self.check(f"\n- Bring up {CONFIDENTIAL}.\n")[0]))
         self.assertTrue(any("unsupported claim" in e for e in self.check("\n- Say you led ISO 26262 certification.\n")[0]))
         self.assertEqual(self.check("\n- Say plainly: I have not worked under ISO 26262.\n", "ISO 26262 experience")[0], [])
+        self.assertEqual(self.check("\n- Say plainly: I have not worked under ISO 26262.\n")[0], [])
+        # A denial's numbers still need a source (#284).
+        self.assertTrue(any("400" in e for e in self.check("\n- Say: I never reproduced fewer than 400 field failures.\n")[0]))
 
     def test_numbers_must_come_from_the_fact_bank_or_the_posting(self):
         self.assertTrue(any("numbers" in e for e in self.check("\n- They ask for 11 years of firmware.\n")[0]))

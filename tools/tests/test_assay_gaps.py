@@ -263,6 +263,24 @@ class RoleLines(unittest.TestCase):
         self.assertFalse([warning for warning in warnings if "timeline" in warning], warnings)
 
 
+class Denials(unittest.TestCase):
+    """A sentence that denies an unsupported claim is set aside from the claims check, but its numbers still need a
+    source: the fact bank, or the line under "Unsupported" it denies (#284)."""
+
+    def test_a_number_in_a_denial_needs_a_source(self):
+        for line in ("- Never reproduced fewer than 400 field failures in a quarter.",
+                     "- I have not reproduced 400 field failures in simulation."):
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("not in the fact bank: 400" in error for error in errors), errors)
+
+    def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
+        for line in ("- I have not worked under ISO 26262.",
+                     "- I have not reproduced field failures in simulation, only on the 212-test bench."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+
+
 class TargetCompany(unittest.TestCase):
     """The company being applied to was set aside wherever it was named, so "Built data pipelines on Acme" passed.
     A resume now names it only as the sources do. A letter names it freely in its greeting, opening and closing, and
