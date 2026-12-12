@@ -70,16 +70,29 @@ _NOT_BASE = re.compile(r"\b(?:sign[\s-]*on|signing|bonus|relocation|stipend|comm
 _BASE = re.compile(r"\b(?:base|salary|pay|compensation|wage)\b", re.I)
 # Money that's no one's pay: what a role sells, spends or looks after, or what the company raised. Named in the clause
 # before a range, with no word for pay there, or just after it, as in "$2,000,000 - $4,000,000 in annual revenue".
-_BUSINESS = (r"revenue|budgets?|raised|raising|funding|valuation|arr|mrr|gmv|turnover|quotas?|deals?|portfolios?|worth"
-             r"|book of business|invest(?:ment|ments|ed|ors)|spend(?:ing)?|assets|aum|profits?|savings|sales")
-_BUSINESS_BEFORE = re.compile(rf"\b(?:{_BUSINESS.replace('|sales', '')})\b", re.I)
+_BUSINESS = (r"revenue|budgets?|raised|raising|raise|funding|valuation|arr|mrr|gmv|turnover|quotas?|portfolios?|worth"
+             r"|book of business|invest(?:ment|ments|ed|ors)|spend(?:ing)?|assets|aum|profits?|p&l|savings|saves?|saved"
+             r"|grants?|costs|valued|donors?|donations?|deals?|sales")
+_BUSINESS_BEFORE = re.compile(rf"\b(?:{_BUSINESS.replace('|sales', '')})(?!\w)", re.I)
 _BUSINESS_AFTER = re.compile(
     rf"^[\s,]*(?:(?:in|of|a|an|the|per|each|every|year|annual|annually|yearly|recurring|total|new|net|gross|usd|eur|gbp|cad|aud)\s+){{0,3}}"
-    rf"(?:{_BUSINESS})\b", re.I)
-# A range in millions or billions, "$50 - $100 million" or "$10 - $20M", is never pay, whatever it's for.
-_MILLIONS = re.compile(r"^\s?(?:[mMbB](?![\w/])|(?:million|billion|mn|bn|mil|mio|mrd|mln)\b)", re.I)
-# Words that make a range pay after all, whatever else its clause says: "a package worth $150,000 - $180,000".
-_PAY_WORDS = re.compile(r"\b(?:base|salary|salaries|pay|paid|compensation|wages?|earn\w*|ote|income|package)\b", re.I)
+    rf"(?:{_BUSINESS})(?!\w)", re.I)
+# The same named a few words later in the sentence, "in annual cloud spend", but not sales or deals, which pay's
+# commission is often on.
+_BUSINESS_LATER = re.compile(rf"^[\s,]*(?:[^\s.;,]+[\s,]+){{0,4}}?(?:{_BUSINESS.replace('|deals?|sales', '')})(?!\w)", re.I)
+# A range in millions or billions, "$50 - $100 million" or "$10 - $20M", is never pay, whatever it's for. "M-F", Monday
+# to Friday, isn't millions.
+_MILLIONS = re.compile(
+    r"^\s?(?:[mMbB](?![\w/]|\s?[-–—]\s?[A-Za-z]|\s+(?:thru|through)\s)|(?:million|billion|mn|bn|mil|mio|mrd|mln)\b)", re.I)
+# Words that make a range pay after all, whatever else its clause says: "a package worth $150,000 - $180,000", "Hiring
+# budget: $90,000 - $110,000".
+_PAY_WORDS = re.compile(
+    r"\b(?:base|salary|salaries|pay|paid|compensation|wages?|earn\w*|ote|income|package|hiring budget"
+    r"|budget(?:ed)? for (?:this|the) (?:role|position|hire|job|opening))\b", re.I)
+# A rate by the hour or the day, which no revenue or budget is written as.
+_RATE = re.compile(r"(?i)/\s*(?:hr|hour|day)\b|\b(?:per|an|a)\s+(?:hour|day)\b|\b(?:hourly|daily)\b")
+# A label of a few words before a range, as "Senior:" or "Base pay:", rather than a sentence it sits in.
+_SHORT_LABEL = re.compile(r"\s*(?:[-*•]\s*)?[^\W\d][^:\n]{0,40}:\s*")
 # The words a pay band's label and a title share when they mean the same level.
 LEVEL_WORDS = {"intern", "junior", "associate", "mid", "senior", "staff", "principal", "lead", "distinguished", "fellow",
                "manager", "director", "head", "vp", "ii", "iii", "iv"}
@@ -309,24 +322,50 @@ def find_comp(text: str, title: str = "") -> str:
             words += f" per {_LABEL_UNIT[(said[1] or said[2]).lower()]}"
         return words
 
+    def labelled(match, label: str) -> bool:
+        """Whether words for pay name the range: in its own clause before it, in the rest of its sentence after it, or,
+        when it starts its line, in a short heading on the line above."""
+        clause = re.split(r"[,;.]\s", label)[-1]
+        after = re.split(r"[,;\n]|\.\s|\.$", text[match.end():match.end() + 60])[0]
+        if _PAY_WORDS.search(clause) or _PAY_WORDS.search(after):
+            return True
+        if clause.strip(" \t-*•"):
+            return False
+        above = text[:max(text.rfind("\n", 0, match.start()), 0)].rstrip().rsplit("\n", 1)[-1]
+        return len(above.split()) <= 6 and _PAY_WORDS.search(above) is not None
+
+    def in_prose(label: str) -> bool:
+        """Whether a range sits in a sentence, as "You will manage $250,000 - $400,000 in spend", rather than on a line
+        of its own or after a short label."""
+        clause = re.split(r"[,;.]\s", label)[-1]
+        return bool(clause.strip(" \t-*•")) and not _SHORT_LABEL.fullmatch(clause)
+
     def business(match, label: str, words: str) -> bool:
-        """Revenue, a budget or funding rather than pay, by the words around it or a size no pay reaches."""
+        """Revenue, a budget, spend or funding rather than pay, by the words around it or a size no pay reaches. Words for
+        pay near it, or a rate by the hour or day, make it pay whatever else is said."""
         if _MILLIONS.match(text[match.end():match.end() + 10]):
             return True
-        clause = re.split(r"[,;.]\s", label)[-1]
-        named = _BUSINESS_AFTER.match(text[match.end():match.end() + 40]) or _BUSINESS_BEFORE.search(clause)
-        if named and not _PAY_WORDS.search(clause):
-            return True
         read = pay.parse(words)
-        return bool(read and read.implausible)
+        if read and read.implausible:
+            return True
+        if _RATE.search(words) or labelled(match, label):
+            return False
+        clause = re.split(r"[,;.]\s", label)[-1]
+        after = text[match.end():match.end() + 60]
+        return bool(_BUSINESS_AFTER.match(after) or _BUSINESS_LATER.match(re.split(r"[;\n]|\.\s|\.$", after)[0])
+                    or _BUSINESS_BEFORE.search(clause))
 
-    kept = [(words, label) for match, label in zip(found, labels, strict=True)
+    kept = [(words, label, match) for match, label in zip(found, labels, strict=True)
             if not other_pay(match, label) and not _unsaid_period(words := written(match, label))
             and not business(match, label, words)]
+    # A range named as pay, or set apart on its own line or after a short label, wins over one in the middle of a
+    # sentence about something else, which is more often a project's size or a sum to look after than the pay.
+    plain = [(words, label, match) for words, label, match in kept if labelled(match, label) or not in_prose(label)]
+    kept = plain or kept
     if not kept:
         return ""
     wanted = _level_words(title)
-    fits = [(len(_level_words(label) & wanted), -len(_level_words(label) - wanted)) for _, label in kept]
+    fits = [(len(_level_words(label) & wanted), -len(_level_words(label) - wanted)) for _, label, _ in kept]
     # max keeps the first of equals. With no label naming the title's level, the first range, as it always was.
     best = max(range(len(kept)), key=fits.__getitem__)
     return kept[best if fits[best][0] else 0][0]
