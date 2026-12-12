@@ -6,6 +6,7 @@ import contextlib
 import importlib
 import io
 import json
+import os
 import tempfile
 import threading
 import time
@@ -712,6 +713,29 @@ class TwoTabs341(Dashboard):
             self.assertEqual(self.conn.execute("SELECT notes FROM rounds WHERE id = ?", (round_id,)).fetchone()[0], "Another tab")
         finally:
             self.other_tab("DELETE FROM rounds WHERE id = ?", round_id)
+
+
+class ScheduledRunWaiting345(Dashboard):
+    """A scheduled run waiting its turn shows on the status line and in its details, rather than looking lost."""
+
+    def test_a_waiting_run_says_so_and_stops_saying_so_once_it_goes(self):
+        note = {"behind": "tailoring batch", "since": store.now(), "pid": os.getpid(), "pid_started": launch.process_started(os.getpid())}
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (f"waiting:claude:{os.getpid()}", json.dumps(note)))
+        self.conn.commit()
+        try:
+            self.js("() => refresh()")
+            self.page.wait_for_function("() => /Claude run waiting/.test(document.getElementById('status-text').textContent)")
+            self.assertIn("waits for the tailoring batch to finish", self.page.locator("#runs").text_content())
+            # Once its run is going, the run says what it's doing instead.
+            task = tasks.begin(self.conn, tasks.CLAUDE)
+            self.js("() => refresh()")
+            self.page.wait_for_function("() => !/waiting/.test(document.getElementById('status-text').textContent)")
+            self.assertNotIn("waits for", self.page.locator("#runs").text_content())
+            self.conn.execute("UPDATE tasks SET finished_at = updated_at, ok = 1 WHERE id = ?", (task,))
+        finally:
+            self.conn.execute("DELETE FROM meta WHERE key LIKE 'waiting:%'")
+            self.conn.commit()
+            self.js("() => refresh()")
 
 
 class Edges304(Dashboard):

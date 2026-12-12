@@ -733,6 +733,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "work_search": worksearch.this_week(conn, cfg),
         "usage": claude_code.usage(conn),
         "tasks": tasks.latest(conn),
+        # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
+        "waiting": tasks.waiting(conn),
         # Runs this workspace can't start at all yet, with why, so their buttons say so instead of being pressed.
         "not_ready": {kind: why for kind in tasks.LABELS if (why := tasks.not_ready(kind))},
         "demo": IS_EXAMPLE,

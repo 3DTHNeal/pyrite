@@ -181,16 +181,31 @@ def supervised() -> bool:
     """Whether systemd started this very process, as the pyrite-dashboard unit does. systemd sets INVOCATION_ID for
     each unit it starts, and SYSTEMD_EXEC_PID to the process it started (since version 248), so a dashboard run by
     hand from a terminal that a unit started, as GNOME's is, doesn't count. Before 248, its parent is systemd itself.
+    A dashboard a unit's script started, as a wrapper that doesn't exec it, counts too while its errors still go to that
+    unit's journal (#345): a separate dashboard would be ended with the unit once the script ends.
     Never on Windows, where a dashboard always starts a separate one."""
     if sys.platform == "win32" or not os.environ.get("INVOCATION_ID"):
         return False
     started = os.environ.get("SYSTEMD_EXEC_PID", "")
+    if started.strip() == str(os.getpid()) or _logs_to_the_journal():
+        return True
     if started:
-        return started.strip() == str(os.getpid())
+        return False
     try:
         return Path(f"/proc/{os.getppid()}/comm").read_text(encoding="utf-8").strip() == "systemd"
     except OSError:
         return False
+
+
+def _logs_to_the_journal() -> bool:
+    """Whether this process's errors go to the journal stream systemd gave a unit, as JOURNAL_STREAM names it by device
+    and inode. A terminal a unit started passes JOURNAL_STREAM on, but what's run in it writes to the terminal."""
+    try:
+        device, inode = (int(part) for part in os.environ.get("JOURNAL_STREAM", "").split(":"))
+        found = os.fstat(2)
+    except (ValueError, OSError):
+        return False
+    return (found.st_dev, found.st_ino) == (device, inode)
 
 
 def replace(port: int, home: Path | None = None) -> NoReturn:

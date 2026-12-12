@@ -719,6 +719,8 @@ function renderStatus(error = "") {
   else if (busy) text = RUNS[busy].busy;
   else text = run ? `Boards checked ${ago(run.finished_at)}` : "Boards not checked yet";
   if (!error && !kept && !busy && problems) text += ` · ${plural(problems, "problem")}`;
+  // A scheduled run waiting its turn hasn't started, and would otherwise look as if it never will (#345).
+  if (!error && !kept) text += waitingRuns().map((kind) => ` · ${RUNS[kind].name} waiting`).join("");
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
   const paused = !error && !kept && state && state.paused;
   if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
@@ -2237,8 +2239,16 @@ function tailorWhy() {
   return writes || !waiting.length ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
 }
 
+// The scheduled runs waiting their turn behind a pan or the other writing run, by kind, and not going yet.
+function waitingRuns() {
+  const tasks = state ? state.tasks || {} : {};
+  const waiting = state ? state.waiting || {} : {};
+  return Object.keys(RUNS).filter((kind) => waiting[kind] && !(tasks[kind] && tasks[kind].state === "running"));
+}
+
 function renderRuns() {
   const tasks = state.tasks || {};
+  const waits = waitingRuns();
   const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
   let running = false;
   for (const [kind, run] of Object.entries(RUNS)) {
@@ -2254,6 +2264,11 @@ function renderRuns() {
       button.disabled = busy || Boolean(state.demo) || Boolean(why);
       button.textContent = busy ? run.busy : run.idle;
       button.title = state.demo ? DEMO_NO_RUNS : why || button.dataset.idleTitle;
+    }
+    if (waits.includes(kind)) {
+      const wait = state.waiting[kind];
+      lines.push(h("span", {}, `${run.name} began waiting ${ago(wait.since)}: ${wait.detail}`));
+      continue;
     }
     if (!task || (kind === "sweep" && sweepShownAbove(task))) continue;
     const ended = task.finished_at || task.started_at;
@@ -2275,6 +2290,8 @@ function renderRuns() {
   // While something is running, look again soon so its progress and its results show up.
   clearTimeout(runWatch);
   if (running) runWatch = setTimeout(refresh, 5000);
+  // A waiting run starts by itself, so look now and then for it to.
+  else if (waits.length) runWatch = setTimeout(refresh, 15000);
 }
 
 const RUN_QUESTIONS = {
