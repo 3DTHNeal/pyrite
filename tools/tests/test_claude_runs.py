@@ -4,6 +4,7 @@ import io
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -1583,6 +1584,44 @@ class TheScheduledRun(Base):
         slept.assert_not_called()
         self.assertEqual(self.state(tasks.CLAUDE)["state"], "running")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 1)
+
+    def test_a_database_held_past_the_wait_stops_it_in_a_line_and_says_so_on_the_dashboard(self):
+        # Another program holding a write for over 30 seconds (#291).
+        with mock.patch.object(tasks, "begin", side_effect=sqlite3.OperationalError("database is locked")):
+            code, said = self.run_command()
+        self.assertIn("busy", str(code))
+        state = self.state(tasks.CLAUDE)
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("busy", state["detail"])
+
+    def test_a_database_held_once_the_run_has_started_is_recorded_too(self):
+        def held(conn, task_id, detail):
+            raise sqlite3.OperationalError("database is locked")
+
+        def work(conn, cfg, report):
+            report("Judging")
+            return "Done."
+        daily.run.side_effect = work
+        with mock.patch.object(tasks, "progress", side_effect=held):
+            code, said = self.run_command()
+        self.assertNotIn(code, (0, None))
+        self.assertIn("busy", said)
+        state = self.state(tasks.CLAUDE)
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("busy", state["detail"])
+
+    def test_the_run_still_says_so_when_even_its_record_cant_be_written(self):
+        task_writes = []
+
+        def finish(*args, **kwargs):
+            task_writes.append(args)
+            raise sqlite3.OperationalError("database is locked")
+        daily.run.side_effect = sqlite3.OperationalError("database is locked")
+        with mock.patch.object(tasks, "_finish", side_effect=finish):
+            code, said = self.run_command()
+        self.assertIn("busy", str(code))
+        self.assertTrue(task_writes)
+        self.assertNotIn("Traceback", said)
 
     def pan_at(self, when):
         self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES (?, ?, ?, ?, 1, 'Done')",

@@ -12,7 +12,7 @@ import textwrap
 import threading
 import tomllib
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
@@ -482,10 +482,20 @@ def _run_task(kind: str, wait: bool = False) -> None:
             if wait:
                 tasks.record_refusal(conn, kind, str(err))
             sys.exit(str(err))
+        except sqlite3.OperationalError as err:
+            if not store.busy(err):
+                raise
+            # Shown on the dashboard once the write that held it has ended, if it ends within another wait (#291).
+            with suppress(sqlite3.Error):
+                conn.rollback()
+                tasks.record_refusal(conn, kind, store.busy_said())
+            sys.exit(store.busy_said())
         try:
             ok = tasks.run(conn, load_config(), task_id)
         except KeyboardInterrupt:
             sys.exit(tasks.STOPPED)
+        except tasks.Unrecorded as err:
+            sys.exit(str(err))
         print(tasks.result(conn, task_id))
     if not ok:
         sys.exit(1)
@@ -636,7 +646,11 @@ def cmd_task(args, conn):
         sys.exit(f"No run {args.id}. This is the worker the dashboard's buttons start; `pyrite sweep` and `pyrite run` "
                  "start one here.")
     with stop_on_signals():
-        if not tasks.run(conn, load_config(), args.id):
+        try:
+            ok = tasks.run(conn, load_config(), args.id)
+        except tasks.Unrecorded as err:
+            sys.exit(str(err))
+        if not ok:
             sys.exit(1)
 
 
@@ -1767,6 +1781,14 @@ def main(argv=None):
         sys.exit(str(err))  # One line naming the setting to fix says more than a traceback.
     except store.Unusable as err:
         sys.exit(str(err))
+    except sqlite3.OperationalError as err:
+        # Said in a line, rather than a traceback, for what isn't Pyrite's fault: another write that held the database
+        # past the wait, or a disk that filled up (#291).
+        if store.busy(err):
+            sys.exit(store.busy_said())
+        if store.disk_full(err):
+            sys.exit(store.full_said())
+        raise
     except store.JobNotFound as err:
         # Only a number the user typed gets the one-line answer. A JobNotFound from a command
         # they gave no number to is a bug, and its traceback explains it.

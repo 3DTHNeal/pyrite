@@ -349,14 +349,29 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
     return f"{said} {mail.summary(result)}"
 
 
+class Unrecorded(RuntimeError):
+    """A run that failed and couldn't record why, since the database stayed busy or the disk was full. `str()` says
+    what happened. The dashboard shows the run as stopped once its process has ended."""
+
+
+def _why(err: Exception) -> str:
+    """What a run that failed says it stopped for: in plain words for a busy database or a full disk (#291)."""
+    if store.busy(err):
+        return store.busy_said()
+    if store.disk_full(err):
+        return store.full_said()
+    return f"{err}" if str(err) else type(err).__name__
+
+
 def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
-    """Do the work of a claimed run, in this process. Returns whether it worked."""
+    """Do the work of a claimed run, in this process. Returns whether it worked. Raises Unrecorded for one that failed
+    and couldn't say so in its row."""
     kind = conn.execute("SELECT kind FROM tasks WHERE id = ?", (task_id,)).fetchone()["kind"]
-    # So it's told from one that died, and from a process that took its id after.
-    conn.execute("UPDATE tasks SET pid = ?, pid_started = ? WHERE id = ?",
-                 (os.getpid(), launch.process_started(os.getpid()), task_id))
-    conn.commit()
     try:
+        # So it's told from one that died, and from a process that took its id after.
+        conn.execute("UPDATE tasks SET pid = ?, pid_started = ? WHERE id = ?",
+                     (os.getpid(), launch.process_started(os.getpid()), task_id))
+        conn.commit()
         if kind == SWEEP:
             said = _sweep(conn, cfg, task_id)
         else:
@@ -367,8 +382,15 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
     except Exception as err:  # Anything uncaught would leave the dashboard saying "running" until it went stale.
         conn.rollback()
         problem = getattr(err, "problem", None)  # one the dashboard offers a way past, such as daily.ProfileChanged
-        _finish(conn, task_id, False, f"{err}" if str(err) else type(err).__name__, problem if isinstance(problem, dict) else None)
-        notices.after_task(conn, cfg, kind, ok=False)
+        said = _why(err)
+        try:
+            _finish(conn, task_id, False, said, problem if isinstance(problem, dict) else None)
+            notices.after_task(conn, cfg, kind, ok=False)
+        except sqlite3.OperationalError as again:
+            if not (store.busy(again) or store.disk_full(again)):
+                raise
+            raise Unrecorded(f"{said} The database couldn't take a note of that either, so the dashboard shows the "
+                             f"{LABELS.get(kind, kind)} as stopped once this has ended.") from err
         return False
     except (KeyboardInterrupt, SystemExit):  # Stopped, by Ctrl+C or a signal: run_process has ended Claude already.
         conn.rollback()

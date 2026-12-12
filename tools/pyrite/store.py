@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -535,6 +536,44 @@ class Unusable(sqlite3.DatabaseError):
     """A database file Pyrite can't open or can't write. `str()` says which, and what to do, in plain words."""
 
 
+# How long a connection waits on another's write before SQLite gives up with "database is locked".
+BUSY_SECONDS = 30
+# Less room than this on the disk makes a "disk I/O error" a full disk rather than a damaged file: SQLite says only
+# that when the disk fills while it writes its journal.
+FULL_BYTES = 64 * 1024 * 1024
+
+
+def busy(err: BaseException) -> bool:
+    """Whether SQLite said the database is in use, rather than wrong: worth trying again, and never a reason to move it."""
+    code = (getattr(err, "sqlite_errorcode", 0) or 0) & 0xFF
+    return isinstance(err, sqlite3.Error) and (code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or "locked" in str(err))
+
+
+def busy_said(path: Path | None = None) -> str:
+    """What to say when another write held the database past the wait."""
+    return (f"The database, {path or DB_PATH}, was busy with another write for over {BUSY_SECONDS} seconds, as with "
+            "a long pan or another program that has it open, so this stopped. Try again in a few minutes.")
+
+
+def disk_full(err: BaseException, path: Path | None = None) -> bool:
+    """Whether SQLite stopped for want of room on the disk: it says so, or says only "disk I/O error" on a disk that's
+    all but full."""
+    code = (getattr(err, "sqlite_errorcode", 0) or 0) & 0xFF
+    if code == sqlite3.SQLITE_FULL or "disk is full" in str(err):
+        return True
+    if code != sqlite3.SQLITE_IOERR and "disk I/O error" not in str(err):
+        return False
+    try:
+        return shutil.disk_usage((path or DB_PATH).parent).free < FULL_BYTES
+    except OSError:
+        return False
+
+
+def full_said(path: Path | None = None) -> str:
+    return (f"The disk that holds {path or DB_PATH} is full, so Pyrite can't write to its database. Free some space on "
+            "it, such as by emptying the recycle bin or deleting old downloads, then try again. The file isn't damaged.")
+
+
 def reader(path: Path | None = None) -> sqlite3.Connection | None:
     """The database opened to read only, for a page that shows what it holds: no schema to set up and no write, so it
     never waits on a run that's writing, and None when there's no database yet. The caller closes it."""
@@ -553,7 +592,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         # It opens, and the first change fails halfway through a command. Every run writes, so say so before any starts.
         raise Unusable(f"{path} is read-only, and Pyrite writes to its database on every run. Make it writable again. "
                        "Nothing was changed.")
-    conn = sqlite3.connect(path, timeout=30)
+    conn = sqlite3.connect(path, timeout=BUSY_SECONDS)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
@@ -563,8 +602,10 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         _stamp_scoring(conn)
     except sqlite3.DatabaseError as err:
         conn.close()
-        if "locked" in str(err):
+        if busy(err):
             raise  # Busy rather than broken, and the caller decides whether to wait.
+        if disk_full(err, path):
+            raise Unusable(full_said(path)) from err
         raise Unusable(f"Pyrite can't use its database, {path}: {err}. If the file is damaged, put back your latest backup "
                        "of it. Nothing was changed.") from err
     return conn

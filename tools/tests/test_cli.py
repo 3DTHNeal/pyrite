@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import tempfile
 import unittest
@@ -525,6 +526,30 @@ class Database(unittest.TestCase):
 
     def test_a_run_that_isnt_there_is_named(self):
         self.assertIn("No run 999.", self.refused("task", "999"))
+
+    def test_a_full_disk_says_so_rather_than_to_put_back_a_backup(self):
+        # SQLite says "database or disk is full", or, where the disk filled while it wrote its journal, only "disk I/O
+        # error". Neither means the file is damaged (#291).
+        store.connect().close()
+        for error, free in (("database or disk is full", 10 ** 12), ("disk I/O error", 4096)):
+            with self.subTest(error), mock.patch.object(store, "_migrate", side_effect=sqlite3.OperationalError(error)), \
+                    mock.patch.object(store.shutil, "disk_usage", return_value=mock.Mock(free=free)):
+                said = self.refused("queue", "--json")
+            self.assertIn("full", said)
+            self.assertNotIn("backup", said)
+
+    def test_a_disk_io_error_with_room_on_the_disk_still_says_what_to_do_about_damage(self):
+        store.connect().close()
+        with mock.patch.object(store, "_migrate", side_effect=sqlite3.OperationalError("disk I/O error")), \
+                mock.patch.object(store.shutil, "disk_usage", return_value=mock.Mock(free=10 ** 12)):
+            said = self.refused("queue", "--json")
+        self.assertIn("put back your latest backup", said)
+
+    def test_a_database_held_by_another_write_is_said_in_a_line(self):
+        with mock.patch.object(store, "_migrate", side_effect=sqlite3.OperationalError("database is locked")):
+            said = self.refused("queue", "--json")
+        self.assertIn("busy", said)
+        self.assertNotIn("Traceback", said)
 
 
 class FolderNames(unittest.TestCase):

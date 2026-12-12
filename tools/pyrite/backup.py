@@ -170,8 +170,7 @@ def daily_failed(root: Path) -> str:
 
 def _busy(err: sqlite3.Error) -> bool:
     """Whether SQLite said the database is in use, rather than wrong: worth trying again, and never a reason to move it."""
-    code = (getattr(err, "sqlite_errorcode", 0) or 0) & 0xFF
-    return code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or "locked" in str(err)
+    return store.busy(err)
 
 
 def _is_pyrite_database(path: Path) -> bool:
