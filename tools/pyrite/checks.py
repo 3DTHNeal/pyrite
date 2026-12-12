@@ -52,7 +52,7 @@ DRAFTER_VERSION = "3"
 # role lines set apart by commas or dashes, to the record. 5 approves only the titles the sources claim for the
 # candidate, checks the numbers of a denial, sets the job's title aside only on a resume's headline, and holds role
 # lines in any order and with any separator to the record.
-CHECKS_VERSION = "5"
+CHECKS_VERSION = "6"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -99,11 +99,34 @@ TITLE_LEADS = {
     "previously", "currently", "most", "recently", "i", "at", "in", "on", "with", "by", "from", "promoted", "served",
     "worked", "became", "named", "was", "joined", "to", "hi", "hello",
 }
-# A title right after one of these is someone else's: "your Staff Engineers", "their Director of Firmware".
+# In a draft a title is a claim unless the line plainly gives it to someone else (#318). "Your Staff Engineers" is the
+# reader's. After "their", "its", "his", "her", "the" or "a" it turns on the word before: "reported to their VP" and
+# "built the Battery Manager" give it to someone else or to a thing, while "became their VP", "named me its VP" and "also
+# the VP" claim it. Opening a clause, "The VP of Engineering approved the plan" is someone else's only because a verb
+# follows. Any other word before it leaves it a claim.
 OTHERS = {"your", "their", "its", "his", "her"}
-# After "the" or "a", a title is someone else's or a thing ("reported to the VP", "built the Battery Manager"), unless
-# the word before says it's the candidate's: "served as the Staff Engineer".
-CLAIM_CUES = {"as", "was", "became", "named", "is", "been"}
+DETERMINERS = OTHERS | {"the", "a", "an"}
+# Words before a title, or before "the" or "their" in front of one, that make it the candidate's.
+CLAIM_CUES = {"as", "was", "were", "is", "am", "are", "be", "been", "being", "became", "become", "becomes", "becoming",
+              "named", "appointed", "elected", "made", "remained", "remain", "remains", "stayed", "stay", "titled",
+              "designated", "me", "myself", "still", "again", "also", "then", "later", "now", "formerly", "previously",
+              "eventually", "finally", "first", "once", "currently", "since", "soon"}
+# Verbs that move someone into a title: "rose to the VP role", "promoted from Senior Engineer", "grew into the role".
+MOVES = {"promoted", "rose", "risen", "rise", "rising", "moved", "move", "moving", "stepped", "step", "stepping",
+         "advanced", "elevated", "progressed", "grew", "grown", "transitioned", "returned", "upgraded", "graduated",
+         "switched", "changed", "went", "came", "got", "climbed", "bumped", "reclassified", "leveled", "levelled",
+         "raised", "hired", "recruited", "selected", "chosen", "tapped", "picked", "slated", "brought"}
+# Words that can stand between a moving verb and "to": "moved up to", "stepped back into".
+MOVE_PARTICLES = {"up", "back", "on", "over", "out", "across", "directly", "quickly", "eventually", "later"}
+# Words before "to" that give the title after it to someone else: "reported to VP of Engineering".
+TOWARD_OTHERS = {"reported", "reporting", "report", "reports", "presented", "presenting", "pitched", "escalated",
+                 "answered", "answering", "spoke", "speaking", "talked", "wrote", "writing", "sent", "delivered",
+                 "demoed", "demonstrated", "introduced", "recommended", "explained", "proposed", "accountable",
+                 "adviser", "advisor", "deputy", "assistant", "directly"}
+# Words before a title that give it to someone else once a verb comes before them: "worked with VP of Engineering
+# Lin", "mentored by Distinguished Engineer Lin". "To", "for" and "from" are read on their own, below.
+BESIDE_OTHERS = {"with", "by", "under", "alongside", "beside", "behind", "about", "toward", "towards", "via", "against",
+                 "per", "among", "between", "of"}
 # In the sources, a title is the candidate's only where they claim it: opening its line or clause, as a fact bank's
 # lines do ("Software lead on 3 robot launches"), or after "as", "was", "became" or "promoted to" with no one else
 # before them ("I was promoted to Staff Engineer"). "2 promoted to Staff Engineer", "reported to VP of Engineering" and
@@ -724,13 +747,57 @@ def _title_line(line: str) -> str:
     return re.sub(r"(?<=\w)[/\-‐‑](?=\w)", " ", line)
 
 
-def _others(before: list[str]) -> bool:
-    """Whether a title after these words is someone else's, or a thing: "your Staff Engineers", "reported to the VP",
-    "built the Battery Manager". "Served as the Staff Engineer" is still a claim."""
-    last = before[-1].lower() if before else ""
-    if last in OTHERS:
+def _others(before: list[str], after: str = "") -> bool:
+    """Whether a draft gives a title after these words to someone else or to a thing, given what follows it on its line:
+    "your Staff Engineers", "reported to the VP", "built the Battery Manager", "The VP of Engineering approved the plan".
+    "Served as the Staff Engineer", "became their CTO" and "also the VP of Engineering" are claims, and so is anything
+    this can't place (#318)."""
+    words = _clause(before)
+    if not words:
+        return False
+    if words[-1] == "your":
         return True
-    return last in ("the", "a", "an") and (before[-2].lower() if len(before) > 1 else "") not in CLAIM_CUES
+    determiner = words[-1] in DETERMINERS
+    if determiner:
+        words = words[:-1]
+    if not words:
+        # Opening its clause, "The VP of Engineering approved it" is someone else's; "The VP of Engineering for 3
+        # robot launches" is a claim.
+        return determiner and _verb_follows(after)
+    prev, earlier = words[-1], words[:-1]
+    if prev in CLAIM_CUES or prev == "into":
+        return False
+    if prev in ("to", "for", "from"):
+        while earlier and earlier[-1] in MOVE_PARTICLES:
+            earlier = earlier[:-1]
+        if earlier and earlier[-1] in MOVES:
+            return False  # "rose to the VP role", "hired for the VP role", "went from the Staff Engineer role".
+        return determiner or prev != "to" or bool(earlier and earlier[-1] in TOWARD_OTHERS)
+    if prev in BESIDE_OTHERS:
+        return determiner or bool(earlier) and not (prev == "of" and earlier[-1] in ("title", "role", "position", "rank"))
+    # "Hired the VP of Engineering", "built the Battery Manager": a verb before "the" names someone or something else.
+    return determiner and _verb(prev)
+
+
+def _verb(word: str) -> bool:
+    """Whether a word reads as a verb that takes someone else as its object: "hired", "supporting", "built"."""
+    if word in CLAIM_CUES or word in MOVES:
+        return False
+    return (len(word) > 4 and word.endswith(("ed", "ing")) and word not in SELF_VERBS) or word in IRREGULAR_VERBS
+
+
+# -ing and -ed words that leave a title the candidate's: "being the VP", "remaining the VP".
+SELF_VERBS = {"being", "becoming", "remaining", "staying", "serving", "acting", "working", "named", "appointed",
+              "elected", "titled", "designated", "remained", "stayed", "credited", "listed", "known"}
+IRREGULAR_VERBS = {"built", "wrote", "led", "ran", "met", "told", "gave", "sent", "took", "brought", "taught", "found",
+                   "kept", "left", "saw", "heard", "won", "chose", "drove", "hire", "hires", "support", "supports",
+                   "replace", "replaces", "advise", "advises", "help", "helps", "coach", "coaches", "mentor", "mentors"}
+
+
+def _verb_follows(after: str) -> bool:
+    """Whether the word after a title is a verb said of it, as in "VP of Engineering approved the plan"."""
+    following = [_bare(word) for word in after.split()[:1]]
+    return bool(following) and following[0] not in SAID_OF_SELF and bool(SAID_OF_OTHERS.fullmatch(following[0]))
 
 
 # Words that end a lowercase title: "principal firmware engineer and former ..." is "principal firmware engineer".
@@ -799,7 +866,7 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]
         core = key[:len(key) - levels]
         headed = bool(core) and (core[-1] in ROLE_NOUNS or any(
             word in ROLE_NOUNS and following in ("of", "for") for word, following in zip(core, core[1:], strict=False)))
-        if len(core) < 2 or not headed or _others(before):
+        if len(core) < 2 or not headed or _others(before, line[run.end():]):
             continue
         if _plural(words[len(words) - levels - 1]) and not (before and before[-1].lower() == "as"):
             continue
@@ -811,7 +878,7 @@ def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]
         words = words[:cut]
         key = _title_key(words)
         head = next((i for i, word in enumerate(key) if i and word in ROLE_NOUNS), None)
-        if head is None or _others(before) or (_plural(words[head]) and not (before and before[-1].lower() == "as")):
+        if head is None or _others(before, " ".join(line[ranked.start():].split()[head + 1:])) or (_plural(words[head]) and not (before and before[-1].lower() == "as")):
             continue
         head += _level_after(words, head)
         found.append((" ".join(words[:head + 1]), key[:head + 1], before, ranked.start()))

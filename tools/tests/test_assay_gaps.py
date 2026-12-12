@@ -221,6 +221,66 @@ class Titles(unittest.TestCase):
                 self.assertEqual(resume_check(heading)[0], [])
         self.assertEqual(letter_check(LETTER.rstrip() + "\n\n## Re: Principal Robotics Software Engineer\n")[0], [])
 
+def title_errors_of(errors):
+    return [error for error in errors if "title your record doesn't hold" in error]
+
+
+def letter_titles(sentence, sources=SOURCES):
+    letter = LETTER.replace(CLOSING, f"{sentence} {CLOSING}")
+    assert letter != LETTER
+    errors, _ = checks.check_text(letter, "letter", CFG, sources, *LETTER_ROLE)
+    return title_errors_of(errors)
+
+
+class TitleOwnership(unittest.TestCase):
+    """Whose title a line names. In the sources a title is the candidate's only where they claim it for them; in a
+    draft a title is a claim unless the line plainly gives it to someone else."""
+
+    def assertBlocked(self, line, sources=SOURCES):
+        errors, _ = resume_check(line, sources=sources)
+        self.assertTrue(title_errors_of(errors), errors)
+
+    def assertPasses(self, line, sources=SOURCES):
+        errors, _ = resume_check(line, sources=sources)
+        self.assertEqual(title_errors_of(errors), [])
+
+    def test_a_possessive_after_a_claim_is_a_claim(self):
+        # #318: "its", "their" after "as", "became", "named" or "me" claims the title.
+        sources = SOURCES + "\n- Reported to Chief Technology Officer on 3 robot launches.\n"
+        self.assertTrue(letter_titles("Lakeshore Instruments named me its Chief Technology Officer.", sources))
+        for line in ("- Lakeshore Instruments hired me as its Chief Technology Officer.",
+                     "- Became their Chief Technology Officer.",
+                     "- Named its Chief Technology Officer in 2020.",
+                     "- Remained their Chief Technology Officer.",
+                     "- Made me their Chief Technology Officer."):
+            with self.subTest(line):
+                self.assertBlocked(line, sources)
+        for line in ("- Reported to their Chief Technology Officer on 3 robot launches.",
+                     "- Presented the bench to its Chief Technology Officer."):
+            with self.subTest(line):
+                self.assertPasses(line, sources)
+
+    def test_the_before_a_title_is_a_claim_unless_it_names_someone_else(self):
+        # #318: "Also the VP of Engineering" claims it; "reported to the VP of Engineering" doesn't.
+        sources = SOURCES + "\n- Reported to the VP of Engineering.\n"
+        for line in ("- Also the VP of Engineering at Northbridge Robotics.",
+                     "- Then the VP of Engineering, led 3 robot launches.",
+                     "- Later the VP of Engineering myself.",
+                     "- Reported to the VP of Engineering, later the VP of Engineering myself.",
+                     "- The VP of Engineering for 3 robot launches.",
+                     "- Was, in 2020, the VP of Engineering.",
+                     "- Rose to the VP of Engineering role.",
+                     "- Moved up to the VP of Engineering role in 2020.",
+                     "- Remained the VP of Engineering until 2026."):
+            with self.subTest(line):
+                self.assertBlocked(line, sources)
+        for line in ("- Reported to the VP of Engineering.",
+                     "- Reported to VP of Engineering.",
+                     "- Worked with the VP of Engineering on 3 robot launches.",
+                     "- The VP of Engineering approved the bench.",
+                     "- Built the bench for the VP of Engineering."):
+            with self.subTest(line):
+                self.assertPasses(line, sources)
 
 class RoleLines(unittest.TestCase):
     """A role printed as a heading, or as a line shaped like one, says who held what, where and when. Each has to be a
