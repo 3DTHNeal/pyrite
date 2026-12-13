@@ -4,6 +4,7 @@ Each runs in its own process, one of each kind at a time, and reports its progre
 `tasks` table so the dashboard can show it. The Claude run and the tailoring batch both write
 drafts, so only one of those two goes at a time.
 """
+import hashlib
 import json
 import os
 import sqlite3
@@ -13,7 +14,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import backup, claude_code, discover, doctor, launch, mail, notices, store, words
+from . import backup, claude_code, confirm, confirmed, discover, doctor, launch, mail, notices, store, words
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
@@ -116,16 +117,24 @@ def latest(conn) -> dict[str, dict[str, Any]]:
     return found
 
 
-def accept_profile_change(conn, task_id: int) -> str:
+def accept_profile_change(conn, task_id: int, request_id=None, code=None) -> str:
     """Say the profile change that stopped this writing run was yours. That one warning clears, and the job whose draft
     went back keeps on its timeline that you said so. No file changes here, so this changes nothing a draft may say:
-    the files under profile/ already decide that. Returns the run's kind, so it can be started again."""
+    the files under profile/ already decide that. Returns the run's kind, so it can be started again.
+
+    A line that appeared under "Confirmed lines", which the dashboard didn't write, needs the code the dashboard asks
+    before it writes one (confirm.require_for), since only that shows a person confirmed it, not an agent (#434)."""
     row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
     problem = _problem(row) if row else None
     newest = conn.execute("SELECT MAX(id) FROM tasks WHERE kind = ?", (row["kind"],)).fetchone()[0] if row else None
     if (not problem or problem.get("kind") != claude_code.PROFILE_CHANGED or row["ok"] or row["cleared_at"]
             or newest != task_id):
         raise ValueError("That warning isn't showing any more: it was cleared already, or a newer run took its place.")
+    lines, facts = _unconfirmed_lines(conn, row, problem)
+    if lines:
+        # The code is for this warning and facts.md as it is now, so it can't be spent on any other.
+        what = json.dumps({"accept": task_id, "facts": hashlib.sha256(facts.encode()).hexdigest(), "lines": lines})
+        confirm.require_for([confirm.confirmed_line(line) for line in lines], what, request_id, code)
     conn.execute("UPDATE tasks SET cleared_at = ? WHERE id = ?", (now(), task_id))
     job_id, files = problem.get("job_id"), [str(path) for path in problem.get("files") or ()]
     if isinstance(job_id, int) and conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone():
@@ -134,6 +143,26 @@ def accept_profile_change(conn, task_id: int) -> str:
                   "was yours.")
     conn.commit()
     return row["kind"]
+
+
+def _unconfirmed_lines(conn, row, problem: dict[str, Any]) -> tuple[list[str], str]:
+    """The lines that appeared under "Confirmed lines" while this run wrote, that facts.md still confirms and that the
+    dashboard didn't write since the run began, after its code; and facts.md's text, as read for that."""
+    from .checks import FACTS_FILE  # Here, since checks reaches much of Pyrite.
+    from .drafts import CONFIRMED  # Here, since drafts needs this module.
+
+    said = [line for line in problem.get("confirmed") or () if isinstance(line, str)]
+    if not said:
+        return [], ""
+    try:
+        text = (ROOT / FACTS_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    held = confirmed.keys(text)
+    marker = f"“{confirmed.TITLE}”: "
+    written = {confirmed.key(detail.partition(marker)[2]) for (detail,) in conn.execute(
+        "SELECT detail FROM events WHERE kind = ? AND ts >= ?", (CONFIRMED, row["started_at"])) if marker in detail}
+    return [line for line in said if confirmed.key(line) in held and confirmed.key(line) not in written], text
 
 
 def _scheduled_sweep_running(conn) -> bool:

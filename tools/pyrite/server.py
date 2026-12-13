@@ -1532,7 +1532,13 @@ class Handler(BaseHTTPRequestHandler):
                 task_id = body.get("id")
                 if not isinstance(task_id, int) or isinstance(task_id, bool):
                     raise ValueError("Say which run's warning to clear.")
-                kind = tasks.accept_profile_change(conn, task_id)
+                try:
+                    kind = tasks.accept_profile_change(conn, task_id, body.get("request_id"), body.get("code"))
+                except confirm.CodeNeeded as err:
+                    # A line under Confirmed lines the dashboard didn't write: the page asks for the code (#434).
+                    return self._json(err.payload, 428)
+                except confirm.CodeError as err:
+                    return self._json({"error": str(err), "code_failed": True}, 403)
                 if body.get("retry") is True:
                     tasks.start(conn, kind)
                     return self._json({"ok": True, "started": kind}, 202)

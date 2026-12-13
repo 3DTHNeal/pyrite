@@ -83,7 +83,7 @@ An edit of your own on the Profile tab is the usual cause, so the status line of
 - **I made this change** clears the warning. The job's timeline keeps that you said so.
 - **I made it, run Claude again** (or **I made it, tailor again** after a tailoring batch) clears it and starts the same run again. It waits while the other writing run is going.
 
-Neither changes a file: what drafts may say is decided by the files under `profile/`, and a change that loosened them asked for its code when it was saved. If you didn't make the change, look at the Profile tab's History before starting another run. To avoid it, don't edit `profile/` while a run or tailoring batch is going.
+Neither changes a file: what drafts may say is decided by the files under `profile/`, and a change that loosened them asked for its code when it was saved. A line that appeared under **Confirmed lines** in `facts.md` is the exception, since only the dashboard writes one, after its code: unless the dashboard wrote it during the run, or it's been taken off since, either answer first asks for the same code ([Confirming with a code](profile.md#confirming-with-a-code)), which is what shows you confirmed it rather than an agent. If you didn't make the change, look at the Profile tab's History before starting another run. To avoid it, don't edit `profile/` while a run or tailoring batch is going.
 
 ## The older way
 

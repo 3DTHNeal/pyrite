@@ -47,9 +47,13 @@ class ProfileChanged(ClaudeFailed):
 
     `problem` is what the run's record keeps, so the dashboard can name the files and let you say the change was yours."""
 
-    def __init__(self, message: str, job_id: int | None = None, files: list[str] | None = None):
+    def __init__(self, message: str, job_id: int | None = None, files: list[str] | None = None,
+                 confirmed: list[str] | None = None):
         super().__init__(message)
-        self.problem = {"kind": claude_code.PROFILE_CHANGED, "job_id": job_id, "files": list(files or ())}
+        self.problem: dict[str, Any] = {"kind": claude_code.PROFILE_CHANGED, "job_id": job_id, "files": list(files or ())}
+        if confirmed:
+            # Lines that appeared under "Confirmed lines": saying the change was yours asks for the code (#434).
+            self.problem["confirmed"] = list(confirmed)
 
 
 # The profile files whose changes can let drafts say more, by the names confirm.loosening knows them by.
@@ -195,7 +199,9 @@ def _profile_unchanged(conn, job_id: int, profile: dict[str, bytes], files: list
     log_event(conn, job_id, claude_code.PROFILE_CHANGED,
               f"{files_said} changed while Claude was writing this draft, so the run stopped and the draft went back as it was.")
     conn.commit()
-    raise ProfileChanged(said, job_id, changed)
+    facts = "profile/facts.md"
+    added = confirm.added_lines(_text(profile.get(facts)), _text(now_there.get(facts))) if facts in changed else []
+    raise ProfileChanged(said, job_id, changed, added)
 
 
 def _time_left(deadline: float) -> bool:

@@ -5156,7 +5156,8 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the title.
     A line that names anything under "Do not use" or "Unsupported", holds what a confirmation never covers, such as a
     link, a placeholder or hidden characters, or is only a title, is listed with the reason and never offered, and so
-    is every line past the first CONFIRMABLE_LINES, and every line while facts.md isn't an approved source."""
+    is every line while facts.md isn't an approved source, and every line that could be offered past the first
+    CONFIRMABLE_LINES that are."""
     guard = cfg["guard"]
     blocked = [pattern for pattern, _where in blocked_patterns(cfg)]
     own = own_links(sources)
@@ -5203,23 +5204,27 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         rest_claims, left = judged(name, text, every)
         rest = set(rest_claims)
         listed = []
-        for index, (line_key, number) in enumerate(candidates.items()):
+        offered = 0
+        for line_key, number in candidates.items():
             row = rows[number - 1]
-            if index >= CONFIRMABLE_LINES:
-                listed.append(entry(number, row, [], [], (
-                    f"A title or role finding points at this line too, and only the first {CONFIRMABLE_LINES} such lines "
-                    "are offered at once. Confirm the ones above that are true, then Check again, or rewrite the draft: "
-                    "this many usually means it needs it.")))
-                continue
+            # Each line is checked on its own, past the first CONFIRMABLE_LINES too, so one the check doesn't block
+            # isn't listed, and one that can't be confirmed says why rather than only that there are many (#434).
             own_findings = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
             if not own_findings:
+                continue
+            refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
+                None if readable else NOT_A_SOURCE)
+            if not refused and offered >= CONFIRMABLE_LINES:
+                listed.append(entry(number, row, own_findings, [], (
+                    f"It's blocked for a title or a role, and only the first {CONFIRMABLE_LINES} such lines are offered "
+                    "at once. Confirm the ones above that are true, then Check again, or rewrite the draft: this many "
+                    "usually means it needs it.")))
                 continue
             # What goes on blocking it once confirmed, such as a number, a term or a citation: what's left with it
             # confirmed that isn't there without the line at all.
             gone = set(judged(name, "\n".join("" if at == number - 1 else other for at, other in enumerate(rows)), every)[1])
             still = [error for error in left if error not in gone]
-            refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
-                None if readable else NOT_A_SOURCE)
+            offered += not refused
             listed.append(entry(number, row, own_findings, still, refused))
         if listed:
             found[name] = listed
