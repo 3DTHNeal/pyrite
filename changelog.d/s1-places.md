@@ -1,3 +1,8 @@
+### Changed
+
+- The example's `search.toml` watches no company's board, where it watched a real employer's, since the fictional candidate's companies are made up. A workspace made by `pyrite init` from the example starts with no company to watch, and its setup check says so until you add yours under **Companies to watch**.
+- The example's application folders are named as Pyrite names a new one, with up to three words of the company: `example/applications/2026-11-acme-robotics-principal-robotics-software-engineer` and so on.
+
 ### Fixed
 
 - With the Gmail connector, mail from an address under a job's **People**, such as an outside recruiter's or a personal one, counts as a possible reply whatever its domain, as it already did with IMAP.

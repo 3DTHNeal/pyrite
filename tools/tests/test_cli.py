@@ -94,21 +94,21 @@ class CheckWhat(Base):
     def test_a_jobs_number_checks_its_folder_with_its_employer_and_title(self):
         by_folder = json.loads(self.check(*CHECK[1:])[1])
         job = self.add(company="Globex Automation", title="Staff Firmware Engineer",
-                       app_folder="applications/2026-11-globex-staff-firmware-engineer")
+                       app_folder="applications/2026-11-globex-automation-staff-firmware-engineer")
         self.conn.commit()
         code, out, _ = self.check(str(job))
         self.assertEqual(code, 1)  # Blocked, as the draft is meant to be.
         self.assertEqual(json.loads(out)["errors"], by_folder["errors"])
 
     def test_a_folder_is_found_in_the_workspace_from_anywhere(self):
-        code, out, _ = self.check("applications/2026-11-globex-staff-firmware-engineer", "--company", "Globex Automation")
+        code, out, _ = self.check("applications/2026-11-globex-automation-staff-firmware-engineer", "--company", "Globex Automation")
         self.assertEqual(code, 1)
         self.assertNotIn("resume.md is missing", out)
 
     def test_a_finished_folder_passes_by_path_and_a_sent_one_by_number(self):
         # A path brings no employer, so the name finish would give the documents is unknown, and none is called old. A
         # job you've applied to keeps the documents it sent under the names they had, whatever its company says now (#320).
-        model = "applications/2026-11-acme-principal-robotics-software-engineer"
+        model = "applications/2026-11-acme-robotics-principal-robotics-software-engineer"
         code, out, _ = self.check(model)
         self.assertEqual(code, 0, out)
         code, out, _ = self.check(model, "--company", "Acme Robotics Inc")
@@ -143,7 +143,7 @@ class CheckWhat(Base):
         shutil.copy(store.ROOT / "profile" / "search.toml", mine / "profile" / "search.toml")
         for rel in ("facts.md", "resume.md", "cover-letter.md", "approved-terms.txt", "run-notes.md"):
             (mine / "profile" / rel).write_text("# Sam Doe\n", encoding="utf-8")
-        draft = store.EXAMPLE_ROOT / "applications" / "2026-11-globex-staff-firmware-engineer"
+        draft = store.EXAMPLE_ROOT / "applications" / "2026-11-globex-automation-staff-firmware-engineer"
         with mock.patch.object(cli, "ROOT", mine), mock.patch.object(checks, "ROOT", mine), \
                 mock.patch.object(store, "ROOT", mine), mock.patch.object(store, "IS_EXAMPLE", False):
             code, out, err = self.check(str(draft), "--company", "Globex Automation", "--title", "Staff Firmware Engineer")
@@ -431,12 +431,13 @@ class SentJob(ClaudeRun):
     def test_the_queue_names_only_failing_sources_still_watched(self):
         # The morning briefing names the queue's failing sources, so it leaves the same ones out.
         ts = store.now()
-        for key, company in (("greenhouse:anthropic", "Anthropic"), ("workday:dropped", "Dropped Co"), ("inbox:imap", "Email replies")):
+        for key, company in (("greenhouse:sunnydale", "Sunnydale Labs"), ("workday:dropped", "Dropped Co"), ("inbox:imap", "Email replies")):
             self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) "
                               "VALUES (?, ?, ?, ?, 'HTTPError: 503', 1)", (key, company, ts, ts))
         # The Workday board was taken off the watchlist, so nothing reads it again, and its last error would stay for good.
-        failing = pipeline.queue(self.conn, CFG)["failing"]
-        self.assertEqual(sorted(row["source_key"] for row in failing), ["greenhouse:anthropic", "inbox:imap"])
+        cfg = {**CFG, "watch": {**CFG["watch"], "greenhouse": {"sunnydale": "Sunnydale Labs"}}}
+        failing = pipeline.queue(self.conn, cfg)["failing"]
+        self.assertEqual(sorted(row["source_key"] for row in failing), ["greenhouse:sunnydale", "inbox:imap"])
         self.assertEqual(set(failing[0]), {"company", "source_key", "last_error"})
 
     def test_fill_writes_no_sheet_for_a_sent_job_or_into_a_folder_with_a_sent_copy(self):

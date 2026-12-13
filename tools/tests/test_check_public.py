@@ -21,7 +21,7 @@ from pyrite import mail
 
 DENY = [re.compile("Bluebird", re.I)]
 EXAMPLE_PDF = (Path(__file__).resolve().parents[2] / "example" / "applications"
-               / "2026-11-acme-principal-robotics-software-engineer" / "Alex_Rivera_Resume_Acme_Robotics.pdf")
+               / "2026-11-acme-robotics-principal-robotics-software-engineer" / "Alex_Rivera_Resume_Acme_Robotics.pdf")
 
 
 class Builtin(unittest.TestCase):

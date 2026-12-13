@@ -1,5 +1,6 @@
 """Companies to watch, the Profile tab section: Check by hand changed an entry at a time, the board addresses a pasted
 careers page may name, and how many pages each Workday search reads. Nothing here reaches the network."""
+import re
 import shutil
 import tempfile
 import tomllib
@@ -355,6 +356,12 @@ class Companies(support.ProfileSection):
     """Companies to watch: [watch.*], [[manual_check]] and [workday] queries, a key at a time, and the boards a
     pasted address names. Nothing here reaches the network: Test's reads are stood in for."""
 
+    def setUp(self):
+        super().setUp()
+        # The example watches no company, since its own are made up (#447), so these watch a fictional one.
+        self.rewrite(re.sub(r"\[watch\.greenhouse\](\r?\n)", lambda m: f'[watch.greenhouse]{m[1]}sunnydale = "Sunnydale Labs"{m[1]}',
+                            self.config(), count=1))
+
     def config(self) -> str:
         return profile.read("config")
 
@@ -377,7 +384,7 @@ class Companies(support.ProfileSection):
         result = self.draft("companies", self.form())
         self.assertEqual((result["changes"], result["count"]), ({}, 0))
         companies = self.view["companies"]
-        self.assertEqual([(b["kind"], b["key"], b["name"]) for b in companies["boards"]], [("greenhouse", "anthropic", "Anthropic")])
+        self.assertEqual([(b["kind"], b["key"], b["name"]) for b in companies["boards"]], [("greenhouse", "sunnydale", "Sunnydale Labs")])
         self.assertEqual([m["name"] for m in companies["manual"]], ["LinkedIn"])
         self.assertTrue(companies["queries"])
         # A Workday entry written the wrong way is shown as it is, and left alone while it isn't touched.
@@ -397,7 +404,7 @@ class Companies(support.ProfileSection):
         result = self.draft("companies", self.form(boards=self.form()["boards"] + new))
         self.assertEqual(result["count"], 4)
         watch = tomllib.loads(result["changes"]["config"])["watch"]
-        self.assertEqual(watch["greenhouse"], {"anthropic": "Anthropic", "initech": "Initech"})
+        self.assertEqual(watch["greenhouse"], {"sunnydale": "Sunnydale Labs", "initech": "Initech"})
         self.assertEqual(watch["lever"], {"globex-robotics": "Globex Robotics"})
         self.assertEqual(watch["ashby"], {"Hooli": "Hooli"})
         self.assertEqual(watch["workday"], {"umbrella": {"name": "Umbrella", "wd": "wd5", "site": "Careers"}})
@@ -408,20 +415,20 @@ class Companies(support.ProfileSection):
         self.assertEqual([d["path"] for d in result["diffs"]], ["profile/search.toml"])
         self.save(result)
 
-        result = self.draft("companies", self.form(boards=[b for b in self.form()["boards"] if b["key"] == "anthropic"]))
+        result = self.draft("companies", self.form(boards=[b for b in self.form()["boards"] if b["key"] == "sunnydale"]))
         self.assertEqual(result["count"], 4)
         self.assertIn("stops reading Initech, Globex Robotics, Hooli and Umbrella's boards", result["notes"][0])
         self.assertEqual(result["changes"]["config"], before)
 
     def test_a_name_or_key_changes_in_its_own_line(self):
         boards = self.form()["boards"]
-        boards[0]["name"] = "Anthropic PBC"
+        boards[0]["name"] = "Sunnydale Labs Inc"
         result = self.draft("companies", self.form(boards=boards))
-        self.assertIn('anthropic = "Anthropic PBC"\n', lf(result, "config"))
+        self.assertIn('sunnydale = "Sunnydale Labs Inc"\n', lf(result, "config"))
         self.assertEqual(result["count"], 1)
-        boards[0]["key"] = "anthropic-labs"
+        boards[0]["key"] = "sunnydale-labs"
         result = self.draft("companies", self.form(boards=boards))
-        self.assertEqual(tomllib.loads(result["changes"]["config"])["watch"]["greenhouse"], {"anthropic-labs": "Anthropic PBC"})
+        self.assertEqual(tomllib.loads(result["changes"]["config"])["watch"]["greenhouse"], {"sunnydale-labs": "Sunnydale Labs Inc"})
 
     def test_a_workday_site_keeps_what_else_its_table_holds(self):
         self.rewrite(self.config().replace(
@@ -483,7 +490,7 @@ class Companies(support.ProfileSection):
             ({"kind": "workday", "key": "acme", "wd": "wd1", "site": "Ext?x=1", "name": "Acme"}, "isn't a Workday site"),
             ({"kind": "greenhouse", "key": "acme", "name": ""}, "Name the company"),
             ({"kind": "indeed", "key": "acme", "name": "Acme"}, "Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable or Workday"),
-            ({"kind": "greenhouse", "key": "anthropic", "name": "Again"}, "listed twice"),
+            ({"kind": "greenhouse", "key": "sunnydale", "name": "Again"}, "listed twice"),
             ({"kind": "greenhouse", "key": "acme", "name": "Acme\nInc"}, "line break"),
             ({"was": "greenhouse:gone", "kind": "greenhouse", "key": "gone", "name": "Gone"}, "since the page read it"),
         ):
@@ -545,7 +552,7 @@ class Companies(support.ProfileSection):
         with mock.patch.object(store, "DB_PATH", self.root / "data" / "pyrite.db"):
             with closing(store.connect()) as conn:
                 conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) "
-                             "VALUES ('greenhouse:anthropic', 'Anthropic', '2026-11-08T06:00', '2026-11-08T06:00', '', 42)")
+                             "VALUES ('greenhouse:sunnydale', 'Sunnydale Labs', '2026-11-08T06:00', '2026-11-08T06:00', '', 42)")
                 conn.commit()
             board = steps.view()["companies"]["boards"][0]
         self.assertEqual((board["status"]["count"], board["status"]["error"], board["status"]["gone"], board["problem"]), (42, "", "", ""))

@@ -184,8 +184,8 @@ MODEL_PROBLEM = claude_code.model_problem
 claude_code.model_problem = lambda name, conn=None: None
 
 CFG = store.load_config()
-MODEL = store.ROOT / "applications" / "2026-11-acme-principal-robotics-software-engineer"
-BAD_DRAFT = store.ROOT / "applications" / "2026-11-globex-staff-firmware-engineer"
+MODEL = store.ROOT / "applications" / "2026-11-acme-robotics-principal-robotics-software-engineer"
+BAD_DRAFT = store.ROOT / "applications" / "2026-11-globex-automation-staff-firmware-engineer"
 RESUME = (MODEL / "resume.md").read_text(encoding="utf-8")
 LETTER = (MODEL / "cover-letter.md").read_text(encoding="utf-8")
 SOURCES = checks._read_sources(CFG)

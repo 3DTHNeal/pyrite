@@ -53,7 +53,9 @@ HEADER_FETCH = "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE LIST-UNSUBSCRIBE)])"
 # The start of a matched message, with PEEK so it isn't marked read. The plain text usually comes first, and this is
 # plenty for it; a message cut off here still parses, and only its start is kept.
 BODY_FETCH = "(BODY.PEEK[]<0.65536>)"
-# Matched messages whose text is read in one check. A first check of two weeks rarely has more replies than this.
+# Matched messages whose text is read in each folder a check reads, as a UID means something only in its own folder:
+# up to twice this with the inbox and archive read in place of all mail, and more with more folders named in
+# IMAP_FOLDER. A first check of two weeks rarely has more replies than this in one folder.
 MAX_BODIES = 40
 UID_IN_RESPONSE = re.compile(rb"\bUID (\d+)")
 
