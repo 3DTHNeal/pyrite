@@ -74,7 +74,8 @@ DRAFTER_VERSION = "3"
 # names the job's title only in a frame that applies for it, pairs a title with an employer named as subject, after
 # "by", as a possessive or later in its clause, holds role dates in more forms, and holds a letter's signature to your
 # name.
-CHECKS_VERSION = "8"
+# 9 reads a denial written with a curly apostrophe, "haven’t", as one with a straight one.
+CHECKS_VERSION = "9"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -452,10 +453,17 @@ def _as_name(phrase: str, words: int) -> str:
     return phrase if len(phrase.split()) <= words and len(re.findall(r"\d+", phrase)) <= 1 else ""
 
 
+def disclaimer_patterns(guard: dict[str, Any]) -> list[str]:
+    """The words under [guard] that open a denial, each written with a straight apostrophe also given with a curly one,
+    since Word, Google Docs and a pasted letter write "haven’t" for "haven't" (#408)."""
+    written = list(guard.get("disclaimers", []))
+    return written + [curly for curly in dict.fromkeys(p.replace("'", "’") for p in written if "'" in p) if curly not in written]
+
+
 def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
     """How the confidential and unsupported checks read one piece of text, for the Profile tab's test box. See
     `assay.claims.explain`: a sentence that passes there passes in a draft."""
-    return claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), guard.get("disclaimers", []))
+    return claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), disclaimer_patterns(guard))
 
 
 # A draft cites the fact behind a number as [#id], an id the fact bank gives that fact as {#id} at the end of its line.
@@ -851,9 +859,9 @@ def check_text(
             errors.append(confidential(label, match, where))
 
     # Unsupported claims, unless the sentence disclaims them before naming them.
-    unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], label)
+    unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], disclaimer_patterns(guard), label)
     errors += unsupported
-    twice, disclaimed = denials(text, disclaimed, label, guard["disclaimers"])
+    twice, disclaimed = denials(text, disclaimed, label, disclaimer_patterns(guard))
     errors += [error for error in twice if error not in errors]
 
     if contact_line is None:
@@ -2888,8 +2896,8 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
         if match:
             errors.append(confidential("Brief", match, where))
 
-    unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], guard["disclaimers"], "Brief")
-    twice, disclaimed = denials(text, disclaimed, "Brief", guard["disclaimers"])
+    unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], disclaimer_patterns(guard), "Brief")
+    twice, disclaimed = denials(text, disclaimed, "Brief", disclaimer_patterns(guard))
     unsupported += twice
     errors += unsupported
 

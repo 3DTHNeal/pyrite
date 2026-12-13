@@ -1190,6 +1190,18 @@ class Denials(unittest.TestCase):
                                       {**CFG, "guard": {**CFG["guard"], **old["guard"]}}, SOURCES, "Acme", "Principal Engineer")
         self.assertEqual(errors, [])
 
+    def test_a_typographic_apostrophe_denies_as_a_straight_one_does(self):
+        # Word, Google Docs and a pasted master letter write ’, and the example's "n't\b" has only ' (#408).
+        for line in ("- I haven’t worked under ISO 26262.", "- I didn’t do safety certification.",
+                     "- I haven’t reproduced field failures in simulation yet."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+                self.assertFalse(checks.explain(line, CFG["guard"])["blocked"])
+        self.assertEqual(letter_check(LETTER.replace(CLOSING, "I haven’t worked under ISO 26262 yet. " + CLOSING))[0], [])
+        # And a second negative after it still affirms the claim.
+        errors, _ = resume_check("- I haven’t met an ISO 26262 audit I couldn’t pass.")
+        self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+
     def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
         for line in ("- I have not worked under ISO 26262.",
                      "- I have not reproduced field failures in simulation, only on the 212-test bench."):
