@@ -20,10 +20,10 @@ from typing import Any
 from assay.factbank import uncommented
 
 from . import discover, factsdoc, inbox, mail, nearby, score, util
-from .checks import listed_terms, unenforced_claims
+from .checks import listed_terms, signature, signs_as, unenforced_claims
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
-from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, command_line
+from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, backspaced, command_line
 
 # The profile files a new workspace copies from the example and must then make its own.
 OWN_FILES = ("profile/facts.md", "profile/approved-terms.txt", "profile/run-notes.md", "profile/resume.md", "profile/cover-letter.md")
@@ -373,6 +373,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     todos += _master_todos(root, cfg)
     todos += _unguarded_todos(root, cfg)
     todos += _unenforced_todos(root, cfg)
+    todos += _backspace_todos(root)
     todos += _seed_todos(root)
     todos += _private_todos(root)
     return todos
@@ -449,6 +450,22 @@ def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
              "step": "offlimits"}]
 
 
+def _backspace_todos(root: Path) -> list[dict[str, Any]]:
+    """Settings with a \\b in double quotes, which TOML reads as a backspace. Pyrite reads each as written (#377), so
+    this is only a note: another program reading the file would see the backspace."""
+    try:
+        where = backspaced(tomllib.loads((root / "profile" / "search.toml").read_text(encoding="utf-8-sig")))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+        return []
+    if not where:
+        return []
+    return [{"what": f"{_and(where)} in profile/search.toml {'has' if len(where) == 1 else 'have'} \\b in double quotes, "
+                     "which TOML reads as a backspace. Pyrite reads it as the \\b you wrote, which in a pattern is a word boundary.",
+             "fix": "Nothing needs to change. To make it plain to anything else that reads the file, write \\\\b inside "
+                    "the double quotes, as in \"n't\\\\b\".", "severity": "info",
+             **({"step": "offlimits"} if where[0].startswith("[guard]") else {})}]
+
+
 def master_problems(text: str, kind: str, name: str = "", contact: str | None = None) -> list[str]:
     """What a master resume or letter lacks that the assay needs, as phrases such as "no '@ ' contact line"."""
     lines = [row.strip() for row in text.splitlines()]
@@ -459,6 +476,9 @@ def master_problems(text: str, kind: str, name: str = "", contact: str | None = 
         problems.append("no '@ ' contact line")
     elif kind == "letter" and contact and contact not in lines:
         problems.append("a contact line that differs from the resume's")
+    signed = signature(text) if kind == "letter" and name else None
+    if signed is not None and not signs_as(signed, name):
+        problems.append(f"a sign-off signed '{signed}', not '{name}'")
     if kind == "resume":
         problems += [f"no '{heading}' section" for heading in ("## Experience", "## Education")
                      if not any(row.startswith(heading) for row in lines)]
