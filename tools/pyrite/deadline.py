@@ -14,6 +14,7 @@ close any day but hasn't closed. Only a firm deadline that has passed makes a jo
 """
 import re
 import urllib.parse
+from collections.abc import Iterator
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -557,15 +558,20 @@ def link_country(link: str) -> str | None:
     return next((code for code, ending in _LINK_ENDINGS if ending.search(host)), None)
 
 
-def _pay_hits(text: str):
-    """`_PAY` in the text, read only around its figures, as a long posting has few and every pay has one."""
-    end = 0
+def _pay_hits(text: str) -> Iterator[re.Match[str]]:
+    """`_PAY` in the text, read only around its figures, as a long posting has few and every pay has one. Each stretch
+    read runs from just before a figure, with room for the letters and sign before it, as "ARS $ ", to well past the
+    last figure near it, past any word or sign after it, as " million", so no match is cut short."""
+    start = stop = -1
     for run in _DIGITS.finditer(text):
-        # Room for the letters and sign before a figure, as "ARS $ ", and the word or sign after it, as " million".
-        start, stop = max(end, run.start() - 8), run.end() + 24
-        while start < stop and (hit := _PAY.search(text, start, stop)):
-            yield hit
-            start = end = hit.end()
+        if start >= 0 and run.start() - 8 > stop:
+            yield from _PAY.finditer(text, start, stop)
+            start = -1
+        if start < 0:
+            start = max(0, run.start() - 8)
+        stop = run.end() + 24
+    if start >= 0:
+        yield from _PAY.finditer(text, start, stop)
 
 
 @lru_cache(maxsize=64)

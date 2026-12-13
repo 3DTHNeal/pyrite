@@ -411,6 +411,17 @@ class PostingDeadline(unittest.TestCase):
             self.assertEqual(deadline.written_out("Wilmington or Felton, DE", "€70.000", states=True),
                              "Wilmington or Felton, Delaware")
 
+    def test_pay_read_around_its_figures_is_the_pay_read_whole(self):
+        # The pay is read only near a posting's figures, for speed, and must find just what reading it all would.
+        import random
+        rng = random.Random(7)
+        words = ["$", "€", "₹", "₪", "US$", "COL$", "COP", "EUR", "NIS", "Rs.", "LPA", "lakhs", "million", "k", "120,000",
+                 "60.000", "18,00,000", "5", "28", "2026", "1.5", "-", "to", "salary", "NIS2", ",", "(", "x" * 30]
+        for _ in range(3000):
+            text = "".join(rng.choice(words) + rng.choice(["", " "]) for _ in range(rng.randint(1, 16)))
+            self.assertEqual([hit.group(0) for hit in deadline._pay_hits(text)],
+                             [hit.group(0) for hit in deadline._PAY.finditer(text)], text)
+
     def test_only_a_figure_paid_in_a_currency_says_where(self):
         # The pay is read from figures with a sign or code written with them, as pay.parse reads them, never from a word
         # alone: NIS2 is an EU law, COP28 a climate summit and "LPA" a program's name. And a posting that pays in dollars
