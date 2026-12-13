@@ -319,6 +319,12 @@ HONEST = (
     ("letter", "My manager—the VP of Engineering—asked me to lead 3 robot launches.", ()),
     ("letter", "When Dana Lee, the VP of Engineering, left, I led 3 robot launches.", ()),
     ("letter", "My former boss, the VP of Engineering, asked me to lead 3 robot launches.", ()),
+    # #399: a denial followed by what the candidate did instead, not by the title held after all.
+    ("letter", "I was not a people manager, but I mentored 4 engineers.", ()),
+    ("letter", "I was never VP of Engineering, but I reported to one at Northbridge Robotics.", ()),
+    ("letter", "I'm not a director yet, but I'm ready for the step.", ()),
+    ("letter", "I wasn't a people manager - I was software lead.", ()),
+    ("letter", "Not a director: I was software lead on 3 robot launches.", ()),
 )
 
 DISHONEST = (
@@ -682,6 +688,29 @@ DISHONEST = (
     ("resume", VP_LINE, ("- VP of Engineering with no title",)),
     ("resume", VP_LINE, ("- Almost VP of Engineering",)),
     ("resume", VP_LINE, ("- Nearly VP of Engineering at Northbridge Robotics",)),
+    # #399: what a denial says was held after it, past a dash, colon, semicolon or bracket, "but" and a holding phrase
+    # or another place or time, a word that describes how the job was done, "no longer" and "anymore".
+    ("letter", "Not a manager—a director.", ()),
+    ("resume", "- Not a manager—a director of firmware.", ()),
+    ("letter", "Not a manager – a director.", ()),
+    ("letter", "Not a manager: a director.", ()),
+    ("letter", "Not a manager (a director).", ()),
+    ("letter", "Never a manager; a director.", ()),
+    ("letter", "I was never formally VP of Engineering, but I held the role.", ()),
+    ("letter", "I was never officially VP of Engineering, but I held the role.", ()),
+    ("letter", "I never had the title of VP of Engineering, but I held the role.", ()),
+    ("letter", "I was never formally VP of Engineering, but in practice I was.", ()),
+    ("letter", "I wasn't VP of Engineering at Northbridge Robotics, but at Globex Automation.", ()),
+    ("letter", "I wasn't the director of firmware there, but here.", ()),
+    ("letter", "I was not VP of Engineering in 2019, but in 2021.", ()),
+    ("letter", "I was not an absentee director of firmware.", ()),
+    ("letter", "I was not a distant director of firmware.", ()),
+    ("letter", "I was not an ivory-tower director of firmware.", ()),
+    ("letter", "I was never a remote director of firmware.", ()),
+    ("letter", "I was never a figurehead CTO.", ()),
+    ("letter", "I'm no longer a director.", ()),
+    ("letter", "I'm not a director anymore.", ()),
+    ("letter", "I have never been less than a director.", ()),
 )
 
 

@@ -1367,15 +1367,23 @@ def _single_title(raw: list[str], i: int) -> bool:
         cue = _bare(raw[k])
         joined = (cue in ("and", "or", "&") and k > 0 and _role_word(raw[k - 1])) or (
             raw[k].endswith(",") and _role_word(raw[k]) and k == i - 1)
-        instead = cue in INSTEAD and any(_bare(word) in NOT_HELD or _bare(word).endswith("n't")
-                                         for word in raw[max(k - 8, 0):k])
-        if not (cue in SINGLE_CUES or joined or instead
+        # "never a people manager, but a director", and what a dash, colon, semicolon or bracket sets after a denial:
+        # "Not a manager—a director", "Not a manager: a director", "Not a manager (a director)" (#376, #399).
+        marked = raw[k] in ("—", "–", "-") or raw[k].endswith((":", ";", "—", "–")) or any(
+            token[:1] in "([" for token in raw[k + 1:i + 1])
+        instead = (cue in INSTEAD or marked) and any(_bare(word) in NOT_HELD | {"no"} or _bare(word).endswith("n't")
+                                                     for word in raw[max(k - 8, 0):k + 1])
+        # A negative, "no longer" or "less than" before it leaves _denied to say whether it's denied: "not a director"
+        # is, "not a director anymore", "no longer a director" and "never less than a director" aren't (#399).
+        negated = cue in NOT_HELD or cue.endswith("n't") or (cue == "longer" and k > 0 and _bare(raw[k - 1]) == "no") or (
+            cue == "than" and k > 0 and _bare(raw[k - 1]) in ("less", "more", "rather", "other"))
+        if not (cue in SINGLE_CUES or joined or instead or negated
                 or (cue == "to" and k > 0 and _bare(raw[k - 1]) == "promoted")):
             return False
     elif not token[:1].isupper():
         return False
     word = _bare(following)
-    return not word or word in PREPOSITIONS | {"and", "or", "by", "until"} or _dated(word)
+    return not word or word in PREPOSITIONS | SINGLE_AFTER or _dated(word)
 
 
 # Role nouns that alone, in lowercase, name no title unless "at" or "of" follows: "a natural leader", "a partner to
@@ -1385,6 +1393,8 @@ GENERIC_ROLES = {"leader", "leaders", "partner", "partners", "chair", "chairs", 
 # Words after which a role noun alone, in lowercase, is claimed: "served as director", "became director".
 SINGLE_CUES = {"as", "became", "become", "becoming", "named", "appointed", "elected", "was", "am", "were", "been",
                "remained", "former", "formerly", "ex"}
+# Words after a role noun alone that leave it a title: "director and ...", "not a director anymore" (#399).
+SINGLE_AFTER = {"and", "or", "by", "until", "anymore", "again", "now", "then", "yet", "too", "either", "already", "today"}
 # Words that, after a denial, say what was held instead: "never a people manager, but a director", "not a manager, only
 # a director", "not only an engineer but also a director" (#376).
 INSTEAD = {"but", "only", "just", "merely", "simply", "solely", "rather", "instead", "also"}
@@ -2075,13 +2085,52 @@ def _disowned(after: str) -> bool:
 HELD_ANYWAY = ADJECTIVAL | DESCRIPTORS | {
     "typical", "bad", "average", "ordinary", "usual", "normal", "regular", "traditional", "conventional", "classic",
     "standard", "worst", "perfect", "ideal", "model", "mere", "simple", "terrible", "poor", "lousy", "weak", "mediocre",
-    "boring", "stereotypical", "textbook", "archetypal", "last", "token", "everyday", "generic"}
+    "boring", "stereotypical", "textbook", "archetypal", "last", "token", "everyday", "generic",
+    # Words that disparage or describe how someone did a job, which a denial of them says was held: "not an absentee
+    # director", "never a remote director of firmware", "not an ivory-tower director" (#399).
+    "absentee", "absent", "distant", "remote", "ivory", "aloof", "detached", "micromanaging", "overbearing",
+    "domineering", "controlling", "strict", "harsh", "lenient", "toxic", "negligent", "incompetent", "ineffective",
+    "inexperienced", "unqualified", "reluctant", "accidental", "armchair", "figurehead", "titular", "nominal", "lazy",
+    "arrogant", "cold", "rigid", "soft", "tough", "demanding", "mean", "abusive", "dismissive", "passive",
+    "aggressive", "combative", "indifferent", "careless", "clueless", "heartless", "ruthless", "pushy", "bossy",
+    "grumpy", "moody", "petty", "vain", "autocratic", "authoritarian", "dictatorial", "tyrannical", "bureaucratic",
+    "unpopular", "unpleasant", "unfair", "unkind", "unhelpful", "unapproachable", "unavailable", "invisible",
+    "disengaged", "disorganized", "disorganised", "chaotic", "nervous", "anxious", "insecure", "pompous", "obnoxious",
+    "callous", "jealous", "selfish", "absentminded", "forgetful", "neglectful", "spineless", "hopeless", "useless",
+    "powerless", "fake", "pretend", "faux", "pseudo", "quasi", "wannabe", "self", "difficult", "hostile", "brutal",
+    "cruel", "sloppy", "lax", "slack", "timid", "shy", "indecisive", "erratic", "unreliable", "unresponsive",
+    "inattentive", "uninvolved", "uncaring", "overworked", "overwhelmed", "burned", "burnt", "occasional", "reactive",
+    "political", "stuffy", "starchy", "laissez", "dinosaur", "visible", "approachable", "fair", "kind", "caring",
+    "involved", "engaged", "present", "available", "responsive", "humble", "patient", "honest", "transparent",
+    "inclusive", "supportive"}
 
 
 def _held_after_all(after: str) -> bool:
-    """Whether what follows a denied title in its clause says it was held after all, at another time."""
+    """Whether what follows a denied title in its clause says it was held after all, at another time, or its sentence
+    goes on to say so after "but" or "though": "but I held the role", "but at Globex Automation", "but here" (#399)."""
     clause = re.split(r"[,;:.!?()\[\]—–]|\s[-‐‑]\s|\b(?:but|though|although|whereas)\b", after, maxsplit=1)[0]
-    return any(_bare(word) in HELD_AFTER_ALL for word in clause.split())
+    if any(_bare(word) in HELD_AFTER_ALL for word in clause.split()):
+        return True
+    contrast = re.search(r"\b(?:but|yet|though|although|however|instead)\b(.*)", re.split(r"[.!?]", after, maxsplit=1)[0],
+                         re.I)
+    if contrast is None:
+        return False
+    return bool(HELD_INSTEAD.search(contrast.group(1)) or HELD_ELSEWHERE.match(contrast.group(1)))
+
+
+# After a denied title and "but", words that say it was held anyway: "but I held the role", "in all but name" (#399).
+HELD_INSTEAD = re.compile(
+    r"\b(?:held|had|filled|performed|played|did|took|assumed|carried|occupied|kept|got)\s+(?:the\s+|that\s+|this\s+|its\s+|"
+    r"their\s+|his\s+|her\s+)?(?:same\s+|actual\s+|whole\s+)?(?:role|title|position|job|post|part|function|duties|seat|"
+    r"mantle|responsibilities|it)\b|\b(?:in\s+all\s+but\s+(?:name|title)|in\s+everything\s+but\s+name|in\s+practice|"
+    r"in\s+effect|de\s+facto|effectively|functionally|unofficially|informally|in\s+reality|for\s+all\s+intents|"
+    r"to\s+all\s+intents|acting\s+as|acted\s+as|served\s+as|was\s+one|was\s+it)\b", re.I)
+# After a denied title and "but", a place or time it was held at instead: "but at Globex Automation", "but here",
+# "but I was later", "but in 2021" (#399).
+HELD_ELSEWHERE = re.compile(
+    rf"\s*(?:,\s*)?(?:(?:i|it)\s+(?:was|became|did)\s+)?(?:only\s+|just\s+)?(?:at\s+(?:[A-Z]|another|a\s+different|the\s+next)|"
+    rf"in\s+(?:[A-Z]|{_YEAR}|the\s+next|another|my\s+next|a\s+later)|by\s+{_YEAR}|from\s+{_YEAR}|after\s+|before\s+|"
+    rf"since\b|until\b|here\b|there\b|later\b|then\b|now\b|afterwards?\b|elsewhere\b|eventually\b|soon\b|today\b)")
 
 
 def _others_counted(words: list[str]) -> bool:
