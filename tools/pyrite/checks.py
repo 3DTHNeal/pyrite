@@ -783,7 +783,8 @@ DOUBT = re.compile(
     r"|strangers?|slouch|gaps?|shortages?|(?:in|un)experienced?|unfamiliar(?:ity)?|greenhorns?"
     r"|doubt(?:s|ed|ing|ful)?|worr(?:y|ies|ied|ying)|(?:hard|tough|rough)\s+(?:time|going)"
     r"|forg(?:et|ets|etting|ot|otten)|regret(?:s|ted|ting)?|count(?:s|ed|ing)?\s+(?:how|the\s+(?:times|number|ways))"
-    r"|lying|liar)\b", re.I)
+    r"|lying|liar|tir(?:e|es|ed|ing)\s+of|weary|bored|(?:get|gets|getting|got|gotten|grow|grows|grew|grown|become|became)"
+    r"\s+tired)\b", re.I)
 # A word for difficulty that a negative governs, a few words on, before a claim: "No problem reproducing X", "Never had
 # an issue with X", "Not a challenge", "Not green in X" (#398). Only there: "I have not taken on the challenge of X"
 # names a topic, and "I have not worked on green energy" no praise. And a wait or an expectation you deny having: "I
@@ -798,6 +799,32 @@ PRAISED = re.compile(r"(?:\b(?:no|not|never|without)|n['’]t)\s+(?:(?:had|have|
 # "Never once let an X expire".
 DOUBT_AFTER = re.compile(r"\b(?:hard(?![\s-]+real)|difficult|tough|challenging|daunting|laps(?:e|es|ed|ing)"
                          r"|expir(?:e|es|ed|ing)|a\s+(?:problem|challenge|struggle|stretch|hurdle|worry))\b", re.I)
+# What a denied claim never did to you, after it in its clause, once a negative leads up to it: "No X audit has ever
+# stumped me", "Not one X audit got past me" (#423).
+BESTED_ME = re.compile(r"\b(?:stump(?:s|ed)?|beat(?:s|en)?|defeat(?:s|ed)?|trip(?:s|ped)\s+(?:me|us)\s+up|fool(?:s|ed)?"
+                       r"|faze[ds]?|daunt(?:s|ed)?|intimidat(?:es|ed)|scare[ds]?|thr(?:ew|own|ows)|best(?:s|ed)|elud(?:es|ed)"
+                       r"|overwhelm(?:s|ed)?|outsmart(?:s|ed)?|(?:get|gets|got|gotten|slip(?:s|ped)?|go(?:es)?|went|gone)"
+                       r"\s+(?:past|by|beyond)|(?:get|gets|got|gotten)\s+the\s+better\s+of)\s+(?:me|us)\b", re.I)
+# "My" after a negative of keeping, valuing or naming it, right before a denied claim: "I wouldn't trade my X", "I don't
+# take my X lightly", "I'd be remiss not to mention my X", "Without my X, I couldn't have ...". Each says it's yours
+# (#423). "I haven't finished my X" or "I haven't taken my X exam" doesn't, and isn't one.
+KEPT_MINE = re.compile(r"\b(?:without|trad(?:e|es|ed|ing)|swap(?:s|ped|ping)?|exchang(?:e|es|ed|ing)|sell(?:s|ing)?|sold"
+                       r"|give(?:s|n)?\s+up|gave\s+up|giving\s+up|part(?:ed|ing)?\s+with"
+                       r"|mention(?:s|ed|ing)?|underestimat(?:e|es|ed|ing)|undervalu(?:e|es|ed|ing)|downplay(?:s|ed|ing)?"
+                       r"|wast(?:e|es|ed|ing)|hid(?:e|es|ing|den)?|los(?:e|es|ing)|lost)\b"
+                       r"(?:\s+[\w'’]+)?\s+(?:my|our)\s+(?:[\w-]+\s+)?$", re.I)
+# Or after it, of taking it: "I don't take my X lightly", "I never took my X for granted".
+TAKEN_LIGHTLY = re.compile(r"\b(?:lightly|for\s+granted)\b", re.I)
+# A claim taken back after a negative, on others or on you, by a first person who has it: "Not everyone has X, but I
+# do", "Many candidates don't have X. I do.", "I never had X before, but now I do" (#423). And "I don't" after others
+# who lack it: "Others lack X; I don't." It reads on into the next sentence.
+ECHOED = re.compile(r"[^.!?\n]{0,80}?(?:[,;:—–]\s*|[.!?]\s+|\s)(?:(?:but|and|yet|while|whereas|though|although)\s+)?"
+                    r"(?:(?:now|today|already|still|certainly|definitely|actually)\s+)?(?:I|we)\s+"
+                    r"(?:(?:certainly|definitely|really|now|already|still|actually)\s+)?"
+                    r"(?:(do|did|does|have|had|am|was)|(don['’]t|do\s+not|didn['’]t|did\s+not))"
+                    r"(?:\s+(?:now|too|also|today|already|as\s+well))?\s*(?:[.!;,)]|$)", re.I)
+# A negative that's a lack, which "I don't" takes back: "Others lack X; I don't."
+LACKS = re.compile(r"\b(?:lack(?:s|ed|ing)?|miss(?:es|ed|ing)?|without)\b", re.I)
 # Where the clause after a denied claim ends: a question, as "Who hasn't X?" or "Isn't X what I did every week?", asks
 # the reader to agree (#398).
 QUESTION_END = re.compile(r"[.!?](?=\s|$)")
@@ -807,6 +834,10 @@ SENTENCE_BREAK = re.compile(r"[.!?]\s|\n")
 # twice whoever's speaking.
 DENIAL_CLAUSE = re.compile(r"[;,:()]|\s[-–]\s|—|\b(?:but|however|although|though|whereas|while|and|after|before|when|which|"
                            r"who|where|since|because|then)\b", re.I)
+# And after the claim, at "so" or "as" too, which start a clause there unless a word for difficulty follows: "I have
+# never worked under X so it would be a stretch" gives a reason, "never found X so hard" praises (#423).
+AFTER_CLAUSE = re.compile(rf"{DENIAL_CLAUSE.pattern}|\b(?:so|as)\b(?!\s+(?:hard|difficult|tough|challenging|daunting|much"
+                          r"|many|far|very|well|long|often|easy|easily)\b)", re.I)
 
 
 # A negative after a denied claim, in a clause about it with a subject of its own: "...an X audit I couldn't pass",
@@ -833,7 +864,8 @@ def _negatives(text: str, disclaimers: list[str], before: int = 0) -> int:
 
 def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | None:
     """Why a denied claim at text[start:end] is made after all, or None when it's denied: "fused" for a negative before
-    a negated word or a comparison, "twice" for two negatives, and "question" for a question with a negative in it.
+    a negated word or a comparison, "twice" for two negatives, "question" for a question with a negative in it, "mine"
+    for "my" after a negative of keeping it, and "echo" for a negative taken back, as in "..., but I do" (#423).
     The claim's words are read whole, since a pattern may end inside one, with the clause that leads up to them: a
     negative in a clause before it, as in "Without a budget, I have not ...", is about something else, and a question
     in a clause after it, as in "I have not done X, is that a problem?", asks about something else."""
@@ -846,25 +878,48 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
     clause = DENIAL_CLAUSE.split(before[opening[-1].end() if opening else 0:])[-1]
     if _negatives(clause + claim, disclaimers, len(clause)) >= 2 or PRAISED.search(clause):
         return "twice"
+    if KEPT_MINE.search(clause[-80:]):
+        return "mine"
     # Or one after it, of what you did to it: "I haven't met an X audit I couldn't pass" says you passed them all. Or a
-    # word for difficulty or a lapse: "Never found X hard", "Never let my X lapse".
-    after = DENIAL_CLAUSE.split(text[end:end + claims.DENIAL_WINDOW].split("\n", 1)[0])[0]
+    # word for difficulty or a lapse: "Never found X hard", "Never let my X lapse", or what it never did to you: "No X
+    # audit has ever stumped me". Read only to "so" or "as", which give a reason: "... so it would be a stretch".
+    window = text[end:end + claims.DENIAL_WINDOW]
+    line_after = window.split("\n", 1)[0]
+    after = AFTER_CLAUSE.split(line_after)[0]
     rest = SENTENCE_BREAK.split(after)[0]
-    if _negatives(clause, disclaimers) and (NEGATED_AFTER.search(rest) or DOUBT_AFTER.search(rest)):
+    negated = _negatives(clause, disclaimers)
+    if negated and (NEGATED_AFTER.search(rest) or DOUBT_AFTER.search(rest) or BESTED_ME.search(rest)):
         return "twice"
-    closing = QUESTION_END.search(after)
+    if negated and re.search(r"\b(?:my|our)\s+(?:[\w-]+\s+)?$", clause[-40:]) and TAKEN_LIGHTLY.search(rest):
+        return "mine"
+    echo = ECHOED.match(line_after) if negated else None
+    if echo and (echo.group(1) or LACKS.search(clause)):
+        return "echo"
+    closing = QUESTION_END.search(DENIAL_CLAUSE.split(line_after)[0])
     return "question" if closing and closing.group(0) == "?" else None
 
 
-def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str] | None = None) -> tuple[list[str], list[str]]:
+def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str] | None = None,
+            reported: list[str] | None = None) -> tuple[list[str], list[str]]:
     """The denials that deny, and an error for each that negates twice and so makes its claim: "No field failures went
     unreproduced" says every one was (#326), and so does "No field failures I could not reproduce" (#354), "I haven't
-    forgotten my X" and "Who hasn't X?" (#398). See _affirmed."""
+    forgotten my X" and "Who hasn't X?" (#398). See _affirmed. A sentence `reported` already, as claims.unsupported
+    reports one making a claim, isn't reported again (#423)."""
     errors, refused = [], set()
     for span in dict.fromkeys(disclaimed):
         why = None
         line = ""
         for found in re.finditer(re.escape(span) + r"\w*", text):
+            # Only where the sentence denies it: the same words claimed in another sentence are reported as a claim
+            # already, and a denial that reads twice there isn't this one (#423).
+            before = text[max(0, found.start() - claims.DENIAL_WINDOW):found.start()]
+            before = claims.SENTENCE.split(before)[-1]
+            after = claims.SENTENCE.split(text[found.start() + len(span):found.start() + len(span) + claims.DENIAL_WINDOW])[0]
+            if not claims.disclaimed(before, after, disclaimers or []):
+                continue
+            sentence = f"{before}{span}{after}".strip()[:140]
+            if reported and f"{label} makes an unsupported claim: {sentence!r}" in reported:
+                continue
             line = text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0].strip()
             why = _affirmed(text, found.start(), found.end(), disclaimers or [])
             if why:
@@ -876,6 +931,14 @@ def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str]
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. It's denied with two negatives, as in \"never "
                        "failed to\", \"none that weren't\", \"never had trouble\" or \"haven't forgotten\", and two negatives "
                        "affirm it. Deny it with one plain negative, as in \"I have not ...\", or leave it out.")
+        elif why == "mine":
+            message = (f"{label} makes an unsupported claim: {line[:140]!r}. \"My\" after a negative, as in \"I wouldn't "
+                       "trade my ...\", \"I don't take my ... lightly\" or \"without my ...\", says it's yours. Deny it with "
+                       "one plain negative, as in \"I have not ...\", or leave it out.")
+        elif why == "echo":
+            message = (f"{label} makes an unsupported claim: {line[:140]!r}. A negative taken back, as in \"Not everyone "
+                       "has ..., but I do\" or \"Others lack ...; I don't\", says you have it. Deny it with one plain "
+                       "negative, as in \"I have not ...\", or leave it out.")
         elif why == "question":
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. A question with a negative in it, as in \"Who "
                        "hasn't ...?\", asks the reader to agree, so it affirms it. Deny it with one plain negative, as in "
@@ -1037,7 +1100,7 @@ def check_text(
     # Unsupported claims, unless the sentence disclaims them before naming them.
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], disclaimer_patterns(guard), label)
     errors += unsupported
-    twice, disclaimed = denials(text, disclaimed, label, disclaimer_patterns(guard))
+    twice, disclaimed = denials(text, disclaimed, label, disclaimer_patterns(guard), unsupported)
     errors += [error for error in twice if error not in errors]
 
     if contact_line is None:
@@ -3799,8 +3862,9 @@ def signature_error(text: str, name: str, label: str) -> str | None:
     signed = signature(text)
     if signed is None or not name.strip() or signs_as(signed, name):
         return None
-    return (f"{label} signs off as {signed!r}, but your name is {name!r}. If that's your name from before you changed it, "
-            f"sign it '{name}'{ELSEWHERE}.")
+    # Your name isn't quoted, so the draft editor points only at the signature, not at the "# name" line too (#423).
+    return (f"{label} signs off as {signed!r}, but your name is {name}. If that's your name from before you changed it, "
+            f"sign it with your name as it is now{ELSEWHERE}.")
 
 
 def _company_named(company: str, vocab: set[str]) -> re.Pattern[str]:
@@ -3873,7 +3937,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
             errors.append(confidential("Brief", match, where))
 
     unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], disclaimer_patterns(guard), "Brief")
-    twice, disclaimed = denials(text, disclaimed, "Brief", disclaimer_patterns(guard))
+    twice, disclaimed = denials(text, disclaimed, "Brief", disclaimer_patterns(guard), unsupported)
     unsupported += twice
     errors += unsupported
 

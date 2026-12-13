@@ -1471,6 +1471,79 @@ class Denials(unittest.TestCase):
         errors, _ = resume_check("- Who hasn't reproduced field failures? I did it weekly.")
         self.assertTrue(any("question" in error for error in errors), errors)
 
+    # Each claims what facts.md lists as unsupported, with the negative on others, on losing the claim or on what it
+    # never did to you (#423).
+    NEGATIVE_ELSEWHERE = (
+        "Not everyone has ISO 26262 certification, but I do.",
+        "Many candidates don't have ISO 26262 certification. I do.",
+        "Others lack ISO 26262 certification; I don't.",
+        "Few engineers have safety certification, and I do too.",
+        "I never had ISO 26262 certification before, but now I do.",
+        "I wouldn't trade my ISO 26262 certification for anything.",
+        "Without my ISO 26262 certification, I couldn't have led the audit.",
+        "No ISO 26262 audit has ever stumped me.",
+        "Not one ISO 26262 audit got past me.",
+        "No ISO 26262 audit ever got the better of me.",
+        "I never tire of reproducing field failures in simulation.",
+        "I never got tired of reproducing field failures in simulation.",
+        "I'd be remiss not to mention my ISO 26262 certification.",
+        "I don't take my ISO 26262 certification lightly.",
+        "I would never give up my safety certification.",
+        "I never took my safety certification for granted.",
+        "Most teams don't use ISO 26262; we do.",
+    )
+    # One plain negative, followed by "so" or "as" and a word for difficulty about something else, denies (#423). So do
+    # negatives on others with a denial of your own, and a certification you're still working on.
+    PLAIN_DENIALS_WITH_DIFFICULTY = (
+        "I have never worked under ISO 26262 so it would be a stretch.",
+        "I have not worked under ISO 26262 so audits would be hard at first.",
+        "I have not reproduced field failures in simulation as the logs were too hard to get.",
+        "I never had safety certification so it was a problem in one bid.",
+        "I have not held a safety certification, since the exam is hard to schedule.",
+        "Many candidates have ISO 26262 certification; I don't.",
+        "Not every role needs ISO 26262 certification, and I don't have it.",
+        "Many candidates don't have ISO 26262 certification. I don't either.",
+        "I haven't finished my ISO 26262 certification.",
+        "I have not completed my safety certification yet.",
+        "I don't have my ISO 26262 certification yet.",
+        "No ISO 26262 audit has involved me.",
+        "I haven't taken my ISO 26262 exam yet.",
+        "I don't have ISO 26262 experience, but I will.",
+        "I didn't take the ISO 26262 course lightly.",
+        "I have not worked under ISO 26262, but I do know what it asks of firmware.",
+    )
+
+    def test_a_negative_on_others_or_on_losing_a_claim_makes_it(self):
+        for line in self.NEGATIVE_ELSEWHERE:
+            with self.subTest(line):
+                errors, _ = letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+                errors, _ = checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+                self.assertTrue(checks.explain(line, CFG["guard"])["blocked"], line)
+        for line in self.PLAIN_DENIALS_WITH_DIFFICULTY:
+            with self.subTest(line):
+                self.assertEqual(letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))[0], [])
+                self.assertEqual(checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE)[0], [])
+                self.assertFalse(checks.explain(line, CFG["guard"])["blocked"], line)
+
+    def test_a_claim_is_reported_once(self):
+        # The plain finding and the one saying why the denial makes the claim were both given for one line (#423).
+        for line in ("Never had an issue with ISO 26262 audits.", "Never had an issue reproducing field failures.",
+                     "I led ISO 26262 audits and I can't count how many field failures I reproduced in simulation."):
+            with self.subTest(line):
+                errors, _ = letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))
+                claimed = [error for error in errors if "unsupported claim" in error]
+                self.assertEqual(len(claimed), 1, claimed)
+                errors, _ = resume_check("- " + line)
+                claimed = [error for error in errors if "unsupported claim" in error]
+                self.assertEqual(len(claimed), 1, claimed)
+        # A denial elsewhere in the letter of what that line claims still denies, and isn't reported for the claim.
+        letter = LETTER.replace(CLOSING, "I have not worked under ISO 26262. Never had an issue with ISO 26262 audits. " + CLOSING)
+        errors, _ = letter_check(letter)
+        self.assertEqual([error for error in errors if "unsupported claim" in error],
+                         ["Cover letter makes an unsupported claim: 'Never had an issue with ISO 26262 audits.'"])
+
     def test_the_test_box_reads_a_double_negative_as_the_draft_does(self):
         # "Never had trouble" was a denial in the box and a claim in every draft (#398).
         guard = {"forbidden": [], "unsupported": ["Spark in production"], "disclaimers": ["\\bnever\\b", "\\bnot\\b"]}
@@ -1558,6 +1631,13 @@ class SignOff(unittest.TestCase):
                        "I shipped three robots.\n\nAlex Rivera\n\nPS: I will be in Boston next week."):
             with self.subTest(ending):
                 self.assertEqual(letter_check(self.signed(ending))[0], [])
+
+    def test_an_old_name_is_pointed_at_on_its_own_line(self):
+        # The finding quoted your name too, so the draft editor marked the "# Alex Rivera" line as well (#423).
+        letter = self.signed("Sincerely,\n\nDana Lee")
+        errors, _ = letter_check(letter)
+        marked = [mark["line"] for mark in checks.locate(letter, [e for e in errors if "signs off as" in e])]
+        self.assertEqual(marked, [letter.split("\n").index("Dana Lee") + 1])
 
     def test_prose_that_ends_in_a_comma_isnt_taken_for_a_closing(self):
         # A line of the body broken after a comma, or a last paragraph, is no sign-off.
