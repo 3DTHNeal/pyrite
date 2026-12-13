@@ -2019,7 +2019,7 @@ def _rescore_now(body: dict[str, Any]) -> dict[str, Any]:
 
 def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
     """Confirm a line of a blocked draft as honest (#417): it goes into facts.md under "Confirmed lines", where it lets
-    that exact line through the title, role, number and term checks. Only a line the check blocks for a title or a role
+    that exact line through the title and role checks, and no other. Only a line the check blocks for a title or a role
     now, in the draft on disk, can be confirmed, and the line written is the one read from the draft, never text the
     page sent. It lets drafts say more, so it needs a code, as approving a term does, and a stale page is refused."""
     if store.IS_EXAMPLE:

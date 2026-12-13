@@ -7,9 +7,10 @@ where you can read it, change it or take it off like any other line there.
 
 A confirmed line is no source. Its words, titles and numbers approve nothing anywhere else, so it's left out of the
 sources every check reads, as "Do not use" and "Unsupported" are. It only lets through a line of a draft that reads the
-same, character for character once markup and citations are out: that line skips the title, role, number and term
-checks, and nothing else. "Do not use" and "Unsupported" stay absolute, so a line that names either can't be confirmed,
-and a confirmed line that names one is still blocked for it.
+same, character for character once markup and citations are out: that line skips the title and role checks, and
+nothing else. Its numbers still need the fact bank, its terms a source and its citations a fact, and "Do not use" and
+"Unsupported" stay absolute, so a line that names either can't be confirmed, and a confirmed line that names one is
+still blocked for it.
 
 Adding a line lets drafts say more, so the dashboard asks for a code first, as approving a term does
 (confirm.loosening), and a run that finds one added while Claude wrote stops and says so.
@@ -24,8 +25,8 @@ TITLE = "Confirmed lines"
 # The section, at any heading level, as the assay finds "Do not use": its heading starts with these words.
 SECTION = re.compile(r"\W*confirmed[- ]lines?\b", re.I)
 EXPLAIN = ("<!-- Lines of drafts you confirmed as honest on the dashboard, when the fact check blocked them for a title "
-           "or a role. Each lets through only a draft line that reads exactly the same, numbers included, and approves "
-           "nothing else: not its titles, words or numbers anywhere else. Take a line off to block it again. -->")
+           "or a role. Each lets through only a draft line that reads exactly the same, past the title and role checks, and "
+           "approves nothing else: not its titles, words or numbers anywhere else. Take a line off to block it again. -->")
 # A resume line is a sentence or two. One this long was pasted, and is too long to read through before confirming it.
 MAX_LINE = 600
 BULLET = re.compile(r"^[-*+•][ \t]+")

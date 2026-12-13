@@ -329,8 +329,8 @@ UNCONFIRMED = " "
 
 
 def _unconfirmed(text: str, confirmed: frozenset[str]) -> str:
-    """A draft as written with each line you confirmed as honest blanked, for the checks a confirmation covers: titles,
-    roles, numbers and terms. Notes come out first, as they do when it prints, so a line split by one is read whole."""
+    """A draft as written with each line you confirmed as honest blanked, for the checks a confirmation covers: titles
+    and roles. Notes come out first, as they do when it prints, so a line split by one is read whole."""
     if not confirmed:
         return text
     return "\n".join(UNCONFIRMED if confirmations.key(row) in confirmed else row for row in COMMENT.sub("", text).split("\n"))
@@ -1000,7 +1000,8 @@ def check_text(
     own text, ids and all, for binding each number to the fact it cites; by default it's read from the workspace.
     terms_out, when given, gains each term a resume is blocked for as not in the sources, for the blocked words inbox.
     confirmed is the lines you confirmed as honest, as confirmed_lines() gives them and by default read from the
-    workspace: a line that reads the same skips the title, role, number and term checks, and no other (#417).
+    workspace: a line that reads the same skips the title and role checks, and no other (#417). Its numbers, terms and
+    citations, and "Do not use" and "Unsupported", are checked as on any line.
     claims_out, when given, gains each title and role finding, the ones a confirmation can cover."""
     errors, warnings = [], []
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -1060,17 +1061,13 @@ def check_text(
 
     # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
     body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
-    # And the lines you confirmed as honest, from the checks a confirmation covers, each left as a blank row (#417).
+    # And the lines you confirmed as honest, from the title and role checks, each left as a blank row (#417). Nothing
+    # else reads this: every other check reads the body.
     claimed_text = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(text.split("\n")))
     claimed = "\n".join(line for line in claimed_text.splitlines() if line.strip() != contact_line)
     # The role is the one thing that's meant to change. The company is too, but only where a letter greets and closes:
     # named anywhere else it can read as experience ("Built data pipelines on Acme"), so a resume names it only as the
     # sources do, and a letter is warned.
-    titled = body
-    # The rows the steps below keep in place are blanked in the body too, for the numbers and terms. If a step moved
-    # them, nothing is, which only leaves the line checked.
-    shown_rows, kept_rows = titled.split("\n"), claimed.split("\n")
-    blank_rows = ({i for i, row in enumerate(shown_rows) if row != kept_rows[i]} if len(shown_rows) == len(kept_rows) else set())
     body = _set_aside_title(body, title, kind)
     if kind == "letter":
         warnings += _company_in_body(body, company, label, vocabulary(sources), sources)
@@ -1124,13 +1121,10 @@ def check_text(
     # A denial is set aside from the claims check, but not its numbers: a misread denial would otherwise hide both the
     # claim and its number (#284). It may use only what the line under "Unsupported" it denies holds (#326).
     denied = [(span, set_aside_text(span, denials=False)) for span in dict.fromkeys(disclaimed)]
-    cited_kept = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(cited_text.split("\n")))
-    errors += binding_errors(cited_kept, label,
+    # A line you confirmed is held to its citations as any other is: a confirmation covers its title, not its numbers.
+    errors += binding_errors(cited_text, label,
                              fact_bank(cfg) if facts is None else confirmations.without(facts), contact_line, set_aside_text)
 
-    rows = body.split("\n")
-    if blank_rows and len(rows) == len(kept_rows):
-        body = "\n".join(UNCONFIRMED if i in blank_rows else row for i, row in enumerate(rows))
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
     # A fiscal year is a year, "FY2018" as "fiscal 2018", in the draft and in the sources, so its digits are read as a
@@ -5147,7 +5141,8 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         return said.get(name, [])
 
     def absolute(row: str) -> bool:
-        text = matchable(row)
+        # Read as it prints, as check_text reads it: a citation such as [#id] is no placeholder.
+        text = matchable(printed(row))
         for pattern in [*blocked, *guard.get("unsupported", [])]:
             try:
                 if re.search(pattern, text, re.I):

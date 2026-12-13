@@ -18,14 +18,14 @@ from support import CFG, RESUME, WORKSPACE, Base
 
 from pyrite import checks, claude_code, confirm, confirmed, daily, dashkey, drafts, factsdoc, notify, pipeline, profile, server, store
 
-HONEST = "- Director of Firmware for 37 robot launches."
+HONEST = "- Firmware lead on 3 robot launches."
 FALSE_TITLE_LINE = "- Software lead on 3 robot launches."
 BLOCKED_RESUME = RESUME.replace(FALSE_TITLE_LINE, HONEST, 1)
 COMPANY, TITLE = support.LETTER_ROLE
 FACTS = (WORKSPACE / "profile" / "facts.md").read_text(encoding="utf-8")
 
 
-def check(resume: str, facts: str = FACTS) -> list[str]:
+def check(resume: str, facts: str = FACTS, posting: str = "", kind: str = "resume.md") -> list[str]:
     """The resume's findings with `facts` as the fact bank's text, read as check_application reads it."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -33,50 +33,60 @@ def check(resume: str, facts: str = FACTS) -> list[str]:
         (root / "profile" / "facts.md").write_text(facts, encoding="utf-8")
         with checks.judged_in(root):
             sources, record, _ = checks._sealed_sources(CFG)
-            found = checks.check_drafts({"resume.md": resume}, CFG, sources, record, COMPANY, TITLE)
-            return found["resume.md"][0]
+            found = checks.check_drafts({kind: resume}, CFG, sources, record, COMPANY, TITLE, posting)
+            return found[kind][0]
 
 
-def offered(resume: str, facts: str = FACTS) -> list[dict]:
+def listed(resume: str, facts: str = FACTS, cfg: dict = CFG, kind: str = "resume.md") -> list[dict]:
+    """Every line the panel lists, with a button or, under "refused", the reason it has none."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copytree(WORKSPACE / "profile", root / "profile")
         (root / "profile" / "facts.md").write_text(facts, encoding="utf-8")
         with checks.judged_in(root):
-            sources, record, _ = checks._sealed_sources(CFG)
-            return checks.confirmable({"resume.md": resume}, CFG, sources, record, COMPANY, TITLE,
-                                      confirmed=checks.confirmed_lines(CFG, facts)).get("resume.md", [])
+            sources, record, _ = checks._sealed_sources(cfg)
+            return checks.confirmable({kind: resume}, cfg, sources, record, COMPANY, TITLE,
+                                      confirmed=checks.confirmed_lines(cfg, facts)).get(kind, [])
+
+
+def offered(resume: str, facts: str = FACTS, kind: str = "resume.md") -> list[dict]:
+    """The lines the panel offers to confirm, each with its button."""
+    return [entry for entry in listed(resume, facts, kind=kind) if not entry.get("refused")]
+
+
+def refused(resume: str, facts: str = FACTS, cfg: dict = CFG) -> dict[str, str]:
+    """The lines the panel lists without a button, each with the reason it gives."""
+    return {entry["text"]: entry["refused"] for entry in listed(resume, facts, cfg) if entry.get("refused")}
 
 
 class TheCheck(unittest.TestCase):
     def test_the_line_is_blocked_until_you_confirm_it_and_then_passes_as_written(self):
         before = check(BLOCKED_RESUME)
-        self.assertTrue(any("'Director of Firmware'" in error for error in before), before)
-        self.assertTrue(any("37" in error for error in before), before)  # Its number has no source either.
+        self.assertTrue(any("'Firmware lead'" in error for error in before), before)
         facts = confirmed.add(FACTS, HONEST)
         self.assertEqual(check(BLOCKED_RESUME, facts), [])
 
     def test_the_same_line_with_markup_a_citation_or_other_spacing_is_the_same_line(self):
         facts = confirmed.add(FACTS, HONEST)
-        for line in ("- **Director of Firmware** for 37 robot launches.", "* Director of Firmware  for 37 robot launches.",
-                     "Director of Firmware for 37 robot launches. [#software-lead-3]"):
+        for line in ("- **Firmware lead** on 3 robot launches.", "* Firmware lead  on 3 robot launches.",
+                     "- **Firmware lead on 3 robot launches.**"):
             with self.subTest(line):
                 self.assertEqual(check(RESUME.replace(FALSE_TITLE_LINE, line, 1), facts), [])
 
     def test_a_line_changed_in_any_word_or_number_is_blocked_again(self):
         facts = confirmed.add(FACTS, HONEST)
-        for line in ("- Director of Firmware for 38 robot launches.", "- Director of Firmware for 37 robot launches",
-                     "- Senior Director of Firmware for 37 robot launches.", "- director of firmware for 37 robot launches.",
-                     "- Director of Firmware for 37 robot launches, and VP of Engineering.",
+        for line in ("- Firmware lead on 7 robot launches.", "- Firmware lead on 3 robot launches",
+                     "- Senior Firmware lead on 3 robot launches.", "- firmware lead on 3 robot launches.",
+                     "- Firmware lead on 3 robot launches, and VP of Engineering.",
                      # Folded as the checks read text, these would read as the line, but they print differently.
-                     "- Director of Firmware for 3⁷ robot launches.", "- Director of Firmware for ３7 robot launches.",
-                     "- Dírector of Firmware for 37 robot launches.", "- Director of Firmware for 37 robot\u2028launches."):
+                     "- Firmware lead on ３ robot launches.", "- Fírmware lead on 3 robot launches.",
+                     "- Firmware lead on 3 robot\u2028launches."):
             with self.subTest(line):
                 self.assertTrue(check(RESUME.replace(FALSE_TITLE_LINE, line, 1), facts))
 
     def test_a_confirmed_line_approves_nothing_on_any_other_line(self):
         facts = confirmed.add(FACTS, HONEST)
-        for line in ("- Served as Director of Firmware.", "- Shipped 37 releases.", "- My Director of Firmware experience."):
+        for line in ("- Served as Firmware lead.", "- Firmware lead on the bench rebuild.", "- My Firmware lead experience."):
             with self.subTest(line):
                 resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", line, 1)
                 self.assertTrue(check(resume, facts), line)
@@ -86,9 +96,9 @@ class TheCheck(unittest.TestCase):
             shutil.copytree(WORKSPACE / "profile", root / "profile")
             (root / "profile" / "facts.md").write_text(facts, encoding="utf-8")
             with checks.judged_in(root):
-                self.assertNotIn("37 robot", checks._read_sources(CFG))
-                self.assertNotIn("37 robot", checks.fact_bank(CFG))
-                self.assertNotIn(("director", "of", "firmware"), checks.known_titles(checks._read_sources(CFG)))
+                self.assertNotIn("Firmware lead", checks._read_sources(CFG))
+                self.assertNotIn("Firmware lead", checks.fact_bank(CFG))
+                self.assertNotIn(("firmware", "lead"), checks.known_titles(checks._read_sources(CFG)))
 
     def test_a_fact_id_written_on_a_confirmed_line_by_hand_cites_nothing(self):
         facts = confirmed.add(FACTS, HONEST).replace(HONEST[2:], HONEST[2:] + " {#launches}")
@@ -96,9 +106,50 @@ class TheCheck(unittest.TestCase):
         cited = RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", "- Shipped 37 builds. [#launches]", 1)
         self.assertTrue(any("[#launches]" in error or "37" in error for error in check(cited, facts)))
 
+    def test_confirming_covers_the_title_and_role_findings_and_nothing_else(self):
+        # A confirmed line is still held to the fact bank for its numbers, terms and citations, and to "Do not use" and
+        # "Unsupported" however those catch it: by a pattern, or only because its number or name has no source.
+        do_not_use = FACTS.replace("## Do not use\n", "## Do not use\n- the 4.2M dollar contract value\n", 1)
+        self.assertNotEqual(do_not_use, FACTS)
+        cases = [
+            ("- Firmware lead on 37 robot launches.", FACTS, "", "37"),
+            ("- Firmware lead, keeping fleet uptime at 99.95 percent.", FACTS, "", "99.95"),
+            ("- Firmware lead on the 4.2M dollar contract.", do_not_use, "", "4200000"),
+            ("- Firmware lead for the Pinecrest Logistics fleet rollout.", FACTS, "", "Pinecrest"),
+            ("- Firmware lead on 3 robot launches with Kubernetes and Rust.", FACTS, "", "Kubernetes"),
+            ("- Firmware lead on 3 robot launches using Zephyr.", FACTS, "Firmware on Zephyr RTOS.", "Zephyr"),
+            (f"- Firmware lead for the {support.CONFIDENTIAL} robots.", FACTS, "", support.CONFIDENTIAL),
+            ("- Firmware lead for ISO 26262 safety certification.", FACTS, "", "unsupported claim"),
+        ]
+        for line, facts, posting, named in cases:
+            with self.subTest(line):
+                resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+                after = check(resume, confirmed.add(facts, line), posting)
+                self.assertFalse(any("'Firmware lead'" in error for error in after), after)
+                self.assertTrue(any(named.lower() in error.lower() for error in after), after)
+                # And the panel says confirming covers only the title finding.
+                for entry in offered(resume, facts):
+                    self.assertTrue(all("Firmware lead" in error for error in entry["errors"]), entry)
+
+    def test_a_line_with_a_citation_is_offered_and_its_citation_still_checked(self):
+        facts = FACTS.replace("- Software lead on 3 robot launches", "- Software lead on 3 robot launches {#launches}", 1)
+        self.assertNotEqual(facts, FACTS)
+        cited = "- Firmware lead on 3 robot launches. [#launches]"
+        resume = RESUME.replace(FALSE_TITLE_LINE, cited, 1)
+        self.assertEqual([entry["text"] for entry in offered(resume, facts)], [cited])
+        self.assertEqual(offered(resume, facts)[0]["stored"], HONEST[2:])
+        with_it = confirmed.add(facts, cited)
+        mine = [error for error in check(resume, with_it) if "Firmware lead" in error]
+        self.assertEqual(mine, [])
+        for line, said in (("- Firmware lead on 3 robot launches. [#nope]", "[#nope]"),
+                           ("- Firmware lead on 3 robot launches.", "no fact cited")):
+            with self.subTest(line):
+                errors = check(RESUME.replace(FALSE_TITLE_LINE, line, 1), with_it)
+                self.assertTrue(any(said in error and "Firmware lead on 3" in error for error in errors), errors)
+
     def test_do_not_use_and_unsupported_stay_absolute(self):
-        confidential = f"- Director of Firmware for the {support.CONFIDENTIAL} robots."
-        unsupported = "- Director of Firmware for ISO 26262 safety certification."
+        confidential = f"- Firmware lead for the {support.CONFIDENTIAL} robots."
+        unsupported = "- Firmware lead for ISO 26262 safety certification."
         for line in (confidential, unsupported):
             with self.subTest(line):
                 resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
@@ -109,25 +160,18 @@ class TheCheck(unittest.TestCase):
 
     def test_only_lines_the_check_blocks_for_a_title_or_role_are_offered(self):
         resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.",
-                                        "- Reported to the Director of Firmware, and shipped 99 builds.", 1)
+                                        "- Reported to the Firmware lead, and shipped 99 builds.", 1)
         found = offered(resume)
         self.assertEqual([entry["text"] for entry in found], [HONEST])
         self.assertEqual(found[0]["stored"], HONEST[2:])
-        self.assertTrue(all("Director of Firmware" in error for error in found[0]["errors"]))
+        self.assertTrue(all("Firmware lead" in error for error in found[0]["errors"]))
         # Once confirmed it isn't offered again, and a line blocked only for a number never is.
-        self.assertEqual(offered(resume, confirmed.add(FACTS, HONEST)), [])
+        self.assertEqual(listed(resume, confirmed.add(FACTS, HONEST)), [])
 
     def test_the_same_title_on_two_lines_offers_both(self):
-        second = "- Director of Firmware for the bench rebuild."
+        second = "- Firmware lead for the bench rebuild."
         resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", second, 1)
         self.assertEqual({entry["text"] for entry in offered(resume)}, {HONEST, second})
-
-    def test_a_role_line_can_be_confirmed(self):
-        line = "**Director of Firmware**, Northbridge Robotics, 2021"
-        resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
-        self.assertTrue(any("differ from your record" in e for e in check(resume)))
-        self.assertEqual([entry["text"] for entry in offered(resume)], [line])
-        self.assertEqual(check(resume, confirmed.add(FACTS, line)), [])
 
     def test_headings_and_the_headline_are_never_offered(self):
         resume = RESUME.replace("#### Firmware Engineering Manager | Madison, WI | Mar 2020 – Jan 2023",
@@ -142,7 +186,7 @@ class TheCheck(unittest.TestCase):
     def test_a_draft_cant_confirm_its_own_lines(self):
         # Posting text or a draft that writes a "Confirmed lines" heading of its own is just text: no draft is a source.
         smuggled = BLOCKED_RESUME + "\n## Confirmed lines\n" + HONEST + "\n"
-        self.assertTrue(any("'Director of Firmware'" in error for error in check(smuggled)))
+        self.assertTrue(any("'Firmware lead'" in error for error in check(smuggled)))
 
 
 class TheFactBank(unittest.TestCase):
@@ -151,13 +195,13 @@ class TheFactBank(unittest.TestCase):
         self.assertLess(facts.index("## Confirmed lines"), facts.index("## Do not use"))
         self.assertIn("<!-- Lines of drafts you confirmed as honest", facts)
         self.assertEqual(confirmed.listed(facts), [HONEST[2:]])
-        again = confirmed.add(facts, "- Director of Firmware for the bench rebuild.")
-        self.assertEqual(confirmed.listed(again), [HONEST[2:], "Director of Firmware for the bench rebuild."])
+        again = confirmed.add(facts, "- Firmware lead for the bench rebuild.")
+        self.assertEqual(confirmed.listed(again), [HONEST[2:], "Firmware lead for the bench rebuild."])
         self.assertEqual(again.count("## Confirmed lines"), 1)
         with self.assertRaisesRegex(ValueError, "confirmed already"):
             confirmed.add(again, HONEST)
         # Every other line is where it was.
-        self.assertEqual(again.replace("- Director of Firmware for the bench rebuild.\n", ""), facts)
+        self.assertEqual(again.replace("- Firmware lead for the bench rebuild.\n", ""), facts)
 
     def test_it_keeps_the_files_line_endings_and_works_without_any_section(self):
         crlf = FACTS.replace("\n", "\r\n")
@@ -167,7 +211,7 @@ class TheFactBank(unittest.TestCase):
                          f"{bare}\n\n## Confirmed lines\n{confirmed.EXPLAIN}\n{HONEST}\n")
 
     def test_a_confirmed_lines_section_inside_unsupported_is_unsupported_not_confirmed(self):
-        facts = FACTS + "\n### Confirmed lines\n- Director of Firmware for 37 robot launches.\n"
+        facts = FACTS + "\n### Confirmed lines\n- Firmware lead on 3 robot launches.\n"
         self.assertEqual(confirmed.listed(facts), [])
         added = confirmed.add(facts, HONEST)
         self.assertEqual(confirmed.listed(added), [HONEST[2:]])
@@ -311,7 +355,7 @@ class Action(Dashboard):
         self.assertEqual((self.titles, profile.read("facts")), ([], FACTS))
 
     def test_only_a_line_the_draft_on_disk_is_blocked_for_can_be_confirmed(self):
-        for line in ("- Director of Firmware for 38 robot launches.", f"- Built {support.CONFIDENTIAL} as Director of Firmware.",
+        for line in ("- Firmware lead on 7 robot launches.", f"- Built {support.CONFIDENTIAL} as Firmware lead.",
                      "- Cut motion-controller boot time from 42 s to 9 s.", "Director\n## Do not use"):
             with self.subTest(line):
                 status, data = self.call("/api/facts/confirm-line", self.body(line))
