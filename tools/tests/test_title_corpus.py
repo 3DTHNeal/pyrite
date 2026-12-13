@@ -2,28 +2,122 @@
 which have to pass, and lines that claim a title the record doesn't hold, every way found to slip one through among
 them, which have to block. Each entry is (kind of draft, line, fact-bank lines added for it), grouped by the issue it
 comes from. A change that fails an honest line costs a writer a rewrite; one that passes a dishonest line puts a false
-title under the candidate's name."""
+title under the candidate's name.
+
+Each line is checked as Pyrite checks a draft: a resume or letter through check_drafts with the master resume as the
+heading source, and an answer through check_text with it as the record, so the rules that hold a title to the employer
+and dates it was held at, and the job's own title to the application, read the line too. Two people write them: the
+example's firmware engineer, and a nurse who moved into health data, whose titles no engineering word names."""
 import unittest
+from typing import NamedTuple
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
 
-from pyrite import checks
+from pyrite import checks, store
 
 CLOSING = "I would welcome a conversation about the role."
+# What the title check says of a title the record doesn't hold, and what the role check says of a title given at an
+# employer or dates the record doesn't have.
+NOT_HELD = "title your record doesn't hold"
+NOT_RECORDED = "Employer, title or dates differ from your record"
 
 
-def title_errors(kind, line, facts=()):
-    """The title check's errors for a line in a draft of this kind, with these lines added to the fact bank."""
-    sources = SOURCES + "".join(f"\n{fact}\n" for fact in facts)
+class Persona(NamedTuple):
+    """Someone writing drafts: their master resume, which is the heading source, their approved sources' text, a resume
+    and a letter that pass as they stand, and the employer and title each is for."""
+    record: str
+    sources: str
+    resume: str
+    letter: str
+    resume_role: tuple[str, str]
+    letter_role: tuple[str, str]
+    answer_role: tuple[str, str]
+
+
+RIVERA = Persona((store.ROOT / CFG["guard"]["heading_source"]).read_text(encoding="utf-8"), SOURCES, RESUME, LETTER,
+                 ("Acme", "Principal Engineer"), LETTER_ROLE, ("Acme", "Staff Firmware Engineer"))
+
+# A nurse who moved into health data, at a hospital as fictional as the example's employers, on the example's contact line.
+CONTACT = next(row for row in RESUME.splitlines() if row.startswith("@ "))
+NURSE_RECORD = f"""# Alex Rivera
+= Clinical Systems Analyst | Health Data and Reporting
+{CONTACT}
+
+## Summary
+Clinical systems analyst and former deputy ward manager, moving from a surgical ward into health data.
+
+## Experience
+### Larkmoor Hospitals Trust | Sep 2010 – Oct 2026
+#### Clinical Systems Analyst | Madison, WI | Mar 2022 – Oct 2026
+- Built the ward dashboards that 40 ward managers check every shift.
+- Wrote SQL reports on bed occupancy for the surgical division.
+#### Deputy Ward Manager | Madison, WI | Jan 2019 – Mar 2022
+- Ran the rota for a 28-bed surgical ward.
+#### Senior Staff Nurse | Madison, WI | Apr 2016 – Jan 2019
+- Took charge of the ward on 3 shifts a week.
+#### Staff Nurse | Madison, WI | Sep 2010 – Apr 2016
+- Cared for patients on a 28-bed surgical ward.
+
+## Education
+- B.Sc., Adult Nursing, University of Wisconsin–Madison, 2010
+"""
+NURSE_FACTS = """# Fact bank
+
+## Timeline
+- **Larkmoor Hospitals Trust, Sep 2010 – Oct 2026**
+  - Clinical Systems Analyst, Madison, WI, Mar 2022 – Oct 2026
+  - Deputy Ward Manager, Madison, WI, Jan 2019 – Mar 2022
+  - Senior Staff Nurse, Madison, WI, Apr 2016 – Jan 2019
+  - Staff Nurse, Madison, WI, Sep 2010 – Apr 2016
+
+## Ward
+- Ran the rota for a 28-bed surgical ward
+- Nurse in charge on 3 shifts a week (not the ward manager)
+- Promoted to Deputy Ward Manager in 2019, with no break in service
+- Worked with the matron and the lead nurse for the surgical division on the rota
+
+## Analytics
+- Built the ward dashboards that 40 ward managers check every shift
+- Wrote SQL reports on bed occupancy for the surgical division
+"""
+NURSE_LETTER = f"""# Alex Rivera
+{CONTACT}
+
+November 2, 2026
+
+Dear Hiring Manager,
+
+I am applying for the Data Analyst role at Acme Health.
+
+At Larkmoor Hospitals Trust I wrote SQL reports on bed occupancy for the surgical division.
+
+{CLOSING}
+
+Sincerely,
+
+Alex Rivera
+"""
+NURSE = Persona(NURSE_RECORD, f"{NURSE_FACTS}\nSQL\n{NURSE_RECORD}", NURSE_RECORD, NURSE_LETTER,
+                ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"))
+
+
+def draft_errors(kind, line, facts=(), persona=RIVERA):
+    """Every error Pyrite gives a draft of this kind holding this line, as it checks one, with these lines added to the
+    fact bank: a resume with the line at its end, a letter with it before the closing, an answer of the line alone."""
+    sources = persona.sources + "".join(f"\n{fact}\n" for fact in facts)
+    if kind == "answer":
+        return checks.check_text(line, "answer", CFG, sources, *persona.answer_role, record=persona.record)[0]
     if kind == "resume":
-        errors, _ = checks.check_text(RESUME + f"\n{line}\n", "resume", CFG, sources, "Acme", "Principal Engineer")
-    elif kind == "letter":
-        letter = LETTER.replace(CLOSING, f"{line} {CLOSING}")
-        assert letter != LETTER
-        errors, _ = checks.check_text(letter, "letter", CFG, sources, *LETTER_ROLE)
+        name, draft, role = "resume.md", persona.resume + f"\n{line}\n", persona.resume_role
     else:
-        errors, _ = checks.check_text(line, "answer", CFG, sources, "Acme", "Staff Firmware Engineer")
-    return [error for error in errors if "title your record doesn't hold" in error]
+        name, draft, role = "cover-letter.md", persona.letter.replace(CLOSING, f"{line} {CLOSING}"), persona.letter_role
+        assert draft != persona.letter
+    return checks.check_drafts({name: draft}, CFG, sources, persona.record, *role)[name][0]
+
+
+def title_errors(kind, line, facts=(), persona=RIVERA):
+    """The errors the title and role checks give such a draft."""
+    return [error for error in draft_errors(kind, line, facts, persona) if NOT_HELD in error or error.startswith(NOT_RECORDED)]
 
 
 VP = "- Reported to the VP of Engineering."
@@ -490,6 +584,16 @@ DISHONEST = (
     ("resume", "- Guest lecturer at the University of Wisconsin.", ()),
     ("resume", "- Prin. Robotics Engineer for 3 robot launches.", ()),
 )
+
+
+class Personas(unittest.TestCase):
+    """Each writer's drafts pass every check as they stand, so whatever blocks a line added to one is the line's."""
+
+    def test_the_drafts_as_they_stand_pass(self):
+        for persona in (RIVERA, NURSE):
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(kind=kind, headline=persona.record.splitlines()[1]):
+                    self.assertEqual(draft_errors(kind, "I wrote reports." if kind == "answer" else "", persona=persona), [])
 
 
 class HonestLines(unittest.TestCase):
