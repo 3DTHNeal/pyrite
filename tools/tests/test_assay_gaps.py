@@ -825,6 +825,64 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
 
+    # Principal Firmware Engineer is held for under 4 years, Senior Firmware Engineer from Jun 2017 to Mar 2020 and
+    # Firmware Engineering Manager from Mar 2020 to Jan 2023: a length before the title, two roles in a sentence, and the
+    # date forms of #402.
+    YET_MORE_WRONG_DATES = (
+        "7 years as Principal Firmware Engineer taught me to plan.",
+        "My 7 years as Principal Firmware Engineer taught me to plan.",
+        "After 7 years as Principal Firmware Engineer, I know launches.",
+        "I bring 7 years of experience as Principal Firmware Engineer.",
+        "A Principal Firmware Engineer of seven years, I know launches.",
+        "Seven-year Principal Firmware Engineer with launch experience.",
+        "I was Senior Firmware Engineer from 2017 to 2023 and Firmware Engineering Manager from 2023 to 2026.",
+        "I was Senior Firmware Engineer for 7 years and later Firmware Engineering Manager for 6 years.",
+        "I was Senior Firmware Engineer until 2023 and Firmware Engineering Manager until 2026.",
+        "I was Senior Firmware Engineer until 2023 and Senior Firmware Engineer until 2023 and Senior Firmware Engineer until 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics into 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics well into 2023.",
+        "I stayed Senior Firmware Engineer at Northbridge Robotics into 2023.",
+        "I was Principal Firmware Engineer at Northbridge Robotics from 2017 and led 3 robot launches.",
+        "In fiscal 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "In FY2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "In FY 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "In FY17 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "- Senior Firmware Engineer into 2023.",
+    )
+    YET_MORE_RIGHT_DATES = (
+        "3 years as Principal Firmware Engineer taught me to plan.",
+        "After nearly four years as Principal Firmware Engineer, I know launches.",
+        "I bring 7 years of experience, most recently as Principal Firmware Engineer.",
+        "I was Senior Firmware Engineer from 2017 to 2020 and Firmware Engineering Manager from 2020 to 2023.",
+        "I was Senior Firmware Engineer until 2020 and Firmware Engineering Manager until 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics into 2020.",
+        "I was Principal Firmware Engineer at Northbridge Robotics from 2023 and led 3 robot launches.",
+        "In fiscal 2023 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "As Principal Firmware Engineer, I planned a 7-year roadmap.",
+        "I was Senior Firmware Engineer and then Firmware Engineering Manager at Northbridge Robotics from 2017 to 2023.",
+        "I was Embedded Software Engineer until 2017, and in 2023, Principal Firmware Engineer.",
+        "I worked as Senior Firmware Engineer from Jun 2017 to Mar 2020, then as Firmware Engineering Manager until Jan 2023.",
+        "Embedded Software Engineer at Lakeshore Instruments for five years, then Senior Firmware Engineer at Northbridge Robotics.",
+    )
+
+    def test_role_lengths_and_dates_in_prose_are_held_to_the_record(self):
+        for line in self.YET_MORE_WRONG_DATES:
+            with self.subTest(line):
+                for errors in (self.resume_errors(line), self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.YET_MORE_RIGHT_DATES:
+            with self.subTest(line):
+                self.assertEqual(self.resume_errors(line), [])
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+        # FY2018 is a year, and 2018 is in no fact, so a letter can't hide it as a fiscal year.
+        errors = self.letter_errors("In FY2018 I led 3 robot launches.")
+        self.assertTrue(errors, errors)
+        # One the sources give approves it.
+        errors, _ = checks.check_text(LETTER.replace(CLOSING, "In FY2018 I led 3 robot launches. " + CLOSING), "letter",
+                                      CFG, SOURCES + "\n- In FY2018 I led 3 robot launches.\n", *LETTER_ROLE)
+        self.assertFalse([error for error in errors if "2018" in error], errors)
+
     def answer_errors(self, line):
         return checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)[0]
 
@@ -1016,6 +1074,130 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
 
+    # The job's title framed as the application, with the clause going on to say it's held (#400).
+    APPLYING_BUT_HELD = (
+        "I am applying for the Principal Robotics Software Engineer role, which I held at Northbridge Robotics for three years.",
+        "I am applying for the Principal Robotics Software Engineer role, which I held at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, my current title.",
+        "I am applying for the Principal Robotics Software Engineer role, the same title I've had since 2023.",
+        "I'm applying for the Principal Robotics Software Engineer role I already hold at Northbridge Robotics.",
+        "I'd like to join Acme as Principal Robotics Software Engineer, the title I hold today.",
+        "The Principal Robotics Software Engineer role is my current role.",
+        "Your Principal Robotics Software Engineer role matches mine at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, a title I have held before.",
+    )
+    # And as the application, with something you did at an employer in a clause of its own.
+    APPLYING_BESIDE_A_ROLE = (
+        "In the Principal Robotics Software Engineer role, I would build on the bench I built at Northbridge Robotics.",
+        "As Principal Robotics Software Engineer, I would build on the bench I built at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, which matches my work at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, which I had hoped to see open.",
+        "The Principal Robotics Software Engineer role I had in mind builds robots.",
+        "I am applying for the Principal Robotics Software Engineer role, building on my current role at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role because it builds on the role I held at Northbridge Robotics.",
+    )
+
+    def test_the_jobs_title_is_no_application_when_the_clause_says_its_held(self):
+        for line in self.APPLYING_BUT_HELD:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.APPLYING_BESIDE_A_ROLE + self.JOB_TITLE_APPLIED:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+        # A title the job's title is held at an employer on record in the same clause is still a claim.
+        for line in ("In the Principal Robotics Software Engineer role at Northbridge Robotics, I built the bench.",
+                     "In the Principal Robotics Software Engineer role, I built the bench at Northbridge Robotics."):
+            with self.subTest(line):
+                errors = self.letter_errors(line)
+                self.assertTrue(any("differ from your record" in error for error in errors), errors)
+
+    # A title before "experience", after "my" or "years of", or opening a resume's bullet, claims it (#400).
+    TITLE_EXPERIENCE = (
+        ("letter", "My Principal Robotics Software Engineer experience makes me a fit."),
+        ("letter", "I bring years of Principal Robotics Software Engineer experience."),
+        ("letter", "My VP of Engineering experience makes me a fit."),
+        ("letter", "My Director of Firmware experience makes me a fit."),
+        ("answer", "My Principal Robotics Software Engineer experience makes me a fit."),
+        ("answer", "I bring years of Principal Robotics Software Engineer experience."),
+        ("resume", "- 6 years of Principal Robotics Software Engineer experience."),
+        ("resume", "- Engineering director experience on 3 robot launches."),
+        ("resume", "- 6 years of VP of Engineering experience."),
+    )
+    TITLE_EXPERIENCE_RIGHT = (
+        ("letter", "My Principal Firmware Engineer experience makes me a fit."),
+        ("letter", "My firmware experience makes me a fit."),
+        ("letter", "My Northbridge Robotics experience makes me a fit."),
+        ("resume", "- Firmware Engineering Manager experience on 3 robot launches."),
+        ("answer", "My motor-control experience fits the Principal Robotics Software Engineer role."),
+    )
+
+    def test_a_title_before_experience_is_a_claim(self):
+        for kind, line in self.TITLE_EXPERIENCE + self.TITLE_EXPERIENCE_RIGHT:
+            with self.subTest(line, kind=kind):
+                if kind == "letter":
+                    errors = self.letter_errors(line)
+                elif kind == "answer":
+                    errors = self.answer_errors(line)
+                else:
+                    errors = resume_check(line, title=LETTER_ROLE[1], company=LETTER_ROLE[0])[0]
+                if (kind, line) in self.TITLE_EXPERIENCE:
+                    self.assertTrue(any("doesn't hold" in error for error in errors), errors)
+                else:
+                    self.assertEqual(errors, [])
+
+    def test_the_new_readings_of_a_long_line_take_linear_time(self):
+        # #398, #400, #401 and #402 read a few words around each title, employer and claim, so a 285,000-character line
+        # still costs a few seconds.
+        import time
+        company, title = LETTER_ROLE
+        units = ["Principal Robotics Software Engineer role, which I held and ",
+                 "My VP of Engineering experience and my ",
+                 "Globex Automation, where I was Senior Firmware Engineer, and ",
+                 "7 years as Principal Firmware Engineer and Senior Firmware Engineer into 2023 and ",
+                 "I can't count how many field failures I reproduced and ",
+                 "Who hasn't reproduced field failures and "]
+        for unit in units:
+            line = unit * (285_000 // len(unit))
+            with self.subTest(unit):
+                start = time.monotonic()
+                checks.check_text(line, "answer", CFG, SOURCES, company, title, record=MASTER)
+                checks.check_text(RESUME + f"\n- {line}\n", "resume", CFG, SOURCES, company, title)
+                self.assertLess(time.monotonic() - start, 15)
+
+    # The employer as the subject before a relative clause, or before "had me as" (#401).
+    EMPLOYER_BEFORE_CLAUSE = (
+        "Acme Robotics, where I was Senior Firmware Engineer, taught me CAN.",
+        "Acme Robotics had me as its Senior Firmware Engineer for three years.",
+        "Globex Automation, where I worked as Senior Firmware Engineer, taught me CAN.",
+        "Globex Automation (where I was Senior Firmware Engineer) taught me CAN.",
+        "Globex Automation had me as Senior Firmware Engineer.",
+        "Globex Automation, where I served as Senior Firmware Engineer from 2017 to 2020, taught me CAN.",
+    )
+    EMPLOYER_BEFORE_CLAUSE_RIGHT = (
+        "Northbridge Robotics, where I was Senior Firmware Engineer, taught me CAN.",
+        "Northbridge Robotics had me as its Senior Firmware Engineer for three years.",
+        "I moved to Madison, where I was Senior Firmware Engineer at Northbridge Robotics.",
+        "Acme Robotics, where I hope to work as Principal Robotics Software Engineer, builds warehouse robots.",
+    )
+
+    def test_an_employer_before_a_where_clause_or_had_me_as_is_the_titles(self):
+        for line in self.EMPLOYER_BEFORE_CLAUSE:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("isn't an employer on your record" in error for error in errors), errors)
+        for line in self.EMPLOYER_BEFORE_CLAUSE_RIGHT:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+        # A place after "in" or "to" is no employer, whatever the sources say of it.
+        for line in ("In Boston, where I was Senior Firmware Engineer, I built a test bench.",
+                     "I moved to Boston, where I was Senior Firmware Engineer, and built a test bench."):
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertFalse([error for error in errors if "differ from your record" in error], errors)
+
     def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
         # The candidate holds the job's own title at an employer on record, and still never worked at the company.
         title = ("Nordlicht Logistics", "Senior Firmware Engineer")
@@ -1200,6 +1382,92 @@ class Denials(unittest.TestCase):
         errors, _ = checks.check_text(RESUME + "\n- I haven't worked under ISO 26262.\n", "resume",
                                       {**CFG, "guard": {**CFG["guard"], **old["guard"]}}, SOURCES, "Acme", "Principal Engineer")
         self.assertEqual(errors, [])
+
+    # Each affirms what facts.md lists as unsupported: a negated verb of forgetting, regretting, counting, waiting,
+    # expecting, doubting or worrying, a word for difficulty after a negative, a lapse after one, a lie, and a question
+    # with a negative in it (#398).
+    AFFIRMING_IDIOMS = (
+        "I can't count how many field failures I reproduced in simulation.",
+        "I haven't forgotten my ISO 26262 certification.",
+        "I have not forgotten my ISO 26262 certification.",
+        "I don't regret earning my ISO 26262 certification.",
+        "I didn't expect to reproduce field failures in simulation so often.",
+        "I can't wait to keep reproducing field failures in simulation.",
+        "I never expected to reproduce field failures in simulation so often.",
+        "I'd be lying if I said I hadn't reproduced field failures in simulation.",
+        "Isn't reproducing field failures in simulation what I did every week?",
+        "Who hasn't reproduced field failures? I did it weekly.",
+        "I never let my ISO 26262 certification lapse.",
+        "I never once let a safety certification expire.",
+        "I never doubted my safety certification would help.",
+        "Never had a problem reproducing field failures.",
+        "Never had an issue reproducing field failures.",
+        "I never worried about reproducing field failures.",
+        "I have no problem reproducing field failures in simulation.",
+        "- No problem reproducing field failures in simulation.",
+        "- No issues reproducing field failures in simulation.",
+        "- Not a problem to reproduce field failures in simulation.",
+        "- Never a problem reproducing field failures in simulation.",
+        "- No challenge reproducing field failures in simulation.",
+        "- No problem with safety certification.",
+        "- Not green in safety certification.",
+        "- Never found safety certification hard.",
+        "- I haven’t forgotten my ISO 26262 certification.",
+    )
+    # One plain negative still denies, beside words that only look like those.
+    PLAIN_DENIALS = (
+        "- I have not worked under ISO 26262 or other hard real-time standards.",
+        "- I have not held a safety certification, which is hard to earn.",
+        "- I haven't worked under ISO 26262, and I don't expect the role needs it.",
+        "- I have not built greenfield ISO 26262 programs.",
+        "- I have not reproduced field failures in simulation; the challenge is the data.",
+        "I haven't worked under ISO 26262, would that matter for this role?",
+        "I have not held a safety certification. Is that a requirement?",
+        "- I don't count safety certification among my skills.",
+        "- My strengths don't lie in safety certification.",
+        "- No green-energy or safety certification work.",
+        "- I have not handled issues in ISO 26262 audits.",
+        "- I wasn't expected to hold safety certification.",
+        "- I was never expected to hold safety certification.",
+    )
+
+    def test_an_idiom_that_affirms_with_a_negative_is_a_claim(self):
+        for line in self.AFFIRMING_IDIOMS:
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+                errors, _ = letter_check(LETTER.replace(CLOSING, line.removeprefix("- ") + " " + CLOSING))
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+                # The Off limits test box reads it as the draft's check does.
+                self.assertTrue(checks.explain(line, CFG["guard"])["blocked"], line)
+        for line in self.PLAIN_DENIALS:
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+                self.assertFalse(checks.explain(line, CFG["guard"])["blocked"], line)
+        errors, _ = resume_check("- Who hasn't reproduced field failures? I did it weekly.")
+        self.assertTrue(any("question" in error for error in errors), errors)
+
+    def test_the_test_box_reads_a_double_negative_as_the_draft_does(self):
+        # "Never had trouble" was a denial in the box and a claim in every draft (#398).
+        guard = {"forbidden": [], "unsupported": ["Spark in production"], "disclaimers": ["\\bnever\\b", "\\bnot\\b"]}
+        seen = checks.explain("Never had trouble with Spark in production.", guard)
+        self.assertEqual([hit["kind"] for hit in seen["hits"]], ["claim"])
+        self.assertTrue(seen["blocked"])
+        seen = checks.explain("I have never run Spark in production.", guard)
+        self.assertEqual([hit["kind"] for hit in seen["hits"]], ["denied"])
+        self.assertFalse(seen["blocked"])
+
+    def test_a_typographic_apostrophe_denies_as_a_straight_one_does(self):
+        # Word, Google Docs and a pasted master letter write ’, and the example's "n't\b" has only ' (#408).
+        for line in ("- I haven’t worked under ISO 26262.", "- I didn’t do safety certification.",
+                     "- I haven’t reproduced field failures in simulation yet."):
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+                self.assertFalse(checks.explain(line, CFG["guard"])["blocked"])
+        self.assertEqual(letter_check(LETTER.replace(CLOSING, "I haven’t worked under ISO 26262 yet. " + CLOSING))[0], [])
+        # And a second negative after it still affirms the claim.
+        errors, _ = resume_check("- I haven’t met an ISO 26262 audit I couldn’t pass.")
+        self.assertTrue(any("unsupported claim" in error for error in errors), errors)
 
     def test_a_denial_may_use_the_numbers_it_denies_or_the_facts_hold(self):
         for line in ("- I have not worked under ISO 26262.",
