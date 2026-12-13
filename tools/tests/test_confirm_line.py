@@ -80,9 +80,21 @@ class TheCheck(unittest.TestCase):
                      "- Firmware lead on 3 robot launches, and VP of Engineering.",
                      # Folded as the checks read text, these would read as the line, but they print differently.
                      "- Firmware lead on ３ robot launches.", "- Fírmware lead on 3 robot launches.",
-                     "- Firmware lead on 3 robot\u2028launches."):
+                     "- Firmware lead on 3 robot\u2028launches.",
+                     # The builder prints a lone * or _, so a line with one prints differently (only **...** is bold).
+                     "- Firmware lead on 3* robot launches.", "- Firmware lead on 3 robot launches.*",
+                     "- Firmware lead on 3_ robot launches.", "- Firmware *lead* on 3 robot launches.",
+                     "- Firmware lead on _3_ robot launches."):
             with self.subTest(line):
                 self.assertTrue(check(RESUME.replace(FALSE_TITLE_LINE, line, 1), facts))
+
+    def test_only_paired_double_asterisks_are_left_out_when_lines_are_compared(self):
+        self.assertEqual(confirmed.key("- **Firmware lead** on 3 robot launches."), HONEST[2:])
+        for line in ("- Firmware lead on 3* robot launches.", "- Firmware lead on 3 robot launches_",
+                     "- Firmware *lead* on 3 robot launches.", "- Firmware lead on 3*7* robot launches."):
+            with self.subTest(line):
+                self.assertNotEqual(confirmed.key(line), HONEST[2:])
+                self.assertIn("*" if "*" in line else "_", confirmed.key(line))
 
     def test_a_confirmed_line_approves_nothing_on_any_other_line(self):
         facts = confirmed.add(FACTS, HONEST)

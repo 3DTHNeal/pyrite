@@ -19,7 +19,7 @@ import re
 import unicodedata
 
 from assay.factbank import EXCLUDED_SECTION, HEADING, split_sections, uncommented
-from assay.text import EMPHASIS, disguises
+from assay.text import disguises
 
 TITLE = "Confirmed lines"
 # The section, at any heading level, as the assay finds "Do not use": its heading starts with these words.
@@ -30,6 +30,8 @@ EXPLAIN = ("<!-- Lines of drafts you confirmed as honest on the dashboard, when 
 # A resume line is a sentence or two. One this long was pasted, and is too long to read through before confirming it.
 MAX_LINE = 600
 BULLET = re.compile(r"^[-*+•][ \t]+")
+# Bold as tools/build_resume.py prints it: only a pair of ** around some text. A lone * or _ prints as itself.
+BOLD = re.compile(r"\*\*(.+?)\*\*")
 
 
 def without(text: str) -> str:
@@ -51,13 +53,13 @@ def _hidden(line: str) -> bool:
 
 
 def key(line: str) -> str:
-    """What a line is compared by: as printed, emphasis and spacing aside, without its bullet, and otherwise exactly as
-    written. Not as the checks read it, which folds accents, look-alike letters and forms such as 3⁷ for 37: two lines
+    """What a line is compared by: as printed, bold and spacing aside, without its bullet, and otherwise exactly as
+    written, a lone * or _ included, since the builder prints it. Not as the checks read it, which folds accents, look-alike letters and forms such as 3⁷ for 37: two lines
     that print differently are different lines. "" for a line that can never be confirmed: a heading, the headline, the
     contact line, nothing at all, or one with a character that shows as nothing or as a break."""
     if _hidden(line):
         return ""
-    row = BULLET.sub("", " ".join(EMPHASIS.sub("", unicodedata.normalize("NFC", _shown(line))).split()), count=1)
+    row = BULLET.sub("", " ".join(BOLD.sub(r"\1", unicodedata.normalize("NFC", _shown(line))).split()), count=1)
     return "" if not row or row.startswith(("#", "=", "@")) else row
 
 
