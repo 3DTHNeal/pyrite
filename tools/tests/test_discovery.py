@@ -262,7 +262,7 @@ class Filtering(unittest.TestCase):
             "Chennai, India", "Florianópolis, Brazil", "Zurich, Switzerland", "Darwin, Australia", "St. John's, Canada"]}}
         for location in ("Gurugram, HR", "Munich, BY", "Pune, MH", "Hyderabad, TG", "Berlin, BE", "Stuttgart, BW",
                          "Belo Horizonte, MG", "Curitiba, PR", "Torino, TO", "Genova, GE", "Valencia, VC", "Chennai, TN",
-                         "Florianópolis, SC", "Zurich, ZH", "Darwin, NT", "St. John's, NL", "Munich, BY, Germany",
+                         "Florianópolis, SC, Brazil", "Zurich, ZH", "Darwin, NT", "St. John's, NL", "Munich, BY, Germany",
                          "Gurugram, HR, India"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "local")
@@ -270,6 +270,22 @@ class Filtering(unittest.TestCase):
         for location in ("Valencia, VE", "Hyderabad, PK", "Berlin, NH", "Munich, ND", "Chennai, US", "Darwin, MN"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "out")
+
+    def test_a_region_code_that_is_a_us_states_needs_its_country_after_it(self):
+        # #427: India's OR, LA and TN, Switzerland's NE, Australia's WA and Brazil's SC are US states' codes too, so
+        # "Salem, OR" matched your "Salem, India". A town and such a code is the US town, unless the country follows,
+        # or the town is a city Pyrite knows abroad, as Chennai.
+        cfg = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": False, "places": [
+            "Salem, India", "Delhi, India", "Geneva, Switzerland", "Newcastle, Australia", "Auburn, Australia",
+            "Florianópolis, Brazil", "Chennai, India", "Neuchatel, Switzerland"]}}
+        for location in ("Salem, OR", "Delhi, LA", "Geneva, NE", "Newcastle, WA", "Auburn, WA", "Florianópolis, SC",
+                         "Salem, TN", "Neuchatel, NE"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        for location in ("Salem, India", "Salem, TN, India", "Salem", "Delhi, DL", "Geneva, GE", "Newcastle, NSW",
+                         "Florianópolis, SC, Brazil", "Chennai, TN", "Neuchatel, NE, Switzerland", "Salem, Tamil Nadu"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
 
     def test_exclusions_match_word_starts_only(self):
         # "hr" must not exclude "Three" or "Shrink"; "intern" must not exclude "Internal".

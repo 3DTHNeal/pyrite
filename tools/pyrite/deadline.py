@@ -80,6 +80,31 @@ _TOWNS_ABROAD = {
 }
 _TOWNS_ABROAD_BY_CODE = {code: frozenset(name.replace("_", " ") for name in names.split())
                          for code, names in _TOWNS_ABROAD.items()}
+# Towns in the US after a code that is a country's too, by that code, as `nearby.normalize` writes them: the bigger
+# cities and the towns best known for their employers. Each names the state without the Census list, and whatever the
+# pay says, so "Chicago, IL" paying in shekels is still Chicago, Illinois. None is a town of the same name in that country.
+_TOWNS_US = {
+    "DE": "wilmington dover newark middletown smyrna milford seaford georgetown new_castle bear glasgow hockessin "
+          "pike_creek claymont lewes rehoboth_beach millsboro laurel harrington camden elsmere delaware_city christiana",
+    "IN": "indianapolis fort_wayne evansville south_bend carmel fishers bloomington hammond gary lafayette west_lafayette "
+          "muncie terre_haute kokomo noblesville anderson greenwood elkhart mishawaka jeffersonville westfield "
+          "zionsville new_albany valparaiso goshen michigan_city merrillville crown_point brownsburg avon warsaw",
+    "IL": "chicago aurora naperville joliet rockford springfield elgin peoria champaign urbana waukegan cicero evanston "
+          "schaumburg bolingbrook palatine skokie des_plaines orland_park tinley_park oak_lawn berwyn mount_prospect "
+          "normal wheaton hoffman_estates oak_park downers_grove elmhurst glenview dekalb lombard belleville moline "
+          "arlington_heights buffalo_grove northbrook deerfield lake_forest oak_brook rosemont itasca lisle carbondale "
+          "edwardsville rock_island bloomington decatur quincy crystal_lake",
+    "CO": "denver colorado_springs aurora fort_collins lakewood thornton arvada westminster pueblo centennial boulder "
+          "greeley longmont loveland broomfield castle_rock commerce_city parker littleton northglenn brighton englewood "
+          "wheat_ridge golden louisville lafayette superior erie highlands_ranch lone_tree greenwood_village "
+          "grand_junction steamboat_springs vail aspen breckenridge windsor",
+    "AR": "little_rock north_little_rock fort_smith fayetteville springdale rogers bentonville jonesboro conway pine_bluff "
+          "hot_springs texarkana bella_vista russellville searcy benton sherwood paragould cabot van_buren maumelle "
+          "siloam_springs",
+    "ID": "boise meridian nampa idaho_falls pocatello caldwell coeur_dalene twin_falls post_falls lewiston rexburg eagle "
+          "kuna ammon chubbuck hayden mountain_home blackfoot moscow sandpoint ketchum sun_valley",
+}
+_TOWNS_US_BY_CODE = {code: frozenset(name.replace("_", " ") for name in names.split()) for code, names in _TOWNS_US.items()}
 # A place written code first, as Workday and other boards do: "NL-Utrecht", or with its region, "DE-HH-Hamburg".
 _CODE_FIRST = re.compile(r"^\s*([A-Z]{2})-(?:([A-Z0-9]{1,3})-)?(\S.*?)\s*$")
 # A place's country written as its name, in English or its own language. Georgia is left to the state, and a country's
@@ -300,8 +325,9 @@ def state_or_country(code: str, place: str, text: str = "") -> bool | None:
     first. In this order:
 
     1. A town Pyrite knows abroad (`_TOWNS_ABROAD`, and the cities `score` knows), as Hamburg, names the country.
-    2. A town the Census list has in that state names the state, and so does one that starts or ends with such a town,
-       as "Chicago Loop" or "West Loop Chicago", since the list has incorporated places but not their neighbourhoods.
+    2. A town Pyrite knows in that state (`_TOWNS_US`), as Chicago, or one the Census list has there, names the state,
+       and so does one that starts or ends with such a town, as "Chicago Loop" or "West Loop Chicago", since the list
+       has incorporated places but not their neighbourhoods.
     3. A region's code between the town and the country, as HH in "Hamburg, HH, DE" or "DE-HH-Hamburg", names the
        country, and so does pay in the country's money. Pay in dollars names the state.
     4. Once the list is here, a town that has nothing of it in that state is abroad.
@@ -314,7 +340,7 @@ def state_or_country(code: str, place: str, text: str = "") -> bool | None:
         return True
     towns = [(town, state) for town, state in nearby.towns_and_states(place)
              if state == code and not score.REMOTE.search(town)]
-    if any(_on_census_list(town, state) for town, state in towns):
+    if any(_known_us(town, state) or _on_census_list(town, state) for town, state in towns):
         return False
     money = _COUNTRY_MONEY.get(code)
     if _region_between(place, code) or (money and money.search(text)):
@@ -350,6 +376,14 @@ def _known_abroad(code: str, place: str) -> bool:
         if name in known or any(name.startswith(f"{town} ") for town in known):
             return True
     return False
+
+
+def _known_us(town: str, state: str) -> bool:
+    """Whether a town is one Pyrite knows in a US state whose code a country shares (`_TOWNS_US`), or starts or ends with
+    one, word for word, as "Downtown Denver" does."""
+    known = _TOWNS_US_BY_CODE.get(state, frozenset())
+    words = nearby.normalize(town).split()
+    return any(" ".join(run) in known for size in range(len(words), 0, -1) for run in (words[:size], words[-size:]))
 
 
 def _region_between(place: str, code: str) -> bool:

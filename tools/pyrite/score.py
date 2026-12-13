@@ -14,7 +14,7 @@ from . import nearby, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 5
+VERSION = 6
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -112,7 +112,8 @@ REGIONS = {
     "Canada": " ".join(code for code in PROVINCES if code.isupper()),
 }
 # Italy's and Spain's province codes are seldom written after a town, and many are US states' too, so there the state
-# wins: "Valencia, CA" is the Californian town, not Valencia in the province of Cádiz.
+# wins: "Valencia, CA" is the Californian town, not Valencia in the province of Cádiz. After a town, `_town_abroad` holds
+# every country's codes that are US states' to the same rule.
 _REGIONS_OF = {country: frozenset(code for code in codes.split() if country not in ("Italy", "Spain") or code not in US_STATES)
                for country, codes in REGIONS.items()}
 # Each country COUNTRIES lists, by its codes and its other names: "UK" and "GB" are the United Kingdom, "Deutschland"
@@ -435,11 +436,15 @@ def _town_abroad(town: list[str], country: str) -> str:
     alone matches unless another country follows it in the same place: right after it as a code ("Valencia, VE"), or
     anywhere after it by name ("Valencia, Carabobo, Venezuela"), whether or not COUNTRIES lists that country. Its own
     country after it wins over both, as in "Valencia, VC, Spain", and so does a code that is one of its own regions
-    (REGIONS), as in "Gurugram, HR". A country known only by its code has no name here to tell from the rest, so
-    another country's name after the town doesn't rule it out."""
+    (REGIONS), as in "Gurugram, HR". A region's code that is a US state's too, as OR in "Salem, OR", is the state
+    unless the country follows it, as in "Salem, TN, India", or the town is a city Pyrite knows abroad (FOREIGN), as in
+    "Chennai, TN". A country known only by its code has no name here to tell from the rest, so another country's name
+    after the town doesn't rule it out."""
     from . import deadline  # Its list of every country's code and name. Imported here, as it imports this module.
     own = (country, *COUNTRIES.get(country, ()))
     mine = regions(country)
+    if not FOREIGN.search(" ".join(town)):
+        mine = frozenset(code for code in mine if code not in US_STATES)
     either = "|".join(_country_name(name) for name in own)
     others = [name for name in COUNTRIES if name not in own and not set(COUNTRIES[name]) & set(own)]
     codes = sorted(code for code in deadline._COUNTRY_CODES if code not in own and code not in mine)

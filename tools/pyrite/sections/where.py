@@ -174,8 +174,9 @@ def _where_remote_notes(where: dict[str, Any]) -> list[str]:
 
 def _where_code_notes(places: list[str]) -> list[str]:
     """What a place ending in a code that is a US state's and a country's too, as "Kassel, DE", is read as, when nothing
-    says which: the state, as it always was. A city Pyrite knows abroad, or a town the Census list has in the state,
-    says which, and needs no note. CA after a town is left alone, since Canada's towns are written with their province."""
+    says which: the state, as it always was. A city Pyrite knows abroad, or a town Pyrite knows in the state or the Census
+    list has there, as Chicago in "Chicago, IL", says which, and needs no note. CA after a town is left alone, since
+    Canada's towns are written with their province."""
     notes = []
     for place in places:
         reading, state = score.place_code(place)

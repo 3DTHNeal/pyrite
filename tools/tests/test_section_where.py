@@ -346,6 +346,18 @@ class WhereForm(support.ProfileSection):
         self.assertIn("“Kassel, DE” counts as Kassel in Germany and in Delaware", " ".join(result["notes"]))
         self.assertNotIn("Springfield", " ".join(result["notes"]))
 
+    def test_a_well_known_us_town_gets_no_note_before_the_census_list(self):
+        # #427: before the list was downloaded, every IL, IN, CO, AR, ID and DE place was "read as ... since nothing says
+        # it's in Israel", Chicago and Denver included. A town Pyrite knows in the state needs no note.
+        self.assertFalse((self.root / "data" / "places").exists())
+        towns = ["Chicago, IL", "Denver, CO", "Indianapolis, IN", "Boise, ID", "Little Rock, AR", "Wilmington, DE",
+                 "Naperville, IL", "Fort Collins, CO", "Coeur d'Alene, ID", "Bentonville, AR", "Newark, DE", "Carmel, IN"]
+        notes = " ".join(self.where(places=[*towns, "Kassel, DE"])["notes"])
+        self.assertIn("“Kassel, DE” is read as Kassel in Delaware", notes)
+        for town in towns:
+            with self.subTest(town):
+                self.assertNotIn(town, notes)
+
     def test_adding_places_keeps_the_patterns_and_comments(self):
         result = self.where(places=["Springfield, IL", "Oak Park", "oak park", " "])
         config = lf(result, "config")
