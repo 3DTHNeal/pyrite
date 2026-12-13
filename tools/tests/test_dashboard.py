@@ -1598,6 +1598,8 @@ class ShortPay(unittest.TestCase):
         "Competitive": "Competitive",
         "Band 6 £35,392 - £42,618 per annum": "£35k–£43k",
         "Tier 2 $90,000 - $110,000": "$90k–$110k",
+        "90,000 - 110,000 EUR 2 bonuses": "EUR 90k–110k",
+        "Grades 7 - 8 EUR 60,000 - 70,000": "EUR 60k–70k",
     }
 
     def test_the_pay_column_reads_every_way_pay_is_written(self):

@@ -202,6 +202,21 @@ class Filtering(unittest.TestCase):
         self.assertIsNotNone(re.search(score.plain_pattern("Germany", place=True), "Munich, Germany", re.I))
         self.assertIsNotNone(re.search(score.plain_pattern("Berlin", place=True), "Berlin, NH", re.I))
 
+    def test_a_town_of_the_same_name_in_a_country_pyrite_doesnt_list_is_out(self):
+        # #392: only the countries in COUNTRIES counted as another country, so Valencia, Venezuela was Valencia, Spain.
+        cfg = {**CFG, "location": {"local": [], "local_exact": [], "places": ["Valencia, Spain", "Hyderabad, India"],
+                                   "accept_remote": False}}
+        for location in ("Valencia, Venezuela", "Valencia, VE", "Valencia, Carabobo, Venezuela", "Hyderabad, Pakistan",
+                         "Hyderabad, Sindh, Pakistan", "Hyderabad, PK", "Valencia, CA"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        for location in ("Valencia", "Valencia, ES", "Valencia, Spain", "Valencia, Comunitat Valenciana", "Valencia, VC, Spain",
+                         "Hyderabad, Telangana", "Hyderabad, Telangana, India", "Hyderabad, TS", "Valencia (Hybrid)",
+                         "Valencia (Remote - EMEA)", "Valencia | Caracas, Venezuela", "Valencia or Porto, Portugal",
+                         "Valencia (Remote, Spain/Portugal)", "Hyderabad or Bengaluru"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+
     def test_exclusions_match_word_starts_only(self):
         # "hr" must not exclude "Three" or "Shrink"; "intern" must not exclude "Internal".
         self.assertIsNotNone(score.match_track("Principal Engineer, Internal AI Tools", CFG))

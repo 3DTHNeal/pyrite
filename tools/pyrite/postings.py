@@ -5,6 +5,7 @@ front of the line, scored in full, and never twice under the same link.
 """
 import hashlib
 import json
+import re
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse
 
@@ -28,23 +29,34 @@ TRACKING_PARAMS = {"gh_src", "lever-source", "lever-origin", "lever-via", "ashby
                    "msclkid", "mc_cid", "mc_eid", "_hsenc", "_hsmi", "igshid", "trk", "trackingid", "refid"}
 # Hosts that serve the same postings at the same paths.
 SAME_HOSTS = {"job-boards.greenhouse.io": "boards.greenhouse.io"}
+# Workday's hosts, which tag a link with where it was reached from, as ?source=LinkedIn or ?src=JB-10060, and serve a
+# posting with its locale first in the path or without it: /en-US/External/job/... is /External/job/....
+_WORKDAY = re.compile(r"(?:^|\.)(?:myworkdayjobs|myworkdaysite)\.com$")
+WORKDAY_TRACKING = {"source", "src"}
+_LOCALE = re.compile(r"^/[a-z]{2}(?:[-_][a-z]{2})?(?=/)", re.I)
 
 
-def _tracking(name: str) -> bool:
+def _tracking(name: str, host: str = "") -> bool:
     name = name.lower().removesuffix("[]")
-    return name.startswith("utm_") or name in TRACKING_PARAMS
+    return name.startswith("utm_") or name in TRACKING_PARAMS or (name in WORKDAY_TRACKING and bool(_WORKDAY.search(host)))
+
+
+def _path(parts) -> str:
+    """A link's path as two copies of it share: without a trailing slash, nor a Workday locale."""
+    path = parts.path.rstrip("/")
+    return _LOCALE.sub("", path) if _WORKDAY.search(parts.hostname or "") else path
 
 
 def _same_posting(url: str) -> str:
-    """A link in the form two copies of it share: no fragment, no trailing slash, the host in lower case, and no
-    tracking parameter, with the rest in order."""
+    """A link in the form two copies of it share: no fragment, no trailing slash, the host in lower case, no tracking
+    parameter, with the rest in order, and no locale in a Workday path."""
     parts = urlparse(url.strip())
     if not parts.netloc:
         return ""
     host = parts.netloc.lower()
     query = urlencode(sorted((name, value) for name, value in parse_qsl(parts.query, keep_blank_values=True)
-                             if not _tracking(name)))
-    return f"{SAME_HOSTS.get(host, host)}{parts.path.rstrip('/')}?{query}"
+                             if not _tracking(name, parts.hostname or "")))
+    return f"{SAME_HOSTS.get(host, host)}{_path(parts)}?{query}"
 
 
 def tracked_by_url(conn, url: str):
@@ -53,7 +65,7 @@ def tracked_by_url(conn, url: str):
     if not wanted:
         return None
     # Only links with the same path can be the same posting, so only those are read in full.
-    path = urlparse(safe_url(url)).path.rstrip("/")
+    path = _path(urlparse(safe_url(url)))
     rows = conn.execute("SELECT id, company, title, status, url FROM jobs WHERE url != '' AND instr(url, ?) > 0 "
                         "ORDER BY id", (path,)).fetchall()
     return next((row for row in rows if _same_posting(row["url"]) == wanted), None)

@@ -334,15 +334,32 @@ def _country_name(name: str) -> str:
     return rf"(?-i:{re.escape(name)})" if name.isupper() else _words(re.findall(r"[^\s,\-–.()]+", name))
 
 
+# Where one place in a list ends and the next begins, for what follows a town: "Valencia | Porto, Portugal" or
+# "Valencia or Porto, Portugal" doesn't put Valencia in Portugal.
+_SAME_PLACE = r"(?:(?!\s(?:or|and)\s)[^|;/\n])*?"
+# Regions rather than countries, which say nothing against a town: "Valencia (Remote - EMEA)".
+_REGIONS = r"(?:latin america|south america|central america|latam|europe|emea|eu|america)(?!\w)"
+
+
 def _town_abroad(town: list[str], country: str) -> str:
-    """plain_pattern's pattern for a town and the country after it."""
+    """plain_pattern's pattern for a town and the country after it. The town alone matches unless another country
+    follows it in the same place: right after it as a code ("Valencia, VE"), or anywhere after it by name ("Valencia,
+    Carabobo, Venezuela"), whether or not COUNTRIES lists that country. Its own country after it wins over both, as in
+    "Valencia, VC, Spain"."""
+    from . import deadline  # Its list of every country's code and name. Imported here, as it imports this module.
     own = (country, *COUNTRIES[country])
     either = "|".join(_country_name(name) for name in own)
     others = [name for name in COUNTRIES if name not in own and not set(COUNTRIES[name]) & set(own)]
+    codes = sorted(code for code in deadline._COUNTRY_CODES if code not in own)
     # Codes in capitals only, even where the pattern is read in any case, so "Berlin or Munich" isn't Berlin, Oregon.
     beyond = [*map(_country_name, (*US_STATES, *US_STATES.values(), "USA", "US", "United States", "U.S.A.", "U.S.")),
-              *map(_country_name, others), *(map(_country_name, PROVINCES) if country != "Canada" else ())]
-    alone = rf"{_words(town)}(?!{_BETWEEN}(?:{'|'.join(beyond)})(?!\w))"
+              *map(_country_name, others), *map(_country_name, codes),
+              *(map(_country_name, PROVINCES) if country != "Canada" else ())]
+    # Every country by name, less the regions and the town's own country, read in any case.
+    world = deadline._COUNTRY_NAME.pattern.replace("(?P<month>", "(?:")
+    named = rf"(?<!\w)(?!(?:{either})(?!\w)|{_REGIONS})(?i:{world})"
+    alone = (rf"{_words(town)}(?:(?={_SAME_PLACE}(?<!\w)(?:{either})(?!\w))"
+             rf"|(?!{_BETWEEN}(?:{'|'.join(beyond)})(?!\w))(?!{_SAME_PLACE}{named}))")
     return rf"(?<!\w)(?:{_words(town)}{_BETWEEN}(?:{either})|(?:{either}){_BETWEEN}{_words(town)}|{alone})(?!\w)"
 
 

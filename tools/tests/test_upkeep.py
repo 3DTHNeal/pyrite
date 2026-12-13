@@ -367,7 +367,9 @@ class DamagedOrUnfinished(Workspace):
         self.assertIn("The pan's daily backup failed: data/pyrite.db is damaged", said)
         self.db.write_bytes(whole)  # Put back as the summary says, or fixed: the next copy is made, and it's cleared.
         backup.make(self.root)
-        self.assertEqual(profile._workspace_summary(), (True, f"Last backup {datetime.now():%d %b %Y}"))
+        # #395: in the dashboard's one way of writing a date, "Dec 12, 2026", not "12 Dec 2026".
+        today = datetime.now()
+        self.assertEqual(profile._workspace_summary(), (True, f"Last backup {today:%b} {today.day}, {today.year}"))
 
     def test_a_copy_left_unfinished_long_ago_is_cleared_and_one_being_made_is_left(self):
         folder = self.root / backup.FOLDER

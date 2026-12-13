@@ -217,15 +217,19 @@ function shortPay(comp) {
     + String.raw`|\d{1,3}(?:['’ \u202f\u00a0]\d{3})+(?:[.,]\d{1,2})?(?![\d%])|\d+(?:\.\d+)?(?!\d|['’ \u202f\u00a0]\d{3}(?![\d%])))\s?([kKmM](?![a-z]))?`;
   const to = String.raw`\s*(?:-|–|—|to)\s*`;
   const codes = `(?:${PAY_CODES})`;
+  // A figure a sign or code after a range opens instead, as pay.py's _OPENS reads it.
+  const opens = String.raw`(?!\d|[^\S\n]?[$€£]?[^\S\n]?(?:\d{1,3}[,.'’ \u202f\u00a0]\d{3}(?!\d)`
+    + String.raw`|(?!(?:19|20)\d\d(?!\d|\s*(?:-|–|—|to)\s*\d))\d{4}|\d{1,3}\s?[kK](?![a-zA-Z])`
+    + String.raw`|\d{1,4}(?:[.,]\d{1,2})?\s*(?:\/\s*(?:hr|hour|h|day|wk|week|mo|month)\b|(?:[Pp]er|[Aa]n?)\s+(?:hour|day|week|month)\b|[Hh]ourly\b)))`;
   // The sign first, as "$45 - $60" or "CA$250K", the code first, as "EUR 60,000 - 80,000", or either after the figures,
-  // as "60.000 € - 80.000 €" or "90,000 - 110,000 EUR", unless a figure follows it, as the next range's sign does. The
+  // as "60.000 € - 80.000 €" or "90,000 - 110,000 EUR", unless it opens the next figure, as the next range's sign does. The
   // one that starts first is the range.
   const forms = [
     [new RegExp(String.raw`(?<![A-Za-z])([A-Z]{1,2})?([$€£])\s?${amount}(?:${to}(?:[A-Z]{1,2})?[$€£]?\s?${amount})?`),
       (m) => ({ country: m[1], symbol: m[2], low: m[3], lowScale: m[4], high: m[5], highScale: m[6] })],
     [new RegExp(String.raw`(?<![A-Za-z])(${codes})\s?${amount}(?:${to}(?:${codes}\s?)?${amount})?`),
       (m) => ({ code: m[1], low: m[2], lowScale: m[3], high: m[4], highScale: m[5] })],
-    [new RegExp(String.raw`(?<![\w.,'’$€£])(?<!\d[ \u202f\u00a0])(?:${amount}(?:\s?[$€£])?${to})?${amount}\s?(?:([$€£])|(${codes})(?![\w-]))(?!\s?\d)`),
+    [new RegExp(String.raw`(?<![\w.,'’$€£])(?<!\d[ \u202f\u00a0])(?:${amount}(?:\s?[$€£])?${to})?${amount}\s?(?:([$€£])|(${codes})(?![\w-]))${opens}`),
       (m) => ({ ...(m[1] ? { low: m[1], lowScale: m[2], high: m[3], highScale: m[4] } : { low: m[3], lowScale: m[4] }),
         symbol: m[5], code: m[6] })],
   ];

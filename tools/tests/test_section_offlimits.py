@@ -13,6 +13,16 @@ lf = support.lf
 class OffLimits(support.ProfileSection):
     """Off limits, drafted from the example's profile as the page sends it."""
 
+    def test_a_contraction_denies_in_the_test_box_of_a_workspace_from_the_old_example(self):
+        # The example had "n't\b", a backspace to TOML, until #377. The test box reads it as written.
+        path = self.root / "profile" / "search.toml"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("\"n't\\\\b\"", text)
+        path.write_text(text.replace("\"n't\\\\b\"", "\"n't\\b\""), encoding="utf-8")
+        self.load()
+        tested = self.draft("offlimits", {"test": "I haven't worked under ISO 26262 yet."})["preview"]["test"]
+        self.assertFalse(tested["blocked"], tested)
+
     def test_blocking_a_term_writes_the_line_and_the_pattern(self):
         result = self.draft("offlimits", {"never": {"add": ["Project Osprey"]}, "test": "Shipped Project-Ospreys."})
         self.assertIn("- Customer names\n- Project Osprey\n", lf(result, "facts"))

@@ -506,10 +506,37 @@ def read_config(path: Path) -> dict[str, Any]:
     return parse_config(text, _relative(path))
 
 
+def backspaced(value: Any, keys: tuple[str, ...] = ()) -> list[str]:
+    """Each setting in a search.toml as TOML reads it whose text has a backspace in it, by where it is, as
+    "[guard] disclaimers". In double quotes TOML reads \\b as a backspace, which no one types on purpose: it's a
+    pattern's word boundary, or a Windows path, written as it would be in single quotes (#377)."""
+    if isinstance(value, str):
+        return [f"[{'.'.join(keys[:-1])}] {keys[-1]}" if len(keys) > 1 else keys[0] if keys else ""] if "\b" in value else []
+    found: list[str] = []
+    if isinstance(value, dict):
+        found = [where for key, item in value.items() for where in backspaced(item, (*keys, key))]
+    elif isinstance(value, list):
+        found = [where for item in value for where in backspaced(item, keys)]
+    return list(dict.fromkeys(found))
+
+
+def as_written(value: Any) -> Any:
+    """A setting with each backspace read back as the \\b it was written as (see backspaced)."""
+    if isinstance(value, str):
+        return value.replace("\b", "\\b")
+    if isinstance(value, dict):
+        return {key: as_written(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [as_written(item) for item in value]
+    return value
+
+
 def parse_config(text: str, name: str) -> dict[str, Any]:
-    """search.toml's text, read as read_config reads it. `name` is the file as an error names it."""
+    """search.toml's text, read as read_config reads it. `name` is the file as an error names it. A \\b in double
+    quotes reads as written, not as a backspace, which is what the example had for its "n't\\b" until #377, so a
+    workspace copied from it needs no change; `pyrite doctor` notes where."""
     try:
-        return tomllib.loads(text.removeprefix("﻿"))  # A byte order mark, as Notepad can save one.
+        return as_written(tomllib.loads(text.removeprefix("﻿")))  # A byte order mark, as Notepad can save one.
     except tomllib.TOMLDecodeError as err:
         found = re.fullmatch(r"(.*) \(at line (\d+), column \d+\)", str(err), re.S)
         if found:

@@ -449,6 +449,8 @@ def edit_list(text: str, table: str | Path, key: str, remove=(), add=(), literal
     current = _place(_parse(text), table).get(key)
     if not isinstance(current, list) or not all(isinstance(value, str) for value in current):
         raise EditError(f"{key} isn't a list of text, so it can't be changed an item at a time.")
+    # A \\b in double quotes, a backspace to TOML, is read as written, as store.parse_config reads it (#377).
+    current = [value.replace("\b", "\\b") for value in current]
     gone = set(remove)
     expected = [value for value in current if value not in gone]
     for value in add:

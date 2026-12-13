@@ -50,12 +50,13 @@ def _contact_place(facts: str, cfg: dict[str, Any]) -> str | None:
 
 def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
     """Where home is and the towns within the radius, as Where you'll work shows them, from the Census list if it's
-    here. Nothing is downloaded for a view."""
+    here. Nothing is downloaded for a view. `unmeasured` says home and the miles are both set but a list isn't here,
+    which means its download failed, since it's tried as soon as both are."""
     if not str(loc.get("home") or "").strip():
         return None
     found = nearby.home(loc)
     if not found:
-        return {"found": False, "have_list": nearby.have("place")}
+        return {"found": False, "have_list": nearby.have("place"), "unmeasured": nearby.unmeasured(loc)}
     return {"found": True, "label": found["label"], "state": found["state"], "near": nearby.towns_near(loc)}
 
 
