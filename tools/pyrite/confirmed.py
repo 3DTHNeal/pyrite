@@ -1,0 +1,171 @@
+"""Lines you confirmed as honest: a line of a draft the fact check blocked for a title or a role, which you said is
+true as written.
+
+The title and role rules lean one way on purpose, so now and then they block a true line. Rather than loosen a rule for
+every draft, you confirm that one line, and it's written into the fact bank under its own heading, "Confirmed lines",
+where you can read it, change it or take it off like any other line there.
+
+A confirmed line is no source. Its words, titles and numbers approve nothing anywhere else, so it's left out of the
+sources every check reads, as "Do not use" and "Unsupported" are. It only lets through a line of a draft that reads the
+same, character for character once markup and citations are out: that line skips the title, role, number and term
+checks, and nothing else. "Do not use" and "Unsupported" stay absolute, so a line that names either can't be confirmed,
+and a confirmed line that names one is still blocked for it.
+
+Adding a line lets drafts say more, so the dashboard asks for a code first, as approving a term does
+(confirm.loosening), and a run that finds one added while Claude wrote stops and says so.
+"""
+import re
+import unicodedata
+
+from assay.factbank import EXCLUDED_SECTION, HEADING, split_sections, uncommented
+from assay.text import EMPHASIS, disguises
+
+TITLE = "Confirmed lines"
+# The section, at any heading level, as the assay finds "Do not use": its heading starts with these words.
+SECTION = re.compile(r"\W*confirmed[- ]lines?\b", re.I)
+EXPLAIN = ("<!-- Lines of drafts you confirmed as honest on the dashboard, when the fact check blocked them for a title "
+           "or a role. Each lets through only a draft line that reads exactly the same, numbers included, and approves "
+           "nothing else: not its titles, words or numbers anywhere else. Take a line off to block it again. -->")
+# A resume line is a sentence or two. One this long was pasted, and is too long to read through before confirming it.
+MAX_LINE = 600
+BULLET = re.compile(r"^[-*+•][ \t]+")
+
+
+def without(text: str) -> str:
+    """Text without its "Confirmed lines" section, which is no source: what every check reads as a source."""
+    return split_sections(text, SECTION)[0]
+
+
+def _shown(line: str) -> str:
+    """A line as a document prints it, on one line: notes and citations out, spacing made single, no bullet."""
+    from .checks import printed  # Here, since checks reads this module as it loads.
+
+    return BULLET.sub("", " ".join(printed(line).split()), count=1)
+
+
+def _hidden(line: str) -> bool:
+    """Whether a line holds a character that shows as nothing or as a break: a control, format or separator character.
+    A tab is spacing."""
+    return any(ch != "\t" and (unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp")) for ch in line)
+
+
+def key(line: str) -> str:
+    """What a line is compared by: as printed, emphasis and spacing aside, without its bullet, and otherwise exactly as
+    written. Not as the checks read it, which folds accents, look-alike letters and forms such as 3⁷ for 37: two lines
+    that print differently are different lines. "" for a line that can never be confirmed: a heading, the headline, the
+    contact line, nothing at all, or one with a character that shows as nothing or as a break."""
+    if _hidden(line):
+        return ""
+    row = BULLET.sub("", " ".join(EMPHASIS.sub("", unicodedata.normalize("NFC", _shown(line))).split()), count=1)
+    return "" if not row or row.startswith(("#", "=", "@")) else row
+
+
+def listed(text: str) -> list[str]:
+    """The lines a fact bank lists under "Confirmed lines", as written, without bullets, headings or comments. One
+    inside "Do not use" or "Unsupported" is theirs, not a confirmation."""
+    outside = split_sections(uncommented(text), EXCLUDED_SECTION)[0]
+    inside = split_sections(outside, SECTION)[1]
+    rows = (BULLET.sub("", row.strip(), count=1) for row in inside.splitlines() if not HEADING.match(row))
+    return [row for row in rows if row]
+
+
+def keys(text: str) -> frozenset[str]:
+    """The confirmed lines of a fact bank's text, as they're compared."""
+    return frozenset(found for found in (key(line) for line in listed(text)) if found)
+
+
+def stored(line: str) -> str:
+    """The line as it's written into the fact bank."""
+    return _shown(line).strip()
+
+
+def refusal(line: str) -> str | None:
+    """Why a line can't be written into the fact bank as a confirmation, if it can't. A confirmation is one line of
+    plain text: nothing that could start a heading, open a note over the lines after it, give itself a fact's id, or
+    show one way on the page and read another way in the file."""
+    text = stored(line)
+    if _hidden(line) or len(line.splitlines()) > 1:
+        return "That line has invisible or control characters in it, so what you'd confirm isn't what you see. Retype it."
+    if not key(line):
+        return "Only a line of a draft's text can be confirmed: not a heading, the headline or the contact line."
+    if len(text) > MAX_LINE:
+        return f"That line is over {MAX_LINE} characters, too long to confirm. Split it, then check again."
+    if disguises(text, "That line"):
+        return "That line spells words in look-alike letters, so what you'd confirm isn't what you see. Retype it."
+    if "<!--" in text or "-->" in text or "{#" in text:
+        return "That line holds a note's markers or a fact's id, which can't go into the fact bank as a line. Take them out."
+    return None
+
+
+def add(text: str, line: str) -> str:
+    """The fact bank with `line` added under "Confirmed lines", in the file's own line endings. The section is made
+    if there isn't one, before "Do not use" and "Unsupported" so it can't land inside either. ValueError if the line
+    can't be confirmed, or the fact bank wouldn't read it back as confirmed and as nothing else."""
+    problem = refusal(line)
+    if problem:
+        raise ValueError(problem)
+    entry = stored(line)
+    if key(entry) in keys(text):
+        raise ValueError("That line is confirmed already. Check again to run the fact check with it.")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    rows = text.splitlines(keepends=True)
+    found = _section(rows)
+    if found is not None:
+        start, end = found
+        at = end
+        while at > start + 1 and not rows[at - 1].strip():
+            at -= 1
+        block = [f"- {entry}{eol}"]
+    else:
+        excluded = _first_excluded(rows)
+        if excluded is not None:
+            at, level = excluded
+            block = [f"{'#' * level} {TITLE}{eol}", f"{EXPLAIN}{eol}", f"- {entry}{eol}", eol]
+        else:
+            at = len(rows)
+            block = [f"## {TITLE}{eol}", f"{EXPLAIN}{eol}", f"- {entry}{eol}"]
+            if rows and rows[-1].strip():
+                block.insert(0, eol)
+    if at > 0 and not rows[at - 1].endswith(("\n", "\r")):
+        rows[at - 1] += eol
+    updated = "".join(rows[:at] + block + rows[at:])
+    # Read back as the checks will read it: the line confirmed, and every other line where it was.
+    if key(entry) not in keys(updated) or len(listed(updated)) != len(listed(text)) + 1 \
+            or split_sections(uncommented(updated), EXCLUDED_SECTION)[1] != split_sections(uncommented(text), EXCLUDED_SECTION)[1]:
+        raise ValueError("The fact bank wouldn't read that line back as confirmed, so nothing was changed. Add it under "
+                         f"“{TITLE}” in profile/facts.md yourself.")
+    return updated
+
+
+def _level(row: str) -> tuple[int, str] | None:
+    found = HEADING.match(row.rstrip("\r\n"))
+    return (len(found.group(1)), found.group(2)) if found else None
+
+
+def _section(rows: list[str]) -> tuple[int, int] | None:
+    """Where the first "Confirmed lines" section outside "Do not use" and "Unsupported" is: its heading's row and the
+    row after its last."""
+    inside_excluded: int | None = None
+    for index, row in enumerate(rows):
+        heading = _level(row)
+        if not heading:
+            continue
+        level, title = heading
+        if inside_excluded is not None and level <= inside_excluded:
+            inside_excluded = None
+        if inside_excluded is not None:
+            continue
+        if EXCLUDED_SECTION.match(title):
+            inside_excluded = level
+        elif SECTION.match(title):
+            end = next((at for at in range(index + 1, len(rows)) if (h := _level(rows[at])) and h[0] <= level), len(rows))
+            return index, end
+    return None
+
+
+def _first_excluded(rows: list[str]) -> tuple[int, int] | None:
+    for index, row in enumerate(rows):
+        heading = _level(row)
+        if heading and EXCLUDED_SECTION.match(heading[1]):
+            return index, heading[0]
+    return None

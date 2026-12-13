@@ -1,0 +1,3 @@
+### Added
+
+- **This line is honest**: when the fact check blocks a draft for a title or a role, the job's panel, under Documents, lists each line that's the cause, and you can confirm one as true exactly as written. It asks for a code, as approving a term does, writes the line into `facts.md` under a new **Confirmed lines** heading, where you can read it, change it or take it off, then offers **Check again**. That exact line then passes, numbers and words included; changed in any way, or any other line, is checked as before, and a confirmed line approves nothing anywhere else. A line naming anything under "Do not use" or "Unsupported" can't be confirmed, and neither Claude nor the daily run can add one: a run that finds one added while it wrote stops and says so.

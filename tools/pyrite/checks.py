@@ -22,7 +22,8 @@ from typing import Any
 
 from assay import __version__ as ASSAY_VERSION
 from assay import binding, claims, seal
-from assay.factbank import source_body, unsupported_claims, without_contact
+from assay.factbank import source_body as _source_body
+from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import PLAIN_NAME, confidential, flexible, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
@@ -30,6 +31,7 @@ from assay.numbers import NOT_MEASURED, NUMBER, number_errors
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
+from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, sent_copies
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -308,6 +310,32 @@ ORDINARY_CAPS = CALENDAR_WORDS | {
 }
 
 
+def source_body(name: str, text: str) -> str:
+    """What a source states, as the assay reads it (assay.factbank.source_body), without its "Confirmed lines": a line
+    you confirmed lets that one line of a draft through and approves nothing else (#417)."""
+    return _source_body(name, confirmations.without(text))
+
+
+def confirmed_lines(cfg: dict[str, Any], facts: str | None = None) -> frozenset[str]:
+    """The lines the fact bank lists under "Confirmed lines", as they're compared, when it's an approved source. `facts`
+    is its text when the caller has read it already."""
+    if FACTS_FILE not in cfg["guard"]["approved_sources"]:
+        return frozenset()
+    return confirmations.keys(_source_text(FACTS_FILE) if facts is None else facts)
+
+
+# What a confirmed line is read as by the checks it skips: a row with nothing on it, so every other row stays where it was.
+UNCONFIRMED = " "
+
+
+def _unconfirmed(text: str, confirmed: frozenset[str]) -> str:
+    """A draft as written with each line you confirmed as honest blanked, for the checks a confirmation covers: titles,
+    roles, numbers and terms. Notes come out first, as they do when it prints, so a line split by one is read whole."""
+    if not confirmed:
+        return text
+    return "\n".join(UNCONFIRMED if confirmations.key(row) in confirmed else row for row in COMMENT.sub("", text).split("\n"))
+
+
 def unguarded_terms(facts: str, forbidden: list[str], own_name: str = "") -> list[str]:
     """Capitalized terms under "Do not use" in a fact bank that no pattern in [guard] forbidden matches. See
     `assay.names.unguarded_terms`."""
@@ -413,10 +441,11 @@ def _read_sources(cfg: dict[str, Any]) -> str:
     return _sealed_sources(cfg)[0]
 
 
-def _sealed_sources(cfg: dict[str, Any]) -> tuple[str, str | None, dict[str, str]]:
+def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None) -> tuple[str, str | None, dict[str, str]]:
     """The approved sources' text, the heading source's text (None when it's missing), and a hash of the very bytes
     each was read from, keyed as source_fingerprints() keys them. One read of each file serves all three, so a source
-    saved while a check runs can't be recorded as the version the draft was judged against."""
+    saved while a check runs can't be recorded as the version the draft was judged against. `confirmed`, when given,
+    gains the lines the fact bank confirms, from that same read."""
     guard = cfg["guard"]
     raw: dict[str, bytes | None] = {}
     for rel in dict.fromkeys([*guard["approved_sources"], guard["heading_source"]]):
@@ -427,7 +456,11 @@ def _sealed_sources(cfg: dict[str, Any]) -> tuple[str, str | None, dict[str, str
     prints = {rel: seal.digest(data) if data is not None else "missing" for rel, data in raw.items()}
     prints[GUARD_KEY] = seal.value_digest(guard)
     prints[CHECKER_KEY] = CHECKER_VERSION
-    return "\n".join(parts), _decode(heading) if heading is not None else None, prints
+    if confirmed is not None:
+        facts = raw.get(FACTS_FILE)
+        confirmed.update(confirmed_lines(cfg, _decode(facts) if facts is not None else ""))
+    record = confirmations.without(_decode(heading)) if heading is not None else None
+    return "\n".join(parts), record, prints
 
 
 def saved_posting(folder: Path) -> str:
@@ -888,7 +921,7 @@ def denial_errors(label: str, denied: list[tuple[str, str]], patterns: list[str]
 
 def fact_bank(cfg: dict[str, Any]) -> str:
     """The fact bank's own text, ids and all, when it's an approved source."""
-    return _source_text(FACTS_FILE) if FACTS_FILE in cfg["guard"]["approved_sources"] else ""
+    return confirmations.without(_source_text(FACTS_FILE)) if FACTS_FILE in cfg["guard"]["approved_sources"] else ""
 
 
 def _sentences(line: str) -> list[str]:
@@ -956,6 +989,7 @@ def check_text(
     text: str, kind: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", contact_line: str | None = None,
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
     record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
+    confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
@@ -964,9 +998,16 @@ def check_text(
     requisition is the job's own requisition numbers, from requisitions(), which a letter may cite. record is the
     heading source's text, whose titles count as held even when it isn't an approved source. facts is the fact bank's
     own text, ids and all, for binding each number to the fact it cites; by default it's read from the workspace.
-    terms_out, when given, gains each term a resume is blocked for as not in the sources, for the blocked words inbox."""
+    terms_out, when given, gains each term a resume is blocked for as not in the sources, for the blocked words inbox.
+    confirmed is the lines you confirmed as honest, as confirmed_lines() gives them and by default read from the
+    workspace: a line that reads the same skips the title, role, number and term checks, and no other (#417).
+    claims_out, when given, gains each title and role finding, the ones a confirmation can cover."""
     errors, warnings = [], []
+    confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
     cited_text = matchable(text)
+    # The rows that hold a line you confirmed, read as written rather than as the checks read it, so a line folded to
+    # look like it, such as 3⁷ for 37, isn't it. Notes come out first, so each row is the same row in every text below.
+    marked = {i for i, row in enumerate(COMMENT.sub("", text).split("\n")) if confirmations.key(row) in confirmed} if confirmed else set()
     text = printed(text)
     guard = cfg["guard"]
     blocked = blocked_patterns(cfg) if blocked is None else blocked
@@ -1019,10 +1060,17 @@ def check_text(
 
     # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
     body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
+    # And the lines you confirmed as honest, from the checks a confirmation covers, each left as a blank row (#417).
+    claimed_text = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(text.split("\n")))
+    claimed = "\n".join(line for line in claimed_text.splitlines() if line.strip() != contact_line)
     # The role is the one thing that's meant to change. The company is too, but only where a letter greets and closes:
     # named anywhere else it can read as experience ("Built data pipelines on Acme"), so a resume names it only as the
     # sources do, and a letter is warned.
     titled = body
+    # The rows the steps below keep in place are blanked in the body too, for the numbers and terms. If a step moved
+    # them, nothing is, which only leaves the line checked.
+    shown_rows, kept_rows = titled.split("\n"), claimed.split("\n")
+    blank_rows = ({i for i, row in enumerate(shown_rows) if row != kept_rows[i]} if len(shown_rows) == len(kept_rows) else set())
     body = _set_aside_title(body, title, kind)
     if kind == "letter":
         warnings += _company_in_body(body, company, label, vocabulary(sources), sources)
@@ -1055,8 +1103,11 @@ def check_text(
         if placeholder:
             errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
 
-    errors += title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", guard, label, kind, title)
-    errors += experience_title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", label)
+    held_by = sources if record is None else f"{sources}\n{matchable(confirmations.without(record))}"
+    titles_found = title_errors(claimed, held_by, guard, label, kind, title) + experience_title_errors(claimed, held_by, label)
+    errors += titles_found
+    if claims_out is not None:
+        claims_out += titles_found
 
     def set_aside_text(sentence: str, denials: bool = True) -> str:
         sentence = set_aside(_set_aside_title(sentence, title, kind), company)
@@ -1073,8 +1124,13 @@ def check_text(
     # A denial is set aside from the claims check, but not its numbers: a misread denial would otherwise hide both the
     # claim and its number (#284). It may use only what the line under "Unsupported" it denies holds (#326).
     denied = [(span, set_aside_text(span, denials=False)) for span in dict.fromkeys(disclaimed)]
-    errors += binding_errors(cited_text, label, fact_bank(cfg) if facts is None else facts, contact_line, set_aside_text)
+    cited_kept = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(cited_text.split("\n")))
+    errors += binding_errors(cited_kept, label,
+                             fact_bank(cfg) if facts is None else confirmations.without(facts), contact_line, set_aside_text)
 
+    rows = body.split("\n")
+    if blank_rows and len(rows) == len(kept_rows):
+        body = "\n".join(UNCONFIRMED if i in blank_rows else row for i, row in enumerate(rows))
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
     # A fiscal year is a year, "FY2018" as "fiscal 2018", in the draft and in the sources, so its digits are read as a
@@ -1113,7 +1169,10 @@ def check_text(
     warnings += wording_warnings(body, kind, label)
     if kind == "answer":
         # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
-        errors += prose_role_errors(titled, cfg, record, company, title, sources)
+        roles_found = prose_role_errors(claimed, cfg, record, company, title, sources)
+        errors += roles_found
+        if claims_out is not None:
+            claims_out += roles_found
     return errors, warnings
 
 
@@ -3828,19 +3887,24 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     return errors, warnings
 
 
-def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None = None) -> tuple[list[str], list[str]]:
+def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None = None,
+                           confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None) -> tuple[list[str], list[str]]:
     """The draft's employers, titles and dates against the heading source. `reference` is that source's text when the
-    caller has read it already, as check_application does so that what it hashes is what was compared."""
+    caller has read it already, as check_application does so that what it hashes is what was compared. A line you
+    confirmed as honest isn't held to it, as in check_text, and claims_out gains each role finding."""
     errors: list[str] = []
     warnings: list[str] = []
     source = ROOT / cfg["guard"]["heading_source"]
     if reference is None and source.exists():
-        reference = source.read_text(encoding="utf-8")
+        reference = confirmations.without(source.read_text(encoding="utf-8"))
     if reference is None:
         # Nothing to compare the employers, titles and dates with, so nothing can pass that check.
         return [f"heading_source under [guard] in profile/search.toml is {cfg['guard']['heading_source']!r}, which isn't in "
                 "your workspace. Point it at your own master resume."], warnings
-    errors += role_errors(text, reference)
+    roles_found = role_errors(_unconfirmed(text, confirmed_lines(cfg) if confirmed is None else confirmed), reference)
+    errors += roles_found
+    if claims_out is not None:
+        claims_out += roles_found
     for heading in sorted(_role_headings(reference) - _role_headings(text)):
         warnings.append(f"Left out of the timeline: {heading.lstrip('# ')}")
     for needed in ("## Experience", "## Education"):
@@ -5025,24 +5089,97 @@ def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None
 
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
                  title: str, posting: str = "", source_key: str = "", source_id: str = "",
-                 terms_out: list[str] | None = None) -> dict[str, tuple[list[str], list[str]]]:
+                 terms_out: list[str] | None = None, confirmed: frozenset[str] | None = None,
+                 claims_out: dict[str, list[str]] | None = None) -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
-    terms_out, when given, gains each term the resume is blocked for as not in the sources."""
+    terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
+    confirmed as honest (see check_text), and claims_out, when given, gains each document's title and role findings."""
     found: dict[str, tuple[list[str], list[str]]] = {}
+    confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
+    claims: dict[str, list[str]] = {name: [] for name in drafts}
     if "resume.md" in drafts:
         resume = drafts["resume.md"]
         errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
-                                      terms_out=terms_out)
-        more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source)
+                                      terms_out=terms_out, confirmed=confirmed, claims_out=claims["resume.md"])
+        more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source, confirmed, claims["resume.md"])
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
         letter = drafts["cover-letter.md"]
         errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
-                                      requisition=requisitions(posting, source_key, source_id), record=heading_source)
+                                      requisition=requisitions(posting, source_key, source_id), record=heading_source,
+                                      confirmed=confirmed, claims_out=claims["cover-letter.md"])
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
-        found["cover-letter.md"] = (errors + prose_role_errors(letter, cfg, heading_source, company, title, sources), warnings)
+        roles = prose_role_errors(_unconfirmed(letter, confirmed), cfg, heading_source, company, title, sources)
+        claims["cover-letter.md"] += roles
+        found["cover-letter.md"] = (errors + roles, warnings)
+    if claims_out is not None:
+        for name, said in claims.items():
+            claims_out.setdefault(name, []).extend(said)
+    return found
+
+
+# The most lines of one document offered to confirm. Each costs a check of its own, and a draft with more lines blocked
+# for titles than this needs rewriting, not confirming line by line.
+CONFIRMABLE_LINES = 10
+
+
+def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
+                title: str, posting: str = "", source_key: str = "", source_id: str = "",
+                confirmed: frozenset[str] = frozenset()) -> dict[str, list[dict[str, Any]]]:
+    """The lines of each draft you could confirm as honest, by file name (#417): each blocked for a title or a role it
+    gives, as [{"line": n, "text": the line as the file has it, "stored": as the fact bank would hold it, "errors":
+    the title and role findings it causes}], counting from 1.
+
+    A line counts only if the check itself says so: with every other such line confirmed, a finding is left that isn't
+    there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the title.
+    A line that names anything under "Do not use" or "Unsupported", or holds what a confirmation never covers, such as
+    a link, a placeholder or hidden characters, isn't offered, whatever else it's blocked for."""
+    guard = cfg["guard"]
+    blocked = [pattern for pattern, _where in blocked_patterns(cfg)]
+    own = own_links(sources)
+
+    def claims(name: str, also: frozenset[str]) -> list[str]:
+        said: dict[str, list[str]] = {}
+        check_drafts({name: drafts[name]}, cfg, sources, heading_source, company, title, posting, source_key, source_id,
+                     confirmed=confirmed | also, claims_out=said)
+        return said.get(name, [])
+
+    def absolute(row: str) -> bool:
+        text = matchable(row)
+        for pattern in [*blocked, *guard.get("unsupported", [])]:
+            try:
+                if re.search(pattern, text, re.I):
+                    return True
+            except re.error:
+                continue
+        return bool(link(text, own) or PLACEHOLDER.search(text) or BLANK.search(text) or disguises(row, ""))
+
+    found: dict[str, list[dict[str, Any]]] = {}
+    for name, text in drafts.items():
+        rows = text.split("\n")
+        everything = claims(name, frozenset())
+        candidates: dict[str, int] = {}
+        for mark in locate(text, everything):
+            row = rows[mark["line"] - 1]
+            line_key = confirmations.key(row)
+            if line_key and line_key not in confirmed and line_key not in candidates:
+                candidates[line_key] = mark["line"]
+        candidates = dict(list(candidates.items())[:CONFIRMABLE_LINES])
+        if not candidates:
+            continue
+        rest = set(claims(name, frozenset(candidates)))
+        offered = []
+        for line_key, number in candidates.items():
+            row = rows[number - 1]
+            own_findings = [error for error in claims(name, frozenset(candidates) - {line_key}) if error not in rest]
+            if not own_findings or absolute(row) or confirmations.refusal(row):
+                continue
+            offered.append({"line": number, "text": row.strip(), "stored": confirmations.stored(row),
+                            "errors": [error.replace(ELSEWHERE, "") for error in own_findings]})
+        if offered:
+            found[name] = offered
     return found
 
 
@@ -5130,7 +5267,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     document, and each source it was judged against. Hashing a second read instead would let a file saved in between
     be recorded as passed without ever being checked."""
     errors, warnings = [], []
-    sources, heading_source, checked_sources = _sealed_sources(cfg)
+    confirmed: set[str] = set()
+    sources, heading_source, checked_sources = _sealed_sources(cfg, confirmed)
     warnings += [f"approved_sources under [guard] in profile/search.toml names {rel!r}, which isn't in your workspace, "
                  "so nothing in it counts as a source." for rel in missing_sources(cfg)]
     posting = description or saved_posting(folder)
@@ -5156,7 +5294,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     resume = drafts["resume.md"]
     blocked_terms: list[str] = []
     for found_errors, found_warnings in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
-                                                     source_key, source_id, terms_out=blocked_terms).values():
+                                                     source_key, source_id, terms_out=blocked_terms,
+                                                     confirmed=frozenset(confirmed)).values():
         errors += found_errors
         warnings += found_warnings
 

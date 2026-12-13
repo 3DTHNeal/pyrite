@@ -1,8 +1,6 @@
 """Master resume: the master resume and letter, a block at a time, with the fact check run on the draft."""
 from typing import Any
 
-from assay import factbank
-
 from .. import checks, doctor, factsdoc, profile
 from ..steps import Draft, Plan, _list, _one_line, _reader, drafter, view_part, with_contact
 
@@ -67,7 +65,7 @@ def _assay(texts: dict[str, Any], cfg: dict[str, Any], key: str, kind: str) -> d
     source = _reader(texts)
     blocked = checks.blocked_patterns(checked, source)
     approved = list(guard["approved_sources"])
-    every = "\n".join(factbank.source_body(rel, source(rel)) for rel in approved)
+    every = "\n".join(checks.source_body(rel, source(rel)) for rel in approved)
     errors, warnings = checks.check_text(texts[key], kind, checked, every, blocked=blocked)
     if kind == "resume" and guard.get("heading_source") == own:
         more, also = checks.check_resume_structure(texts[key], checked)
@@ -80,7 +78,7 @@ def _assay(texts: dict[str, Any], cfg: dict[str, Any], key: str, kind: str) -> d
         errors.append(f"It has {problem}, so no draft made from it can pass. {fix}")
     only = []
     if own in approved:
-        others = "\n".join(factbank.source_body(rel, source(rel)) for rel in approved if rel != own)
+        others = "\n".join(checks.source_body(rel, source(rel)) for rel in approved if rel != own)
         found, _ = checks.check_text(texts[key], kind, checked, others, blocked=blocked)
         only = [error.split(". Remove them")[0] for error in found if error not in errors and " not in " in error]
     return {"path": own, "errors": errors, "warnings": warnings, "only_here": only, "is_source": own in approved}

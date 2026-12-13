@@ -101,6 +101,27 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     return result
 
 
+# A job's timeline entry for a line you confirmed as honest (#417).
+CONFIRMED = "line_confirmed"
+
+
+def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """The lines of a blocked draft you could confirm as honest, by kind, as checks.confirmable finds them in the
+    documents on disk. Only a draft you haven't sent, which the last check blocked, has any."""
+    if job["applied_at"] or job["status"] != "needs_fix" or not job["app_folder"]:
+        return {}
+    documents = {kind: text for kind, text in texts(job).items() if text is not None}
+    if not documents:
+        return {}
+    confirmed: set[str] = set()
+    sources, heading_source, _ = checks._sealed_sources(cfg, confirmed)
+    posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
+                               job["company"], job["title"], posting, job["source_key"], job["source_id"],
+                               frozenset(confirmed))
+    return {kind: found[name] for kind, name in FILES.items() if name in found}
+
+
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
     """Write your edit and check the draft again, as `pyrite finish` does. The edit stays on file whatever the verdict,
     since it's your own: a blocked one shows as blocked, with what to fix. The file from before is kept beside it."""

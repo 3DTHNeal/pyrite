@@ -128,8 +128,8 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
                 raise ValueError("Every section needs a title.")
             kind = factsdoc.Section(title, 0, 0).kind
             if kind != "facts":
-                raise ValueError(f"“{title}” would read as a {'list of what drafts may not claim' if kind == 'excluded' else kind + ' section'}, "
-                                 "not one of facts. Choose another title.")
+                what = {"excluded": "list of what drafts may not claim", "confirmed": "list of lines you confirmed"}.get(kind, f"{kind} section")
+                raise ValueError(f"“{title}” would read as a {what}, not one of facts. Choose another title.")
             if not isinstance(line, int):
                 if title.lower() in titles:
                     raise ValueError(f"There's a section called “{title}” already.")

@@ -14,7 +14,7 @@ from typing import Any
 
 from assay.factbank import claimable
 
-from . import score, store, util
+from . import confirmed, score, store, util
 
 MAX_NAME = 80
 MAX_PATTERN = 300
@@ -48,7 +48,7 @@ def _claimable_facts() -> str:
     path = store.CONFIG_PATH.with_name("facts.md")
     if not path.exists():
         return ""
-    return claimable(path.read_text(encoding="utf-8"))
+    return claimable(confirmed.without(path.read_text(encoding="utf-8")))
 
 
 def skills(promote: dict[str, Any]) -> dict[str, Any]:

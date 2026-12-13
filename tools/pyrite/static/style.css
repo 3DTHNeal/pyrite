@@ -923,3 +923,7 @@ textarea { width: 100%; resize: vertical; }
 /* The notice a browser without Pyrite's key gets, over everything, since nothing else on the page can work. */
 .key-needed { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .key-needed .panel { max-width: 34rem; }
+/* A blocked line you can confirm as honest (#417): quoted as it would go into facts.md, so it's read before it's confirmed. */
+.confirm-list { margin: 8px 0 0; padding-left: 0; list-style: none; display: grid; gap: 12px; }
+.confirm-line-text { margin: 4px 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2);
+  white-space: pre-wrap; overflow-wrap: anywhere; }

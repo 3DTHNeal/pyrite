@@ -2,7 +2,7 @@
 
 The dashboard has no login, so a request can't show who sent it. Tightening a check is always safe and needs nothing.
 A change that lets drafts say more (approving a term, unblocking a confidential name or an unsupported claim, trusting
-another source) needs a six-digit code that Pyrite sends to this computer's notifications, naming the change, or on
+another source, confirming a draft's line as honest) needs a six-digit code that Pyrite sends to this computer's notifications, naming the change, or on
 Linux, where a notification's text can be listed by any account, a notification that gives the command that shows it. The
 server decides what counts as loosening by comparing the files before and after, so the page can't talk its way out of
 it, and a code works once, for that exact change, for two minutes.
@@ -21,7 +21,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from . import factsdoc, notify, store, workspace
+from . import confirmed, factsdoc, notify, store, workspace
 
 LIFETIME_SECONDS = 120
 TRIES = 5
@@ -95,6 +95,12 @@ def loosening(key: str, old: str, new: str) -> list[str]:
             gone = items - listed_after.get(title, set())
             if gone:
                 found.append(f"take {_quoted(gone)} off “{title}” in facts.md")
+        # A line you confirm as honest passes as written (#417), so adding one is yours to do, never a run's.
+        held = set(confirmed.keys(old))
+        for line in confirmed.listed(new):
+            if confirmed.key(line) and confirmed.key(line) not in held:
+                found.append(f"let drafts use the line “{line}” exactly as written, as one you confirmed is honest")
+                held.add(confirmed.key(line))
     elif key == "config":
         before, after = _toml(old), _toml(new)
         guard_before, guard_after = before.get("guard", {}), after.get("guard", {})

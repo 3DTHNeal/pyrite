@@ -34,6 +34,7 @@ from . import (
     checks,
     claude_code,
     confirm,
+    confirmed,
     culture,
     dashkey,
     deadline,
@@ -879,6 +880,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["draft_text"] = drafts.texts(job)
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
+    # The lines of a blocked draft you could confirm as honest, and the fact bank's version they'd be added to (#417).
+    job["confirmable"] = drafts.confirmable(get_job(conn, job_id), cfg)
+    job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
@@ -2013,6 +2017,41 @@ def _rescore_now(body: dict[str, Any]) -> dict[str, Any]:
             **_rescore_state()}
 
 
+def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
+    """Confirm a line of a blocked draft as honest (#417): it goes into facts.md under "Confirmed lines", where it lets
+    that exact line through the title, role, number and term checks. Only a line the check blocks for a title or a role
+    now, in the draft on disk, can be confirmed, and the line written is the one read from the draft, never text the
+    page sent. It lets drafts say more, so it needs a code, as approving a term does, and a stale page is refused."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so no line can be confirmed. In your own workspace, this adds the line to "
+                         "your fact bank as one you confirmed is honest.")
+    job_id, kind, line, based_on = body.get("job"), body.get("kind"), body.get("line"), body.get("based_on")
+    if not isinstance(job_id, int) or isinstance(job_id, bool) or kind not in drafts.FILES or not isinstance(line, str):
+        raise ValueError("Say which job, which document and which line to confirm.")
+    if not isinstance(based_on, dict):
+        raise ValueError("The request didn't say which version of facts.md it was based on.")
+    # A stale page is refused before the check runs or a code is sent, so it costs neither.
+    current = profile.read("facts")
+    profile.refuse_stale({"facts": current}, based_on)
+    with closing(connect()) as conn:
+        try:
+            job = get_job(conn, job_id)
+        except store.JobNotFound as err:
+            raise ValueError(str(err)) from None
+        offered = drafts.confirmable(job, load_config()).get(kind, [])
+        entry = next((found for found in offered if found["text"] == line.strip()), None)
+        if entry is None:
+            raise ValueError(f"That line isn't blocked for a title or a role in {drafts.FILES[kind]} now, so there's "
+                             "nothing to confirm. Reload the job to see where its draft stands.")
+        updated = confirmed.add(current, entry["text"])
+        confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
+        profile.write({"facts": updated}, based_on, f"Confirmed a line of the {job['company']} draft as honest")
+        log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest, and it went "
+                                                  f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
+        conn.commit()
+    return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts"))}
+
+
 def _profile_code(body: dict[str, Any]) -> dict[str, Any]:
     """Send a waiting change's code again, or give up on it."""
     if body.get("action") == "resend":
@@ -2037,6 +2076,7 @@ PROFILE_WRITES = {
     "/api/settings/dealbreakers": _save_dealbreakers,
     "/api/settings/dealbreakers/preview": _preview_dealbreakers,
     "/api/facts": _save_facts,
+    "/api/facts/confirm-line": _confirm_line,
     "/api/profile": _save_profile,
     "/api/profile/put-back": _put_back,
     "/api/profile/code": _profile_code,
