@@ -369,7 +369,8 @@ def _day_first(text: str, place: str, _places: tuple[str, float], yours: tuple[s
         parts = [part for part, _dollars, _sibling in listed]
         ways = [_country_way(part, text, link, yours, dollars, sibling=sibling, stamp=_places)
                 for part, dollars, sibling in listed]
-        ways = [_your_way(part, yours) if way is None else way for part, way in zip(parts, ways, strict=True)]
+        ways = [_your_way(part, yours) if way is None else True if way is False and _your_region(part, yours) else way
+                for part, way in zip(parts, ways, strict=True)]
         if False in ways:
             return False
         unknown = [part for part, way in zip(parts, ways, strict=True) if way is None]
@@ -420,6 +421,20 @@ def _your_way(part: str, yours: tuple[str, ...]) -> bool | None:
         if way is not None and re.search(score.plain_pattern(place, place=True), part, re.I):
             return way
     return None
+
+
+# The US states' codes that are a region's abroad too (score.REGIONS), as WA is Western Australia's and TN Tamil Nadu's.
+_REGION_STATES = frozenset(code for codes in score._REGIONS_OF.values() for code in codes if code in score.US_STATES)
+
+
+def _your_region(part: str, yours: tuple[str, ...]) -> bool:
+    """Whether a place ending in a US state's code that is a region's abroad too, as "Perth, WA", matches a place of yours
+    in that country, as "Perth, Australia", the way the score matches it (`score._town_abroad`): then it's there, and
+    writes its dates as that country does. A town Pyrite or the Census list knows in the state, as Salem in "Salem,
+    OR", never matches one abroad."""
+    if not yours or score.US_MARKER.search(part) or _deciding(part)[1] not in _REGION_STATES:
+        return False
+    return _your_way(part, yours) is True
 
 
 def _deciding(place: str) -> tuple[str, str]:

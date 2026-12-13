@@ -378,6 +378,21 @@ class PostingDeadline(unittest.TestCase):
         self.assertEqual(discover.gate(closing, date(2027, 1, 20), place="Hamburg", places=deadline.your_places(cfg)), "expired")
         self.assertEqual(discover.gate(closing, date(2027, 1, 10), place="Hamburg", places=deadline.your_places(cfg)), "")
 
+
+    def test_a_region_code_that_is_a_states_too_takes_the_country_of_the_place_of_yours_it_matched(self):
+        # "Perth, WA" counts as your "Perth, Australia" for the score, since WA is Western Australia's code and Perth no
+        # town Pyrite knows in Washington, but its dates were read the US way, as WA is Washington's too.
+        closing = "Deadline for submissions: 12/01/2027"
+        for place, yours in (("Perth, WA", ("Perth, Australia",)), ("Chennai, TN", ("Chennai, India",)),
+                             ("Perth, WA (Hybrid)", ("Perth, Australia",)), ("Utrecht, UT", ("Utrecht, Netherlands",))):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-01-12")
+                self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01")
+        # A town Pyrite knows in the state stays the state's, and so does one that matches no place of yours.
+        for place, yours in (("Salem, OR", ("Salem, India",)), ("Newcastle, WA", ("Newcastle, Australia",)),
+                             ("Seattle, WA", ("Perth, Australia",)), ("Perth, WA", ("Perth, Scotland",))):
+            with self.subTest(place, yours=yours):
+                self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-12-01")
     def test_pay_then_the_link_break_the_tie_before_the_state(self):
         # A town Pyrite doesn't know after a code a US state shares with a country, before the Census list: the pay's
         # currency decides, then the posting's link where its host is the country's own, and only then the state.
