@@ -814,6 +814,60 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
 
+    # Principal Firmware Engineer is held for under 4 years, Senior Firmware Engineer from Jun 2017 to Mar 2020 and
+    # Firmware Engineering Manager from Mar 2020 to Jan 2023: a length before the title, two roles in a sentence, and the
+    # date forms of #402.
+    YET_MORE_WRONG_DATES = (
+        "7 years as Principal Firmware Engineer taught me to plan.",
+        "My 7 years as Principal Firmware Engineer taught me to plan.",
+        "After 7 years as Principal Firmware Engineer, I know launches.",
+        "I bring 7 years of experience as Principal Firmware Engineer.",
+        "A Principal Firmware Engineer of seven years, I know launches.",
+        "Seven-year Principal Firmware Engineer with launch experience.",
+        "I was Senior Firmware Engineer from 2017 to 2023 and Firmware Engineering Manager from 2023 to 2026.",
+        "I was Senior Firmware Engineer for 7 years and later Firmware Engineering Manager for 6 years.",
+        "I was Senior Firmware Engineer until 2023 and Firmware Engineering Manager until 2026.",
+        "I was Senior Firmware Engineer until 2023 and Senior Firmware Engineer until 2023 and Senior Firmware Engineer until 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics into 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics well into 2023.",
+        "I stayed Senior Firmware Engineer at Northbridge Robotics into 2023.",
+        "I was Principal Firmware Engineer at Northbridge Robotics from 2017 and led 3 robot launches.",
+        "In fiscal 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "In FY2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "In FY 2017 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "In FY17 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "- Senior Firmware Engineer into 2023.",
+    )
+    YET_MORE_RIGHT_DATES = (
+        "3 years as Principal Firmware Engineer taught me to plan.",
+        "After nearly four years as Principal Firmware Engineer, I know launches.",
+        "I bring 7 years of experience, most recently as Principal Firmware Engineer.",
+        "I was Senior Firmware Engineer from 2017 to 2020 and Firmware Engineering Manager from 2020 to 2023.",
+        "I was Senior Firmware Engineer until 2020 and Firmware Engineering Manager until 2023.",
+        "I was Senior Firmware Engineer at Northbridge Robotics into 2020.",
+        "I was Principal Firmware Engineer at Northbridge Robotics from 2023 and led 3 robot launches.",
+        "In fiscal 2023 I was Principal Firmware Engineer at Northbridge Robotics.",
+        "As Principal Firmware Engineer, I planned a 7-year roadmap.",
+        "I was Senior Firmware Engineer and then Firmware Engineering Manager at Northbridge Robotics from 2017 to 2023.",
+        "I was Embedded Software Engineer until 2017, and in 2023, Principal Firmware Engineer.",
+        "I worked as Senior Firmware Engineer from Jun 2017 to Mar 2020, then as Firmware Engineering Manager until Jan 2023.",
+        "Embedded Software Engineer at Lakeshore Instruments for five years, then Senior Firmware Engineer at Northbridge Robotics.",
+    )
+
+    def test_role_lengths_and_dates_in_prose_are_held_to_the_record(self):
+        for line in self.YET_MORE_WRONG_DATES:
+            with self.subTest(line):
+                for errors in (self.resume_errors(line), self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.YET_MORE_RIGHT_DATES:
+            with self.subTest(line):
+                self.assertEqual(self.resume_errors(line), [])
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+        # FY2018 is a year, and 2018 is in no fact, so a letter can't hide it as a fiscal year.
+        errors = self.letter_errors("In FY2018 I led 3 robot launches.")
+        self.assertTrue(errors, errors)
+
     def answer_errors(self, line):
         return checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)[0]
 
