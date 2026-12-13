@@ -577,6 +577,27 @@ class TitleOwnership(unittest.TestCase):
                 checks.known_titles(f"{SOURCES}\n- {unit * (285_000 // len(unit))}\n")
                 self.assertLess(time.monotonic() - start, 10)
 
+    def test_a_long_letter_or_answer_line_is_read_in_linear_time(self):
+        # #385: a letter's or an answer's roles are paired with employers, read for the application and for dates by
+        # bisection over what the line names, and a clause only as far as it can be read, so a 285,000-character line
+        # costs a few seconds. Read quadratically, the first took 65 seconds.
+        import time
+        company, title = LETTER_ROLE
+        units = [("letter", lambda i: "Principal Robotics Software Engineer role and "),
+                 ("answer", lambda i: "Principal Robotics Software Engineer role and "),
+                 ("answer", lambda i: "Senior Firmware Engineer at Acme Robotics and "),
+                 ("answer", lambda i: "Principal Firmware Engineer since 2017, "),
+                 ("answer", lambda i: f"Senior Firmware Engineer at Globex{i} Automation and "),
+                 ("answer", lambda i: "V.P. of Engineering and ")]
+        for kind, unit in units:
+            line = "".join(unit(i) for i in range(285_000 // len(unit(0))))
+            text = LETTER.replace("I would welcome", f"{line} I would welcome") if kind == "letter" else line
+            with self.subTest(unit(0), kind=kind):
+                start = time.monotonic()
+                checks.check_text(text, kind, CFG, SOURCES, company, title)
+                checks.prose_role_errors(text, CFG, None, company, title, SOURCES)
+                self.assertLess(time.monotonic() - start, 12)
+
 
 class RoleLines(unittest.TestCase):
     """A role printed as a heading, or as a line shaped like one, says who held what, where and when. Each has to be a
@@ -828,6 +849,25 @@ class RoleLines(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
+
+    def test_a_long_line_is_read_as_its_last_sentence_alone_is(self):
+        # #385: reading by bisection and clause by clause gives a sentence the verdict it has alone, after thousands of
+        # others on its line. A clause or sentence too long to read with confidence isn't the application.
+        lead = "I wrote motor-control firmware for warehouse robots, and it shipped. " * 1000
+        for line in self.HELD_ELSEWHERE:
+            with self.subTest(line):
+                errors = self.answer_errors(lead + line)
+                self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.APPLYING:
+            with self.subTest(line):
+                self.assertEqual(self.answer_errors(lead + line), [])
+        filler = "with care for every detail of the work and the people " * 20
+        for line in (f"I am applying for {filler}the Principal Robotics Software Engineer role at Acme Robotics.",
+                     f"As Principal Robotics Software Engineer, I would lead the simulation work {filler}."):
+            with self.subTest(line):
+                self.assertTrue(any("the role you're applying for" in error for error in self.answer_errors(line)))
+        self.assertEqual(self.answer_errors(f"I worked {filler}. As Principal Robotics Software Engineer, I would lead "
+                                            "the simulation work."), [])
 
     def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
         # The candidate holds the job's own title at an employer on record, and still never worked at the company.
