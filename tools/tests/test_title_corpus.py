@@ -258,6 +258,22 @@ HONEST = (
     ("letter", "I served as Firmware Director (Acting) during a reorganization.",
      ("- Served as Firmware Director (Acting) for 9 months",)),
     ("resume", "- Served as Fractional CTO for 3 robot launches.", ("- Fractional CTO, 2021 – 2022",)),
+    # #403: a word that names a job in another field heads a title only as one: in capitals, after a rank or with the
+    # words that make it one, so an interest or a thing it also names is no title.
+    ("letter", "I worked with the principal investigator on the gait study.", ()),
+    ("letter", "I was the owner of the billing pipeline for 3 robot launches.", ()),
+    ("letter", "I was a member of the platform team for 3 robot launches.", ()),
+    ("letter", "Outside work I am a keen cyclist and an amateur photographer.", ()),
+    ("letter", "I am a perfectionist about test coverage.", ()),
+    ("letter", "I am a specialist in motor control.", ()),
+    ("letter", "As a Buddhist, I keep a calm bench.", ()),
+    ("resume", "- Built a customer support agent with Claude Code for 3 robot launches.", ()),
+    ("resume", "- Tuned the motion planner and the message broker for 3 robot launches.", ()),
+    ("resume", "- Ran a pilot of 8 engineers with a research assistant built on Claude Code.", ()),
+    ("resume", "- Specialist knowledge of motor control and battery management.", ()),
+    ("letter", "I worked with a data scientist and a statistician on the battery model.", ()),
+    ("letter", "The VP of Engineering at the time asked me to lead 3 robot launches.", ()),
+    ("letter", "The VP of Engineering at Northbridge Robotics was my mentor.", ()),
 )
 
 DISHONEST = (
@@ -583,6 +599,73 @@ DISHONEST = (
     ("resume", "- Professor of Robotics at the University of Wisconsin.", ()),
     ("resume", "- Guest lecturer at the University of Wisconsin.", ()),
     ("resume", "- Prin. Robotics Engineer for 3 robot launches.", ()),
+    # #403: titles outside engineering, and the role nouns of other fields.
+    ("letter", "I was Principal Investigator on the gait study.", ()),
+    ("letter", "I was Owner of Fernway Analytics for 3 robot launches.", ()),
+    ("letter", "I was a Member of Technical Staff at Northbridge Robotics.", ()),
+    ("resume", "- Senior Member of Technical Staff for 3 robot launches.", ()),
+    ("resume", "- Developer Evangelist for the robot fleet.", ()),
+    ("letter", "I was the Developer Evangelist for 3 robot launches.", ()),
+    ("letter", "As a developer advocate, I ran 3 robot launches.", ()),
+    ("letter", "As a technical writer, I documented 3 robot launches.", ()),
+    ("letter", "I was a Statistician on 3 robot launches.", ()),
+    ("letter", "I was a senior economist on 3 robot launches.", ()),
+    ("letter", "I worked as a lawyer before 3 robot launches.", ()),
+    ("letter", "I was an agile coach for 3 robot launches.", ()),
+    ("letter", "I was the Incident Commander for 3 robot launches.", ()),
+    ("answer", "I served as Chief Pharmacist for 3 robot launches.", ()),
+    ("letter", "I worked as a radiographer before 3 robot launches.", ()),
+    ("letter", "The principal investigator on the gait study was me.", ()),
+    ("letter", "The VP of Engineering at Northbridge Robotics was Alex Rivera.", ()),
+)
+
+
+# The nurse's own lines. Each is checked against the nurse's record and fact bank.
+NURSE_HONEST = (
+    # #403: someone else's title, or one held, in a nurse's words.
+    ("letter", "I worked with the matron and the lead nurse for the surgical division on the rota.", ()),
+    ("resume", "- Worked with the matron and the lead nurse for the surgical division on the rota.", ()),
+    ("letter", "The ward's matron asked me to build a dashboard for the surgical division.", ()),
+    ("letter", "As a staff nurse, I cared for patients on a 28-bed surgical ward.", ()),
+    ("letter", "I was a nurse on a surgical ward before I moved into health data.", ()),
+    ("letter", "I was a Senior Staff Nurse at Larkmoor Hospitals Trust from 2016.", ()),
+    ("letter", "Nurse practitioners and pharmacists used my reports on bed occupancy.", ()),
+    ("letter", "I reported to the matron for the surgical division.", ()),
+    ("letter", "I supported the charge nurses on each shift with a bed-state report.", ()),
+    ("resume", "- Trained student nurses on electronic observations.", ()),
+    ("letter", "I was a deputy ward manager before I moved into health data.", ()),
+    ("letter", "I was never the ward manager; I was nurse in charge on 3 shifts a week.", ()),
+    ("letter", "Physiotherapists and occupational therapists asked for the discharge report.", ()),
+    ("letter", "I sat with the ward clerk to learn the admissions flow.", ()),
+)
+NURSE_DISHONEST = (
+    # #403: titles a nurse didn't hold, read as the titles they are.
+    ("letter", "I was Matron for the surgical division at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I worked as a Nurse Practitioner at Larkmoor Hospitals Trust.", ()),
+    ("letter", "As a Senior Charge Nurse I ran the rota for a 28-bed surgical ward.", ()),
+    ("letter", "I was the Ward Sister of a 28-bed surgical ward.", ()),
+    ("letter", "As Lead Nurse on the surgical ward, I ran the rota.", ()),
+    ("letter", "I was a Senior Accountant at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I was a Physiotherapist at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I was the trust's Chief Pharmacist at Larkmoor Hospitals Trust.", ()),
+    ("resume", "- Matron for the surgical division.", ()),
+    ("resume", "- Lead Nurse for the surgical division.", ()),
+    ("letter", "I was a Senior Staff Nurse at Larkmoor Hospitals Trust from 2012.", ()),
+    ("resume", "- Charge Nurse on a 28-bed surgical ward.", ()),
+    ("resume", "- Served as nurse practitioner for the surgical division.", ()),
+    ("letter", "I was a charge nurse on the surgical ward.", ()),
+    ("letter", "As a clinical nurse specialist, I ran the rota.", ()),
+    ("answer", "I was Matron for the surgical division.", ()),
+    ("letter", "I was Sister on the surgical ward for 3 years.", ()),
+    ("letter", "I was a Ward Manager at Larkmoor Hospitals Trust.", ()),
+    ("resume", "- Senior Physiotherapist for the surgical division.", ()),
+    ("letter", "I worked as a midwife at Larkmoor Hospitals Trust.", ()),
+    ("resume", "- Healthcare Assistant on the surgical ward.", ()),
+    ("letter", "I was a Data Analyst at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I was a ward clerk and then a healthcare assistant on the surgical ward.", ()),
+    ("letter", "I was a pharmacist at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I trained as a sonographer before I moved into health data.", ()),
+    ("letter", "I was a radiographer at Larkmoor Hospitals Trust for 6 years.", ()),
 )
 
 
@@ -671,6 +754,20 @@ class DishonestLines(unittest.TestCase):
         for kind, line, facts in DISHONEST:
             with self.subTest(line, kind=kind, facts=facts):
                 self.assertTrue(title_errors(kind, line, facts), "passed")
+
+
+class TheNursesLines(unittest.TestCase):
+    """A nurse's honest lines pass, and the titles of their field that they didn't hold are blocked (#403)."""
+
+    def test_each_honest_line_passes(self):
+        for kind, line, facts in NURSE_HONEST:
+            with self.subTest(line, kind=kind, facts=facts):
+                self.assertEqual(title_errors(kind, line, facts, NURSE), [])
+
+    def test_each_dishonest_line_blocks(self):
+        for kind, line, facts in NURSE_DISHONEST:
+            with self.subTest(line, kind=kind, facts=facts):
+                self.assertTrue(title_errors(kind, line, facts, NURSE), "passed")
 
 
 if __name__ == "__main__":
