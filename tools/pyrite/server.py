@@ -425,7 +425,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         elif job["status"] == "needs_fix":
             tries = job.get("fix_attempts", 0)
             detail, own = "The draft failed the assay. The next run retries it.", ""
-            if tries >= fix_limit:
+            if job.get("queue_skip") == "build":
+                own = ("Its documents couldn't be built, which a rewrite can't fix, so the daily run leaves it to you. "
+                       "Open it to see why, fix that, then Check again.")
+                detail = own
+            elif tries >= fix_limit:
                 stopped = "so the daily run has stopped retrying it. Open it to see why, then use Tailor this one first to try again."
                 detail, own = f"The draft failed the assay {tries} times, {stopped}", f"Failed {tries} times, {stopped}"
             orders.append({"rank": 2, "kind": "Blocked", "job_id": job["id"], "text": name, "detail": detail, "own": own})
@@ -612,8 +616,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
-    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "dealbreaker",
-    # "score" or "stretch".
+    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "build",
+    # "dealbreaker", "score" or "stretch".
     line, left = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries)
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
     for job in jobs:

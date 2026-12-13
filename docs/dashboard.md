@@ -95,7 +95,7 @@ Each runs in the background, shows its progress in the status line while the cry
 | **Send** | A draft passed the assay and its posting is still up. The five best, those closing within two days first |
 | **Check again** | A ready draft's files changed after the assay passed it ([The assay](assay.md)) |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |
-| **Blocked** | The draft failed the assay. It says when the daily run has stopped retrying it |
+| **Blocked** | The draft failed the assay. It says when the daily run has stopped retrying it, or leaves it to you because its documents couldn't be built |
 | **Posting down** | The posting of a job you sent came down, with when it will count as ghosted |
 | **Rework** | A draft you haven't sent was written before you answered one of its gaps |
 | **Gone quiet** | Nothing heard `quiet_days` after applying: mark it ghosted, or send one last note |

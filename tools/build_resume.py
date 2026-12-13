@@ -38,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -76,6 +77,18 @@ DATE_LINE = re.compile(r"^[A-Z][a-z]+ \d{1,2}, \d{4}$")
 SEPARATOR = " · "  # in the source
 BUILT_SEPARATOR = " | "  # on the page: plain ASCII, which is what the tested ATS templates use
 LIGATURE = re.compile("[ﬀ-ﬆ]")
+# Each printable ASCII character's advance in thousandths of the type size, the same in Arial, in Liberation Sans, which
+# LibreOffice draws it with, and in Helvetica. Enough to tell whether the contact line fits across the page.
+WIDTHS = dict(zip(map(chr, range(32, 127)), (
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556,
+    556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556,
+    556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584),
+    strict=True))
+# The smallest the contact line is set to keep it on one line. Below that, it goes onto more lines instead.
+CONTACT_MIN_PT = 9
+# Room left for a converter whose measure differs a little from these widths.
+FIT_SLACK = 0.97
 
 
 def style_run(run, size=BODY_PT, bold=False, italic=False, color=BLACK):
@@ -166,6 +179,35 @@ def _employer_line(company: str, place: str) -> str:
     return " | ".join(p for p in (company, place) if p)
 
 
+def text_width(text: str, size: float) -> float:
+    """How wide `text` is set in FONT at `size` points, in points. A character outside ASCII counts as wide."""
+    return sum(WIDTHS.get(char, 1000 if unicodedata.east_asian_width(char) in "WF" else 667) for char in text) * size / 1000
+
+
+def contact_layout(items: list[str], width: float) -> tuple[float, list[str]]:
+    """The type size and the lines the contact line is set in across `width` points. The page would wrap a line too long
+    for it wherever it found room, such as at the hyphen in a LinkedIn address, and the address would then no longer
+    read as one (#406). So a line too long is set a little smaller, and if it still doesn't fit, broken onto more lines
+    between its items, never inside one."""
+    room = width * FIT_SLACK
+    whole = BUILT_SEPARATOR.join(items)
+    size: float = BODY_PT
+    while size >= CONTACT_MIN_PT:
+        if text_width(whole, size) <= room:
+            return size, [whole]
+        size -= 0.5
+    # An item too long for a line of its own at the body size is set smaller still, so it isn't broken either.
+    size = min(BODY_PT, max(1.0, room * BODY_PT / max(text_width(item, BODY_PT) for item in items)))
+    size = int(size * 2) / 2 if size < BODY_PT else size
+    lines: list[str] = []
+    for item in items:
+        if lines and text_width(lines[-1] + BUILT_SEPARATOR + item, size) <= room:
+            lines[-1] += BUILT_SEPARATOR + item
+        else:
+            lines.append(item)
+    return size, lines
+
+
 def build_docx(source: Path, out: Path, letter: bool = False, author: str = "", paper: str = "letter"):
     paragraph_gap = 9 if letter else 1
     doc = Document()
@@ -221,7 +263,12 @@ def build_docx(source: Path, out: Path, letter: bool = False, author: str = "", 
             style_run(par.add_run(line[2:]), size=11, bold=True)
         elif line.startswith("@ "):
             spacing(par, after=14 if letter else 2)
-            style_run(par.add_run(line[2:].replace(SEPARATOR, BUILT_SEPARATOR)))
+            size, rows = contact_layout(line[2:].split(SEPARATOR), (page_width - 2 * SIDE_MARGIN) * 72)
+            for index, row in enumerate(rows):
+                run = par.add_run(row)
+                style_run(run, size=size)
+                if index < len(rows) - 1:
+                    run.add_break()
         elif line.startswith("~ "):
             spacing(par, before=2, after=0.5)
             par.paragraph_format.keep_with_next = True
@@ -337,7 +384,10 @@ def lint_pdf(source: Path, pdf: Path, letter: bool = False) -> list[str]:
             continue
         for label, item in wanted:
             if item and _squash(item) not in flat:
-                problems.append(f"the {label} {item!r} isn't readable in the PDF")
+                # Every draft's contact line is the one in Name and contact, so that's where it's fixed, not in the draft.
+                fix = (". Shorten it or take it out in Profile › Name and contact, since every draft's contact line is "
+                       "that one") if label == "contact detail" else ""
+                problems.append(f"the {label} {item!r} isn't readable in the PDF{fix}")
     return problems
 
 
@@ -368,6 +418,7 @@ def export_pdfs(docxs: list[Path]):
                      "--outdir", str(folder), *(str(d) for d in docxs if d.parent == folder)],
                     check=True,
                     stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,  # What it says, such as a warning that Java won't start, only matters if it fails.
                     timeout=timeout,
                     creationflags=NO_WINDOW,
                 )
@@ -389,7 +440,20 @@ def export_pdfs(docxs: list[Path]):
     """
     env = {**os.environ, "WR_DOCX": "\n".join(str(docx) for docx in docxs)}
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], check=True, env=env, stdout=subprocess.DEVNULL,
-                   timeout=timeout, creationflags=NO_WINDOW)
+                   stderr=subprocess.PIPE, timeout=timeout, creationflags=NO_WINDOW)
+
+
+# What LibreOffice says on the way that has nothing to do with whether the PDF was made.
+NOISE = re.compile(r"(?im)^(?:.*javaldx.*|.*java may not function.*|convert .* using filter.*|.*Gtk-WARNING.*|\(soffice:\d+\).*)$\n?")
+
+
+def export_failure(err: subprocess.CalledProcessError) -> str:
+    """Why a PDF export failed, in what the converter said, without what it says every time."""
+    said = err.stderr.decode("utf-8", "replace") if isinstance(err.stderr, bytes) else err.stderr or ""
+    said = NOISE.sub("", said).strip()
+    tail = said if len(said) <= 300 else "..." + said[-300:]
+    return (f"Making the PDF failed (the converter stopped with exit code {err.returncode})"
+            + (f": {tail}" if tail else ". Close any LibreOffice or Word window that's open and check again."))
 
 
 def main():
@@ -424,6 +488,8 @@ def main():
         return
     try:
         export_pdfs([out_docx for _, out_docx, _ in built])
+    except subprocess.CalledProcessError as err:
+        sys.exit(export_failure(err))
     except subprocess.TimeoutExpired:
         sys.exit(f"Making the PDF took over {EXPORT_TIMEOUT_SECONDS // 60} minutes, so it was stopped. "
                  "If Word did this, open Word once and close any dialog it shows.")

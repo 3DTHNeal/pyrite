@@ -81,7 +81,7 @@ function tailoringRunWhen(k, next) {
 const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.rank - a.rank;
 
 // Why the run leaves a job out, as the server says: its deadline has passed, one of your dealbreakers holds it back,
-// it scores under tailor_min_score, or it's a stretch fit you haven't picked. A sent job is never rewritten, whatever
+// it scores under tailor_min_score, it's a stretch fit you haven't picked, or its documents couldn't be built. A sent job is never rewritten, whatever
 // its status says.
 function tailoringLeftWhy(job, settings) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
@@ -97,6 +97,9 @@ function tailoringLeftWhy(job, settings) {
     return `It scores ${job.score}, under the bar${bar} a job you haven't picked must reach before the morning run writes it. Pick it to have it written, or add the skills you'd like to use in Roles you want, so jobs like it score higher.`;
   }
   if (job.queue_skip === "stretch") return "A stretch fit: the daily run writes one only once you pick it. Tailor these now writes it too.";
+  if (job.queue_skip === "build") {
+    return "Its documents couldn't be built, and Claude rewriting the draft can't fix that, so the daily run leaves it to you. Fix what the message says, then Check again.";
+  }
   return "";
 }
 
@@ -361,10 +364,12 @@ function tailoringFailedSection(ctx, line, settings, next) {
 }
 
 function tailoringLeftSection(line, risky, next) {
-  if (!line.left.length) return null;
-  const held = line.left.some(({ job }) => job.queue_skip === "dealbreaker");
+  // A draft whose documents couldn't be built has its card under Failed the fact check, which says why.
+  const left = line.left.filter(({ job }) => job.queue_skip !== "build");
+  if (!left.length) return null;
+  const held = left.some(({ job }) => job.queue_skip === "dealbreaker");
   return stageSection("Left to you", "The daily run doesn't write these by itself.",
-    h("ul", { class: "tailoring-line" }, line.left.map(({ job, why }) => tailoringRow(job, {
+    h("ul", { class: "tailoring-line" }, left.map(({ job, why }) => tailoringRow(job, {
       risk: risky.has(job.id) ? pill("bad", "Closes before it's written", tailoringRiskWhy(job, null, next)) : null,
       why: [why ? h("p", {}, why) : null, job.fit === "stretch" && job.fit_reason ? h("p", { class: "muted" }, clip(job.fit_reason, 240)) : null],
     }))),

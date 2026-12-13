@@ -19,6 +19,9 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 BUILD = CODE_ROOT / "tools" / "build_resume.py"
 BUILD_TIMEOUT_SECONDS = 300
+# What LibreOffice says on the way that has nothing to do with whether the PDF was made, such as that Java won't start.
+# The same as build_resume.NOISE, which the builder keeps from its own output; a test holds them together.
+BUILD_NOISE = re.compile(r"(?im)^(?:.*javaldx.*|.*java may not function.*|convert .* using filter.*|.*Gtk-WARNING.*|\(soffice:\d+\).*)$\n?")
 
 
 def slug(text: str, words: int = 6) -> str:
@@ -84,17 +87,20 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
     own picks first, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
     best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
-    which waits for the sweep to pass on it; "dealbreaker", one of yours under [dealbreakers]; "score", under
-    `tailor_min_score`; or "stretch", a stretch fit, which the daily run writes only once you pick it. A job you picked
-    is never left out for any of the last four. The daily run takes the first `tailor_per_day`, so every place it counts
-    is one it writes. Tailor these now takes them all, and asks for the stretch fits too with `stretch`, in their place
-    by the same order, but never one your dealbreakers hold back."""
+    which waits for the sweep to pass on it; "build", a draft whose documents couldn't be built, which no rewrite fixes
+    (#406); "dealbreaker", one of yours under [dealbreakers]; "score", under `tailor_min_score`; or "stretch", a stretch
+    fit, which the daily run writes only once you pick it. A job you picked is never left out for any of the last five.
+    The daily run takes the first `tailor_per_day`, so every place it counts is one it writes. Tailor these now takes
+    them all, and asks for the stretch fits too with `stretch`, in their place by the same order, but never one your
+    dealbreakers hold back."""
     run_cfg = cfg["run"]
     fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
     line, left = [], {}
     for job in jobs:
         if job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
             left[job["id"]] = "stuck"
+        elif not job["priority"] and build_failed(job):
+            left[job["id"]] = "build"
         elif not job["priority"] and job["deadline_expired"]:
             left[job["id"]] = "expired"
         elif dealbreakers.holds(job):
@@ -107,6 +113,18 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
             line.append(job)
     line.sort(key=lambda j: (-j["priority"], not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
     return line, left
+
+
+# A build that failed on a line of the draft itself, as the builder names one: a rewrite can fix that.
+DRAFT_LINE = re.compile(r"Build failed: (?:resume|cover-letter)\.md: ")
+
+
+def build_failed(job) -> bool:
+    """Whether a draft failed because its documents couldn't be built, such as a PDF that wouldn't read back or a converter
+    that hung. Claude rewriting it again can't fix that, so the daily run leaves it until you check it again."""
+    result = job["check_result"] or {}
+    return job["status"] == "needs_fix" and any(str(error).startswith("Build failed") and not DRAFT_LINE.match(str(error))
+                                                for error in result.get("errors") or [])
 
 
 # What a job board supplied, as opposed to what you or the filters added.
@@ -247,7 +265,7 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             report["ok"] = False
             report.pop("superseded", None)  # Nothing was built, so nothing was put aside.
             # The end, where the builder says what went wrong: a traceback's first lines say only where it started.
-            said = (err.stderr or err.stdout or "").strip()
+            said = BUILD_NOISE.sub("", err.stderr or err.stdout or "").strip()
             report["errors"].append(f"Build failed: {said if len(said) <= 300 else '...' + said[-300:]}")
         except subprocess.TimeoutExpired:
             report["ok"] = False
