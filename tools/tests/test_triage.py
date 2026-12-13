@@ -128,6 +128,53 @@ class PostingDeadline(unittest.TestCase):
         self.assertEqual(deadline.in_posting("About us. Please submit a cover letter, résumé and three references through the "
                                              "online portal by March 1, 2027. Benefits.", today, "Austin, TX"), ("2027-03-01", True))
 
+    def test_a_priority_date_is_a_floor_not_a_closing_date(self):
+        # #405: each of these read as a firm closing date, so the pan dropped the posting and the sweep passed on it,
+        # though the posting stays open past it.
+        today = date(2026, 12, 13)
+        for text in ("Applications received by January 15, 2027 will receive priority consideration. Applications will be "
+                     "accepted until the position is filled.",
+                     "For full consideration, applications should be submitted by January 15, 2027.",
+                     "Priority will be given to applications received by January 15, 2027.",
+                     "CVs received by 15 January 2027 will be considered in the first round.",
+                     "Applications received by January 15, 2027 will be reviewed first.",
+                     "Applications received before January 15, 2027 are guaranteed consideration.",
+                     "Applications submitted by January 15, 2027 will be reviewed."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))
+                info = deadline.for_job(f"About us. {text} Benefits.", None, date(2027, 1, 20), place="Austin, TX")
+                self.assertFalse(deadline.expired(info))
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", date(2027, 1, 20), place="Austin, TX"), "")
+        # "Until filled" in the sentence after a closing date makes it a floor too.
+        self.assertEqual(deadline.in_posting("Applications close January 15, 2027. After that, applications will be accepted "
+                                             "until the position is filled.", today, "Austin, TX"), ("2027-01-15", False))
+        # One that must be in by then is still firm.
+        for text in ("Applications must be received by January 15, 2027.", "CVs must be submitted by January 15, 2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", True))
+
+    def test_closing_dates_the_candidate_submits_by_are_read(self):
+        # #405: tying the cues to applying in #388 lost these, so the job had no Apply by and no Closing soon.
+        today = date(2026, 12, 13)
+        for text in ("The deadline is 15 January 2027 for applications.", "The deadline is 15 January 2027 for all applications.",
+                     "The deadline is 15 January 2027 for receipt of applications.",
+                     "The deadline is 15 January 2027 for this position.", "The deadline is 15 January 2027 for this role.",
+                     "To apply, submit by January 15, 2027.", "Interested candidates should submit no later than January 15, 2027.",
+                     "Please submit a resume, cover letter, three references and a writing sample to the hiring committee by "
+                     "January 15, 2027.",
+                     "Interested applicants should submit their materials by January 15, 2027.",
+                     "Applicants must submit all materials by January 15, 2027.", "Candidates must submit by January 15, 2027.",
+                     "Candidates should submit a portfolio by January 15, 2027.", "To be considered, submit by January 15, 2027.",
+                     "Submit your materials by January 15, 2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", True))
+        # A duty of the job's, even a candidate's, still isn't one.
+        for text in ("The successful candidate will submit monthly reports by January 15, 2027.",
+                     "Candidates will help the team submit our 510(k) by January 15, 2027.",
+                     "The deadline is 15 January 2027 for phase one.", "Submit your expenses by January 15, 2027."):
+            with self.subTest(text):
+                self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX")[0])
+
     def test_a_date_written_day_first_is_read_day_first(self):
         # 02/04/2027 is 4 February in the US and 2 April almost everywhere else. A date with dots is always day first.
         self.assertEqual(deadline.in_posting("Closing date: 15.01.2027."), ("2027-01-15", True))

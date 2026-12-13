@@ -120,6 +120,10 @@ _HALF_YEAR = 183
 
 # What an application is sent as, which ties "submit ... by" or "received no later than" to applying.
 _APPLYING = r"applications?|CVs?|r[eé]sum[eé]s?|cover letters?|candidac(?:y|ies)"
+# Who submits an application, as "Applicants must submit…" or "Interested candidates should submit…" says it. Not "The
+# successful candidate will submit monthly reports", which is the job.
+_SUBMITTER = (r"\b(?:applicants?|candidates?)\s+(?:should|must|need to|may|can"
+              r"|(?:are|is) (?:asked|required|requested|encouraged|invited|expected) to)")
 # What a posting says just before its closing date. The date has to follow within a few words. "No later than", "by"
 # and "must be received by" count only about applying, as "relocate no later than March 1", "submit our 510(k) by June
 # 30" and "invoices must be received by" aren't closing dates. A bare "Deadline:", "Closing:", "Closes:" or "Expiry
@@ -133,8 +137,10 @@ _CUE = re.compile(
     r"|(?:applications?|vacancy|position|role|posting|job)\b[^.\n]{0,20}?\bopen until|accepting applications until"
     r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
     rf"|\b(?:apply|{_APPLYING})\b[^.\n]{{0,40}}?no later than"
-    rf"|\bsubmit\b[^.\n]{{0,40}}?\b(?:{_APPLYING})\b[^.\n]{{0,60}}?\b(?:by|before)\b"
-    rf"|\b(?:{_APPLYING})\b[^.\n]{{0,30}}?\b(?:received|submitted) (?:by|before)\b|submissions? (?:will )?close"
+    rf"|\bsubmit\b[^.\n]{{0,40}}?\b(?:{_APPLYING})\b[^.\n]{{0,100}}?\b(?:by|before)\b"
+    rf"|(?:\bto (?:apply|be considered),?\s+(?:please\s+)?|{_SUBMITTER}\s+)submit\b[^.\n]{{0,100}}?\b(?:by|before|no later than)\b"
+    r"|\bsubmit (?:your|all|the) (?:application )?materials\b[^.\n]{0,40}?\b(?:by|before|no later than)\b"
+    rf"|(?P<received>\b(?:{_APPLYING})\b[^.\n]{{0,30}}?\b(?:received|submitted) (?:by|before)\b)|submissions? (?:will )?close"
     r"|posting (?:will )?(?:end|expire)s?",
     re.I | re.M,
 )
@@ -157,6 +163,24 @@ _CUE_STOP = re.compile(
     r"(?<![ap]\.m)(?<!\b[A-Za-z])[.!?;](?=\s+[A-Z])|\n|(?i:\bfilled\b|\bposted\b|\bstart(?:s|ing)?\b|\bbegins?\b)"
 )
 
+# Words in a closing date's sentence that make it a date for priority rather than the last day: "Applications received
+# by January 15 will receive priority consideration", "For full consideration, apply by…", "considered in the first
+# round". The posting stays open after it.
+_SOFT = re.compile(
+    r"\bpriority\b|\b(?:full|first|early|initial|guaranteed)\s+(?:consideration|review)\b|\bfirst round\b"
+    r"|\b(?:reviewed|considered) first\b|\bguaranteed\b[^.\n]{0,20}\bconsideration\b", re.I)
+# What a "received by" cue needs to be the last day: "must be received by", not "received by … will be reviewed".
+_MUST = re.compile(r"\b(?:must|needs? to|ha(?:ve|s) to|(?:are|is) to)\b", re.I)
+# A posting that stays open until it's filled, said in the sentence after its date: "Applications close January 15.
+# After that, applications will be accepted until the position is filled."
+_FILLED = re.compile(r"\buntil (?:the )?(?:position|role|job|opening|vacancy|post) (?:is|has been) filled\b"
+                     r"|\b(?:until|once|when) (?:it is |it's )?filled\b", re.I)
+# What a loose "The deadline is…" names after its date that is applying: "for applications", "for receipt of
+# applications", "for this position".
+_FOR_APPLYING = re.compile(
+    r"^[\s,]*for\s+(?:the\s+)?(?:receipt\s+of\s+|submission\s+of\s+|all\s+|your\s+|submitting\s+)?"
+    r"(?:applications?|applying|submissions?|this\s+(?:position|role|job|post|vacancy|opening)"
+    r"|the\s+(?:position|role|job|post|vacancy|opening))\b", re.I)
 # Words that make a date a floor rather than a closing date.
 _FLOOR = re.compile(
     r"at least|until (?:the )?(?:position|role|job|opening) (?:is|has been) filled|(?:once|when|until) (?:it is |it's )?filled|rolling",
@@ -396,17 +420,23 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
         # only after a sentence about applying. Without one it isn't sure enough to pass on the job by itself, so it's
         # read as a floor: shown, but never a reason to drop.
         unsure = False
+        sentences = _SENTENCES.split(description[max(0, cue.start() - 200):cue.start()])
         if cue["loose"]:
-            sentences = _SENTENCES.split(description[max(0, cue.start() - 200):cue.start()])
-            if not _APPLY_WORD.search(f"{sentences[-1]} {near}"):
-                rest = near[_date_end(near):]
-                time = _TIME_AFTER.match(rest)
-                rest = rest[time.end():] if time else rest
+            rest = near[_date_end(near):]
+            time = _TIME_AFTER.match(rest)
+            rest = rest[time.end():] if time else rest
+            if not _APPLY_WORD.search(f"{sentences[-1]} {near}") and not _FOR_APPLYING.match(rest):
                 if re.search(r"\w", rest):
                     continue  # "The deadline is 15 October for phase one" names what it's for, and it isn't applying.
                 unsure = len(sentences) < 2 or not _APPLY_WORD.search(sentences[-2])
+        # A date for priority or a first round, or one that applications needn't be in by, is a floor: the posting stays
+        # open after it, and passing on it then would drop an open job. So is one the next sentence says the job stays
+        # open past until it's filled.
+        soft = bool(_SOFT.search(f"{sentences[-1]} {cue.group(0)} {near}")) or bool(cue["received"] and not _MUST.search(cue.group(0)))
+        following = _SENTENCES.split(description[cue.end():cue.end() + 400], maxsplit=2)
         # "Or until the position is filled" sits past the stop, so the floor test reads the whole reach.
-        floor = unsure or bool(_FLOOR.search(cue.group(0) + after)) or (guessed and today is not None and when < today)
+        floor = (unsure or soft or bool(_FLOOR.search(cue.group(0) + after)) or bool(_FILLED.search(" ".join(following[:2])))
+                 or (guessed and today is not None and when < today))
         return when.isoformat(), not floor
     return None, True
 
