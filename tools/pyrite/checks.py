@@ -5188,9 +5188,9 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
             row = rows[number - 1]
             if index >= CONFIRMABLE_LINES:
                 listed.append(entry(number, row, [], [], (
-                    f"Only the first {CONFIRMABLE_LINES} lines blocked for a title or a role are offered at once. Confirm "
-                    "the ones above that are true, then Check again, or rewrite the draft: this many usually means it "
-                    "needs it.")))
+                    f"A title or role finding points at this line too, and only the first {CONFIRMABLE_LINES} such lines "
+                    "are offered at once. Confirm the ones above that are true, then Check again, or rewrite the draft: "
+                    "this many usually means it needs it.")))
                 continue
             own_findings = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
             if not own_findings:

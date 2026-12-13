@@ -198,7 +198,7 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(len([entry for entry in found if not entry.get("refused")]), checks.CONFIRMABLE_LINES)
         rest = [entry for entry in found if entry.get("refused")]
         self.assertEqual(len(rest), 12 - checks.CONFIRMABLE_LINES)
-        self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES}" in entry["refused"] for entry in rest), rest)
+        self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in rest), rest)
 
     def test_a_line_too_long_to_confirm_is_listed_with_the_reason(self):
         paragraph = ("As Firmware lead on the bench rebuild, I " + "kept the motor-control tests running on every merge, "
