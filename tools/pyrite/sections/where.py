@@ -48,15 +48,37 @@ def _contact_place(facts: str, cfg: dict[str, Any]) -> str | None:
     return None if counted else town
 
 
+def _download_failed(loc: dict[str, Any]) -> bool:
+    """Whether a download of a list that home and the miles need was tried and failed: here, while the dashboard runs,
+    or by a check of the boards, which keeps the time it found the list missing until one is downloaded."""
+    zip_home = nearby.ZIP.fullmatch(str(loc.get("home") or "").strip()) is not None
+    if nearby.failed("place") or (zip_home and nearby.failed("zcta")):
+        return True
+    try:
+        conn = store.reader()
+    except sqlite3.Error:
+        return False
+    if conn is None:
+        return False
+    try:
+        with closing(conn):
+            return store.get_meta(conn, discover.PLACES_MISSING_SINCE) is not None
+    except sqlite3.Error:
+        return False
+
+
 def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
     """Where home is and the towns within the radius, as Where you'll work shows them, from the Census list if it's
     here. Nothing is downloaded for a view. `unmeasured` says home and the miles are both set but a list isn't here,
-    which means its download failed, since it's tried as soon as both are."""
+    and `failed` that a download was tried and failed. Miles copied by `pyrite init` or written by hand are set with
+    no download tried: the next check of the boards tries it."""
     if not str(loc.get("home") or "").strip():
         return None
     found = nearby.home(loc)
     if not found:
-        return {"found": False, "have_list": nearby.have("place"), "unmeasured": nearby.unmeasured(loc)}
+        unmeasured = nearby.unmeasured(loc)
+        return {"found": False, "have_list": nearby.have("place"), "unmeasured": unmeasured,
+                "failed": unmeasured and _download_failed(loc)}
     return {"found": True, "label": found["label"], "state": found["state"], "near": nearby.towns_near(loc)}
 
 
@@ -148,6 +170,27 @@ def _where_remote_notes(where: dict[str, Any]) -> list[str]:
     return ["remote_elsewhere is set and remote_home isn't. Either list replaces the built-in reading of a remote "
             "role's place, so a remote role naming one of these is dropped even when it also names a place open to "
             "you. Add the places that are open to you under remote_home."]
+
+
+def _where_code_notes(places: list[str]) -> list[str]:
+    """What a place ending in a code that is a US state's and a country's too, as "Kassel, DE", is read as, when nothing
+    says which: the state, as it always was. A city Pyrite knows abroad, or a town the Census list has in the state,
+    says which, and needs no note. CA after a town is left alone, since Canada's towns are written with their province."""
+    notes = []
+    for place in places:
+        reading, state = score.place_code(place)
+        words = score._place_words(place)
+        if reading not in ("unsure", "either") or words[-1] == "CA":
+            continue
+        town = " ".join(words[:-1])
+        country = score._BY_CODE[words[-1]]
+        if reading == "unsure":
+            notes.append(f"“{place}” is read as {town} in {state}, since nothing says it's in {country}. If you mean "
+                         f"{country}, write “{town}, {country}”, and write “{town}, {state}” to stop this note.")
+        else:
+            notes.append(f"“{place}” counts as {town} in {country} and in {state}, since the Census Bureau's list has no "
+                         f"{town} in {state}. Write “{town}, {country}” or “{town}, {state}” to say which.")
+    return notes
 
 
 def _where_promoted_out(cfg: dict[str, Any]) -> list[str]:
@@ -340,6 +383,8 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
                      "The next check of the boards also reads again the postings left out before that these settings "
                      "let in.")
     notes += _where_remote_notes(after)
+    if "places" in edits:
+        notes += _where_code_notes(after["places"])
     # Named when the edit changes which onsite places count, so a change to remote roles or the area doesn't repeat it.
     onsite_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_relocation", "home",
                                                               "radius_miles"))

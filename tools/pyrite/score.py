@@ -14,7 +14,7 @@ from . import nearby, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 4
+VERSION = 5
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -86,11 +86,45 @@ COUNTRIES = {
     "Colombia": ("CO", "COL"), "Chile": ("CL", "CHL"), "India": ("IN", "IND"), "Israel": ("IL", "ISR"),
     "Japan": ("JP", "JPN"), "South Korea": ("KR", "KOR", "Korea"), "China": ("CN", "CHN"), "Taiwan": ("TW", "TWN"),
     "Singapore": ("SG", "SGP"), "Australia": ("AU", "AUS"), "New Zealand": ("NZ", "NZL"), "South Africa": ("ZA", "ZAF"),
-    "United Arab Emirates": ("AE", "ARE", "UAE"), "Philippines": ("PH", "PHL"),
+    "United Arab Emirates": ("AE", "ARE", "UAE"), "Philippines": ("PH", "PHL"), "Indonesia": ("ID", "IDN"),
 }
 # Canada's provinces as boards write them, which make a bare town Canadian: London, ON is not London, England.
 PROVINCES = ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT", "Alberta", "British Columbia",
              "Manitoba", "New Brunswick", "Newfoundland", "Nova Scotia", "Ontario", "Quebec", "Québec", "Saskatchewan")
+# The codes of a country's own states, Länder, provinces or cantons, as boards write them after a town. Many are another
+# country's code too, or a US state's: "Gurugram, HR" is Haryana, not Croatia, "Munich, BY" Bavaria, not Belarus, and
+# "Chennai, TN" Tamil Nadu, not Tennessee. After a town in that country, such a code doesn't say it's somewhere else.
+REGIONS = {
+    "India": "AN AP AR AS BR CH CG CT DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TG TN "
+             "TR TS UK UP UT WB",
+    "Germany": "BW BY BE BB HB HH HE MV NI NW RP SL SN ST SH TH",
+    "Brazil": "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO",
+    "Italy": "AG AL AN AO AP AQ AR AT AV BA BG BI BL BN BO BR BS BT BZ CA CB CE CH CL CN CO CR CS CT CZ EN FC FE FG FI FM "
+             "FR GE GO GR IM IS KR LC LE LI LO LT LU MB MC ME MI MN MO MS MT NA NO NU OR PA PC PD PE PG PI PN PO PR PT PU "
+             "PV PZ RA RC RE RG RI RM RN RO SA SI SO SP SR SS SU SV TA TE TN TO TP TR TS TV UD VA VB VC VE VI VR VT VV",
+    "Spain": "AN AR AS CN CB CL CM CT CE EX GA IB RI MD ML MC NC PV VC AB AL AV BA BI BU CA CC CO CR CS CU GC GI GR GU HU "
+             "LE LO LU MA MU NA OR PM PO SA SE SG SO SS TE TF TO VA VI ZA",
+    "Switzerland": "ZH BE LU UR SZ OW NW GL ZG FR SO BS BL SH AR AI SG GR AG TG TI VD VS NE GE JU",
+    "Netherlands": "NH ZH UT GE GD NB LI OV FL FR GR DR ZE",
+    "Austria": "ST",
+    "Australia": "NSW VIC QLD WA SA TAS ACT NT",
+    "Mexico": "CDMX DF NL BC BCS QR JAL QRO SLP GTO AGS YUC CHIH SON COAH TAM VER PUE MEX EDOMEX",
+    "Canada": " ".join(code for code in PROVINCES if code.isupper()),
+}
+# Italy's and Spain's province codes are seldom written after a town, and many are US states' too, so there the state
+# wins: "Valencia, CA" is the Californian town, not Valencia in the province of Cádiz.
+_REGIONS_OF = {country: frozenset(code for code in codes.split() if country not in ("Italy", "Spain") or code not in US_STATES)
+               for country, codes in REGIONS.items()}
+# Each country COUNTRIES lists, by its codes and its other names: "UK" and "GB" are the United Kingdom, "Deutschland"
+# is Germany.
+_BY_CODE: dict[str, str] = {}
+_BY_NAME = {name.lower(): name for name in COUNTRIES}
+for _name, _others in COUNTRIES.items():
+    for _other in _others:
+        if _other.isupper():
+            _BY_CODE.setdefault(_other, _name)
+        else:
+            _BY_NAME.setdefault(_other.lower(), _name)
 
 
 @dataclass
@@ -290,42 +324,97 @@ def _state_at_end(words: list[str]) -> tuple[list[str], str] | None:
     return None
 
 
+def regions(country: str) -> frozenset[str]:
+    """The codes of a country's own regions (REGIONS), by its name as COUNTRIES has it or by one of its codes."""
+    return _REGIONS_OF.get(_BY_CODE.get(country, country), frozenset())
+
+
 def plain_pattern(phrase: str, place: bool = False) -> str:
     """A pattern for words written plainly, such as "Springfield, IL" or "data engineer": each word whole, in any case,
     with any spaces, commas, hyphens, periods or parentheses between them. So "springfield il" and "Springfield,IL"
     match the first, and "Big Data Engineer" the second, but "Springfielder" and "data engineering" don't.
 
     A `place` that ends in a US state matches it written either way and on either side, so "Madison, WI" also matches
-    "Madison, Wisconsin, United States" and "US-WI-Madison". One that ends in a country (COUNTRIES) matches with the
-    country written any of its ways, on either side, or left out, so "Berlin, Germany" also matches "Berlin, DE",
-    "DE-Berlin" and "Berlin". The town alone doesn't match where a US state, Canadian province or other country
-    follows it, as in "Berlin, NH" or "London, ON"."""
-    return _plain_pattern(str(phrase), place)
+    "Madison, Wisconsin, United States" and "US-WI-Madison". One that ends in a country, by its name or its code
+    (COUNTRIES, or any country's two-letter code), matches with the country written any of its ways, on either side,
+    or left out, so "Berlin, Germany" also matches "Berlin, DE", "DE-Berlin" and "Berlin", and "London, UK" matches
+    "London, England, United Kingdom". The town alone doesn't match where a US state, Canadian province or other
+    country follows it, as in "Berlin, NH" or "London, ON", unless that code is one of the country's own regions, as HR
+    is Haryana's in "Gurugram, HR".
+
+    A code that is a US state's and a country's too, as DE, is read as `place_code` says: "Hamburg, DE" is in Germany
+    and "Wilmington, DE" in Delaware."""
+    phrase = str(phrase)
+    return _plain_pattern(phrase, place, place_code(phrase)[0] if place else "")
+
+
+def _place_words(phrase: str) -> list[str]:
+    return re.findall(r"[^\s,\-–.()]+", phrase)
+
+
+def place_code(phrase: str) -> tuple[str, str]:
+    """How a place you list that ends in a code both a US state and a country have, as "Hamburg, DE", is read:
+    ("country", the country) or ("state", the state's name), with ("unsure", the state's name) when nothing says which,
+    which is read as the state, as it always was. ("", "") for any other place. It's the reading `deadline` gives a
+    posting's place, with nothing but the place to go on: a town Pyrite knows abroad, a town the Census list has in the
+    state, a region's code before it. A town the list, once it's here, has nothing of in the state is ("either", the
+    state's name), which matches both: the list has no neighbourhoods or areas, such as "Bay Area, CA", and dropping
+    the postings in a place you listed is worse than keeping some from its namesake."""
+    words = _place_words(phrase)
+    if len(words) < 2 or words[-1] not in COUNTRY_CODES:
+        return "", ""
+    return _place_code(phrase, words[-1], nearby._stamp("place"))
+
+
+@lru_cache(maxsize=1024)
+def _place_code(phrase: str, code: str, _places: tuple[str, float]) -> tuple[str, str]:
+    from . import deadline  # Imported here, as it imports this module.
+    found = deadline.state_or_country(code, phrase)
+    if found and (deadline._known_abroad(code, phrase) or deadline._region_between(phrase, code)):
+        return "country", _BY_CODE[code]
+    return ("either" if found else "state" if found is False else "unsure"), US_STATES[code]
 
 
 @lru_cache(maxsize=4096)
-def _plain_pattern(phrase: str, place: bool) -> str:
-    words = re.findall(r"[^\s,\-–.()]+", phrase)
+def _plain_pattern(phrase: str, place: bool, reading: str = "") -> str:
+    words = _place_words(phrase)
     if not words:
         return r"(?!)"
-    split = _state_at_end(words) if place else None
+    split = _state_at_end(words) if place and reading != "country" else None
     if not split:
         country = _country_at_end(words) if place else None
         if country:
-            return _town_abroad(*country)
+            town, name = country
+            pattern = _town_abroad(town, name)
+            # NL, PE, NU, SK and YT are a Canadian province's or territory's too, so either reading counts.
+            if words[-1] in PROVINCES and name != "Canada":
+                pattern = rf"(?:{pattern})|(?:{_town_abroad(town, 'Canada')})"
+            return pattern
         return rf"(?<!\w){_words(words)}(?!\w)"
     town, abbr = split
     state = rf"(?:{re.escape(abbr)}|{_words(US_STATES[abbr].split())})"
-    return rf"(?<!\w)(?:{_words(town)}{_BETWEEN}{state}|{state}{_BETWEEN}{_words(town)})(?!\w)"
+    pattern = rf"(?<!\w)(?:{_words(town)}{_BETWEEN}{state}|{state}{_BETWEEN}{_words(town)})(?!\w)"
+    if reading == "either":
+        pattern = rf"(?:{pattern})|(?:{_town_abroad(town, _BY_CODE[abbr])})"
+    return pattern
 
 
 def _country_at_end(words: list[str]) -> tuple[list[str], str] | None:
-    """The words before a country that ends a place, such as "Berlin, Germany", and the country as COUNTRIES names
-    it. None when the place doesn't end in one, or is only a country."""
-    names = {name.lower(): name for name in COUNTRIES}
+    """The words before a country that ends a place, such as "Berlin, Germany", "Berlin, Deutschland" or "London,
+    UK", and the country as COUNTRIES names it. A country's two-letter code that COUNTRIES doesn't list, as EE in
+    "Tallinn, EE", is the code itself. None when the place doesn't end in one, or is only a country. A code that is a
+    US state's, a US territory's or a Canadian province's alone isn't a country's here."""
+    from . import deadline  # Its list of every country's code. Imported here, as it imports this module.
     for size in (3, 2, 1):
-        if len(words) > size and (name := names.get(" ".join(words[-size:]).lower())):
+        if len(words) > size and (name := _BY_NAME.get(" ".join(words[-size:]).lower())):
             return words[:-size], name
+    code = words[-1]
+    if len(words) > 1 and code.isupper():
+        if code in _BY_CODE:
+            return words[:-1], _BY_CODE[code]
+        if (code in deadline._COUNTRY_CODES and code not in US_STATES and code not in deadline._MONTH_FIRST_CODES
+                and code not in ("US", "EU")):
+            return words[:-1], code
     return None
 
 
@@ -342,24 +431,32 @@ _REGIONS = r"(?:latin america|south america|central america|latam|europe|emea|eu
 
 
 def _town_abroad(town: list[str], country: str) -> str:
-    """plain_pattern's pattern for a town and the country after it. The town alone matches unless another country
-    follows it in the same place: right after it as a code ("Valencia, VE"), or anywhere after it by name ("Valencia,
-    Carabobo, Venezuela"), whether or not COUNTRIES lists that country. Its own country after it wins over both, as in
-    "Valencia, VC, Spain"."""
+    """plain_pattern's pattern for a town and the country after it, as COUNTRIES names it or as a bare code. The town
+    alone matches unless another country follows it in the same place: right after it as a code ("Valencia, VE"), or
+    anywhere after it by name ("Valencia, Carabobo, Venezuela"), whether or not COUNTRIES lists that country. Its own
+    country after it wins over both, as in "Valencia, VC, Spain", and so does a code that is one of its own regions
+    (REGIONS), as in "Gurugram, HR". A country known only by its code has no name here to tell from the rest, so
+    another country's name after the town doesn't rule it out."""
     from . import deadline  # Its list of every country's code and name. Imported here, as it imports this module.
-    own = (country, *COUNTRIES[country])
+    own = (country, *COUNTRIES.get(country, ()))
+    mine = regions(country)
     either = "|".join(_country_name(name) for name in own)
     others = [name for name in COUNTRIES if name not in own and not set(COUNTRIES[name]) & set(own)]
-    codes = sorted(code for code in deadline._COUNTRY_CODES if code not in own)
+    codes = sorted(code for code in deadline._COUNTRY_CODES if code not in own and code not in mine)
     # Codes in capitals only, even where the pattern is read in any case, so "Berlin or Munich" isn't Berlin, Oregon.
-    beyond = [*map(_country_name, (*US_STATES, *US_STATES.values(), "USA", "US", "United States", "U.S.A.", "U.S.")),
+    beyond = [*map(_country_name, (*(state for state in US_STATES if state not in mine), *US_STATES.values(), "USA", "US",
+                                   "United States", "U.S.A.", "U.S.")),
               *map(_country_name, others), *map(_country_name, codes),
-              *(map(_country_name, PROVINCES) if country != "Canada" else ())]
+              *(map(_country_name, [p for p in PROVINCES if p not in mine]) if country != "Canada" else ())]
     # Every country by name, less the regions and the town's own country, read in any case.
     world = deadline._COUNTRY_NAME.pattern.replace("(?P<month>", "(?:")
     named = rf"(?<!\w)(?!(?:{either})(?!\w)|{_REGIONS})(?i:{world})"
+    elsewhere = rf"(?!{_SAME_PLACE}{named})" if country in COUNTRIES else ""
     alone = (rf"{_words(town)}(?:(?={_SAME_PLACE}(?<!\w)(?:{either})(?!\w))"
-             rf"|(?!{_BETWEEN}(?:{'|'.join(beyond)})(?!\w))(?!{_SAME_PLACE}{named}))")
+             rf"|(?!{_BETWEEN}(?:{'|'.join(beyond)})(?!\w)){elsewhere})")
+    # "Remote, UK" is no town: "Remote" alone is a remote role anywhere, which the remote rules judge.
+    if REMOTE.fullmatch(" ".join(town)):
+        alone = "(?!)"
     return rf"(?<!\w)(?:{_words(town)}{_BETWEEN}(?:{either})|(?:{either}){_BETWEEN}{_words(town)}|{alone})(?!\w)"
 
 

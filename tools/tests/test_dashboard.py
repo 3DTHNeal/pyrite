@@ -933,6 +933,14 @@ class StagePageFiles(unittest.TestCase):
         self.assertLess(served.index("/static/stages/offer.js"), served.index("/static/app.js"))
         self.assertNotIn("<!-- stage", served)
 
+    def test_ready_says_its_line_puts_only_drafts_closing_soon_by_date(self):
+        # #415: "Closing soonest first" promised a Jan 5 deadline above a Feb 3 one, but only drafts closing within
+        # decide_days go by date, and the rest by priority.
+        script = (server.STATIC / "stages" / "ready.js").read_text(encoding="utf-8")
+        self.assertNotIn("Closing soonest first", script)
+        self.assertIn("decide_days", script[script.index("function readyLineNote"):])
+        self.assertIn("readyLineNote()", script)
+
 
 class Icons(Base):
     def test_every_icon_the_page_asks_for_is_served(self):
