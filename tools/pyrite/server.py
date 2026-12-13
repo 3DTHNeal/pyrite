@@ -78,7 +78,7 @@ from . import (
 )
 from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
-from .pipeline import finish_job, tailor_line
+from .pipeline import build_trouble, finish_job, tailor_line
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
     ACTIVE,
@@ -643,6 +643,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     for job in jobs:
         job["queue_place"] = place.get(job["id"])
         job["queue_skip"] = left.get(job["id"])
+        # Whether a failed build was the converter's doing, so Being tailored doesn't send you to edit the draft.
+        job["build_trouble"] = build_trouble(job)
 
     applied =[j for j in jobs if j["applied_at"]]
     heard = [j for j in applied if j["response_at"]]

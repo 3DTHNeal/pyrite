@@ -1252,6 +1252,64 @@ class Gate(ClaudeRun):
         self.conn.commit()
         self.assertIn(job, [j["id"] for j in json.loads(self.command("queue"))["to_tailor"]])
 
+    def test_a_pick_whose_build_failed_waits_until_you_ask_for_it_again(self):
+        # Pressing Tailor in Prospects picks a job, and a pick used to be exempt, so a converter that failed had Claude
+        # rewrite the draft each run until it stopped retrying (#428). Only asking again after the failure has it rewritten.
+        job = self.add(source_id="picked", status="new", score=90, title="Picked", fit="strong")
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        report = {"ok": False, "errors": ["Build failed: Making the PDF failed (the converter stopped with exit code 1): "
+                                          "Error: source file could not be loaded"]}
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(report), job))
+        store.set_status(self.conn, job, "needs_fix", report["errors"][0])
+        self.conn.commit()
+        self.assertNotIn(job, [j["id"] for j in json.loads(self.command("queue"))["to_tailor"]])
+        state = server.build_state(self.conn, CFG)
+        row = next(j for j in state["jobs"] if j["id"] == job)
+        self.assertEqual((row["queue_skip"], row["build_trouble"]), ("build", "converter"))
+        self.assertIn("couldn't be built", next(o for o in state["orders"] if o["job_id"] == job)["detail"])
+        # Checking again fails the same way, and it still waits.
+        store.set_status(self.conn, job, "needs_fix", report["errors"][0])
+        self.conn.commit()
+        self.assertNotIn(job, [j["id"] for j in json.loads(self.command("queue"))["to_tailor"]])
+        # Asked for again, after the failure, it's written.
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        self.conn.commit()
+        self.assertIn(job, [j["id"] for j in json.loads(self.command("queue"))["to_tailor"]])
+        # A PDF that won't read back is the document's trouble, not the converter's.
+        report = {"ok": False, "errors": ["Build failed: R.pdf would not parse cleanly: the title 'X' isn't readable in the PDF."]}
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(report), job))
+        self.conn.commit()
+        row = next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)
+        self.assertEqual(row["build_trouble"], "document")
+
+    def test_a_long_draft_line_error_keeps_the_file_it_names(self):
+        # Cut to its last 300 characters, the message lost "resume.md: ", so a draft a rewrite would fix was left out of
+        # the line as one no rewrite can fix (#428).
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))
+        line = "#### " + " | ".join(["Staff Nurse, Acute Medical Unit and Respiratory Ward"] * 4)
+        said = (f"resume.md: A role line has at most three parts, role | place | dates, and this has 4: {line}. "
+                "Put the team in the role, or move the detail to a bullet.")
+        self.assertGreater(len(said), 300)
+        self.build.side_effect = subprocess.CalledProcessError(1, "build", output="", stderr=said)
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        error = next(e for e in report["errors"] if e.startswith("Build failed"))
+        self.assertTrue(error.startswith("Build failed: resume.md: A role line has at most three parts"), error)
+        self.assertTrue(error.endswith("move the detail to a bullet."), error)
+        self.assertLess(len(error), 330)
+        job = store.job_dict(store.get_job(self.conn, self.job))
+        self.assertFalse(pipeline.build_failed(job))
+        # One recorded before this, cut where it was, still reads as the draft's.
+        for cut in ("...md: A role line", "...e.md: A role line", "....md: A role line", "...letter.md: Too long"):
+            with self.subTest(cut):
+                self.assertFalse(pipeline.build_failed({**job, "check_result": {"errors": [f"Build failed: {cut}"]}}))
+        # A converter whose own message runs long keeps its first words, which say it was the converter, and its last.
+        said = "Making the PDF failed (the converter stopped with exit code 1): ..." + "x" * 290 + " could not be loaded"
+        self.build.side_effect = subprocess.CalledProcessError(1, "build", output="", stderr=said)
+        error = next(e for e in pipeline.finish_job(self.conn, CFG, self.job)["errors"] if e.startswith("Build failed"))
+        self.assertTrue(error.startswith("Build failed: Making the PDF failed"), error)
+        self.assertTrue(error.endswith("could not be loaded"), error)
+        self.assertEqual(pipeline.build_trouble(store.job_dict(store.get_job(self.conn, self.job))), "converter")
+
     def test_a_sent_copy_holds_only_the_documents_and_is_never_left_half_made(self):
         for name in ("Alex_Rivera_Resume_Acme.docx", "Alex_Rivera_Resume_Acme.pdf", "Alex_Rivera_Cover_Letter_Acme.txt"):
             (self.folder / name).write_bytes(name.encode())
