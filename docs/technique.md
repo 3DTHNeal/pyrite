@@ -1,6 +1,6 @@
 # Keeping an agent honest on hard data
 
-[All of the guide](README.md)
+[All of the guide](README.md) · Inside: [How the fact check works](inside-fact-check.md)
 
 When an agent's output has to be true, the agent can't be the one who decides that it is. Pyrite is built on that rule. This page sets it out as a technique you could use on another agent, and shows how the gate at the middle of it is measured. [The assay](assay.md) is the reference for what the check does, line by line.
 

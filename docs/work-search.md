@@ -1,6 +1,6 @@
 # Work search for unemployment benefits
 
-[All of the guide](README.md)
+[All of the guide](README.md) · Inside: [How applications are tracked](inside-tracking.md)
 
 Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
 

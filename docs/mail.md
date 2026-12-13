@@ -1,6 +1,6 @@
 # Reply detection
 
-[All of the guide](README.md)
+[All of the guide](README.md) · Inside: [How reply detection works](inside-mail.md)
 
 Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
 

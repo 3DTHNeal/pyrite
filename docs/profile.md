@@ -1,6 +1,6 @@
 # Your profile and facts
 
-[All of the guide](README.md)
+[All of the guide](README.md) · Inside: [How the fact check works](inside-fact-check.md), [How postings are ranked](inside-ranking.md)
 
 ## Your profile
 

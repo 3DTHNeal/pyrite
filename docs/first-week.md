@@ -1,6 +1,6 @@
 # Your first week
 
-[All of the guide](README.md)
+[All of the guide](README.md) · Inside: [How applications are tracked](inside-tracking.md)
 
 [Setting up](setup.md) ends at **Setup done**, and [Scheduling and Claude runs](schedule.md) begins once the runs start by themselves. This page is what's in between: from the first board check to the first application you send.
 
