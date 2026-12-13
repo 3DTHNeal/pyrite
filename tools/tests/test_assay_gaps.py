@@ -589,7 +589,9 @@ class TitleOwnership(unittest.TestCase):
                  ("answer", lambda i: "Senior Firmware Engineer at Acme Robotics and "),
                  ("answer", lambda i: "Principal Firmware Engineer since 2017, "),
                  ("answer", lambda i: f"Senior Firmware Engineer at Globex{i} Automation and "),
-                 ("answer", lambda i: "V.P. of Engineering and ")]
+                 ("answer", lambda i: "V.P. of Engineering and "),
+                 # A clause that never ends, read for an employer named later in it.
+                 ("answer", lambda i: "Senior Firmware Engineer in Madison ")]
         for kind, unit in units:
             line = "".join(unit(i) for i in range(285_000 // len(unit(0))))
             text = LETTER.replace("I would welcome", f"{line} I would welcome") if kind == "letter" else line

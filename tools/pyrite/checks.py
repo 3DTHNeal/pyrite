@@ -3126,17 +3126,21 @@ TITLE_AT_LOWER = re.compile(r"\s+at\s+(?!(?:the|a|an|that|this|first|last|once|s
 AT_EMPLOYER = re.compile(rf"\b(?i:at|joined|join|joining|joins|for|with|served|serving|left|leaving|quit)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
 # Or opening a line before it, as a role heading does: "Globex Automation — Senior Firmware Engineer".
 LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–|]|\s[-‐‑]\s)\s*")
+# A name that ends where a search does, starting as far back as it can: the employer before "hired me" or "'s former".
+# Each is found from the words after it, back over at most AFTER_CHARS characters, so a line of thousands of capitals
+# costs what its length does (#385).
+NAME_BEFORE = re.compile(rf"({_EMPLOYER_NAME})\Z")
 # An employer that hired you, named before the title: "Acme Robotics hired me as ...", "I was employed by Acme Robotics
-# as ..." (#379).
-EMPLOYER_SUBJECT = re.compile(rf"({_EMPLOYER_NAME})\s+(?:hired|employed|promoted|appointed|named|made|recruited|engaged|"
+# as ..." (#379). This is what follows the name, which NAME_BEFORE finds.
+EMPLOYER_SUBJECT = re.compile(r"\s+(?:hired|employed|promoted|appointed|named|made|recruited|engaged|"
                               r"contracted|retained|brought|took|kept|moved|onboarded|poached|headhunted)\s+me\b")
 EMPLOYED_BY = re.compile(rf"\b(?i:employed|hired|recruited|engaged|contracted|retained|promoted|appointed|named|poached|"
                          rf"headhunted|onboarded|taken\s+on|brought\s+on|brought\s+in)\s+(?i:by)\s+(?:the\s+)?({_EMPLOYER_NAME})"
                          rf"(?:{_NAME_END}|(?=\s+[a-z]))")
 # One whose title it is, right before the title: "As Acme Robotics' former Senior Firmware Engineer", "I was Globex
-# Automation's Senior Firmware Engineer".
-POSSESSIVE_EMPLOYER = re.compile(rf"({_EMPLOYER_NAME})['’]s?\s+(?:(?i:former|then|first|last|lead|own|founding|previous|"
-                                 r"old|longtime|long-time|sole|new|current|very|only)\s+)?$")
+# Automation's Senior Firmware Engineer". This is what follows the name, which NAME_BEFORE finds.
+POSSESSIVE_EMPLOYER = re.compile(r"['’]s?\s+(?:(?i:former|then|first|last|lead|own|founding|previous|"
+                                 r"old|longtime|long-time|sole|new|current|very|only)\s+)?\Z")
 # Where a title's clause ends, for an employer named later in it.
 CLAUSE_AFTER_TITLE = re.compile(r"[,.;:!?()|·•—–]|\s[-‐‑]\s|\b(?:and|but|while|whereas|where|which|who|then|so|because|"
                                 r"before|after|when|until|though|although)\b|(?<=\s)(?:I|we)\b", re.I)
@@ -3304,7 +3308,7 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
     # The employer as the subject, or after "by": "Acme Robotics hired me as ...", "I was employed by Acme Robotics as
     # ..." (#379).
     for m in EMPLOYER_SUBJECT.finditer(text):
-        add(m, -2, "by")
+        add(NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start()), -2, "by")
     for m in EMPLOYED_BY.finditer(text):
         add(m, -2, "by")
     leading = LEADING_EMPLOYER.match(text)
@@ -3317,12 +3321,22 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
         add(TITLE_AT.match(text, end) or TITLE_AT_LOWER.match(text, end), start)
         # One whose title it is: "As Acme Robotics' former Senior Firmware Engineer", "Globex Automation's Senior ...".
         reach = max(0, start - AFTER_CHARS)
-        add(POSSESSIVE_EMPLOYER.search(text[reach:start]), start, "'s", reach)
+        owner = POSSESSIVE_EMPLOYER.search(text, reach, start)
+        if owner:
+            add(NAME_BEFORE.search(text, reach, owner.start()), start, "'s")
         # Or later in the title's clause, after the time it was held or before a team: "Senior Firmware Engineer for
         # three years at Acme Robotics", "... on the Acme Robotics motor team", "... in Acme Robotics' motor group".
-        stop = CLAUSE_AFTER_TITLE.search(timeless, end)
-        clause = timeless[end:stop.start() if stop else len(text)]
-        add(LATER_AT.search(clause), start, "at", end)
+        # Only its first AFTER_CHARS characters are read, to the last space in them, and a name cut off there isn't one.
+        stop = CLAUSE_AFTER_TITLE.search(timeless, end, end + AFTER_CHARS + 20)
+        if stop and stop.start() <= end + AFTER_CHARS:
+            clause, cut = timeless[end:stop.start()], False
+        else:
+            clause = timeless[end:end + AFTER_CHARS]
+            cut = end + AFTER_CHARS < len(timeless)
+            last = re.match(r".*\s", clause, re.S) if cut else None
+            clause = clause[:last.end() - 1] if last else clause
+        later = LATER_AT.search(clause)
+        add(later if not (cut and later and later.end(1) == len(clause)) else None, start, "at", end)
         add(EMPLOYER_TEAM.search(clause), start, ",", end)
     for at, written, introducer, follows in loose:
         name = re.sub(r"['’]s?$", "", written.rstrip("."))
