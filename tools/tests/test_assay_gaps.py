@@ -1541,6 +1541,24 @@ class SignOff(unittest.TestCase):
                 self.assertEqual(letter_check(self.signed(f"{closing}\n\nAlex Rivera"))[0], [])
                 self.assertEqual(letter_check(self.signed(f"{closing}\nAlex Rivera."))[0], [])
 
+    def test_an_old_name_after_a_last_sentence_or_written_another_way_is_blocked(self):
+        # Only a closing ending in a comma was read, so an old name after a last sentence passed (#430).
+        for ending in ("Thank you for your consideration.\n\nDana Lee", "Thank you!\n\nDana Lee",
+                       "I look forward to hearing from you.\n\nDana Lee", "Sincerely, Dana Lee.", "Sincerely,\n\n-- Dana Lee",
+                       "Sincerely,\n\n— Dana Lee", "Sincerely,\n\ndana lee",
+                       "Thank you for your consideration.\n\nDana Lee\ndana@example.com\n555-0100"):
+            with self.subTest(ending):
+                self.assertEqual(checks.signature(self.signed(ending)).rstrip(".").casefold(), "dana lee")
+                errors, _ = letter_check(self.signed(ending))
+                self.assertTrue(any("signs off as" in error for error in errors), errors)
+        for ending in ("Thank you for your consideration.\n\nAlex Rivera", "Thank you!\n\nAlex Rivera", "Sincerely, Alex Rivera.",
+                       "Sincerely,\n\n-- Alex Rivera", "Sincerely,\n\nalex rivera",
+                       # A heading and bullets after a last paragraph are no signature.
+                       "I shipped three robots.\n\nKey Projects\n- Motor control rewrite.\n- Test bench.",
+                       "I shipped three robots.\n\nAlex Rivera\n\nPS: I will be in Boston next week."):
+            with self.subTest(ending):
+                self.assertEqual(letter_check(self.signed(ending))[0], [])
+
     def test_prose_that_ends_in_a_comma_isnt_taken_for_a_closing(self):
         # A line of the body broken after a comma, or a last paragraph, is no sign-off.
         for ending in ("I would welcome the chance to show how my experience,\nin motor control, fits your team.\n\nSincerely,\n\nAlex Rivera",

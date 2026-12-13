@@ -3667,7 +3667,8 @@ def _fuller(key: tuple[str, ...], known: set[tuple[str, ...]], rows: list[str]) 
 # A letter's sign-off, which ends its prose: everything from it on is the closing.
 SIGN_OFF = re.compile(r"^(?:sincerely|best|regards|kind(?:est)? regards|warm(?:est)? regards|warm(?:ly|est)?|warm wishes|"
                       r"thank you|thanks|many thanks|respectfully|yours|very truly|truly|cheers|with thanks|with gratitude|"
-                      r"with appreciation|gratefully|cordially|all the best|talk soon|take care|looking forward)\b[^.!?]*$", re.I)
+                      r"with appreciation|gratefully|cordially|all the best|talk soon|take care|looking forward)\b"
+                      r"(?:[^.!?]*|,[^.!?,]*[^\W\d_]\.)$", re.I)
 GREETING = re.compile(r"^(?:dear|to|hello|hi|greetings)\b", re.I)
 # The most words a letter's sign-off line, or the name under it, has.
 SIGN_OFF_WORDS = 6
@@ -3683,29 +3684,55 @@ NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
 NAME_TITLES = {"dr", "mr", "mrs", "ms", "mx", "prof"}
 
 
-def _signs_like_name(signed: str) -> bool:
+def _signs_like_name(signed: str, any_case: bool = False) -> bool:
     """Whether a line reads as a name, as in "Dana Lee", "A. Rivera" or "Dana Lee, PhD": up to SIGN_OFF_WORDS words of
-    letters before any comma, each capitalized or a particle such as "de", and nothing like a sentence."""
+    letters before any comma, each capitalized or a particle such as "de", and nothing like a sentence. With
+    `any_case`, as under a sign-off, a name typed in lowercase, "dana lee", is one too (#430)."""
     words = signed.split(",")[0].split()
+    if any_case and words and not words[0][:1].isupper():
+        # A name in lowercase ends with no stop and has no word a sentence has: "and for your time." isn't one.
+        return (len(words) <= NAME_WORDS_ALONE and re.fullmatch(r"[^\W\d_](?:[^\W\d_]|[-'’ ])*", signed) is not None
+                and not any(word in UNNAMED for word in words))
     return 0 < len(words) <= SIGN_OFF_WORDS and all(
         re.fullmatch(r"[^\W\d_](?:[^\W\d_]|[-'’.])*", word) and (word[0].isupper() or word.casefold() in NAME_PARTICLES)
         for word in words)
 
 
+# Words of a line in lowercase that make it a sentence, not a name typed in lowercase.
+UNNAMED = {"and", "or", "but", "the", "a", "an", "for", "to", "of", "with", "in", "on", "at", "by", "my", "your", "our",
+           "i", "you", "we", "me", "us", "it", "is", "am", "are", "was", "be", "time", "team", "thanks", "thank", "again"}
+# A dash before a signature, as in "-- Dana Lee" or "— Dana Lee", which isn't part of the name (#430).
+SIGNATURE_DASH = re.compile(r"^(?:-{1,2}|[—–])\s*(?=[^\W\d_])")
+# The most words a name after a letter's last sentence has, with no sign-off between them (#430).
+NAME_WORDS_ALONE = 4
+
+
 def _closing(lines: list[str]) -> int | None:
     """Where a letter's last closing is when it isn't one SIGN_OFF knows, as in "Looking forward to meeting you,": a
     short line of its own that ends in a comma, starts a sentence and is followed by a name and little else (#409). The
-    first such line near the end, so a title under the name, as in "Staff Engineer,", isn't taken for it."""
+    first such line near the end, so a title under the name, as in "Staff Engineer,", isn't taken for it. Or the last
+    sentence of the letter, ending in a full stop or an exclamation mark, as in "Thank you for your consideration.",
+    when only a name follows it and what goes under one, such as an email address, with no sentence or list among them
+    (#430)."""
     tail = [i for i, line in enumerate(lines) if line][-(2 + AFTER_SIGNATURE):]
     for at in tail:
         row = lines[at].strip("*_ ")
+        after = [line for line in lines[at + 1:] if line]
+        if not after or len(after) > 1 + AFTER_SIGNATURE:
+            continue
+        if re.search(r"[.!]$", row) and not GREETING.match(row):
+            name = SIGNATURE_DASH.sub("", after[0].strip("*_ "))
+            if (len(name.split()) <= NAME_WORDS_ALONE and _signs_like_name(name) and not re.search(r"[.!?:]$", name.rstrip("."))
+                    and not any(re.search(r"[.!?]$", line.strip("*_ ")) or re.match(r"[-+*•]\s|\d+[.)]\s|#", line)
+                                for line in after[1:])):
+                return at
+            continue
         if not row.endswith(",") or not row[:1].isupper() or len(row.split()) > CLOSING_WORDS or GREETING.match(row):
             continue
         before = next((line for line in reversed(lines[:at]) if line), "")
         if before and lines[at - 1] and not re.search(r"[.!?:]$", before.strip("*_ ")):
             continue  # A line of prose broken after a comma.
-        after = [line for line in lines[at + 1:] if line]
-        if after and len(after) <= 1 + AFTER_SIGNATURE and _signs_like_name(after[0].strip("*_ ")):
+        if _signs_like_name(after[0].strip("*_ ")):
             return at
     return None
 
@@ -3724,11 +3751,11 @@ def signature(text: str) -> str | None:
         return None
     _, comma, rest = lines[at].partition(",")
     signed = rest if known and comma and rest.strip() else next((row for row in lines[at + 1:] if row), "")
-    signed = " ".join(signed.strip("*_ ").split())
+    signed = SIGNATURE_DASH.sub("", " ".join(signed.strip("*_ ").split())).strip("*_ ")
     if not signed or len(signed.split()) > SIGN_OFF_WORDS or re.search(r"^[#@=-]|[@|·]", signed):
         return None
-    if (not known or re.search(r"[.!?:]\s|[.!?:]$", signed) or signed[:1].islower()) and not _signs_like_name(signed):
-        return None  # A sentence, or one broken over lines, not a name. "Dana Lee." and "A. Rivera" are names.
+    if (not known or re.search(r"[.!?:]\s|[.!?:]$", signed) or signed[:1].islower()) and not _signs_like_name(signed, known):
+        return None  # A sentence, or one broken over lines, not a name. "Dana Lee.", "A. Rivera" and "dana lee" are names.
     return signed
 
 
