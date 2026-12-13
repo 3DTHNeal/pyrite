@@ -84,6 +84,9 @@ _TOWNS_ABROAD_BY_CODE = {code: frozenset(name.replace("_", " ") for name in name
 # Towns in the US after a code that is a country's too, by that code, as `nearby.normalize` writes them: the bigger
 # cities and the towns best known for their employers. Each names the state without the Census list, and whatever the
 # pay says, so "Chicago, IL" paying in shekels is still Chicago, Illinois. None is a town of the same name in that country.
+# The states whose codes are a region's abroad too (score.REGIONS), as OR is Odisha's and WA Western Australia's, have
+# theirs as well, with the towns that share a name with one there, so "Salem, OR" isn't your "Salem, India" and
+# "Newcastle, WA" isn't your "Newcastle, Australia" (score._town_abroad).
 _TOWNS_US = {
     "DE": "wilmington dover newark middletown smyrna milford seaford georgetown new_castle bear glasgow hockessin "
           "pike_creek claymont lewes rehoboth_beach millsboro laurel harrington camden elsmere delaware_city christiana",
@@ -104,6 +107,52 @@ _TOWNS_US = {
           "siloam_springs",
     "ID": "boise meridian nampa idaho_falls pocatello caldwell coeur_dalene twin_falls post_falls lewiston rexburg eagle "
           "kuna ammon chubbuck hayden mountain_home blackfoot moscow sandpoint ketchum sun_valley",
+    "WA": "seattle spokane tacoma vancouver bellevue kent everett renton spokane_valley federal_way yakima kirkland auburn "
+          "bellingham kennewick pasco marysville redmond sammamish lakewood richland shoreline olympia lacey burien "
+          "bothell edmonds puyallup issaquah newcastle mercer_island woodinville walla_walla wenatchee pullman "
+          "port_angeles lynnwood tukwila mukilteo",
+    "OR": "portland salem eugene gresham hillsboro beaverton bend medford springfield corvallis albany tigard lake_oswego "
+          "keizer grants_pass oregon_city mcminnville redmond tualatin west_linn woodburn forest_grove newberg "
+          "wilsonville roseburg klamath_falls ashland milwaukie hood_river astoria",
+    "TN": "nashville memphis knoxville chattanooga clarksville murfreesboro franklin jackson johnson_city bartlett "
+          "hendersonville kingsport collierville cleveland smyrna germantown brentwood columbia spring_hill la_vergne "
+          "gallatin cookeville oak_ridge maryville bristol mount_juliet lebanon",
+    "LA": "new_orleans baton_rouge shreveport lafayette lake_charles kenner bossier_city monroe alexandria houma metairie "
+          "slidell hammond delhi ruston natchitoches thibodaux covington mandeville",
+    "GA": "atlanta augusta columbus macon savannah athens sandy_springs roswell johns_creek albany warner_robins alpharetta "
+          "marietta valdosta smyrna dunwoody rome peachtree_corners brookhaven gainesville peachtree_city kennesaw "
+          "duluth lawrenceville decatur norcross",
+    "CT": "hartford new_haven stamford bridgeport waterbury norwalk danbury new_britain west_hartford greenwich bristol "
+          "meriden milford manchester stratford east_hartford middletown shelton norwich torrington new_london groton",
+    "MN": "minneapolis st_paul rochester duluth bloomington brooklyn_park plymouth maple_grove woodbury st_cloud eagan "
+          "eden_prairie coon_rapids burnsville blaine lakeville minnetonka apple_valley edina mankato moorhead",
+    "UT": "salt_lake_city west_valley_city provo west_jordan orem sandy ogden st_george layton south_jordan lehi "
+          "millcreek taylorsville logan murray draper bountiful riverton herriman spanish_fork american_fork "
+          "pleasant_grove cedar_city park_city",
+    "MA": "boston worcester springfield cambridge lowell brockton quincy lynn new_bedford fall_river newton somerville "
+          "lawrence framingham haverhill waltham malden brookline plymouth medford taunton chicopee weymouth revere "
+          "peabody methuen barnstable pittsfield attleboro arlington salem woburn burlington lexington natick needham "
+          "beverly andover wellesley",
+    "MS": "jackson gulfport southaven biloxi hattiesburg olive_branch tupelo meridian greenville madison clinton pearl "
+          "horn_lake oxford starkville columbus vicksburg",
+    "MT": "billings missoula great_falls bozeman butte helena kalispell havre anaconda miles_city belgrade whitefish",
+    "PA": "philadelphia pittsburgh allentown erie reading scranton bethlehem lancaster harrisburg altoona york "
+          "state_college wilkes_barre king_of_prussia malvern conshohocken norristown chester easton lebanon hazleton "
+          "johnstown williamsport west_chester media canonsburg",
+    "SC": "columbia charleston north_charleston mount_pleasant rock_hill greenville summerville goose_creek sumter "
+          "hilton_head_island florence spartanburg myrtle_beach aiken anderson greer mauldin conway easley simpsonville "
+          "lexington clemson fort_mill",
+    "AL": "birmingham montgomery huntsville mobile tuscaloosa hoover dothan auburn decatur madison florence "
+          "vestavia_hills phenix_city prattville gadsden alabaster opelika enterprise homewood athens",
+    "NE": "omaha lincoln bellevue grand_island kearney fremont hastings norfolk north_platte columbus papillion la_vista "
+          "scottsbluff south_sioux_city beatrice geneva york",
+    "NH": "manchester nashua concord derry dover rochester salem merrimack hudson londonderry keene portsmouth laconia "
+          "hampton lebanon exeter durham hanover claremont",
+    "FL": "jacksonville miami tampa orlando st_petersburg hialeah port_st_lucie tallahassee cape_coral fort_lauderdale "
+          "pembroke_pines hollywood gainesville miramar coral_springs palm_bay west_palm_beach clearwater lakeland "
+          "pompano_beach davie miami_gardens boca_raton sunrise plantation deltona palm_coast fort_myers melbourne "
+          "daytona_beach sarasota naples boynton_beach delray_beach jupiter kissimmee sanford ocala pensacola titusville "
+          "cocoa_beach",
 }
 _TOWNS_US_BY_CODE = {code: frozenset(name.replace("_", " ") for name in names.split()) for code, names in _TOWNS_US.items()}
 # A place written code first, as Workday and other boards do: "NL-Utrecht", or with its region, "DE-HH-Hamburg".
@@ -596,6 +645,11 @@ def _known_abroad(code: str, place: str) -> bool:
         if name in known or any(name.startswith(f"{town} ") for town in known):
             return True
     return False
+
+
+def in_us(town: str, state: str) -> bool:
+    """Whether a town is one Pyrite (`_TOWNS_US`) or the Census list knows in a US state."""
+    return _known_us(town, state) or _on_census_list(town, state)
 
 
 def _known_us(town: str, state: str) -> bool:

@@ -273,19 +273,26 @@ class Filtering(unittest.TestCase):
 
     def test_a_region_code_that_is_a_us_states_needs_its_country_after_it(self):
         # #427: India's OR, LA and TN, Switzerland's NE, Australia's WA and Brazil's SC are US states' codes too, so
-        # "Salem, OR" matched your "Salem, India". A town and such a code is the US town, unless the country follows,
-        # or the town is a city Pyrite knows abroad, as Chennai.
+        # "Salem, OR" matched your "Salem, India". A town and such a code is the US town when Pyrite or the Census list
+        # knows that town in the state, unless the country follows. Any other is the town abroad, as it always was.
         cfg = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": False, "places": [
             "Salem, India", "Delhi, India", "Geneva, Switzerland", "Newcastle, Australia", "Auburn, Australia",
-            "Florianópolis, Brazil", "Chennai, India", "Neuchatel, Switzerland"]}}
-        for location in ("Salem, OR", "Delhi, LA", "Geneva, NE", "Newcastle, WA", "Auburn, WA", "Florianópolis, SC",
-                         "Salem, TN", "Neuchatel, NE"):
+            "Florianópolis, Brazil", "Chennai, India", "Neuchatel, Switzerland", "Perth, Australia", "Coimbatore, India",
+            "Bhubaneswar, India", "Utrecht, Netherlands", "Neuchâtel, Switzerland", "Madison, Australia"]}}
+        for location in ("Salem, OR", "Delhi, LA", "Geneva, NE", "Newcastle, WA", "Auburn, WA", "Lincoln, NE"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "out")
         for location in ("Salem, India", "Salem, TN, India", "Salem", "Delhi, DL", "Geneva, GE", "Newcastle, NSW",
-                         "Florianópolis, SC, Brazil", "Chennai, TN", "Neuchatel, NE, Switzerland", "Salem, Tamil Nadu"):
+                         "Florianópolis, SC, Brazil", "Chennai, TN", "Neuchatel, NE, Switzerland", "Salem, Tamil Nadu",
+                         "Florianópolis, SC", "Neuchatel, NE", "Salem, TN", "Perth, WA", "Coimbatore, TN",
+                         "Bhubaneswar, OR", "Utrecht, UT", "Neuchâtel, NE", "Salem, OR, India"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "local")
+        # Before the Census list, as after it.
+        with mock.patch.object(score.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for location, want in (("Perth, WA", "local"), ("Utrecht, UT", "local"), ("Salem, OR", "out"), ("Geneva, NE", "out")):
+                with self.subTest(location, list=False):
+                    self.assertEqual(score.classify_location(location, "", cfg), want)
 
     def test_a_shared_code_is_read_for_the_score_as_it_is_for_the_deadline(self):
         # "Kassel, DE" is Kassel, Germany when the posting pays in euros or its link is the employer's own .de site, and

@@ -346,7 +346,10 @@ def plain_pattern(phrase: str, place: bool = False) -> str:
     A code that is a US state's and a country's too, as DE, is read as `place_code` says: "Hamburg, DE" is in Germany
     and "Wilmington, DE" in Delaware."""
     phrase = str(phrase)
-    return _plain_pattern(phrase, place, place_code(phrase)[0] if place else "")
+    if not place:
+        return _plain_pattern(phrase, place)
+    # The Census list's time is part of the answer, as a town it has in a state is that state's (_town_abroad).
+    return _plain_pattern(phrase, place, place_code(phrase)[0], nearby._stamp("place"))
 
 
 def _place_words(phrase: str) -> list[str]:
@@ -377,7 +380,7 @@ def _place_code(phrase: str, code: str, _places: tuple[str, float]) -> tuple[str
 
 
 @lru_cache(maxsize=4096)
-def _plain_pattern(phrase: str, place: bool, reading: str = "") -> str:
+def _plain_pattern(phrase: str, place: bool, reading: str = "", _places: tuple[str, float] = ("", 0.0)) -> str:
     words = _place_words(phrase)
     if not words:
         return r"(?!)"
@@ -437,14 +440,13 @@ def _town_abroad(town: list[str], country: str) -> str:
     anywhere after it by name ("Valencia, Carabobo, Venezuela"), whether or not COUNTRIES lists that country. Its own
     country after it wins over both, as in "Valencia, VC, Spain", and so does a code that is one of its own regions
     (REGIONS), as in "Gurugram, HR". A region's code that is a US state's too, as OR in "Salem, OR", is the state
-    unless the country follows it, as in "Salem, TN, India", or the town is a city Pyrite knows abroad (FOREIGN), as in
-    "Chennai, TN". A country known only by its code has no name here to tell from the rest, so another country's name
-    after the town doesn't rule it out."""
+    where Pyrite or the Census list knows the town there (`deadline.in_us`), unless the country follows it, as in
+    "Salem, OR, India". Elsewhere it's the region, as WA is in "Perth, WA" and TN in "Chennai, TN". A country known only
+    by its code has no name here to tell from the rest, so another country's name after the town doesn't rule it out."""
     from . import deadline  # Its list of every country's code and name. Imported here, as it imports this module.
     own = (country, *COUNTRIES.get(country, ()))
     mine = regions(country)
-    if not FOREIGN.search(" ".join(town)):
-        mine = frozenset(code for code in mine if code not in US_STATES)
+    mine = frozenset(code for code in mine if code not in US_STATES or not deadline.in_us(" ".join(town), code))
     either = "|".join(_country_name(name) for name in own)
     others = [name for name in COUNTRIES if name not in own and not set(COUNTRIES[name]) & set(own)]
     codes = sorted(code for code in deadline._COUNTRY_CODES if code not in own and code not in mine)
