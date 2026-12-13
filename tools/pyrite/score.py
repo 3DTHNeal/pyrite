@@ -503,14 +503,16 @@ def _open_from_home(place: str, home_state: str | None) -> bool:
 
 
 def read_place(location: str, description: str = "", link: str = "", cfg: dict[str, Any] | None = None,
-               states: bool = False) -> str:
+               states: bool = False, yours: tuple[str, ...] | None = None) -> str:
     """A posting's place as the filters judge it: each code a US state shares with a country that the posting's pay
     (`description`), its `link` or the places you list say is the country's written as the country, as its deadline
     reads it (`deadline.written_out`). "Kassel, DE" paying in euros is "Kassel, Germany". With `states`, one read as the
-    state, as where nothing says, is written as the state: "Kassel, Delaware"."""
+    state, as where nothing says, is written as the state: "Kassel, Delaware". `yours` are the places read as yours,
+    [location]'s places when left out."""
     from . import deadline  # Imported here, as it imports this module.
-    return deadline.written_out(location or "", description or "", link or "",
-                                tuple(_plain(((cfg or {}).get("location") or {}).get("places"))), states)
+    if yours is None:
+        yours = tuple(_plain(((cfg or {}).get("location") or {}).get("places")))
+    return deadline.written_out(location or "", description or "", link or "", yours, states)
 
 
 @lru_cache(maxsize=1024)
@@ -520,24 +522,67 @@ def _qualified(place: str) -> bool:
     return len(words) > 1 and bool(_state_at_end(words) or _country_at_end(words))
 
 
+def place_matchers(places: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str], str], ...]:
+    """Each place you list with its pattern and what a posting's place is matched against: "read", the place with each
+    code a US state shares with a country read as the country written out (read_place), for plain words, so your
+    "Illinois" matches "Chicago, Illinois" but not "Chicago, IL", as your "Texas" doesn't match "Austin, TX"; "states",
+    the place with every such code written out, for a place of yours that ends in a state or a country, so "Salem, IN",
+    which the Census list has in Indiana, isn't your "Salem, India"; or "either", that or the place as the posting
+    writes it, for a place of yours that ends in such a code with nothing to say which it means (place_code), as
+    "Kassel, DE" before the Census list, which matches a posting's "Kassel, DE" whatever that pays."""
+    return _place_matchers(tuple(places), nearby._stamp("place"))
+
+
 @lru_cache(maxsize=256)
-def _place_patterns(places: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The patterns for places you list, as (those of places written as plain words, those of qualified places)."""
-    return (tuple(plain_pattern(place, place=True) for place in places if not _qualified(place)),
-            tuple(plain_pattern(place, place=True) for place in places if _qualified(place)))
+def _place_matchers(places: tuple[str, ...], _places: tuple[str, float]) -> tuple[tuple[str, re.Pattern[str], str], ...]:
+    found = []
+    for place in places:
+        mode = ("either" if place_code(place)[0] == "unsure" else "states") if _qualified(place) else "read"
+        found.append((place, re.compile(plain_pattern(place, place=True), re.I), mode))
+    return tuple(found)
+
+
+def matched_place(matchers: tuple[tuple[str, re.Pattern[str], str], ...], raw: str, read: str, states: str) -> str | None:
+    """The first place of `place_matchers` that a posting's place matches, given as it's written (`raw`) and read
+    (read_place, without and with `states`), or None."""
+    for place, pattern, mode in matchers:
+        if pattern.search(read if mode == "read" else states) or (mode == "either" and pattern.search(raw)):
+            return place
+    return None
+
+
+def code_notes(places: list[str]) -> list[str]:
+    """What a place you list ending in a code that is a US state's and a country's too, as "Kassel, DE", matches when
+    nothing says which it means (place_code): a posting that writes it the same way, whatever that pays, and the town in
+    the state, but not the town in the country. A city Pyrite knows abroad, or a town Pyrite knows in the state or the
+    Census list has there, as Chicago in "Chicago, IL", says which, and needs no note. CA after a town is left alone,
+    since Canada's towns are written with their province."""
+    notes = []
+    for place in places:
+        reading, state = place_code(place)
+        words = _place_words(place)
+        if reading not in ("unsure", "either") or words[-1] == "CA":
+            continue
+        town = " ".join(words[:-1])
+        country = _BY_CODE[words[-1]]
+        if reading == "unsure":
+            notes.append(f"“{place}” matches a posting that writes “{place}” and one in {town}, {state}, since nothing "
+                         f"says it's in {country}. If you mean {country}, write “{town}, {country}”, and write "
+                         f"“{town}, {state}” to stop this note.")
+        else:
+            notes.append(f"“{place}” counts as {town} in {country} and in {state}, since the Census Bureau's list has no "
+                         f"{town} in {state}. Write “{town}, {country}” or “{town}, {state}” to say which.")
+    return notes
 
 
 def your_place(location: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str | None:
-    """The first place you list that a posting's place matches, as classify_location matches them, or None. A place of
-    yours that ends in a state or a country is matched against the posting's place with each code a US state shares
-    with a country written out as the one it's read as (read_place), so "Salem, IN", which the Census list has in
-    Indiana, isn't your "Salem, India", and plain words against it with only those read as the country written out,
-    so your "Illinois" matches "Chicago, Illinois" but not "Chicago, IL", as your "Texas" doesn't match "Austin, TX"."""
-    text, states = read_place(location, description, link, cfg), read_place(location, description, link, cfg, True)
-    for place in _plain((cfg.get("location") or {}).get("places")):
-        if re.search(plain_pattern(place, place=True), states if _qualified(place) else text, re.I):
-            return place
-    return None
+    """The first place you list that a posting's place matches, as classify_location matches them (place_matchers),
+    or None."""
+    matchers = place_matchers(tuple(_plain((cfg.get("location") or {}).get("places"))))
+    if not matchers:
+        return None
+    raw = location or ""
+    return matched_place(matchers, raw, read_place(raw, description, link, cfg), read_place(raw, description, link, cfg, True))
 
 
 def classify_location(location: str, workplace: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str:
@@ -547,8 +592,9 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
     raw = location or ""
     text = read_place(raw, description, link, cfg)
     seen = (raw, text) if text != raw else (raw,)
-    plain, qualified = _place_patterns(tuple(_plain(loc_cfg.get("places"))))
-    if (_any(plain, text) or (qualified and _any(qualified, read_place(raw, description, link, cfg, True)))
+    matchers = place_matchers(tuple(_plain(loc_cfg.get("places"))))
+    states = read_place(raw, description, link, cfg, True) if any(mode != "read" for _, _, mode in matchers) else text
+    if (matched_place(matchers, raw, text, states)
             or any(_any(loc_cfg.get("local", []), each) for each in seen)
             or any(_any(loc_cfg.get("local_exact", []), each, flags=0) for each in seen)):
         return "local"

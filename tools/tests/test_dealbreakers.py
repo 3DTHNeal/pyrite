@@ -36,17 +36,32 @@ class Rules(unittest.TestCase):
 
     def test_a_place_is_read_as_where_youll_work_reads_it(self):
         # #427: "Salem, OR" isn't Salem, India. And "Kassel, DE" is in Germany when the posting pays in euros, and in
-        # Delaware when it pays in dollars, as its score and deadline read it.
-        rules = {"places": ["Salem, India", "Kassel, Germany"]}
+        # Delaware when it pays in dollars, as its score and deadline read it, unless a place of yours says which.
         with mock.patch.object(dealbreakers.score.nearby, "folder", lambda: Path("/nonexistent-places")):
-            for job in ({"location": "Salem, India"}, {"location": "Kassel, DE", "description": "Gehalt: 60.000 €"},
-                        {"location": "Kassel, DE", "url": "https://karriere.example.de/42"}):
+            rules = {"places": ["Salem, India", "Wilmington, Germany"]}
+            for job in ({"location": "Salem, India"}, {"location": "Wilmington, Germany"}):
                 with self.subTest(job=job):
                     self.assertEqual(self.check(job, **rules), ["places"])
-            for job in ({"location": "Salem, OR"}, {"location": "Kassel, DE", "description": "Pay: $90,000 - $110,000"},
-                        {"location": "Kassel, DE"}):
+            for job in ({"location": "Salem, OR"}, {"location": "Wilmington, DE", "description": "Gehalt: 60.000 €"}):
                 with self.subTest(job=job):
                     self.assertEqual(self.check(job, **rules), [])
+            # "Kassel, Germany" says which Kassel "Kassel, DE" is, as one of your places does, whatever the pay.
+            rules = {"places": ["Kassel, Germany"]}
+            for job in ({"location": "Kassel, DE", "description": "Gehalt: 60.000 €"},
+                        {"location": "Kassel, DE", "url": "https://karriere.example.de/42"},
+                        {"location": "Kassel, DE", "description": "Pay: $90,000 - $110,000"}, {"location": "Kassel, DE"}):
+                with self.subTest(job=job):
+                    self.assertEqual(self.check(job, **rules), ["places"])
+            # "Kassel, DE" says nothing of which, so it holds back a posting that writes the same, whatever it pays.
+            rules = {"places": ["Kassel, DE"]}
+            for job in ({"location": "Kassel, DE", "description": "Gehalt: 60.000 €"}, {"location": "Kassel, DE"},
+                        {"location": "Kassel, DE", "description": "Pay: $90,000"}, {"location": "Kassel, Delaware"}):
+                with self.subTest(job=job):
+                    self.assertEqual(self.check(job, **rules), ["places"])
+            self.assertEqual(self.check({"location": "Kassel, Germany"}, **rules), [])
+            # A country holds back a town the posting's pay puts there.
+            self.assertEqual(self.check({"location": "Kassel, DE", "description": "Gehalt: 60.000 €"}, places=["Germany"]),
+                             ["places"])
 
     def test_an_employer_is_whole_words_of_its_name(self):
         rules = {"companies": ["Spacely"]}
@@ -200,6 +215,17 @@ class Preview(Base):
         self.add(source_id="1", posted_at="2020-01-01", comp="$90,000 - $100,000")
         found = dealbreakers.preview(self.conn, CFG, {"older_than_days": 30, "min_pay": 120_000})
         self.assertEqual((found["by_rule"]["older_than_days"], found["by_rule"]["min_pay"]), (1, 1))
+
+    def test_a_place_whose_code_could_be_a_state_or_a_country_says_how_its_read(self):
+        # As Where you'll work says of your places: "Kassel, DE" holds back a posting that writes it so, whatever it
+        # pays, and "Kassel, Delaware", but not "Kassel, Germany".
+        with mock.patch.object(dealbreakers.score.nearby, "folder", lambda: Path("/nonexistent-places")):
+            found = dealbreakers.preview(self.conn, CFG, {"places": ["Kassel, DE", "Hamburg, DE", "Chicago, IL"]})
+        notes = " ".join(found["notes"])
+        self.assertIn("“Kassel, DE” matches a posting that writes “Kassel, DE” and one in Kassel, Delaware", notes)
+        self.assertNotIn("Hamburg", notes)
+        self.assertNotIn("Chicago", notes)
+        self.assertEqual(dealbreakers.preview(self.conn, CFG, {"places": ["Hamburg, DE"]})["notes"], [])
 
     def test_it_refuses_what_it_couldnt_save(self):
         with self.assertRaisesRegex(ValueError, "Pay under"):

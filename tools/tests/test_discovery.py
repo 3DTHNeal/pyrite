@@ -307,11 +307,16 @@ class Filtering(unittest.TestCase):
             for text in (euros, dollars, ""):
                 with self.subTest(text=text):
                     self.assertEqual(score.classify_location("Kassel, DE", "", germany, text), "local")
-            # Your place "Felton, DE" is read as Delaware's, as ever, so a Felton paid in euros is somewhere else.
-            self.assertEqual(score.classify_location("Felton, DE", "", delaware, dollars), "local")
-            self.assertEqual(score.classify_location("Felton, DE", "", delaware, ""), "local")
-            self.assertEqual(score.classify_location("Felton, DE", "", delaware, euros), "out")
-            self.assertEqual(score.classify_location("Felton, DE", "", delaware, "", "https://karriere.example.de/42"), "out")
+            # Your place "Felton, DE" says nothing of which Felton you mean, so it matches a posting that writes it the
+            # same way, whatever that pays, and "Felton, Delaware", but not "Felton, Germany".
+            for text, link in ((dollars, ""), ("", ""), (euros, ""), ("", "https://karriere.example.de/42")):
+                with self.subTest(text=text, link=link):
+                    self.assertEqual(score.classify_location("Felton, DE", "", delaware, text, link), "local")
+                    self.assertEqual(score.your_place("Felton, DE", delaware, text, link), "Felton, DE")
+            self.assertEqual(score.classify_location("Felton, Delaware", "", delaware), "local")
+            self.assertEqual(score.classify_location("Felton, Germany", "", delaware), "out")
+            self.assertEqual(score.classify_location("Kassel, DE", "", {**delaware, "location": {**delaware["location"],
+                             "places": ["Kassel, DE"], "radius_miles": 0}}, euros), "local")
             # A remote role open only to "DE" is open from a home in Delaware, unless it's Germany's.
             self.assertEqual(score.classify_location("Remote - DE", "remote", delaware, dollars), "remote")
             self.assertEqual(score.classify_location("Remote - DE", "remote", delaware, euros), "out")
@@ -322,8 +327,9 @@ class Filtering(unittest.TestCase):
             # evaluate reads the posting's text and link the same way.
             title = "Principal Firmware Engineer"
             self.assertEqual(score.evaluate(title, "Felton, DE", "", dollars, delaware).location_kind, "local")
-            self.assertFalse(score.evaluate(title, "Felton, DE", "", euros, delaware).keep)
-            self.assertFalse(score.evaluate(title, "Felton, DE", "", "", delaware, link="https://karriere.example.de/42").keep)
+            self.assertFalse(score.evaluate(title, "Remote - DE", "remote", euros, delaware).keep)
+            self.assertFalse(score.evaluate(title, "Remote - DE", "remote", "", delaware, link="https://karriere.example.de/42").keep)
+            self.assertTrue(score.evaluate(title, "Remote - DE", "remote", dollars, delaware).keep)
             # A town Pyrite or the Census list places in the state isn't your place of that name abroad, and a state
             # written alone still matches only a posting that writes it out, as before.
             namesakes = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": False,

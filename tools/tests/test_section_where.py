@@ -332,7 +332,7 @@ class WhereForm(support.ProfileSection):
         # write the other. A city Pyrite knows abroad, or a town the Census list places in the state, needs no note.
         result = self.where(places=["Kassel, DE", "Hamburg, DE", "Madison, WI"], test="Kassel, Germany")
         notes = " ".join(result["notes"])
-        self.assertIn("“Kassel, DE” is read as Kassel in Delaware", notes)
+        self.assertIn("“Kassel, DE” matches a posting that writes “Kassel, DE” and one in Kassel, Delaware", notes)
         self.assertIn("write “Kassel, Germany”", notes)
         self.assertNotIn("Hamburg", notes)
         self.assertEqual(result["preview"]["test"]["after"], "out")
@@ -353,7 +353,7 @@ class WhereForm(support.ProfileSection):
         towns = ["Chicago, IL", "Denver, CO", "Indianapolis, IN", "Boise, ID", "Little Rock, AR", "Wilmington, DE",
                  "Naperville, IL", "Fort Collins, CO", "Coeur d'Alene, ID", "Bentonville, AR", "Newark, DE", "Carmel, IN"]
         notes = " ".join(self.where(places=[*towns, "Kassel, DE"])["notes"])
-        self.assertIn("“Kassel, DE” is read as Kassel in Delaware", notes)
+        self.assertIn("“Kassel, DE” matches a posting that writes “Kassel, DE” and one in Kassel, Delaware", notes)
         for town in towns:
             with self.subTest(town):
                 self.assertNotIn(town, notes)
