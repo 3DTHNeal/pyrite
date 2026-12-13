@@ -497,8 +497,16 @@ class TitleOwnership(unittest.TestCase):
         errors = title_errors_of(resume_check("- Head of firmware for 3 robot launches.")[0])
         self.assertIn("reported to or worked with the Head of firmware", errors[0])
         self.assertIn("Served as Head of firmware", errors[0])
-        errors = title_errors_of(resume_check("- Built tools that field technicians use.")[0])
+        # "Built tools that field technicians use" says who they are, so passes (#397); "We were" claims it.
+        errors = title_errors_of(resume_check("- We were field technicians for 3 robot launches.")[0])
         self.assertIn("worked with the field technicians", errors[0])
+        self.assertEqual(title_errors_of(resume_check("- Built tools that field technicians use.")[0]), [])
+
+    def test_a_title_named_twice_is_quoted_where_it_is_claimed(self):
+        # #397: a title a line names twice, given away once, is quoted with the words around the one claimed.
+        errors = letter_titles("I worked with finance analysts, and later we were finance analysts too.")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("where it says 'and later we were finance analysts too.'", errors[0])
 
     def test_a_promotion_with_no_one_else_named_is_the_candidates(self):
         # #355: a year, a span of time, a count of launches or "levels" before "promoted to" names no one else.
@@ -546,10 +554,13 @@ class TitleOwnership(unittest.TestCase):
                      "- Software lead and former director.", "- Served as the firmware team's director.",
                      "- Took responsibility for the VP of Engineering duties.", "- Self-employed consultant since 2026.",
                      "- Wrote firmware, which led me to CTO.", "- One of two VPs of Engineering.",
-                     "- The VP of Engineering was me.", "- The VP of Engineering and I built the bench."):
+                     "- The VP of Engineering was me."):
             with self.subTest(line):
                 self.assertBlocked(line, vp)
-        for line in ("- Hired 4 engineers, including 2 test engineers.", "- Hired a lead, a designer and a director.",
+        # "The VP of Engineering and I" names someone beside the candidate, as #397 asks of "The billing operations
+        # manager and I wrote the checks".
+        for line in ("- The VP of Engineering and I built the bench.",
+                     "- Hired 4 engineers, including 2 test engineers.", "- Hired a lead, a designer and a director.",
                      "- Reported to the VP of Engineering, then to the CTO.", "- Hired 2 Staff Engineers and 1 Director.",
                      "- Worked with Lin, our VP of Engineering, on 3 launches.", "- Lead firmware reviews for 3 launches.",
                      "- Firmware Engineering Manager for Northbridge Robotics."):

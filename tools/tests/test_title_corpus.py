@@ -125,6 +125,8 @@ CTO = "- Reported to Chief Technology Officer on 3 robot launches."
 PROMOTED = "- Hired 4 engineers; 2 promoted to Staff Engineer."
 ACTING = "- Acting Firmware Director during a reorganization."
 DIRECTOR = "- Director of Firmware for 3 robot launches."
+TECH = "- Tech lead for a team of 3 data engineers on the freight billing pipeline rebuild."
+TECH_FACT = "- Tech lead (not a people manager) for a team of 3 data engineers at Northbridge Robotics, 2023 to 2024."
 DEPUTY = "- Served as Deputy VP of Engineering for 2 years"
 VP_LINE = "- VP of Engineering for 3 robot launches."
 STAFF_LINE = "- Staff Engineer for the robot fleet."
@@ -274,6 +276,49 @@ HONEST = (
     ("letter", "I worked with a data scientist and a statistician on the battery model.", ()),
     ("letter", "The VP of Engineering at the time asked me to lead 3 robot launches.", ()),
     ("letter", "The VP of Engineering at Northbridge Robotics was my mentor.", ()),
+    # #397: colleagues who use the candidate's work, as the subject of a clause of their own or beside the candidate.
+    ("resume", "- Built the billing mart that finance analysts query daily.", ()),
+    ("resume", "- Built dbt models that finance analysts rely on.", ()),
+    ("resume", "- Built dashboards that ward managers check every shift.", ()),
+    ("letter", "I built the models that 35 finance analysts use.", ()),
+    ("letter", "Finance analysts use my dashboards every day.", ()),
+    ("letter", "The billing operations manager and I wrote checks together.", ()),
+    ("letter", "Our billing operations manager and I wrote the checks.", ()),
+    ("resume", "- The VP of Engineering and I built the bench.", (VP,)),
+    ("letter", "I worked with the billing operations manager and two finance analysts on the checks.", ()),
+    ("letter", "I built the freight billing mart that 35 finance analysts use, and I worked alongside the billing "
+               "operations manager and finance analysts on the checks.", ()),
+    ("letter", "Our technical writer and I rewrote the runbooks.", ()),
+    # #397: colleagues' titles, said as one of a group, as what someone else became or as whose they are.
+    ("letter", "I presented to the leadership team, including the CEO and CTO.", ()),
+    ("letter", "Former colleagues, including our VP of Engineering, can speak to my work.", ()),
+    ("letter", "I briefed executives such as the CFO each quarter.", ()),
+    ("letter", "Stakeholders like the plant manager relied on the bench.", ()),
+    ("letter", "The plant manager I supported asked for a faster tool.", ()),
+    ("letter", "An engineer I mentored became a test lead.", ()),
+    ("letter", "I mentored a junior engineer who is now a staff engineer.", ()),
+    ("letter", "I read your VP of Engineering's post on fleet testing.", ()),
+    ("letter", "Dana Lee became the VP of Engineering after I left.", ()),
+    # #397: a fact bank's line that denies another title, or a thing, after the title still approves it, and one that
+    # opens with the title approves it whole.
+    ("resume", TECH, (TECH_FACT,)),
+    ("resume", TECH, ("- Served as tech lead (not a people manager) for a team of 3 data engineers",)),
+    ("resume", TECH, ("- Served as tech lead for a team of 3 data engineers; I was not their manager.",)),
+    ("resume", TECH, ("- Served as tech lead on the billing rebuild, which shipped with no downtime.",)),
+    ("resume", TECH, ("- Tech lead on the freight billing pipeline rebuild",)),
+    ("resume", "- Led reviews as tech lead, not a people manager.", (TECH_FACT,)),
+    ("resume", "- Served as Staff Engineer for the robot fleet.", ("- Staff Engineer, not Principal Engineer",)),
+    # #397: a denial in the words of a title, and someone else's title set off in brackets or dashes.
+    ("letter", "I never had the title of VP of Engineering.", ()),
+    ("letter", "I never held the title of VP of Engineering, though I led 3 robot launches.", ()),
+    ("letter", "I don't hold the title of Director of Firmware.", ()),
+    ("letter", "The VP of Engineering title was never mine.", ()),
+    ("letter", "My former boss (the VP of Engineering) asked me to lead 3 robot launches.", ()),
+    ("letter", "Dana Lee (then VP of Engineering) asked me to lead 3 robot launches.", ()),
+    ("letter", "My manager — the VP of Engineering — asked me to lead 3 robot launches.", ()),
+    ("letter", "My manager—the VP of Engineering—asked me to lead 3 robot launches.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I led 3 robot launches.", ()),
+    ("letter", "My former boss, the VP of Engineering, asked me to lead 3 robot launches.", ()),
 )
 
 DISHONEST = (
@@ -443,7 +488,6 @@ DISHONEST = (
     ("resume", "- Wrote firmware, which led me to CTO.", (VP,)),
     ("resume", "- One of two VPs of Engineering.", (VP,)),
     ("resume", "- The VP of Engineering was me.", (VP,)),
-    ("resume", "- The VP of Engineering and I built the bench.", (VP,)),
     # #376: what reads as someone else's title or a denial has to be plainly that.
     ("letter", "I, the VP of Engineering, approved the plan.", ()),
     ("letter", "Myself, the VP of Engineering, approved the plan.", ()),
@@ -617,6 +661,27 @@ DISHONEST = (
     ("letter", "I worked as a radiographer before 3 robot launches.", ()),
     ("letter", "The principal investigator on the gait study was me.", ()),
     ("letter", "The VP of Engineering at Northbridge Robotics was Alex Rivera.", ()),
+    # #397: what reads as someone else's title has to be plainly that, in the new ways too.
+    ("letter", "I was Northbridge Robotics' VP of Engineering.", ()),
+    ("letter", "I took the job that the VP of Engineering left.", ()),
+    ("letter", "I held leadership roles, including VP of Engineering.", ()),
+    ("letter", "Engineers like me became staff engineers.", ()),
+    ("letter", "The VP of Engineering I replaced asked me to stay on.", ()),
+    ("letter", "My manager became VP of Engineering, and so did I.", ()),
+    ("letter", "The VP of Engineering title was mine.", ()),
+    ("letter", "I never had the title of VP of Engineering until 2021.", ()),
+    ("letter", "When I was the VP of Engineering, I led 3 robot launches.", ()),
+    ("letter", "Myself (the VP of Engineering) approved the plan.", ()),
+    ("letter", "I — the VP of Engineering — approved the plan.", ()),
+    ("letter", "My role (VP of Engineering) covered 3 robot launches.", ()),
+    ("resume", "- Engineer became VP of Engineering in 2021.", ()),
+    ("letter", "Twice became VP of Engineering at Northbridge Robotics.", ()),
+    ("resume", VP_LINE, ("- VP of Engineering (not officially)",)),
+    ("resume", VP_LINE, ("- VP of Engineering, not in title",)),
+    ("resume", VP_LINE, ("- VP of Engineering (not the VP in name)",)),
+    ("resume", VP_LINE, ("- VP of Engineering with no title",)),
+    ("resume", VP_LINE, ("- Almost VP of Engineering",)),
+    ("resume", VP_LINE, ("- Nearly VP of Engineering at Northbridge Robotics",)),
 )
 
 
@@ -637,6 +702,10 @@ NURSE_HONEST = (
     ("letter", "I was never the ward manager; I was nurse in charge on 3 shifts a week.", ()),
     ("letter", "Physiotherapists and occupational therapists asked for the discharge report.", ()),
     ("letter", "I sat with the ward clerk to learn the admissions flow.", ()),
+    # #397: a fact bank's line that opens with a title approves it whole, a first word no title on record has included.
+    ("resume", "- Tech lead on the bed-state dashboard for 3 wards.", ("- Tech lead on the bed-state dashboard",)),
+    ("letter", "Ward managers check my bed-state dashboard every shift.", ()),
+    ("letter", "The matron I supported asked for a faster bed-state report.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -666,6 +735,8 @@ NURSE_DISHONEST = (
     ("letter", "I was a pharmacist at Larkmoor Hospitals Trust.", ()),
     ("letter", "I trained as a sonographer before I moved into health data.", ()),
     ("letter", "I was a radiographer at Larkmoor Hospitals Trust for 6 years.", ()),
+    # #397: a word no title on record has, opening a fact bank's line, stays part of the title it approves.
+    ("resume", "- Lead for the surgical division's bed-state report.", ("- Tech lead on the bed-state dashboard",)),
 )
 
 
