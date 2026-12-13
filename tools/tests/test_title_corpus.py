@@ -325,6 +325,14 @@ HONEST = (
     ("letter", "I'm not a director yet, but I'm ready for the step.", ()),
     ("letter", "I wasn't a people manager - I was software lead.", ()),
     ("letter", "Not a director: I was software lead on 3 robot launches.", ()),
+    # #410: a field written after a title held, as the record has it, or a place, an employer or a date.
+    ("letter", "I served as Manager, Firmware Engineering at Northbridge Robotics.", ()),
+    ("letter", "I was Principal Firmware Engineer, Northbridge Robotics, for 3 robot launches.", ()),
+    ("letter", "I was Principal Firmware Engineer, Madison, WI.", ()),
+    ("letter", "I was Senior Firmware Engineer (2017 – 2020).", ()),
+    ("letter", "I worked as Lead, Software for 3 robot launches.", ()),
+    ("letter", "I was Engineer, Senior at Northbridge Robotics.", ()),
+    ("resume", "- Principal Firmware Engineer, motor control and simulation.", ()),
 )
 
 DISHONEST = (
@@ -711,6 +719,18 @@ DISHONEST = (
     ("letter", "I'm no longer a director.", ()),
     ("letter", "I'm not a director anymore.", ()),
     ("letter", "I have never been less than a director.", ()),
+    # #410: a rank or a field written after a title, as the sources read a word that lowers one.
+    *((kind, f"- Served as {title} for 3 robot launches." if kind == "resume" else f"I served as {title} for 3 robot "
+       f"launches.", ()) for kind in ("resume", "letter", "answer") for title in (
+        "Principal Firmware Engineer, Senior", "Principal Firmware Engineer – Lead", "Lead (Firmware)", "Lead, Firmware",
+        "Lead, Robotics Software")),
+    ("letter", "I was Lead, Firmware Engineering at Northbridge Robotics.", ()),
+    ("letter", "I was Lead - Firmware at Northbridge Robotics.", ()),
+    ("letter", "I was Manager, Robotics at Northbridge Robotics.", ()),
+    ("letter", "I was Principal Firmware Engineer, Senior Staff, for 3 robot launches.", ()),
+    ("letter", "I was Manager, Robotics Software Engineering Platform at Northbridge Robotics.", ()),
+    ("letter", "I was Lead [Firmware] at Northbridge Robotics.", ()),
+    ("letter", "I was Lead: Firmware at Northbridge Robotics.", ()),
 )
 
 

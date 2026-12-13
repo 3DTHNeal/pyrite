@@ -3037,6 +3037,45 @@ def _qualified(key: tuple[str, ...], after: str) -> tuple[str, ...]:
     return key
 
 
+# Ranks that raise a title written after it as an aside: "Principal Firmware Engineer, Senior" (#410).
+RAISING = {"senior", "sr", "snr", "staff", "principal", "distinguished", "chief", "lead", "executive", "head"}
+# What sets an aside after a title apart from it: a bracket, a comma, a colon or a dash with spaces round it.
+_ASIDE = re.compile(r"\s*(?:[(\[,:]|\s[-–—])\s*")
+# What may end an aside after a title: the line's end, punctuation, a dash, a date or what it was for or where.
+_ASIDE_END = re.compile(r"\s*(?:$|[)\],;:.!?|]|[-–—]\s|\d|(?:for|at|in|from|since|until|during|on|with|of|and|by|to|"
+                        r"across|over|under|between)\b)", re.I)
+
+
+def _raised(key: tuple[str, ...], after: str, skip: frozenset[str] | set[str]) -> tuple[str, ...] | None:
+    """The title a draft gives with a word written after it, as an aside, that raises its rank or names its field,
+    read as the sources' _qualified reads a word that lowers it: "Principal Firmware Engineer, Senior" and "Principal
+    Firmware Engineer – Lead" are "Senior Principal Firmware Engineer" and "Lead Principal Firmware Engineer", and a
+    role noun alone with a field after it, "Lead (Firmware)", "Lead, Robotics Software" or "Manager, Robotics", is
+    "Firmware Lead", "Robotics Software Lead" or "Robotics Manager". None when nothing such follows. `skip` holds words
+    that name no field: the candidate's, the employers' and the places on record (#410)."""
+    aside = _ASIDE.match(after)
+    if not aside or any(word in KEPT_QUALIFIERS for word in key):
+        return None
+    rest = after[aside.end():]
+    words: list[str] = []
+    for match in _TOKEN.finditer(rest):
+        token = match.group(0)
+        word = _bare(token)
+        if (not word or word in skip or word in TITLE_STOPS or _dated(word) or not _describes(word)
+                or re.fullmatch(r"[A-Z]{2}[.,;:)\]]*", token) or len(words) == 5):
+            return None
+        words.append(_title_word(token))
+        if _ASIDE_END.match(rest, match.end()):
+            break
+    else:
+        return None
+    if all(word in RAISING for word in words):
+        return (*words, *key)
+    if len(key) == 1 and _role_noun(key, 0) and not any(_role_noun([word], 0) for word in words):
+        return (*words, *key)
+    return None
+
+
 # Words of a heading over lines about other people or goals: "## References", "### Mentors", "## Career goals" (#380).
 ELSEWHERE_HEADINGS = PEOPLE_NOUNS_LABELS | GOALS | {"people", "network", "recommendation", "recommendations",
                                                    "testimonial", "testimonials", "endorsement", "endorsements"}
@@ -3178,7 +3217,15 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
     sourced = {row.strip() for row in sources.splitlines() if row.strip().startswith("#")}
     said = _source_sentences(sources)
     own = _no_one_else(body, sources)
-    held: dict[tuple[tuple[str, ...], tuple[str, ...], bool], bool] = {}
+    # Words after a title that name no field it has: the candidate's name, an employer's first word and the places on
+    # record, as in "Director, Northbridge Robotics" or "Manager, Madison, WI" (#410).
+    rows_all = [row.strip() for row in f"{body}\n{sources}".splitlines()]
+    skip = {_bare(word) for row in rows_all if row.startswith("# ") for word in row[2:].split()}
+    skip |= {_bare(part.split()[0]) for row in rows_all if row.startswith("### ") for part in _role_parts(row)[:1]
+             if part.split()}
+    skip |= {_bare(word) for row in rows_all if row.startswith("#### ") for part in _role_parts(row)[1:]
+             for word in part.split()}
+    held: dict[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...] | None, bool], bool] = {}
     named: dict[str, bool] = {}
     rows: list[str] | None = None
     for row in body.splitlines():
@@ -3195,11 +3242,17 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         # the last one was found, and the line is read through once however many titles it gives (#369).
         cursor = 0
         for phrase, key, before, start, end, several in _claims(words, own):
-            # "Firmware Director (Acting)" is "Acting Firmware Director" (#381).
+            # "Firmware Director (Acting)" is "Acting Firmware Director" (#381), and needs no more than the record's
+            # "Firmware Director" to understate it. "Principal Firmware Engineer, Senior" is "Senior Principal Firmware
+            # Engineer", and "Lead, Firmware" is "Firmware Lead", "Lead Firmware" or "Lead of Firmware": raised, it's
+            # held only as raised (#410).
             qualified = _qualified(key, words.after(end))
-            if (key, qualified, on_headline) not in held:
-                held[key, qualified, on_headline] = _held(key, allowed) or (qualified != key and _held(qualified, allowed))
-            if held[key, qualified, on_headline]:
+            raised = _raised(key, words.after(end), skip) if not on_headline else None
+            if (key, qualified, raised, on_headline) not in held:
+                held[key, qualified, raised, on_headline] = (
+                    any(_held(form, allowed) for form in _raised_forms(raised)) if raised is not None
+                    else _held(key, allowed) or (qualified != key and _held(qualified, allowed)))
+            if held[key, qualified, raised, on_headline]:
                 continue
             # A sentence that says word for word what a sentence of the sources says claims nothing they don't: "Staff
             # Engineer hiring panel: interviewed 30 candidates".
@@ -3245,6 +3298,17 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
 
 # The longest line whose repeated titles are quoted with the words around them.
 WHERE_CHARS = 2000
+
+
+def _raised_forms(raised: tuple[str, ...] | None) -> list[tuple[str, ...]]:
+    """The orders a raised title may be held in: "Firmware Lead", and for a role noun with its field after it, as
+    written, "Lead Firmware", or with "of", "Director of Firmware" (#410)."""
+    if raised is None:
+        return []
+    if raised[0] in RAISING or len(raised) < 2:
+        return [raised]
+    head, field = raised[-1], raised[:-1]
+    return [raised, (head, *field), (head, "of", *field)]
 
 
 def _title_message(label: str, phrase: str, several: bool, hint: str, denied: bool, record: str | None,
