@@ -2,7 +2,7 @@
 
 [All of the guide](README.md) · [How it works](how-it-works.md)
 
-Every posting a pan reads goes through plain code before Claude sees any of it. Some checks drop a posting, some move it up or down the list, and some only mark it so you can decide. This page covers the two numbers each posting carries, the order the checks run in, how pay is read and compared, why possible ghost jobs are flagged rather than hidden, what Claude's verdict adds, and when scores are worked out again, with a worked example at the end. [Finding and ranking postings](prospects.md) has the settings. How a pan reads boards and places is in [How postings are found](inside-discovery.md).
+Every posting a pan reads goes through plain code before Claude sees any of it. Some checks drop a posting, some move it up or down the list, and some only mark it so you can decide. A worked example is at the end. [Finding and ranking postings](prospects.md) has the settings. How a pan reads boards and places is in [How postings are found](inside-discovery.md).
 
 ## Two numbers: the score and the priority
 
@@ -83,7 +83,7 @@ What drops a posting is either your own filter or the posting saying in its own 
 
 `freshness()` marks a **possible ghost** when any of these holds, with the example's numbers: it's `ghost_age_days` (90) old, or a dateless listing was first found that long ago; it's been reposted or re-dated `ghost_repost_count` (2) times; it's been reposted or re-dated once and is `ghost_age_if_reposted` (45) days old; or its own words call it an evergreen or pipeline role (`quality.evergreen()`).
 
-The mark itself costs nothing, though age and reposts already have. In the README's words, it's "a reason for doubt while leaving the decision to you". Some employers keep real openings up all year, and a repost can mean a role that's hard to fill, so hiding these would turn a guess from dates into a decision you never saw. Compare what is dropped: a "General Application" or "Talent Community", a posting that says there's no open position (`not_an_opening()`), and one with a scam's tells (`scam_signs()`). Those say so themselves. Each pattern was checked against thousands of real postings, so "evergreen content" or "building a talent pipeline" don't count.
+The mark itself costs nothing, though age and reposts already have. In the README's words, it's "a reason for doubt while leaving the decision to you". Some employers keep real openings up all year, so hiding these would turn a guess from dates into a decision you never saw. Compare what is dropped: a "General Application" or "Talent Community", a posting that says there's no open position (`not_an_opening()`), and one with a scam's tells (`scam_signs()`). Those say so themselves. Each pattern was checked against thousands of real postings, so "evergreen content" or "building a talent pipeline" don't count.
 
 **Not rechecked** (the latest full pan didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
 
@@ -109,7 +109,7 @@ Too low needs a comparison at the posting's own level because it's the one resul
 
 ## Moving for it: take-home and cost of living
 
-A job that would make you move gets a separate comparison, [`relocate.py`](../tools/pyrite/relocate.py) `for_job()`, shown as **Moving for it** on its panel. It never touches score or priority. It gives the **break-even**, the pay there whose take-home, scaled by local prices, equals your take-home now (`taxes.solve_wages()`), and what the range is worth back home. Taxes come from [`taxes.py`](../tools/pyrite/taxes.py) `take_home()`, a small model with its tax years written beside each table: federal, state and payroll taxes and the main city and county income taxes, on wages only with the standard deduction. Prices are BEA's Regional Price Parities from [`prices.py`](../tools/pyrite/prices.py), downloaded on first use into `data/prices/rpp.json`, so the repository holds no list of places. What's estimated is said beside the result by `_notes()`: base pay only, a state's average for a town outside any metro, "which run high for a small town", and the tax assumptions. [Moving for a job](dashboard.md#moving-for-a-job) has the rest.
+A job that would make you move gets a separate comparison, [`relocate.py`](../tools/pyrite/relocate.py) `for_job()`, shown as **Moving for it** on its panel. It never touches score or priority. It gives the **break-even**, the pay there whose take-home, scaled by local prices, equals your take-home now (`taxes.solve_wages()`). Taxes come from a small model in [`taxes.py`](../tools/pyrite/taxes.py), wages only with the standard deduction, and prices from BEA's Regional Price Parities ([`prices.py`](../tools/pyrite/prices.py)), downloaded on first use into `data/prices/rpp.json`. What's estimated is said beside the result. [Moving for a job](dashboard.md#moving-for-a-job) has the rest.
 
 ## Rarity, distance and past rejections
 
@@ -123,7 +123,7 @@ A job that would make you move gets a separate comparison, [`relocate.py`](../to
 
 ## Dealbreakers
 
-[`dealbreakers.py`](../tools/pyrite/dealbreakers.py) `check()` runs on a job already ranked, since some rules read what ranking worked out: age, the ghost mark, the top of the pay range, flags. A job with a dealbreaker isn't judged, tailored or offered as a new listing unless you pick it. It's never dropped, and its score doesn't change. The docstring's reason: it stays in Prospects marked **Dealbreaker** with why, "so a rule that catches too much is easy to see and to undo". A rule that drops postings hides its own mistakes. The same `check()` drives the Settings preview of what a change would hold back (`preview()`).
+[`dealbreakers.py`](../tools/pyrite/dealbreakers.py) `check()` runs on a job already ranked, since some rules read what ranking worked out: age, the ghost mark, the top of the pay range, flags. A job with a dealbreaker isn't judged, tailored or offered as a new listing unless you pick it. It's never dropped, and its score doesn't change. The docstring's reason: it stays in Prospects marked **Dealbreaker** with why, "so a rule that catches too much is easy to see and to undo". The same `check()` drives the Settings preview of what a change would hold back (`preview()`).
 
 ## What Claude adds
 
@@ -131,7 +131,7 @@ Everything above is plain code: the same posting and settings give the same answ
 
 It's also given Pyrite's markings, worded by the code rather than the board ([`daily.py`](../tools/pyrite/daily.py) `markings()`): the ghost mark, scam signs, pay, rarity, distance, skill ages, and the gaps named by recent applications that were turned down. Weighing a posting against those gaps is left to Claude because, as `outcomes.py` says, it "is a judgment of what it means": with a handful of rejections, the words they share most are boilerplate.
 
-The verdict's reach is narrow. Skip passes the job; anything else moves it to Being tailored; strong lifts the outside-your-area penalty; and `tailor_line()` writes strong before good, then by priority, leaves stretch fits until picked, and skips anything under `tailor_min_score` unless picked. The verdict never changes the score, so the code's floor holds whatever Claude thinks. [How Claude runs work](inside-claude-runs.md) and [What the daily run judges and tailors](schedule.md#what-the-daily-run-judges-and-tailors) have the rest.
+The verdict's reach is narrow. Skip passes the job; anything else moves it to Being tailored; strong lifts the outside-your-area penalty; and `tailor_line()` writes your picks first, then deadlines within `decide_days`, then strong before good, then by priority, leaving stretch fits and anything under `tailor_min_score` until picked. The verdict never changes the score, so the code's floor holds whatever Claude thinks. [How Claude runs work](inside-claude-runs.md) and [What the daily run judges and tailors](schedule.md#what-the-daily-run-judges-and-tailors) have the rest.
 
 ## When scores are worked out again
 
@@ -146,7 +146,7 @@ A dropped prospect can't be brought back and the database can't be regenerated, 
 
 ## A worked example
 
-One fictional posting, scored with the example workspace's `search.toml` on December 13, 2026. Globex Automation posts **Senior Firmware Engineer, Motion Control** in **Sunnydale, WI** on December 9. It asks for embedded firmware in C++ for motion control boards, PID loops, sensor and actuator bring-up, simulation tests in Python, cross-functional work, "5+ years of embedded C++ experience" and "5+ years with the Matter protocol", and says "The base salary range for this role is $120,000 - $140,000 per year."
+One fictional posting, scored with the example workspace's `search.toml` on December 13, 2026. Globex Automation posts **Senior Firmware Engineer, Motion Control** in **Sunnydale, WI** on December 9. It asks for embedded firmware in C++ for the motion control boards in a robot arm, PID loops, sensor and actuator bring-up, simulation tests in Python, cross-functional work, "5+ years of embedded C++ experience" and "5+ years with the Matter protocol", and says "The base salary range for this role is $120,000 - $140,000 per year."
 
 **Title and place.** No `exclude_titles` word matches. "Senior" is `level_mid`. The first matching track is "Embedded, controls and simulation", which needs a senior word and has one. "Sunnydale, WI" matches `, WI\b` under `local_exact`: local.
 
@@ -160,7 +160,7 @@ skills +40: embedded, firmware, simulation, pid, c++, python, robot, motion cont
 = 85
 ```
 
-The keywords found add up to 44, and the cap holds them to 40. No flag matches. 85 clears `min_score` (40) and `tailor_min_score` (55), and with no scam's tells or deadline it's stored.
+The ten keywords found add up to 41 (sensor and cross-functional too, since the reason names only the first eight), and the cap holds them to 40. No flag matches. 85 clears `min_score` (40) and `tailor_min_score` (55), and with no scam's tells or deadline it's stored.
 
 **Priority.** Suppose Pyrite has watched boards for 60 days, has seen five other senior postings in the track with middles of $150k, $160k, $170k, $175k and $190k, and no other local one in 90 days.
 
@@ -181,4 +181,4 @@ The middle, $130k, is 76% of the $170k median, under 80%: **Pays under the going
 
 ## What doesn't touch the order
 
-[`market.py`](../tools/pyrite/market.py), [`outlook.py`](../tools/pyrite/outlook.py), [`culture.py`](../tools/pyrite/culture.py) and [`coverage.py`](../tools/pyrite/coverage.py) serve the Industries tab, employer research and coverage by role, and move nothing. [`options.py`](../tools/pyrite/options.py) draws the Settings tab, which sets how many postings a morning judges and tailors but can't reach the filters, since the dashboard has no login.
+[`market.py`](../tools/pyrite/market.py), [`outlook.py`](../tools/pyrite/outlook.py), [`culture.py`](../tools/pyrite/culture.py) and [`coverage.py`](../tools/pyrite/coverage.py) serve the Industries tab, employer research and coverage by role, and move nothing.

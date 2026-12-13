@@ -2,7 +2,7 @@
 
 [All of the guide](README.md) · [How it works](how-it-works.md)
 
-Once a posting is in Pyrite it's a job, and the job keeps the record of what happens to it, from the first look to an offer or a closed door. This page explains how that record is kept: the job row and its stages, who and what may move a job between them, what **I applied** freezes, why a job's number is never handed to another, how a posting added twice is told apart from a second application, and how deadlines, interviews, offers, the numbers and the unemployment work search log read from the same record. The rule behind all of it is the one the rest of Pyrite follows: Pyrite records and advises, and you act. It never applies, never writes to an employer, and never decides for you that something happened. [Applying and after](applying.md) and [Work search for unemployment benefits](work-search.md) explain the buttons; this page is about what they do underneath.
+Once a posting is in Pyrite it's a job, and the job keeps the record of what happens to it. This page explains how that record is kept: the stages and who may move a job between them, what **I applied** freezes, how a posting added twice is told apart from a second application, why a job's number is never reused, and how deadlines, interviews, offers, the numbers and the work search log read from the same record. The rule behind all of it: Pyrite records and advises, and you act. It never applies, never writes to an employer, and never decides for you that something happened. [Applying and after](applying.md) and [Work search for unemployment benefits](work-search.md) explain the buttons; this page is about what they do underneath.
 
 ## What's stored where
 
@@ -15,8 +15,6 @@ Everything lives in the workspace's `data/pyrite.db`, a SQLite file, and in each
 | `rounds`, `people` | Interview rounds and the people on a job ([`interviews.py`](../tools/pyrite/interviews.py)) |
 | `work_search`, `work_search_off` | Work search activities you logged, and the ones Pyrite counted that you took off the record |
 | `applications/<folder>/` | The saved posting, the drafts, the built documents and, once sent, `sent/` |
-
-Research on an employer belongs to the employer, not to one job: [`culture.py`](../tools/pyrite/culture.py) keeps it in `data/culture/` through the shared helper in [`research.py`](../tools/pyrite/research.py), so every job there shares one report.
 
 ## The stages, and who can move a job
 
@@ -34,7 +32,7 @@ Research on an employer belongs to the employer, not to one job: [`culture.py`](
 
 `store.ACTIVE` is the open ones. Moving to any other stamps `closed_out_at` and clears the next step.
 
-Every move goes through `store.set_status()`. It writes the status, stamps each milestone the job has now reached (only the first time, so a second click doesn't move the date) and writes a timeline line. What differs is who may call it, and for what:
+Nearly every move goes through `store.set_status()`; the exception is a pan closing a prospect whose posting has gone, and reopening it, which write the status directly. `set_status()` writes the status, stamps each milestone the job has now reached (only the first time, so a second click doesn't move the date) and writes a timeline line. What differs is who may call it, and for what:
 
 | Who | What they can set |
 |---|---|
@@ -42,16 +40,16 @@ Every move goes through `store.set_status()`. It writes the status, stamps each 
 | You, at a terminal | `pyrite status`, any status but the assay's two (`cli.SETTABLE`) |
 | The assay | `ready` and `needs_fix`, through `pipeline.finish_job()`. These are `store.CHECKER_ONLY`, so Ready always means the draft on disk passed |
 | A triage verdict | `new` to `shortlisted`, or `passed` for a skip, in `pipeline.apply_triage()`, which refuses any job ever sent |
-| A pan | `closed` for a prospect or unfinished draft whose posting is gone; `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough. Each says so in the timeline |
+| A pan | `closed` for a prospect or unfinished draft whose posting is gone (a `posting_down` line says so); `passed` for an unsent job whose firm deadline has gone by (the daily run checks that too); `ghosted` for a sent job whose posting has been down long enough |
 | Mail | nothing |
 
-The last row is deliberate. [`inbox.py`](../tools/pyrite/inbox.py) and [`mail.py`](../tools/pyrite/mail.py) never change a status: a match only adds a `reply_detected` line to the job's timeline. A sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate, so mail points and you decide. Any status change or a dismissal settles the flag (`store.possible_replies()`). [How mail is read](inside-mail.md) has the matching.
+The last row is deliberate: a match only adds a `reply_detected` line to the job's timeline, since a sender can be forged and a match can be wrong, and a false rejection would quietly close an application and bend the reply rate. Any status change or a dismissal settles the flag (`store.possible_replies()`). [How reply detection works](inside-mail.md) has the matching.
 
 ### Moving back
 
 Three things move a job backwards, each narrower than the last:
 
-- **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. Undo of **I applied** removes the `sent/` copies it made, keeps any you put there by hand, and is refused once the job has rounds or people.
+- **Undo** ([`tracking.py`](../tools/pyrite/tracking.py) `undo()`) takes back the last status button within `UNDO_MINUTES` (10), if nothing has moved the job since. It restores every field `before_change()` saved and deletes the timeline lines the button wrote, so the move leaves no trace in the numbers or the work search log. Undo of **I applied** removes the `sent/` copies it made, but not any you put there by hand, and is refused once the job has rounds or people.
 - **Back a stage** (`back_a_stage()`) works only from Replied, Interviewing or Offer, and goes to the stage the timeline says came before.
 - **Reopen** (`server._reopen_target()`) brings a closed job back: a sent job to Waiting to hear, an accepted offer to Offer, a draft to Ready only if the assay's last pass still covers the files on disk.
 
@@ -59,24 +57,24 @@ Going back to an earlier open stage clears the stamps it undoes (`store.undone_m
 
 ## The timeline
 
-A job's `events` are its history in plain words, shown newest first. A status move writes a line whose kind is the status; everything else has its own kind, such as `found`, `sent_copy`, `reached_out`, `reply_detected`, `round_added`, `offer_terms`, `posting_down` or `undone`, named for the page in `words.EVENT_NAMES`. The detail says why, in the words of whatever made the move: a triage reason, the assay's errors, "The posting came down on Dec 3 and nothing came back in 14 days", or your note.
+A job's `events` are its history in plain words, shown newest first. A status move writes a line whose kind is the status; everything else has its own kind, such as `sent_copy`, `reached_out`, `reply_detected` or `posting_down`, named for the page in `words.EVENT_NAMES`. The detail says why: a triage reason, the assay's errors, or your note.
 
-Lines are added, not rewritten. Undo removes the lines of the move it takes back, an application recorded for an earlier day has its line dated that day so the timeline reads in order, and a removed job takes its timeline with it. The timeline is also data: Undo pass reads the status before the pass, a pan tells its own ghosting from yours by the line's opening words, and failed fact checks are counted as `needs_fix` lines since you last asked for the job.
+Lines are added, not rewritten, except that Undo removes the lines of the move it takes back and an application recorded for an earlier day has its line dated that day. The timeline is also data: Undo pass reads the status before the pass, a pan tells its own ghosting from yours by the line's opening words, and failed fact checks are counted as `needs_fix` lines since you last asked for the job.
 
 ## What "I applied" does
 
 You send the application yourself, on the employer's site, then press **I applied**. The first time a job is marked sent, `set_status(..., "applied")`:
 
 1. Stamps `applied_at` and sets the next step to **Follow up**, `follow_up_days` under `[run]` later.
-2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder that's moved into place only once every file is in it, so a copy that fails half way, as one does when Word holds a lock, can't leave a partial `sent/` that passes for the record. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
+2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
 
-From then on the job is frozen. `finish_job()` won't rebuild it, `apply_triage()` and the run's `queue()` leave it alone whatever its status says, the dashboard won't edit or refresh its draft, make a fill sheet or autofill a form for it, and `pyrite status` won't put it back among prospects or pass on it. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again.
+From then on the job is frozen: `finish_job()` won't rebuild it, triage and the run's `queue()` leave it alone whatever its status says, and neither the dashboard nor `pyrite status` will refresh its draft, autofill for it, or put it back among prospects. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again.
 
-The reason is that documents become a record the moment they leave. If Globex calls in three weeks, you need the resume they're holding, not the one a later run rewrote after your fact bank changed, and a daily run that kept tailoring a sent job would overwrite exactly that. So `applied_at` is permanent: a job that has one stays sent, and **Reopen** puts it back to Waiting to hear, never earlier. A second application to the same company is a new job with its own folder.
+Documents become a record the moment they leave: if Globex calls in three weeks, you need the resume they're holding, not one a later run rewrote. So `applied_at` is permanent: a job that has one stays sent, and **Reopen** puts it back to Waiting to hear, never earlier. A second application to the same company is a new job with its own folder.
 
 ### Applications made outside Pyrite
 
-**I applied without a draft** and the Add a posting form's **Already applied** go through `tracking.record_applied()`. It takes the day you give, no more than `OLDEST_YEARS` (5) back, so a mistyped 1900 can't say "no reply in 46,365 days". An earlier day is stamped at noon UTC, which falls on that calendar day across the US. It deliberately doesn't freeze the folder, since whatever draft is there isn't what you sent; the timeline says no copy is on record. An outcome added with it (`record_outcome()`) is dated the day it was sent, the only day on record, so an interview from months ago doesn't land on this week's work search log.
+**I applied without a draft** and the Add a posting form's **Already applied** go through `tracking.record_applied()`. It takes the day you give, no more than `OLDEST_YEARS` (5) back, stamped at noon UTC, which falls on that calendar day across the US. It doesn't freeze the folder, since whatever draft is there isn't what you sent. An outcome added with it (`record_outcome()`) is dated the day it was sent, the only day on record, so an interview from months ago doesn't land on this week's work search log.
 
 ## One posting, one application (issue #315)
 
@@ -89,29 +87,29 @@ Anything else is the one application on record, most often one you closed in Pyr
 
 The code reaches each case through how it recognizes a posting. [`postings.py`](../tools/pyrite/postings.py) `tracked_by_url()` compares links after `_same_posting()` strips what a shared link picks up on the way (`utm_` tags, `?gh_src=`, Workday's `?source=` and locale, #365 and #391) while keeping any parameter that names the posting. Without a link, the same company, title, place and text is the same posting.
 
-- **Case 1** goes through `tracking.remove()`, which deletes a job you added that has no folder. The link is then tracked nowhere, so adding it again makes a new job with its own application.
+- **Case 1** goes through `tracking.remove()`, which deletes only a job you added that has no folder; any other job stays on record. Once it's gone the link is tracked nowhere, so adding it again makes a new job with its own application.
 - **Case 2**: a different link isn't the same posting. `tracked_by_role()` sees the same company and title and raises `SameRole`, the form asks whether it's the same job listed twice or another opening, and **Add anyway** makes a second job and a second application.
 - **Otherwise** `add_posting()` hands the existing job to `tracking.readd_applied()`:
 
 | The job you have | What happens | Answer |
 |---|---|---|
 | Never sent | The application is recorded on it | `recorded` |
-| Sent, then closed by you or a pan (withdrawn, ghosted, closed) | That application is put back, at the outcome given or Waiting to hear, keeping the day it was sent; anything it reached is dated that day | `moved` |
+| Sent, then closed in any other way, such as withdrawn, ghosted or posting closed | That application is put back, at the outcome given or Waiting to hear, keeping the day it was sent; anything it reached is dated that day | `moved` |
 | Still open, an offer you took, already at that outcome, or rejected | Left as it is | `kept` |
 
 The rejection case is #371: a rejection came from the employer, not from closing the job in Pyrite, so re-adding doesn't overturn it, and the toast says to change it on the job if it's wrong. `recorded` and `moved` can be undone from the toast, with the same `before_change()` and `keep_undo()` a status button uses.
 
-It matters because the reply rate divides by applications. One application counted twice skews every number after it, and would bring a second folder, a second tailoring run, and maybe a second resume to the same employer.
+It matters because the reply rate divides by applications, and one application counted twice skews every number after it.
 
 ## Job numbers are never reused
 
-`jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in two places, `tracking.remove()` and a rescore dropping a prospect the filters no longer pass (`discover.rescore()`), and both go through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. Every insert takes its id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.
+`jobs.id` isn't `AUTOINCREMENT`, so SQLite alone would give the next job the number of one just deleted from the top. Jobs are deleted in two places, `tracking.remove()` and a rescore dropping a prospect the filters no longer pass (`discover.rescore()`), and both go through `store.forget_job()`, which keeps the highest number ever removed in `meta` as `removed_job_high`. A pan, Add a posting and `pyrite seed` all take a new job's id from `store.NEW_JOB_ID`, an SQL expression for one past both the highest job and the highest ever removed.
 
-Things outside the row still name a job by number. The work search record calls Pyrite's activities `applied-12` and `interview-12`, and keeps one you took off under that name in `work_search_off`; a link, a field report or a note can say "job 12". A reused number would point those at another job, so a new posting could inherit an activity you took off the record. The expression is worked out inside the `INSERT` itself, so a pan and the dashboard adding at the same moment can't take the same number.
+Things outside the row still name a job by number: the work search record's `applied-12`, a link, a note. A reused number would point those at another job, so a new posting could inherit an activity you took off the record. The expression is worked out inside the `INSERT` itself, so a pan and the dashboard adding at the same moment can't take the same number.
 
 ## When a posting comes down after you applied
 
-Each pan checks which postings each board still lists. `discover._close_missing()` stamps `posting_closed_at` on one that's gone and logs `posting_down`, but changes the status only of a prospect or unfinished draft (`CLOSED_BY_SWEEP`: new, shortlisted, needs_fix). A sent application keeps its status, since a posting coming down says the employer stopped advertising, not that they stopped reading. An empty feed closes nothing: that's more likely an outage than every opening filling at once.
+Each pan checks which postings each board still lists. `discover._close_missing()` stamps `posting_closed_at` on one that's gone and logs `posting_down`, but changes the status only of a prospect or unfinished draft (`CLOSED_BY_SWEEP`: new, shortlisted, needs_fix). A sent application keeps its status: the employer stopped advertising, not reading. An empty feed closes nothing, since that's more likely an outage.
 
 `settle_gone()` marks a sent application **ghosted** once its posting has been down `ghost_after_down_days` under `[run]` (`DEFAULT_GHOST_AFTER_DOWN_DAYS`, 14; 0 turns it off), and only while `waiting_on_gone()` holds: still Waiting to hear, with no next step of your own. Flagged mail you haven't dealt with holds it back too, since it may be the reply. The line starts "The posting came down", which is how `_ghosted_by_sweep()` knows the pan made that call. If the posting returns, `_reopen_if_closed()` puts a job the pan ghosted back to Waiting to hear and one it closed back where it was. A job you marked ghosted yourself is never touched.
 
@@ -119,15 +117,15 @@ Each pan checks which postings each board still lists. `discover._close_missing(
 
 Boards have no closing-date field, so [`deadline.py`](../tools/pyrite/deadline.py) `for_job()` works one out, in this order: a closing date you set on the panel (`closes_on`, always firm), else the `**Deadline:**` line a tailoring run wrote in `notes.md` after reading the whole posting, else the posting's own words. A deadline is firm unless it's worded as a floor, as in "accepted at least until", which says how long a posting stays up rather than when it comes down. [Applying and after](applying.md#deadlines-and-what-to-check-before-applying) lists the phrasings.
 
-Deadlines matter only before you send. `discover.settle_expired()` passes on an unsent job once its firm deadline has gone by, and only once: after **Undo pass**, the `Passed automatically` line tells it to leave the job alone. `discover.gate()` keeps a pan from storing a new posting that has already expired. A floor that has passed shows **May close any day** for `FLOOR_GRACE_DAYS` (14) and never passes on a job, since it hasn't closed.
+Deadlines matter only before you send. `discover.settle_expired()` passes on an unsent job once its firm deadline has gone by, and only once: after **Undo pass**, the `Passed automatically` line tells it to leave the job alone. `discover.gate()` keeps a pan from storing a posting already expired. A floor that has passed shows **May close any day** for `FLOOR_GRACE_DAYS` (14) and never passes on a job.
 
 ## Interview rounds, people and calendar files
 
 Rounds and people go only on a sent application (`interviews._sent()`).
 
-A round has a day, an optional time, a kind from `interviews.KINDS` and who it's with. `sync_next_step()` makes the next round to come the job's next step, as "Technical with the firmware team, 10:00 AM". It replaces only the automatic **Follow up** or a step a round set (remembered in `meta` as `round_step:<id>`), never one you wrote, and clears a round's step once no round is left to come. **How it went** keeps your notes after a round, and `earlier_rounds_text()` gives the notes from every round at that employer to the next interview prep brief there.
+A round has a day, an optional time, a kind from `interviews.KINDS` and who it's with. `sync_next_step()` makes the next round to come the job's next step. It replaces only the automatic **Follow up** or a step a round set (remembered in `meta` as `round_step:<id>`), never one you wrote, and clears a round's step once no round is left to come. `earlier_rounds_text()` gives your **How it went** notes from every round at that employer to the next interview prep brief there.
 
-People are the recruiter, the hiring manager and anyone else on the job. `add_person()` refuses an address at an applicant tracker or job board, since those send for many employers. `addresses()` hands the rest to reply detection, so mail from an outside recruiter's own address counts as about this employer.
+People are the recruiter, the hiring manager and anyone else on the job. `add_person()` refuses an address at an applicant tracker or job board, since those send for many employers. `addresses()` hands the rest to reply detection over IMAP, so mail from an outside recruiter's own address counts as about this employer. The Gmail path doesn't pass them on yet ([How reply detection works](inside-mail.md#how-a-message-is-matched-to-a-job)).
 
 **Calendar** (`interviews.calendar()`) builds an `.ics` file: a round with a time is a `ROUND_MINUTES` (60) event at its local time, and anything else, such as a dated next step, is all day. Pyrite doesn't touch your calendar; it hands you a file to open in it.
 
@@ -135,7 +133,7 @@ People are the recruiter, the hiring manager and anyone else on the job. `add_pe
 
 **Offer** moves the job to `offer`. The terms come later from the employer, so [`offers.py`](../tools/pyrite/offers.py) `save()` keeps what you write down as JSON in `offer_terms`, checked by `clean()`: a base by the year or the hour (a year's base under `FLOOR`, 1,000, is refused as an hourly rate in the wrong box), bonus and equity in your words, a start date and an answer-by date. `follow_answer()` makes the answer-by date the next step, **Answer the offer**, unless you wrote one.
 
-**Accept this offer** (`accept()`) moves the job to `accepted` and changes nothing else. It refuses while another accepted offer stands (`taken_now()`). It doesn't withdraw your other applications, because withdrawing is something you tell each employer, and Pyrite contacts no one. The Offer page and a **Wrap up** to-do item (`offers.orders()`) list what's still open, and `wrap_up()` records it once you've told them: every application in play to withdrawn, or every unsent draft to passed, each noting which offer you took. Applying anywhere after accepting starts a new search (`standing()`).
+**Accept this offer** (`accept()`) moves the job to `accepted` and changes nothing else, and refuses while another accepted offer stands (`taken_now()`). It doesn't withdraw your other applications, because withdrawing is something you tell each employer. The Offer page and a **Wrap up** to-do item (`offers.orders()`) list what's still open, and `wrap_up()` records it once you've told them: every application in play to withdrawn, or every unsent draft to passed. Applying anywhere after accepting starts a new search (`standing()`).
 
 ## Outcomes and the numbers
 
@@ -143,34 +141,34 @@ The key numbers come from the stamps, worked out each time the dashboard loads i
 
 The stamps, not the status, carry the history: a job that interviewed and was then rejected keeps its `interview_at` and still counts as an interview. That's why going back a stage clears stamps and reopening doesn't.
 
-Outcomes feed ranking too. [`outcomes.py`](../tools/pyrite/outcomes.py) reads a rejection before any interview as the resume not clearing a screen. Another opening at that employer loses `TURNED_DOWN_PENALTY` (10) priority for each such rejection in the last `TURNED_DOWN_DAYS` (180), `MOST_COUNTED` (2) at most, and `history()` tells triage which applications were turned down that way and which got replies, with the gaps their notes named, fenced as untrusted data. Ghosting and a rejection after an interview are evidence of neither. [How postings are ranked](inside-ranking.md) has the rest.
+Outcomes feed ranking too: [`outcomes.py`](../tools/pyrite/outcomes.py) reads a rejection before any interview as the resume not clearing a screen, lowers another opening at that employer, and tells triage which applications were turned down that way and which got replies. [How postings are ranked](inside-ranking.md) has the numbers.
 
 ## The work search log
 
-Most US states pay unemployment benefits only to people who search for work each week, and ask for a record. [`worksearch.py`](../tools/pyrite/worksearch.py) builds it mostly from what the jobs already hold.
+Most US states ask people claiming unemployment benefits for a weekly record of their search. [`worksearch.py`](../tools/pyrite/worksearch.py) builds it mostly from what the jobs already hold.
 
-**The rule** is `[work_search]` in `search.toml`, read by `rule()`: `per_week`, `employer_contacts` (how many must be with employers), `other_activities` (how many must not be), `week_starts` and `claim_start`. The state is the one you set, else home's under `[location]`, else `[market]`'s. Claude can look the rule up, but `vet()` keeps only what cites a page the run opened or its searches listed, and nothing reaches `search.toml` until you click **Use this rule**: the state's pages decide what counts, not Pyrite.
+**The rule** is `[work_search]` in `search.toml`, read by `rule()`: `per_week`, `employer_contacts`, `other_activities`, `week_starts` and `claim_start`. Claude can look the rule up, but `vet()` keeps only what cites a page the run opened or its searches listed, and nothing reaches `search.toml` until you click **Use this rule**.
 
-**What counts by itself** comes from `_from_jobs()`: an application on the day of `applied_at`, with the posting's link; a contact with an employer for each **Reached out** line, on the day the note names; an interview on the day of `interview_at`. Each is named for its job, so changing the job changes the record. For what the job can't undo, such as an application marked sent by mistake, **Take off** writes the name and the day to `work_search_off`, so a later activity of the same name on another day still counts. Activities you log go in `work_search`, and one taken off keeps its row with `removed_at` so it can come back. Applications, contacts and interviews count as with employers, everything else as not (`KINDS`).
+**What counts by itself** comes from `_from_jobs()`: an application on the day of `applied_at`, with the posting's link; a contact with an employer for each **Reached out** line, on the day the note names; an interview on the day of `interview_at`. An application or interview is named for its job (`applied-12`), and a contact for its timeline line, so changing the job changes the record. For what the job can't undo, such as an application marked sent by mistake, **Take off** writes the name and the day to `work_search_off`, so a later activity of the same name on another day still counts. Activities you log go in `work_search`, and one taken off keeps its row with `removed_at` so it can come back.
 
 `weeks()` judges a week met or short only once `per_week` and `claim_start` are both set, since earlier weeks may be ones you weren't claiming. `reminders()` adds a to-do item when this week is short with `REMIND_DAYS` (2) or fewer left, and for two days after a week that ended short. Pyrite never files anything with the state or certifies a week: it keeps the record, and you claim.
 
 ## Filling the form, never sending it
 
-[`fill.py`](../tools/pyrite/fill.py) merges your `profile/workday-paste.md` with the job's tailored `resume.md` into `fill-sheet.md`. [`workday.py`](../tools/pyrite/workday.py), experimental and off unless `search.toml` turns it on, types that sheet into a Workday form while you watch. Both refuse a sent job, and autofill refuses a draft the assay hasn't passed as it stands (`workday.refusal()`). The only footer button autofill presses is one that saves or continues: `is_safe_button()` refuses any label matching `COMMITS` (submit, apply, send, agree, accept, consent, certify, acknowledge, sign, authorize). No code path submits. You review each page, click Submit, and then press **I applied**.
+[`fill.py`](../tools/pyrite/fill.py) builds a `fill-sheet.md` from your profile and the tailored resume, and [`workday.py`](../tools/pyrite/workday.py), experimental and off unless `search.toml` turns it on, types it into a Workday form while you watch. Both refuse a sent job, and autofill refuses a draft the assay hasn't passed as it stands (`workday.refusal()`). The only footer button autofill presses is one that saves, continues or goes to the next page: `is_safe_button()` refuses any label matching `COMMITS` (submit, apply, send, agree, accept, consent, certify, acknowledge, sign, authorize). No code path submits. You review each page, click Submit, and then press **I applied**.
 
 ## A worked example
 
 Alex Rivera, the fictional candidate in `example/`, follows one posting from first sight to an offer. Call it job 42.
 
-1. **Nov 4.** A pan finds *Staff Firmware Engineer* at Globex Automation and stores it as `new`. Suppose the posting says applications close on Nov 20: a firm deadline, so it shows **Apply by Nov 20**.
+1. **Nov 4.** A pan finds *Staff Firmware Engineer* at Globex Automation and stores it as `new`. Say the posting closes on Nov 20: a firm deadline, shown as **Apply by Nov 20**.
 2. **Nov 5.** Triage calls it a strong fit (`shortlisted`). Tailoring writes the folder, `finish_job()` builds the documents and the assay passes them (`ready`).
 3. **Nov 9.** Alex applies on Globex's site and presses **I applied**. `applied_at` is stamped, **Follow up** is set for Nov 16, `sent/` gets read-only copies of the resume, the letter and their built documents, and the work search log gains `applied-42`. The deadline no longer matters.
 4. **Nov 11.** Alex writes to the hiring manager and logs **Reached out**. The follow-up moves to Nov 18, a week after the last contact, and the log gains a contact with an employer.
 5. **Nov 17.** The inbox check spots mail from Globex and adds a `reply_detected` line; the status stays. Alex reads it, an invitation, and presses **Interview**: `response_at` and `interview_at` are stamped, **Follow up** goes, and `interview-42` joins the log.
-6. Alex adds a **Technical** round on Dec 2 at 10:00 with the firmware team, and the recruiter, Jordan Lee, at an address on example.com. The round becomes the next step, **Calendar** gives an `.ics` file, and Jordan's mail now counts as about Globex.
+6. Alex adds a **Technical** round on Dec 2 at 10:00 with the firmware team, and the recruiter, Jordan Lee, at an address on example.com. The round becomes the next step, **Calendar** gives an `.ics` file, and over IMAP Jordan's mail now counts as about Globex.
 7. **Dec 3.** Alex writes **How it went**. No round is left to come, so the round's step clears, and the notes will reach the next prep brief for Globex.
 8. **Dec 10.** Alex presses **Offer** and writes down a base of `158000` a year, answer by Dec 18, which becomes the next step **Answer the offer**.
-9. **Dec 15.** Alex presses **Accept this offer**: job 42 is `accepted`, and its work search result reads **Hired**. An Acme Robotics application is still Waiting to hear, so **Wrap up** stays on the to-do list until Alex tells Acme and presses **Withdraw from all**.
+9. **Dec 15.** Alex presses **Accept this offer**: job 42 is `accepted`, and its work search result reads **Hired**. An Acme Robotics application is still Waiting to hear, so **Wrap up** stays on the to-do list until Alex tells Acme and presses **Withdraw** beside it.
 
-Had Globex taken the posting down after step 3 with nothing heard, a pan would have marked job 42 ghosted 14 days later (the default), and put it back if the posting returned. And if Acme called after all and Alex re-added its posting as **Already applied**, `readd_applied()` would put that one withdrawn application back rather than count a second.
+Had Globex taken the posting down after step 3 with nothing heard, a pan would have marked job 42 ghosted 14 days later, and put it back if the posting returned. If Acme called after all and Alex re-added its posting as **Already applied**, `readd_applied()` would put that one withdrawn application back rather than count a second.

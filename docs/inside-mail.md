@@ -2,7 +2,7 @@
 
 [All of the guide](README.md) · [How it works](how-it-works.md)
 
-Reply detection reads your recent mail once a day and asks of each message: is this an employer answering an application you sent? When it looks like yes, the job gets a **Possible reply**. Through the Gmail connector it also asks whether the message has the shape of a job scam. This page covers the two ways Pyrite reads mail, what it fetches and keeps, how a message is tied to a job, why a match changes nothing, how the scam rules decide, what a failed check looks like, and why the mail's text is kept where it is. [Reply detection](mail.md) has the setup and the settings.
+Reply detection reads your recent mail once a day and asks of each message: is this an employer answering an application you sent? When it looks like yes, the job gets a **Possible reply**. Through the Gmail connector it also asks whether the message has the shape of a job scam. This page covers what each of the two ways in fetches and keeps, how a message is tied to a job, why a match changes nothing, how the scam rules decide and what a failed check looks like. [Reply detection](mail.md) has the setup and the settings.
 
 ## Two ways in
 
@@ -20,20 +20,20 @@ inbox.run()                          mail.run()
                                mail.record_alerts(): scam warnings (Gmail only)
 ```
 
-**IMAP** is plain code. [`inbox.py`](../tools/pyrite/inbox.py) `open_client()` connects over TLS with a verified certificate, since `imaplib` checks none unless given a context and this connection carries a password. `_select()` opens each folder with `readonly=True`, which sends `EXAMINE`, and every fetch uses `BODY.PEEK`, so nothing is marked read. An app password opens the whole mailbox as far as the provider is concerned, so read-only is this code's promise, and the fake server in [`test_inbox.py`](../tools/tests/test_inbox.py) raises on any write or on a folder opened without `readonly`.
+**IMAP** is plain code. [`inbox.py`](../tools/pyrite/inbox.py) `open_client()` connects over TLS with a verified certificate, since `imaplib` checks none unless given a context and this connection carries a password. `_select()` opens each folder with `readonly=True`, which sends `EXAMINE`, and every fetch uses `BODY.PEEK`, so nothing is marked read. An app password opens the whole mailbox, so read-only is this code's promise, and the fake server in [`test_inbox.py`](../tools/tests/test_inbox.py) raises on any write or on a folder opened without `readonly`.
 
 **The Gmail connector** needs no password on disk. `mail.run()` starts Claude Code for the one job [`mail_check.md`](../tools/pyrite/mail_check.md) describes: copy recent mail into a JSON list and hand it back as the closing message. `command()` gives that run `ToolSearch` and exactly two allowed tools, `GMAIL_TOOLS` (the connector's `search_threads` and `get_message`), under `--permission-mode dontAsk`, so anything else is refused. It also denies file, shell and web tools and every Gmail tool that sends or changes mail by name (`GMAIL_WRITES`). `dontAsk` would refuse those anyway, but the workspace's `.claude/settings.json` is still read and could allow one, and a deny beats an allow. The run has no file to write: the list comes back as text. So it can't send, reply, label, delete or touch your files, whatever an email says. Claude is the courier and never the judge. [How Claude runs work](inside-claude-runs.md) covers starting Claude Code in general.
 
 ## What is fetched, and what is kept
 
-**Over IMAP**, `_read_mailbox()` chooses folders with `_choose_folders()`: Gmail's All Mail where there is one, so a reply you read and archived before the morning check still counts; else the folder flagged `\All`; else the inbox and the folder flagged `\Archive`. It searches from the later of `lookback_days` ago (14 by default) and the earliest point a tracked job was last updated, a day early because IMAP's `SINCE` ignores time zones. Then two steps:
+**Over IMAP**, `_read_mailbox()` chooses folders with `_choose_folders()`: those `IMAP_FOLDER` names in `imap.env`, if any; else Gmail's All Mail where there is one, so a reply you read and archived before the morning check still counts; else the folder flagged `\All`; else the inbox and the folder flagged `\Archive`. It searches from the later of `lookback_days` ago (14 by default) and the earliest point a tracked job was last updated, a day early because IMAP's `SINCE` ignores time zones. Then two steps:
 
 1. **Headers for everything,** in batches of `BATCH_SIZE` (200), at most `MAX_MESSAGES` (5,000) a folder. `HEADER_FETCH` asks for `From`, `Subject`, `Date` and `List-Unsubscribe`, nothing else.
-2. **Text only for matches.** `may_answer()` runs the matching below, and `read_bodies()` reads only matched messages: up to `MAX_BODIES` (40) a check, the first 64 KiB of each, one at a time so each answer is known to be its own.
+2. **Text only for matches.** `may_answer()` runs the matching below, and `read_bodies()` reads only matched messages with `BODY.PEEK[]<0.65536>`: the first 64 KiB of each, up to `MAX_BODIES` (40) a folder, one at a time so each answer is known to be its own.
 
 Nothing is written until the network is done, so a slow server never holds the database.
 
-**Through Gmail**, the search from `QUERY` covers mail since the start date, not sent by you, in Primary and Updates only, and not from the job boards in `JOB_BOARDS`. Replies land in Primary or Updates, and a board's alert names employers in every line but is never a reply, so leaving the rest out saves paying Claude to page through it. `window()` starts the search `lookback_days` back at most, and otherwise `OVERLAP_DAYS` (2) before the last good check, so late mail is still seen and later runs stay short.
+**Through Gmail**, the search from `QUERY` covers mail since the start date, not sent by you, in Primary and Updates only, and not from the job boards in `JOB_BOARDS`. A board's alert names employers in every line but is never a reply, so leaving the rest out saves paying Claude to page through it. `window()` starts the search `lookback_days` back at most, and otherwise `OVERLAP_DAYS` (2) before the last good check, so late mail is still seen and later runs stay short.
 
 Claude reads a message's text only in the two cases the prompt names: hiring mail from a sender who isn't a known employer or hiring system, or mail from one that names a company you applied to. `prompt()` passes the companies as a JSON list fenced as `<untrusted_company_names>`, at most 200 names of 80 characters with `<` escaped, and `known_companies(applied=True)` limits it to companies you applied to and those under `[inbox.domains]`. A company name from a board was written by whoever wrote the listing, and this run can read your mail.
 
@@ -42,7 +42,7 @@ Claude reads a message's text only in the two cases the prompt names: hiring mai
 | Table | What | For which mail | How long |
 |---|---|---|---|
 | `events` (timeline) | `From <sender> \| Subject: <subject> \| Date: <date>`, from `Message.detail()` | Each match | With the job |
-| `reply_mail` | The kind (rejection, receipt, response) and the start of the text | Each match | Text cleared after `KEEP_DAYS` (30); kind stays |
+| `reply_mail` | The kind (rejection or response; blank when there's too little to tell) and the start of the text | Each match | Text cleared after `KEEP_DAYS` (30); kind stays |
 | `mail_alerts` | Sender, subject, date, reasons, start of the text | Each scam warning | Text cleared after 30 days, or on dismissal |
 | `source_status` | When it ran, whether it worked, the error, the count | Each check | Until the next |
 
@@ -61,7 +61,7 @@ If every listed message fails step 3, the check fails rather than keeping none. 
 
 ## How a message is matched to a job
 
-The jobs checked are those you applied to that are still active (`tracked_jobs()`). `employer_domains()` gathers each one's known domains: those under `[inbox.domains]`; the posting link's domain, unless it's a tracking system or job board, since a posting on `boards.greenhouse.io` doesn't make Greenhouse the employer; and over IMAP, the exact addresses of people you put on the application, from [`interviews.py`](../tools/pyrite/interviews.py) `addresses()`, each matching only itself. As the code stands, the Gmail path's `ingest()` doesn't pass those addresses on.
+The jobs checked are those you applied to that are still active (`tracked_jobs()`). `employer_domains()` gathers each one's known domains: those under `[inbox.domains]`; the posting link's domain, unless it's a tracking system or job board, since a posting on `boards.greenhouse.io` doesn't make Greenhouse the employer; and over IMAP, the exact addresses of people you put on the application, from [`interviews.py`](../tools/pyrite/interviews.py) `addresses()`, each matching only itself. The Gmail path's `ingest()` doesn't pass those addresses to `record_matches()`, so through Gmail mail from a person on the job matches only if their domain would anyway.
 
 `is_match()` decides in this order:
 
@@ -73,7 +73,7 @@ The jobs checked are those you applied to that are still active (`tracked_jobs()
 
 `registrable()` takes the last two labels, or three under an ending like `co.uk`. That refuses lookalikes: `acme.evil.example` registers as `evil.example`, so a sender who puts the company in front of their own domain gets nothing, nor does `acme-careers.example`, nor a display name of `"sam@acme.example"` over another address. `test_lookalike_domains_do_not_match` holds those cases.
 
-Around that, `record_matches()` adds rules that came from real mistakes. Issue #24 found every flagged message was a receipt; #121 found order confirmations from an employer that also sells to the public, and one update flagged on every application at a company.
+Around that, `record_matches()` adds rules that came from real mistakes. PR #24 fixed a check where every flagged message was a receipt; #121 found order confirmations from an employer that also sells to the public, and one update flagged on every application at a company.
 
 - **Receipts are skipped.** `is_receipt()` drops orders, deliveries and returns (`SHOP_SUBJECT`) unless the subject is about hiring, and whatever [`mailtext.py`](../tools/pyrite/mailtext.py) `reply_kind()` calls a receipt.
 - **Only mail since your last update on that job counts.**
@@ -99,23 +99,13 @@ So a match is a prompt to look. [`store.py`](../tools/pyrite/store.py) `possible
 
 `assess()` in `mail.py` runs on every message the Gmail path keeps; the IMAP path doesn't run it. It looks only at hiring mail (`HIRING_SUBJECT`, or `OUTREACH` wording such as contract work or a rate by the hour) or mail naming a company Pyrite has seen, and leaves an order, a return or a sign-in code alone unless it's about hiring (#139). "Seen" means every company in the database, not just those you applied to, because scams borrow big names either way.
 
-Each sign is **strong** or **weak**. One strong sign warns; weak ones need at least two. A blunt genuine recruiter doesn't trip a warning on one pushy line, and one unmistakable tell is never talked down. [Reply detection](mail.md#through-the-gmail-connector) lists every tell; here is why each kind counts.
+Each sign is **strong** or **weak**. One strong sign warns; weak ones need at least two, so a blunt genuine recruiter doesn't trip a warning on one pushy line, and one unmistakable tell is never talked down. [Reply detection](mail.md#through-the-gmail-connector) lists every tell; here is the reasoning behind the main kinds.
 
-**The address.** Mail claiming a company should come from that company.
+**The address.** Mail claiming a company should come from that company. Strong signs: a lookalike domain (`_looks_like()` for the name with a word added, as `acme-careers`; `_misspells()` for look-alike letters, as `c0ntosso`), the company's address in front of someone else's (`contoso.com.hr-verify.example`), a hiring system's name borrowed (`greenhouse-careers`), a domain in another alphabet, a display name showing another address, and a personal address from free mail (`_free()`) claiming the company. Some lookalikes are allowed for, since real mail looks like that too: a bare name in front, as help desks name customers (`contoso.zendesk.com`, `_in_front()`), and the company's name at another ordinary ending (`_own_domain()`), since a company posting on a `.jobs` site may mail from `.com`. Signing for a firm ("CEO of Acme Robotics", `CLAIM`) never earns trust, since anyone can register a domain to match the name they sign.
 
-- **A lookalike domain.** `_looks_like()` catches the name with a word added (`acme-careers` for Acme Robotics), but not the first word alone, which is how a parent company's domain often reads. `_misspells()` folds look-alike letters (`c0ntosso`, `fabrikarn`), and allows one slipped letter only when the mail names the company, since plenty of real names are a letter apart. A domain in another alphabet becomes its `xn--` form and is judged, not dropped.
-- **The company's address in front of another's** (`contoso.com.hr-verify.example`). A bare name in front, as `contoso.zendesk.com`, is how help desks name customers, so `_in_front()` lets it pass.
-- **A hiring system's name borrowed** (`greenhouse-careers`, `lnkedin`), since their real domains are known.
-- **The name at a few-cent ending** (`CHEAP_ENDINGS`, such as `.top`). At an ordinary ending it's the company's own (`_own_domain()`), since a company posting on a `.jobs` site may mail from `.com`.
-- **A display name showing another address.**
-- **A personal address claiming the company,** from free mail in any country (`_free()`), or replies routed to one. Replies routed to another company's domain are weak.
-- **Signing for a firm.** `CLAIM` finds "I run Acme" or "CEO of Acme Robotics". A known company is judged as if named; an unknown one is strong from free mail and weak from its name with a word stuck on (`_padded_name()` lets a young company's `get-` or `-hq` pass). Signing never earns trust, since anyone can register a domain to match the name they sign.
+**The words.** Strong from a stranger, weak from a verified sender: an interview over a chat app (a link to one is strong from anyone), money or bank details of any kind, task scams that ask you to "unlock your earnings", reshipping or passing money through your account, passing on a code sent to your phone, and pasting a command into a terminal. A "coding test" to clone and run is strong only beside a link to a code host and ignored from a verified sender, since real companies use GitHub too. A passport, date of birth or travel refund is strong only beside money, a chat app, a task scam or mule work, since real employers check ID and repay interview travel. Pressure to answer within hours, a link shortener, a form or a page on a free host are weak alone.
 
-**The words.** Strong from a stranger, weak from a verified sender: an interview over a chat app (a link to one is strong from anyone); money of any kind or bank details, since employers don't take money from candidates; task scams that ask you to "unlock your earnings"; reshipping or passing money through your account, which the code calls a crime with a job title on it; passing on a code sent to your phone, since it opens your accounts; and pasting a command into a terminal, how fake screening pages install malware. A "coding test" to clone and run is strong only beside a link to a code host, since real companies use GitHub too, and is ignored from a verified sender. A passport, date of birth or travel refund is strong only beside money, a chat app, a task scam or mule work, since real employers check ID on day one and repay interview travel.
-
-**Weak alone:** "you've been selected" or "based on your LinkedIn" (strong from free mail), pressure to answer within hours, being told to check them on LinkedIn instead of a company site, a link shortener, a form, a page on a free host such as `vercel.app`.
-
-**A verified sender,** at the company's domain or a known tracking system, gets the benefit of the doubt on wording: a real offer mentions deadlines and ID checks too, and the tricks that make wording suspicious don't apply to a sender who really is the company.
+**A verified sender,** at the company's domain or a known tracking system, gets the benefit of the doubt on wording: a real offer mentions deadlines and ID checks too.
 
 `record_alerts()` keeps each warning once, keyed by message id, with its reasons, tied by `_job_named()` to any tracked job whose company the display name or subject names, so the job's card shows **Possible scam**. A warning changes no job, and `dismiss_alert()` clears its text at once.
 
@@ -170,4 +160,4 @@ Whoever sent an email wrote every word of it, so the text is treated as hostile 
 - **It's never handed to Claude,** and the dashboard draws it as text only.
 - **The login stays apart.** `imap.env` lives in `~/.config/pyrite/`, outside the repository and workspace, refused if others can read it. Settings never shows or writes it.
 
-The README's line that bodies never reach the database predates showing a reply's text (#146). Now a match's opening lines are kept for 30 days, so you can deal with a reply without opening your mailbox each time: a short, flattened, link-free excerpt of mail that's already about your application, traded for not having to go looking.
+Until #146 only the headers were kept. Now a match's opening lines are kept for 30 days, so you can deal with a reply without opening your mailbox each time: a short, flattened, link-free excerpt of mail that's already about your application.
