@@ -1005,6 +1005,91 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
 
+    # The job's title framed as the application, with the clause going on to say it's held (#400).
+    APPLYING_BUT_HELD = (
+        "I am applying for the Principal Robotics Software Engineer role, which I held at Northbridge Robotics for three years.",
+        "I am applying for the Principal Robotics Software Engineer role, which I held at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, my current title.",
+        "I am applying for the Principal Robotics Software Engineer role, the same title I've had since 2023.",
+        "I'm applying for the Principal Robotics Software Engineer role I already hold at Northbridge Robotics.",
+        "I'd like to join Acme as Principal Robotics Software Engineer, the title I hold today.",
+        "The Principal Robotics Software Engineer role is my current role.",
+        "Your Principal Robotics Software Engineer role matches mine at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, a title I have held before.",
+    )
+    # And as the application, with something you did at an employer in a clause of its own.
+    APPLYING_BESIDE_A_ROLE = (
+        "In the Principal Robotics Software Engineer role, I would build on the bench I built at Northbridge Robotics.",
+        "As Principal Robotics Software Engineer, I would build on the bench I built at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, which matches my work at Northbridge Robotics.",
+    )
+
+    def test_the_jobs_title_is_no_application_when_the_clause_says_its_held(self):
+        for line in self.APPLYING_BUT_HELD:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.APPLYING_BESIDE_A_ROLE + self.JOB_TITLE_APPLIED:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+        # A title the job's title is held at an employer on record in the same clause is still a claim.
+        errors = self.letter_errors("In the Principal Robotics Software Engineer role at Northbridge Robotics, I built the bench.")
+        self.assertTrue(any("differ from your record" in error for error in errors), errors)
+
+    # A title before "experience", after "my" or "years of", or opening a resume's bullet, claims it (#400).
+    TITLE_EXPERIENCE = (
+        ("letter", "My Principal Robotics Software Engineer experience makes me a fit."),
+        ("letter", "I bring years of Principal Robotics Software Engineer experience."),
+        ("letter", "My VP of Engineering experience makes me a fit."),
+        ("letter", "My Director of Firmware experience makes me a fit."),
+        ("answer", "My Principal Robotics Software Engineer experience makes me a fit."),
+        ("answer", "I bring years of Principal Robotics Software Engineer experience."),
+        ("resume", "- 6 years of Principal Robotics Software Engineer experience."),
+        ("resume", "- Engineering director experience on 3 robot launches."),
+        ("resume", "- 6 years of VP of Engineering experience."),
+    )
+    TITLE_EXPERIENCE_RIGHT = (
+        ("letter", "My Principal Firmware Engineer experience makes me a fit."),
+        ("letter", "My firmware experience makes me a fit."),
+        ("letter", "My Northbridge Robotics experience makes me a fit."),
+        ("resume", "- Firmware Engineering Manager experience on 3 robot launches."),
+        ("answer", "My motor-control experience fits the Principal Robotics Software Engineer role."),
+    )
+
+    def test_a_title_before_experience_is_a_claim(self):
+        for kind, line in self.TITLE_EXPERIENCE + self.TITLE_EXPERIENCE_RIGHT:
+            with self.subTest(line, kind=kind):
+                if kind == "letter":
+                    errors = self.letter_errors(line)
+                elif kind == "answer":
+                    errors = self.answer_errors(line)
+                else:
+                    errors = resume_check(line, title=LETTER_ROLE[1], company=LETTER_ROLE[0])[0]
+                if (kind, line) in self.TITLE_EXPERIENCE:
+                    self.assertTrue(any("doesn't hold" in error for error in errors), errors)
+                else:
+                    self.assertEqual(errors, [])
+
+    def test_the_new_readings_of_a_long_line_take_linear_time(self):
+        # #398, #400, #401 and #402 read a few words around each title, employer and claim, so a 285,000-character line
+        # still costs a few seconds.
+        import time
+        company, title = LETTER_ROLE
+        units = ["Principal Robotics Software Engineer role, which I held and ",
+                 "My VP of Engineering experience and my ",
+                 "Globex Automation, where I was Senior Firmware Engineer, and ",
+                 "7 years as Principal Firmware Engineer and Senior Firmware Engineer into 2023 and ",
+                 "I can't count how many field failures I reproduced and ",
+                 "Who hasn't reproduced field failures and "]
+        for unit in units:
+            line = unit * (285_000 // len(unit))
+            with self.subTest(unit):
+                start = time.monotonic()
+                checks.check_text(line, "answer", CFG, SOURCES, company, title, record=MASTER)
+                checks.check_text(RESUME + f"\n- {line}\n", "resume", CFG, SOURCES, company, title)
+                self.assertLess(time.monotonic() - start, 15)
+
     # The employer as the subject before a relative clause, or before "had me as" (#401).
     EMPLOYER_BEFORE_CLAUSE = (
         "Acme Robotics, where I was Senior Firmware Engineer, taught me CAN.",

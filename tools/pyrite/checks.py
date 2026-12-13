@@ -77,6 +77,8 @@ DRAFTER_VERSION = "3"
 # 9 reads a denial written with a curly apostrophe, "haven’t", as one with a straight one, and a denial that praises
 # with an idiom, "haven't forgotten", "no problem", "never found X hard", or asks, "Who hasn't X?", as a claim.
 # It pairs a title with an employer named before "where I was" or "had me as".
+# It reads the job's title as held when the words right after it say so, a title before "experience" as a claim, and the
+# job's title named as the application beside an employer in a clause of its own as no claim.
 CHECKS_VERSION = "9"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -973,6 +975,7 @@ def check_text(
             errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
 
     errors += title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", guard, label, kind, title)
+    errors += experience_title_errors(titled, sources if record is None else f"{sources}\n{matchable(record)}", label)
 
     def set_aside_text(sentence: str, denials: bool = True) -> str:
         sentence = set_aside(_set_aside_title(sentence, title, kind), company)
@@ -3013,6 +3016,38 @@ def _role_headings(doc: str) -> set[str]:
     return {row.strip() for row in doc.splitlines() if row.strip().startswith(("### ", "#### "))}
 
 
+# A title right before "experience" or the like, after "my", "years of" or opening a line: "My VP of Engineering
+# experience", "6 years of Principal ... experience", "- Engineering director experience on 3 robot launches" (#400).
+# The title check reads "experience" there as making the title a thing's name, as in "developer tools".
+EXPERIENCE_TITLE = re.compile(r"(?:^(?:[-+*•]\s+)?|\b(?i:my|our|(?:years?|months?|decades?)\s+of)\s+)"
+                              r"((?:[^\W\d_][\w.'’+&-]*\s+){1,8}?)(?i:-\s*)?(?i:experience|background|expertise|tenure)\b",
+                              re.M)
+
+
+def experience_title_errors(body: str, sources: str, label: str) -> list[str]:
+    """Each title a draft gives as experience you have, right before "experience", that the record doesn't hold. The
+    job's own title is no exception: "My Principal ... experience" claims it (#400)."""
+    errors: list[str] = []
+    known: set[tuple[str, ...]] | None = None
+    for row in body.splitlines():
+        row = row.strip()
+        if row.startswith(("#", "= ", "@")):
+            continue
+        text = _title_line(row)
+        for found in EXPERIENCE_TITLE.finditer(text):
+            words = found.group(1)
+            for phrase, key, _before, start in _title_spans(words):
+                if start + len(phrase) != len(words.rstrip()):
+                    continue
+                known = known_titles(sources) if known is None else known
+                message = (f"{label} gives a title your record doesn't hold as experience you have: {phrase!r}. "
+                           "\"My ... experience\" and \"years of ... experience\" claim the title. Name a title your "
+                           "record holds, or say what you did.")
+                if not _held(key, known) and message not in errors:
+                    errors.append(message)
+    return errors
+
+
 def role_errors(text: str, reference: str, company: str = "", target: str = "", sources: str = "") -> list[str]:
     """The employers, titles and dates a resume or letter prints that the heading source doesn't hold as written. The
     builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282). `company`
@@ -3253,6 +3288,17 @@ SOUGHT = {"would", "will", "could", "can", "might", "should", "i'd", "i'll", "we
 HELD_BEFORE = {"spent", "spending", "years", "months", "decade", "decades", "previous", "previously", "prior", "last",
                "past", "current", "experience", "tenure", "career", "background", "time", "days", "stint", "keep",
                "keeping", "continue", "continuing", "still", "remain", "remaining", "stay", "staying"}
+# Of those, the nouns that say it was held only right before the title, as in "My experience as" or "three years as a":
+# in "My motor-control experience fits the Principal ... role" the experience is something else's.
+HELD_NOUNS = {"years", "months", "decade", "decades", "experience", "tenure", "career", "background", "time", "days",
+              "stint"}
+
+
+def _right_before(words: list[str]) -> bool:
+    """Whether the words between a noun and a title join them: "as", "as a", "in the role of"."""
+    return len(words) <= 4 and all(word in ("as", "a", "an", "the", "in", "of", "role", "my") for word in words)
+
+
 # Words right after a title that make it something held: "My Principal ... experience", "years of Principal ...
 # experience".
 HELD_AFTER = re.compile(r"\s*(?:-\s*)?(?:experience|background|expertise|tenure|career|track\s+record|days|years|stint)\b", re.I)
@@ -3265,6 +3311,20 @@ OPENING_DETERMINERS = {"the", "this", "that", "your", "a", "an"}
 APPLIED_AFTER = re.compile(r"(?:\s*,)?\s+(?:is|as)\s+(?:the|a|this)\s+(?:role|position|job|opening|post)\s+(?:that\s+|which\s+)?"
                            r"(?:I['’]m|I\s+am|I['’]d|I\s+would|we['’]re|we\s+are)\s+(?:applying|interested|hoping|keen|eager|excited)",
                            re.I)
+# Words right after a title that say it's held, though a sentence frames it as the application: "applying for the
+# Principal ... role, which I held at ...", "... role I already hold", "..., my current title", "..., the same title I've
+# had since 2023", "Your Principal ... role matches mine" (#400). Only a few words on, with no capitalized word between,
+# so "..., unlike the Lead role I held" is about another title.
+HELD_NEXT = re.compile(
+    r"(?:\s+(?:role|position|title|job|post|opening))?(?-i:[^.;!?A-HJ-Z]){0,30}?"
+    r"(?:\b(?:which|that)\s+I(?:['’]ve|\s+have|\s+had)?\s+(?:already\s+|also\s+|once\s+|previously\s+|long\s+)?"
+    r"(?:held|hold|had|filled|occupied)\b"
+    r"|\bI\s+(?:already|currently|now|still|also)\s+(?:hold|have|fill|occupy)\b"
+    r"|\b(?:role|title|position|job|post)\s+I(?:['’]ve|\s+have|\s+had)?\s+(?:already\s+|also\s+|previously\s+)?"
+    r"(?:held|hold|had|filled)\b"
+    r"|\bmy\s+(?:current|present|own|existing|old|former|previous|last|day)\s+(?:title|role|position|job)\b"
+    r"|\b(?:is|was)\s+(?:also\s+)?my\s+(?:title|role|position|job)\b"
+    r"|\bmatch(?:es|ed)?\s+mine\b|\bsame\s+(?:title|role|position)\s+(?:as\s+)?(?:mine|my|I)\b)", re.I)
 # "As Principal ..., I would ...": the role applied for, as what you'd do in it.
 AS_WOULD = re.compile(r"\s*,\s*(?:I|we)(?:\s+(?:would|will|could|can|might|plan|intend|hope|aim|expect|want)\b|['’](?:d|ll)\b)",
                       re.I)
@@ -3292,10 +3352,11 @@ def _applying(text: str, start: int, end: int) -> bool:
         return False
     closing = re.search(r"[.;!?](?:\s|$)", text[end:])
     after = text[end:end + closing.start()] if closing else text[end:]
-    if HELD_FOR.search(after) or HELD_AFTER.match(after):
+    if HELD_FOR.search(after) or HELD_AFTER.match(after) or HELD_NEXT.match(after):
         return False
     sentence = text[opening:end + len(after)]
-    at = next((i for i in range(len(before) - 1, -1, -1) if before[i] in SOUGHT or before[i] in HELD_BEFORE), None)
+    at = next((i for i in range(len(before) - 1, -1, -1) if before[i] in SOUGHT or (
+        before[i] in HELD_BEFORE and not (before[i] in HELD_NOUNS and not _right_before(before[i + 1:])))), None)
     cue = before[at] if at is not None else None
     if cue in HELD_BEFORE:
         return False
@@ -3459,10 +3520,18 @@ def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: 
     aim = _title_key(_title_line(target).split())
     text = _title_line(line)
     clauses: _Clauses | None = None
+    claimed = set()
     for phrase, key, _before, start in _title_spans(text):
+        claimed.add(start)
         if _held(key, {aim}) and not _held(key, every):
             clauses = clauses or _Clauses(text)
             if not clauses.applying(start, start + len(phrase)):
+                return phrase
+    # One the title check reads as the opening or the reader's, "applying for the ... role" or "Your ... role", is held
+    # all the same when the words right after it say so: "..., which I held at ...", "... matches mine" (#400).
+    if HELD_NEXT.search(text):
+        for phrase, key, start, end, _plural in _spans(_Words(text)):
+            if start not in claimed and _held(key, {aim}) and not _held(key, every) and HELD_NEXT.match(text, end):
                 return phrase
     return None
 
@@ -3475,15 +3544,25 @@ def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]], target: str =
     every = {key for keys in roles.values() for key in keys}
     # The job's own title, which a letter may name, isn't held at an employer on record unless the record says so.
     aim = _title_key(_title_line(target).split()) if target.strip() else None
-    for phrase, key, near in _paired(line, roles):
+    clauses: _Clauses | None = None
+    for phrase, key, near, start, end in _paired(line, roles):
         if near is not None and (_held(key, every) or key == aim) and not _held(key, set(roles[near[2]])):
+            # Unless it's the job's, named as the role applied for, with the employer in a clause of its own: "In the
+            # ... role, I would build on the bench I built at Northbridge Robotics" (#400).
+            if key == aim and not _held(key, every):
+                text = _title_line(line)
+                low, high = (end, near[0]) if near[0] >= end else (near[1], start)
+                clauses = clauses or _Clauses(text)
+                if CLAUSE_AFTER_TITLE.search(text, low, high) and clauses.applying(start, end):
+                    continue
             return phrase, near[3]
     return None
 
 
-def _paired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> list[tuple[str, tuple[str, ...], tuple[int, int, str, str] | None]]:
+def _paired(line: str, roles: dict[str, list[tuple[str, ...]]]
+            ) -> list[tuple[str, tuple[str, ...], tuple[int, int, str, str] | None, int, int]]:
     """Each title a line names, with the employer on record named nearest it, as (start, end, employer, as written),
-    or None when it names none."""
+    or None when it names none, and where the title starts and ends in _title_line(line)."""
     if not roles:
         return []
     text = _title_line(line)
@@ -3495,7 +3574,7 @@ def _paired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> list[tuple[st
                 if not placed.overlapping(found.start(), found.end())]
     nearby = _Nearby(mentions)
     return [(phrase, key, min((mentions[i] for i in nearby.around(start, end)),
-                              key=lambda m: max(m[0] - end, start - m[1], 0)) if mentions else None)
+                              key=lambda m: max(m[0] - end, start - m[1], 0)) if mentions else None, start, end)
             for phrase, key, start, end in titles]
 
 
@@ -3741,7 +3820,7 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     since 2017, most recently as ...", is the employer's, held to its heading in `employer_dates` (#357)."""
     every = {key for keys in roles.values() for key in keys}
     # A title is found once by its capitals and again by its rank, so each is counted once.
-    named = list(dict.fromkeys((key, near) for _phrase, key, near in _paired(line, roles) if _held(key, every)))
+    named = list(dict.fromkeys((key, near) for _phrase, key, near, _start, _end in _paired(line, roles) if _held(key, every)))
     if len(named) != 1:
         return None
     key, near = named[0]
@@ -3758,7 +3837,7 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     text = re.sub(r"\bin\s+in\b", "in", text, flags=re.I)
     text = re.sub(rf"\bbetween\s+((?:{_MONTH}\.?\s+)?{_YEAR})\s+and\s+(?=(?:{_MONTH}\.?\s+)?{_YEAR}\b)", r"\1–", text, flags=re.I)
     text = re.sub(r"\s*–\s*the\s+present\b|\s+to\s+(?:the\s+present|date)\b", "–present", text, flags=re.I)
-    title = next(phrase for phrase, key_, _near in _paired(line, roles) if key_ == key)
+    title = next(phrase for phrase, key_, _near, _start, _end in _paired(line, roles) if key_ == key)
     # A date gives this role only when it stands beside it, by its title or employer, and no nearer another employer:
     # "..., after Lakeshore Instruments from 2012 to 2017" and "firmware my old team wrote 2012 – 2017" give it none.
     others = [m for other in roles if other != employer for m in _employer_named(other, list(roles)).finditer(text)]
