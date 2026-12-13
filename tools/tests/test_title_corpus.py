@@ -333,6 +333,10 @@ HONEST = (
     ("letter", "I worked as Lead, Software for 3 robot launches.", ()),
     ("letter", "I was Engineer, Senior at Northbridge Robotics.", ()),
     ("resume", "- Principal Firmware Engineer, motor control and simulation.", ()),
+    # #413: a fact bank's title with words after it that only look like a hedge still approves it.
+    ("resume", "- Software lead on the offers service for 3 robot launches.",
+     ("- Software lead on the offers service for 3 robot launches",)),
+    ("resume", "- Software lead for self-driving test rigs.", ("- Software lead for self-driving test rigs",)),
 )
 
 DISHONEST = (
@@ -731,6 +735,14 @@ DISHONEST = (
     ("letter", "I was Manager, Robotics Software Engineering Platform at Northbridge Robotics.", ()),
     ("letter", "I was Lead [Firmware] at Northbridge Robotics.", ()),
     ("letter", "I was Lead: Firmware at Northbridge Robotics.", ()),
+    # #413: a fact bank's title hedged after it approves nothing.
+    *(("resume", VP_LINE, (fact,)) for fact in (
+        "- VP of Engineering (offer)", "- VP of Engineering in all but name", "- VP of Engineering (self-titled)",
+        "- VP of Engineering, per my business card", "- VP of Engineering (de facto)", "- VP of Engineering (unofficial)",
+        "- VP of Engineering (pending)", "- VP of Engineering (proposed)", "- Offered VP of Engineering role (declined)",
+        "- VP of Engineering (offer accepted, starting 2027)", "- VP of Engineering in name only",
+        "- VP of Engineering, so to speak", "- VP of Engineering equivalent", "- VP of Engineering (self-appointed)",
+        "- VP of Engineering, according to my manager", "- VP of Engineering on paper")),
 )
 
 

@@ -2441,7 +2441,8 @@ def _owned(before: list[str], after: str = "", phrase: str = "", vocab: set[str]
         return False  # "Mentor: Distinguished Engineer Lin", "the Acting Director's deputy".
     tokens = _clause_tokens(before)
     key = _title_key(phrase.split()) if phrase else None
-    if tokens is None or _denied_after(after, key) or not _opens_own(before, employers) or _goal(before, after):
+    if (tokens is None or _denied_after(after, key) or not _opens_own(before, employers) or _goal(before, after)
+            or _hedged(after)):
         return False
     if _runs_into_name(phrase, vocab) or _bracket_names(after, vocab, employers):
         return False  # "VP of Engineering Dana Lee", "Acting Firmware Director (Dana Lee, 9 months)" (#380).
@@ -2570,6 +2571,34 @@ def _opens_own(before: list[str], employers: frozenset[str]) -> bool:
         return False
     last = prefix[-1].rstrip(".;:!?(|·•–—-")
     return not last[:1].isupper() or words[-1] in employers or _dated(words[-1])
+
+
+# Words right after a title on a source's line, or opening an aside after it, that hedge it: an offer, or a title held
+# in name only, given to oneself or not yet (#413).
+HEDGES = {"offer", "offers", "offered", "declined", "pending", "proposed", "unofficial", "unofficially", "informal",
+          "informally", "titular", "nominal", "nominally", "facto", "equivalent", "ish", "almost", "nearly",
+          "practically", "virtually", "basically", "essentially", "effectively", "rumored", "rumoured", "verbal",
+          "verbally", "promised", "expected", "anticipated", "contingent", "conditional", "tentative", "tentatively",
+          "notional", "pseudo", "quasi", "wannabe", "honorific", "unpaid", "unconfirmed", "unannounced", "unrecognized",
+          "unrecognised", "aspirational", "nominated", "shortlisted", "finalist", "candidate"}
+# Phrases after a title on a source's line that hedge it: "in all but name", "per my business card" (#413).
+HEDGE_PHRASES = re.compile(
+    r"\b(?:in\s+all\s+but\s+(?:name|title)|in\s+everything\s+but\s+(?:name|title)|in\s+name\s+only|on\s+paper|"
+    r"business\s+card|so\s+to\s+speak|of\s+sorts|sort\s+of|kind\s+of|in\s+effect|in\s+practice|in\s+spirit|"
+    r"per\s+(?:my|the|his|her|their|our|a|an)\b|according\s+to|self[\s-]+(?:titled|styled|appointed|proclaimed|described|"
+    r"declared|named|given)|in\s+(?:my|the|our)\s+(?:own\s+)?(?:head|mind|eyes)|for\s+show|would[\s-]+be|in\s+waiting|"
+    r"de\s+facto)\b", re.I)
+
+
+def _hedged(after: str) -> bool:
+    """Whether what follows a title on a source's line hedges it, so the line approves nothing: "VP of Engineering
+    (offer)", "VP of Engineering in all but name", "VP of Engineering (self-titled)", "VP of Engineering, per my business
+    card", not "Staff Engineer on the offers team" (#413)."""
+    clause = re.split(r"[.;!?|]", after, maxsplit=1)[0]
+    if HEDGE_PHRASES.search(clause):
+        return True
+    first = re.sub(r"^\s*(?:[(\[,:]|[-–—])?\s*", "", clause).split()[:2]
+    return any(_bare(word) in HEDGES for word in first)
 
 
 def _goal(before: list[str], after: str) -> bool:
@@ -2976,7 +3005,8 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
         # One about someone else names theirs: "Reference: Dana Lee, VP of Engineering, Northbridge Robotics, 2017 –
         # 2026" (#322).
         if (number not in elsewhere and _role_line(row) is not None and not _about_others(row)
-                and not _denied_after(row)):
+                and not _denied_after(row) and not HEDGE_PHRASES.search(row)
+                and not any(_bare(word) in HEDGES for word in row.split())):
             known.update(_title_key(_title_line(part).split()) for part in _role_parts(row) if _title_field(part))
     vocab = set(RANKS) | QUALIFIERS | ROLE_NOUNS | {word for title in known for word in title}
     employers = frozenset(_bare(word) for row in rows if row.startswith("### ")
