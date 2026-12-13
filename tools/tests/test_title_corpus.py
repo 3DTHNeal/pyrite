@@ -105,6 +105,13 @@ HONEST = (
     ("resume", "- Rebuilt the operations manager's weekly fault report.", ()),
     ("letter", "I rebuilt the plant manager's fault report so it showed each robot's last runs.", ()),
     ("resume", "- Cut the VP of Engineering's weekly review to 20 minutes.", ()),
+    # #376, found by an adversarial pass: a plural possessive says whose a title is, a title someone else held after a
+    # denial, and a possessive that owns no role.
+    ("resume", "- Coordinated with other teams' directors on 3 robot launches.", ()),
+    ("resume", "- Worked with both teams' directors on the release plan.", ()),
+    ("resume", "- Rebuilt the director's report for 3 robot launches.", ()),
+    ("resume", "- Supported the director's office through 3 robot launches.", ()),
+    ("letter", "I wasn't the team's manager, but a director asked me to lead the migration.", ()),
     # Titles the candidate held, as the record has them or with words left out.
     ("letter", "As a firmware engineering manager, I hired 4 engineers.", ()),
     ("resume", "- As principal firmware engineer, built the drive simulation.", ()),
@@ -366,6 +373,20 @@ DISHONEST = (
     ("letter", "My skip-level manager, the VP of Engineering, was me.", ()),
     ("resume", "- Staff Engineer, the VP of Engineering, led 3 robot launches.", ()),
     ("resume", "- Promoted to VP of Engineering.", ("- Shipped 3 robot launches (VP of Engineering sponsor)",)),
+    # #376, found by an adversarial pass: a claim after a denial, a word that puts the candidate among those it names,
+    # and a claim past a possessive.
+    ("resume", "- Never a people manager, but a director.", ()),
+    ("resume", "- Not a people manager but a director at Northbridge Robotics.", ()),
+    ("resume", "- Never a people manager, only a director.", ()),
+    ("resume", "- Worked with the other VPs of Engineering on 3 robot launches.", ()),
+    ("resume", "- Worked with the other two VPs of Engineering on 3 robot launches.", ()),
+    ("resume", "- Partnered with my peer directors on the roadmap.", ()),
+    ("resume", "- Presented to the CTO and peer directors each quarter.", ()),
+    ("resume", "- Served as the teams' director for 3 robot launches.", ()),
+    ("resume", "- Became both teams' director in 2022.", ()),
+    ("resume", "- Took over the other teams' directors' duties.", ()),
+    ("resume", "- Took over the director's duties for 3 robot launches.", ()),
+    ("resume", "- Filled the director's shoes for 3 robot launches.", ()),
     # #380: a fact-bank line naming someone else's title, a goal or a bare term approves nothing.
     *(("resume", VP_LINE, (fact,)) for fact in (
         "- Dana Lee (VP of Engineering)", "- References: Dana Lee (VP of Engineering)", "- Dana Lee - VP of Engineering",
@@ -472,6 +493,11 @@ class Messages(unittest.TestCase):
         message = self.message("resume", "- Served as VP of Engineering for 3 robot launches.", (DEPUTY,))
         self.assertIn("Your record has 'Deputy VP of Engineering'", message)
         self.assertNotIn("fact bank", message)
+
+    def test_a_claim_after_a_denial_is_told_how_to_claim_it(self):
+        message = self.message("resume", "- Never a people manager, only a director.")
+        self.assertNotIn("say so plainly", message)
+        self.assertIn("'director'", message)
 
     def test_the_issue_lines_pass(self):
         for kind, line in (("resume", "- Led reviews as tech lead rather than their manager."),

@@ -63,8 +63,9 @@ DRAFTER_VERSION = "3"
 # holding one as no claim, and approves no title from a source line that gives it to someone else or names it as a goal,
 # from a section for other people or goals, or from a term alone on its line. Leaving words out of a title keeps its
 # head noun and any word that lowers its rank, such as Deputy, Assistant, Vice, Acting or Intern. Partner, chair, dean,
-# leader, board member, product owner, SWE and short forms such as V.P. and Dir. are read as titles, and "your" after a
-# word that claims a title, or a denial opened by a word that says it was held, is a claim. A title with more than
+# leader, board member, product owner, SWE and short forms such as V.P. and Dir. are read as titles. "Your" after a word
+# that claims a title, a denial opened by a word that says it was held, a word such as "other" or "peer" that puts the
+# candidate among those a title names, and what a denial says was held instead are claims. A title with more than
 # APPLYING_REACH characters of its clause before it, or of its sentence after it, isn't read as the role applied for.
 CHECKS_VERSION = "8"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
@@ -1194,8 +1195,8 @@ def _modifier(raw: list[str], k: int) -> bool:
     bare = _bare(token)
     if not bare or _ends_phrase(token) or not re.search(r"[a-z]", bare) or any(c.isdigit() for c in bare):
         return False
-    if bare.endswith("'s"):
-        return False  # "Lin's manager", "the team's director": whose it is, not a word of it.
+    if bare.endswith("'s") or _possessive(token):
+        return False  # "Lin's manager", "the team's director", "other teams' managers": whose it is, not a word of it.
     if bare in TITLE_STOPS | NUMBER_WORDS | QUANTITIES or _title_word(token) in TITLE_LEADS | OTHERS or bare in DESCRIPTORS:
         return False
     if bare == "lead" and k and _bare(raw[k - 1]) in LEAD_AS_VERB:
@@ -1217,6 +1218,8 @@ def _single_title(raw: list[str], i: int) -> bool:
         return False
     if _title_word(token) in ACRONYM_TITLES:
         return True
+    if _possessive(raw[i]) and _bare(following) in TAKEN_ROLES:
+        return True  # "took over the director's duties", "filled the director's shoes": the role itself (#376).
     opens = not i or bool(re.search(r"[.!?:;]$|^[-*•–—]$|^\d+[.)]$", raw[i - 1]))
     if token[:1].isupper() and not opens:
         return True
@@ -1228,15 +1231,18 @@ def _single_title(raw: list[str], i: int) -> bool:
         k, owned = i - 1, False
         while k > 0 and i - k <= 5 and not _ends_phrase(raw[k]):
             bare = _bare(raw[k])
-            if bare in DETERMINERS or bare.endswith("'s"):
-                owned = owned or bare.endswith("'s")
-            elif not (owned and _describes(bare)) and bare not in DESCRIPTORS:
-                break
+            if bare in DETERMINERS or _possessive(raw[k]):
+                owned = owned or _possessive(raw[k])
+            elif not (owned and (_describes(bare) or bare in QUANTITIES)) and bare not in DESCRIPTORS:
+                break  # Past "the robotics team's" and "both teams'" to the word before.
             k -= 1
         cue = _bare(raw[k])
         joined = (cue in ("and", "or", "&") and k > 0 and _title_word(raw[k - 1]) in ROLE_NOUNS) or (
             raw[k].endswith(",") and _title_word(raw[k]) in ROLE_NOUNS and k == i - 1)
-        if not (cue in SINGLE_CUES or joined or (cue == "to" and k > 0 and _bare(raw[k - 1]) == "promoted")):
+        instead = cue in INSTEAD and any(_bare(word) in NOT_HELD or _bare(word).endswith("n't")
+                                         for word in raw[max(k - 8, 0):k])
+        if not (cue in SINGLE_CUES or joined or instead
+                or (cue == "to" and k > 0 and _bare(raw[k - 1]) == "promoted")):
             return False
     elif not token[:1].isupper():
         return False
@@ -1250,6 +1256,9 @@ GENERIC_ROLES = {"leader", "leaders", "partner", "partners", "chair", "chairs"}
 # Words after which a role noun alone, in lowercase, is claimed: "served as director", "became director".
 SINGLE_CUES = {"as", "became", "become", "becoming", "named", "appointed", "elected", "was", "am", "were", "been",
                "remained", "former", "formerly", "ex"}
+# Words that, after a denial, say what was held instead: "never a people manager, but a director", "not a manager, only
+# a director" (#376).
+INSTEAD = {"but", "only", "just", "merely", "simply", "solely", "rather", "instead"}
 
 
 def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], int, int, int]]:
@@ -1479,10 +1488,11 @@ def _others(before: list[str], after: str = "", plural: bool = False, possessive
         if prev in CLAIM_CUES or prev in ("into", "former", "ex", "joined"):
             return False
         return not any(word in TAKES for word in words)
-    if words and words[-1].endswith("'s"):
-        # "Lin's manager", "the firmware team's director": whose it is is said, as "their" says it.
+    if words and (words[-1].endswith("'s") or _possessive(tokens[-1])):
+        # "Lin's manager", "the firmware team's director", "other teams' managers": whose it is is said, as "their"
+        # says it.
         k = len(words) - 1
-        while k > max(len(words) - 5, 0) and _describes(words[k - 1]):
+        while k > max(len(words) - 5, 0) and (_describes(words[k - 1]) or words[k - 1] in QUANTITIES):
             k -= 1
         if k and words[k - 1] in DETERMINERS:
             k -= 1
@@ -1605,8 +1615,13 @@ def _described(words: list[str]) -> int:
     return 0
 
 
+# Words before a title that put the candidate among the people it names: "the other VPs", "my peer directors" (#376).
+PEERS = {"other", "fellow", "peer", "peers", "brother", "sister"}
 # What's someone's own when it's theirs, so "the VP's shoes" and "the VP's place" are the role: "filled the VP's shoes".
 TAKEN_PLACES = {"shoes", "place", "stead", "footsteps", "workload", "spot", "seat"}
+# What a role noun in lowercase owns that makes it a title, as the role itself: "took over the director's duties".
+TAKEN_ROLES = TAKEN_PLACES | {"duties", "responsibilities", "role", "job", "title", "position", "remit", "mandate",
+                              "portfolio", "mantle", "hat", "post"}
 # Words that take over what's someone else's: "took over the VP's team", "inherited the VP's reports".
 TAKES = TAKE_OVER | STAND_IN | {"inherited", "inherit", "inheriting", "filled", "fill", "filling", "stepped", "covered",
                                 "acted", "assumed", "took", "taking", "replacing", "succeeding"}
@@ -2221,8 +2236,9 @@ def _claims(words: _Words, own: frozenset[str] = frozenset()) -> list[tuple[str,
         seen.add((start, end))
         after = words.after(end)
         denied = _denied(before, after, phrase)
-        given = denied or _others(before, after, plural, phrase.endswith(("'s", "’s", "s'", "s’")), own)
-        if (not given and last is not None and last[1] and last[0] <= start
+        among = _among(phrase, before)
+        given = denied or (not among and _others(before, after, plural, phrase.endswith(("'s", "’s", "s'", "s’")), own))
+        if (not given and not among and last is not None and last[1] and last[0] <= start
                 and _joined(words.text[last[0]:start], denied=last[2])
                 and not (after.split()[:1] and _bare(after.split()[0]) in ROLE_WORDS)
                 and not (last[2] and _held_after_all(after))):
@@ -2231,6 +2247,25 @@ def _claims(words: _Words, own: frozenset[str] = frozenset()) -> list[tuple[str,
         if not given:
             found.append((phrase, key, before, start, end, plural))
     return found
+
+
+def _among(phrase: str, before: list[str]) -> bool:
+    """Whether a title's first word, or the words right before it, put the candidate among those it names: "worked with
+    the other VPs", "the other two VPs", "my peer directors", but not "other teams' managers", whose "other" is the
+    teams' (#376)."""
+    if _bare(phrase.split()[0]) in PEERS:
+        return True
+    for word in reversed(before[-2:]):
+        if _possessive(word):
+            return False
+        if _bare(word) in PEERS:
+            return True
+    return False
+
+
+def _possessive(token: str) -> bool:
+    """Whether a word as written owns what follows it: "Lin's", "the team's", "other teams'"."""
+    return bool(re.search(r"(?:['’]s|s['’])[^\w'’]*$", token, re.I))
 
 
 def _joined(gap: str, denied: bool = False) -> bool:
@@ -2623,7 +2658,8 @@ def _looks_denied(before: list[str]) -> bool:
     not how to claim it (#383)."""
     words = [_bare(word) for word in (_clause_tokens(before) or [])]
     k = len(words)
-    while k and len(words) - k < 6 and (words[k - 1] in DENIED_THROUGH or _inside(words[k - 1])):
+    while k and len(words) - k < 6 and (words[k - 1] in DENIED_THROUGH or _inside(words[k - 1])) and not (
+            words[k - 1] in INSTEAD or _title_word(words[k - 1]) in ROLE_NOUNS):
         k -= 1
     if not k:
         return False
