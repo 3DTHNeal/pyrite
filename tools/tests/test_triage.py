@@ -293,6 +293,26 @@ class PostingDeadline(unittest.TestCase):
                 with self.subTest(place):
                     self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01")
 
+    def test_a_city_alone_takes_its_country_from_the_place_of_yours_it_matched(self):
+        # #412: Personio, Recruitee and Teamtailor often give the office as the city alone, so "Hamburg" was read the US
+        # way though it matched your place "Hamburg, Germany", and Apply by said Dec 1 for 12 Jan.
+        closing = "Deadline for submissions: 12/01/2027"
+        yours = ("Hamburg, Germany", "Utrecht, NL", "Manchester, UK", "Lyon, France", "Madison, WI", "Toronto, Canada")
+        for place in ("Hamburg", "Utrecht", "Manchester", "Lyon", "Hamburg (Hybrid)", "Hamburg | Lyon"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-01-12")
+                self.assertEqual(deadline.for_job(closing, None, date(2026, 12, 13), place=place, places=yours)["deadline"],
+                                 "2027-01-12")
+                self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01")
+        # A place of yours in the US or Canada, or none that matches, leaves it the US way.
+        for place in ("Toronto", "Madison", "Bremen", "Hamburg, NY", "Manchester, NH", "Hamburg | Austin, TX"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-12-01")
+        # The pan's check of a new posting and the sweep read it the same way.
+        cfg = {**CFG, "location": {**CFG["location"], "places": list(yours)}}
+        self.assertEqual(discover.gate(closing, date(2027, 1, 20), place="Hamburg", places=deadline.your_places(cfg)), "expired")
+        self.assertEqual(discover.gate(closing, date(2027, 1, 10), place="Hamburg", places=deadline.your_places(cfg)), "")
+
     def test_a_us_place_the_census_list_doesnt_name_stays_month_first(self):
         # #390: the list has incorporated places, not neighbourhoods or business districts, so "Chicago Loop, IL" isn't
         # on it, but Chicago is.

@@ -358,7 +358,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     not_judged, worked = 0, 0
 
     # Nothing past its deadline is worth a judgement or a draft. The sweep passes on these too; this catches a day's turn.
-    passed = discover.settle_expired(conn)
+    passed = discover.settle_expired(conn, cfg=cfg)
     if passed:
         report(f"Passed on {_count(len(passed), 'posting')} whose deadline has gone by.")
     waiting = queue(conn, cfg)["to_triage"]
