@@ -909,6 +909,31 @@ class CommandLine156(Command):
         self.assertIn("pyrite open", told)
 
 
+# ---- #426, a floor shown as a deadline ----
+
+class Floor426(Dashboard):
+    def test_a_floor_to_come_says_open_until_at_least_not_apply_by(self):
+        said = self.js("""() => {
+          const day = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+          const job = { status: 'new', deadline: day, days_to_deadline: 3, deadline_firm: false, decide_soon: true };
+          const shown = deadlinePill(job);
+          const block = beforeApplyBlock(job);
+          const firm = deadlinePill({ ...job, deadline_firm: true });
+          return [shown.textContent, shown.title, block.textContent, block.className, firm.textContent, shortDate(day)]; }""")
+        label, why, block, tone, firm, on = said
+        self.assertEqual(label, f"Open until at least {on}")
+        self.assertIn("a floor, not a closing date", why)
+        self.assertNotIn("as its deadline", why)
+        self.assertIn("at least until", block)
+        self.assertNotIn("Apply by", block)
+        self.assertEqual(firm, f"Apply by {on}")
+        # Within two days, a floor isn't urgent the way a closing date is.
+        soon = self.js("""() => beforeApplyBlock({ status: 'new', deadline: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                                                  days_to_deadline: 1, deadline_firm: false }).className""")
+        self.assertEqual(soon, "callout")
+        self.assertEqual(tone, "callout")
+
+
 def workspace_told():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
             mock.patch.object(store, "HOME_POINTER", Path(tmp) / ".pyrite-home"), mock.patch.dict("os.environ", {"PYRITE_HOME": ""}):

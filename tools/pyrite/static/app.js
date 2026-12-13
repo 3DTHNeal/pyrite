@@ -843,6 +843,11 @@ function deadlinePill(job) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
   if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next pan passes on it. Undo the pass if it's still up.");
+  // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
+  if (job.deadline_firm === false) {
+    return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
+      `It takes applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date: it may stay open after it, so applying by then is safest.`);
+  }
   const label = days === 0 ? "Apply today" : days === 1 ? "Apply by tomorrow" : `Apply by ${on}`;
   // Red when it's urgent, amber while there's still time to tailor before it closes, which is when to decide.
   return pill(days <= 2 ? "bad" : job.decide_soon ? "warn" : "muted", label,
@@ -2933,6 +2938,7 @@ function beforeApplyBlock(job) {
     const on = dayName(job.deadline);
     lines.push(days < 0 && job.deadline_firm === false ? `It took applications at least until ${on}, so it may close any day.`
       : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
+        : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`
           : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`);
   }
@@ -2941,7 +2947,7 @@ function beforeApplyBlock(job) {
   if (job.applied_here >= job.company_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
   if (!lines.length && !blockers.length) return null;
-  const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2) || blockers.length || same;
+  const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2 && job.deadline_firm !== false) || blockers.length || same;
   return h("div", { class: `callout${urgent ? " bad" : ""}` },
     h("strong", {}, "Before you apply"),
     h("ul", {}, lines.map((line) => h("li", {}, line)), blockers.map((line) => {

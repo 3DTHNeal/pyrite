@@ -58,6 +58,11 @@ class Deadlines(unittest.TestCase):
         self.assertEqual(deadline.in_posting("Applications must be received no later than March 1, 2027."), ("2027-03-01", True))
         self.assertEqual(deadline.in_posting("Apply by November 20, 2026 or once filled."), ("2026-11-20", False))
 
+    def test_notes_that_say_it_may_close_early_once_filled_keep_the_date_firm(self):
+        # #426: closing early once filled leaves the date the last day.
+        self.assertEqual(deadline._read("- **Deadline:** November 20, 2026 (may close early once filled)\n")[:2], ("2026-11-20", True))
+        self.assertEqual(deadline._read("- **Deadline:** November 20, 2026, or until filled\n")[:2], ("2026-11-20", False))
+
     def test_only_a_firm_deadline_gone_by_expires(self):
         self.assertTrue(deadline.expired({"days_to_deadline": -1, "deadline_firm": True}))
         self.assertFalse(deadline.expired({"days_to_deadline": -1, "deadline_firm": False}))

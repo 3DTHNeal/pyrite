@@ -244,7 +244,8 @@ _SUBMITTER = (r"\b(?:applicants?|candidates?)\s+(?:should|must|need to"
 # What a posting says just before its closing date. The date has to follow within a few words. "No later than", "by"
 # and "must be received by" count only about applying, as "relocate no later than March 1", "submit our 510(k) by June
 # 30" and "invoices must be received by" aren't closing dates. A bare "Deadline:", "Closing:", "Closes:" or "Expiry
-# date:" counts as a label of its own, at the start of a line or a sentence, so "project deadline: April 2" doesn't.
+# date:" counts as a label of its own, at the start of a line or a sentence, so "project deadline: April 2" doesn't,
+# and so do "Priority deadline:" and "Final deadline:".
 # "The deadline is" (`loose`) says nothing of what's due, so `_in_posting` asks more of it.
 _CUE = re.compile(
     r"accepted (?:at least )?until|(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on"
@@ -252,7 +253,7 @@ _CUE = re.compile(
     r"|apply (?:by|before)|applications? (?:will )?closes?\b|last (?:date|day) (?:to apply|(?:of|for) (?:applications?|applying))"
     r"|(?:vacancy|vacancies|posting|advert|role|position|job) (?:will )?closes?\b"
     r"|(?:applications?|vacancy|position|role|posting|job)\b[^.\n]{0,20}?\bopen until|accepting applications until"
-    r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
+    r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:(?:priority|final)\s+)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
     rf"|\b(?:apply|{_APPLYING})\b[^.\n]{{0,40}}?no later than"
     rf"|\bsubmit\b[^.\n]{{0,40}}?\b(?:{_APPLYING})\b[^.\n]{{0,100}}?\b(?:by|before)\b"
     rf"|(?:\bto (?:apply|be considered),?\s+(?:please\s+)?|{_SUBMITTER}\s+)submit\b[^.\n]{{0,100}}?\b(?:by|before|no later than)\b"
@@ -281,17 +282,33 @@ _CUE_STOP = re.compile(
 )
 
 # Words in a closing date's sentence that make it a date for priority rather than the last day: "Applications received
-# by January 15 will receive priority consideration", "For full consideration, apply by…", "considered in the first
-# round". The posting stays open after it.
+# by January 15 will receive priority consideration", "For full consideration, apply by…", "Priority will be given to
+# candidates who apply by…", "considered in the first round". The posting stays open after it. Not priority for a kind
+# of candidate, as in "(priority given to internal candidates)", or "first round interviews begin February 1", which
+# say nothing of the date.
 _SOFT = re.compile(
-    r"\bpriority\b|\b(?:full|first|early|initial|guaranteed)\s+(?:consideration|review)\b|\bfirst round\b"
+    r"\bpriority (?:consideration|review|screening|deadline|date)\b|\b(?:for|to (?:be given|receive|get|have)) priority\b"
+    r"|\bpriority\b[^.\n]{0,30}?\b(?:to|for) (?:all )?(?:applications?|applicants?|candidates?|CVs?|r[eé]sum[eé]s?|those)\b"
+    r"[^.\n]{0,20}?\b(?:received|submitted|who\s+(?:apply|submit)|applying|that\s+(?:apply|are received))\b"
+    r"|\b(?:full|first|early|initial|guaranteed)\s+(?:consideration|review)\b|\b(?:in|for) (?:the )?first round\b"
     r"|\b(?:reviewed|considered) first\b|\bguaranteed\b[^.\n]{0,20}\bconsideration\b", re.I)
-# What a "received by" cue needs to be the last day: "must be received by", not "received by … will be reviewed".
-_MUST = re.compile(r"\b(?:must|needs? to|ha(?:ve|s) to|(?:are|is) to)\b", re.I)
+# What a "received by" cue needs to be the last day: "must be received by" or "should be received by", as UK postings
+# write their closing date, not "received by … will be reviewed".
+_MUST = re.compile(r"\b(?:must|should|needs? to|ha(?:ve|s) to|(?:are|is) to)\b", re.I)
 # A posting that stays open until it's filled, said in the sentence after its date: "Applications close January 15.
-# After that, applications will be accepted until the position is filled."
+# After that, applications will be accepted until the position is filled." That sentence has to be about applications
+# or the posting staying open (`_STAYS_OPEN`), so "Interviews will be held until the role is filled" isn't.
 _FILLED = re.compile(r"\buntil (?:the )?(?:position|role|job|opening|vacancy|post) (?:is|has been) filled\b"
                      r"|\b(?:until|once|when) (?:it is |it's )?filled\b", re.I)
+_STAYS_OPEN = re.compile(r"\b(?:accept(?:s|ed|ing)?|applications?|applicants?|apply|applying|candidates?|CVs?|r[eé]sum[eé]s?"
+                         r"|open|review(?:s|ed|ing)?|consider(?:s|ed|ing)?)\b", re.I)
+# A posting that may close before its date once it's filled, which leaves the date the last day: "This vacancy may close
+# early once filled", "We reserve the right to close the vacancy early once it is filled".
+_CLOSES_EARLY = re.compile(
+    r"\bclos(?:e|es|ed|ing)\s+(?:(?:this|the|our)\s+(?:vacancy|posting|advert|role|position|job)\s+)?"
+    r"(?:(?:early|earlier|sooner)\s+)?(?:once|when|if|as soon as)\s+[^.\n]{0,30}?\bfilled\b", re.I)
+# Where the sentence a cue is in ends, as `_CUE_STOP` finds it, but going on past "filled", "posted" or "start".
+_SENTENCE_END = re.compile(r"(?<![ap]\.m)(?<!\b[A-Za-z])[.!?;](?=\s+[A-Z])|\n")
 # What a loose "The deadline is…" names after its date that is applying: "for applications", "for receipt of
 # applications", "for this position".
 _FOR_APPLYING = re.compile(
@@ -300,8 +317,10 @@ _FOR_APPLYING = re.compile(
     r"|the\s+(?:position|role|job|post|vacancy|opening))\b", re.I)
 # Words that make a date a floor rather than a closing date.
 _FLOOR = re.compile(
-    r"at least|until (?:the )?(?:position|role|job|opening) (?:is|has been) filled|(?:once|when|until) (?:it is |it's )?filled|rolling",
-    re.I)
+    r"at least|until (?:the )?(?:position|role|job|opening|vacancy|post) (?:is|has been) filled|(?:once|when|until) (?:it is |it's )?filled"
+    r"|rolling", re.I)
+# Those of them that say so from the next sentence too, as "Applications close January 15. We review on a rolling basis."
+_AT_LEAST = re.compile(r"at least|rolling", re.I)
 # How long after a floor date a posting still counts as closing any day. After that it's simply old.
 FLOOR_GRACE_DAYS = 14
 DECIDE_DAYS = 5  # A deadline this close puts the tailor-or-pass decision on the to-do list.
@@ -803,6 +822,7 @@ def in_posting(description: str, today: date | None = None, place: str = "",
 def _in_posting(description: str, today: date | None, place: str, _places: tuple[str, float],
                 yours: tuple[str, ...] = (), link: str = "") -> tuple[str | None, bool]:
     by_day: bool | None = None
+    earlier: date | None = None  # The first floor, which a later firm date beats.
     for cue in _CUE.finditer(description or ""):
         after = description[cue.end():cue.end() + _CUE_REACH]
         stop = _CUE_STOP.search(after)
@@ -830,14 +850,36 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
                 unsure = len(sentences) < 2 or not _APPLY_WORD.search(sentences[-2])
         # A date for priority or a first round, or one that applications needn't be in by, is a floor: the posting stays
         # open after it, and passing on it then would drop an open job. So is one the next sentence says the job stays
-        # open past until it's filled.
+        # open past until it's filled. One it may close before once it's filled is still the last day.
         soft = bool(_SOFT.search(f"{sentences[-1]} {cue.group(0)} {near}")) or bool(cue["received"] and not _MUST.search(cue.group(0)))
-        following = _SENTENCES.split(description[cue.end():cue.end() + 400], maxsplit=2)
-        # "Or until the position is filled" sits past the stop, so the floor test reads the whole reach.
-        floor = (unsure or soft or bool(_FLOOR.search(cue.group(0) + after)) or bool(_FILLED.search(" ".join(following[:2])))
-                 or (guessed and today is not None and when < today))
-        return when.isoformat(), not floor
-    return None, True
+        own, following = _own_and_next(description[cue.end():cue.end() + 400])
+        # "Or until the position is filled" sits past the stop, so the floor test reads the whole sentence.
+        floor = (unsure or soft or bool(_FLOOR.search(_CLOSES_EARLY.sub(" ", cue.group(0) + own)))
+                 or bool(_AT_LEAST.search(after)) or _stays_open(following) or (guessed and today is not None and when < today))
+        if not floor and (earlier is None or when > earlier):
+            return when.isoformat(), True
+        # A floor keeps the scan going: a later firm date, as "Applications close March 1" after a priority date of
+        # January 15, is the real closing date.
+        earlier = earlier or when
+    return (earlier.isoformat(), False) if earlier else (None, True)
+
+
+def _own_and_next(rest: str) -> tuple[str, str]:
+    """The rest of a cue's sentence, from the text just after the cue, and the sentence after that."""
+    ends = _SENTENCE_END.finditer(rest)
+    first = next(ends, None)
+    if not first:
+        return rest, ""
+    second = next(ends, None)
+    return rest[:first.start()], rest[first.end():second.start() if second else len(rest)]
+
+
+def _stays_open(sentence: str) -> bool:
+    """Whether a sentence says applications are taken, or the posting stays open, until it's filled: "Applications will be
+    accepted until the position is filled", "Open until filled". Not "Interviews will be held until the role is filled"
+    or "This vacancy may close early once filled"."""
+    sentence = _CLOSES_EARLY.sub(" ", sentence)
+    return bool(_FILLED.search(sentence)) and bool(_STAYS_OPEN.search(_FILLED.sub(" ", sentence)))
 
 
 def from_posting(description: str) -> str | None:
@@ -896,7 +938,7 @@ def _read(text: str, days_first: bool = False) -> tuple[str | None, bool, list[t
         if deadline is None and _DEADLINE_LINE.search(line):
             when = first_date(line, days_first)
             deadline = when.isoformat() if when else None
-            firm = not _FLOOR.search(line)
+            firm = not _FLOOR.search(_CLOSES_EARLY.sub(" ", line))
         check = _CHECK_LINE.search(line)
         item = _ITEM.match(line)
         if check and check[1].strip():
