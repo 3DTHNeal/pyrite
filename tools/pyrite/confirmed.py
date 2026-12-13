@@ -63,6 +63,35 @@ def key(line: str) -> str:
     return "" if not row or row.startswith(("#", "=", "@")) else row
 
 
+# Words that say nothing of what was done in a title: joining words, and how or when it was held. A line with only these
+# beside its titles, its names (capitalized) and its dates is a bare title.
+NOT_CONTENT = frozenset({
+    "and", "the", "for", "from", "with", "since", "until", "till", "through", "thru", "present", "current", "currently",
+    "now", "then", "later", "also", "via", "per", "plus", "interim", "acting", "former", "formerly", "temporary",
+    "temp", "contract", "contractor", "freelance", "part", "full", "time", "remote", "hybrid", "onsite", "site", "based",
+    "inc", "llc", "ltd", "corp", "gmbh", "company",
+})
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def title_only(line: str) -> bool:
+    """Whether a line gives a title and nothing that says what was done in it: the title alone, or with an employer, a
+    place, dates or a word such as "interim". Confirmed, such a line would pass wherever a title stands alone, as the
+    line under your name, a letter's signature or a role line under any employer, so it can't be confirmed: a title you
+    held goes into your record, and one that heads a resume under headline_titles."""
+    from .checks import _title_line, _title_spans  # Here, since checks reads this module as it loads.
+
+    text = _title_line(_shown(BOLD.sub(r"\1", line)))
+    spans = _title_spans(text)
+    if not spans:
+        return False
+    rest = list(text)
+    for phrase, _key, _before, start in spans:
+        rest[start:start + len(phrase)] = " " * len(phrase)
+    return not any(word[0].islower() and len(word) > 2 and word.lower() not in NOT_CONTENT
+                   for word in _WORD.findall("".join(rest)))
+
+
 def listed(text: str) -> list[str]:
     """The lines a fact bank lists under "Confirmed lines", as written, without bullets, headings or comments. One
     inside "Do not use" or "Unsupported" is theirs, not a confirmation."""
@@ -73,8 +102,9 @@ def listed(text: str) -> list[str]:
 
 
 def keys(text: str) -> frozenset[str]:
-    """The confirmed lines of a fact bank's text, as they're compared."""
-    return frozenset(found for found in (key(line) for line in listed(text)) if found)
+    """The confirmed lines of a fact bank's text, as they're compared. A bare title confirms nothing, even written in by
+    hand (title_only)."""
+    return frozenset(found for found in (key(line) for line in listed(text)) if found and not title_only(found))
 
 
 def stored(line: str) -> str:
@@ -91,6 +121,10 @@ def refusal(line: str) -> str | None:
         return "That line has invisible or control characters in it, so what you'd confirm isn't what you see. Retype it."
     if not key(line):
         return "Only a line of a draft's text can be confirmed: not a heading, the headline or the contact line."
+    if title_only(text):
+        return ("That line is only a title, so confirmed it would pass wherever a title can stand alone: under your name, "
+                "under a letter's signature or as a role under any employer. Add a title you held to your master resume, "
+                "or one that heads a resume to headline_titles under [guard] in search.toml, or confirm a line that says what you did.")
     if len(text) > MAX_LINE:
         return f"That line is over {MAX_LINE} characters, too long to confirm. Split it, then check again."
     if disguises(text, "That line"):

@@ -96,9 +96,9 @@ def loosening(key: str, old: str, new: str) -> list[str]:
             if gone:
                 found.append(f"take {_quoted(gone)} off “{title}” in facts.md")
         # A line you confirm as honest passes as written (#417), so adding one is yours to do, never a run's.
-        held = set(confirmed.keys(old))
+        held, added = set(confirmed.keys(old)), confirmed.keys(new)
         for line in confirmed.listed(new):
-            if confirmed.key(line) and confirmed.key(line) not in held:
+            if confirmed.key(line) in added and confirmed.key(line) not in held:
                 found.append(f"let drafts use the line “{line}” exactly as written, as one you confirmed is honest")
                 held.add(confirmed.key(line))
     elif key == "config":

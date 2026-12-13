@@ -185,6 +185,30 @@ class TheCheck(unittest.TestCase):
         resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", second, 1)
         self.assertEqual({entry["text"] for entry in offered(resume)}, {HONEST, second})
 
+    def test_a_line_that_is_only_a_title_is_never_confirmed(self):
+        # Confirmed, it would pass as a headline, a letter's signature title or a role line under any employer.
+        for line in ("Firmware lead", "**Firmware lead**", "- Firmware lead.", "Firmware lead, Northbridge Robotics, 2021",
+                     "**Firmware lead**, Northbridge Robotics, 2021", "Firmware lead at Northbridge Robotics (interim)",
+                     "Director of Firmware", "Interim Director of Firmware, 2019 – 2021"):
+            with self.subTest(line):
+                resume = RESUME.replace(FALSE_TITLE_LINE, f"- Shipped the bench rebuild.\n{line}", 1)
+                self.assertTrue(check(resume))
+                self.assertEqual(offered(resume), [])
+                with self.assertRaisesRegex(ValueError, "only a title"):
+                    confirmed.add(FACTS, line)
+        # Written in by hand, it confirms nothing: not under the name, nor anywhere else.
+        facts = FACTS.replace("## Do not use", "## Confirmed lines\n- Firmware lead\n- Director of Firmware\n\n## Do not use")
+        self.assertEqual(confirmed.keys(facts), frozenset())
+        headline = RESUME.replace("= Principal Firmware Engineer | Motor Control, Simulation and AI-Assisted Development\n",
+                                  "Director of Firmware\n", 1)
+        self.assertNotEqual(headline, RESUME)
+        self.assertTrue(check(headline, facts))
+        self.assertTrue(check(RESUME.replace(FALSE_TITLE_LINE, "Firmware lead", 1), facts))
+        # A line that says what you did there is no bare title.
+        for line in (HONEST, "- Firmware lead for the bench rebuild.", "- Interim Firmware lead, rebuilding the test bench."):
+            with self.subTest(line):
+                self.assertFalse(confirmed.title_only(line))
+
     def test_headings_and_the_headline_are_never_offered(self):
         resume = RESUME.replace("#### Firmware Engineering Manager | Madison, WI | Mar 2020 – Jan 2023",
                                 "#### Director of Firmware | Madison, WI | Mar 2020 – Jan 2023", 1)
@@ -254,6 +278,9 @@ class OnlyYou(unittest.TestCase):
         # However it's written in: by hand, as text, without the note.
         by_hand = FACTS.replace("## Do not use", f"## Confirmed lines\n{HONEST}\n\n## Do not use")
         self.assertEqual(len(confirm.loosening("facts", FACTS, by_hand)), 1)
+        # A bare title confirms nothing, so adding one loosens nothing.
+        bare = FACTS.replace("## Do not use", "## Confirmed lines\n- Director of Firmware\n\n## Do not use")
+        self.assertEqual(confirm.loosening("facts", FACTS, bare), [])
 
 
 class InADailyRun(support.ClaudeRun):
