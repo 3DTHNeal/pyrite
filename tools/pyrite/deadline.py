@@ -121,8 +121,8 @@ _HALF_YEAR = 183
 # What an application is sent as, which ties "submit ... by" or "received no later than" to applying.
 _APPLYING = r"applications?|CVs?|r[eé]sum[eé]s?|cover letters?|candidac(?:y|ies)"
 # Who submits an application, as "Applicants must submit…" or "Interested candidates should submit…" says it. Not "The
-# successful candidate will submit monthly reports", which is the job.
-_SUBMITTER = (r"\b(?:applicants?|candidates?)\s+(?:should|must|need to|may|can"
+# successful candidate will submit monthly reports", which is the job, or "Candidates may submit questions by…".
+_SUBMITTER = (r"\b(?:applicants?|candidates?)\s+(?:should|must|need to"
               r"|(?:are|is) (?:asked|required|requested|encouraged|invited|expected) to)")
 # What a posting says just before its closing date. The date has to follow within a few words. "No later than", "by"
 # and "must be received by" count only about applying, as "relocate no later than March 1", "submit our 510(k) by June

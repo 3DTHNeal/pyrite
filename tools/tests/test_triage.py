@@ -171,6 +171,7 @@ class PostingDeadline(unittest.TestCase):
         # A duty of the job's, even a candidate's, still isn't one.
         for text in ("The successful candidate will submit monthly reports by January 15, 2027.",
                      "Candidates will help the team submit our 510(k) by January 15, 2027.",
+                     "Candidates may submit questions by January 15, 2027.",
                      "The deadline is 15 January 2027 for phase one.", "Submit your expenses by January 15, 2027."):
             with self.subTest(text):
                 self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX")[0])

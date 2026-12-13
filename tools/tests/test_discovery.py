@@ -236,11 +236,20 @@ class Filtering(unittest.TestCase):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "out")
         # A town the Census list places in the state the code also names is that state's.
-        cfg["location"]["places"] = ["Wilmington, DE", "Chicago, IL", "Boise, ID"]
-        for location in ("Wilmington, Delaware", "Wilmington, DE", "Chicago, Illinois", "Boise, Idaho"):
+        cfg["location"]["places"] = ["Wilmington, DE", "Chicago, IL", "Boise, ID", "Jakarta, ID", "Bogota, CO", "Haifa, IL"]
+        for location in ("Wilmington, Delaware", "Wilmington, DE", "Chicago, Illinois", "Boise, Idaho", "Jakarta, Indonesia",
+                         "Jakarta", "Bogota, Colombia", "Haifa, Israel", "Haifa"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "local")
         for location in ("Wilmington", "Wilmington, Germany", "Chicago", "Boise, Indonesia"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        # "Remote, UK" names no town, so a remote role anywhere isn't local by it, though "UK - Remote" still is.
+        cfg["location"]["places"] = ["Remote - UK", "Remote, Germany"]
+        for location in ("UK - Remote", "Remote, United Kingdom", "Germany - Remote"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        for location in ("Remote", "Remote, Anywhere in the US", "Remote - Canada"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "out")
 

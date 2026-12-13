@@ -86,7 +86,7 @@ COUNTRIES = {
     "Colombia": ("CO", "COL"), "Chile": ("CL", "CHL"), "India": ("IN", "IND"), "Israel": ("IL", "ISR"),
     "Japan": ("JP", "JPN"), "South Korea": ("KR", "KOR", "Korea"), "China": ("CN", "CHN"), "Taiwan": ("TW", "TWN"),
     "Singapore": ("SG", "SGP"), "Australia": ("AU", "AUS"), "New Zealand": ("NZ", "NZL"), "South Africa": ("ZA", "ZAF"),
-    "United Arab Emirates": ("AE", "ARE", "UAE"), "Philippines": ("PH", "PHL"),
+    "United Arab Emirates": ("AE", "ARE", "UAE"), "Philippines": ("PH", "PHL"), "Indonesia": ("ID", "IDN"),
 }
 # Canada's provinces as boards write them, which make a bare town Canadian: London, ON is not London, England.
 PROVINCES = ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT", "Alberta", "British Columbia",
@@ -454,6 +454,9 @@ def _town_abroad(town: list[str], country: str) -> str:
     elsewhere = rf"(?!{_SAME_PLACE}{named})" if country in COUNTRIES else ""
     alone = (rf"{_words(town)}(?:(?={_SAME_PLACE}(?<!\w)(?:{either})(?!\w))"
              rf"|(?!{_BETWEEN}(?:{'|'.join(beyond)})(?!\w)){elsewhere})")
+    # "Remote, UK" is no town: "Remote" alone is a remote role anywhere, which the remote rules judge.
+    if REMOTE.fullmatch(" ".join(town)):
+        alone = "(?!)"
     return rf"(?<!\w)(?:{_words(town)}{_BETWEEN}(?:{either})|(?:{either}){_BETWEEN}{_words(town)}|{alone})(?!\w)"
 
 
