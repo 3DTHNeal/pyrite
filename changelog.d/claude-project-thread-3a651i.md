@@ -5,3 +5,4 @@
 ### Fixed
 
 - The README and the scheduling page said judging a posting gets tools that can only read. It gets no tools at all. The README also said no part of a message is ever kept; a short excerpt of a matched reply is kept for 30 days.
+- PRIVACY.md said IMAP reply detection never requests message text. It reads the start of a message that matches a job you applied to.
