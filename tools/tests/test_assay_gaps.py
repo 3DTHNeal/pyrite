@@ -1,7 +1,9 @@
 """Two gaps the probe found, closed by decision (#78): a job title put together from words the sources use, and the
 company being applied to approving its own name as a skill. docs/assay.md records the decisions."""
+import time
 import tomllib
 import unittest
+from collections.abc import Callable
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
 
@@ -16,6 +18,28 @@ def resume_check(line, company="Acme", title="Principal Engineer", cfg=CFG, sour
 
 def letter_check(text, company=LETTER_ROLE[0], title=LETTER_ROLE[1]):
     return checks.check_text(text, "letter", CFG, SOURCES, company, title)
+
+
+def assert_linear(test: unittest.TestCase, read: Callable[[int], object], size: int) -> None:
+    """Fail unless read(4 * size) takes under twice the time a linear read would, four times read(size): read
+    quadratically, it takes sixteen. A ratio holds on a slow machine as on a fast one, where a number of seconds
+    doesn't. Each read starts with the checks' cache of lines empty, and a ratio a pause in one read could explain is
+    measured again, where one nearer quadratic fails at once."""
+    def seconds(n: int) -> float:
+        checks._title_spans.cache_clear()
+        start = time.perf_counter()
+        read(n)
+        return time.perf_counter() - start
+
+    seconds(size // 4)  # Warmed up, so the first read timed isn't also compiling patterns.
+    for _attempt in range(3):
+        small, large = seconds(size), seconds(4 * size)
+        if large < 8 * small:
+            return
+        if large > 12 * small:
+            break
+    test.fail(f"{4 * size:,} characters took {large:.2f} s, {large / small:.1f} times the {small:.2f} s {size:,} took: "
+              "read in linear time, that's about 4, and quadratically 16.")
 
 
 OPENING = "I am applying for the Principal Robotics Software Engineer role at Acme Robotics."
@@ -593,7 +617,6 @@ class TitleOwnership(unittest.TestCase):
         # #385: a letter's or an answer's roles are paired with employers, read for the application and for dates by
         # bisection over what the line names, and a clause only as far as it can be read, so a 285,000-character line
         # costs a few seconds. Read quadratically, the first took 65 seconds.
-        import time
         company, title = LETTER_ROLE
         units = [("letter", lambda i: "Principal Robotics Software Engineer role and "),
                  ("answer", lambda i: "Principal Robotics Software Engineer role and "),
@@ -604,13 +627,14 @@ class TitleOwnership(unittest.TestCase):
                  # A clause that never ends, read for an employer named later in it.
                  ("answer", lambda i: "Senior Firmware Engineer in Madison ")]
         for kind, unit in units:
-            line = "".join(unit(i) for i in range(285_000 // len(unit(0))))
-            text = LETTER.replace("I would welcome", f"{line} I would welcome") if kind == "letter" else line
-            with self.subTest(unit(0), kind=kind):
-                start = time.monotonic()
+            def read(size: int, kind: str = kind, unit: Callable[[int], str] = unit) -> None:
+                line = "".join(unit(i) for i in range(size // len(unit(0))))
+                text = LETTER.replace("I would welcome", f"{line} I would welcome") if kind == "letter" else line
                 checks.check_text(text, kind, CFG, SOURCES, company, title)
                 checks.prose_role_errors(text, CFG, None, company, title, SOURCES)
-                self.assertLess(time.monotonic() - start, 12)
+
+            with self.subTest(unit(0), kind=kind):
+                assert_linear(self, read, 36_000)
 
 
 class RoleLines(unittest.TestCase):

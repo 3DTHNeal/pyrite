@@ -22,6 +22,7 @@ HONEST = "- Firmware lead on 3 robot launches."
 FALSE_TITLE_LINE = "- Software lead on 3 robot launches."
 BLOCKED_RESUME = RESUME.replace(FALSE_TITLE_LINE, HONEST, 1)
 COMPANY, TITLE = support.LETTER_ROLE
+# With "\n" line endings, whichever ones git checked the example out with: Git for Windows writes "\r\n".
 FACTS = (WORKSPACE / "profile" / "facts.md").read_text(encoding="utf-8")
 
 
@@ -30,7 +31,7 @@ def check(resume: str, facts: str = FACTS, posting: str = "", kind: str = "resum
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copytree(WORKSPACE / "profile", root / "profile")
-        (root / "profile" / "facts.md").write_text(facts, encoding="utf-8")
+        (root / "profile" / "facts.md").write_text(facts, encoding="utf-8", newline="")
         with checks.judged_in(root):
             sources, record, _ = checks._sealed_sources(CFG)
             found = checks.check_drafts({kind: resume}, CFG, sources, record, COMPANY, TITLE, posting)
@@ -42,7 +43,7 @@ def listed(resume: str, facts: str = FACTS, cfg: dict = CFG, kind: str = "resume
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copytree(WORKSPACE / "profile", root / "profile")
-        (root / "profile" / "facts.md").write_text(facts, encoding="utf-8")
+        (root / "profile" / "facts.md").write_text(facts, encoding="utf-8", newline="")
         with checks.judged_in(root):
             sources, record, _ = checks._sealed_sources(cfg)
             return checks.confirmable({kind: resume}, cfg, sources, record, COMPANY, TITLE,
@@ -65,6 +66,11 @@ class TheCheck(unittest.TestCase):
         self.assertTrue(any("'Firmware lead'" in error for error in before), before)
         facts = confirmed.add(FACTS, HONEST)
         self.assertEqual(check(BLOCKED_RESUME, facts), [])
+        # A fact bank in Windows line endings reads the same.
+        crlf = FACTS.replace("\n", "\r\n")
+        self.assertEqual(check(BLOCKED_RESUME, crlf), before)
+        self.assertEqual([entry["text"] for entry in offered(BLOCKED_RESUME, crlf)], [HONEST])
+        self.assertEqual(check(BLOCKED_RESUME, confirmed.add(crlf, HONEST)), [])
 
     def test_the_same_line_with_markup_a_citation_or_other_spacing_is_the_same_line(self):
         facts = confirmed.add(FACTS, HONEST)
@@ -106,7 +112,7 @@ class TheCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             shutil.copytree(WORKSPACE / "profile", root / "profile")
-            (root / "profile" / "facts.md").write_text(facts, encoding="utf-8")
+            (root / "profile" / "facts.md").write_text(facts, encoding="utf-8", newline="")
             with checks.judged_in(root):
                 self.assertNotIn("Firmware lead", checks._read_sources(CFG))
                 self.assertNotIn("Firmware lead", checks.fact_bank(CFG))
@@ -335,6 +341,7 @@ class InADailyRun(support.ClaudeRun):
 class Dashboard(Base):
     """A blocked draft in the suite's workspace, with the dashboard answering over HTTP and notifications caught."""
     handler: type = server.Handler
+    eol = "\n"
 
     def setUp(self):
         super().setUp()
@@ -343,8 +350,11 @@ class Dashboard(Base):
         self.addCleanup(shutil.rmtree, self.folder, True)
         (self.folder / "resume.md").write_text(BLOCKED_RESUME, encoding="utf-8")
         (self.folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        # facts.md as this class's line endings have it, written as is, and put back byte for byte afterwards.
         facts = WORKSPACE / "profile" / "facts.md"
-        self.addCleanup(facts.write_text, FACTS, encoding="utf-8")
+        self.addCleanup(facts.write_bytes, facts.read_bytes())
+        self.facts = FACTS.replace("\n", self.eol)
+        facts.write_bytes(self.facts.encode())
         history = Path(self.tmp.name) / "history"
         self.titles: list[str] = []
         for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
@@ -396,7 +406,7 @@ class Action(Dashboard):
         status, job = self.call(f"/api/job/{self.job}")
         self.assertEqual(status, 200)
         self.assertEqual([entry["text"] for entry in job["confirmable"]["resume"]], [HONEST])
-        self.assertEqual(job["facts_version"], profile.version(FACTS))
+        self.assertEqual(job["facts_version"], profile.version(self.facts))
         self.assertIs(job["confirm_needs_code"], True)
         # While a new workspace is being set up, no code is asked, and the panel is told so.
         with mock.patch.object(server.workspace, "setting_up", return_value=True):
@@ -411,13 +421,17 @@ class Action(Dashboard):
         self.assertEqual(status, 428)
         self.assertEqual(data["changes"], [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title "
                                            "and role checks, as a confirmed line"])
-        self.assertEqual(profile.read("facts"), FACTS)
+        self.assertEqual(profile.read("facts"), self.facts)
         status, data = self.call("/api/facts/confirm-line", {**self.body(), "request_id": data["request_id"], "code": "000000"})
         self.assertEqual((status, data.get("code_failed")), (403, True))
         status, data = self.call("/api/facts/confirm-line", {**self.body(), "request_id": confirm._pending["id"],
                                                              "code": self.code()})
         self.assertEqual(status, 200, data)
         self.assertEqual(confirmed.listed(profile.read("facts")), [HONEST[2:]])
+        # The file keeps its own line endings, and only the line and its section were added.
+        written = profile.read("facts")
+        self.assertEqual(written.count("\n"), written.count(self.eol))
+        self.assertEqual(written, confirmed.add(self.facts, HONEST))
         self.assertEqual(data["facts_version"], profile.version(profile.read("facts")))
         events = [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = ?",
                                                               (self.job, drafts.CONFIRMED))]
@@ -434,7 +448,7 @@ class Action(Dashboard):
         status, data = self.call("/api/facts/confirm-line", body)
         self.assertEqual(status, 409)
         self.assertIn("changed after you opened it", data["error"])
-        self.assertEqual((self.titles, profile.read("facts")), ([], FACTS))
+        self.assertEqual((self.titles, profile.read("facts")), ([], self.facts))
 
     def test_only_a_line_the_draft_on_disk_is_blocked_for_can_be_confirmed(self):
         for line in ("- Firmware lead on 7 robot launches.", f"- Built {support.CONFIDENTIAL} as Firmware lead.",
@@ -446,7 +460,7 @@ class Action(Dashboard):
                      {**self.body(), "line": None}, {**self.body(), "based_on": None}):
             with self.subTest(body):
                 self.assertEqual(self.call("/api/facts/confirm-line", body)[0], 400)
-        self.assertEqual((self.titles, profile.read("facts")), ([], FACTS))
+        self.assertEqual((self.titles, profile.read("facts")), ([], self.facts))
         self.assertIsNone(confirm._pending)
 
     def test_a_line_that_cant_be_confirmed_is_refused_with_its_reason_before_any_code(self):
@@ -465,13 +479,19 @@ class Action(Dashboard):
             status, data = self.call("/api/facts/confirm-line", self.body())
         self.assertEqual(status, 400, data)
         self.assertIn("approved_sources", data["error"])
-        self.assertEqual((self.titles, profile.read("facts")), ([], FACTS))
+        self.assertEqual((self.titles, profile.read("facts")), ([], self.facts))
 
     def test_the_demo_confirms_nothing(self):
         with mock.patch.object(store, "IS_EXAMPLE", True):
             status, data = self.call("/api/facts/confirm-line", self.body())
         self.assertEqual(status, 400)
         self.assertIn("demo", data["error"])
+
+
+class ActionOnWindowsLineEndings(Action):
+    """The same, with facts.md in "\\r\\n" line endings, as Git for Windows checks it out and Windows editors save it:
+    the panel and the server read the same version of it, and confirming keeps them."""
+    eol = "\r\n"
 
 
 class Locked(server.Handler):
@@ -491,7 +511,7 @@ class Guarded(Dashboard):
         self.assertEqual(self.call("/api/facts/confirm-line", self.body(), {**cookie, "Origin": "http://evil.example.com"})[0], 403)
         self.assertEqual(self.call("/api/facts/confirm-line", None, {**cookie, "Content-Type": "text/plain"},
                                    raw=json.dumps(self.body()).encode())[0], 415)
-        self.assertEqual((self.titles, profile.read("facts")), ([], FACTS))
+        self.assertEqual((self.titles, profile.read("facts")), ([], self.facts))
         self.assertEqual(self.call("/api/facts/confirm-line", self.body(), cookie)[0], 428)
 
 
