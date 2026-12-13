@@ -273,6 +273,11 @@ def _country_way(place: str, text: str) -> bool | None:
 
 
 def _state_or_country(code: str, place: str, text: str) -> bool:
+    """`state_or_country`, with the state where nothing says which."""
+    return bool(state_or_country(code, place, text))
+
+
+def state_or_country(code: str, place: str, text: str = "") -> bool | None:
     """Whether a code that is both a US state's and a country's, such as DE, names the country, which writes the day
     first. In this order:
 
@@ -282,19 +287,23 @@ def _state_or_country(code: str, place: str, text: str) -> bool:
     3. A region's code between the town and the country, as HH in "Hamburg, HH, DE" or "DE-HH-Hamburg", names the
        country, and so does pay in the country's money. Pay in dollars names the state.
     4. Once the list is here, a town that has nothing of it in that state is abroad.
-    5. Otherwise it's the state, as it always was: a code with no town, as "Remote - DE", or a town Pyrite doesn't know
-       before the list is downloaded, which is only once home and miles are set."""
+    5. Otherwise nothing says, and it's None: a code with no town, as "Remote - DE", or a town Pyrite doesn't know
+       before the list is downloaded, which is only once home and miles are set. `_state_or_country` reads it as the
+       state, as it always was.
+
+    `score.place_code` reads the places you list the same way, with no posting's text."""
     if _known_abroad(code, place):
         return True
     towns = [(town, state) for town, state in nearby.towns_and_states(place)
              if state == code and not score.REMOTE.search(town)]
     if any(_on_census_list(town, state) for town, state in towns):
         return False
-    if _region_between(place, code) or _COUNTRY_MONEY[code].search(text):
+    money = _COUNTRY_MONEY.get(code)
+    if _region_between(place, code) or (money and money.search(text)):
         return True
     if _US_DOLLARS.search(text):
         return False
-    return bool(towns) and nearby.have("place")
+    return True if towns and nearby.have("place") else None
 
 
 def _shared_way(code: str, place: str, text: str) -> bool | None:
@@ -331,7 +340,7 @@ def _region_between(place: str, code: str) -> bool:
     if len(words) < 3 or words[-1] != code:
         return False
     region = words[-2]
-    return bool(re.fullmatch(r"[A-Z0-9]{1,3}", region)) and region not in score.US_STATES
+    return bool(re.fullmatch(r"[A-Z0-9]{1,3}", region)) and (region not in score.US_STATES or region in score.regions(code))
 
 
 def _on_census_list(town: str, state: str) -> bool:

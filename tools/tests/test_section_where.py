@@ -327,6 +327,25 @@ class WhereForm(support.ProfileSection):
         self.assertEqual(self.where(local=self.view["where"]["local"][::-1])["changes"], {})
         self.assertEqual((self.root / "profile" / "search.toml").read_bytes(), before)
 
+    def test_a_place_whose_code_could_be_a_state_or_a_country_says_how_its_read(self):
+        # #404: "Kassel, DE" is Kassel, Delaware until something says it's in Germany, so the draft says so and how to
+        # write the other. A city Pyrite knows abroad, or a town the Census list places in the state, needs no note.
+        result = self.where(places=["Kassel, DE", "Hamburg, DE", "Madison, WI"], test="Kassel, Germany")
+        notes = " ".join(result["notes"])
+        self.assertIn("“Kassel, DE” is read as Kassel in Delaware", notes)
+        self.assertIn("write “Kassel, Germany”", notes)
+        self.assertNotIn("Hamburg", notes)
+        self.assertEqual(result["preview"]["test"]["after"], "out")
+        self.assertEqual(self.where(places=["Hamburg, DE"], test="Hamburg, Germany")["preview"]["test"]["after"], "local")
+        shutil.copytree(support.WORKSPACE / "data" / "places", self.root / "data" / "places")
+        result = self.where(places=["Madison, WI", "Springfield, IL", "Kassel, DE"], test="Kassel, Germany")
+        self.assertNotIn("is read as", " ".join(result["notes"]))
+        # With the list here, a town it doesn't place in Delaware counts in Germany and in Delaware, since the list has
+        # no neighbourhoods or areas, and the draft says how to choose.
+        self.assertEqual(result["preview"]["test"]["after"], "local")
+        self.assertIn("“Kassel, DE” counts as Kassel in Germany and in Delaware", " ".join(result["notes"]))
+        self.assertNotIn("Springfield", " ".join(result["notes"]))
+
     def test_adding_places_keeps_the_patterns_and_comments(self):
         result = self.where(places=["Springfield, IL", "Oak Park", "oak park", " "])
         config = lf(result, "config")

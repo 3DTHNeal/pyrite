@@ -172,6 +172,27 @@ def _where_remote_notes(where: dict[str, Any]) -> list[str]:
             "you. Add the places that are open to you under remote_home."]
 
 
+def _where_code_notes(places: list[str]) -> list[str]:
+    """What a place ending in a code that is a US state's and a country's too, as "Kassel, DE", is read as, when nothing
+    says which: the state, as it always was. A city Pyrite knows abroad, or a town the Census list has in the state,
+    says which, and needs no note. CA after a town is left alone, since Canada's towns are written with their province."""
+    notes = []
+    for place in places:
+        reading, state = score.place_code(place)
+        words = score._place_words(place)
+        if reading not in ("unsure", "either") or words[-1] == "CA":
+            continue
+        town = " ".join(words[:-1])
+        country = score._BY_CODE[words[-1]]
+        if reading == "unsure":
+            notes.append(f"“{place}” is read as {town} in {state}, since nothing says it's in {country}. If you mean "
+                         f"{country}, write “{town}, {country}”, and write “{town}, {state}” to stop this note.")
+        else:
+            notes.append(f"“{place}” counts as {town} in {country} and in {state}, since the Census Bureau's list has no "
+                         f"{town} in {state}. Write “{town}, {country}” or “{town}, {state}” to say which.")
+    return notes
+
+
 def _where_promoted_out(cfg: dict[str, Any]) -> list[str]:
     """The cities under [promote] that [location] drops an onsite posting from, judged by each one's name as the
     filters judge a posting's place."""
@@ -362,6 +383,8 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
                      "The next check of the boards also reads again the postings left out before that these settings "
                      "let in.")
     notes += _where_remote_notes(after)
+    if "places" in edits:
+        notes += _where_code_notes(after["places"])
     # Named when the edit changes which onsite places count, so a change to remote roles or the area doesn't repeat it.
     onsite_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_relocation", "home",
                                                               "radius_miles"))
