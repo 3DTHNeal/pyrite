@@ -195,6 +195,8 @@ class PostingDeadline(unittest.TestCase):
         for text in ("Priority will be given to candidates who apply by January 15, 2027.",
                      "Apply by January 15, 2027 for priority consideration.",
                      "Apply by January 15, 2027 to be given priority.",
+                     "CVs should be submitted by January 15, 2027 and will receive priority.",
+                     "Deadline: January 15, 2027 (priority).",
                      "Applications received by January 15, 2027 will be considered in the first round of interviews."):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))
@@ -205,6 +207,7 @@ class PostingDeadline(unittest.TestCase):
         today = date(2026, 12, 13)
         for text in ("Closing date: 15 January 2027. This vacancy may close early once filled.",
                      "Applications close January 15, 2027. Interviews will be held until the role is filled.",
+                     "Applications close January 15, 2027. Candidates will be interviewed until the role is filled.",
                      "Closing date: 15 January 2027. We reserve the right to close the vacancy early once it is filled.",
                      "Applications close January 15, 2027, and the posting may close sooner when filled."):
             with self.subTest(text):

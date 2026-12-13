@@ -283,11 +283,14 @@ _CUE_STOP = re.compile(
 
 # Words in a closing date's sentence that make it a date for priority rather than the last day: "Applications received
 # by January 15 will receive priority consideration", "For full consideration, apply by…", "Priority will be given to
-# candidates who apply by…", "considered in the first round". The posting stays open after it. Not priority for a kind
-# of candidate, as in "(priority given to internal candidates)", or "first round interviews begin February 1", which
-# say nothing of the date.
+# candidates who apply by…", "CVs should be submitted by… and will receive priority", "considered in the first round".
+# The posting stays open after it. Not priority for a kind of candidate, as in "(priority given to internal candidates)"
+# or "internal candidates will be given priority", or "first round interviews begin February 1", which say nothing of
+# the date.
 _SOFT = re.compile(
     r"\bpriority (?:consideration|review|screening|deadline|date)\b|\b(?:for|to (?:be given|receive|get|have)) priority\b"
+    r"|\(\s*priority\s*\)"
+    r"|(?<!candidates )(?<!applicants )(?<!employees )(?<!veterans )(?<!staff )\b(?:will|shall) (?:receive|be given|get) priority\b"
     r"|\bpriority\b[^.\n]{0,30}?\b(?:to|for) (?:all )?(?:applications?|applicants?|candidates?|CVs?|r[eé]sum[eé]s?|those)\b"
     r"[^.\n]{0,20}?\b(?:received|submitted|who\s+(?:apply|submit)|applying|that\s+(?:apply|are received))\b"
     r"|\b(?:full|first|early|initial|guaranteed)\s+(?:consideration|review)\b|\b(?:in|for) (?:the )?first round\b"
@@ -300,7 +303,7 @@ _MUST = re.compile(r"\b(?:must|should|needs? to|ha(?:ve|s) to|(?:are|is) to)\b",
 # or the posting staying open (`_STAYS_OPEN`), so "Interviews will be held until the role is filled" isn't.
 _FILLED = re.compile(r"\buntil (?:the )?(?:position|role|job|opening|vacancy|post) (?:is|has been) filled\b"
                      r"|\b(?:until|once|when) (?:it is |it's )?filled\b", re.I)
-_STAYS_OPEN = re.compile(r"\b(?:accept(?:s|ed|ing)?|applications?|applicants?|apply|applying|candidates?|CVs?|r[eé]sum[eé]s?"
+_STAYS_OPEN = re.compile(r"\b(?:accept(?:s|ed|ing)?|applications?|apply|applying|CVs?|r[eé]sum[eé]s?|welcome[sd]?"
                          r"|open|review(?:s|ed|ing)?|consider(?:s|ed|ing)?)\b", re.I)
 # A posting that may close before its date once it's filled, which leaves the date the last day: "This vacancy may close
 # early once filled", "We reserve the right to close the vacancy early once it is filled".
