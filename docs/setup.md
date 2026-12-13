@@ -1,6 +1,6 @@
 # Setting up
 
-[All of the guide](README.md)
+[All of the guide](README.md) · Inside: [How Pyrite fits together](inside-architecture.md)
 
 Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
 

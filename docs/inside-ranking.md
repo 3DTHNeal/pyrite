@@ -1,0 +1,184 @@
+# How postings are ranked
+
+[All of the guide](README.md) · [How it works](how-it-works.md)
+
+Every posting a pan reads goes through plain code before Claude sees any of it. Some checks drop a posting, some move it up or down the list, and some only mark it so you can decide. A worked example is at the end. [Finding and ranking postings](prospects.md) has the settings. How a pan reads boards and places is in [How postings are found](inside-discovery.md).
+
+## Two numbers: the score and the priority
+
+- **The score** ([`score.py`](../tools/pyrite/score.py) `evaluate()`) decides whether a posting is kept at all and whether it may be tailored. It's worked out when a pan finds the posting and stored on the job's row in `data/pyrite.db`, with its reasons (`score_reasons`), role type (`track`), flags and kind of place (`location_kind`).
+- **The priority** (`rank` in the code) decides the order you, the to-do list and the daily run see things in. It's the score plus or minus points for age, reposts, preferred cities and industries, pay, rarity, distance and past rejections. It's never stored: `score.freshness()` and [`signals.py`](../tools/pyrite/signals.py) `read()` work it out each time the dashboard loads or a run builds its queue.
+
+The split is deliberate. What's kept depends on what doesn't change: the title, the place and the posting's words. What's first depends on what changes daily: age, reposts, and how the pay compares with postings seen since, so a stored priority would be wrong by tomorrow. And since nothing in the priority can drop a posting, a change to `[freshness]` or your preferred cities shows at the next refresh with nothing to rescore.
+
+```text
+A board's posting
+  1. Title       exclude_titles, then each [[track]] in turn       no match: dropped ("title")
+  2. Place       local, remote, unknown or out                     out: dropped ("location")
+  3. Score       title + seniority + place + skills - flags        under min_score: dropped ("score")
+  4. Opening?    a talent pool, or a scam's tells                  dropped ("not_open", "scam")
+  5. Deadline    its own firm deadline has gone by                 dropped ("expired")
+     Stored, with its score and reasons.
+  6. Priority    on every load: age, reposts, promotion, pay, rarity, distance, rejections
+  7. Dealbreakers                                                  held back from runs, never dropped
+  8. Claude      the daily run's verdict: strong, good, stretch or skip
+```
+
+Steps 1 to 3 are `evaluate()`. Step 4 is [`quality.py`](../tools/pyrite/quality.py) `rejection()` and step 5 is [`discover.py`](../tools/pyrite/discover.py) `gate()`, both called from `_ingest()` only for a posting that passed the first three. A dropped posting goes into the `rejected` table with its reason, so later pans pass over it.
+
+## Matching the title
+
+`match_track()` reads the title in a fixed order. **`exclude_titles`** come first, each as a whole word so "intern" doesn't catch "Internal", and any match rules the posting out. Then **seniority**, from `level()`: a `level_top` word makes it "top", a `level_mid` word "mid". Then **each `[[track]]` in the order the file lists them**: the first whose `title` patterns or plain `titles` match takes the posting, so order matters when a title fits two role types. A track with `needs_level` skips a title with no senior word. A track with `industries` takes only postings in those industries, judged as preferred industries are (below). Since a board's listing often has no description until Pyrite fetches it, [`discover.py`](../tools/pyrite/discover.py) `_is_candidate()` treats such a track as matching for now, so the description is fetched and the industry judged from it.
+
+A posting you added yourself is never dropped for its title: it scores nothing for that part, says **no track for this title +0**, and gets the track **Added by you**.
+
+## The place, in brief
+
+`classify_location()` sorts a posting into **local** (a place or pattern under `[location]`, or within `radius_miles` of home), **remote**, **unknown** (no place, or "3 locations") or **out**. How names, states, countries and miles are read is in [Reading a place](inside-discovery.md#reading-a-place). Two exceptions keep an "out" posting:
+
+- **An industry kept anywhere.** `kept_anywhere()` keeps a job elsewhere in your country when an industry marked `anywhere = true` lists its employer, or a term is in the employer's name or the title. Description mentions don't count: moving is a lot to ask of a passing mention, and a listing has no description until it's judged worth fetching. A job abroad stays dropped.
+- **A posting you added.** It says **outside your area +0**.
+
+Both get the location kind `elsewhere`, the flag **Outside your area** and no points for the place, "so a local or remote role of the same kind still ranks above it", as the comment in `evaluate()` puts it.
+
+## The filter score
+
+`evaluate()` adds up four parts, each a constant at the top of [`score.py`](../tools/pyrite/score.py), then takes off the flags:
+
+| Part | Points |
+|---|---|
+| A track matched the title | `TITLE_POINTS`, 25 |
+| Seniority (`LEVEL_POINTS`) | 10 for a `level_top` word, 5 for `level_mid` |
+| Place (`PLACE_POINTS`) | 15 local, 10 remote, 3 unknown, 0 elsewhere |
+| Skills | each `keywords` pattern found in the title or description adds its weight once, up to `KEYWORD_CAP`, 40 |
+| Flags | each `flags` pattern found takes off its penalty and adds its label |
+
+The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `skills +40: embedded, firmware, c++`, which the panel shows under **Why it scored**. The skills reason names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot.
+
+The code doesn't explain the particular numbers, but it guards against a limit nothing can reach: `reach()` works out the least and most a matching posting can score, and `pyrite doctor` holds that against `min_score` and `tailor_min_score`. That came from blank workspaces, which have no skill points, where the example's limits of 40 and 55 dropped a remote posting with exactly the title asked for. And since one bad pattern in `search.toml` would fail every posting, which looks like every board failing, `check_patterns()` stops a pan or rescore before it reads anything and names the setting.
+
+## What drops, what moves, what marks
+
+| Check | Effect |
+|---|---|
+| Title, place, `min_score`, not an opening, scam's tells, firm deadline gone | Dropped |
+| `[scoring]` flags | Lower the score; can be made a dealbreaker |
+| Age, reposts, preferred city or industry, pay, rarity, outside your area, turned down before | Move the priority |
+| Possible ghost, not rechecked, may be a repost, asks the impossible | Marked only |
+| Dealbreakers | Held back from runs, never dropped |
+
+What drops a posting is either your own filter or the posting saying in its own words that it isn't an opening. Everything else is an inference from dates, other postings or a comparison, and inferences can be wrong, so they move or mark a posting and leave it on your list.
+
+## Priority: age, reposts and preferences
+
+**Age.** Points come from `age_points` under `[freshness]`, rows of `[days, points]`; the example's are `[[3, 30], [7, 20], [14, 10], [30, 0], [90, -10]]`, with `older_points = -20` beyond. Age counts from the **earliest date on record**, `first_posted_at`, so a repost can't make an old job look new. A board can move a date forward unseen, so for a board's listing the day a pan first found it is a floor, though not when there's no date at all, since the day it was found says nothing about how new it was then.
+
+**Reposts.** Each repost costs `repost_penalty` and each re-date `redate_penalty`, together at most `max_penalty`. What counts as a repost is decided by the pan once every board is read: see [One job, however many listings](inside-discovery.md#one-job-however-many-listings).
+
+**Preferred cities and industries.** `promotion()` adds `city_points` for a city under `[promote]` in the location and `industry_points` for an industry the posting is in. Each list counts once, at its best match, "so a posting naming five preferred cities doesn't outrank one naming the right one". Postings have no industry field, so `_in_industry()` looks for the employer under `companies`, a term in the employer's name or the title, or the terms at least `mentions_needed` times (3 unless set) in the description. One mention isn't enough: "customers in automotive and aerospace" doesn't make an automotive job. Promotion never raises the score, so it can't rescue a dropped posting or get one past `tailor_min_score`.
+
+`signals.apply()` then adds the points below and their reasons, which **Why its priority is** shows.
+
+## Ghost jobs: flagged, not hidden
+
+`freshness()` marks a **possible ghost** when any of these holds, with the example's numbers: it's `ghost_age_days` (90) old, or a dateless listing was first found that long ago; it's been reposted or re-dated `ghost_repost_count` (2) times; it's been reposted or re-dated once and is `ghost_age_if_reposted` (45) days old; or its own words call it an evergreen or pipeline role (`quality.evergreen()`).
+
+The mark itself costs nothing, though age and reposts already have. In the README's words, it's "a reason for doubt while leaving the decision to you". Some employers keep real openings up all year, so hiding these would turn a guess from dates into a decision you never saw. Compare what is dropped: a "General Application" or "Talent Community", a posting that says there's no open position (`not_an_opening()`), and one with a scam's tells (`scam_signs()`). Those say so themselves. Each pattern was checked against thousands of real postings, so "evergreen content" or "building a talent pipeline" don't count.
+
+**Not rechecked** (the latest full pan didn't see the listing) and **May be a repost** (a Workday link ending in `-1`) are marks of the same kind. To keep possible ghosts from being judged at all, `ghost_jobs = true` under `[dealbreakers]` holds them back: your choice, not the code's.
+
+## Pay: reading it and comparing it
+
+**Reading.** [`sources.py`](../tools/pyrite/sources.py) `find_comp()` finds the pay text and [`pay.py`](../tools/pyrite/pay.py) `parse()` turns the first range into a year's pay, scaling `k` and `M` and converting by `PER_YEAR`: 2,080 hours, 260 days, 52 weeks or 12 months. The period is the one written beside the range, so "37.5 hours per week" after a salary doesn't make it weekly (#411), and a bare figure under 500 is hourly. The rest of the rules exist because a wrong number is worse than none:
+
+- A top more than `MAX_SPREAD` (5) times the bottom isn't read, since one end is a typo.
+- A range with no currency, or one not in `CODES`, isn't read: "unread is better than taken for dollars".
+- A year's pay of `MOST_PAY` (a million) or more in a dollar-sized currency is revenue or funding (#321), and `find_comp()` prefers a range named by words for pay over one about project values or cloud spend (#361).
+
+**Comparing.** The yardstick is the position, not you. `judge()` compares the range's middle with the median middle of other postings like it (`_yardstick()`): same track and level, then the whole track, then every track, taking the narrowest with `MIN_PEERS` (5). The posting is left out of its own group. Pay's `level()` reads "manager" in a Product or Program Manager's title as the role, not a rung, and compares entry-level titles only with each other, "since senior pay says nothing about what a junior role should pay". The peers come from every job in the database, in the `[pay]` currency.
+
+| Result | Rule | Priority |
+|---|---|---|
+| **Too low to bother** | Even the top is under `TOO_LOW` (75%) of the typical middle, at its own level | `points` × 3 off, and the daily run doesn't judge it unless you pick it |
+| **Pays under the going rate** | The middle is under `LOW` (80%) | `points` off (5 unless set) |
+| **Pays well above similar roles** | The middle is `HIGH` (1.4 times) or more | None: often a level above the title, a high-cost city or a typo |
+| **Wide range** | The top is `WIDE` (1.8 times) the bottom or more | None: it spans levels |
+| **Paid in** another currency | Not the `[pay]` currency | None, not compared |
+
+Too low needs a comparison at the posting's own level because it's the one result that keeps Claude from judging it; a whole track mixes levels. It's only as good as the postings your filters kept.
+
+## Moving for it: take-home and cost of living
+
+A job that would make you move gets a separate comparison, [`relocate.py`](../tools/pyrite/relocate.py) `for_job()`, shown as **Moving for it** on its panel. It never touches score or priority. It gives the **break-even**, the pay there whose take-home, scaled by local prices, equals your take-home now (`taxes.solve_wages()`). Taxes come from a small model in [`taxes.py`](../tools/pyrite/taxes.py), wages only with the standard deduction, and prices from BEA's Regional Price Parities ([`prices.py`](../tools/pyrite/prices.py)), downloaded on first use into `data/prices/rpp.json`. What's estimated is said beside the result. [Moving for a job](dashboard.md#moving-for-a-job) has the rest.
+
+## Rarity, distance and past rejections
+
+- **Rare near you** (`signals.rarity()`): a local posting in a track with at most `rare_max` (2) other local postings first seen in `RARE_DAYS` (90) earns `rare_points` (5), since there may not be another soon. Remote roles never count, as they compete with the whole country, and it waits until Pyrite has watched boards for `RARE_WATCHED_DAYS` (30), long enough to know.
+- **Outside your area** (`signals.elsewhere()`): a job kept for an industry you'd move for loses `elsewhere_penalty` (30), until Claude calls it a strong fit. A job you added never loses it.
+- **Turned down here before** ([`outcomes.py`](../tools/pyrite/outcomes.py) `employer()`): an employer that turned you down before any interview in `turned_down_days` (180) costs its other openings `turned_down_penalty` (10) per rejection, two at most, since "a third says little the second didn't". A rejection after an interview means the resume worked, so it doesn't count, and nor does a ghosted application.
+
+## Skill age
+
+[`skillage.py`](../tools/pyrite/skillage.py) reads each "N years" in a posting and the skill it's about, and checks it against [`skill_ages.toml`](../tools/pyrite/skill_ages.toml), when each technology became usable by anyone, plus any research in `data/skill-ages.json`. More years than the skill has existed is impossible (`Ask.impossible`): "8+ years building AI agents". It moves no points, but changes how the ask is read: it shows as **Asks the impossible** rather than your gap, a "check before applying" line that only restates it moves off **Before you apply** (`only_restates()`), and Claude is told the age of each skill under `YOUNG_YEARS` (15) when it judges and tailors. Dates are the earliest fair ones and nothing is rounded in the posting's favour, so only a plainly impossible ask is called one.
+
+## Dealbreakers
+
+[`dealbreakers.py`](../tools/pyrite/dealbreakers.py) `check()` runs on a job already ranked, since some rules read what ranking worked out: age, the ghost mark, the top of the pay range, flags. A job with a dealbreaker isn't judged, tailored or offered as a new listing unless you pick it. It's never dropped, and its score doesn't change. The docstring's reason: it stays in Prospects marked **Dealbreaker** with why, "so a rule that catches too much is easy to see and to undo". The same `check()` drives the Settings preview of what a change would hold back (`preview()`).
+
+## What Claude adds
+
+Everything above is plain code: the same posting and settings give the same answer. Claude comes in after it. [`pipeline.py`](../tools/pyrite/pipeline.py) `queue()` leaves out postings past a firm deadline, too low to bother, or with a dealbreaker, unless you picked them, sorts the rest by your picks, then deadlines within `decide_days`, then priority, and takes `triage_per_day`. Claude judges each against `facts.md` and `run-notes.md` ([`triage.md`](../tools/pyrite/triage.md)) and answers strong, good, stretch or skip, with one sentence.
+
+It's also given Pyrite's markings, worded by the code rather than the board ([`daily.py`](../tools/pyrite/daily.py) `markings()`): the ghost mark, scam signs, pay, rarity, distance, skill ages, and the gaps named by recent applications that were turned down. Weighing a posting against those gaps is left to Claude because, as `outcomes.py` says, it "is a judgment of what it means": with a handful of rejections, the words they share most are boilerplate.
+
+The verdict's reach is narrow. Skip passes the job; anything else moves it to Being tailored; strong lifts the outside-your-area penalty; and `tailor_line()` writes your picks first, then deadlines within `decide_days`, then strong before good, then by priority, leaving stretch fits and anything under `tailor_min_score` until picked. The verdict never changes the score, so the code's floor holds whatever Claude thinks. [How Claude runs work](inside-claude-runs.md) and [What the daily run judges and tailors](schedule.md#what-the-daily-run-judges-and-tailors) have the rest.
+
+## When scores are worked out again
+
+A stored score goes stale when the scoring code changes or the settings it reads change. The `meta` table records both, and `discover.rescore_if_outdated()` checks them at the start of every pan, before any board is read, so a prospect it drops is already among the rejected ones the boards' listings skip.
+
+- **`score.VERSION`** (5 now) is raised by any change to what `evaluate()`, `quality.rejection()` or `gate()` returns for a stored posting. Changes to `freshness()`, `promotion()` and signals don't need it, since they're worked out on every load. It came from #27: an update's scoring fixes reached old postings only after a manual `pyrite rescore`, nothing said one was due, and in one workspace a later rescore dropped 2 of 69 prospects.
+- **`settings_key()`** fingerprints the settings `evaluate()` reads: places, tracks, `[scoring]`, the industries that let a track or place through, and `min_score`. `[freshness]`, city points and dealbreakers aren't in it, so changing them drops nothing.
+
+`rescore()` then scores every prospect still new from a board again. One that still passes gets its new score and reasons. One that doesn't is dropped and remembered as rejected, unless you've acted on it (`acted_on()`: a note, a pick, a verdict, a status of your own), so its history stays. Postings you added are rescored and never dropped; jobs past new keep the score they were decided on. Two things are left alone on purpose: a prospect that fails only for a town that can't be measured while the Census list of places is missing, since by name alone a nearby town would be dropped; and the deadline gate, since a rescore mustn't drop a job for a date, so the sweep passes on those instead and their record stays.
+
+A dropped prospect can't be brought back and the database can't be regenerated, so a pan's rescore that would drop any first copies `data/pyrite.db` into `data/backups/`, or waits for the next pan if it can't. **Rescore now** on the Profile tab backs up first too, and is refused while a run is going, since it could drop a prospect the run is working on (#104). Its preview uses the same `discover.judge()`, so what it shows is what happens. Postings dropped before a settings change are re-read by the next pan through `_let_in_again()`.
+
+## A worked example
+
+One fictional posting, scored with the example workspace's `search.toml` on December 13, 2026. Globex Automation posts **Senior Firmware Engineer, Motion Control** in **Sunnydale, WI** on December 9. It asks for embedded firmware in C++ for the motion control boards in a robot arm, PID loops, sensor and actuator bring-up, simulation tests in Python, cross-functional work, "5+ years of embedded C++ experience" and "5+ years with the Matter protocol", and says "The base salary range for this role is $120,000 - $140,000 per year."
+
+**Title and place.** No `exclude_titles` word matches. "Senior" is `level_mid`. The first matching track is "Embedded, controls and simulation", which needs a senior word and has one. "Sunnydale, WI" matches `, WI\b` under `local_exact`: local.
+
+**Score.**
+
+```text
+Embedded, controls and simulation title +25
+seniority +5
+local +15
+skills +40: embedded, firmware, simulation, pid, c++, python, robot, motion control
+= 85
+```
+
+The ten keywords found add up to 41 (sensor and cross-functional too, since the reason names only the first eight), and the cap holds them to 40. No flag matches. 85 clears `min_score` (40) and `tailor_min_score` (55), and with no scam's tells or deadline it's stored.
+
+**Priority.** Suppose Pyrite has watched boards for 60 days, has seen five other senior postings in the track with middles of $150k, $160k, $170k, $175k and $190k, and no other local one in 90 days.
+
+```text
+Score 85
+Posted 4 days ago +20
+Preferred city Sunnydale +10
+Pay $120k-$140k -5
+Rare near you, no other Embedded, controls and simulation roles near you in 90 days +5
+= priority 115
+```
+
+The middle, $130k, is 76% of the $170k median, under 80%: **Pays under the going rate**. The top, $140k, isn't under 75% of $170k, so it isn't too low to bother and will be judged. Robotics, a preferred industry, adds nothing: "robot" appears once, under `mentions_needed`. It's **New**.
+
+**Marks.** The table dates Matter from October 2022, about 4.2 years back, so "5+ years" is **Asks the impossible**, and Claude is told so. "4+ years" would have passed. C++ isn't in the table, so its ask is left alone.
+
+**As a ghost.** Had it been first posted on September 1 and since reposted once and re-dated once, the score would still be 85, but the priority before the signals would fall to 50: `Posted 103 days ago -20`, `Reposted 1, re-dated 1 -25`, the city's +10. It would be marked **Possible ghost: listed for 103 days, reposted or re-dated 2 times** and stay on your list, and Claude would be told it's grounds for doubt, not a skip on its own. With `older_than_days = 45` under `[dealbreakers]`, it would be held back from the run and still visible in Prospects.
+
+## What doesn't touch the order
+
+[`market.py`](../tools/pyrite/market.py), [`outlook.py`](../tools/pyrite/outlook.py), [`culture.py`](../tools/pyrite/culture.py) and [`coverage.py`](../tools/pyrite/coverage.py) serve the Industries tab, employer research and coverage by role, and move nothing.

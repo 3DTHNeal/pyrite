@@ -1,0 +1,153 @@
+# How postings are found
+
+[All of the guide](README.md) · [How it works](how-it-works.md)
+
+Every morning Pyrite reads the job boards of the companies you watch, keeps the postings that fit your search, and notices which are new, which came back and which came down. No model takes part: it's plain code in [`discover.py`](../tools/pyrite/discover.py), reading boards through [`sources.py`](../tools/pyrite/sources.py) and the web through [`net.py`](../tools/pyrite/net.py). How a kept posting is scored and ordered is in [How postings are ranked](inside-ranking.md), and [Finding and ranking postings](prospects.md) has the settings.
+
+## The morning pan, step by step
+
+The pan is `pyrite sweep`, started at 05:15 by default ([Scheduling and Claude runs](schedule.md)): [`discover.py`](../tools/pyrite/discover.py) `run()`, then the mail check. Inside `run()` the order is fixed:
+
+1. **Check the patterns** in `search.toml` (`check_patterns()`). One that can't be read would fail every posting, so the pan stops before reading any board.
+2. **Fetch the Census list of places** if home and `radius_miles` are set and it isn't here yet (`nearby.ensure_for()`), so places can be measured before anything is judged.
+3. **Undo what an earlier pan couldn't know.** Postings left out while that list was missing, or that changed settings may now let in, are forgotten so this pan reads them again (`_places_measured()`, `_let_in_again()`). Prospects are rescored if the scoring code or your settings changed, with a backup first if any would be dropped (`rescore_if_outdated()`).
+4. **Read every watched board**, three at a time, saving each as it finishes.
+5. **Take in the reposts** that had to wait until every board was read (`_take_in_deferred()`).
+6. **Mark what came down**, board by board (`_close_missing()`).
+7. **Settle the consequences**: a sent application whose posting has been down `ghost_after_down_days` (14 unless set) with nothing heard becomes ghosted (`settle_gone()`), and a job not yet sent whose firm deadline has passed is passed on (`settle_expired()`).
+
+Each pan is a row in `runs`, with its counts. Step 4 uses only three workers because, the code's comment says, heavier loads caused DNS failures across whole sources. A board not reached within `max_minutes` (45 unless the command says otherwise) fails with "Not reached before the pan's time limit." A pan that's stopped or crashes still closes its row, marked partial, and only a full pan counts as a fresh look at the boards (`last_full_sweep()`).
+
+Then [`tasks.py`](../tools/pyrite/tasks.py) `_sweep()` checks mail ([How reply detection works](inside-mail.md)), where trouble never fails the pan. The 07:00 Claude run waits for a pan that's going, so it judges this morning's postings ([How Claude runs work](inside-claude-runs.md)).
+
+## Which boards are read, and how
+
+You watch a company under `[watch.<kind>]` in `search.toml`, or by pasting its careers page into [Companies to watch](profile.md#companies-to-watch). Every board but Workday is read from a feed it publishes for anyone. The module's rule is "No logins, and no scraping of sites that forbid it."
+
+| Board | What Pyrite reads | Shape |
+|---|---|---|
+| Greenhouse | The board API's job list | Light list, then a call per candidate for its description |
+| Lever | The postings API (or its EU one) | Everything in one answer |
+| Ashby | The posting API, with pay | Everything in one answer |
+| SmartRecruiters | The Posting API, 100 a page | Light list, paged, then a call per candidate |
+| Recruitee | The careers site's offers API | Everything in one answer |
+| Personio | The careers site's XML feed | Everything in one answer |
+| Teamtailor | The careers site's RSS feed | Everything, a page at a time |
+| Workable | The listing its careers widget reads | Everything in one answer |
+| Workday | The JSON endpoint its own careers pages call | Search results, then a call per candidate |
+
+Each adapter turns its board's answer into the same `Posting`. Some details carry decisions:
+
+- **Light lists save the slow part.** The module was written for a slow connection, so from a light list a description is fetched only for a posting whose title and place could pass (`_is_candidate()`).
+- **Workday is searched, not listed.** Pyrite runs each search under `[workday] queries`, 20 results a page for up to `max_pages` (2 unless set, 1 to 10). A search never shows everything, so each pan also asks Workday directly about every tracked posting its search left out (`_probe_workday()`): a 404, a 410 or an answer without the posting means gone, and anything else leaves the job as it was.
+- **A board read short says so.** SmartRecruiters and Teamtailor are read for at most `MAX_PAGES` (20) pages, Teamtailor stopping sooner once a page brings nothing new. A listing cut off before the end, and every Workday listing, is marked incomplete, so a posting it didn't reach isn't taken as closed.
+- **The board's own flags are used where they're reliable.** Unlisted Ashby postings and unpublished Recruitee offers are skipped. Ashby's `isRemote` is true on hybrid roles too, so its `workplaceType` decides. A posting with no id is passed over, since a pan couldn't follow it from one check to the next.
+- **XML that declares things is refused.** `_xml()` refuses, unread, a Personio or Teamtailor feed that declares a document type or its own entities: a few lines of entities can expand to gigabytes.
+
+**Check by hand** (`[[manual_check]]`) is for an employer with no public feed, or a site whose terms forbid automated collection: the Sources tab lists it as a reminder. A pasted address is turned into a board by `board_from_url()` from the address alone, fetching nothing. Any other host is refused with a note to paste where a job's Apply button goes or add it under Check by hand, including a Workday site on a company's own domain, since only Workday's own hosts say which tenant and server a site is on.
+
+**Board keys can't point anywhere else.** A key goes into its feed's address, so `board_problem()` allows only characters that can't end a path segment or name another host. Every pan checks it again, except for Greenhouse, Lever and Ashby keys, which the code's comment says were never checked before, and a watchlist that works shouldn't start failing.
+
+## What every download is held to
+
+Every request, to a board, the Census Bureau or a link you paste, goes through [`net.py`](../tools/pyrite/net.py) `fetch()`:
+
+- **Only `http` and `https`**, with a host. Anything else raises `NotWeb` before a byte is sent.
+- **A size limit from the caller**, past which it raises `TooLarge`: 50 MB for a board (`MAX_FEED_BYTES`), 100 MB for a public data file (`MAX_DATA_FILE`), 3 MB for a pasted page ([`link.py`](../tools/pyrite/link.py) `MAX_BYTES`). A gzip answer is unzipped only up to the same limit, refused as soon as it passes it (`_gunzip()`).
+- **Timeouts per read**: 60 seconds for a board, so a slow but steady download still finishes, and 20 for a pasted link, since someone is waiting on the dialog.
+
+A link someone typed or pasted gets one more rule, `public_only`: every address the name gives is checked at the moment of connecting, and the socket goes to the one that passed, so a name that answers public to one lookup and this computer to the next (DNS rebinding) never reaches this computer. Redirects are held to the same rule. Through an HTTP proxy, which looks the name up itself, only a check before connecting applies.
+
+Board reads retry up to three times, 2, 4 and 6 seconds apart, on a 429, 500, 502, 503 or 504 or a dropped connection (`sources._request_bytes()`), never on `TooLarge`, since asking again would only read it again.
+
+## Posting text is hostile
+
+Some postings try to instruct the AI tools that screen candidates. The first defence is here: text a reader wouldn't see is removed before it's stored, so it never reaches Claude. The rest is in [How Claude runs work](inside-claude-runs.md).
+
+[`sources.py`](../tools/pyrite/sources.py) `html_to_text()` keeps only visible text. Its parser drops an element and everything in it when it's a `script`, `style`, `noscript`, `template` or `head`; marked `hidden` or `aria-hidden="true"`; an old `<font color="white">`; or styled to vanish. Styles are judged with whitespace and CSS comments taken out first, so `display:/**/none` counts. Vanishing covers `display:none`, `visibility:hidden`, clipping, pushing off the page, a zero-size box, scaling to zero, a font or opacity too small to read (`TINY_FONT`, `FAINT_OPACITY`), and text the color of its own background. Ordinary small print, 0.9em or opacity 0.5, stays.
+
+Then `strip_invisible()` removes every Unicode format character: zero-width spaces and joiners, direction overrides, and the tag block, which can spell out a whole instruction no reader sees. `Posting` does the same to the title, company, location, workplace, link and pay, since those go into Claude's prompts too.
+
+Only Greenhouse, which sends its HTML escaped, is unescaped before parsing: unescaping real HTML would turn text such as `&lt;/div&gt;` into a tag and let hidden text out of its element. Where a board sends HTML and plain text, as Lever and Ashby do, the HTML is read first, because only there can hidden text be told apart.
+
+Nothing in a posting is ever followed as an instruction. What Pyrite reads from its words, such as pay or a closing date, is read by fixed patterns, and the most that can do is reorder a job, leave it out or pass on it.
+
+## One job, however many listings
+
+The same job often appears once per city or comes back under a new id, lightly edited. Pyrite keeps one row in `jobs` per job and one in `listings` per board listing, and `_ingest()` decides where a new listing goes:
+
+1. **Filtered out?** It's scored (`score.evaluate()`), checked for not being an opening, such as a "talent community" or a scam ([`quality.py`](../tools/pyrite/quality.py)), and for a firm deadline already past (`gate()`). One that fails goes into `rejected` with its reason, and later pans skip it unread.
+2. **An exact twin**: the same fingerprint, `dedupe_key()`, a hash of company, title and the description's first 600 characters. Many employers open every posting with the same paragraph about themselves, so the rest must agree too: `_same_text()` wants 85% of the words in common (`NEAR_TWIN_OVERLAP`).
+3. **A Workday requisition twin**: the same requisition id in the link and at least half the title words shared. A Workday repost often returns rewritten under the old id with `-1` added, which the text can't catch.
+4. **A near twin**: same company, the same title once short forms are spelled out (`TITLE_WORDS`: "Sr. Firmware Engr" is "Senior Firmware Engineer"), 85% of the words shared, and only against a job that isn't still listed, since two live postings may be two openings.
+5. **Otherwise a new job**, logged `found`.
+
+A twin is either the same job listed again or a repost, and `_still_listed()` decides by asking whether the earlier listing is up: seen by this pan, or on a watched board this pan couldn't read, it's up; marked down, or on a board you've stopped watching, it isn't; on a board this pan hasn't saved yet, it's unknown. Boards finish in whatever order the network allows, so possible reposts wait until every board is read and are then taken in in the watch list's order, and the same boards always tell the same story. A board's first pan is a baseline: twins there are one job listed twice, never reposts.
+
+**A repost can't look new.** The job follows its newest listing, so "posting down" means the live one, but `first_posted_at` keeps the earliest date on record, and age and the **New** tag count from it ([How postings are ranked](inside-ranking.md#priority-age-reposts-and-preferences)).
+
+**Re-dates**, a posted date that jumps forward by more than `redate_tolerance_days` (`_note_redates()`), are counted only on boards whose date is the day a listing was published (`REDATED_BOARDS`, and Workday). Lever and Personio give the day it was created, which never moves, and Greenhouse falls back to the day it was last edited.
+
+**Postings you add** go through [`postings.py`](../tools/pyrite/postings.py), which never adds the same link twice whatever tracking it picked up (#365). When a board lists one later, `_attach_to_existing()` links it to the board's listing in the same town (`nearby.same_town()`), so the same title elsewhere stays a job of its own.
+
+## When a posting comes down
+
+`_close_missing()` runs per board after every board is saved, so a job still listed on another board isn't touched. For the rest of a board's active jobs that this pan didn't see:
+
+- **A board that failed closes nothing.**
+- **A complete listing that's empty closes nothing.** An empty feed is more likely an outage or a moved board than every job closing at once.
+- **A complete listing with postings in it** closes every active job it no longer lists.
+- **An incomplete listing** closes only what the board confirmed is gone.
+
+Closing sets `posting_closed_at`, and a prospect or a draft in progress moves to Closed. A job you've applied to keeps its status until `settle_gone()` marks it ghosted. When a closed listing reappears, `_mark_seen()` puts the job back where it stood, undoing a ghosting the pan set but not a job you closed yourself, and counts a repost only if it was gone `came_back_after_days` or more; a shorter gap was probably a board hiccup.
+
+## A dead board shows as failing
+
+Each board's result goes into `source_status`: when it last ran and last worked, its last error, and how many postings it listed and your filters leave out. A failure in one board's fetch or save is recorded for that board alone, and the pan goes on. A description that couldn't be fetched isn't recorded as rejected, so the next pan tries again.
+
+The error is shown in plain words (`error_words()`): a 404 or 410 from a board that never answered most likely means a wrong address, and from one that did, that the company closed the board or moved its jobs (`gone_hint()`). Failing boards you still watch go into the daily run's briefing, so a broken board never looks like a quiet day. This is the README's [Failing loudly beats going quiet](../README.md#decisions-worth-a-look).
+
+## Reading a place
+
+Places come in every shape: "Hybrid in Madison, WI", "US-WI-Madison", "Remote - US", "Kassel, DE". [`nearby.py`](../tools/pyrite/nearby.py) and [`score.py`](../tools/pyrite/score.py) read them with plain rules.
+
+**Towns and states.** `nearby.towns_and_states()` splits a location on `|`, `;` and " or ". In each place it reads Workday's "US-WI-Madison" directly, drops ZIP codes, "United States" and words such as remote, hybrid and metro area, and splits the rest on commas, slashes, brackets and a spaced dash, so Winston-Salem keeps its hyphen. Then it pairs each state it finds, the last first, with the part before it, then the part after it, as in "Wisconsin - Madison". A state's abbreviation counts only in capitals, so "in" and "or" stay words. A town without its state gives nothing, since it could be any of several.
+
+**Miles from home.** With `home` and `radius_miles` set, places are measured against the Census Bureau's Gazetteer. `nearby.fetch()` asks for the newest year first (2025, 2024, then 2023), refuses a file with under 1,000 places, and keeps only each place's state, name and point in `data/places/`. Each place is indexed under the ways boards write it (`names()`), so "De Forest" finds "DeForest". Distance is great-circle (`miles()`), and the nearest place a posting names counts.
+
+Nothing about you is sent: everyone gets the same file. Until it's downloaded, your home town still counts by name (`at_home()`). Once it arrives, the postings left out for their place while it was missing that name a town and state are read again (`_places_measured()`), and a rescore meanwhile keeps a prospect it can't measure, since by name alone a town a few miles away would be dropped.
+
+**Local, remote, unknown or out.** `classify_location()` tries, in order: your `places` and patterns; within `radius_miles` of home; remote, when you accept remote roles, which is out only when every place it names is abroad or limited to another state ("San Francisco | Toronto" is open from San Francisco); no place, or "3 locations", unknown; anything else out, or unknown if you accept relocation. Your own `remote_home` and `remote_elsewhere` replace the built-in remote rules, which assume you're in the US. "Abroad" is `_foreign()`, a list of countries and cities, except that a foreign name with a US state after it is the American namesake, as Paris, Texas, unless the "state" is the country's own code: "Toronto, CA" is Canada, "Pune, IN" India.
+
+**Codes that are a state and a country.** DE is Delaware and Germany, and IN, IL, CO, AR and ID are both too. Which one a code means matters in two places: which way a posting writes its dates (below), and what a place you list under `[location]` matches. It doesn't change whether a posting is local, remote or out, which goes by the rules above. [`deadline.py`](../tools/pyrite/deadline.py) `state_or_country()` decides, in this order:
+
+1. A town Pyrite knows abroad (`_TOWNS_ABROAD`, such as Hamburg or Bengaluru, or a city `_foreign()` knows) names the country.
+2. A town the Census list has in that state names the state, and so does one that starts or ends with one, as "Chicago Loop", since the list has no neighbourhoods.
+3. A region's code before the country, as HH in "Hamburg, HH, DE", or pay in the country's money, euros for DE, names the country. Only after that does pay in US dollars name the state.
+4. Once the list is here, a town it doesn't have in that state is abroad.
+5. Otherwise nothing says, and the code is read as the state, as it always was.
+
+So a posting in "Kassel, DE" has its dates read the US way until something says otherwise: euro pay makes it Germany even beside a dollar figure, "US$90,000" with no euros keeps it Delaware, and once the list is downloaded, with no Kassel in Delaware, it's Germany. A place you list is read the same way with no posting to go on (`score.place_code()`), except that once the list has no such town in the state it matches both: dropping postings in a place you listed is worse than keeping a few from its namesake. **Where you'll work** says when it read yours as the state, and how to write the country (#404). For dates, SK, MH, MP, AS and PR, shared with places abroad, get the same care (`_shared_way()`), and "DE-HH-Hamburg" is read as "Hamburg, HH, DE".
+
+## Reading dates
+
+**When a posting went up.** Each adapter takes the board's date: Greenhouse's first-published (else last update), Lever's and Personio's creation dates, Workday's start date, and the others' published dates. Workday's search results, which re-dates are checked against, say "Posted 3 Days Ago", counted back from today, or "Posted 30+ Days Ago", which gives no date. `score.parse_date()` turns a timestamp into this computer's day: a posting published at 00:00 UTC on the 7th went up on the 6th in the Americas.
+
+**When it stops taking applications.** Boards have no closing-date field, so `deadline.in_posting()` reads the words. It finds a cue, such as "application deadline" or a "Deadline:" label starting a line, and reads the first date within 90 characters (`_CUE_REACH`), stopping at the sentence's end or at "filled", "posted", "start" or "begins", where the words turn to another date. Cues about submitting count only with an application, CV or résumé named, so "submit our 510(k) by June 30" isn't a closing date.
+
+A date with dots, 15.01.2027, is read day first. For slashes and dashes, `day_first()` asks the posting's place: the US, Canada and the Philippines write the month first, elsewhere the day, with shared codes read as above. A town written alone takes the country of your place it matches (#412). With no place to go on, euro or pound pay means day first, and otherwise it's the US way. A number over 12 settles it, and a date with no year is the one nearest today within 183 days.
+
+**Firm or a floor.** A date is firm unless worded as a floor, such as "at least until", "until the position is filled" or "priority consideration", or unless it's a bare "The deadline is..." not tied to applying, or a guessed year that has passed. A floor is shown but never drops a job. A deadline in `notes.md` wins over the posting's words, and one you set on the panel wins over both (`for_job()`). A new posting past its firm deadline isn't stored, a rescore never drops a job for a date, and the pan passes on a job not yet sent once its firm deadline has gone, only once, so **Undo pass** sticks. [Deadlines and what to check before applying](applying.md#deadlines-and-what-to-check-before-applying) shows what you see.
+
+## A worked example
+
+Alex Rivera watches Globex Automation's Greenhouse board, with home "Madison, WI" and `radius_miles = 25`.
+
+1. **The light list.** Globex lists 40 postings. One is "Sr. Firmware Engr" in "Hybrid - Fitchburg, WI": its title matches a role type and its place is local, so Pyrite fetches its description.
+2. **Cleaning.** A `<span style="display: none">` telling screening tools to rate the candidate highly is dropped with its contents, as is a zero-width space in the title.
+3. **Judging.** It scores above `min_score`, it's a real opening, and "accepted at least until January 15, 2027" is a floor. No twin exists, so it's a new job with Greenhouse's date as `first_posted_at`, and Alex sees it marked **New**.
+4. **A second city.** Next week the same text appears for Rockford, IL, which the example lists as local. It's an exact twin of a job that pan also saw listed, so a second listing, not a repost.
+5. **Down.** Three weeks later both are gone while 38 others remain. The listing is complete and not empty, so the job is marked down and moves to Closed.
+6. **Back.** Ten days later a new id appears with the same title and a few words changed. Once every board is read, it's a twin of a job no longer listed: a repost. The job follows the new listing and returns to Prospects with one repost against it, its age still counted from the first date, so it isn't **New** again.
+
+Had the feed come back empty on day 5, nothing would have closed, and had Greenhouse not answered, the board would have shown as failing.

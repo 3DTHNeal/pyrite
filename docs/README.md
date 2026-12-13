@@ -1,6 +1,6 @@
-# Running Pyrite
+# The guide
 
-How to set Pyrite up and use it day to day. The [project README](../README.md) says what Pyrite is and why it's built the way it is. Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
+How to set Pyrite up and use it day to day, and how each part of it works inside. The [project README](../README.md) says what Pyrite is and why it's built the way it is. The first three parts are about using it. [How it works](#how-it-works) explains the machinery: what happens at each step, where things are kept, and why. Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
 
 ## Getting started
 
@@ -30,6 +30,18 @@ How to set Pyrite up and use it day to day. The [project README](../README.md) s
 | [Looking after Pyrite](upkeep.md) | Stopping the dashboard, starting it at sign-in, backups and **Put back**, moving to another computer, taking your data out, uninstalling, and what to do when a run didn't happen or the dashboard won't open |
 | [Common commands](commands.md) | `sweep`, `run`, `discover`, `sources`, `rescore`, `queue`, `gaps`, `status` and `refresh`, their JSON output, and where every other command is covered |
 
-[Keeping an agent honest on hard data](technique.md) sets out the technique behind the assay as rules you could use on another agent, and shows how its catch rate is measured.
+## How it works
 
-[The resume playbook](resume-playbook.md) has the evidence behind how the documents are shaped and written, and what each application system does with an upload.
+| Page | What's in it |
+|---|---|
+| [How it works](how-it-works.md) | Where to start: the idea the pages share and what each one covers |
+| [How Pyrite fits together](inside-architecture.md) | Your workspace and the database, the layers of the code, what is plain code and what is Claude, and one posting's life from board to sent |
+| [How postings are found](inside-discovery.md) | Reading each kind of board, limits on every fetch, hidden text, reposts, closed postings, and reading places and dates |
+| [How postings are ranked](inside-ranking.md) | The filter score and the priority, what drops a posting and what moves it, ghost jobs, pay, skill age and rescoring |
+| [How the fact check works](inside-fact-check.md) | The life of one check, the fact bank, each family of checks and why, confirming a flagged line, the seal and the catch rate |
+| [How Claude runs work](inside-claude-runs.md) | What each Claude run may touch, the daily run step by step, fencing a posting, retries, locking and cost |
+| [How applications are tracked](inside-tracking.md) | Stages, what **I applied** freezes, applying to the same job twice, interviews, offers and the work search log |
+| [How reply detection works](inside-mail.md) | IMAP and Gmail, what is read and kept, matching a message to a job, and the scam rules |
+| [How the dashboard is built and guarded](inside-dashboard.md) | The server, each guard and the threat behind it, the key, the to-do list, saving settings and confirmation codes |
+| [Keeping an agent honest on hard data](technique.md) | The technique behind the assay as rules you could use on another agent, and how its catch rate is measured |
+| [The resume playbook](resume-playbook.md) | The evidence behind how the documents are shaped and written, and what each application system does with an upload |

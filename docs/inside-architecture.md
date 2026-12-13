@@ -1,0 +1,156 @@
+# How Pyrite fits together
+
+[All of the guide](README.md) · [How it works](how-it-works.md)
+
+Pyrite is a few dozen Python modules, one SQLite database and a folder of text files. This page is the map: where your data lives, what the database holds, how the modules are layered, which steps are plain code and which are Claude's, and how one posting travels from a job board to an application you send. It ends with the rule that Pyrite advises but never acts for you, and with how the tests are kept off a real job search.
+
+## Two folders: the code and your workspace
+
+The repository holds code and a fictional example. Your profile, applications and database live in a second folder, the workspace, outside it. The split exists because the repository is public, and a `.gitignore` wasn't enough: the first version of the code had personal details in its tests, its config and the dashboard's text. With the data elsewhere, there's nothing personal in the repository for `git add` to pick up.
+
+[`store.py`](../tools/pyrite/store.py) `find_workspace()` decides which folder is the workspace, once, as the module loads. It looks in this order:
+
+1. `PYRITE_HOME`, if it's set. It's made whole once found, for every process this one starts, since the dashboard's workers start in the code folder, where a relative path would name some other folder.
+2. `.pyrite-home`, a one-line file in the code folder that git ignores.
+3. Neither: the fictional example in `example/`.
+
+A workspace that's named but wrong stops Pyrite with a message rather than carrying on. `_not_a_workspace()` refuses a folder that doesn't exist, one inside the code repository (where its database could be committed and published), and one with neither `profile/search.toml` nor `data/pyrite.db`. That last case matters most: used as it is, the first command would start an empty database there, and an empty database looks exactly like a lost one. Only `init` and help get past a missing workspace, since `init` is how one gets made.
+
+Falling back to `example/` is what lets `pyrite demo` and a fresh clone work with nothing set up. It's also a risk: a forgotten setting could write real documents into the public example. So [`cli.py`](../tools/pyrite/cli.py) `main()` refuses every command in `NEEDS_WORKSPACE` (`discover`, `sweep`, `run`, `finish`, `status`, `backup` and the others that work on a workspace) while `store.IS_EXAMPLE` is true, and says how to make a workspace instead. The only exception is `serve` and `open` when nothing names a workspace at all, so the dashboard can open on making one. The demo is the one command that writes there: it points `PYRITE_HOME` at `example/` on purpose and fills `example/data/pyrite.db` with a fictional search, and git ignores `example/data/`.
+
+`pyrite where` prints the folder in use, alone on stdout so a script can read it, and in the example adds a line on stderr saying no workspace is set. [`workspace.py`](../tools/pyrite/workspace.py) `create()` is what `init` runs, and it refuses a folder inside the repository for the same reason. [Setting up](setup.md) has the pointer file's details and `init`'s options.
+
+## What lives in the workspace
+
+```text
+my-job-search/
+  profile/         what's true of you and what to look for: facts.md, approved-terms.txt, resume.md,
+                   cover-letter.md, run-notes.md, search.toml, and optionally seed.toml and workday-paste.md
+  applications/    one folder per job: posting.md, the drafts, notes.md, the built documents, and sent/
+  data/pyrite.db   everything Pyrite tracks
+  data/backups/    copies of the database
+```
+
+The profile is written by you and read by everything. `search.toml` is the settings file, and `facts.md` is the fact bank every draft is checked against, with the master resume, letter and `approved-terms.txt` beside it. [Your profile and facts](profile.md) covers each file.
+
+An application folder is made the first time a job needs one, by [`pipeline.py`](../tools/pyrite/pipeline.py) `ensure_folder()`. Its name is the month, up to three words of the company and up to six of the title, such as `applications/2026-11-acme-robotics-principal-robotics-software-engineer` for Acme Robotics, with `-2`, `-3` added if that's taken. It starts with `posting.md`, a copy of the posting, because postings vanish from boards and the drafts have to be read against what was asked.
+
+The database is the one file that can't be regenerated: each job's history, what passed the fact check and what you sent exist only there. That's why `init --git` keeps it in the workspace's repository on purpose, and why it has backups of its own.
+
+## The database
+
+[`store.py`](../tools/pyrite/store.py) holds the schema as one `SCHEMA` string and opens the database through `connect()`, which turns on WAL mode and foreign keys, waits up to `BUSY_SECONDS` (30) for another process's write, and refuses up front a file it can't write to, rather than failing halfway through a command. Pages that only show data use `reader()`, which opens it read-only and so never waits on a run that's writing.
+
+### The tables
+
+| Table | What it holds |
+|---|---|
+| `jobs` | One row per job: what the board supplied, its score and reasons, Claude's verdict (`fit`, `fit_reason`), its `status`, its application folder, the last fact check result, and the dates it reached each stage |
+| `events` | Each job's timeline: every status change, note, possible reply and outreach, with when |
+| `listings` | Every board listing of a job. One opening can be listed on several boards or in several places, and each listing points at the one job |
+| `rejected` | Postings the filters left out, with the reason, so the next pan skips them and the Profile tab can say what a change would let in. `discover --fresh` empties it |
+| `source_status` | Each board's last read: when, whether it worked, the error if not, how many postings. The mail check reports here too |
+| `runs` | Each pan, with its counts |
+| `briefings` | The field report each daily run leaves |
+| `claude_runs` | Every Claude Code run Pyrite started, failures included: time, tokens and estimated cost |
+| `tasks` | Runs started from a button or the command line, with their progress, so the dashboard can show them |
+| `mail_alerts`, `reply_mail` | Scam warnings, and what a possible reply looked like |
+| `work_search`, `work_search_off` | Work search activities you logged, and ones you took off the record |
+| `rounds`, `people` | Interview rounds and the people on a job |
+| `meta` | Small values: which scoring version the prospects have, the settings they were scored with, the highest number a removed job had |
+
+The status list is in `STATUSES`, from `new` through `accepted` and the closed ones, and `set_status()` is the one function that moves a job, stamping the dates it reaches (`ready_at`, `applied_at`, `response_at` and so on) and logging the move as an event. [How a job is tracked](inside-tracking.md) follows those stamps, Undo and the sent copies.
+
+### Schema changes
+
+There's no migration framework and no schema version number. Every `connect()` runs `SCHEMA`, whose `CREATE TABLE IF NOT EXISTS` makes any table that's missing, and then `_migrate()`, which reads each table's columns and adds what an older database lacks with `ALTER TABLE ... ADD COLUMN`. Two processes can open an old database at the same moment, such as a pan and the dashboard, so a "duplicate column" error is read as the other one having got there first. The one larger change, adding repost tracking and back-filling `listings` from what `jobs` already knew, runs inside `BEGIN IMMEDIATE` and checks again once it holds the lock. Fix-ups to old data, such as `_mark_cut_reasons()`, are written to find nothing the second time. So you can update Pyrite and keep your database: the first command after the update brings it up to date. Scoring is versioned separately, through `scoring_version` in `meta` (`_stamp_scoring()`), so a change to how postings are scored rescores the prospects on the next pan.
+
+### Why a job's number is never reused
+
+`jobs.id` is a plain `INTEGER PRIMARY KEY`, not `AUTOINCREMENT`, so SQLite would give the next job the number of one deleted from the top. Jobs do get deleted: a posting you added and then removed, or a prospect a rescore drops. But a job's number is named in places the database doesn't control: the work search record calls an application `applied-12`, and a link or a note can say job 12. A new job taking 12 would inherit all of that.
+
+So [`store.py`](../tools/pyrite/store.py) `forget_job()` records the highest number ever removed in `meta` as `removed_job_high`, and every insert into `jobs` takes its id from `NEW_JOB_ID`, an expression that picks one past both the highest id there is and that number. It's worked out inside the `INSERT` rather than read first and written after, so a pan and the dashboard adding a job at the same moment can't pick the same one. `test_tracking.py` holds both.
+
+### Backups
+
+[`backup.py`](../tools/pyrite/backup.py) copies the database into `data/backups/`. Three kinds are kept and counted apart, so none pushes out another: up to `KEEP` (10) you made, `KEEP_DAILY` (7) the pan makes when the newest copy is at least `DAILY_HOURS` (20) old, and `KEEP_AUTO` (10) Pyrite makes itself before a change it couldn't otherwise undo, such as a Put back. `make()` uses SQLite's own backup, which copies a consistent moment even while a run is writing, and refuses a copy that fails SQLite's quick check, since a damaged database copied every day would push out every good copy. `restore()` refuses while a run is going and copies the database as it stands first, so a restore can be undone. [Looking after Pyrite](upkeep.md) has the buttons.
+
+## The layers
+
+```text
+   tools/pyrite.py          the entry point
+          |
+   cli.py      server.py    two front ends: the command line and the dashboard
+       \        /
+      pipeline.py           the workflow both drive
+          |
+   discover, score, checks, daily, inbox, tracking, ...   the feature modules
+          |
+       store.py             the database and the workspace
+       net.py               the only way the code reads the web
+```
+
+[`cli.py`](../tools/pyrite/cli.py) parses arguments and prints, and [`server.py`](../tools/pyrite/server.py) serves the dashboard. The workflow lives in [`pipeline.py`](../tools/pyrite/pipeline.py), which has what a run works on next (`queue()`, `tailor_line()`), recording a verdict (`apply_triage()`), making a job's folder (`ensure_folder()`, `write_posting()`), and building and checking its documents (`finish_job()`). The command line and the dashboard call the same functions, so **Run Claude now** and `pyrite run`, or the check behind a button and `pyrite finish`, can't drift apart. Runs started from either go through [`tasks.py`](../tools/pyrite/tasks.py), one of each kind at a time, each in its own process.
+
+It wasn't always so. An adversarial review found that the server, the daily run, refresh and prep imported `finish_job`, `queue`, the tailoring line and the folder code from `cli.py`, so the dashboard depended on the command line and anything that loaded the server loaded argparse with it (issue #238). That code moved to `pipeline.py`, and adding a posting moved from `server.py` to [`postings.py`](../tools/pyrite/postings.py). [`test_layers.py`](../tools/tests/test_layers.py) now fails if any module in the package imports `cli` (the entry point, `__main__.py`, aside), or if any but `cli.py` and `launch.py` imports `server`. The same review raised issue #239 against `server.py` itself, which still holds the dashboard's read model and some job actions beside its transport and routing. That issue is open, so the server is thinner than it was but not yet the transport-only layer #239 asks for.
+
+### One door to the web
+
+[`net.py`](../tools/pyrite/net.py) `fetch()` is the only way Pyrite's code downloads anything: board feeds in [`sources.py`](../tools/pyrite/sources.py), a link you paste in [`link.py`](../tools/pyrite/link.py), and the official data files the pay and distance features read. It came out of the same review. Five modules each had their own copy of urlopen-and-unzip (#243), none limited what a gzip answer unzipped to (#232), and the link reader's check against private addresses could be beaten by DNS rebinding (#233). So `fetch()` holds three rules for every caller: nothing is read past a limit the caller names, unzipped size included; every request carries the same `USER_AGENT`; and with `public_only`, for an address someone typed, the connection goes only to an address checked at the moment of connecting, with every redirect held to the same rule.
+
+`test_net.py`'s `OneWayToTheWeb` keeps it that way: it fails if any module but `net.py` calls `urlopen` or `build_opener` (`launch.py` may, to ask the dashboard on this computer whether it's up), unzips with `gzip` or `zlib`, or names a User-Agent of its own.
+
+## Plain code, and the calls left to Claude
+
+Everything that can be a rule is a rule. Rules are free to run, so the morning pan uses no Claude at all; they can be tested; and they give the same answer every time, which matters most for the fact check, since a model can't vouch for a model. Claude gets the steps that need reading and judgment.
+
+| Plain code | Claude |
+|---|---|
+| Reading the boards, stripping hidden text, filtering, scoring, spotting reposts and ghost jobs ([`discover.py`](../tools/pyrite/discover.py), [`score.py`](../tools/pyrite/score.py)) | Judging whether a posting fits: `strong`, `good`, `stretch` or `skip`, with a reason |
+| Choosing what a run works on, in what order, and how many ([`pipeline.py`](../tools/pyrite/pipeline.py) `queue()`) | Writing the tailored resume, letter and notes |
+| Recording verdicts, making folders, building `.docx` and `.pdf` files | Rewriting a draft you asked to refresh, a prep brief, answers to an application's questions |
+| The fact check, and every status change it makes ([`checks.py`](../tools/pyrite/checks.py) and the [assay](../tools/assay/)) | Research you ask for on the web: how an employer works, an industry's outlook, local taxes |
+| Matching mail to applications, flagging scam patterns ([`inbox.py`](../tools/pyrite/inbox.py), [`mail.py`](../tools/pyrite/mail.py)) | Copying recent mail out of Gmail, where the connector is used instead of IMAP |
+| The field report, written from what the run did | |
+
+The line is drawn by what each run can touch, not only by what it's asked. [`daily.py`](../tools/pyrite/daily.py) drives the daily run as code, and starts Claude through [`claude_code.py`](../tools/pyrite/claude_code.py) `command()`. A run that judges a posting gets no tools at all, so everything it needs is in its prompt. A run that writes an application can edit only that job's `resume.md`, `notes.md` and `cover-letter.md`, and can read nothing outside that job's folder. No run that reads a posting's text gets a shell or the web, and the research runs that do search the web get no shell and nothing that writes. Claude's reply is data too: `parse_verdict()` accepts exactly one verdict, so a posting that writes a fake verdict of its own leaves the job unjudged rather than shortlisted. [Inside a Claude run](inside-claude-runs.md) has the rest.
+
+## A posting's life
+
+Here is one posting, start to finish. Say Acme Robotics, a company Alex Rivera's `search.toml` watches, lists a Principal Robotics Software Engineer opening on its job board.
+
+1. **The pan reads the board.** At 05:15, `pyrite sweep` runs [`discover.py`](../tools/pyrite/discover.py) `run()`. It fetches Acme's feed through `net.py`, strips hidden text with `sources.py`, passes over listings it already has or rejected before, and filters and scores the rest with [`score.py`](../tools/pyrite/score.py) `evaluate()`. The opening clears `min_score` and becomes a `new` job. Had it fallen short, it would have gone into `rejected` with why. [How postings are found](inside-discovery.md) and [How postings are ranked](inside-ranking.md).
+2. **The pan checks mail and makes a backup.** The same sweep runs the inbox check and the daily database copy. Nothing about this posting yet.
+3. **The daily run picks it.** At 07:00, `pyrite run` asks `queue()` what to judge: your own picks first, then postings whose deadline is close, then the best by rank, up to `triage_per_day`. Postings that pay too little or trip one of your dealbreakers are held back.
+4. **Claude judges it.** `daily.judge()` sends the posting, fenced as untrusted, to a run with no tools. It answers `good`, with a reason. `apply_triage()` records that and moves the job to `shortlisted`. A `skip` would have moved it to `passed`.
+5. **Claude writes the draft.** `ensure_folder()` makes `applications/2026-11-acme-robotics-principal-robotics-software-engineer/` with `posting.md` in it, and a writing run drafts the resume, letter and notes there.
+6. **The assay decides.** `pipeline.finish_job()` checks the text first, so nothing confidential is ever built into a `.docx`, then builds the documents and checks again with page counts. A pass moves the job to `ready`. A block moves it to `needs_fix`, and the errors go back to Claude for another try, up to three in a run and `fix_attempts` (6 unless you set it) across runs. [How the fact check works](inside-fact-check.md).
+7. **You read it.** The dashboard shows it under Ready to send. You read the draft, change what you want (a change after it passed is flagged until it's checked again), and apply on Acme's own site. [How the dashboard works](inside-dashboard.md).
+8. **You say you applied.** **I applied** calls `set_status()` with `applied`, which stamps `applied_at`, sets a follow-up date, and has `freeze_sent()` copy the documents into the folder's `sent/`, read-only, with their fingerprints recorded. From then on `finish_job()` refuses to rebuild them: what Acme has is the record.
+9. **Mail comes back.** A later pan's inbox check finds a message from Acme's domain that matches the application. It logs a `reply_detected` event on the job's timeline, and the dashboard asks you about it. You confirm it, and the job moves to `responded`. [How reply detection works](inside-mail.md).
+10. **The posting comes down.** When a pan reads Acme's whole feed and the listing is gone, it sets `posting_closed_at` and logs that it's no longer listed. An empty feed never closes anything, since that's more likely an outage than every opening filling at once. [How a job is tracked](inside-tracking.md).
+
+## Monitor and advise: you act
+
+Pyrite reads, ranks, drafts, checks and reminds. It never applies, never sends anything to anyone, and never decides on your behalf what happened. That's a design rule, and it's enforced in code rather than left to instructions:
+
+- **Nothing submits an application.** [`fill.py`](../tools/pyrite/fill.py) makes a sheet you copy from, and [`workday.py`](../tools/pyrite/workday.py) types answers into a Workday form while you watch. Its `is_safe_button()` presses only a button that saves, continues or goes next, and refuses any whose label matches `COMMITS` (submit, apply, send, agree, accept, consent, sign and the like). There's no code path that submits.
+- **Nothing sends mail.** IMAP mailboxes are opened read-only, so nothing is even marked read, and the tests' fake server raises an error on any write. Through the Gmail connector, Claude gets two reading tools and nothing that writes.
+- **Mail never changes a status.** A possible reply is an event on the timeline, `reply_detected`, and a scam warning is a row in `mail_alerts` that never touches a job. Only your confirmation moves a job to `responded`, so a false match can't touch your response rate.
+- **Only the assay marks a draft ready.** `ready` and `needs_fix` are in `store.CHECKER_ONLY`, which neither `pyrite status` nor the dashboard's status buttons will set. `finish_job()` sets them from a verdict, and Reopen puts a job back to `ready` only when the assay's last verdict was a pass and nothing has changed since (`server.py` `_reopen_target()`).
+- **No Claude run can reach out.** None gets a shell or a tool that sends, and none that reads a posting's text gets the web. Even the instructions for running the daily routine in a Claude Code session of your own, [`daily_run.md`](../tools/pyrite/daily_run.md), open their hard rules with "Never apply, submit, email or contact anyone."
+
+The reason is responsibility. Your name goes on what's sent, so you read it and send it. A tool that acted for you would be acting on text from the internet, and some postings are written to instruct AI screening tools.
+
+## How the tests stay off your data
+
+Every test module imports [`tools/tests/support.py`](../tools/tests/support.py) before anything from `pyrite`. That order is the whole trick. `store.ROOT`, `DB_PATH` and `CONFIG_PATH` are worked out once, when `store.py` loads, so `support.py` copies `example/` (without its `data/`) into a temporary folder and sets `PYRITE_HOME` to the copy first. After that, every path in Pyrite points at the copy, whatever workspace the computer normally uses, and no test can read or change a real job search. A copy rather than `example/` itself, because the tests write, and writing into the example is exactly what the command line refuses.
+
+On top of that copy, `support.py`:
+
+- adds a few lines of the Census Bureau's place lists and makes the download refuse, so no test reaches the outside world for distances;
+- keeps the dashboard's key in a throwaway folder, and stands in for what would ask this computer's scheduler or Claude Code, or treat the copy as an unfinished workspace, keeping each original for its own tests;
+- gives each test in its `Base` class a fresh database in a temporary folder, through the same `store.connect()` the code uses;
+- fails the run if any file, socket or database is left open, and gives each test a time limit (`PYRITE_TEST_LIMIT`, 300 seconds unless set), past which every thread's stack is printed, so a hung test names itself.
+
+Other tests use fakes for the rest of the world: a local web server for `net.py` and a fake IMAP server that refuses writes. `test_assay_core.py` fails if the mirrored [`tools/assay`](../tools/assay/) package is edited here rather than upstream. CI runs the suite on Linux and Windows, and fails if coverage drops below the `fail_under` floor in `pyproject.toml` (86%).

@@ -1,6 +1,6 @@
 # Finding and ranking postings
 
-[All of the guide](README.md)
+[All of the guide](README.md) · Inside: [How postings are found](inside-discovery.md), [How postings are ranked](inside-ranking.md)
 
 Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
 

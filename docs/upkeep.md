@@ -1,6 +1,6 @@
 # Looking after Pyrite
 
-[All of the guide](README.md)
+[All of the guide](README.md) · Inside: [How the dashboard is built and guarded](inside-dashboard.md)
 
 Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv/bin/python`.
 
