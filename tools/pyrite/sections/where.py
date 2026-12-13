@@ -48,15 +48,37 @@ def _contact_place(facts: str, cfg: dict[str, Any]) -> str | None:
     return None if counted else town
 
 
+def _download_failed(loc: dict[str, Any]) -> bool:
+    """Whether a download of a list that home and the miles need was tried and failed: here, while the dashboard runs,
+    or by a check of the boards, which keeps the time it found the list missing until one is downloaded."""
+    zip_home = nearby.ZIP.fullmatch(str(loc.get("home") or "").strip()) is not None
+    if nearby.failed("place") or (zip_home and nearby.failed("zcta")):
+        return True
+    try:
+        conn = store.reader()
+    except sqlite3.Error:
+        return False
+    if conn is None:
+        return False
+    try:
+        with closing(conn):
+            return store.get_meta(conn, discover.PLACES_MISSING_SINCE) is not None
+    except sqlite3.Error:
+        return False
+
+
 def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
     """Where home is and the towns within the radius, as Where you'll work shows them, from the Census list if it's
     here. Nothing is downloaded for a view. `unmeasured` says home and the miles are both set but a list isn't here,
-    which means its download failed, since it's tried as soon as both are."""
+    and `failed` that a download was tried and failed. Miles copied by `pyrite init` or written by hand are set with
+    no download tried: the next check of the boards tries it."""
     if not str(loc.get("home") or "").strip():
         return None
     found = nearby.home(loc)
     if not found:
-        return {"found": False, "have_list": nearby.have("place"), "unmeasured": nearby.unmeasured(loc)}
+        unmeasured = nearby.unmeasured(loc)
+        return {"found": False, "have_list": nearby.have("place"), "unmeasured": unmeasured,
+                "failed": unmeasured and _download_failed(loc)}
     return {"found": True, "label": found["label"], "state": found["state"], "near": nearby.towns_near(loc)}
 
 
