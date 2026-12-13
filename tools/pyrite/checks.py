@@ -1686,8 +1686,9 @@ def _spans(words: _Words) -> list[Span]:
                 and not _bare(title[-1][0]).endswith("'s")):
             continue  # "the Battery Manager module"
         keys = [_title_word(word) for word, _ in title]
-        head = max(k for k in range(len(keys)) if _role_noun(keys, k, [word for word, _ in title]))
-        add([word for word, _ in title], title[0][1], end, head)
+        written = [word for word, _ in title]  # once, not once a word: a run of thousands of capitals (#432)
+        head = max(k for k in range(len(keys)) if _role_noun(keys, k, written))
+        add(written, title[0][1], end, head)
         first = bisect.bisect_right(words.starts, title[0][1]) - 1  # the word it starts in: "(VP" (#376)
         covered.update(range(first, bisect.bisect_left(words.starts, end)))
     for ranked in RANKED.finditer(text):

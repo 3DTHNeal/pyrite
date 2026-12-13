@@ -636,6 +636,20 @@ class TitleOwnership(unittest.TestCase):
             with self.subTest(unit(0), kind=kind):
                 assert_linear(self, read, 36_000)
 
+    def test_a_long_run_of_capitals_is_read_in_linear_time(self):
+        # #432: a line that's one run of capitalized words is read as one title, its head noun found once. Found once a
+        # word, 208,000 characters took 27 seconds.
+        company, title = LETTER_ROLE
+        for unit in ("Senior Firmware Engineer ", "Senior Physiotherapist ", "Board Member "):
+            def read(size: int, unit: str = unit) -> None:
+                line = unit * (size // len(unit))
+                checks.check_text(LETTER.replace("I would welcome", f"{line}I would welcome"), "letter", CFG, SOURCES,
+                                  company, title)
+                checks.prose_role_errors(line, CFG, None, company, title, SOURCES)
+
+            with self.subTest(unit):
+                assert_linear(self, read, 36_000)
+
 
 class RoleLines(unittest.TestCase):
     """A role printed as a heading, or as a line shaped like one, says who held what, where and when. Each has to be a
