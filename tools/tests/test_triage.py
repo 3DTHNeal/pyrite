@@ -402,6 +402,46 @@ class PostingDeadline(unittest.TestCase):
                              "Munich, Germany | Wilmington, Delaware | Felton, Delaware")
             self.assertEqual(deadline.written_out("Munich, DE | Wilmington, DE | Felton, DE", "€70.000", states=True),
                              "Munich, Germany | Wilmington, Delaware | Felton, Germany")
+            # A town Pyrite knows abroad that shares the code by a comma, as Munich does in "Munich or Kassel, DE", says
+            # the same, whatever the pay.
+            for text in ("", "Pay: $90,000."):
+                with self.subTest(text=text):
+                    self.assertTrue(deadline.day_first(text, "Munich or Kassel, DE"))
+                    self.assertEqual(deadline.written_out("Munich or Kassel, DE", text, states=True), "Munich or Kassel, Germany")
+            self.assertEqual(deadline.written_out("Wilmington or Felton, DE", "€70.000", states=True),
+                             "Wilmington or Felton, Delaware")
+
+    def test_only_a_figure_paid_in_a_currency_says_where(self):
+        # The pay is read from figures with a sign or code written with them, as pay.parse reads them, never from a word
+        # alone: NIS2 is an EU law, COP28 a climate summit and "LPA" a program's name. And a posting that pays in dollars
+        # isn't moved abroad by another currency it names without a figure.
+        closing = "The deadline is 12/01/2027."
+        day, month = "2027-01-12", "2027-12-01"
+        with mock.patch.object(deadline.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for place, text, want in (
+                    ("Remote - IL", "Salary $150,000. NIS2 and SOC 2 experience.", month),
+                    ("Mattoon, IL", "Experience with NIS2 and the NIS 2 directive.", month),
+                    ("Remote - CO", "Salary $150,000. We spoke at COP28.", month),
+                    ("Envigado, CO", "We spoke at COP 28 in Dubai.", month),
+                    ("Salem, IN", "Our LPA program pays $90,000.", month),
+                    ("Kassel, DE", "Benefits paid in EUR. Salary $120,000.", month),
+                    ("Kassel, DE", "We raised €40M. Salary $120,000.", month),
+                    ("Kassel, DE", "Salary A$150,000.", month),
+                    # A figure in the country's money says so, written either side of its sign or code.
+                    ("Salem, IN", "CTC 12 LPA.", day), ("Salem, IN", "₹ 18,00,000 per year.", day),
+                    ("Mattoon, IL", "NIS 30,000 a month.", day), ("Envigado, CO", "COP$ 9.000.000", day),
+                    ("Envigado, CO", "COL$9.000.000", day), ("Lanus, AR", "AR$ 900.000", day),
+                    ("Kassel, DE", "70.000 EUR brutto.", day),
+                    # Both: the first figure says which.
+                    ("Kassel, DE", "Gehalt: 60.000 € (about $65,000).", day),
+                    ("Kassel, DE", "Salary $120,000, or €110,000 if based in Europe.", month)):
+                with self.subTest(place=place, text=text):
+                    self.assertEqual(deadline.in_posting(f"{text} {closing}", place=place)[0], want)
+            # Dollars another US place could be paid in say nothing of the other, where euros still say Germany.
+            self.assertEqual(deadline.written_out("Austin, TX | Kassel, DE", "$150,000 in Austin, €90.000 in Kassel.",
+                                                  states=True), "Austin, TX | Kassel, Germany")
+            self.assertEqual(deadline.written_out("Remote - IL", "Salary $150,000. NIS2 and SOC 2 experience.", states=True),
+                             "Remote - Illinois")
 
     def test_a_us_place_the_census_list_doesnt_name_stays_month_first(self):
         # #390: the list has incorporated places, not neighbourhoods or business districts, so "Chicago Loop, IL" isn't

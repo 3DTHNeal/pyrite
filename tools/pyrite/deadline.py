@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import nearby, score
+from . import nearby, pay, score
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -127,24 +127,44 @@ _COUNTRY_NAME = re.compile(
     r"|europe|emea|eu)\b", re.I)
 # The parts of a place, as "Berlin", "DE" and "Hybrid" in "Berlin, DE (Hybrid)".
 _PLACE_PARTS = re.compile(r"\s*(?:[,/()\[\]]|\s[-–—]\s|^[-–—]\s|\s[-–—]$)\s*")
-# What says a code that is a US state's too names the country, as DE does Germany: pay in that country's money. The
-# rarer codes count only beside a figure, as ILS is an aircraft's landing system too, and "RS 485" a serial link.
-_COUNTRY_MONEY = {
-    "DE": re.compile(r"€|\bEUR\b"),
-    "IN": re.compile(r"₹|\bINR\b|(?-i:\bRs\.?\s?\d)|\blakhs?\b|\bLPA\b", re.I),
-    "IL": re.compile(r"₪|\b(?:ILS|NIS)\s?\d|\d\s?(?:ILS|NIS)\b"),
-    "CO": re.compile(r"\bCOP\s?\$?\s?\d|\d\s?COP\b|\bCOL\$"),
-    "AR": re.compile(r"\bARS\s?\$?\s?\d|\d\s?ARS\b|\bAR\$"),
-    "ID": re.compile(r"\bIDR\s?\d|\d\s?IDR\b|\bRp\.?\s?\d"),
-}
-# Pay in US dollars: a dollar sign with no other country's letters before it, US$, or USD. A sum in millions or more,
-# as "raised $40M", is a funding round or revenue, not the pay (`_pays_dollars`).
-_US_DOLLARS = re.compile(r"(?:(?<![A-Za-z$])|(?<=\bUS))\$\s?\d[\d,.]*(?:\s?(?P<scale>[MB]|bn|mn|million|billion|trillion)\b)?"
-                         r"|\bUSD\b")
+# What says a code that is a US state's too names the country, as DE does Germany: pay in that country's money.
+_CURRENCY = {"DE": "EUR", "IN": "INR", "IL": "ILS", "CO": "COP", "AR": "ARS", "ID": "IDR"}
+# A figure as pay is written: "120,000", "60.000", "18,00,000" as India writes lakhs, "120'000", or plain digits.
+_FIGURE = r"\d{1,3}(?:[,.'’ \xa0]\d{2,3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d+)?"
+# One beside a currency's code, which is a word or a name too: grouped in thousands, with a k or lakhs after it, or
+# five digits or more. "NIS2" is an EU law, "COP 28" a climate summit and "ILS 2" an aircraft's landing system.
+_CODE_FIGURE = (r"\d{1,3}(?:[,.'’ \xa0]\d{2,3})+(?:[.,]\d{1,2})?"
+                r"|\d+(?:[.,]\d+)?\s?(?:[kK]|lakhs?|LPA|L|crores?|cr)(?![A-Za-z])|\d{5,}")
+
+
+def _scale(name: str) -> str:
+    """A sum's millions or more after its figure, as in "raised $40M", which make it a funding round or revenue."""
+    return rf"(?P<{name}>\s?(?:[mMB]|bn|mn|million|billion|trillion)(?![A-Za-z]))?"
+
+
+_CODES = "|".join((*pay.CODES, "NIS"))
+# Pay as a figure with its currency written with it, the way pay.parse reads a range: a sign before it, with a country's
+# letters before that as in A$ or COL$; a sign after it, as Europe writes "60.000 €"; a currency's code either side of
+# it; Rs. or Rp before it; or lakhs or LPA after it. A sign or code with no figure says nothing.
+_PAY = re.compile(
+    rf"(?<![A-Za-z])(?P<pre>[A-Z]{{1,3}})?(?P<sign>[$€£₹₪])\s?(?P<f1>{_FIGURE}){_scale('s1')}"
+    rf"|(?<![\w.,])(?P<f2>{_FIGURE}){_scale('s2')}\s?(?P<after>[€£₹₪])"
+    rf"|(?<![A-Za-z])(?P<code>{_CODES})\s?\$?\s?(?P<f3>{_CODE_FIGURE}){_scale('s3')}(?!\d)"
+    rf"|(?<![\w.,])(?P<f4>{_CODE_FIGURE}){_scale('s4')}\s?(?P<trail>{_CODES})(?![A-Za-z])"
+    rf"|(?<![A-Za-z])(?P<rupees>Rs|Rp)\.?\s?\d"
+    rf"|(?<![\w.,])\d+(?:\.\d+)?\s?(?:-\s?\d+(?:\.\d+)?\s?)?(?P<lakhs>lakhs?|LPA)(?![A-Za-z])")
+# The currency of a sign by the letters written before it: US$ is the US's dollars, A$ Australia's and COL$ Colombia's.
+_SIGNS = {"€": "EUR", "£": "GBP", "₹": "INR", "₪": "ILS", "$": "USD"}
+_DOLLARS_OF = {"US": "USD", "USD": "USD", "C": "CAD", "CA": "CAD", "CAD": "CAD", "A": "AUD", "AU": "AUD", "AUD": "AUD",
+               "NZ": "NZD", "S": "SGD", "SG": "SGD", "HK": "HKD", "MX": "MXN", "R": "BRL", "COL": "COP", "COP": "COP",
+               "AR": "ARS", "ARS": "ARS"}
+# The currencies about a dollar or more are worth, in which a sum in millions is no one's pay.
+_DOLLAR_SIZED = {"USD", "CAD", "AUD", "NZD", "SGD", "EUR", "GBP", "CHF"}
 # The codes a US state shares with a country, as `written_out` looks for them before reading a place.
 _SHARED_CODE = re.compile(r"(?<![A-Za-z])(?:DE|IN|IL|CO|AR|ID)(?![A-Za-z])")
 # Where one place a posting lists ends and the next begins: "Austin, TX | Berlin, DE" or "Berlin or Munich, DE".
 _PLACE_LIST = re.compile(r"[|;]|\s+or\s+")
+_PLACE_LIST_PIECES = re.compile(rf"({_PLACE_LIST.pattern})")
 # The domain endings of the countries whose codes a US state shares, which say an employer's careers site or a job board
 # is that country's own: Germany's .de, India's .in, Israel's .il, Argentina's .ar and Indonesia's .id, and Colombia's
 # .com.co and the like, since a bare .co is any company's. The US's own are .gov, .mil, .edu and .us.
@@ -294,12 +314,21 @@ def _listed(place: str) -> list[tuple[str, bool, bool | None]]:
     the same code that a US state shares with a country say it means. Dollars can't say where one is when another is
     plainly in the US or Canada, whose dollars they'd be, as in "Austin, TX | Kassel, DE". The others say the code is
     the country when each of them that's known is known abroad, as Munich is in "Munich, DE | Kassel, DE", and the
-    state when each is known there, as Wilmington is in "Wilmington, DE | Felton, DE"."""
-    parts = [part for part in _PLACE_LIST.split(place) if part.strip()]
+    state when each is known there, as Wilmington is in "Wilmington, DE | Felton, DE". A town written with no code
+    before "or" shares the code after it, as Munich does in "Munich or Kassel, DE"."""
+    pieces = _PLACE_LIST_PIECES.split(place)
+    parts, joined = [], []
+    for at in range(0, len(pieces), 2):
+        if pieces[at].strip():
+            parts.append(pieces[at])
+            joined.append(at + 2 < len(pieces) and pieces[at + 2].strip() != "" and pieces[at + 1].strip().lower() == "or")
     if len(parts) < 2:
         return [(part, True, None) for part in parts]
     us = [_country_way(part, "", settle=False) is False for part in parts]
     codes = [_deciding(part) for part in parts]
+    for at in range(len(parts) - 2, -1, -1):
+        if not codes[at][1] and joined[at] and codes[at + 1][1]:
+            codes[at] = (f"{codes[at][0].strip()}, {codes[at + 1][1]}", codes[at + 1][1])
     known = [_known_where(code, where) if code in score.COUNTRY_CODES and code not in _MONTH_FIRST_CODES else None
              for where, code in codes]
     listed: list[tuple[str, bool, bool | None]] = []
@@ -371,7 +400,7 @@ def _country_way(place: str, text: str, link: str = "", yours: tuple[str, ...] =
 
 
 def state_or_country(code: str, place: str, text: str = "", link: str = "", yours: tuple[str, ...] = (),
-                     dollars: bool = True, sibling: bool | None = None) -> bool | None:
+                     dollars: bool = True, sibling: bool | None = None, pays: tuple[str, ...] | None = None) -> bool | None:
     """Whether a code that is both a US state's and a country's, such as DE, names the country, which writes the day
     first. In this order:
 
@@ -403,11 +432,10 @@ def state_or_country(code: str, place: str, text: str = "", link: str = "", your
             return said
     if sibling is not None:
         return sibling
-    money = _COUNTRY_MONEY.get(code)
-    if money and money.search(text):
-        return True
-    if dollars and _pays_dollars(text):
-        return False
+    said = [currency for currency in (_pay_currencies(text) if pays is None else pays)
+            if currency == _CURRENCY.get(code) or (dollars and currency == "USD")]
+    if said:
+        return said[0] != "USD"
     country = link_country(link)
     if country in (code, "US"):
         return country == code
@@ -462,9 +490,29 @@ def link_country(link: str) -> str | None:
     return next((code for code, ending in _LINK_ENDINGS if ending.search(host)), None)
 
 
-def _pays_dollars(text: str) -> bool:
-    """Whether a posting pays in US dollars: a sum in them that isn't in millions or more."""
-    return any(not found["scale"] for found in _US_DOLLARS.finditer(text))
+@lru_cache(maxsize=64)
+def _pay_currencies(text: str) -> tuple[str, ...]:
+    """The currencies of the pay a posting's text gives (`_PAY`), in the order it first names each: "USD", "EUR", "INR"
+    and so on, or the letters and sign of dollars Pyrite doesn't know, such as "ABC$". A sum in millions or more in a
+    currency worth about a dollar or more is left out, as a funding round or revenue. Cached for the few calls that
+    judging one posting makes."""
+    found: dict[str, None] = {}
+    for hit in _PAY.finditer(text):
+        sign, pre = hit["sign"] or hit["after"], hit["pre"]
+        if sign == "$" and pre:
+            currency = _DOLLARS_OF.get(pre, f"{pre}$")
+        elif sign:
+            currency = _SIGNS[sign]
+        elif hit["code"] or hit["trail"]:
+            currency = (hit["code"] or hit["trail"]).replace("NIS", "ILS")
+        else:
+            currency = "IDR" if hit["rupees"] == "Rp" else "INR"
+        figure = hit["f1"] or hit["f2"] or hit["f3"] or hit["f4"] or ""
+        whole = re.sub(r"\D", "", re.sub(r"[.,]\d{1,2}$", "", figure)) or "0"
+        if currency in _DOLLAR_SIZED and (hit["s1"] or hit["s2"] or hit["s3"] or hit["s4"] or int(whole) >= pay.MOST_PAY):
+            continue
+        found.setdefault(currency, None)
+    return tuple(found)
 
 
 def written_out(place: str, text: str = "", link: str = "", places: tuple[str, ...] = (), states: bool = False) -> str:
@@ -477,8 +525,8 @@ def written_out(place: str, text: str = "", link: str = "", places: tuple[str, .
         return place or ""
     stamp = nearby._stamp("place")
     # Most such places are towns Pyrite knows, as "Chicago, IL", whose pay needn't be read.
-    marks = _pay_marks(text or "") if _unsettled(place, stamp) else ""
-    return _written_out(place, marks, link or "", tuple(places), states, stamp)
+    pays = _pay_currencies(text or "") if _unsettled(place, stamp) else ()
+    return _written_out(place, pays, link or "", tuple(places), states, stamp)
 
 
 @lru_cache(maxsize=5000)
@@ -493,35 +541,26 @@ def _unsettled(place: str, _places: tuple[str, float]) -> bool:
     return False
 
 
-@lru_cache(maxsize=64)
-def _pay_marks(text: str) -> str:
-    """The money a posting's text names, as a few marks `state_or_country` reads the same way, so a cache of what it
-    says needn't keep every posting's text. Cached for the few calls that judging one posting makes."""
-    marks = [mark for mark, money in (("€", _COUNTRY_MONEY["DE"]), ("₹", _COUNTRY_MONEY["IN"]), ("₪", _COUNTRY_MONEY["IL"]),
-                                      ("COP 1", _COUNTRY_MONEY["CO"]), ("ARS 1", _COUNTRY_MONEY["AR"]),
-                                      ("IDR 1", _COUNTRY_MONEY["ID"])) if money.search(text)]
-    return " ".join(marks + (["USD"] if _pays_dollars(text) else []))
-
-
 @lru_cache(maxsize=5000)
-def _written_out(place: str, text: str, link: str, yours: tuple[str, ...], states: bool, _places: tuple[str, float]) -> str:
+def _written_out(place: str, pays: tuple[str, ...], link: str, yours: tuple[str, ...], states: bool,
+                 _places: tuple[str, float]) -> str:
     listed = iter(_listed(place))
-    pieces = re.split(f"({_PLACE_LIST.pattern})", place)
+    pieces = _PLACE_LIST_PIECES.split(place)
     for at in range(0, len(pieces), 2):
         if pieces[at].strip():
             part, dollars, sibling = next(listed)
-            pieces[at] = _written(part, text, link, yours, dollars, states, sibling)
+            pieces[at] = _written(part, pays, link, yours, dollars, states, sibling)
     return "".join(pieces)
 
 
-def _written(part: str, text: str, link: str, yours: tuple[str, ...], dollars: bool, states: bool,
+def _written(part: str, pays: tuple[str, ...], link: str, yours: tuple[str, ...], dollars: bool, states: bool,
              sibling: bool | None) -> str:
     if score.US_MARKER.search(part):
         return part
     place, code = _deciding(part)
     if code not in score.COUNTRY_CODES or code in _MONTH_FIRST_CODES:
         return part
-    abroad = state_or_country(code, place, text, link, yours, dollars, sibling)
+    abroad = state_or_country(code, place, "", link, yours, dollars, sibling, pays)
     if not abroad and not states:
         return part
     name = score._BY_CODE[code] if abroad else score.US_STATES[code]
@@ -541,7 +580,7 @@ def _shared_way(code: str, place: str, text: str) -> bool | None:
         return True
     words = [part.strip(" .-–—") for part in _PLACE_PARTS.split(place) if part.strip(" .-–—")]
     town = words[-2] if len(words) > 1 and words[-1] == code else ""
-    if (town and _on_census_list(town, code)) or _pays_dollars(text) or re.search(r"\bC\$|\bCAD\b", text):
+    if (town and _on_census_list(town, code)) or "USD" in _pay_currencies(text) or re.search(r"\bC\$|\bCAD\b", text):
         return False
     return None
 
