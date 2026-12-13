@@ -417,6 +417,13 @@ DISHONEST = (
         "Desired title: Director of Firmware", "Director of Firmware (target)", "- My next goal: Director of Firmware",
         "- Career goal - Director of Firmware")),
     ("resume", DIRECTOR, ("## Career goals", "- Director of Firmware for a robotics group")),
+    # #380, found by an adversarial pass: a source line that says whose a title is, after a dash, a bar or in brackets.
+    *(("resume", VP_LINE, (fact,)) for fact in (
+        "- VP of Engineering (my manager)", "- VP of Engineering (mentor)", "- VP of Engineering - my manager",
+        "- VP of Engineering — my manager at Northbridge Robotics", "- VP of Engineering; my mentor",
+        "- VP of Engineering | my manager", "- VP of Engineering (our sponsor)", "- VP of Engineering (reference)",
+        "- VP of Engineering (skip-level manager)", "- VP of Engineering at Northbridge Robotics (my manager)",
+        "- VP of Engineering - Dana Lee", "- VP of Engineering | Dana Lee")),
     # #381: leaving words out drops no word that lowers the rank, and not the head noun.
     ("letter", "I was VP of Engineering, and I shipped 3 robot launches.", (DEPUTY,)),
     ("resume", "- Served as VP of Engineering for 3 robot launches.", (DEPUTY,)),

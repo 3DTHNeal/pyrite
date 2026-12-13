@@ -2074,12 +2074,20 @@ def _runs_into_name(phrase: str, vocab: set[str] | frozenset[str]) -> bool:
 
 def _bracket_names(after: str, vocab: set[str] | frozenset[str], employers: frozenset[str]) -> bool:
     """Whether a bracket right after a title names someone: "(Dana Lee, 9 months)", not "(interim, 9 months)" or
-    "(Northbridge Robotics, 2022)" (#380)."""
-    if not after.lstrip().startswith(("(", "[")):
+    "(Northbridge Robotics, 2022)", or a name alone does after a dash, bar or colon: "VP of Engineering - Dana Lee"
+    (#380)."""
+    def named(token: str) -> bool:
+        return (token[:1].isupper() and not _dated(_bare(token)) and _title_word(token) not in vocab
+                and _bare(token) not in employers)
+
+    stripped = after.lstrip()
+    if stripped[:1] in ("-", "–", "—", "|", ":", ";"):
+        name = re.split(r"[,;:()\[\]|·•.]|\s[–—-]\s", stripped.lstrip("-–—|:; "), maxsplit=1)[0].split()
+        return 2 <= len(name) <= 3 and all(named(token) for token in name)
+    if not stripped.startswith(("(", "[")):
         return False
-    inside = re.split(r"[)\]]", after.lstrip()[1:], maxsplit=1)[0].split()
-    return any(token[:1].isupper() and not _dated(_bare(token)) and _title_word(token) not in vocab
-               and _bare(token) not in employers for token in inside)
+    inside = re.split(r"[)\]]", stripped[1:], maxsplit=1)[0].split()
+    return any(named(token) for token in inside)
 
 
 def _owned_next(after: str) -> bool:
@@ -2101,6 +2109,8 @@ def _own_line(after: str) -> bool:
     "(interim, 9 months)", ", a role I held for 9 months"), with no verb, no name after a comma, and no one else in it,
     as in "at Lakeshore Instruments was my first mentor" or "on my team built the simulator" (#322, #351, #366)."""
     clause = re.split(r"[.;!?|·•]|\s[–—-]\s", after, maxsplit=1)[0]
+    if _names_holder(after[len(clause):]) or (clause.lstrip().startswith(("(", "[")) and _names_holder(clause)):
+        return False  # "VP of Engineering - my manager", "VP of Engineering (mentor)" (#380).
     held = ROLE_HELD.search(clause)
     if held:
         if any(_denies(_bare(token)) for token in clause[held.end():].split()):
@@ -2119,6 +2129,21 @@ def _own_line(after: str) -> bool:
     return _plain(tokens)
 
 
+def _names_holder(text: str) -> bool:
+    """Whether the words after a title, in brackets or past a dash, bar or semicolon, say who held it: "(my manager)",
+    "- my mentor at Northbridge Robotics", "(reference)", "; skip-level manager", but not "(interim, 9 months)", "(my
+    first management role)" or "- mentor to 2 engineers" (#380)."""
+    aside = re.split(r"[,;:.!?()\[\]|·•]|\s[–—-]\s", text.lstrip(" -–—([;|·•"), maxsplit=1)[0]
+    words = [word for word in (_bare(token) for token in aside.split()) if word]
+    if not words:
+        return False
+    if words[0] in ("my", "our", "his", "her", "their"):
+        return any(word in PERSON_NOUNS or word.removesuffix("s") in PERSON_NOUNS for word in words[1:3])
+    if any(word in ("skip-level", "skip", "dotted-line") for word in words[:3]):
+        return True
+    return len(words) <= 3 and words[-1] in PERSON_NOUNS - ROLE_NOUNS
+
+
 def _plain(tokens: list[str]) -> bool:
     """Whether the words after a title say only where, when or what: no verb, no one else, nothing denied, and no name
     or aside after a comma, as in ", Dana Lee, approved the plan" or ", my skip-level, signed off"."""
@@ -2128,8 +2153,9 @@ def _plain(tokens: list[str]) -> bool:
             continue
         if word in PRONOUNS | RELATIVES | FIRST_PERSON | {"me", "us"} or _denies(word) or _verb_like(word):
             return False
-        if word in ("my", "our", "his", "her", "their") and k + 1 < len(tokens) and _bare(tokens[k + 1]) in GROUP_NOUNS:
-            return False
+        if word in ("my", "our", "his", "her", "their") and k + 1 < len(tokens) and _bare(tokens[k + 1]) in (
+                GROUP_NOUNS | PERSON_NOUNS):
+            return False  # "on my team", "(my manager)" (#380).
         if k and tokens[k - 1].endswith(",") and ((token[:1].isupper() and not _dated(word)) or word in APPOSITION):
             return False
     return True
