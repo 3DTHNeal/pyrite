@@ -62,11 +62,12 @@ DRAFTER_VERSION = "3"
 # gives it away, set off by commas after the person who held it or owning something among them, and a plain denial of
 # holding one as no claim, and approves no title from a source line that gives it to someone else or names it as a goal,
 # from a section for other people or goals, or from a term alone on its line. Leaving words out of a title keeps its
-# head noun and any word that lowers its rank, such as Deputy, Assistant, Vice, Acting or Intern. Partner, chair, dean,
-# leader, board member, product owner, SWE and short forms such as V.P. and Dir. are read as titles. "Your" after a word
-# that claims a title, a denial opened by a word that says it was held, a word such as "other" or "peer" that puts the
-# candidate among those a title names, and what a denial says was held instead are claims. A title with more than
-# APPLYING_REACH characters of its clause before it, or of its sentence after it, isn't read as the role applied for.
+# head noun and any word that lowers its rank, such as Deputy, Assistant, Vice, Acting or Intern. Partner, principal,
+# chair, dean, professor, lecturer, leader, board member, product owner, SWE and short forms such as V.P., Dir. and
+# Prin. are read as titles. "Your" after a word that claims a title, a denial opened by a word that says it was held, a
+# word such as "other" or "peer" that puts the candidate among those a title names, and what a denial says was held
+# instead are claims. A title with more than APPLYING_REACH characters of its clause before it, or of its sentence after
+# it, isn't read as the role applied for.
 CHECKS_VERSION = "8"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -94,7 +95,7 @@ ROLE_NOUNS = {
     "officer", "president", "vp", "chief", "analyst", "designer", "administrator", "consultant", "specialist",
     "technician", "fellow", "supervisor", "coordinator", "intern", "founder", "svp", "evp", "avp", "cto", "ceo", "coo",
     "cfo", "cio", "ciso", "cpo", "cmo", "cso", "cdo", "cro", "partner", "chairman", "chairwoman", "chairperson", "chair",
-    "dean", "swe", "sde",
+    "dean", "swe", "sde", "professor", "lecturer", "principal",
 }
 # Role nouns that head a title only after one of these words: "Board Member" and "Product Owner", not "team member" or
 # "code owner" (#386).
@@ -104,9 +105,9 @@ RANKS = ("senior", "staff", "principal", "distinguished", "chief", "junior", "as
 LEAD_AS_VERB = {"to", "will", "would", "can", "could", "i", "we", "and", "or", "help", "helped", "helps", "may", "might"}
 # Short forms read as the words they stand for, so "Sr. Principal" is "Senior Principal" and "Dir. of Engineering" is
 # "Director of Engineering". "Leader" is read as "lead", which it means in a title: "team leader" is "team lead" (#386).
-TITLE_ABBREVIATIONS = {"sr": "senior", "jr": "junior", "mgr": "manager", "dir": "director", "asst": "assistant",
-                       "assoc": "associate", "exec": "executive", "pres": "president", "engr": "engineer",
-                       "leader": "lead"}
+TITLE_ABBREVIATIONS = {"sr": "senior", "snr": "senior", "jr": "junior", "mgr": "manager", "mngr": "manager",
+                       "dir": "director", "asst": "assistant", "assoc": "associate", "exec": "executive",
+                       "pres": "president", "engr": "engineer", "prin": "principal", "leader": "lead"}
 _WORD = r"[\w'’+]+"
 TITLE_RUN = re.compile(r"[A-Z][\w'’+]*(?:[ \t]+(?:(?:of|for)[ \t]+)?[A-Z][\w'’+]*)*")
 RANKED = re.compile(rf"\b(?:{'|'.join(RANKS)})\b(?:[ \t]+{_WORD}){{1,5}}", re.I)
@@ -983,7 +984,7 @@ def _title_line(line: str) -> str:
     """A line as the title check reads it: without markup, with "Sr." kept whole, and a slash or hyphen between words
     read as a space, so "Senior/Principal" and "Principal-Firmware-Engineer" are words like any others."""
     line = _clean_markup(line.strip()).replace("*", "").replace("`", "").replace("_", " ")
-    line = re.sub(r"\b(Sr|Jr|sr|jr|Mgr|mgr|Dir|Asst|Assoc|Exec|Pres|Engr)\.", r"\1", line)
+    line = re.sub(r"\b(Sr|Jr|sr|jr|Snr|Mgr|mgr|Mngr|Dir|Asst|Assoc|Exec|Pres|Engr|Prin)\.", r"\1", line)
     # "V.P.", "V-P" and "S.V.P." are VP and SVP, a sentence's full stop kept where one ends it (#386).
     line = re.sub(r"\b(?:([SEA])[.\-]?)?V[.\-]P\.(?=\s+(?:of|for)\b|\s*[a-z,;:)])", r"\1VP", line)
     line = re.sub(r"\b(?:([SEA])[.\-]?)?V[.\-]P\b", r"\1VP", line)
@@ -1065,7 +1066,7 @@ def _clause(before: list[str]) -> list[str]:
 # fewer it can follow "for": "VP for Engineering". After any other, "for" goes on to something else: "Manager for
 # Northbridge Robotics".
 OF_HEADS = {"director", "head", "vp", "svp", "evp", "avp", "president", "chief", "officer", "manager", "dean", "chairman",
-            "chairwoman", "chairperson", "chair"}
+            "chairwoman", "chairperson", "chair", "professor", "lecturer"}
 # Abbreviations that are titles on their own.
 VP_HEADS = {"vp", "svp", "evp", "avp"}
 FOR_HEADS = VP_HEADS | {"director", "officer", "president"}
@@ -1223,8 +1224,10 @@ def _single_title(raw: list[str], i: int) -> bool:
     opens = not i or bool(re.search(r"[.!?:;]$|^[-*•–—]$|^\d+[.)]$", raw[i - 1]))
     if token[:1].isupper() and not opens:
         return True
-    if _bare(token) in GENERIC_ROLES and _bare(following) not in ("at", "of"):
-        return False  # "a natural leader", "a partner to product teams", not "a partner at Globex" (#386).
+    if _bare(token) in GENERIC_ROLES and _bare(following) not in ("at", "of") and not (token[:1].isupper() and not following):
+        # "a natural leader", "a partner to product teams", "Partner teams shipped ...", not "a partner at Globex" or
+        # "Partner, Globex Automation" (#386).
+        return False
     if not opens:
         # Past what says whose it is or praises it, back to the word before: "as its director", "became the team's
         # director", "served as a strong director" (#386).
@@ -1252,7 +1255,7 @@ def _single_title(raw: list[str], i: int) -> bool:
 
 # Role nouns that alone, in lowercase, name no title unless "at" or "of" follows: "a natural leader", "a partner to
 # product teams", but "a partner at Globex Automation" (#386).
-GENERIC_ROLES = {"leader", "leaders", "partner", "partners", "chair", "chairs"}
+GENERIC_ROLES = {"leader", "leaders", "partner", "partners", "chair", "chairs", "principal", "principals"}
 # Words after which a role noun alone, in lowercase, is claimed: "served as director", "became director".
 SINGLE_CUES = {"as", "became", "become", "becoming", "named", "appointed", "elected", "was", "am", "were", "been",
                "remained", "former", "formerly", "ex"}
@@ -1269,6 +1272,8 @@ def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], 
     for i, token in enumerate(raw):
         if i in covered or not _role_noun([_title_word(raw[i - 1]) if i else "", _title_word(token)], 1):
             continue
+        if _title_word(token) == "principal" and i + 1 < count and not _ends_phrase(token) and _modifier(raw, i + 1):
+            continue  # "senior principal firmware engineer" is headed by "engineer", "principal investigator" by none.
         begin = i
         # A word that opens a bracket opens the title too: "data engineers (tech lead" is "tech lead" (#376).
         while begin > 0 and i - begin < 5 and raw[begin][:1] not in OPENERS and _modifier(raw, begin - 1):
@@ -1365,7 +1370,10 @@ def _spans(words: _Words) -> list[Span]:
                               or word[:1] in OPENERS)), len(pieces))
         pieces = pieces[:cut]
         keys = [_title_word(word) for word, _ in pieces]
-        noun = next((k for k in range(1, len(keys)) if _role_noun(keys, k)), None)
+        # "Principal" heads a title only where no role noun follows it: "Senior Principal" at a firm, but "Senior
+        # Principal Firmware Engineer" whole.
+        nouns = [k for k in range(1, len(keys)) if _role_noun(keys, k)]
+        noun = next((k for k in nouns if keys[k] != "principal" or k == nouns[-1]), None)
         if noun is None:
             continue
         before = words.before(ranked.start())

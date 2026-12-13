@@ -8,7 +8,7 @@
 
 - Leaving words out of a title you held no longer drops a word that lowers its rank, or its head noun: with "Deputy VP of Engineering" on record, "VP of Engineering" is blocked, and so are "Director of Firmware" for "Assistant Director of Firmware" or "Associate Director of Firmware", "President of Engineering" for "Vice President of Engineering", "Founder" for "Co-Founder", "Firmware Director" for "Acting Firmware Director" and "Firmware Engineering Manager" for "Firmware Engineering Manager Intern". "Acting" and "Interim" are kept too, since the title held for a while isn't the title.
 
-- More titles are checked: "Engineering Leader", "team leader", "Partner at …", "Chairman of …", "chair of …", "Dean of …", "Board Member", "Product Owner", "Senior SWE", and short forms such as "V.P.", "V-P", "S.V.P.", "Dir." and "Asst.", all have to be titles you held.
+- More titles are checked: "Engineering Leader", "team leader", "Partner at …", "Partner, Globex Automation", "Principal at …", "Chairman of …", "chair of …", "Dean of …", "Professor of …", "Guest lecturer", "Board Member", "Product Owner", "Senior SWE", and short forms such as "V.P.", "V-P", "S.V.P.", "Dir.", "Prin.", "Snr" and "Asst.", all have to be titles you held.
 
 ### Fixed
 

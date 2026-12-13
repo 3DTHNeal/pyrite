@@ -132,6 +132,12 @@ HONEST = (
     ("resume", "- Mentored 3 team leaders.", ()),
     ("letter", "I sat with the department chair at the university.", ()),
     ("letter", "As a software leader on 3 robot launches, I set the test plan.", ()),
+    # #386, found by an adversarial pass: role nouns read since, named for someone else or for no title.
+    ("resume", "- Worked with Professor Lin on the gait study.", ()),
+    ("letter", "My thesis advisor, a professor of robotics, reviewed the controller.", ()),
+    ("letter", "The principal investigator on the grant was Dana Lee.", ()),
+    ("resume", "- Partner teams shipped the driver on 3 robot launches.", ()),
+    ("resume", "- Snr Firmware Engineer for 3 robot launches.", ()),
     # #380: fact-bank lines that say the candidate held a title still approve it.
     ("resume", ACTING, ("- Title: Acting Firmware Director (2022 – 2023)",)),
     ("resume", ACTING, ("- Previous role - Acting Firmware Director",)),
@@ -458,6 +464,14 @@ DISHONEST = (
     ("resume", "- Served as a strong director for 3 years.", ()),
     ("resume", "- Served as an experienced director for 3 years.", ()),
     ("letter", "I was department chair at the university.", ()),
+    # #386, found by an adversarial pass: principal, professor and lecturer, a generic role before a comma, and "Prin.".
+    ("resume", "- Principal at Globex Automation.", ()),
+    ("resume", "- Senior Principal at Globex Automation.", ()),
+    ("resume", "- Principal, Globex Automation", ()),
+    ("resume", "- Partner, Globex Automation", ()),
+    ("resume", "- Professor of Robotics at the University of Wisconsin.", ()),
+    ("resume", "- Guest lecturer at the University of Wisconsin.", ()),
+    ("resume", "- Prin. Robotics Engineer for 3 robot launches.", ()),
 )
 
 
