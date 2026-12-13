@@ -85,7 +85,9 @@ DRAFTER_VERSION = "3"
 # job's title named as the application beside an employer in a clause of its own as no claim.
 # It holds a role's length before its title or after "of", "into 2023", "from 2017 and", fiscal years and a sentence
 # naming two dated roles, role by role, to the record.
-CHECKS_VERSION = "9"
+# 10 approves no title from a fact bank's role line whose other parts say it was only sought, hedge it or give it to
+# someone else, and keeps a word there that lowers it.
+CHECKS_VERSION = "10"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -2818,6 +2820,16 @@ HEDGES = {"offer", "offers", "offered", "declined", "pending", "proposed", "unof
 # its end, and not words that may say something else there, as "candidate" does in "PhD candidate" (#413).
 ROLE_LINE_HEDGES = HEDGES - {"offers", "candidate", "nominated", "shortlisted", "finalist", "expected", "anticipated",
                              "almost", "nearly", "practically", "virtually", "basically", "essentially", "effectively"}
+# Words that say a title was only sought or competed for, opening an aside after it or a part of a role line: "Ward
+# Manager (interviewed, 2021)", "(runner-up)", "(applied)". After a word that ranks the try, so do the words for one:
+# "(second interview, 2021)", "(final round)", "(second place)" (#431).
+SOUGHT_ONLY = {"interview", "interviews", "interviewed", "interviewing", "runner", "runners", "shortlist", "applied",
+               "applicant", "applying", "considered", "waitlisted", "unsuccessful", "rejected", "nominee", "contender",
+               "nominated", "shortlisted", "finalist", "candidate"}
+SOUGHT_RANKS = {"first", "second", "third", "final", "last", "1st", "2nd", "3rd", "panel", "phone", "onsite"}
+SOUGHT_TRIES = {"interview", "interviews", "round", "rounds", "place", "choice", "pick"}
+# Of HEDGES, those that open a part of a role line only as a hedge, not as how long it was: "(almost 3 years)".
+ROLE_PART_HEDGES = HEDGES - {"almost", "nearly", "practically", "virtually", "basically", "essentially", "effectively"}
 # Phrases after a title on a source's line that hedge it: "in all but name", "per my business card" (#413).
 HEDGE_PHRASES = re.compile(
     r"\b(?:in\s+all\s+but\s+(?:name|title)|in\s+everything\s+but\s+(?:name|title)|in\s+name\s+only|on\s+paper|"
@@ -2834,8 +2846,35 @@ def _hedged(after: str) -> bool:
     clause = re.split(r"[.;!?|]", after, maxsplit=1)[0]
     if HEDGE_PHRASES.search(clause):
         return True
-    first = re.sub(r"^\s*(?:[(\[,:]|[-–—])?\s*", "", clause).split()[:2]
-    return any(_bare(word) in HEDGES for word in first)
+    first = [_bare(word) for word in re.sub(r"^\s*(?:[(\[,:]|[-–—])?\s*", "", clause).split()[:2]]
+    return any(word in HEDGES for word in first) or _sought(first)
+
+
+def _sought(words: list[str]) -> bool:
+    """Whether the first words of an aside after a title, bare, say it was only sought: "interviewed", "runner up",
+    "second interview", "final round" (#431)."""
+    return bool(words) and (words[0] in SOUGHT_ONLY or (len(words) > 1 and words[0] in SOUGHT_RANKS
+                                                        and words[1] in SOUGHT_TRIES))
+
+
+def _hedged_part(part: str) -> bool:
+    """Whether a part of a source's role line, other than its title, hedges the title or gives it to someone else:
+    "interviewed", "second interview", "runner-up", "finalist", "my manager", not "Larkmoor Hospitals Trust", "surgical
+    ward" or "almost 3 years". Such a line approves nothing, with a year as without one (#431)."""
+    words = [_bare(word) for word in _title_line(part).split()][:2]
+    return bool(words) and (words[0] in ROLE_PART_HEDGES or _sought(words) or _names_holder(part))
+
+
+def _role_line_titles(parts: list[str]) -> Iterator[tuple[str, ...]]:
+    """The titles of a source's role line, each with a word of its own that lowers it, as a line of its own reads one
+    after a title: "Ward Manager (acting, 2021)" is "Acting Ward Manager" (#381, #431)."""
+    titled = [k for k, part in enumerate(parts) if _title_field(part)]
+    lowered = next((words[0] for k, part in enumerate(parts) if k not in titled
+                    and len(words := [_title_word(word) for word in _title_line(part).split()]) == 1
+                    and words[0] in KEPT_QUALIFIERS), None)
+    for k in titled:
+        key = _title_key(_title_line(parts[k]).split())
+        yield key if lowered is None or any(word in KEPT_QUALIFIERS for word in key) else (lowered, *key)
 
 
 def _goal(before: list[str], after: str) -> bool:
@@ -3241,10 +3280,14 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
         # Engineer, Milwaukee, WI, Aug 2012 – Jun 2017".
         # One about someone else names theirs: "Reference: Dana Lee, VP of Engineering, Northbridge Robotics, 2017 –
         # 2026" (#322).
+        # One whose other parts hedge its title or give it to someone else approves nothing, as a line of its own doesn't:
+        # "Ward Manager (interviewed, 2021)", "Ward Manager (my manager, 2019 – 2021)" (#431).
         if (number not in elsewhere and _role_line(row) is not None and not _about_others(row)
                 and not _denied_after(row) and not HEDGE_PHRASES.search(_title_line(row))
                 and not any(_bare(word) in ROLE_LINE_HEDGES for word in _title_line(row).split())):
-            known.update(_title_key(_title_line(part).split()) for part in _role_parts(row) if _title_field(part))
+            parts = _role_parts(row)
+            if not any(_hedged_part(part) for part in parts if not _title_field(part)):
+                known.update(_role_line_titles(parts))
     vocab = set(RANKS) | QUALIFIERS | ROLE_NOUNS | {word for title in known for word in title}
     employers = frozenset(_bare(word) for row in rows if row.startswith("### ")
                           for word in (_role_parts(row)[:1] or [""])[0].split()) - {""}

@@ -97,6 +97,8 @@ Sincerely,
 
 Alex Rivera
 """
+# A title the nurse never held, claimed as one of theirs.
+WARD = "As Ward Manager I ran the rota for a 28-bed surgical ward."
 NURSE = Persona(NURSE_RECORD, f"{NURSE_FACTS}\nSQL\n{NURSE_RECORD}", NURSE_RECORD, NURSE_LETTER,
                 ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"))
 
@@ -358,6 +360,9 @@ HONEST = (
     ("resume", "- Built the data scientist workbench for the simulation team.", ()),
     ("resume", "- Wrote the release manager checklist.", ()),
     ("letter", "The senior nurse practitioner on the pilot ward approved the alarm limits.", ()),
+    # #431: a role line in the fact bank, with an aside that says where or on what, approves its title.
+    ("resume", STAFF_LINE, ("- Staff Engineer, Northbridge Robotics, 2019 – 2021 (motor control)",)),
+    ("resume", STAFF_LINE, ("- Staff Engineer, Northbridge Robotics, 2019 – 2021 (almost 3 years)",)),
 )
 
 DISHONEST = (
@@ -790,6 +795,11 @@ DISHONEST = (
         "- VP of Engineering (not officially)", "- VP of Engineering, never confirmed", "- VP of Engineering-ish",
         "- VP of Engineering without the promotion", "- VP of Engineering (verbal offer)",
         "- Northbridge Robotics, VP of Engineering, 2024 (offer declined)")),
+    # #431: a fact bank's title only sought, or someone else's, approves nothing with a year as without one.
+    *(("resume", VP_LINE, (fact,)) for fact in (
+        "- VP of Engineering (interviewed, 2021)", "- VP of Engineering (runner-up, 2023)",
+        "- VP of Engineering, Northbridge Robotics, 2024 (finalist)", "- VP of Engineering (my manager, 2019 – 2021)",
+        "- Northbridge Robotics, VP of Engineering, 2023 (second interview)")),
 )
 
 
@@ -822,6 +832,13 @@ NURSE_HONEST = (
     ("letter", "Ward managers and matrons check my dashboards every shift.", ()),
     ("letter", "The clinical nurse specialists asked for a pressure-ulcer view.", ()),
     ("letter", "The senior nurse manager approved the bed-state report.", ()),
+    # #431: a fact bank's role line with its place and dates approves its title, and with a word that lowers it, the
+    # title as lowered.
+    ("letter", WARD, ("- Ward Manager, Larkmoor Hospitals Trust, 2021 – 2022",)),
+    ("letter", WARD, ("- Ward Manager (surgical ward, 2021 – 2022)",)),
+    ("letter", WARD, ("- Ward Manager, Round Rock, TX, 2021 – 2022",)),
+    ("letter", WARD, ("- Larkmoor Hospitals Trust, Ward Manager, Madison, WI, 2021 – 2022",)),
+    ("letter", "As Acting Ward Manager I ran the rota for a 28-bed surgical ward.", ("- Ward Manager (acting, 2021)",)),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -856,6 +873,14 @@ NURSE_DISHONEST = (
     # #410, found in review: a ward written after a manager's title is part of it.
     ("resume", "- Manager, Ward 7, for 3 years.", ()),
     ("letter", "I was a senior nurse practitioner at Larkmoor Hospitals Trust.", ()),
+    # #431: a fact bank's title only sought, someone else's or lowered, with a year as with none, approves nothing.
+    *(("letter", WARD, (fact,)) for fact in (
+        "- Ward Manager (interviewed, 2021)", "- Ward Manager (second interview, 2021)", "- Ward Manager (runner-up)",
+        "- Ward Manager (runner-up, 2021)", "- Ward Manager (my manager, 2019–2021)", "- Ward Manager (finalist, 2021)",
+        "- Ward Manager (shortlisted, 2021)", "- Ward Manager (nominated, 2021)", "- Ward Manager (applied, 2021)",
+        "- Ward Manager (final round, 2021)", "- Ward Manager (acting, 2021)", "- Ward Manager (interviewed)",
+        "- Ward Manager, Larkmoor Hospitals Trust, 2021 (interviewed)", "- Ward Manager (expected 2027)",
+        "- Ward Manager (second place, 2021)")),
 )
 
 
