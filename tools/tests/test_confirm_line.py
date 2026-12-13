@@ -305,7 +305,8 @@ class OnlyYou(unittest.TestCase):
     def test_adding_a_confirmation_loosens_the_check_and_taking_one_off_doesnt(self):
         facts = confirmed.add(FACTS, HONEST)
         self.assertEqual(confirm.loosening("facts", FACTS, facts),
-                         [f"let drafts use the line “{HONEST[2:]}” exactly as written, as one you confirmed is honest"])
+                         [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title and role checks, as a "
+                          "confirmed line"])
         self.assertEqual(confirm.loosening("facts", facts, FACTS), [])
         # However it's written in: by hand, as text, without the note.
         by_hand = FACTS.replace("## Do not use", f"## Confirmed lines\n{HONEST}\n\n## Do not use")
@@ -323,6 +324,8 @@ class InADailyRun(support.ClaudeRun):
         with self.assertRaises(daily.ProfileChanged) as caught:
             daily._profile_unchanged(self.conn, self.job, snapshot, [], {})
         self.assertIn(f"let drafts use the line “{HONEST[2:]}” exactly as written", str(caught.exception))
+        # Claude added it, not you, so the message doesn't say you confirmed it.
+        self.assertNotIn("you confirmed", str(caught.exception))
 
 
 class Dashboard(Base):
@@ -398,8 +401,8 @@ class Action(Dashboard):
     def test_confirming_waits_for_the_code_then_writes_the_line_and_logs_it(self):
         status, data = self.call("/api/facts/confirm-line", self.body())
         self.assertEqual(status, 428)
-        self.assertEqual(data["changes"], [f"let drafts use the line “{HONEST[2:]}” exactly as written, as one you "
-                                           "confirmed is honest"])
+        self.assertEqual(data["changes"], [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title "
+                                           "and role checks, as a confirmed line"])
         self.assertEqual(profile.read("facts"), FACTS)
         status, data = self.call("/api/facts/confirm-line", {**self.body(), "request_id": data["request_id"], "code": "000000"})
         self.assertEqual((status, data.get("code_failed")), (403, True))

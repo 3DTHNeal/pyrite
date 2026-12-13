@@ -99,7 +99,7 @@ def loosening(key: str, old: str, new: str) -> list[str]:
         held, added = set(confirmed.keys(old)), confirmed.keys(new)
         for line in confirmed.listed(new):
             if confirmed.key(line) in added and confirmed.key(line) not in held:
-                found.append(f"let drafts use the line “{line}” exactly as written, as one you confirmed is honest")
+                found.append(f"let drafts use the line “{line}” exactly as written, past the title and role checks, as a confirmed line")
                 held.add(confirmed.key(line))
     elif key == "config":
         before, after = _toml(old), _toml(new)
