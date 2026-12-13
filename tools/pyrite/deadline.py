@@ -468,7 +468,8 @@ def state_or_country(code: str, place: str, text: str = "", link: str = "", your
        or "Kassel, Delaware", says which, and then what the other places the posting lists with the same code say it
        means (`sibling`, from `_listed`), as Munich does in "Munich, DE | Kassel, DE".
     5. Pay in the country's money names the country, and pay in US dollars the state, unless `dollars` is false, as
-       when another place the posting lists is in the US and the dollars could be its.
+       when another place the posting lists is in the US and the dollars could be its. Pay is a figure with its
+       currency written beside it (`_pay_currencies`, or `pays` as it gives them), and the first of the two decides.
     6. The posting's `link`, where its host is the country's own (`link_country`), as an employer's careers site on
        .de, names the country, and a US government or university site the state.
     7. Once the list is here, a town that has nothing of it in that state is abroad.
