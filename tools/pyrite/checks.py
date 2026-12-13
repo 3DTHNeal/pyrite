@@ -4199,8 +4199,9 @@ _NAME_END = (r"(?=\s*(?:$|[.,;:!?)\]|—–(]|\s[-‐‑]\s)|\s+(?:as|from|since
 # "... for Globex Automation", "... — Globex Automation", "... (Globex Automation)", "..., Globex Automation", and
 # "... title at Globex Automation".
 _TITLE_FILLER = r"(?:\s+(?:over|title|role|position|job|post|seat|level|here|there|then|also|too|back)){0,2}"
-TITLE_AT = re.compile(rf"(?:{_TITLE_FILLER}\s*,?\s*(?:at|with|for|inside|within|@)\s+(?:the\s+)?|\s*(?:[—–|,]\s*|\s[-‐‑]\s+|\(\s*))"
-                      rf"({_EMPLOYER_NAME}){_NAME_END}")
+TITLE_AT = re.compile(rf"(?:{_TITLE_FILLER}\s*,?\s*(?:at|with|for|inside|within|@)\s+(?:the\s+)?"
+                      r"(?:(?:a|an|the|one)\s+(?:[a-z][\w-]*\s+){0,3}?(?:called|named)\s+)?"
+                      rf"|\s*(?:[—–|,]\s*|\s[-‐‑]\s+|\(\s*))({_EMPLOYER_NAME}){_NAME_END}")
 # Or one in lowercase right after "at": "Senior Firmware Engineer at globex automation". "At the time", "at scale" and
 # the like aren't names.
 TITLE_AT_LOWER = re.compile(r"\s+at\s+(?!(?:the|a|an|that|this|first|last|once|scale|work|home|heart|night|times?|least|most|"
@@ -4208,7 +4209,24 @@ TITLE_AT_LOWER = re.compile(r"\s+at\s+(?!(?:the|a|an|that|this|first|last|once|s
                             rf"([a-z][\w&'’.-]*(?:[ \t]+[a-z][\w&'’.-]*)?){_NAME_END}")
 # One named before it: "At Globex Automation I was ...", "I joined Globex Automation as ...", "I worked for Globex
 # Automation as ...".
-AT_EMPLOYER = re.compile(rf"\b(?i:at|joined|join|joining|joins|for|with|served|serving|left|leaving|quit)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
+# And on a secondment: "I was seconded to Globex Automation as ...", "I was on loan to ..." (#425).
+AT_EMPLOYER = re.compile(r"\b(?i:at|joined|join|joining|joins|for|with|served|serving|left|leaving|quit|seconded\s+to"
+                         r"|on\s+loan\s+to|loaned(?:\s+out)?\s+to|placed\s+(?:at|with)|contracted\s+(?:out\s+)?to)"
+                         rf"\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
+# Or set apart in a cleft: "It was at Globex Automation that I was ..." (#425).
+CLEFT_AT = re.compile(rf"\b(?i:it)\s+(?i:was|is)\s+(?i:at|with|for)\s+(?:the\s+)?({_EMPLOYER_NAME})\s+(?i:that|where)\b")
+# Or in lowercase opening a sentence before a clause of yours: "At globex automation, I was ..." (#425). "At first, I
+# was ..." and the like aren't names.
+AT_LOWER = re.compile(r"(?:^|[.;!?]\s+)\W*(?i:at)\s+(?!(?:the|a|an|that|this|first|last|once|scale|work|home|heart|night"
+                      r"|times?|least|most|all|best|length|large|present|speed|ease|will|my|our|their|its|his|her|one|some"
+                      r"|any|each|every|no|school|university|college|lunch|noon|dawn|midnight|startup|launch|peak)\b)"
+                      r"([a-z][\w&'’.-]*(?:[ \t]+[a-z][\w&'’.-]*){0,2})\s*,\s*(?:I|we)\b")
+# Or before a lab or team of its own: "At Globex's robotics lab, I was ..." (#425). This is what follows the name,
+# which NAME_BEFORE finds, and TEAM_LEAD what comes before it.
+EMPLOYERS_TEAM = re.compile(r"['’]s?\s+(?:[a-z][\w-]*\s+){0,3}(?:team|teams|group|groups|division|unit|org|organi[sz]ation"
+                            r"|lab|labs|department|office|site|plant|business|squad|crew|staff)\b")
+TEAM_LEADS = {"at", "in", "on", "within", "inside", "for", "with", "joined"}
+TEAM_LEAD = re.compile(r"\b(?i:at|in|on|within|inside|for|with|joined)\s+(?:the\s+)?\Z")
 # Or opening a line before it, as a role heading does: "Globex Automation — Senior Firmware Engineer".
 LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–|]|\s[-‐‑]\s)\s*")
 # A name that ends where a search does, starting as far back as it can: the employer before "hired me" or "'s former".
@@ -4217,11 +4235,14 @@ LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–
 NAME_BEFORE = re.compile(rf"({_EMPLOYER_NAME})\Z")
 # An employer that hired you, named before the title: "Acme Robotics hired me as ...", "I was employed by Acme Robotics
 # as ..." (#379). This is what follows the name, which NAME_BEFORE finds.
-EMPLOYER_SUBJECT = re.compile(r"\s+(?:hired|employed|promoted|appointed|named|made|recruited|engaged|"
+EMPLOYER_SUBJECT = re.compile(r"\s+(?:(?:that|which)\s+)?(?:hired|employed|promoted|appointed|named|made|recruited|engaged|"
                               r"contracted|retained|brought|took|kept|moved|onboarded|poached|headhunted|had)\s+me\b")
+# Or as what you worked for: "Globex Automation was my employer when I was ..." (#425). This too is what follows it.
+EMPLOYER_MINE = re.compile(r"\s+(?:was|is|has\s+been|had\s+been|became)\s+my\s+(?:[\w-]+\s+)?(?:employer|company|workplace)\b",
+                           re.I)
 # Or before a clause that says where you held it: "Acme Robotics, where I was ...", "Globex Automation (where I worked
 # as ...)" (#401). This too is what follows the name.
-WHERE_I = re.compile(r"\s*[,(]\s*where\s+(?:I|we)\b")
+WHERE_I = re.compile(r"\s*[,(]\s*where\s+(?:I|we)\b|\s+(?:is|was|has\s+been|became)\s+where\s+(?:I|we)\b")
 PLACE_LEAD = re.compile(r"(?i:in|to|from|near|around|outside|across|throughout)\s")
 PLACE_TAIL = re.compile(r"\b(?i:in|to|from|near|around|outside|across|throughout)\s+$")
 EMPLOYED_BY = re.compile(rf"\b(?i:employed|hired|recruited|engaged|contracted|retained|promoted|appointed|named|poached|"
@@ -4422,6 +4443,24 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
 
     for m in AT_EMPLOYER.finditer(text):
         add(m, -2)
+    for m in CLEFT_AT.finditer(text):
+        add(m, -2, "at")
+    firsts = {known.split()[0].casefold() for known in roles if known.split()}
+    for m in AT_LOWER.finditer(text):
+        # One on record, written in lowercase or by its first word, as in "At northbridge, I was ...", is that one.
+        if m.group(1).split()[0].casefold() not in firsts:
+            add(m, -2, "at")
+    for m in EMPLOYERS_TEAM.finditer(text):
+        named = NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start())
+        if named is None:
+            continue
+        lead, _, rest = named.group(1).partition(" ")
+        if lead.lower() in TEAM_LEADS and rest:
+            loose.append((named.start(1) + len(lead) + 1, rest, ",", -2))
+        elif TEAM_LEAD.search(text, max(0, named.start() - 12), named.start()):
+            add(named, -2, ",")
+    for m in EMPLOYER_MINE.finditer(text):
+        add(NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start()), -2, "by")
     # The employer as the subject, or after "by": "Acme Robotics hired me as ...", "I was employed by Acme Robotics as
     # ..." (#379), "Acme Robotics had me as ..." (#401).
     for m in EMPLOYER_SUBJECT.finditer(text):

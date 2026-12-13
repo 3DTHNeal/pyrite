@@ -1263,6 +1263,49 @@ class RoleLines(unittest.TestCase):
                 for errors in (self.letter_errors(line), self.answer_errors(line)):
                     self.assertFalse([error for error in errors if "differ from your record" in error], errors)
 
+    # The record holds Senior Firmware Engineer only at Northbridge Robotics: an employer it doesn't have, named in
+    # "X is where I was", a cleft, "my employer when", a secondment, in lowercase, before a lab, or after "a startup
+    # called", pairs with the title (#425).
+    EMPLOYER_IN_MORE_FORMS = (
+        "Globex Automation is where I was Senior Firmware Engineer.",
+        "It was at Globex Automation that I was Senior Firmware Engineer.",
+        "It was Globex Automation that hired me as Senior Firmware Engineer.",
+        "Globex Automation was my employer when I was Senior Firmware Engineer.",
+        "I was seconded to Globex Automation as Senior Firmware Engineer.",
+        "I was on loan to Globex Automation as Senior Firmware Engineer.",
+        "At globex automation, I was Senior Firmware Engineer.",
+        "At Globex's robotics lab, I was Senior Firmware Engineer.",
+        "I was a Senior Firmware Engineer at a startup called Globex Automation.",
+    )
+    EMPLOYER_IN_MORE_FORMS_RIGHT = (
+        "Northbridge Robotics is where I was Senior Firmware Engineer.",
+        "It was at Northbridge Robotics that I was Senior Firmware Engineer.",
+        "It was Northbridge Robotics that hired me as Senior Firmware Engineer.",
+        "Northbridge Robotics was my employer when I was Senior Firmware Engineer.",
+        "At northbridge robotics, I was Senior Firmware Engineer.",
+        "At northbridge, I was Senior Firmware Engineer.",
+        "At Northbridge's robotics lab, I was Senior Firmware Engineer.",
+        "At first, I was Senior Firmware Engineer at Northbridge Robotics.",
+        "At that point, I was Senior Firmware Engineer at Northbridge Robotics.",
+        "Madison is where I was Senior Firmware Engineer at Northbridge Robotics.",
+    )
+
+    def test_an_unrecorded_employer_pairs_with_a_title_in_more_forms(self):
+        for line in self.EMPLOYER_IN_MORE_FORMS:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("isn't an employer on your record" in error for error in errors), errors)
+        for line in self.EMPLOYER_IN_MORE_FORMS_RIGHT:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+        # One on record that held no such title is named too.
+        for line in ("Lakeshore Instruments is where I was Senior Firmware Engineer.",
+                     "It was at Lakeshore Instruments that I was Senior Firmware Engineer."):
+            with self.subTest(line):
+                errors = self.letter_errors(line)
+                self.assertTrue(any("differ from your record" in error for error in errors), errors)
+
     def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
         # The candidate holds the job's own title at an employer on record, and still never worked at the company.
         title = ("Nordlicht Logistics", "Senior Firmware Engineer")
