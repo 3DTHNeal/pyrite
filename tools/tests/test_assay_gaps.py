@@ -889,6 +889,47 @@ class RoleLines(unittest.TestCase):
         "Embedded Software Engineer at Lakeshore Instruments for five years, then Senior Firmware Engineer at Northbridge Robotics.",
     )
 
+    # Firmware Engineering Manager is held from Mar 2020 to Jan 2023: "not ... until" gives its start, and a length in
+    # months, half a decade, "five-plus", a stint or set off after the title is a length (#422).
+    NOT_UNTIL_WRONG = (
+        "I wasn't Firmware Engineering Manager until 2023.",
+        "I didn't become a manager until 2023.",
+        "It wasn't until 2023 that I became Firmware Engineering Manager.",
+        "Not until 2023 did I become Firmware Engineering Manager.",
+        "I was not made Firmware Engineering Manager until 2022.",
+        "I was Firmware Engineering Manager for 60 months.",
+        "I was Firmware Engineering Manager for half a decade.",
+        "I was Firmware Engineering Manager for five-plus years.",
+        "I was Firmware Engineering Manager for 5+ years.",
+        "My five-year stint as Firmware Engineering Manager taught me hiring.",
+        "Firmware Engineering Manager, five years.",
+        "Firmware Engineering Manager (five years), I hired engineers.",
+    )
+    NOT_UNTIL_RIGHT = (
+        "I didn't become Firmware Engineering Manager until 2020.",
+        "Not until 2020 did I become Firmware Engineering Manager.",
+        "It wasn't until 2020 that I became Firmware Engineering Manager.",
+        "I wasn't a manager until 2020.",
+        "I wasn't Firmware Engineering Manager until Mar 2020.",
+        "I didn't leave Firmware Engineering Manager until 2023.",
+        "I was Firmware Engineering Manager for 6 months.",
+        "I was Firmware Engineering Manager for nearly three years.",
+        "My three-year stint as Firmware Engineering Manager taught me hiring.",
+        "Firmware Engineering Manager, three years.",
+        "Firmware Engineering Manager (three years), I hired engineers.",
+        "I wasn't happy with the tools, so I stayed Firmware Engineering Manager until 2023.",
+    )
+
+    def test_not_until_gives_a_start_and_lengths_in_other_words_are_held_to_the_record(self):
+        for line in self.NOT_UNTIL_WRONG:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.NOT_UNTIL_RIGHT:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
     def test_role_lengths_and_dates_in_prose_are_held_to_the_record(self):
         for line in self.YET_MORE_WRONG_DATES:
             with self.subTest(line):

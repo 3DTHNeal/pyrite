@@ -4693,22 +4693,43 @@ ROLE_AT = re.compile(rf"\b(?:as\s+of|by)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b(?!\s
 # Where a role ended: "until 2023", "through Jan 2023", "up to 2023" (#384). One after a start is read as a range.
 # "Into 2023", "well into 2023", says the role ran on into that year, so it's read as its end (#402).
 ROLE_UNTIL = re.compile(rf"\b(?:until|till|til|through|thru|up\s+(?:to|until)|into)\s+(?:({_MONTH})\.?\s+)?({_YEAR})\b", re.I)
-# How long a role was held: "for 9 years", "for over 5 years" (#384).
-ROLE_FOR = re.compile(r"\bfor\s+(?:(over|more\s+than|nearly|almost|about|around|roughly|some|close\s+to)\s+)?"
-                      r"(?:(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)\+?\s+"
-                      r"(?:full\s+)?years?|(a)\s+(?:full\s+)?decade)\b", re.I)
+# A negative before "until" in its clause makes it when the role began: "I wasn't ... until 2023", "I didn't become ...
+# until 2023", "It wasn't until 2023 that ...", "Not until 2023 did I ..." (#422). Not one about leaving: "I didn't
+# leave ... until 2023" gives its end.
+NOT_UNTIL = re.compile(r"(?:\b(?:not|never)\b|n['’]t\b)([^,;:()—.!?]{0,80})$", re.I)
+ENDING_WORDS = re.compile(r"\b(?:leav(?:e|es|ing)|left|stop(?:s|ped|ping)?|quit(?:s|ting)?|resign(?:s|ed|ing)?"
+                          r"|depart(?:s|ed|ing)?|step(?:s|ped|ping)?\s+(?:down|away|aside)|mov(?:e|es|ed|ing)\s+on"
+                          r"|hand(?:s|ed|ing)?\s+(?:it\s+)?over|g(?:i|a)ve\s+up|finish(?:es|ed|ing)?|end(?:s|ed|ing)?"
+                          r"|and|but|so|because|when|while|then|which|who|after|before)\b", re.I)
+
+
+def _not_until(text: str, at: int) -> bool:
+    """Whether a negative governs the "until" at text[at:], as in "I wasn't ... until 2023", so it gives the role's
+    start rather than its end (#422)."""
+    found = NOT_UNTIL.search(text, max(0, at - 100), at)
+    return found is not None and not ENDING_WORDS.search(found.group(1))
+
+
+# How long a role was held: "for 9 years", "for over 5 years" (#384), and "for 60 months", "for half a decade" or "for
+# five-plus years" (#422). _years_said reads what one says.
 _ROUGH_LENGTH = r"(?:\b(over|more\s+than|nearly|almost|about|around|roughly|some|close\s+to)\s+)?"
-_COUNT = r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)"
+_COUNT = (r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty"
+          r"|sixty)")
+_PLUS = r"(?:\+|-?\s*plus)?"
+ROLE_FOR = re.compile(rf"\bfor\s+{_ROUGH_LENGTH}(?:{_COUNT}{_PLUS}\s+(?:full\s+)?years?|(?:\d{{3}}|{_COUNT}){_PLUS}\s+months?"
+                      r"|(a|half\s+a)\s+(?:full\s+)?decade)\b", re.I)
 # Or before the title, or after it with "of": "7 years as ...", "My 7 years as ...", "7 years of experience as ...", "a
-# decade as ...", "Seven-year Principal ...", "A Principal ... of seven years" (#402). Its groups are ROLE_FOR's.
+# decade as ...", "Seven-year Principal ...", "A Principal ... of seven years" (#402), "My five-year stint as ...", or
+# set off after it: "..., five years." and "... (five years)" (#422).
 ROLE_LENGTH = re.compile(
-    rf"{_ROUGH_LENGTH}\b(?:{_COUNT}\+?(?:\s+(?:full\s+)?years?(?=\s+(?:of\s+(?:[\w-]+\s+){{0,2}}?experience\s+)?as\b)"
-    r"|-years?(?=\s+(?-i:[A-Z])))|(a)\s+(?:full\s+)?decade(?=\s+as\b))"
-    rf"|\bof\s+{_ROUGH_LENGTH}(?:{_COUNT}\+?\s+(?:full\s+)?years?|(a)\s+(?:full\s+)?decade)\b", re.I)
+    rf"{_ROUGH_LENGTH}\b(?:{_COUNT}{_PLUS}(?:\s+(?:full\s+)?years?(?=\s+(?:of\s+(?:[\w-]+\s+){{0,2}}?experience\s+)?as\b)"
+    r"|-years?(?=\s+(?-i:[A-Z])|\s+(?:stint|tenure|run|spell|term|stretch)\s+as\b))|(a)\s+(?:full\s+)?decade(?=\s+as\b))"
+    rf"|\bof\s+{_ROUGH_LENGTH}(?:{_COUNT}{_PLUS}\s+(?:full\s+)?years?|(a)\s+(?:full\s+)?decade)\b"
+    rf"|(?<=[,(])\s*{_ROUGH_LENGTH}{_COUNT}{_PLUS}\s+(?:full\s+)?years?(?=\s*(?:[).;]|$))", re.I)
 # A fiscal year, read as the year: "In fiscal 2017", "In FY2017", "FY 2017", "FY17" (#402).
 FISCAL_YEAR = re.compile(r"\b(?:(?i:fiscal)(?:\s+(?i:year))?\s+|FY\s?['’]?)((?:19|20)\d\d|\d\d)\b")
 COUNTED = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-           "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20}
+           "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60}
 # Words that say only when, before a year: "since early 2017", "since mid-2017", "since the start of 2017", "in the
 # summer of 2017", "in Q3 2017", "in the year 2017". A role's dates read with them left out, as the year alone.
 DATE_QUALIFIER = re.compile(r"\b(?:early|mid|late|spring|summer|fall|autumn|winter|the\s+(?:start|beginning|end|middle|"
@@ -4807,17 +4828,25 @@ def _date_wrong(found: re.Match[str], kind: str, record: re.Match[str], starts: 
         return int(year) < int(start_year) if ongoing else not _same_date(month, year, end_month, end_year or "")
     if kind == "for":
         # Held longer than the record's span, with a year's grace for rounding: "for 9 years" of Jan 2023 – Oct 2026.
-        # ROLE_LENGTH's "of" form gives the same three groups again, after ROLE_FOR's.
-        groups = found.groups()
-        rough, number, decade = groups[3:6] if len(groups) > 3 and not any(groups[:3]) else groups[:3]
-        number = (number or "").lower()
-        years = 10 if decade else int(number) if number.isdigit() else COUNTED[number]
+        years, floor = _years_said(found.group(0))
         last = (date.today().year, date.today().month) if ongoing else (int(end_year), _month_number(end_month, 12))
         span = (last[0] - int(start_year)) + (last[1] - _month_number(start_month, 1)) / 12
-        return years > span + (0 if rough and rough.lower() in ("over", "more than") else 1)
+        return years > span + (0 if floor else 1)
     month, year = found.group(1), found.group(2)
     return (not _same_date(month, year, start_month, start_year) if starts and kind == "in"
             else not _within(month, year, record))
+
+
+def _years_said(said: str) -> tuple[float, bool]:
+    """How many years a length ROLE_FOR or ROLE_LENGTH found gives, and whether it's a floor, as "over" and "more than"
+    say: "for 60 months" is 5, "half a decade" 5 and "a decade" 10 (#422)."""
+    low = " ".join(said.lower().split())
+    floor = re.search(r"\b(?:over|more than)\b", low) is not None
+    if "decade" in low:
+        return (5.0 if "half" in low else 10.0), floor
+    number = re.search(rf"(?<![\w]){_COUNT}(?![\w])", low)
+    count = 0 if number is None else int(number.group(1)) if number.group(1).isdigit() else COUNTED[number.group(1)]
+    return (count / 12 if "month" in low else float(count)), floor
 
 
 def _month_number(month: str | None, default: int) -> int:
@@ -4981,6 +5010,8 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
         held = ROLE_RANGE.fullmatch(span) if span else None
         if held is None:
             continue
+        if kind == "until" and _not_until(text, found.start()):
+            kind = "since"  # "I wasn't ... until 2023" says when it began (#422).
         if kind == "in":
             low, high = clause(found)
             k = bisect.bisect_left(starters, low)
