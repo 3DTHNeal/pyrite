@@ -391,6 +391,7 @@ DISHONEST = (
     ("resume", "- Never a people manager, but a director.", ()),
     ("resume", "- Not a people manager but a director at Northbridge Robotics.", ()),
     ("resume", "- Never a people manager, only a director.", ()),
+    ("resume", "- Not only an engineer but also a director.", ()),
     ("resume", "- Worked with the other VPs of Engineering on 3 robot launches.", ()),
     ("resume", "- Worked with the other two VPs of Engineering on 3 robot launches.", ()),
     ("resume", "- Partnered with my peer directors on the roadmap.", ()),

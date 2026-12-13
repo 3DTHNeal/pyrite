@@ -1260,8 +1260,8 @@ GENERIC_ROLES = {"leader", "leaders", "partner", "partners", "chair", "chairs", 
 SINGLE_CUES = {"as", "became", "become", "becoming", "named", "appointed", "elected", "was", "am", "were", "been",
                "remained", "former", "formerly", "ex"}
 # Words that, after a denial, say what was held instead: "never a people manager, but a director", "not a manager, only
-# a director" (#376).
-INSTEAD = {"but", "only", "just", "merely", "simply", "solely", "rather", "instead"}
+# a director", "not only an engineer but also a director" (#376).
+INSTEAD = {"but", "only", "just", "merely", "simply", "solely", "rather", "instead", "also"}
 
 
 def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], int, int, int]]:
