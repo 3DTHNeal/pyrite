@@ -9,6 +9,8 @@ particular to Pyrite: the workspace's files and [guard] rules, a resume's name l
 date and requisition number, page limits, and which drafter built a document.
 """
 import bisect
+import functools
+import itertools
 import json
 import re
 import subprocess
@@ -62,7 +64,8 @@ DRAFTER_VERSION = "3"
 # from a section for other people or goals, or from a term alone on its line. Leaving words out of a title keeps its
 # head noun and any word that lowers its rank, such as Deputy, Assistant, Vice, Acting or Intern. Partner, chair, dean,
 # leader, board member, product owner, SWE and short forms such as V.P. and Dir. are read as titles, and "your" after a
-# word that claims a title, or a denial opened by a word that says it was held, is a claim.
+# word that claims a title, or a denial opened by a word that says it was held, is a claim. A title with more than
+# APPLYING_REACH characters of its clause before it, or of its sentence after it, isn't read as the role applied for.
 CHECKS_VERSION = "8"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -725,7 +728,9 @@ def _sentences(line: str) -> list[str]:
     pieces: list[str] = []
     start = 0
     for match in SENTENCE_END.finditer(line):
-        if not ABBREVIATION.search(line[start:match.start()]):
+        # Only the word before the stop can be an abbreviation, so only the last few characters are read, whatever the
+        # length of the sentence so far (#385).
+        if not ABBREVIATION.search(line, max(start, match.start() - 12), match.start()):
             pieces.append(line[start:match.start()])
             start = match.end()
     pieces.append(line[start:])
@@ -2192,10 +2197,12 @@ def _titles_in(line: str) -> list[tuple[str, tuple[str, ...]]]:
     return [(phrase, key) for phrase, key, _before, _start in _title_spans(line)]
 
 
-def _title_spans(line: str) -> list[tuple[str, tuple[str, ...], list[str], int]]:
+@functools.lru_cache(maxsize=16)
+def _title_spans(line: str) -> tuple[tuple[str, tuple[str, ...], list[str], int], ...]:
     """_titles_in's phrases, each with the words before it on its line, as many as decide whose it is, and where it
-    starts in _title_line(line)."""
-    return [(phrase, key, before, start) for phrase, key, before, start, _end, _several in _claims(_Words(line))]
+    starts in _title_line(line). Kept for the last few lines read, since the role checks read each line's titles
+    several times (#385)."""
+    return tuple((phrase, key, before, start) for phrase, key, before, start, _end, _several in _claims(_Words(line)))
 
 
 def _claims(words: _Words, own: frozenset[str] = frozenset()) -> list[tuple[str, tuple[str, ...], list[str], int, int, bool]]:
@@ -3022,10 +3029,16 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
     text = _title_line(line)
     applied = _company_named(company, set()) if company.strip() else None
     spans = _title_spans(text)
-    covered = [(start, start + len(phrase)) for phrase, _key, _before, start in spans]
+    covered = _Nearby([(start, start + len(phrase)) for phrase, _key, _before, start in spans])
+    sourced: dict[str, bool] = {}
 
     def recorded(name: str) -> bool:
         return any(_employer_named(known, list(roles)).match(name) for known in roles)
+
+    def in_sources(name: str) -> bool:
+        if name not in sourced:
+            sourced[name] = bool(_phrase_pattern(name).search(sources))
+        return sourced[name]
 
     # Every employer the line names, as (start, end, name as written, what it is, the title it follows or -1). One
     # named by "at", "joined" and the like pairs only with a title after it: "As Senior Firmware Engineer, I worked
@@ -3048,22 +3061,37 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
         if applied is not None and applied.match(name) and not recorded(name):
             mentions.append((at, at + len(name), name, "applied", follows))
             continue
-        if (recorded(name) or any(at < end and start < at + len(name) for start, end in covered)
+        if (recorded(name) or covered.overlapping(at, at + len(name))
                 or re.fullmatch(r"[\d\s.,–-]+", name) or re.match(r"(?i:req|requisition|ref|job|id|no)\b", name)
                 or name in ORDINARY_CAPS or name.lower() in DATE_WORDS
-                or (introducer in LOOSE_INTRODUCERS and sources and _phrase_pattern(name).search(sources))):
+                or (introducer in LOOSE_INTRODUCERS and sources and in_sources(name))):
             continue
         mentions.append((at, at + len(name), name, "unknown", follows))
+    # Those named anywhere, those named before a title only, and those named after one title, kept apart so the nearest
+    # of each is found by bisection (#385).
+    anywhere = [i for i, m in enumerate(mentions) if m[4] == -1]
+    earlier = [i for i, m in enumerate(mentions) if m[4] == -2]
+    following: dict[int, list[int]] = {}
+    for i, m in enumerate(mentions):
+        if m[4] >= 0:
+            following.setdefault(m[4], []).append(i)
+    near_anywhere = _Nearby([mentions[i] for i in anywhere])
+    near_earlier = _Nearby([mentions[i] for i in earlier])
+    clauses: _Clauses | None = None
     for phrase, key, _before, start in spans:
         end = start + len(phrase)
-        near = [m for m in mentions if m[4] == -1 or m[4] == start or (m[4] == -2 and m[1] <= start)]
+        near = [mentions[i] for i in sorted([*(anywhere[k] for k in near_anywhere.around(start, end)),
+                                             *(earlier[k] for k in near_earlier.around(start, end, inside=False,
+                                                                                       after=False)),
+                                             *following.get(start, [])])]
         if not near or not (_held(key, every) or (aim is not None and _held(key, {aim}))):
             continue
         nearest = min(near, key=lambda m: (max(m[0] - end, start - m[1], 0), m[3] != "record"))
         if nearest[3] == "record":
             continue  # One on record, which _mispaired judges.
         if nearest[3] == "applied":
-            if _applying(text, start, end):
+            clauses = clauses or _Clauses(text)
+            if clauses.applying(start, end):
                 continue
             return phrase, nearest[2], ", but the company you're applying to"
         return phrase, nearest[2], ""
@@ -3079,9 +3107,12 @@ def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: 
     every = {key for keys in roles.values() for key in keys}
     aim = _title_key(_title_line(target).split())
     text = _title_line(line)
+    clauses: _Clauses | None = None
     for phrase, key, _before, start in _title_spans(text):
-        if _held(key, {aim}) and not _held(key, every) and not _applying(text, start, start + len(phrase)):
-            return phrase
+        if _held(key, {aim}) and not _held(key, every):
+            clauses = clauses or _Clauses(text)
+            if not clauses.applying(start, start + len(phrase)):
+                return phrase
     return None
 
 
@@ -3106,12 +3137,81 @@ def _paired(line: str, roles: dict[str, list[tuple[str, ...]]]) -> list[tuple[st
         return []
     text = _title_line(line)
     titles = [(phrase, key, start, start + len(phrase)) for phrase, key, _before, start in _title_spans(text)]
+    placed = _Nearby([(start, end) for _p, _k, start, end in titles])
     mentions = [(found.start(), found.end(), employer, found.group(0))
                 for employer in roles if roles[employer]
                 for found in _employer_named(employer, list(roles)).finditer(text)
-                if not any(start < found.end() and found.start() < end for _p, _k, start, end in titles)]
-    return [(phrase, key, min(mentions, key=lambda m: max(m[0] - end, start - m[1], 0)) if mentions else None)
+                if not placed.overlapping(found.start(), found.end())]
+    nearby = _Nearby(mentions)
+    return [(phrase, key, min((mentions[i] for i in nearby.around(start, end)),
+                              key=lambda m: max(m[0] - end, start - m[1], 0)) if mentions else None)
             for phrase, key, start, end in titles]
+
+
+class _Nearby:
+    """Places in a line, each (start, end, ...), sorted once so that those nearest a span are found by bisection: a line
+    that names thousands of employers costs, for each title, what a short line does (#385)."""
+
+    def __init__(self, items: list[Any]) -> None:
+        self.items = items
+        self.by_start = sorted(range(len(items)), key=lambda i: items[i][0])
+        self.starts = [items[i][0] for i in self.by_start]
+        self.by_end = sorted(range(len(items)), key=lambda i: items[i][1])
+        self.ends = [items[i][1] for i in self.by_end]
+        self.longest = max((item[1] - item[0] for item in items), default=0)
+
+    def overlapping(self, start: int, end: int) -> bool:
+        """Whether any place overlaps text[start:end]."""
+        low = bisect.bisect_left(self.starts, start - self.longest)
+        return any(self.items[self.by_start[k]][1] > start for k in range(low, bisect.bisect_left(self.starts, end)))
+
+    def around(self, start: int, end: int, inside: bool = True, after: bool = True) -> list[int]:
+        """The indexes, in order, of the places overlapping text[start:end], of those ending last before it and of
+        those starting first after it, ties included: all the places nearest it, so min() over these finds what it
+        finds over every place, the first listed among equals. `inside` and `after` false leave out those overlapping
+        it and those after it."""
+        found: set[int] = set()
+        if inside:
+            low = bisect.bisect_left(self.starts, start - self.longest)
+            found.update(i for i in self.by_start[low:bisect.bisect_left(self.starts, end)] if self.items[i][1] > start)
+        k = bisect.bisect_right(self.ends, start)
+        last = self.ends[k - 1] if k else None
+        while k and self.ends[k - 1] == last:
+            found.add(self.by_end[k - 1])
+            k -= 1
+        k = bisect.bisect_left(self.starts, end)
+        first = self.starts[k] if after and k < len(self.starts) else None
+        while first is not None and k < len(self.starts) and self.starts[k] == first:
+            found.add(self.by_start[k])
+            k += 1
+        return sorted(found)
+
+
+class _Clauses:
+    """Where a line's clauses open and its sentences close, found once, so that reading whether each title in it is the
+    role applied for reads only its own clause and sentence (#385). A clause or sentence longer than APPLYING_REACH
+    can't be read with confidence, so a title in it isn't the application."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.openings = [m.end() for m in re.finditer(r"[.;!?]\s|,\s+(?:and|but|so)\b", text)]
+        closings = list(re.finditer(r"[.;!?](?:\s|$)", text))
+        self.closing_starts = [m.start() for m in closings]
+        self.closing_ends = [m.end() for m in closings]
+
+    def applying(self, start: int, end: int) -> bool:
+        k = bisect.bisect_right(self.openings, start)
+        low = self.openings[k - 1] if k else 0
+        k = bisect.bisect_left(self.closing_starts, end)
+        high = self.closing_ends[k] if k < len(self.closing_ends) else len(self.text)
+        if start - low > APPLYING_REACH or high - end > APPLYING_REACH:
+            return False
+        return _applying(self.text[low:high], start - low, end - low)
+
+
+# How far before a title its clause, and after it its sentence, can run and still be read for whether the title is the
+# role applied for (#385).
+APPLYING_REACH = 1000
 
 
 def _held_roles(reference: str) -> list[set[str]]:
@@ -3290,11 +3390,22 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
         last = found.end()
     undated = "".join(pieces) + text[last:]
 
-    def apart(found: re.Match[str], m: re.Match[str]) -> int:
-        return max(m.start() - found.end(), found.start() - m.end(), 0)
+    # Each sorted once, so what's nearest a date, or between it and an employer, is found by bisection, and a sentence
+    # with thousands of dates costs, for each, what a short one does (#385).
+    near_own, near_at, near_others = _Gaps(own), _Gaps(at), _Gaps(others)
+    at_starts, at_ends = [e.start() for e in at], [e.end() for e in at]
+    wheres = [m.span() for m in re.finditer(r"\bwhere\b", text, re.I)]
+    letters = list(itertools.accumulate((c.isascii() and c.isalpha() for c in text), initial=0))
+    starters = [m.start() for m in re.finditer(r"[A-Za-z]+", text) if m.group(0).lower() in STARTS]
 
-    # Whether the sentence joins the title to the employer as one role, with only dates between them.
-    one_role = any(ROLE_JOIN.fullmatch(undated[min(t.end(), e.end()):max(t.start(), e.start())]) for t in own for e in at)
+    def where(start: int, end: int) -> bool:
+        k = bisect.bisect_left(wheres, (start, start))
+        return k < len(wheres) and wheres[k][1] <= end
+
+    # Whether the sentence joins the title to the employer as one role, with only dates between them. Only an employer
+    # next to the title can be joined to it, since anything else between has words of its own.
+    one_role = any(ROLE_JOIN.fullmatch(undated[min(t.end(), e.end()):max(t.start(), e.start())]) for t in own
+                   for e in at[max(bisect.bisect_right(at_ends, t.start()) - 1, 0):bisect.bisect_left(at_starts, t.end()) + 1])
 
     def joined() -> bool:
         return one_role
@@ -3304,20 +3415,21 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
         clause that names one of them and not the other gives its date to that one: "I joined Northbridge Robotics in
         2017 and in 2023 became Principal Firmware Engineer", unless the line joins them as one role, as a role line
         does."""
-        by_title = min((apart(found, m) for m in own), default=ROLE_DATE_REACH + 1)
-        by_employer = min((apart(found, m) for m in at), default=ROLE_DATE_REACH + 1)
+        by_title = near_own.gap(found.start(), found.end(), ROLE_DATE_REACH + 1)
+        by_employer = near_at.gap(found.start(), found.end(), ROLE_DATE_REACH + 1)
         closest = min(by_title, by_employer)
-        if closest > ROLE_DATE_REACH or (others and closest > min(apart(found, m) for m in others)):
+        if closest > ROLE_DATE_REACH or (others and closest > near_others.gap(found.start(), found.end(), 0)):
             return None
         start, end = clause(found, alone=False)
-        titled, employed = (any(start <= m.start() and m.end() <= end for m in spans) for spans in (own, at))
+        titled, employed = (gaps.within(start, end) for gaps in (near_own, near_at))
         if titled != employed and not joined():
             return "role" if titled else "employer"
         if by_employer < by_title and not joined():
             return "employer"
         # "..., where I have worked since 2017" is about the place the clause names.
-        if by_employer < by_title and any(re.search(r"\bwhere\b", text[min(e.end(), found.end()):max(e.start(), found.start())], re.I)
-                                          for e in at):
+        # The widest stretches are from the first employer before the date and the last after it.
+        if by_employer < by_title and at and ((at[0].end() <= found.start() and where(at[0].end(), found.start()))
+                                              or (at[-1].start() >= found.end() and where(found.end(), at[-1].start()))):
             return "employer"
         return "role"
 
@@ -3330,7 +3442,7 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
         at_open = bisect.bisect_right(opens, found.start())
         start = opens[at_open - 1] if at_open else 0
         at_close = bisect.bisect_left(closes, found.end())
-        bare = not re.search(r"[A-Za-z]", text[start:found.start()] + text[found.end():closes[at_close]])
+        bare = letters[found.start()] - letters[start] + letters[closes[at_close]] - letters[found.end()] == 0
         return start, closes[at_close + 1] if alone and bare and at_close + 1 < len(closes) else closes[at_close]
 
     wrong, against = [], set()
@@ -3343,7 +3455,12 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
         held = ROLE_RANGE.fullmatch(span) if span else None
         if held is None:
             continue
-        starts = kind == "in" and any(word.lower() in STARTS for word in re.findall(r"[A-Za-z]+", text[slice(*clause(found))]))
+        if kind == "in":
+            low, high = clause(found)
+            k = bisect.bisect_left(starters, low)
+            starts = k < len(starters) and starters[k] < high
+        else:
+            starts = False
         if _date_wrong(found, kind, held, starts):
             wrong.append(found.group(0))
             against.add(owner)
@@ -3353,6 +3470,30 @@ def _dates_wrong(line: str, roles: dict[str, list[tuple[str, ...]]], dates: list
     if against == {"employer"} and employed:
         return f" gives {said} for {employer.title()}, which your record has as {employed.replace('–', ' – ')}."
     return f" gives {said} for {title} at {employer.title()}, which your record has as {when.replace('–', ' – ')}."
+
+
+class _Gaps:
+    """Places in a line, as matches, sorted once so that the fewest characters between a stretch and any of them, and
+    whether one lies inside a stretch, are found by bisection, as min() and any() over all of them would find them
+    (#385)."""
+
+    def __init__(self, places: list[re.Match[str]]) -> None:
+        pairs = sorted((m.start(), m.end()) for m in places)
+        self.starts = [start for start, _end in pairs]
+        ends = [end for _start, end in pairs]
+        self.reach = list(itertools.accumulate(ends, max))
+        self.soonest = list(itertools.accumulate(reversed(ends), min))[::-1]
+
+    def gap(self, start: int, end: int, default: int) -> int:
+        k = bisect.bisect_left(self.starts, end)
+        gaps = [self.starts[k] - end] if k < len(self.starts) else []
+        if k:
+            gaps.append(max(start - self.reach[k - 1], 0))
+        return min(gaps, default=default)
+
+    def within(self, start: int, end: int) -> bool:
+        k = bisect.bisect_left(self.starts, start)
+        return k < len(self.starts) and self.soonest[k] <= end
 
 
 def _employers(doc: str) -> dict[str, str | None]:
