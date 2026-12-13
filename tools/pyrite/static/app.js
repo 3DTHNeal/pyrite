@@ -3174,9 +3174,11 @@ function checkBlock(job) {
 const confirmedLines = new Map();
 
 // A line of a blocked draft that the title and role checks stop, which you can confirm as honest (#417). It goes into
-// facts.md under "Confirmed lines", where only that exact line passes. The server decides which lines can be: a line
-// that names anything under Do not use or Unsupported never shows here. Confirming asks for a code, as approving a
-// term does, so nothing but you at this computer can add one.
+// facts.md under "Confirmed lines", where only that exact line passes those two checks: its numbers, terms and
+// citations are checked as before. The server decides which lines can be, and says why when one can't: a bare title,
+// a line naming anything under Do not use or Unsupported, or one past the first ten is listed without a button.
+// Confirming asks for a code, as approving a term does, so nothing but you at this computer can add one.
+let confirmLineIds = 0;
 function confirmLinesBlock(job) {
   // Checked again some other way, or moved on: the note has done its job.
   if (job.status !== "needs_fix") {
@@ -3188,26 +3190,53 @@ function confirmLinesBlock(job) {
     confirmedLines.delete(job.id);
     tryAct(job.id, { action: "recheck" }, "Couldn't check this draft");
   } }, "Check again") : null;
-  const doneBlock = done.length ? h("div", { class: "callout confirm-done", role: "status" },
+  const doneBlock = done.length ? h("div", { class: "callout confirm-done", role: "status", tabindex: "-1" },
     h("strong", {}, done.length === 1 ? "Line confirmed" : `${done.length} lines confirmed`),
     h("ul", {}, done.map((line) => h("li", {}, `“${line}”`))),
     h("p", {}, "It's in facts.md under “Confirmed lines”, where you can read it or take it off under Advanced in Profile › Achievements. Check again to run the fact check with it."),
     checkAgain ? h("div", { class: "row" }, checkAgain) : null) : null;
-  const entries = Object.entries(job.confirmable || {}).flatMap(([kind, lines]) => lines.map((entry) => ({ kind, ...entry })));
+  // A line you confirmed leaves the list, in every document that has it: the fact bank now holds it.
+  const entries = Object.entries(job.confirmable || {}).flatMap(([kind, lines]) => lines.map((entry) => ({ kind, ...entry })))
+    .filter((entry) => !done.includes(entry.stored));
   if (!entries.length) return doneBlock;
+  const offered = entries.filter((entry) => !entry.refused);
+  const codeNote = job.confirm_needs_code === false
+    ? "While a new workspace is being set up, it asks for no code; once your profile is set, it asks for one from this computer, since it lets drafts say more."
+    : "It asks for a code from this computer, since it lets drafts say more.";
+  // Where focus goes once the list is drawn again: the note saying what was confirmed, or the line's own button.
+  const redraw = (focus) => {
+    const fresh = confirmLinesBlock(job) || h("div");
+    block.replaceWith(fresh);
+    const target = typeof focus === "function" ? focus(fresh) : null;
+    if (target) target.focus();
+  };
   const item = (entry) => {
-    const error = h("p", { class: "error", role: "alert" });
+    const id = `confirm-line-${++confirmLineIds}`;
+    const where = `${DRAFT_FILES[entry.kind]}, line ${entry.line}`;
     const li = h("li", { class: "stack" });
-    const button = h("button", { class: "btn", type: "button", disabled: inDemo(), title: demoTitle(), onclick: async () => {
+    const quote = h("blockquote", { class: "confirm-line-text", id }, entry.stored);
+    const findings = entry.errors.length
+      ? [h("p", { class: "muted" }, entry.refused ? "Blocked for:" : "Confirming covers only:"), h("ul", {}, entry.errors.map((said) => h("li", {}, said)))]
+      : [];
+    if (entry.refused) {
+      li.append(h("span", { class: "muted" }, where), quote, ...findings,
+        h("p", { class: "confirm-refused" }, h("strong", {}, "Can't be confirmed. "), entry.refused));
+      return li;
+    }
+    const error = h("p", { class: "error", role: "alert" });
+    const button = h("button", { class: "btn", type: "button", disabled: inDemo(), title: demoTitle(),
+      "aria-label": `This line is honest: ${where}`, "aria-describedby": id, "data-line": `${entry.kind}:${entry.line}`, onclick: async () => {
       error.textContent = "";
-      const question = `Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is, its numbers and words included, and nothing else gains anything from it.`;
-      if (!window.confirm(question)) return;
+      const question = `Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title and role checks. Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
+      if (!window.confirm(question)) {
+        button.focus();
+        return;
+      }
       const body = { job: job.id, kind: entry.kind, line: entry.text, based_on: { facts: job.facts_version } };
       const confirmed = (data) => {
         confirmedLines.set(job.id, [...(confirmedLines.get(job.id) || []), data.stored]);
         job.facts_version = data.facts_version;
-        job.confirmable[entry.kind] = job.confirmable[entry.kind].filter((other) => other !== entry);
-        block.replaceWith(confirmLinesBlock(job) || h("div"));
+        redraw((fresh) => fresh.querySelector(".confirm-done button.primary") || fresh.querySelector(".confirm-done"));
       };
       try {
         confirmed(await api("/api/facts/confirm-line", body));
@@ -3219,19 +3248,18 @@ function confirmLinesBlock(job) {
         button.disabled = true;
         const prompt = codePrompt(err.data,
           async (requestId, code) => confirmed(await api("/api/facts/confirm-line", { ...body, request_id: requestId, code })),
-          () => { prompt.remove(); button.disabled = false; });
+          () => { prompt.remove(); button.disabled = false; button.focus(); });
         li.append(prompt);
       }
     } }, "This line is honest");
-    li.append(h("span", { class: "muted" }, `${DRAFT_FILES[entry.kind]}, line ${entry.line}`),
-      h("blockquote", { class: "confirm-line-text" }, entry.stored),
-      h("ul", {}, entry.errors.map((said) => h("li", {}, said))),
-      h("div", { class: "row" }, button), error);
+    li.append(h("span", { class: "muted" }, where), quote, ...findings, h("div", { class: "row" }, button), error);
     return li;
   };
+  const heading = offered.length === 0 ? "Blocked for a title or a role"
+    : offered.length === 1 ? "Is this line true as written?" : "Are these lines true as written?";
   const block = h("div", { class: "stack" }, doneBlock, h("div", { class: "callout confirm-lines" },
-    h("strong", {}, entries.length === 1 ? "Is this line true as written?" : "Are these lines true as written?"),
-    h("p", {}, "The title and role checks are strict on purpose, so now and then they block a true line. If one of these is true exactly as it stands, confirm it: it goes into facts.md under “Confirmed lines”, and that line passes as written, numbers and words included. Any other line, or this one changed, is checked as before, and nothing under Do not use or Unsupported can be confirmed. It asks for a code from this computer, since it lets drafts say more."),
+    h("strong", {}, heading),
+    h("p", {}, `The title and role checks are strict on purpose, so now and then they block a true line. If one of these is true exactly as it stands, confirm it: it goes into facts.md under “Confirmed lines”, and that line passes the title and role checks as written. Only those: its numbers, terms and citations are checked as on any line, any other line, or this one changed, is checked as before, and nothing under Do not use or Unsupported can be confirmed. ${codeNote}`),
     h("ul", { class: "confirm-list" }, entries.map(item))));
   return block;
 }

@@ -393,6 +393,10 @@ class Action(Dashboard):
         self.assertEqual(status, 200)
         self.assertEqual([entry["text"] for entry in job["confirmable"]["resume"]], [HONEST])
         self.assertEqual(job["facts_version"], profile.version(FACTS))
+        self.assertIs(job["confirm_needs_code"], True)
+        # While a new workspace is being set up, no code is asked, and the panel is told so.
+        with mock.patch.object(server.workspace, "setting_up", return_value=True):
+            self.assertIs(self.call(f"/api/job/{self.job}")[1]["confirm_needs_code"], False)
         # A draft that passed, or was sent, offers nothing.
         self.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (self.job,))
         self.conn.commit()
@@ -488,40 +492,80 @@ class Guarded(Dashboard):
 
 
 class InTheBrowser(Dashboard):
+    SECOND = "- Firmware lead for the bench rebuild."
+
     def test_confirming_from_the_panel_then_checking_again(self):
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
             self.skipTest("Playwright isn't installed")
+        # Two lines to confirm and a bare title that can't be, which is listed with its reason and no button.
+        resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", self.SECOND, 1)
+        resume = resume.replace("- Scope: a team of 7 firmware and test engineers. Hired 4 engineers, and 2 were promoted.", "Firmware lead", 1)
+        self.assertNotEqual(resume.count("Firmware lead"), 1)
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        answers = ["dismiss"]
         with sync_playwright() as pw:
             if not Path(pw.chromium.executable_path).exists():
                 self.skipTest("Playwright's Chromium isn't installed")
             browser = pw.chromium.launch(headless=True)
             try:
                 page = browser.new_page(viewport={"width": 1920, "height": 1080})
-                page.on("dialog", lambda dialog: dialog.accept())
+                page.on("dialog", lambda dialog: dialog.dismiss() if answers and answers.pop(0) == "dismiss" else dialog.accept())
                 page.goto(f"http://127.0.0.1:{self.httpd.server_address[1]}/#job-{self.job}")
                 page.wait_for_selector("#drawer:not([hidden]) .job-number")
                 page.click("#drawer [role=tab]:text-is('Documents')")
                 block = page.locator("#drawer .confirm-lines")
                 block.wait_for()
                 shown = block.locator(".confirm-line-text").all_text_contents()
-                block.locator("button:text-is('This line is honest')").click()
+                buttons = block.locator("button:text-is('This line is honest')")
+                names = [buttons.nth(i).get_attribute("aria-label") for i in range(buttons.count())]
+                refused_text = block.locator(".confirm-refused").all_text_contents()
+                first = block.locator("button[aria-describedby]").filter(has_text="This line is honest").nth(
+                    [text for text in shown if text != "Firmware lead"].index(HONEST[2:]))
+                # Cancelled at the question, focus stays on the line's own button.
+                first.focus()
+                page.keyboard.press("Enter")
+                page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-lines button')")
+                # Then confirmed, and the code prompt cancelled: focus goes back to the button.
+                first.click()
+                page.wait_for_selector("#drawer .code-prompt")
+                page.click("#drawer .code-prompt button:text-is('Cancel')")
+                page.wait_for_function("() => !document.querySelector('#drawer .code-prompt') && "
+                                       "(document.activeElement.getAttribute('aria-label') || '').startsWith('This line')")
+                after_cancel = page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+                first.click()
                 page.wait_for_selector("#drawer .code-prompt")
                 page.fill("#drawer .code-input", self.code())
                 page.click("#drawer .code-prompt button:text-is('Confirm')")
                 page.wait_for_selector("#drawer .confirm-done")
                 done = page.locator("#drawer .confirm-done").inner_text()
+                focused = page.evaluate("() => document.activeElement.textContent")
+                # The line you confirmed has left the list; the other is still there with its button.
+                left = page.locator("#drawer .confirm-lines .confirm-line-text").all_text_contents()
+                live = page.locator("#drawer .confirm-lines button:text-is('This line is honest')").count()
                 page.click("#drawer .confirm-done button:text-is('Check again')")
-                # Checked again, the draft passes, so the panel no longer says it's blocked.
-                page.wait_for_function("() => !document.querySelector('#drawer .confirm-done') && "
-                                       "!document.getElementById('drawer').textContent.includes('The assay blocked this draft')")
+                page.wait_for_function("() => !document.querySelector('#drawer .confirm-done')")
             finally:
                 browser.close()
-        self.assertEqual(shown, [HONEST[2:]])
+        self.assertEqual(sorted(shown), sorted([HONEST[2:], self.SECOND[2:], "Firmware lead"]))
+        self.assertEqual(len(names), 2)
+        self.assertEqual(len(set(names)), 2, names)
+        self.assertTrue(all("resume.md, line" in name for name in names), names)
+        self.assertEqual(len(refused_text), 1)
+        self.assertIn("only a title", refused_text[0])
+        self.assertEqual(after_cancel, names[0])
+        self.assertEqual(focused, "Check again")
         self.assertIn("facts.md", done)
+        self.assertEqual(sorted(left), sorted([self.SECOND[2:], "Firmware lead"]))
+        self.assertEqual(live, 1)
         self.assertEqual(confirmed.listed(profile.read("facts")), [HONEST[2:]])
-        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+        # Checked again, the draft is still blocked for the other line, and only that line is offered now.
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+        status, job = self.call(f"/api/job/{self.job}")
+        self.assertEqual([entry["text"] for entry in job["confirmable"]["resume"] if not entry.get("refused")], [self.SECOND])
 
 
 if __name__ == "__main__":

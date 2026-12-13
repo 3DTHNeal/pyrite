@@ -883,6 +883,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # The lines of a blocked draft you could confirm as honest, and the fact bank's version they'd be added to (#417).
     job["confirmable"] = drafts.confirmable(get_job(conn, job_id), cfg)
     job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""
+    # A new workspace being set up asks for no code (confirm.require), so the panel says which it is.
+    job["confirm_needs_code"] = not workspace.setting_up()
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
