@@ -1,10 +1,11 @@
 """Name and contact: the name and contact line, written everywhere they appear."""
 import shutil
 import tomllib
+import unittest.mock as mock
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import profile, steps, tomledit
+from pyrite import profile, steps, store, tomledit
 
 lf = support.lf
 
@@ -48,6 +49,58 @@ class Basics(support.ProfileSection):
         self.assertIn("“# Alex Rivera”", note)
         self.assertIn("Check again", note)
         self.assertFalse([note for note in result["notes"] if "2026-11-sent" in note], result["notes"])
+
+    def letter_ending(self, ending):
+        path = self.root / "profile" / "cover-letter.md"
+        text = (store.EXAMPLE_ROOT / "profile" / "cover-letter.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertTrue(text.rstrip().endswith("Sincerely,\n\nAlex Rivera"), text[-60:])
+        path.write_text(text.rstrip()[:-len("Sincerely,\n\nAlex Rivera")] + ending + "\n", encoding="utf-8")
+        self.load()
+
+    def test_a_name_change_renames_the_signature_after_any_closing(self):
+        # Only a few sign-offs were known, so "Many thanks," kept the old name, with no note (#409).
+        for closing in ("Many thanks,", "Looking forward to meeting you,", "Gratefully,"):
+            with self.subTest(closing):
+                self.letter_ending(f"{closing}\n\nAlex Rivera.")
+                result = self.draft("basics", {"name": "Alex Reyes"})
+                self.assertTrue(lf(result, "letter").rstrip().endswith(f"{closing}\n\nAlex Reyes."), lf(result, "letter")[-60:])
+                self.assertTrue(any("sign-off" in note for note in result["notes"]), result["notes"])
+
+    def test_a_signature_this_section_cant_change_is_noted(self):
+        self.letter_ending("Many thanks,\n\nA. Rivera")
+        result = self.draft("basics", {"name": "Alex Reyes"})
+        self.assertTrue(lf(result, "letter").rstrip().endswith("A. Rivera"))
+        self.assertTrue(any("signs off as “A. Rivera”" in note for note in result["notes"]), result["notes"])
+        # One that's still a form of the new name isn't.
+        result = self.draft("basics", {"name": "Alex Jordan Rivera"})
+        self.assertFalse([note for note in result["notes"] if "signs off" in note], result["notes"])
+
+    def test_a_name_change_names_the_jobs_whose_drafts_keep_the_old_name_and_what_to_change(self):
+        # The note named folders, and only the "# Name" line, so a letter's sign-off then failed Check again (#383, #409).
+        db = self.root / "data" / "pyrite.db"
+        conn = store.connect(db)
+        self.addCleanup(conn.close)
+        for folder, company, title, letter in (("2026-11-lumen", "Lumen Grove", "Senior Data Engineer", "# Alex Reyes\n\nHi.\n\nMany thanks,\nAlex Rivera\n"),
+                                               ("2026-11-orbit", "Orbit Labs", "Staff Engineer", None)):
+            (self.root / "applications" / folder).mkdir(parents=True)
+            resume = (self.root / "profile" / "resume.md").read_text(encoding="utf-8")
+            if letter:
+                resume = resume.replace("# Alex Rivera", "# Alex Reyes")
+                (self.root / "applications" / folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+            (self.root / "applications" / folder / "resume.md").write_text(resume, encoding="utf-8")
+            ts = store.now()
+            conn.execute("INSERT INTO jobs (source_key, source_id, company, title, first_seen, last_seen, status, status_changed_at,"
+                         " app_folder) VALUES ('greenhouse:x', ?, ?, ?, ?, ?, 'ready', ?, ?)",
+                         (folder, company, title, ts, ts, ts, f"applications/{folder}"))
+        conn.commit()
+        with mock.patch.object(store, "DB_PATH", db):
+            result = self.draft("basics", {"name": "Alex Reyes"})
+        note = next((note for note in result["notes"] if "haven't sent" in note), None)
+        self.assertIsNotNone(note, result["notes"])
+        self.assertIn("Lumen Grove: Senior Data Engineer", note)
+        self.assertIn("Orbit Labs: Staff Engineer", note)
+        self.assertNotIn("2026-11-", note)
+        self.assertIn("sign-off", note)
 
     def test_the_contact_line_is_split_into_parts_by_kind(self):
         kinds = [p["kind"] for p in self.view["contact_parts"]["parts"]]

@@ -1220,6 +1220,55 @@ class SignOff(unittest.TestCase):
         self.assertEqual(doctor.master_problems(LETTER, "letter", name), [])
 
 
+    def signed(self, closing):
+        name = CFG["candidate"]["name"]
+        return LETTER.rstrip()[:-len(name)].rstrip().removesuffix("Sincerely,").rstrip() + f"\n\n{closing}\n"
+
+    def test_an_old_name_after_any_closing_is_blocked(self):
+        # Only a few sign-offs were known, so after any other an old name passed (#409).
+        closings = ("Kindest regards,", "Warmest regards,", "Very truly yours,", "Many thanks,", "Gratefully,", "Cordially,",
+                    "With appreciation,", "Warm wishes,", "Talk soon,", "Looking forward to hearing from you,",
+                    "With thanks for your time,", "Sincerely,", "Hoping to hear from you soon,", "Until we speak,")
+        for closing in closings:
+            for old in ("Dana Lee", "Dana Lee.", "J. Rivera", "Alex Rivera-Okafor", "Alex Reyes"):
+                with self.subTest(closing=closing, old=old):
+                    errors, _ = letter_check(self.signed(f"{closing}\n\n{old}"))
+                    self.assertTrue(any("signs off as" in error for error in errors), errors)
+            with self.subTest(closing=closing, signed="own name"):
+                self.assertEqual(letter_check(self.signed(f"{closing}\n\nAlex Rivera"))[0], [])
+                self.assertEqual(letter_check(self.signed(f"{closing}\nAlex Rivera."))[0], [])
+
+    def test_prose_that_ends_in_a_comma_isnt_taken_for_a_closing(self):
+        # A line of the body broken after a comma, or a last paragraph, is no sign-off.
+        for ending in ("I would welcome the chance to show how my experience,\nin motor control, fits your team.\n\nSincerely,\n\nAlex Rivera",
+                       "Thank you for reading,\nand for your time.\n\nAlex Rivera",
+                       "Should you have questions,\nplease reach me at the address above.",
+                       "Thanks again for your time and consideration.",
+                       "I am looking forward\nto meeting the team and\nlearning more about the controller.",
+                       "Looking forward\nto meeting the team and\nlearning more about the controller.",
+                       "Hoping to speak soon,\n\nAlex Rivera\n\nPrincipal Firmware Engineer,\nNorthbridge Robotics",
+                       "Sincerely,\n\nAlex Rivera\n\nPrincipal Firmware Engineer,\nNorthbridge Robotics"):
+            with self.subTest(ending):
+                letter = self.signed(ending)
+                self.assertEqual(letter_check(letter)[0], [], letter[-200:])
+
+    def test_your_name_without_a_middle_name_or_suffix_or_shortened_passes(self):
+        for name, signed in (("Alex Jordan Rivera", "Alex Rivera"), ("Alex Rivera Jr.", "Alex Rivera"), ("Alexandra Rivera", "Alex Rivera"),
+                             ("Alex Rivera", "A. Rivera"), ("Alex Rivera", "Alex Rivera Jr."), ("Alex Rivera", "Alex Rivera, PhD"),
+                             ("Alex Jordan Rivera", "Alex J. Rivera"), ("Alex Rivera", "Alex"), ("Alex Rivera", "alex rivera"), ("Alex Rivera", "Dr. Alex Rivera")):
+            with self.subTest(name=name, signed=signed):
+                self.assertTrue(checks.signs_as(signed, name))
+        for name, signed in (("Marisol Quenby-Hart", "Marisol Quenby"), ("Alex Reyes", "Alex Rivera-Okafor"), ("Alex Reyes", "A. Rivera"),
+                             ("Alex Rivera", "Dana Lee"), ("Alex Rivera", "Rivera Alex"), ("Alex Rivera", "Al Rivera Jordan"),
+                             ("Alexandra Rivera", "Alexis Rivera"), ("Alex Rivera", "R. Alex")):
+            with self.subTest(name=name, signed=signed):
+                self.assertFalse(checks.signs_as(signed, name))
+        from pyrite import doctor
+        letter = LETTER.replace("# Alex Rivera", "# Alex Jordan Rivera")
+        self.assertEqual(doctor.master_problems(letter, "letter", "Alex Jordan Rivera"), [])
+        self.assertEqual(checks.signature_error(letter, "Alex Jordan Rivera", "Cover letter"), None)
+
+
 class TargetCompany(unittest.TestCase):
     """The company being applied to was set aside wherever it was named, so "Built data pipelines on Acme" passed.
     A resume now names it only as the sources do. A letter names it freely in its greeting, opening and closing, and

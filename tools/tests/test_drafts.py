@@ -60,6 +60,18 @@ class EditDraft(ClaudeRun):
         # The letter wasn't sent, so the one on file is checked as it is.
         self.assertEqual(found["letter"]["errors"], [])
 
+    def test_the_editor_doesnt_send_you_to_edit_while_youre_in_it(self):
+        # The live check said to change the name line "with Edit on the job", in Edit (#383).
+        renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex Reyes"}}
+        found = drafts.preview(self.conn, renamed, self.job, {"letter": LETTER})
+        errors = found["letter"]["errors"] + found["resume"]["errors"]
+        self.assertTrue(any("signs off as 'Alex Rivera'" in error for error in errors), errors)
+        self.assertTrue(any("doesn't open with '# Alex Reyes'" in error for error in errors), errors)
+        self.assertFalse([error for error in errors if "Edit on the job" in error], errors)
+        marked = [error for mark in found["letter"]["lines"] for error in mark["errors"]]
+        self.assertFalse([error for error in marked if "Edit on the job" in error], marked)
+        self.assertTrue(set(marked) <= set(found["letter"]["errors"]))
+
     def test_saving_a_passing_edit_rebuilds_and_checks_again(self):
         edited = self.draft + "\n"
         report = drafts.save(self.conn, CFG, self.job, {"resume": edited})

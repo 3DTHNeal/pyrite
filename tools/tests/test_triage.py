@@ -334,7 +334,8 @@ class Sluice(Base):
     def folder(self, name, checked=None):
         folder = store.ROOT / "applications" / name
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "resume.md").write_text("# Resume\n", encoding="utf-8")
+        # Opening with your name, as a draft that can pass does: one that doesn't can't be checked again (#409).
+        (folder / "resume.md").write_text(f"# {CFG['candidate']['name']}\n", encoding="utf-8")
         self.addCleanup(lambda: [p.unlink() for p in folder.iterdir()] and folder.rmdir())
         return f"applications/{name}", json.dumps({"ok": True, "checked": checked or {}})
 
@@ -372,6 +373,16 @@ class Sluice(Base):
         self.add(source_id="a", title="Changed", status="ready", app_folder=folder, check_result=result)
         orders = server.build_state(self.conn, CFG)["orders"]
         self.assertEqual([(o["kind"], o.get("action")) for o in orders], [("Check again", "recheck")])
+
+    def test_a_changed_draft_that_keeps_an_old_name_isnt_offered_check_again(self):
+        # Check again can't pass it, and a failed check uses a try, so To do says what will (#383, #409).
+        folder, result = self.folder("2026-11-acme-renamed", {"resume.md": "not the hash of what's there now"})
+        (store.ROOT / folder / "cover-letter.md").write_text(f"# {CFG['candidate']['name']}\n\nHello.\n\nMany thanks,\n\nDana Lee\n",
+                                                            encoding="utf-8")
+        self.add(source_id="a", title="Renamed", status="ready", app_folder=folder, check_result=result)
+        orders = server.build_state(self.conn, CFG)["orders"]
+        self.assertEqual([(o["kind"], o.get("action")) for o in orders], [("Check again", None)])
+        self.assertIn("name from before you changed it", orders[0]["detail"])
 
     def test_a_prospect_closing_soon_is_on_the_list_even_when_not_new(self):
         soon = date.today() + timedelta(days=2)

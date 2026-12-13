@@ -1135,6 +1135,13 @@ class Gate(ClaudeRun):
         detail = server.job_detail(self.conn, self.job, renamed)
         self.assertEqual(detail["stale_name"], {"resume.md": "# Alex Rivera"})
         self.assertEqual(self.detail()["stale_name"], {})
+        # A letter signed with it can't pass either, so the desk names its sign-off too (#409).
+        (self.folder / "resume.md").write_text(self.draft.replace("# Alex Rivera", "# Alex Reyes"), encoding="utf-8")
+        (self.folder / "cover-letter.md").write_text("# Alex Reyes\n\nDear team,\n\nHello.\n\nMany thanks,\n\nAlex Rivera\n", encoding="utf-8")
+        renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex Reyes"}}
+        detail = server.job_detail(self.conn, self.job, renamed)
+        self.assertEqual((detail["stale_name"], detail["stale_sign_off"]), ({}, {"cover-letter.md": "Alex Rivera"}))
+        self.assertEqual(self.detail()["stale_sign_off"], {})
 
     def test_applying_freezes_the_documents_and_keeps_a_sent_copy(self):
         self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])

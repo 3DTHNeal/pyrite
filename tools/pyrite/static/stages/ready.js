@@ -8,6 +8,13 @@
 // their posting came down, are listed apart, as the to-do list and the key numbers count them, and on the desk each
 // has what it needs instead: Check again, or Open posting to see whether it's really gone.
 
+// What in a draft still has your name from before you changed it, which Check again can't pass, since it doesn't change
+// drafts: the "# " line of each, and a letter's sign-off (#364, #409). Empty when nothing has.
+function readyStale(job) {
+  return [...Object.entries(job.stale_name || {}).map(([file, line]) => `${file} still opens with “${line}”`),
+    ...Object.entries(job.stale_sign_off || {}).map(([file, signed]) => `${file} signs off as “${signed}”`)];
+}
+
 // The drafts that can go now, those to check again first, and those whose posting came down.
 function readyGroups(jobs) {
   const down = jobs.filter((job) => job.posting_closed_at);
@@ -304,14 +311,17 @@ function readyCheckButton(ctx, ids, label, cls = "btn small") {
 // A draft that still opens with your name from before you changed it can't pass, since checking again doesn't change
 // the drafts, so it says what will (#364).
 function readyRecheckDesk(ctx, job) {
-  const stale = Object.entries(job.stale_name || {});
+  const stale = readyStale(job);
   const said = stale.length
-    ? `${stale.map(([file, line]) => `${file} still opens with “${line}”`).join(", and ")}, not your name as it is now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change that line with Edit on the job, or Draft again, and then it goes back in line.`
+    ? `${stale.join(", and ")}, not your name as it is now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change ${stale.length > 1 ? "each" : "that line"} on the job's panel with Edit, or Draft again, and then check it again.`
     : "Check again rebuilds the documents and runs the assay over them, and once it passes, the draft goes back in line.";
+  // Checking it again as it is could only fail, and a failed check counts as one of its tries, so the desk opens the
+  // job's panel instead, where Edit is.
+  const act = stale.length ? stageOpen(job, { class: "btn primary" }, "Open job panel") : readyCheckButton(ctx, [job.id], "Check again", "btn primary");
   return readyCard(job, readyStops(job), h("div", { class: "callout bad ready-held" },
     h("strong", {}, "Changed since the assay passed it"),
     h("p", {}, `${job.changed_since_check.join(", ")} changed after the check, so its pass no longer covers what you'd send. ${said}`),
-    h("div", { class: "row" }, readyCheckButton(ctx, [job.id], "Check again", "btn primary"), stageTriage(job, "pass", "Pass"))));
+    h("div", { class: "row" }, act, stageTriage(job, "pass", "Pass"))));
 }
 
 // A draft whose posting came down. It can't be sent, and it comes back into line if the posting does.
@@ -365,10 +375,11 @@ stagePage("ready", {
     return `${said} ${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}.`;
   },
 
-  // Several to check again get one button for all of them, as the to-do list has.
+  // Several to check again get one button for all of them, as the to-do list has, leaving out any that still has your
+  // old name, which checking again can't pass (#383).
   actions(ctx) {
-    const { recheck } = readyGroups(ctx.jobs);
-    return recheck.length > 1 ? [readyCheckButton(ctx, recheck.map((job) => job.id), `Check all ${recheck.length} again`, "btn")] : [];
+    const able = readyGroups(ctx.jobs).recheck.filter((job) => !readyStale(job).length);
+    return able.length > 1 ? [readyCheckButton(ctx, able.map((job) => job.id), `Check all ${able.length} again`, "btn")] : [];
   },
 
   empty: "Nothing to send. A draft comes here once it passes the assay.",
