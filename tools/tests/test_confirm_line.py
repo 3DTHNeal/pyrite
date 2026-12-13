@@ -139,9 +139,10 @@ class TheCheck(unittest.TestCase):
                 after = check(resume, confirmed.add(facts, line), posting)
                 self.assertFalse(any("'Firmware lead'" in error for error in after), after)
                 self.assertTrue(any(named.lower() in error.lower() for error in after), after)
-                # And the panel says confirming covers only the title finding.
-                for entry in offered(resume, facts):
+                # And the panel says confirming covers only the title finding, and what goes on blocking the line.
+                for entry in listed(resume, facts):
                     self.assertTrue(all("Firmware lead" in error for error in entry["errors"]), entry)
+                    self.assertTrue(any(named.lower() in error.lower() for error in entry["still"]), entry)
 
     def test_a_line_with_a_citation_is_offered_and_its_citation_still_checked(self):
         facts = FACTS.replace("- Software lead on 3 robot launches", "- Software lead on 3 robot launches {#launches}", 1)
@@ -178,6 +179,7 @@ class TheCheck(unittest.TestCase):
         self.assertEqual([entry["text"] for entry in found], [HONEST])
         self.assertEqual(found[0]["stored"], HONEST[2:])
         self.assertTrue(all("Firmware lead" in error for error in found[0]["errors"]))
+        self.assertEqual(found[0]["still"], [])  # Nothing else on it is blocked, though another line's 99 is.
         # Once confirmed it isn't offered again, and a line blocked only for a number never is.
         self.assertEqual(listed(resume, confirmed.add(FACTS, HONEST)), [])
 

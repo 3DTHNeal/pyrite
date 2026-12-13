@@ -3218,6 +3218,11 @@ function confirmLinesBlock(job) {
     const findings = entry.errors.length
       ? [h("p", { class: "muted" }, entry.refused ? "Blocked for:" : "Confirming covers only:"), h("ul", {}, entry.errors.map((said) => h("li", {}, said)))]
       : [];
+    // What confirming leaves, such as a number with no fact or a term with no source, which goes on blocking the line.
+    if (entry.still && entry.still.length) {
+      findings.push(h("p", { class: "muted" }, entry.refused ? "Also blocked for:" : "Still blocked for, since confirming doesn't cover it:"),
+        h("ul", { class: "confirm-still" }, entry.still.map((said) => h("li", {}, said))));
+    }
     if (entry.refused) {
       li.append(h("span", { class: "muted" }, where), quote, ...findings,
         h("p", { class: "confirm-refused" }, h("strong", {}, "Can't be confirmed. "), entry.refused));

@@ -54,9 +54,10 @@ def _hidden(line: str) -> bool:
 
 def key(line: str) -> str:
     """What a line is compared by: as printed, bold and spacing aside, without its bullet, and otherwise exactly as
-    written, a lone * or _ included, since the builder prints it. Not as the checks read it, which folds accents, look-alike letters and forms such as 3⁷ for 37: two lines
-    that print differently are different lines. "" for a line that can never be confirmed: a heading, the headline, the
-    contact line, nothing at all, or one with a character that shows as nothing or as a break."""
+    written, a lone * or _ included, since the builder prints it. Not as the checks read it, which folds accents,
+    look-alike letters and forms such as 3⁷ for 37: two lines that print differently are different lines. "" for a line
+    that can never be confirmed: a heading, the headline, the contact line, nothing at all, or one with a character
+    that shows as nothing or as a break."""
     if _hidden(line):
         return ""
     row = BULLET.sub("", " ".join(BOLD.sub(r"\1", unicodedata.normalize("NFC", _shown(line))).split()), count=1)

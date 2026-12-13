@@ -5129,8 +5129,9 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
                 confirmed: frozenset[str] = frozenset()) -> dict[str, list[dict[str, Any]]]:
     """The lines of each draft blocked for a title or a role, by file name (#417), as [{"line": n, "text": the line as
     the file has it, "stored": as the fact bank would hold it, "errors": the title and role findings confirming it
-    would cover, "refused": why it can't be confirmed, when it can't}], counting from 1. A line with no "refused" can
-    be confirmed. Confirming covers those findings only: its numbers, terms and citations are checked as before.
+    would cover, "still": the findings that point at it and that confirming leaves, "refused": why it can't be
+    confirmed, when it can't}], counting from 1. A line with no "refused" can be confirmed. Confirming covers "errors"
+    only: its numbers, terms and citations are checked as before, so "still" goes on blocking it.
 
     A line counts only if the check itself says so: with every other such line confirmed, a finding is left that isn't
     there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the title.
@@ -5142,11 +5143,12 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     own = own_links(sources)
     readable = FACTS_FILE in guard["approved_sources"]
 
-    def claims(name: str, also: frozenset[str]) -> list[str]:
+    def judged(name: str, text: str, also: frozenset[str]) -> tuple[list[str], list[str]]:
+        """A document's title and role findings, and all its findings, with the lines `also` confirmed too."""
         said: dict[str, list[str]] = {}
-        check_drafts({name: drafts[name]}, cfg, sources, heading_source, company, title, posting, source_key, source_id,
-                     confirmed=confirmed | also, claims_out=said)
-        return said.get(name, [])
+        found = check_drafts({name: text}, cfg, sources, heading_source, company, title, posting, source_key, source_id,
+                             confirmed=confirmed | also, claims_out=said)
+        return said.get(name, []), found[name][0]
 
     def absolute(row: str) -> bool:
         # Read as it prints, as check_text reads it: a citation such as [#id] is no placeholder.
@@ -5159,15 +5161,16 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
                 continue
         return bool(link(text, own) or PLACEHOLDER.search(text) or BLANK.search(text) or disguises(row, ""))
 
-    def entry(number: int, row: str, findings: list[str], refused: str | None) -> dict[str, Any]:
+    def entry(number: int, row: str, findings: list[str], still: list[str], refused: str | None) -> dict[str, Any]:
         found = {"line": number, "text": row.strip(), "stored": confirmations.stored(row),
-                 "errors": [error.replace(ELSEWHERE, "") for error in findings]}
+                 "errors": [error.replace(ELSEWHERE, "") for error in findings],
+                 "still": [error.replace(ELSEWHERE, "") for error in still]}
         return {**found, "refused": refused} if refused else found
 
     found: dict[str, list[dict[str, Any]]] = {}
     for name, text in drafts.items():
         rows = text.split("\n")
-        everything = claims(name, frozenset())
+        everything = judged(name, text, frozenset())[0]
         candidates: dict[str, int] = {}
         for mark in locate(text, everything):
             row = rows[mark["line"] - 1]
@@ -5177,22 +5180,28 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         if not candidates:
             continue
         # Read with every candidate confirmed, so a finding left over is no candidate's, however many there are.
-        rest = set(claims(name, frozenset(candidates)))
+        every = frozenset(candidates)
+        rest_claims, left = judged(name, text, every)
+        rest = set(rest_claims)
         listed = []
         for index, (line_key, number) in enumerate(candidates.items()):
             row = rows[number - 1]
             if index >= CONFIRMABLE_LINES:
-                listed.append(entry(number, row, [], (
+                listed.append(entry(number, row, [], [], (
                     f"Only the first {CONFIRMABLE_LINES} lines blocked for a title or a role are offered at once. Confirm "
                     "the ones above that are true, then Check again, or rewrite the draft: this many usually means it "
                     "needs it.")))
                 continue
-            own_findings = [error for error in claims(name, frozenset(candidates) - {line_key}) if error not in rest]
+            own_findings = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
             if not own_findings:
                 continue
+            # What goes on blocking it once confirmed, such as a number, a term or a citation: what's left with it
+            # confirmed that isn't there without the line at all.
+            gone = set(judged(name, "\n".join("" if at == number - 1 else other for at, other in enumerate(rows)), every)[1])
+            still = [error for error in left if error not in gone]
             refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
                 None if readable else NOT_A_SOURCE)
-            listed.append(entry(number, row, own_findings, refused))
+            listed.append(entry(number, row, own_findings, still, refused))
         if listed:
             found[name] = listed
     return found
