@@ -79,8 +79,9 @@ NOT_CONTENT = frozenset({
 })
 _WORD = re.compile(r"[^\W\d_]+")
 # Where an employer's name can stand beside a title, even in lowercase: after "at" or "@", or set off by a separator, as
-# in "Firmware lead, northbridge robotics" (#434). A part with a word for something done, as in "rebuilding the bench"
-# or "shipped the tests", or with more words than a name, says more than an employer.
+# in "Firmware lead, northbridge robotics" (#434). A part with more words than a name says more than an employer, and
+# so does one set off by a separator with a word for something done, as in "rebuilding the bench" or "shipped the
+# tests". After "at", such a word is the name, as in "at boeing".
 EMPLOYER_MARK = re.compile(r"[|·•,;:()\[\]–—]|\s-\s|(?<![^\W\d_])at(?![^\W\d_])|@", re.I)
 DOING = re.compile(r"\w{2,}(?:ed|ing)$", re.I)
 EMPLOYER_WORDS = 3
@@ -110,19 +111,20 @@ def title_only(line: str) -> bool:
 
     # The line in parts, each with where it starts. The part a title stands in has nothing but the title; one other part
     # may name the employer, in lowercase as in capitals.
-    parts, at = [], 0
+    parts, at, after_at = [], 0, False
     for mark in EMPLOYER_MARK.finditer(blanked):
-        parts.append((at, blanked[at:mark.start()]))
-        at = mark.end()
-    parts.append((at, blanked[at:]))
+        parts.append((at, blanked[at:mark.start()], after_at))
+        at, after_at = mark.end(), mark.group(0).lower() in ("at", "@")
+    parts.append((at, blanked[at:], after_at))
     starts = [start for *_, start in spans]
-    titled = {index for index, (begin, part) in enumerate(parts)
+    titled = {index for index, (begin, part, _at) in enumerate(parts)
               if any(begin <= start < begin + max(len(part), 1) for start in starts)}
     if any(content(parts[index][1]) for index in titled):
         return False
-    others = [words for index, (_begin, part) in enumerate(parts) if index not in titled and (words := content(part))]
-    return len(others) <= 1 and all(len(words) <= EMPLOYER_WORDS and not any(DOING.match(word) for word in words)
-                                    for words in others)
+    others = [(words, named) for index, (_begin, part, named) in enumerate(parts)
+              if index not in titled and (words := content(part))]
+    return len(others) <= 1 and all(len(words) <= EMPLOYER_WORDS and (named or not any(DOING.match(word) for word in words))
+                                    for words, named in others)
 
 
 def listed(text: str) -> list[str]:

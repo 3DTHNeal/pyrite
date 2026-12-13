@@ -123,7 +123,7 @@ DRAFT_LINE = re.compile(r"Build failed: (?:(?:resume|cover-letter)\.md|\.\.\.(?:
 # A build the PDF converter failed, LibreOffice or Word, as the builder and finish_job say it: not the draft's doing.
 CONVERTER = re.compile(r"Build failed: (?:Making the PDF|making the documents took)")
 # Where the builder's own message starts in what it printed: a line of a draft, the converter, or a PDF that won't read.
-BUILDER_SAYS = re.compile(r"(?m)^(?:(?:resume|cover-letter)\.md: |Making the PDF |\S+\.pdf would not parse)")
+BUILDER_SAYS = re.compile(r"(?m)^(?:(?:resume|cover-letter)\.md: |Making the PDF |[^\n]*?\.pdf would not parse)")
 BUILD_SAID = 300
 
 

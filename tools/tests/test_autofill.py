@@ -1323,6 +1323,9 @@ class Gate(ClaudeRun):
         self.assertTrue(error.startswith("Build failed: Making the PDF failed"), error)
         self.assertTrue(error.endswith("could not be loaded"), error)
         self.assertEqual(pipeline.build_trouble(store.job_dict(store.get_job(self.conn, self.job))), "converter")
+        # A PDF whose name has a space in it is the builder's own message too, kept from its start.
+        said = "Alex Rivera_Resume_Acme.pdf would not parse cleanly: " + "the title 'Staff Nurse' isn't readable in the PDF; " * 8
+        self.assertTrue(pipeline.build_said(said.strip()).startswith("Alex Rivera_Resume_Acme.pdf would not parse"))
 
     def test_a_sent_copy_holds_only_the_documents_and_is_never_left_half_made(self):
         for name in ("Alex_Rivera_Resume_Acme.docx", "Alex_Rivera_Resume_Acme.pdf", "Alex_Rivera_Cover_Letter_Acme.txt"):

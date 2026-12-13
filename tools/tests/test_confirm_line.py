@@ -270,7 +270,8 @@ class TheCheck(unittest.TestCase):
         for line in ("Firmware lead at northbridge", "Firmware lead at northbridge robotics", "Firmware lead @ northbridge",
                      "Firmware lead, northbridge robotics", "Firmware lead | northbridge robotics | 2019 – 2021",
                      "Firmware lead (northbridge)", "Firmware lead – northbridge labs", "northbridge robotics: Firmware lead",
-                     "Director of Firmware at northbridge since 2019", "- Firmware lead at northbridge robotics corp."):
+                     "Director of Firmware at northbridge since 2019", "- Firmware lead at northbridge robotics corp.",
+                     "Firmware lead at boeing", "Firmware lead @ booking"):
             with self.subTest(line):
                 self.assertTrue(confirmed.title_only(line))
                 with self.assertRaisesRegex(ValueError, "only a title"):
