@@ -500,11 +500,55 @@ def _open_from_home(place: str, home_state: str | None) -> bool:
                 or re.search(rf"\b{US_STATES[home_state]}\b", place, re.I))
 
 
-def classify_location(location: str, workplace: str, cfg: dict[str, Any]) -> str:
-    """Return local, remote, unknown or out."""
+def read_place(location: str, description: str = "", link: str = "", cfg: dict[str, Any] | None = None,
+               states: bool = False) -> str:
+    """A posting's place as the filters judge it: each code a US state shares with a country that the posting's pay
+    (`description`), its `link` or the places you list say is the country's written as the country, as its deadline
+    reads it (`deadline.written_out`). "Kassel, DE" paying in euros is "Kassel, Germany". With `states`, one read as the
+    state, as where nothing says, is written as the state: "Kassel, Delaware"."""
+    from . import deadline  # Imported here, as it imports this module.
+    return deadline.written_out(location or "", description or "", link or "",
+                                tuple(_plain(((cfg or {}).get("location") or {}).get("places"))), states)
+
+
+@lru_cache(maxsize=1024)
+def _qualified(place: str) -> bool:
+    """Whether a place you list ends in a state or a country after a town, as "Salem, India" does and "Salem" doesn't."""
+    words = _place_words(place)
+    return len(words) > 1 and bool(_state_at_end(words) or _country_at_end(words))
+
+
+@lru_cache(maxsize=256)
+def _place_patterns(places: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The patterns for places you list, as (those of places written as plain words, those of qualified places)."""
+    return (tuple(plain_pattern(place, place=True) for place in places if not _qualified(place)),
+            tuple(plain_pattern(place, place=True) for place in places if _qualified(place)))
+
+
+def your_place(location: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str | None:
+    """The first place you list that a posting's place matches, as classify_location matches them, or None. A place of
+    yours that ends in a state or a country is matched against the posting's place with each code a US state shares
+    with a country written out as the one it's read as (read_place), so "Salem, IN", which the Census list has in
+    Indiana, isn't your "Salem, India", and plain words against it with only those read as the country written out,
+    so your "Illinois" matches "Chicago, Illinois" but not "Chicago, IL", as your "Texas" doesn't match "Austin, TX"."""
+    text, states = read_place(location, description, link, cfg), read_place(location, description, link, cfg, True)
+    for place in _plain((cfg.get("location") or {}).get("places")):
+        if re.search(plain_pattern(place, place=True), states if _qualified(place) else text, re.I):
+            return place
+    return None
+
+
+def classify_location(location: str, workplace: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str:
+    """Return local, remote, unknown or out. A code a US state shares with a country is read by the posting's pay
+    (`description`) and `link` (read_place). Your own patterns match the place as the posting writes it or as it's read."""
     loc_cfg = cfg["location"]
-    text = location or ""
-    if _any(local_patterns(loc_cfg), text) or _any(loc_cfg.get("local_exact", []), text, flags=0):
+    raw = location or ""
+    text = read_place(raw, description, link, cfg)
+    seen = (raw, text) if text != raw else (raw,)
+    plain, qualified = _place_patterns(tuple(_plain(loc_cfg.get("places"))))
+    if (_any(plain, text) or (qualified and _any(qualified, read_place(raw, description, link, cfg, True)))
+            or any(_any(loc_cfg.get("local", []), each) for each in seen)
+            or any(_any(loc_cfg.get("local_exact", []), each, flags=0) for each in seen)):
         return "local"
     # Within radius_miles of home, by the Census Bureau's list of places, once it's downloaded. Home itself is within any
     # radius, so it counts by name before then.
@@ -516,9 +560,9 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any]) -> str
         home, elsewhere = loc_cfg.get("remote_home"), loc_cfg.get("remote_elsewhere")
         if home is not None or elsewhere is not None:
             # Your own lists replace the built-in ones, which assume you're in the US.
-            if _any(home or [], text):
+            if any(_any(home or [], each) for each in seen):
                 return "remote"
-            return "out" if _any(elsewhere or [], text) else "remote"
+            return "out" if any(_any(elsewhere or [], each) for each in seen) else "remote"
         if US_MARKER.search(text):
             return "remote"
         # Out only when every place it names is: "San Francisco | Toronto" is open from San Francisco. A bare "Remote"
@@ -567,15 +611,16 @@ def _abroad(location: str, loc_cfg: dict[str, Any]) -> bool:
     return bool(places) and all(_foreign(place) for place in places)
 
 
-def kept_anywhere(company: str, title: str, location: str, cfg: dict[str, Any]) -> list[str]:
+def kept_anywhere(company: str, title: str, location: str, cfg: dict[str, Any], description: str = "",
+                  link: str = "") -> list[str]:
     """The industries marked `anywhere = true` that a posting is plainly in, which keep it wherever in your country
-    the job is. A job abroad stays dropped.
+    the job is. A job abroad stays dropped, its place read as classify_location reads it.
 
     Plainly means its employer is listed or a term is in the employer's name or the title. Mentions in the description
     don't count here: moving is a lot to ask of a passing mention, and a board's listing has no description to read
     until the posting is already worth fetching.
     """
-    if _abroad(location or "", cfg["location"]):
+    if _abroad(read_place(location or "", description, link, cfg), cfg["location"]):
         return []
     job = {"company": company, "title": title, "description": ""}
     return [i["name"] for i in (cfg.get("promote") or {}).get("industry", [])
@@ -681,20 +726,21 @@ ADDED_TRACK = "Added by you"
 
 
 def evaluate(title: str, location: str, workplace: str, description: str, cfg: dict[str, Any], company: str = "",
-             added: bool = False) -> Verdict:
+             added: bool = False, link: str = "") -> Verdict:
     """Whether a posting passes the filters, and its score with the reasons for it.
 
     `added` is for a posting you added yourself, which is never refused. A title no track matches and a place outside
     your area each score nothing and say so, where a board's posting would be dropped, and `min_score` isn't applied.
-    The rest is scored as usual, so the score still says how the posting compares.
+    The rest is scored as usual, so the score still says how the posting compares. `link`, the posting's address, can
+    say which country a code a US state shares with one names, as the description's pay can (read_place).
     """
     matched = match_track(title, cfg, {"company": company, "description": description})
     if not matched and not added:
         return Verdict(False, "title")
     track, level_points = matched or ("", LEVEL_POINTS.get(level(title, cfg), 0))
 
-    kind = classify_location(location, workplace, cfg)
-    anywhere = kept_anywhere(company, title, location, cfg) if kind == "out" else []
+    kind = classify_location(location, workplace, cfg, description, link)
+    anywhere = kept_anywhere(company, title, location, cfg, description, link) if kind == "out" else []
     if kind == "out" and not anywhere and not added:
         return Verdict(False, "location", track=track)
 

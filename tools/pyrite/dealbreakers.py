@@ -112,12 +112,18 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
     found = rules(cfg)
     hits: list[dict[str, str]] = []
     title, company = job.get("title") or "", job.get("company") or ""
-    text = f"{title}\n{description if description is not None else job.get('description') or ''}"
+    body = description if description is not None else job.get("description") or ""
+    text = f"{title}\n{body}"
 
     if found["places"]:
-        places = [place for place in re.split(r"[|;]", job.get("location") or "") if place.strip()]
-        named = [next((name for name, pattern in _compiled(found["places"], True) if pattern.search(place)), None) for place in places]
-        if places and all(named):
+        # Read as Where you'll work reads a place (score.your_place): "Kassel, DE" paying in euros is in Germany.
+        location, link = job.get("location") or "", job.get("url") or ""
+        plain, written = ([place for place in re.split(r"[|;]", score.read_place(location, body, link, cfg, states)) if place.strip()]
+                          for states in (False, True))
+        named = [next((name for name, pattern in _compiled(found["places"], True)
+                       if pattern.search(written[at] if score._qualified(name) else place)), None)
+                 for at, place in enumerate(plain)]
+        if plain and all(named):
             hits.append({"rule": "places", "label": f"Place you avoid: {', '.join(dict.fromkeys(n for n in named if n))}"})
     if found["companies"]:
         name = next((name for name, pattern in _compiled(found["companies"], False) if pattern.search(company)), None)

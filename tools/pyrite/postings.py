@@ -118,7 +118,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     if same and not anyway:
         raise SameRole(same)
     # Scored in full even where a filter would refuse it, so the score says how it compares rather than a flat 0.
-    verdict = scoring.evaluate(title, location, "", description, cfg, company, added=True)
+    verdict = scoring.evaluate(title, location, "", description, cfg, company, added=True, link=url)
     ts = now()
     cursor = conn.execute(
         f"""INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,

@@ -125,7 +125,7 @@ def read(job: dict[str, Any], cfg: dict[str, Any], ctx: Context, folder: Path | 
     """Everything this module knows about one job, and the priority points and reasons it adds."""
     description = job.get("description") or ""
     found = deadline.for_job(description, folder, ctx.today, job.get("closes_on"), job.get("location") or "",
-                             deadline.your_places(cfg))
+                             deadline.your_places(cfg), job.get("url") or "")
     found["deadline_expired"] = deadline.expired(found)
     found["decide_soon"] = deadline.decide_soon(found, ctx.decide_days)
     skills = copy.deepcopy(skillage.signals(description, ctx.today))  # Cached, so each job gets its own.

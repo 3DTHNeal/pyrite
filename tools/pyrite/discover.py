@@ -835,7 +835,7 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
     passed = []
     for job in conn.execute(f"SELECT * FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL", NOT_SENT).fetchall():
         info = deadline.for_job(job["description"] or "", ROOT / job["app_folder"] if job["app_folder"] else None, today, job["closes_on"],
-                                job["location"] or "", places)
+                                job["location"] or "", places, job["url"] or "")
         if not deadline.expired(info):
             continue
         if conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?",
@@ -848,12 +848,12 @@ def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None =
     return passed
 
 
-def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = ()) -> str:
+def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = (), link: str = "") -> str:
     """Why a posting that passed the filters still isn't worth storing: "expired" when its own firm deadline has gone by,
     or nothing. Only a new posting is held to this. A rescore mustn't drop a job for a date: the sweep passes on those
     instead, so their record stays. `place` is where the job is, which says how it writes a date in numbers, with the
-    places you list (`places`) for a town written alone."""
-    found = deadline.for_job(description, None, today or date.today(), place=place, places=places)
+    places you list (`places`) for a town written alone and the posting's `link`."""
+    found = deadline.for_job(description, None, today or date.today(), place=place, places=places, link=link)
     return "expired" if deadline.expired(found) else ""
 
 
@@ -1096,7 +1096,7 @@ def _fill_in(conn, row, cfg: dict[str, Any]) -> None:
     if row["score"]:
         return
     verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"],
-                               {**cfg, "run": {**cfg["run"], "min_score": 0}}, row["company"])
+                               {**cfg, "run": {**cfg["run"], "min_score": 0}}, row["company"], link=row["url"] or "")
     if verdict.keep:
         conn.execute(
             "UPDATE jobs SET score = ?, score_reasons = ?, track = ?, flags = ?, location_kind = ? WHERE id = ?",
@@ -1317,7 +1317,8 @@ def acted_on(conn, job) -> bool:
 def judge(row, cfg: dict[str, Any]) -> tuple[scoring.Verdict, str]:
     """A board's prospect scored again as `rescore` scores it, with why it would be dropped, or "" to keep it. The
     Profile tab's Roles you want previews a change to search.toml with this, so its preview is what a rescore does."""
-    verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"])
+    verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
+                               link=row["url"] or "")
     return verdict, quality.rejection(row["title"], row["description"] or "") if verdict.keep else verdict.reason
 
 
@@ -1376,7 +1377,7 @@ def rescore(conn, cfg=None) -> dict[str, Any]:
             removed.append(f"{row['company']}: {row['title']} ({reason.replace('_', ' ')})")
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'").fetchall():
         verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
-                                   added=True)
+                                   added=True, link=row["url"] or "")
         conn.execute(
             "UPDATE jobs SET score = ?, score_reasons = ?, track = ?, flags = ?, location_kind = ? WHERE id = ?",
             (verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK, json.dumps(verdict.flags),
@@ -1407,7 +1408,7 @@ def rescore_due(conn, cfg: dict[str, Any]) -> dict[str, int]:
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'new' AND source_key = 'manual'").fetchall():
         found["total"] += 1
         verdict = scoring.evaluate(row["title"], row["location"], row["workplace"], row["description"], cfg, row["company"],
-                                   added=True)
+                                   added=True, link=row["url"] or "")
         if (verdict.score, verdict.track or scoring.ADDED_TRACK, verdict.location_kind) != (row["score"], row["track"], row["location_kind"]):
             found["changed"] += 1
     return found
@@ -1471,12 +1472,13 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
     if _job_id_for_listing(conn, key, posting.source_id) is not None:
         return
 
-    verdict = scoring.evaluate(posting.title, posting.location, posting.workplace, posting.description, cfg, posting.company)
+    verdict = scoring.evaluate(posting.title, posting.location, posting.workplace, posting.description, cfg, posting.company,
+                               link=posting.url)
     # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
     # be one too late to apply for.
     reason = verdict.reason if not verdict.keep else (
         quality.rejection(posting.title, posting.description)
-        or gate(posting.description, place=posting.location, places=deadline.your_places(cfg)))
+        or gate(posting.description, place=posting.location, places=deadline.your_places(cfg), link=posting.url))
     if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason):
         return
     if reason:

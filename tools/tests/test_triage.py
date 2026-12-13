@@ -314,6 +314,95 @@ class PostingDeadline(unittest.TestCase):
         self.assertEqual(discover.gate(closing, date(2027, 1, 20), place="Hamburg", places=deadline.your_places(cfg)), "expired")
         self.assertEqual(discover.gate(closing, date(2027, 1, 10), place="Hamburg", places=deadline.your_places(cfg)), "")
 
+    def test_pay_then_the_link_break_the_tie_before_the_state(self):
+        # A town Pyrite doesn't know after a code a US state shares with a country, before the Census list: the pay's
+        # currency decides, then the posting's link where its host is the country's own, and only then the state.
+        closing = "The deadline is 12/01/2027."
+        day, month = "2027-01-12", "2027-12-01"
+        with mock.patch.object(deadline.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for place, text, link, want in (
+                    ("Kassel, DE", "Gehalt: 60.000 € im Jahr.", "", day), ("Kassel, DE", "Pay: $90,000 - $110,000.", "", month),
+                    ("Kassel, DE", "", "", month), ("Salem, IN", "₹12,00,000 a year.", "", day),
+                    ("Salem, IN", "Pay: USD 40,000.", "", month), ("Kiryat Ono, IL", "₪30,000 a month.", "", day),
+                    ("Envigado, CO", "COP 9.000.000", "", day), ("Lanus, AR", "ARS 900.000", "", day),
+                    ("Depok, ID", "IDR 15.000.000", "", day), ("Remote - DE", "€70.000", "", day),
+                    # The link, when the pay says nothing: a host in the country's own domain.
+                    ("Kassel, DE", "", "https://karriere.example.de/jobs/42", day),
+                    ("Salem, IN", "", "https://careers.example.co.in/42", day),
+                    ("Ramat Yishai, IL", "", "https://jobs.example.co.il/42", day),
+                    ("Envigado, CO", "", "https://empleo.example.com.co/42", day),
+                    ("Kassel, DE", "", "https://de.indeed.com/viewjob?jk=42", day),
+                    ("Kassel, DE", "", "https://www.usajobs.gov/job/42", month),
+                    # Hosts that say nothing of the employer's country: Personio's feed is on .de for every employer,
+                    # Lever's on .co, and the rest on .com.
+                    ("Kassel, DE", "", "https://acme.jobs.personio.de/job/42", month),
+                    ("Envigado, CO", "", "https://jobs.lever.co/acme/42", month),
+                    ("Envigado, CO", "", "https://jobs.eu.lever.co/acme/42", month),
+                    ("Kassel, DE", "", "https://acme.teamtailor.com/jobs/42", month),
+                    ("Kassel, DE", "", "https://acme.recruitee.com/o/42", month),
+                    ("Kassel, DE", "", "https://www.glassdoor.de/job-listing/42", month),
+                    ("Kassel, DE", "", "https://de.linkedin.com/jobs/view/42", month),
+                    # Pay comes before the link.
+                    ("Kassel, DE", "Pay: $90,000 - $110,000.", "https://karriere.example.de/jobs/42", month),
+                    ("Kassel, DE", "Gehalt: 60.000 €.", "https://www.usajobs.gov/job/42", day),
+                    # A town Pyrite knows in the state stays the state's, whatever the pay or link says.
+                    ("Dover, DE", "€70.000", "", month), ("Chicago, IL", "₪30,000 a month.", "", month),
+                    ("Boise, ID", "", "https://karir.example.co.id/42", month),
+                    ("Wilmington, DE", "€70.000", "https://karriere.example.de/jobs/42", month),
+                    # A funding round in dollars isn't the pay, and a currency's code counts only beside a figure: ILS
+                    # is an aircraft's landing system too, and RS 485 a serial link.
+                    ("Kassel, DE", "We raised $40M last year.", "https://karriere.example.de/jobs/42", day),
+                    ("Mattoon, IL", "Experience with ILS and GPS approaches.", "", month),
+                    ("Mattoon, IL", "Salary: 30,000 NIS a month.", "", day),
+                    ("Batesville, IN", "Experience with RS 485 and CAN.", "", month),
+                    ("Salem, IN", "Rs. 12,00,000 a year.", "", day)):
+                with self.subTest(place=place, text=text, link=link):
+                    self.assertEqual(deadline.in_posting(f"{text} {closing}", place=place, link=link)[0], want)
+                    self.assertEqual(deadline.for_job(f"{text} {closing}", None, date(2026, 12, 13), place=place,
+                                                      link=link)["deadline"], want)
+
+    def test_a_place_of_yours_breaks_the_tie_before_the_pay(self):
+        # "Kassel, Germany" in your places says which Kassel a posting's "Kassel, DE" is, so its dates and its score agree.
+        closing = "The deadline is 12/01/2027."
+        with mock.patch.object(deadline.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for text in ("", "Pay: $90,000 - $110,000."):
+                with self.subTest(text=text):
+                    self.assertEqual(deadline.in_posting(f"{text} {closing}", place="Kassel, DE",
+                                                         places=("Kassel, Germany",))[0], "2027-01-12")
+            # A place of yours written with the same code says nothing more than the posting does.
+            self.assertEqual(deadline.in_posting(closing, place="Kassel, DE", places=("Kassel, DE",))[0], "2027-12-01")
+            self.assertEqual(deadline.in_posting(f"€70.000 {closing}", place="Kassel, DE",
+                                                 places=("Kassel, Delaware",))[0], "2027-12-01")
+
+    def test_dollars_another_us_place_explains_dont_make_a_town_abroad_the_state(self):
+        # "Austin, TX | Kassel, DE" paying in dollars pays them in Austin. The list has no Kassel in Delaware, so Kassel
+        # is in Germany, as it is when the posting pays nothing.
+        self.assertTrue(deadline.nearby.have("place"))
+        for place, text, want in (("Austin, TX | Kassel, DE", "Pay: $150,000 - $180,000.", "Kassel, Germany"),
+                                  ("Kassel, DE | Austin, TX", "Pay: $150,000.", "Kassel, Germany"),
+                                  ("Kassel, DE", "Pay: $150,000.", "Kassel, Delaware"),
+                                  ("Austin, TX | Kassel, DE", "€70.000", "Kassel, Germany"),
+                                  ("Kassel, DE", "", "Kassel, Germany")):
+            with self.subTest(place=place, text=text):
+                self.assertIn(want, deadline.written_out(place, text, states=True))
+        # A posting that lists a US place is still read month first.
+        self.assertFalse(deadline.day_first("€70.000", "Austin, TX | Kassel, DE"))
+
+    def test_the_other_places_a_posting_lists_with_the_same_code_say_what_it_means(self):
+        # "Munich, DE | Kassel, DE" uses DE one way: Munich is in Germany, so Kassel is too, before the Census list.
+        with mock.patch.object(deadline.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for place in ("Munich, DE | Kassel, DE", "Kassel, DE; Hamburg, DE", "Kassel or Gütersloh, NW, DE | Bremen, DE"):
+                with self.subTest(place):
+                    self.assertTrue(deadline.day_first("", place))
+                    self.assertNotIn("Delaware", deadline.written_out(place, states=True))
+            # And "Wilmington, DE | Felton, DE" uses it for Delaware, whatever the pay. Sides that disagree say nothing.
+            self.assertEqual(deadline.written_out("Wilmington, DE | Felton, DE", "€70.000", states=True),
+                             "Wilmington, Delaware | Felton, Delaware")
+            self.assertEqual(deadline.written_out("Munich, DE | Wilmington, DE | Felton, DE", "Pay: $90,000.", states=True),
+                             "Munich, Germany | Wilmington, Delaware | Felton, Delaware")
+            self.assertEqual(deadline.written_out("Munich, DE | Wilmington, DE | Felton, DE", "€70.000", states=True),
+                             "Munich, Germany | Wilmington, Delaware | Felton, Germany")
+
     def test_a_us_place_the_census_list_doesnt_name_stays_month_first(self):
         # #390: the list has incorporated places, not neighbourhoods or business districts, so "Chicago Loop, IL" isn't
         # on it, but Chicago is.

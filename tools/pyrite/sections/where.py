@@ -82,11 +82,12 @@ def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
     return {"found": True, "label": found["label"], "state": found["state"], "near": nearby.towns_near(loc)}
 
 
-def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "") -> str:
+def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "",
+                description: str = "", link: str = "") -> str:
     """local, remote, unknown or out, as the filters judge a posting's place, or elsewhere for one kept outside your
     area because it's in an industry kept anywhere."""
-    kind = score.classify_location(location, workplace, cfg)
-    if kind == "out" and company and score.kept_anywhere(company, title, location, cfg):
+    kind = score.classify_location(location, workplace, cfg, description, link)
+    if kind == "out" and company and score.kept_anywhere(company, title, location, cfg, description, link):
         return score.ELSEWHERE
     return kind
 
@@ -94,9 +95,9 @@ def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str
 def _why_place(location: str, cfg: dict[str, Any]) -> str:
     """Why a place is judged as it is, in words."""
     loc = cfg["location"]
-    for place in score._plain(loc.get("places")):
-        if re.search(score.plain_pattern(place, place=True), location, re.I):
-            return f"It matches “{place}”, one of your places."
+    place = score.your_place(location, cfg)
+    if place:
+        return f"It matches “{place}”, one of your places."
     for key, flags in (("local", re.I), ("local_exact", 0)):
         for pattern in loc.get(key) or []:
             try:
@@ -217,7 +218,7 @@ def _place_prospects(before: dict[str, Any], after: dict[str, Any]) -> dict[str,
         return None
     try:
         with closing(sqlite3.connect(f"{store.DB_PATH.as_uri()}?mode=ro", uri=True)) as conn:
-            rows = conn.execute("SELECT company, title, location, workplace FROM jobs "
+            rows = conn.execute("SELECT company, title, location, workplace, description, url FROM jobs "
                                 "WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')").fetchall()
     except sqlite3.Error:
         return None
@@ -225,10 +226,10 @@ def _place_prospects(before: dict[str, Any], after: dict[str, Any]) -> dict[str,
     now = dict.fromkeys(kinds, 0)
     then = dict.fromkeys(kinds, 0)
     moves = []
-    for company, title, location, workplace in rows:
+    for company, title, location, workplace, description, url in rows:
         args = (location or "", workplace or "")
-        was = _place_kind(*args, before, company or "", title or "")
-        will = _place_kind(*args, after, company or "", title or "")
+        was = _place_kind(*args, before, company or "", title or "", description or "", url or "")
+        will = _place_kind(*args, after, company or "", title or "", description or "", url or "")
         now[was] += 1
         then[will] += 1
         if was != will:

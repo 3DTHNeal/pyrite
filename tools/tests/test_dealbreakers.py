@@ -34,6 +34,20 @@ class Rules(unittest.TestCase):
         hits = dealbreakers.check({"location": "Springfield, IL; Gary, IN"}, with_rules(**rules))
         self.assertEqual(hits[0]["label"], "Place you avoid: Springfield, IL, Gary")
 
+    def test_a_place_is_read_as_where_youll_work_reads_it(self):
+        # #427: "Salem, OR" isn't Salem, India. And "Kassel, DE" is in Germany when the posting pays in euros, and in
+        # Delaware when it pays in dollars, as its score and deadline read it.
+        rules = {"places": ["Salem, India", "Kassel, Germany"]}
+        with mock.patch.object(dealbreakers.score.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for job in ({"location": "Salem, India"}, {"location": "Kassel, DE", "description": "Gehalt: 60.000 €"},
+                        {"location": "Kassel, DE", "url": "https://karriere.example.de/42"}):
+                with self.subTest(job=job):
+                    self.assertEqual(self.check(job, **rules), ["places"])
+            for job in ({"location": "Salem, OR"}, {"location": "Kassel, DE", "description": "Pay: $90,000 - $110,000"},
+                        {"location": "Kassel, DE"}):
+                with self.subTest(job=job):
+                    self.assertEqual(self.check(job, **rules), [])
+
     def test_an_employer_is_whole_words_of_its_name(self):
         rules = {"companies": ["Spacely"]}
         self.assertEqual(self.check({"company": "Spacely Sprockets, Inc."}, **rules), ["companies"])

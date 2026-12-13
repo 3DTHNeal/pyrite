@@ -14,7 +14,7 @@ from pathlib import Path
 
 from support import CFG, Base, Clock, stub_feed
 
-from pyrite import cli, discover, score, server, settings, sources, store, tasks
+from pyrite import cli, deadline, discover, score, server, settings, sources, store, tasks
 
 
 class Filtering(unittest.TestCase):
@@ -286,6 +286,56 @@ class Filtering(unittest.TestCase):
                          "Florianópolis, SC, Brazil", "Chennai, TN", "Neuchatel, NE, Switzerland", "Salem, Tamil Nadu"):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "local")
+
+    def test_a_shared_code_is_read_for_the_score_as_it_is_for_the_deadline(self):
+        # "Kassel, DE" is Kassel, Germany when the posting pays in euros or its link is the employer's own .de site, and
+        # Kassel, Delaware when it pays in dollars or nothing says. The score reads it as the deadline does.
+        no_list = mock.patch.object(score.nearby, "folder", lambda: Path("/nonexistent-places"))
+        germany = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": True, "places": ["Kassel, Germany"]}}
+        delaware = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": True, "places": ["Felton, DE"],
+                                        "home": "Wilmington, DE", "radius_miles": 30}}
+        euros, dollars = "Gehalt: 60.000 € im Jahr.", "Pay: $90,000 - $110,000."
+        with no_list:
+            # Your place "Kassel, Germany" says which Kassel it is, whatever the pay.
+            for text in (euros, dollars, ""):
+                with self.subTest(text=text):
+                    self.assertEqual(score.classify_location("Kassel, DE", "", germany, text), "local")
+            # Your place "Felton, DE" is read as Delaware's, as ever, so a Felton paid in euros is somewhere else.
+            self.assertEqual(score.classify_location("Felton, DE", "", delaware, dollars), "local")
+            self.assertEqual(score.classify_location("Felton, DE", "", delaware, ""), "local")
+            self.assertEqual(score.classify_location("Felton, DE", "", delaware, euros), "out")
+            self.assertEqual(score.classify_location("Felton, DE", "", delaware, "", "https://karriere.example.de/42"), "out")
+            # A remote role open only to "DE" is open from a home in Delaware, unless it's Germany's.
+            self.assertEqual(score.classify_location("Remote - DE", "remote", delaware, dollars), "remote")
+            self.assertEqual(score.classify_location("Remote - DE", "remote", delaware, euros), "out")
+            # An industry kept anywhere keeps a job elsewhere in the US, not one abroad.
+            anywhere = {**delaware, "promote": {"industry": [{"name": "Robots", "companies": ["Acme Robotics"], "anywhere": True}]}}
+            self.assertEqual(score.kept_anywhere("Acme Robotics", "Engineer", "Kassel, DE", anywhere), ["Robots"])
+            self.assertEqual(score.kept_anywhere("Acme Robotics", "Engineer", "Kassel, DE", anywhere, euros), [])
+            # evaluate reads the posting's text and link the same way.
+            title = "Principal Firmware Engineer"
+            self.assertEqual(score.evaluate(title, "Felton, DE", "", dollars, delaware).location_kind, "local")
+            self.assertFalse(score.evaluate(title, "Felton, DE", "", euros, delaware).keep)
+            self.assertFalse(score.evaluate(title, "Felton, DE", "", "", delaware, link="https://karriere.example.de/42").keep)
+            # A town Pyrite or the Census list places in the state isn't your place of that name abroad, and a state
+            # written alone still matches only a posting that writes it out, as before.
+            namesakes = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": False,
+                                             "places": ["Wilmington, Germany", "Indianapolis, India", "Illinois"]}}
+            for location in ("Wilmington, DE", "Indianapolis, IN", "IN-Indianapolis", "Chicago, IL"):
+                with self.subTest(location):
+                    self.assertEqual(score.classify_location(location, "", namesakes, euros), "out")
+                    self.assertIsNone(score.your_place(location, namesakes, euros))
+            for location in ("Wilmington", "Wilmington, Germany", "Indianapolis, India", "Chicago, Illinois"):
+                with self.subTest(location):
+                    self.assertEqual(score.classify_location(location, "", namesakes), "local")
+            # The deadline and the score never disagree on which country it is.
+            for place, text, link in (("Kassel, DE", euros, ""), ("Kassel, DE", dollars, ""), ("Kassel, DE", "", ""),
+                                      ("Felton, DE", "", "https://karriere.example.de/42"), ("Remote - DE", euros, ""),
+                                      ("Dover, DE", euros, ""), ("Salem, IN", "₹12,00,000", ""), ("Salem, IN", "", ""),
+                                      ("Kassel, DE", "", "https://acme.jobs.personio.de/job/42")):
+                with self.subTest(place=place, text=text, link=link):
+                    abroad = score._foreign(score.read_place(place, text, link, delaware))
+                    self.assertEqual(abroad, deadline.day_first(text, place, link=link))
 
     def test_exclusions_match_word_starts_only(self):
         # "hr" must not exclude "Three" or "Shrink"; "intern" must not exclude "Internal".
