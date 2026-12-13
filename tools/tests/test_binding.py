@@ -201,6 +201,15 @@ class Binding(unittest.TestCase):
         self.assertEqual([m["line"] for m in marks], [len(text.splitlines())])
 
 
+class OldContactLine(unittest.TestCase):
+    def test_a_contact_line_from_before_a_change_isnt_held_to_citations_too(self):
+        # Blocked once for not being the approved line, and not again for the numbers in it (#429).
+        draft = cite_all(RESUME).replace("(555) 010-0142", "(555) 010-0143")
+        errors = resume_errors(draft)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith("Resume contact line doesn't match"), errors)
+
+
 class CitationsArentPrinted(unittest.TestCase):
     def test_the_builder_and_the_assay_drop_the_same_citations(self):
         self.assertEqual(build_resume.CITATION.pattern, checks.CITATION.pattern)

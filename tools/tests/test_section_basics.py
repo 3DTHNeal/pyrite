@@ -50,6 +50,33 @@ class Basics(support.ProfileSection):
         self.assertIn("Check again", note)
         self.assertFalse([note for note in result["notes"] if "2026-11-sent" in note], result["notes"])
 
+    def test_a_contact_change_names_the_drafts_that_keep_the_old_contact_line(self):
+        # Saving a new phone number said nothing, and then Check again could only fail each draft with the old contact
+        # line, as it does one with the old name (#429). A sent draft is a record, and isn't named.
+        for folder in ("2026-11-draft", "2026-11-sent", "2026-11-other"):
+            (self.root / "applications" / folder).mkdir(parents=True)
+            shutil.copy(self.root / "profile" / "resume.md", self.root / "applications" / folder / "resume.md")
+        (self.root / "applications" / "2026-11-sent" / "sent").mkdir()
+        (self.root / "applications" / "2026-11-sent" / "sent" / "resume.md").write_text("# Alex Rivera\n", encoding="utf-8")
+        parts = [p["text"] for p in self.view["contact_parts"]["parts"]]
+        parts[1] = "(555) 010-0143"
+        result = self.draft("basics", {"contact": parts})
+        note = next((note for note in result["notes"] if "2026-11-draft" in note), None)
+        self.assertIsNotNone(note, result["notes"])
+        self.assertIn("2 drafts you haven't sent still have “@ Madison, WI · (555) 010-0142 · alex.rivera@example.com · "
+                      "linkedin.com/in/alex-rivera-example”", note)
+        self.assertIn("Check again", note)
+        self.assertNotIn("2026-11-sent", note)
+        # One whose contact line was already something else isn't this change's doing, but it can't pass either.
+        other = self.root / "applications" / "2026-11-other" / "resume.md"
+        other.write_text(other.read_text(encoding="utf-8").replace("(555) 010-0142", "(555) 010-0199"), encoding="utf-8")
+        note = next(note for note in self.draft("basics", {"contact": parts})["notes"] if "2026-11-draft" in note)
+        self.assertIn("other than “@ Madison, WI · (555) 010-0143 ·", note)
+        self.assertIn("2026-11-other", note)
+        # The name alone changing says nothing about contact lines.
+        result = self.draft("basics", {"name": "Alex Q. Rivera"})
+        self.assertFalse([note for note in result["notes"] if "contact line" in note and "2026-11" in note], result["notes"])
+
     def letter_ending(self, ending):
         path = self.root / "profile" / "cover-letter.md"
         text = (store.EXAMPLE_ROOT / "profile" / "cover-letter.md").read_text(encoding="utf-8").replace("\r\n", "\n")

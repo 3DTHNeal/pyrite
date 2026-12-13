@@ -1143,6 +1143,20 @@ class Gate(ClaudeRun):
         self.assertEqual((detail["stale_name"], detail["stale_sign_off"]), ({}, {"cover-letter.md": "Alex Rivera"}))
         self.assertEqual(self.detail()["stale_sign_off"], {})
 
+    def test_a_draft_with_an_old_contact_line_is_named_so_and_not_checked_again(self):
+        # After a change in Name and contact, Check again can't pass a draft with the old contact line and a failed
+        # check uses a try, so Ready names the line and offers the job's panel instead (#429).
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        old = next(row for row in self.draft.splitlines() if row.startswith("@ "))
+        (self.folder / "resume.md").write_text(self.draft.replace(old, old.replace("010-0142", "010-0143")), encoding="utf-8")
+        detail = self.detail()
+        self.assertEqual(detail["stale_contact"], {"resume.md": old.replace("010-0142", "010-0143")})
+        order = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Check again" and o["job_id"] == self.job)
+        self.assertNotIn("action", order)
+        self.assertIn("contact line", order["detail"])
+        (self.folder / "resume.md").write_text(self.draft + "\n- Added later.\n", encoding="utf-8")
+        self.assertEqual(self.detail()["stale_contact"], {})
+
     def test_applying_freezes_the_documents_and_keeps_a_sent_copy(self):
         self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
         server.apply_action(self.conn, self.job, {"action": "status", "status": "applied"}, CFG)

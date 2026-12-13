@@ -8,11 +8,13 @@
 // their posting came down, are listed apart, as the to-do list and the key numbers count them, and on the desk each
 // has what it needs instead: Check again, or Open posting to see whether it's really gone.
 
-// What in a draft still has your name from before you changed it, which Check again can't pass, since it doesn't change
-// drafts: the "# " line of each, and a letter's sign-off (#364, #409). Empty when nothing has.
+// What in a draft still has your name or contact line from before you changed it, which Check again can't pass, since
+// it doesn't change drafts: the "# " line of each, a letter's sign-off, and the "@ " line (#364, #409, #429). Empty
+// when nothing has.
 function readyStale(job) {
   return [...Object.entries(job.stale_name || {}).map(([file, line]) => `${file} still opens with “${line}”`),
-    ...Object.entries(job.stale_sign_off || {}).map(([file, signed]) => `${file} signs off as “${signed}”`)];
+    ...Object.entries(job.stale_sign_off || {}).map(([file, signed]) => `${file} signs off as “${signed}”`),
+    ...Object.entries(job.stale_contact || {}).map(([file, line]) => `${file} has the contact line “${line}”`)];
 }
 
 // The drafts that can go now, those to check again first, and those whose posting came down.
@@ -321,7 +323,7 @@ function readyCheckButton(ctx, ids, label, cls = "btn small") {
 function readyRecheckDesk(ctx, job) {
   const stale = readyStale(job);
   const said = stale.length
-    ? `${stale.join(", and ")}, not your name as it is now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change ${stale.length > 1 ? "each" : "that line"} on the job's panel with Edit, or Draft again, and then check it again.`
+    ? `${stale.join(", and ")}, not as Name and contact has it now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change ${stale.length > 1 ? "each" : "that line"} on the job's panel with Edit, or Draft again, and then check it again.`
     : "Check again rebuilds the documents and runs the assay over them, and once it passes, the draft goes back in line.";
   // Checking it again as it is could only fail, and a failed check counts as one of its tries, so the desk opens the
   // job's panel instead, where Edit is.
