@@ -716,8 +716,20 @@ def _shared_way(code: str, place: str, text: str) -> bool | None:
 @lru_cache(maxsize=5000)
 def _known_abroad(code: str, place: str) -> bool:
     """Whether a place names a city abroad that Pyrite knows, after a code that is a US state's or territory's too."""
-    if score._foreign(place):
-        return True
+    return score._foreign(place) or _abroad_town(code, place)
+
+
+@lru_cache(maxsize=5000)
+def town_abroad(place: str) -> bool:
+    """Whether a place ends in a code that is a US state's or territory's and a country's too, after a city Pyrite knows
+    in that country (`_TOWNS_ABROAD`), as "Hamburg, DE" or "Remote - Bratislava, SK" do. `score._foreign` asks this, so
+    the score puts such a place abroad as its deadline does."""
+    code = _deciding(place)[1]
+    return code in _TOWNS_ABROAD_BY_CODE and _abroad_town(code, place)
+
+
+def _abroad_town(code: str, place: str) -> bool:
+    """Whether a part of a place is a city Pyrite knows abroad after that code (`_TOWNS_ABROAD`)."""
     known = _TOWNS_ABROAD_BY_CODE.get(code, frozenset())
     for part in _PLACE_PARTS.split(place):
         words = nearby.normalize(part).split()
