@@ -1,0 +1,596 @@
+"""Confirming a blocked line as honest (#417): the title and role rules stay strict, and a line they block that you
+say is true goes into the fact bank under "Confirmed lines". It lets through that line as written and nothing else,
+"Do not use" and "Unsupported" stay absolute, and only you, with a code, can add one."""
+import json
+import re
+import shutil
+import tempfile
+import threading
+import unittest
+import unittest.mock as mock
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import support
+from support import CFG, RESUME, WORKSPACE, Base
+
+from pyrite import checks, claude_code, confirm, confirmed, daily, dashkey, drafts, factsdoc, notify, pipeline, profile, server, store
+
+HONEST = "- Firmware lead on 3 robot launches."
+FALSE_TITLE_LINE = "- Software lead on 3 robot launches."
+BLOCKED_RESUME = RESUME.replace(FALSE_TITLE_LINE, HONEST, 1)
+COMPANY, TITLE = support.LETTER_ROLE
+# With "\n" line endings, whichever ones git checked the example out with: Git for Windows writes "\r\n".
+FACTS = (WORKSPACE / "profile" / "facts.md").read_text(encoding="utf-8")
+
+
+def check(resume: str, facts: str = FACTS, posting: str = "", kind: str = "resume.md") -> list[str]:
+    """The resume's findings with `facts` as the fact bank's text, read as check_application reads it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copytree(WORKSPACE / "profile", root / "profile")
+        (root / "profile" / "facts.md").write_text(facts, encoding="utf-8", newline="")
+        with checks.judged_in(root):
+            sources, record, _ = checks._sealed_sources(CFG)
+            found = checks.check_drafts({kind: resume}, CFG, sources, record, COMPANY, TITLE, posting)
+            return found[kind][0]
+
+
+def listed(resume: str, facts: str = FACTS, cfg: dict = CFG, kind: str = "resume.md") -> list[dict]:
+    """Every line the panel lists, with a button or, under "refused", the reason it has none."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copytree(WORKSPACE / "profile", root / "profile")
+        (root / "profile" / "facts.md").write_text(facts, encoding="utf-8", newline="")
+        with checks.judged_in(root):
+            sources, record, _ = checks._sealed_sources(cfg)
+            return checks.confirmable({kind: resume}, cfg, sources, record, COMPANY, TITLE,
+                                      confirmed=checks.confirmed_lines(cfg, facts)).get(kind, [])
+
+
+def offered(resume: str, facts: str = FACTS, kind: str = "resume.md") -> list[dict]:
+    """The lines the panel offers to confirm, each with its button."""
+    return [entry for entry in listed(resume, facts, kind=kind) if not entry.get("refused")]
+
+
+def refused(resume: str, facts: str = FACTS, cfg: dict = CFG) -> dict[str, str]:
+    """The lines the panel lists without a button, each with the reason it gives."""
+    return {entry["text"]: entry["refused"] for entry in listed(resume, facts, cfg) if entry.get("refused")}
+
+
+class TheCheck(unittest.TestCase):
+    def test_the_line_is_blocked_until_you_confirm_it_and_then_passes_as_written(self):
+        before = check(BLOCKED_RESUME)
+        self.assertTrue(any("'Firmware lead'" in error for error in before), before)
+        facts = confirmed.add(FACTS, HONEST)
+        self.assertEqual(check(BLOCKED_RESUME, facts), [])
+        # A fact bank in Windows line endings reads the same.
+        crlf = FACTS.replace("\n", "\r\n")
+        self.assertEqual(check(BLOCKED_RESUME, crlf), before)
+        self.assertEqual([entry["text"] for entry in offered(BLOCKED_RESUME, crlf)], [HONEST])
+        self.assertEqual(check(BLOCKED_RESUME, confirmed.add(crlf, HONEST)), [])
+
+    def test_the_same_line_with_markup_a_citation_or_other_spacing_is_the_same_line(self):
+        facts = confirmed.add(FACTS, HONEST)
+        for line in ("- **Firmware lead** on 3 robot launches.", "* Firmware lead  on 3 robot launches.",
+                     "- **Firmware lead on 3 robot launches.**"):
+            with self.subTest(line):
+                self.assertEqual(check(RESUME.replace(FALSE_TITLE_LINE, line, 1), facts), [])
+
+    def test_a_line_changed_in_any_word_or_number_is_blocked_again(self):
+        facts = confirmed.add(FACTS, HONEST)
+        for line in ("- Firmware lead on 7 robot launches.", "- Firmware lead on 3 robot launches",
+                     "- Senior Firmware lead on 3 robot launches.", "- firmware lead on 3 robot launches.",
+                     "- Firmware lead on 3 robot launches, and VP of Engineering.",
+                     # Folded as the checks read text, these would read as the line, but they print differently.
+                     "- Firmware lead on ３ robot launches.", "- Fírmware lead on 3 robot launches.",
+                     "- Firmware lead on 3 robot\u2028launches.",
+                     # The builder prints a lone * or _, so a line with one prints differently (only **...** is bold).
+                     "- Firmware lead on 3* robot launches.", "- Firmware lead on 3 robot launches.*",
+                     "- Firmware lead on 3_ robot launches.", "- Firmware *lead* on 3 robot launches.",
+                     "- Firmware lead on _3_ robot launches."):
+            with self.subTest(line):
+                self.assertTrue(check(RESUME.replace(FALSE_TITLE_LINE, line, 1), facts))
+
+    def test_only_paired_double_asterisks_are_left_out_when_lines_are_compared(self):
+        self.assertEqual(confirmed.key("- **Firmware lead** on 3 robot launches."), HONEST[2:])
+        for line in ("- Firmware lead on 3* robot launches.", "- Firmware lead on 3 robot launches_",
+                     "- Firmware *lead* on 3 robot launches.", "- Firmware lead on 3*7* robot launches."):
+            with self.subTest(line):
+                self.assertNotEqual(confirmed.key(line), HONEST[2:])
+                self.assertIn("*" if "*" in line else "_", confirmed.key(line))
+
+    def test_a_confirmed_line_approves_nothing_on_any_other_line(self):
+        facts = confirmed.add(FACTS, HONEST)
+        for line in ("- Served as Firmware lead.", "- Firmware lead on the bench rebuild.", "- My Firmware lead experience."):
+            with self.subTest(line):
+                resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", line, 1)
+                self.assertTrue(check(resume, facts), line)
+        # Nor is it a source: no check reads its words, titles or numbers.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(WORKSPACE / "profile", root / "profile")
+            (root / "profile" / "facts.md").write_text(facts, encoding="utf-8", newline="")
+            with checks.judged_in(root):
+                self.assertNotIn("Firmware lead", checks._read_sources(CFG))
+                self.assertNotIn("Firmware lead", checks.fact_bank(CFG))
+                self.assertNotIn(("firmware", "lead"), checks.known_titles(checks._read_sources(CFG)))
+
+    def test_a_fact_id_written_on_a_confirmed_line_by_hand_cites_nothing(self):
+        facts = confirmed.add(FACTS, HONEST).replace(HONEST[2:], HONEST[2:] + " {#launches}")
+        self.assertIn("{#launches}", facts)
+        cited = RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", "- Shipped 37 builds. [#launches]", 1)
+        self.assertTrue(any("[#launches]" in error or "37" in error for error in check(cited, facts)))
+
+    def test_confirming_covers_the_title_and_role_findings_and_nothing_else(self):
+        # A confirmed line is still held to the fact bank for its numbers, terms and citations, and to "Do not use" and
+        # "Unsupported" however those catch it: by a pattern, or only because its number or name has no source.
+        do_not_use = FACTS.replace("## Do not use\n", "## Do not use\n- the 4.2M dollar contract value\n", 1)
+        self.assertNotEqual(do_not_use, FACTS)
+        cases = [
+            ("- Firmware lead on 37 robot launches.", FACTS, "", "37"),
+            ("- Firmware lead, keeping fleet uptime at 99.95 percent.", FACTS, "", "99.95"),
+            ("- Firmware lead on the 4.2M dollar contract.", do_not_use, "", "4200000"),
+            ("- Firmware lead for the Pinecrest Logistics fleet rollout.", FACTS, "", "Pinecrest"),
+            ("- Firmware lead on 3 robot launches with Kubernetes and Rust.", FACTS, "", "Kubernetes"),
+            ("- Firmware lead on 3 robot launches using Zephyr.", FACTS, "Firmware on Zephyr RTOS.", "Zephyr"),
+            (f"- Firmware lead for the {support.CONFIDENTIAL} robots.", FACTS, "", support.CONFIDENTIAL),
+            ("- Firmware lead for ISO 26262 safety certification.", FACTS, "", "unsupported claim"),
+        ]
+        for line, facts, posting, named in cases:
+            with self.subTest(line):
+                resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+                after = check(resume, confirmed.add(facts, line), posting)
+                self.assertFalse(any("'Firmware lead'" in error for error in after), after)
+                self.assertTrue(any(named.lower() in error.lower() for error in after), after)
+                # And the panel says confirming covers only the title finding, and what goes on blocking the line.
+                for entry in listed(resume, facts):
+                    self.assertTrue(all("Firmware lead" in error for error in entry["errors"]), entry)
+                    self.assertTrue(any(named.lower() in error.lower() for error in entry["still"]), entry)
+
+    def test_a_line_with_a_citation_is_offered_and_its_citation_still_checked(self):
+        facts = FACTS.replace("- Software lead on 3 robot launches", "- Software lead on 3 robot launches {#launches}", 1)
+        self.assertNotEqual(facts, FACTS)
+        cited = "- Firmware lead on 3 robot launches. [#launches]"
+        resume = RESUME.replace(FALSE_TITLE_LINE, cited, 1)
+        self.assertEqual([entry["text"] for entry in offered(resume, facts)], [cited])
+        self.assertEqual(offered(resume, facts)[0]["stored"], HONEST[2:])
+        with_it = confirmed.add(facts, cited)
+        mine = [error for error in check(resume, with_it) if "Firmware lead" in error]
+        self.assertEqual(mine, [])
+        for line, said in (("- Firmware lead on 3 robot launches. [#nope]", "[#nope]"),
+                           ("- Firmware lead on 3 robot launches.", "no fact cited")):
+            with self.subTest(line):
+                errors = check(RESUME.replace(FALSE_TITLE_LINE, line, 1), with_it)
+                self.assertTrue(any(said in error and "Firmware lead on 3" in error for error in errors), errors)
+
+    def test_do_not_use_and_unsupported_stay_absolute(self):
+        confidential = f"- Firmware lead for the {support.CONFIDENTIAL} robots."
+        unsupported = "- Firmware lead for ISO 26262 safety certification."
+        for line in (confidential, unsupported):
+            with self.subTest(line):
+                resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+                self.assertEqual(offered(resume), [], "never offered to confirm")
+                self.assertIn("Do not use", refused(resume)[line])
+                # Written in by hand, it's still blocked for what it names.
+                errors = check(resume, confirmed.add(FACTS, line))
+                self.assertTrue(any("confidential" in e or "unsupported claim" in e for e in errors), errors)
+
+    def test_only_lines_the_check_blocks_for_a_title_or_role_are_offered(self):
+        resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.",
+                                        "- Reported to the Firmware lead, and shipped 99 builds.", 1)
+        found = offered(resume)
+        self.assertEqual([entry["text"] for entry in found], [HONEST])
+        self.assertEqual(found[0]["stored"], HONEST[2:])
+        self.assertTrue(all("Firmware lead" in error for error in found[0]["errors"]))
+        self.assertEqual(found[0]["still"], [])  # Nothing else on it is blocked, though another line's 99 is.
+        # Once confirmed it isn't offered again, and a line blocked only for a number never is.
+        self.assertEqual(listed(resume, confirmed.add(FACTS, HONEST)), [])
+
+    def test_the_same_title_on_two_lines_offers_both(self):
+        second = "- Firmware lead for the bench rebuild."
+        resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", second, 1)
+        self.assertEqual({entry["text"] for entry in offered(resume)}, {HONEST, second})
+
+    def test_past_ten_lines_the_first_ten_are_offered_and_the_rest_say_why_not(self):
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        self.assertGreaterEqual(len(bullets), 12)
+        resume = RESUME
+        for number, bullet in enumerate(bullets[:12]):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {'abcdefghijkl'[number]}.", 1)
+        found = listed(resume)
+        self.assertEqual(len([entry for entry in found if not entry.get("refused")]), checks.CONFIRMABLE_LINES)
+        rest = [entry for entry in found if entry.get("refused")]
+        self.assertEqual(len(rest), 12 - checks.CONFIRMABLE_LINES)
+        self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in rest), rest)
+
+    def test_a_line_too_long_to_confirm_is_listed_with_the_reason(self):
+        paragraph = ("As Firmware lead on the bench rebuild, I " + "kept the motor-control tests running on every merge, "
+                     * 14).rstrip(", ") + "."
+        self.assertGreater(len(paragraph), confirmed.MAX_LINE)
+        letter = support.LETTER.replace("I would welcome a conversation about the role.", paragraph, 1)
+        self.assertIn(paragraph, letter)
+        self.assertTrue(any("'Firmware lead'" in error for error in check(letter, kind="cover-letter.md")))
+        found = listed(letter, kind="cover-letter.md")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(f"over {confirmed.MAX_LINE} characters", found[0]["refused"])
+
+    def test_with_facts_md_not_a_source_nothing_can_be_confirmed_and_it_says_why(self):
+        cfg = {**CFG, "guard": {**CFG["guard"], "approved_sources": [rel for rel in CFG["guard"]["approved_sources"]
+                                                                      if rel != checks.FACTS_FILE]}}
+        found = listed(BLOCKED_RESUME, cfg=cfg)
+        self.assertEqual([entry["text"] for entry in found], [HONEST])
+        self.assertIn("approved_sources", found[0]["refused"])
+
+    def test_a_line_that_is_only_a_title_is_never_confirmed(self):
+        # Confirmed, it would pass as a headline, a letter's signature title or a role line under any employer.
+        for line in ("Firmware lead", "**Firmware lead**", "- Firmware lead.", "Firmware lead, Northbridge Robotics, 2021",
+                     "**Firmware lead**, Northbridge Robotics, 2021", "Firmware lead at Northbridge Robotics (interim)",
+                     "Director of Firmware", "Interim Director of Firmware, 2019 – 2021", "Firmware lead (9 months)",
+                     "I was Director of Firmware.", "Director of Firmware, firmware team", "DIRECTOR OF FIRMWARE",
+                     "Director of Firmware | Northbridge Robotics", "Dir. of Firmware; VP of Engineering"):
+            with self.subTest(line):
+                resume = RESUME.replace(FALSE_TITLE_LINE, f"- Shipped the bench rebuild.\n{line}", 1)
+                self.assertTrue(check(resume))
+                self.assertEqual(offered(resume), [])
+                self.assertIn("only a title", refused(resume).get(line.strip(), ""), listed(resume))
+                with self.assertRaisesRegex(ValueError, "only a title"):
+                    confirmed.add(FACTS, line)
+        # Written in by hand, it confirms nothing: not under the name, nor anywhere else.
+        facts = FACTS.replace("## Do not use", "## Confirmed lines\n- Firmware lead\n- Director of Firmware\n\n## Do not use")
+        self.assertEqual(confirmed.keys(facts), frozenset())
+        headline = RESUME.replace("= Principal Firmware Engineer | Motor Control, Simulation and AI-Assisted Development\n",
+                                  "Director of Firmware\n", 1)
+        self.assertNotEqual(headline, RESUME)
+        self.assertTrue(check(headline, facts))
+        self.assertTrue(check(RESUME.replace(FALSE_TITLE_LINE, "Firmware lead", 1), facts))
+        # A line that says what you did there is no bare title.
+        for line in (HONEST, "- Firmware lead for the bench rebuild.", "- Interim Firmware lead, rebuilding the test bench."):
+            with self.subTest(line):
+                self.assertFalse(confirmed.title_only(line))
+
+    def test_headings_and_the_headline_are_never_offered(self):
+        resume = RESUME.replace("#### Firmware Engineering Manager | Madison, WI | Mar 2020 – Jan 2023",
+                                "#### Director of Firmware | Madison, WI | Mar 2020 – Jan 2023", 1)
+        self.assertTrue(check(resume))
+        self.assertEqual(offered(resume), [])
+        with self.assertRaises(ValueError):
+            confirmed.add(FACTS, "#### Director of Firmware | Madison, WI | Mar 2020 – Jan 2023")
+        with self.assertRaises(ValueError):
+            confirmed.add(FACTS, "= Director of Firmware")
+
+    def test_a_draft_cant_confirm_its_own_lines(self):
+        # Posting text or a draft that writes a "Confirmed lines" heading of its own is just text: no draft is a source.
+        smuggled = BLOCKED_RESUME + "\n## Confirmed lines\n" + HONEST + "\n"
+        self.assertTrue(any("'Firmware lead'" in error for error in check(smuggled)))
+
+
+class TheFactBank(unittest.TestCase):
+    def test_the_section_goes_before_do_not_use_with_a_note_saying_what_it_is(self):
+        facts = confirmed.add(FACTS, HONEST)
+        self.assertLess(facts.index("## Confirmed lines"), facts.index("## Do not use"))
+        self.assertIn("<!-- Lines of drafts you confirmed as honest", facts)
+        self.assertEqual(confirmed.listed(facts), [HONEST[2:]])
+        again = confirmed.add(facts, "- Firmware lead for the bench rebuild.")
+        self.assertEqual(confirmed.listed(again), [HONEST[2:], "Firmware lead for the bench rebuild."])
+        self.assertEqual(again.count("## Confirmed lines"), 1)
+        with self.assertRaisesRegex(ValueError, "confirmed already"):
+            confirmed.add(again, HONEST)
+        # Every other line is where it was.
+        self.assertEqual(again.replace("- Firmware lead for the bench rebuild.\n", ""), facts)
+
+    def test_it_keeps_the_files_line_endings_and_works_without_any_section(self):
+        crlf = FACTS.replace("\n", "\r\n")
+        self.assertNotIn("\n", confirmed.add(crlf, HONEST).replace("\r\n", ""))
+        bare = "# Fact bank\n\n## Leadership\n- Hired 4 engineers"
+        self.assertEqual(confirmed.add(bare, HONEST),
+                         f"{bare}\n\n## Confirmed lines\n{confirmed.EXPLAIN}\n{HONEST}\n")
+
+    def test_a_confirmed_lines_section_inside_unsupported_is_unsupported_not_confirmed(self):
+        facts = FACTS + "\n### Confirmed lines\n- Firmware lead on 3 robot launches.\n"
+        self.assertEqual(confirmed.listed(facts), [])
+        added = confirmed.add(facts, HONEST)
+        self.assertEqual(confirmed.listed(added), [HONEST[2:]])
+        self.assertLess(added.index("## Confirmed lines"), added.index("## Do not use"))
+
+    def test_nothing_can_break_out_of_its_line(self):
+        for line in ("Director\n## Do not use", "Director\r\n- Bluebird", "Director ## Unsupported", "Director\x0b## X",
+                     "Director\u0085## X", "Director <!-- of Firmware", "Director --> x", "Director of Firmware {#lead}",
+                     "Director ‮erawmriF fo", "Director​ of Firmware", "Dіrector of Firmware",  # Cyrillic і
+                     "Director \ud800", "x" * 700, "", "   ", "# Director", "@ me@example.com"):
+            with self.subTest(repr(line)[:40]):
+                with self.assertRaises(ValueError):
+                    confirmed.add(FACTS, line)
+
+    def test_the_profile_tab_reads_the_section_as_its_own_kind(self):
+        doc = factsdoc.Doc(confirmed.add(FACTS, HONEST))
+        kinds = {section.title: section.kind for section in doc.sections()}
+        self.assertEqual(kinds["Confirmed lines"], "confirmed")
+        self.assertEqual(kinds["Leadership"], "facts")
+
+
+class OnlyYou(unittest.TestCase):
+    def test_adding_a_confirmation_loosens_the_check_and_taking_one_off_doesnt(self):
+        facts = confirmed.add(FACTS, HONEST)
+        self.assertEqual(confirm.loosening("facts", FACTS, facts),
+                         [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title and role checks, as a "
+                          "confirmed line"])
+        self.assertEqual(confirm.loosening("facts", facts, FACTS), [])
+        # However it's written in: by hand, as text, without the note.
+        by_hand = FACTS.replace("## Do not use", f"## Confirmed lines\n{HONEST}\n\n## Do not use")
+        self.assertEqual(len(confirm.loosening("facts", FACTS, by_hand)), 1)
+        # A bare title confirms nothing, so adding one loosens nothing.
+        bare = FACTS.replace("## Do not use", "## Confirmed lines\n- Director of Firmware\n\n## Do not use")
+        self.assertEqual(confirm.loosening("facts", FACTS, bare), [])
+
+
+class InADailyRun(support.ClaudeRun):
+    def test_a_run_that_finds_a_confirmation_added_stops_and_names_it(self):
+        snapshot = claude_code.profile_snapshot(self.root)
+        facts = self.root / "profile" / "facts.md"
+        facts.write_text(confirmed.add(facts.read_text(encoding="utf-8"), HONEST), encoding="utf-8")
+        with self.assertRaises(daily.ProfileChanged) as caught:
+            daily._profile_unchanged(self.conn, self.job, snapshot, [], {})
+        self.assertIn(f"let drafts use the line “{HONEST[2:]}” exactly as written", str(caught.exception))
+        # Claude added it, not you, so the message doesn't say you confirmed it.
+        self.assertNotIn("you confirmed", str(caught.exception))
+
+
+class Dashboard(Base):
+    """A blocked draft in the suite's workspace, with the dashboard answering over HTTP and notifications caught."""
+    handler: type = server.Handler
+    eol = "\n"
+
+    def setUp(self):
+        super().setUp()
+        self.folder = WORKSPACE / "applications" / f"confirm-{id(self)}"
+        self.folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        (self.folder / "resume.md").write_text(BLOCKED_RESUME, encoding="utf-8")
+        (self.folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        # facts.md as this class's line endings have it, written as is, and put back byte for byte afterwards.
+        facts = WORKSPACE / "profile" / "facts.md"
+        self.addCleanup(facts.write_bytes, facts.read_bytes())
+        self.facts = FACTS.replace("\n", self.eol)
+        facts.write_bytes(self.facts.encode())
+        history = Path(self.tmp.name) / "history"
+        self.titles: list[str] = []
+        for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
+                        mock.patch.object(profile, "_history_dir", lambda: history),
+                        mock.patch.object(notify, "send", lambda title, body: self.titles.append(title) or True),
+                        mock.patch.object(notify, "private", return_value=True),
+                        mock.patch.object(pipeline, "_build", return_value=""),
+                        mock.patch.object(server, "update_state", return_value={"available": False, "off": True})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        confirm._pending = None
+        confirm._asked.clear()
+        self.addCleanup(confirm._asked.clear)
+        self.job = self.add(status="needs_fix", app_folder=self.folder.relative_to(WORKSPACE).as_posix(),
+                            company=COMPANY, title=TITLE, description="A posting.")
+        self.conn.commit()
+        # Checked as the daily run checks it, so it's blocked with the check's result on record.
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), self.handler)
+        threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def call(self, path, body=None, headers=None, raw=None):
+        url = f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"
+        data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(url, data=data, method="POST" if data is not None else "GET",
+                                         headers={"Content-Type": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, json.loads(err.read())
+
+    def code(self) -> str:
+        found = re.fullmatch(r"Pyrite code: (\d{3}) (\d{3})", self.titles[-1])
+        assert found, self.titles
+        return found[1] + found[2]
+
+    def body(self, line=HONEST):
+        return {"job": self.job, "kind": "resume", "line": line, "based_on": {"facts": profile.version(profile.read("facts"))}}
+
+
+class Action(Dashboard):
+    def test_the_panel_offers_the_line_and_the_fact_banks_version(self):
+        status, job = self.call(f"/api/job/{self.job}")
+        self.assertEqual(status, 200)
+        self.assertEqual([entry["text"] for entry in job["confirmable"]["resume"]], [HONEST])
+        self.assertEqual(job["facts_version"], profile.version(self.facts))
+        self.assertIs(job["confirm_needs_code"], True)
+        # While a new workspace is being set up, no code is asked, and the panel is told so.
+        with mock.patch.object(server.workspace, "setting_up", return_value=True):
+            self.assertIs(self.call(f"/api/job/{self.job}")[1]["confirm_needs_code"], False)
+        # A draft that passed, or was sent, offers nothing.
+        self.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (self.job,))
+        self.conn.commit()
+        self.assertEqual(self.call(f"/api/job/{self.job}")[1]["confirmable"], {})
+
+    def test_confirming_waits_for_the_code_then_writes_the_line_and_logs_it(self):
+        status, data = self.call("/api/facts/confirm-line", self.body())
+        self.assertEqual(status, 428)
+        self.assertEqual(data["changes"], [f"let drafts use the line “{HONEST[2:]}” exactly as written, past the title "
+                                           "and role checks, as a confirmed line"])
+        self.assertEqual(profile.read("facts"), self.facts)
+        status, data = self.call("/api/facts/confirm-line", {**self.body(), "request_id": data["request_id"], "code": "000000"})
+        self.assertEqual((status, data.get("code_failed")), (403, True))
+        status, data = self.call("/api/facts/confirm-line", {**self.body(), "request_id": confirm._pending["id"],
+                                                             "code": self.code()})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(confirmed.listed(profile.read("facts")), [HONEST[2:]])
+        # The file keeps its own line endings, and only the line and its section were added.
+        written = profile.read("facts")
+        self.assertEqual(written.count("\n"), written.count(self.eol))
+        self.assertEqual(written, confirmed.add(self.facts, HONEST))
+        self.assertEqual(data["facts_version"], profile.version(profile.read("facts")))
+        events = [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = ?",
+                                                              (self.job, drafts.CONFIRMED))]
+        self.assertEqual(len(events), 1)
+        self.assertIn(HONEST[2:], events[0])
+        self.assertEqual(profile.history()[0]["reason"], f"Confirmed a line of the {COMPANY} draft as honest")
+        # Check again then passes the draft.
+        status, _ = self.call(f"/api/job/{self.job}/action", {"action": "recheck"})
+        self.assertEqual(status, 200)
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+
+    def test_a_stale_page_is_refused_before_any_code_is_sent(self):
+        body = {**self.body(), "based_on": {"facts": "0" * 16}}
+        status, data = self.call("/api/facts/confirm-line", body)
+        self.assertEqual(status, 409)
+        self.assertIn("changed after you opened it", data["error"])
+        self.assertEqual((self.titles, profile.read("facts")), ([], self.facts))
+
+    def test_only_a_line_the_draft_on_disk_is_blocked_for_can_be_confirmed(self):
+        for line in ("- Firmware lead on 7 robot launches.", f"- Built {support.CONFIDENTIAL} as Firmware lead.",
+                     "- Cut motion-controller boot time from 42 s to 9 s.", "Director\n## Do not use"):
+            with self.subTest(line):
+                status, data = self.call("/api/facts/confirm-line", self.body(line))
+                self.assertEqual(status, 400, data)
+        for body in ({**self.body(), "kind": "../profile/facts"}, {**self.body(), "job": "1"}, {**self.body(), "job": 999999},
+                     {**self.body(), "line": None}, {**self.body(), "based_on": None}):
+            with self.subTest(body):
+                self.assertEqual(self.call("/api/facts/confirm-line", body)[0], 400)
+        self.assertEqual((self.titles, profile.read("facts")), ([], self.facts))
+        self.assertIsNone(confirm._pending)
+
+    def test_a_line_that_cant_be_confirmed_is_refused_with_its_reason_before_any_code(self):
+        resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", "Firmware lead", 1)
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        status, job = self.call(f"/api/job/{self.job}")
+        self.assertEqual(status, 200)
+        self.assertIn("only a title", next(entry["refused"] for entry in job["confirmable"]["resume"]
+                                          if entry["text"] == "Firmware lead"))
+        status, data = self.call("/api/facts/confirm-line", self.body("Firmware lead"))
+        self.assertEqual(status, 400, data)
+        self.assertIn("only a title", data["error"])
+        guard = {**CFG["guard"], "approved_sources": [rel for rel in CFG["guard"]["approved_sources"]
+                                                      if rel != checks.FACTS_FILE]}
+        with mock.patch.object(server, "load_config", return_value={**CFG, "guard": guard}):
+            status, data = self.call("/api/facts/confirm-line", self.body())
+        self.assertEqual(status, 400, data)
+        self.assertIn("approved_sources", data["error"])
+        self.assertEqual((self.titles, profile.read("facts")), ([], self.facts))
+
+    def test_the_demo_confirms_nothing(self):
+        with mock.patch.object(store, "IS_EXAMPLE", True):
+            status, data = self.call("/api/facts/confirm-line", self.body())
+        self.assertEqual(status, 400)
+        self.assertIn("demo", data["error"])
+
+
+class ActionOnWindowsLineEndings(Action):
+    """The same, with facts.md in "\\r\\n" line endings, as Git for Windows checks it out and Windows editors save it:
+    the panel and the server read the same version of it, and confirming keeps them."""
+    eol = "\r\n"
+
+
+class Locked(server.Handler):
+    require_key = True
+
+
+class Guarded(Dashboard):
+    """The rules every change on the dashboard follows: the key, this page only, JSON only."""
+    handler = Locked
+
+    def test_it_needs_the_key_and_this_page(self):
+        key = dashkey.get()
+        cookie = {"Cookie": f"{dashkey.COOKIE}={key}"}
+        self.assertEqual(self.call("/api/facts/confirm-line", self.body())[0], 401)
+        self.assertEqual(self.call("/api/facts/confirm-line", self.body(), {"Cookie": f"{dashkey.COOKIE}=wrong"})[0], 401)
+        self.assertEqual(self.call("/api/facts/confirm-line", self.body(), {**cookie, "Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.call("/api/facts/confirm-line", self.body(), {**cookie, "Origin": "http://evil.example.com"})[0], 403)
+        self.assertEqual(self.call("/api/facts/confirm-line", None, {**cookie, "Content-Type": "text/plain"},
+                                   raw=json.dumps(self.body()).encode())[0], 415)
+        self.assertEqual((self.titles, profile.read("facts")), ([], self.facts))
+        self.assertEqual(self.call("/api/facts/confirm-line", self.body(), cookie)[0], 428)
+
+
+class InTheBrowser(Dashboard):
+    SECOND = "- Firmware lead for the bench rebuild."
+
+    def test_confirming_from_the_panel_then_checking_again(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        # Two lines to confirm and a bare title that can't be, which is listed with its reason and no button.
+        resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", self.SECOND, 1)
+        resume = resume.replace("- Scope: a team of 7 firmware and test engineers. Hired 4 engineers, and 2 were promoted.", "Firmware lead", 1)
+        self.assertNotEqual(resume.count("Firmware lead"), 1)
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        answers = ["dismiss"]
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1920, "height": 1080})
+                page.on("dialog", lambda dialog: dialog.dismiss() if answers and answers.pop(0) == "dismiss" else dialog.accept())
+                page.goto(f"http://127.0.0.1:{self.httpd.server_address[1]}/#job-{self.job}")
+                page.wait_for_selector("#drawer:not([hidden]) .job-number")
+                page.click("#drawer [role=tab]:text-is('Documents')")
+                block = page.locator("#drawer .confirm-lines")
+                block.wait_for()
+                shown = block.locator(".confirm-line-text").all_text_contents()
+                buttons = block.locator("button:text-is('This line is honest')")
+                names = [buttons.nth(i).get_attribute("aria-label") for i in range(buttons.count())]
+                refused_text = block.locator(".confirm-refused").all_text_contents()
+                first = block.locator("button[aria-describedby]").filter(has_text="This line is honest").nth(
+                    [text for text in shown if text != "Firmware lead"].index(HONEST[2:]))
+                # Cancelled at the question, focus stays on the line's own button.
+                first.focus()
+                page.keyboard.press("Enter")
+                page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-lines button')")
+                # Then confirmed, and the code prompt cancelled: focus goes back to the button.
+                first.click()
+                page.wait_for_selector("#drawer .code-prompt")
+                page.click("#drawer .code-prompt button:text-is('Cancel')")
+                page.wait_for_function("() => !document.querySelector('#drawer .code-prompt') && "
+                                       "(document.activeElement.getAttribute('aria-label') || '').startsWith('This line')")
+                after_cancel = page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+                first.click()
+                page.wait_for_selector("#drawer .code-prompt")
+                page.fill("#drawer .code-input", self.code())
+                page.click("#drawer .code-prompt button:text-is('Confirm')")
+                page.wait_for_selector("#drawer .confirm-done")
+                done = page.locator("#drawer .confirm-done").inner_text()
+                focused = page.evaluate("() => document.activeElement.textContent")
+                # The line you confirmed has left the list; the other is still there with its button.
+                left = page.locator("#drawer .confirm-lines .confirm-line-text").all_text_contents()
+                live = page.locator("#drawer .confirm-lines button:text-is('This line is honest')").count()
+                page.click("#drawer .confirm-done button:text-is('Check again')")
+                page.wait_for_function("() => !document.querySelector('#drawer .confirm-done')")
+            finally:
+                browser.close()
+        self.assertEqual(sorted(shown), sorted([HONEST[2:], self.SECOND[2:], "Firmware lead"]))
+        self.assertEqual(len(names), 2)
+        self.assertEqual(len(set(names)), 2, names)
+        self.assertTrue(all("resume.md, line" in name for name in names), names)
+        self.assertEqual(len(refused_text), 1)
+        self.assertIn("only a title", refused_text[0])
+        self.assertEqual(after_cancel, names[0])
+        self.assertEqual(focused, "Check again")
+        self.assertIn("facts.md", done)
+        self.assertEqual(sorted(left), sorted([self.SECOND[2:], "Firmware lead"]))
+        self.assertEqual(live, 1)
+        self.assertEqual(confirmed.listed(profile.read("facts")), [HONEST[2:]])
+        # Checked again, the draft is still blocked for the other line, and only that line is offered now.
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+        status, job = self.call(f"/api/job/{self.job}")
+        self.assertEqual([entry["text"] for entry in job["confirmable"]["resume"] if not entry.get("refused")], [self.SECOND])
+
+
+if __name__ == "__main__":
+    unittest.main()

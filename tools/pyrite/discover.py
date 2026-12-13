@@ -676,7 +676,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
                 conn.rollback()
 
         stats["ghosted"] = len(settle_gone(conn, cfg))
-        stats["expired"] = len(settle_expired(conn))
+        stats["expired"] = len(settle_expired(conn, cfg=cfg))
         conn.execute(
             "UPDATE runs SET finished_at = ?, stats = ? WHERE id = ?",
             (now(), json.dumps(stats), run_id),
@@ -825,15 +825,17 @@ def settle_gone(conn, cfg: dict[str, Any]) -> list[int]:
     return settled
 
 
-def settle_expired(conn, today: date | None = None) -> list[int]:
+def settle_expired(conn, today: date | None = None, cfg: dict[str, Any] | None = None) -> list[int]:
     """Pass on each job not yet sent whose firm deadline has gone by. A floor ("at least until") doesn't count, and a job
-    you put back with Undo pass after the sweep passed on it is left alone from then on."""
+    you put back with Undo pass after the sweep passed on it is left alone from then on. `cfg`'s places say the country
+    of a job's town written alone, which says how its date is written."""
     today = today or date.today()
+    places = deadline.your_places(cfg or {})
     marks = ",".join("?" * len(NOT_SENT))
     passed = []
     for job in conn.execute(f"SELECT * FROM jobs WHERE status IN ({marks}) AND applied_at IS NULL", NOT_SENT).fetchall():
         info = deadline.for_job(job["description"] or "", ROOT / job["app_folder"] if job["app_folder"] else None, today, job["closes_on"],
-                                job["location"] or "")
+                                job["location"] or "", places)
         if not deadline.expired(info):
             continue
         if conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = 'passed' AND detail LIKE ?",
@@ -846,11 +848,13 @@ def settle_expired(conn, today: date | None = None) -> list[int]:
     return passed
 
 
-def gate(description: str, today: date | None = None, place: str = "") -> str:
+def gate(description: str, today: date | None = None, place: str = "", places: tuple[str, ...] = ()) -> str:
     """Why a posting that passed the filters still isn't worth storing: "expired" when its own firm deadline has gone by,
     or nothing. Only a new posting is held to this. A rescore mustn't drop a job for a date: the sweep passes on those
-    instead, so their record stays. `place` is where the job is, which says how it writes a date in numbers."""
-    return "expired" if deadline.expired(deadline.for_job(description, None, today or date.today(), place=place)) else ""
+    instead, so their record stays. `place` is where the job is, which says how it writes a date in numbers, with the
+    places you list (`places`) for a town written alone."""
+    found = deadline.for_job(description, None, today or date.today(), place=place, places=places)
+    return "expired" if deadline.expired(found) else ""
 
 
 def _ghosted_by_sweep(conn, job_id: int) -> bool:
@@ -1470,7 +1474,9 @@ def _ingest(conn, posting, cfg, stats, ts, key, started, baseline, pan: dict[str
     verdict = scoring.evaluate(posting.title, posting.location, posting.workplace, posting.description, cfg, posting.company)
     # A posting can pass every filter and still be no opening: a talent pool, or a scam on a board you added. Or it can
     # be one too late to apply for.
-    reason = (quality.rejection(posting.title, posting.description) or gate(posting.description, place=posting.location)) if verdict.keep else verdict.reason
+    reason = verdict.reason if not verdict.keep else (
+        quality.rejection(posting.title, posting.description)
+        or gate(posting.description, place=posting.location, places=deadline.your_places(cfg)))
     if _attach_to_existing(conn, posting, ts, key, cfg, passes=not reason):
         return
     if reason:

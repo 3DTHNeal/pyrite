@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from assay.binding import fact_ids
 from assay.factbank import EXCLUDED_SECTION, FACT_ID
 
+from . import confirmed
+
 HEADING = re.compile(r"##[ \t]+(?P<title>.+?)\s*$")
 BULLET = re.compile(r"(?P<indent>[ \t]*)[-*][ \t]+(?P<text>.*?)\s*$")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -66,10 +68,13 @@ class Section:
 
     @property
     def kind(self) -> str:
-        """contact, timeline, excluded (approves nothing) or facts."""
+        """contact, timeline, excluded (approves nothing), confirmed (lines you confirmed as honest, which approve
+        nothing either) or facts."""
         title = self.title.lower()
         if EXCLUDED_SECTION.match(f"## {title}"):
             return "excluded"
+        if confirmed.SECTION.match(title):
+            return "confirmed"
         if title.startswith("contact"):
             return "contact"
         if title.startswith("timeline"):

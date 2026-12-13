@@ -89,10 +89,37 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                 job["company"], job["title"], posting, job["source_key"], job["source_id"])
     result: dict[str, Any] = {}
+
+    def here(said: list[str]) -> list[str]:
+        """The findings without the way to Edit, since you're in it already (#383)."""
+        return [error.replace(checks.ELSEWHERE, "") for error in said]
+
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
-        result[kind] = {"errors": errors, "warnings": warnings, "lines": checks.locate(text, errors)}
+        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors)]
+        result[kind] = {"errors": here(errors), "warnings": warnings, "lines": lines}
     return result
+
+
+# A job's timeline entry for a line you confirmed as honest (#417).
+CONFIRMED = "line_confirmed"
+
+
+def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """The lines of a blocked draft you could confirm as honest, by kind, as checks.confirmable finds them in the
+    documents on disk. Only a draft you haven't sent, which the last check blocked, has any."""
+    if job["applied_at"] or job["status"] != "needs_fix" or not job["app_folder"]:
+        return {}
+    documents = {kind: text for kind, text in texts(job).items() if text is not None}
+    if not documents:
+        return {}
+    confirmed: set[str] = set()
+    sources, heading_source, _ = checks._sealed_sources(cfg, confirmed)
+    posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
+                               job["company"], job["title"], posting, job["source_key"], job["source_id"],
+                               frozenset(confirmed))
+    return {kind: found[name] for kind, name in FILES.items() if name in found}
 
 
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:

@@ -34,6 +34,7 @@ from . import (
     checks,
     claude_code,
     confirm,
+    confirmed,
     culture,
     dashkey,
     deadline,
@@ -208,6 +209,16 @@ def _text(body: dict[str, Any], key: str, label: str, limit: int) -> str:
     return value
 
 
+def _stale_sign_off(folder: Path, cfg: dict[str, Any]) -> dict[str, str]:
+    """The letter in a folder, with the name it signs off as, when that isn't your name as it is now."""
+    try:
+        signed = checks.signature((folder / "cover-letter.md").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return {}
+    name = str(cfg["candidate"]["name"])
+    return {"cover-letter.md": signed} if signed is not None and not checks.signs_as(signed, name) else {}
+
+
 def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = False, swept_at: str | None = None,
             context: signals.Context | None = None) -> dict[str, Any]:
     """One job as the page shows it. `context` is what judging pay and rarity needs to know about the other jobs:
@@ -223,6 +234,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # A draft that still opens with your name from before you changed it can't pass Check again, which doesn't change
     # drafts, so the Ready desk says what to do instead (#364).
     job["stale_name"] = checks.stale_names(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
+    # And a letter signed with it, which the desk names too, or changing only the "# " line still fails (#409).
+    job["stale_sign_off"] = _stale_sign_off(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
     # Once sent, the documents are a record, not a draft: nothing rebuilds or refreshes them.
     job["frozen"] = bool(job["applied_at"])
     if job["frozen"]:
@@ -425,7 +438,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         elif job["status"] == "needs_fix":
             tries = job.get("fix_attempts", 0)
             detail, own = "The draft failed the assay. The next run retries it.", ""
-            if tries >= fix_limit:
+            if job.get("queue_skip") == "build":
+                own = ("Its documents couldn't be built, which a rewrite can't fix, so the daily run leaves it to you. "
+                       "Open it to see why, fix that, then Check again.")
+                detail = own
+            elif tries >= fix_limit:
                 stopped = "so the daily run has stopped retrying it. Open it to see why, then use Tailor this one first to try again."
                 detail, own = f"The draft failed the assay {tries} times, {stopped}", f"Failed {tries} times, {stopped}"
             orders.append({"rank": 2, "kind": "Blocked", "job_id": job["id"], "text": name, "detail": detail, "own": own})
@@ -447,6 +464,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         first = f"Check first: {label}{'' if label[-1:] in '.?!…' else '.'}" if label else ""
         if job["changed_since_check"]:
             # Not ready to send: the pass no longer covers what's on file.
+            if job.get("stale_name") or job.get("stale_sign_off"):
+                # Checking again can't pass a draft that keeps your old name, and a failed check uses a try (#383, #409).
+                old = "It still has your name from before you changed it, which Check again doesn't change, so change it with Edit on the job, or Draft again."
+                orders.append({"rank": 1 if soon(job) else 2, "kind": "Check again", "job_id": job["id"],
+                               "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), old, first),
+                               "detail": joined(_deadline_text(job), old, first)})
+                continue
             orders.append({"rank": 1 if soon(job) else 2, "kind": "Check again", "job_id": job["id"], "action": "recheck",
                            "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), first),
                            "detail": joined(_deadline_text(job), "Its files changed after the assay passed it, so check it again before you send.", first)})
@@ -612,8 +636,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
-    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "dealbreaker",
-    # "score" or "stretch".
+    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "build",
+    # "dealbreaker", "score" or "stretch".
     line, left = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries)
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
     for job in jobs:
@@ -856,6 +880,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["draft_text"] = drafts.texts(job)
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
+    # The lines of a blocked draft you could confirm as honest, and the fact bank's version they'd be added to (#417).
+    job["confirmable"] = drafts.confirmable(get_job(conn, job_id), cfg)
+    job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""
+    # A new workspace being set up asks for no code (confirm.require), so the panel says which it is.
+    job["confirm_needs_code"] = not workspace.setting_up()
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
@@ -1990,6 +2019,43 @@ def _rescore_now(body: dict[str, Any]) -> dict[str, Any]:
             **_rescore_state()}
 
 
+def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
+    """Confirm a line of a blocked draft as honest (#417): it goes into facts.md under "Confirmed lines", where it lets
+    that exact line through the title and role checks, and no other. Only a line the check blocks for a title or a role
+    now, in the draft on disk, can be confirmed, and the line written is the one read from the draft, never text the
+    page sent. It lets drafts say more, so it needs a code, as approving a term does, and a stale page is refused."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so no line can be confirmed. In your own workspace, this adds the line to "
+                         "your fact bank as one you confirmed is honest.")
+    job_id, kind, line, based_on = body.get("job"), body.get("kind"), body.get("line"), body.get("based_on")
+    if not isinstance(job_id, int) or isinstance(job_id, bool) or kind not in drafts.FILES or not isinstance(line, str):
+        raise ValueError("Say which job, which document and which line to confirm.")
+    if not isinstance(based_on, dict):
+        raise ValueError("The request didn't say which version of facts.md it was based on.")
+    # A stale page is refused before the check runs or a code is sent, so it costs neither.
+    current = profile.read("facts")
+    profile.refuse_stale({"facts": current}, based_on)
+    with closing(connect()) as conn:
+        try:
+            job = get_job(conn, job_id)
+        except store.JobNotFound as err:
+            raise ValueError(str(err)) from None
+        offered = drafts.confirmable(job, load_config()).get(kind, [])
+        entry = next((found for found in offered if found["text"] == line.strip()), None)
+        if entry is None:
+            raise ValueError(f"That line isn't blocked for a title or a role in {drafts.FILES[kind]} now, so there's "
+                             "nothing to confirm. Reload the job to see where its draft stands.")
+        if entry.get("refused"):
+            raise ValueError(entry["refused"])
+        updated = confirmed.add(current, entry["text"])
+        confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
+        profile.write({"facts": updated}, based_on, f"Confirmed a line of the {job['company']} draft as honest")
+        log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest, and it went "
+                                                  f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
+        conn.commit()
+    return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts"))}
+
+
 def _profile_code(body: dict[str, Any]) -> dict[str, Any]:
     """Send a waiting change's code again, or give up on it."""
     if body.get("action") == "resend":
@@ -2014,6 +2080,7 @@ PROFILE_WRITES = {
     "/api/settings/dealbreakers": _save_dealbreakers,
     "/api/settings/dealbreakers/preview": _preview_dealbreakers,
     "/api/facts": _save_facts,
+    "/api/facts/confirm-line": _confirm_line,
     "/api/profile": _save_profile,
     "/api/profile/put-back": _put_back,
     "/api/profile/code": _profile_code,

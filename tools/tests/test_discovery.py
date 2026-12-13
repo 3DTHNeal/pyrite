@@ -217,6 +217,60 @@ class Filtering(unittest.TestCase):
             with self.subTest(location):
                 self.assertEqual(score.classify_location(location, "", cfg), "local")
 
+    def test_a_place_written_with_a_country_code_reads_it_as_the_country(self):
+        # #404: "Manchester, UK" matched only itself, and "Hamburg, DE" was Hamburg, Delaware, so a UK or EU user's
+        # first check of the boards kept nothing.
+        cfg = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": False, "places": [
+            "Manchester, UK", "Leeds, UK", "Utrecht, NL", "Hamburg, DE", "London, UK", "Paris, FR", "Dublin, IE",
+            "Glasgow, GB", "Sydney, AU", "Tallinn, EE"]}}
+        for location in ("Manchester, England", "Leeds, United Kingdom", "Manchester, United Kingdom", "NL-Utrecht", "Hamburg",
+                         "Hamburg, Germany", "Hamburg, DE", "London, England", "London, United Kingdom",
+                         "London, England, United Kingdom", "London, England, UK", "London, GB", "London", "Paris, France",
+                         "Paris", "Dublin, Ireland", "Dublin", "Glasgow, Scotland", "Sydney, NSW, Australia", "Sydney, NSW",
+                         "Utrecht, Netherlands", "Tallinn, Estonia", "Tallinn", "Manchester, UK"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        for location in ("Hamburg, Delaware", "Hamburg, NY", "Manchester, NH", "London, ON", "London, KY", "Paris, TX",
+                         "Paris, Texas", "Dublin, OH", "Dublin, CA", "Sydney, Nova Scotia, Canada", "Manchester, Connecticut",
+                         "Utrecht, Ohio", "Leeds, AL"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        # A town the Census list places in the state the code also names is that state's.
+        cfg["location"]["places"] = ["Wilmington, DE", "Chicago, IL", "Boise, ID", "Jakarta, ID", "Bogota, CO", "Haifa, IL"]
+        for location in ("Wilmington, Delaware", "Wilmington, DE", "Chicago, Illinois", "Boise, Idaho", "Jakarta, Indonesia",
+                         "Jakarta", "Bogota, Colombia", "Haifa, Israel", "Haifa"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        for location in ("Wilmington", "Wilmington, Germany", "Chicago", "Boise, Indonesia"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+        # "Remote, UK" names no town, so a remote role anywhere isn't local by it, though "UK - Remote" still is.
+        cfg["location"]["places"] = ["Remote - UK", "Remote, Germany"]
+        for location in ("UK - Remote", "Remote, United Kingdom", "Germany - Remote"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        for location in ("Remote", "Remote, Anywhere in the US", "Remote - Canada"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+
+    def test_a_region_code_after_a_town_isnt_another_country(self):
+        # #404: a state, Land or province code that is also a country's code ("Gurugram, HR" is Haryana, not Croatia)
+        # dropped postings in the city you listed.
+        cfg = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": False, "places": [
+            "Gurugram, India", "Munich, Germany", "Pune, India", "Hyderabad, India", "Berlin, Germany", "Stuttgart, Germany",
+            "Belo Horizonte, Brazil", "Curitiba, Brazil", "Torino, Italy", "Genova, Italy", "Valencia, Spain",
+            "Chennai, India", "Florianópolis, Brazil", "Zurich, Switzerland", "Darwin, Australia", "St. John's, Canada"]}}
+        for location in ("Gurugram, HR", "Munich, BY", "Pune, MH", "Hyderabad, TG", "Berlin, BE", "Stuttgart, BW",
+                         "Belo Horizonte, MG", "Curitiba, PR", "Torino, TO", "Genova, GE", "Valencia, VC", "Chennai, TN",
+                         "Florianópolis, SC", "Zurich, ZH", "Darwin, NT", "St. John's, NL", "Munich, BY, Germany",
+                         "Gurugram, HR, India"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "local")
+        # Another country's code, or one that isn't a region there, still says it's somewhere else.
+        for location in ("Valencia, VE", "Hyderabad, PK", "Berlin, NH", "Munich, ND", "Chennai, US", "Darwin, MN"):
+            with self.subTest(location):
+                self.assertEqual(score.classify_location(location, "", cfg), "out")
+
     def test_exclusions_match_word_starts_only(self):
         # "hr" must not exclude "Three" or "Shrink"; "intern" must not exclude "Internal".
         self.assertIsNotNone(score.match_track("Principal Engineer, Internal AI Tools", CFG))

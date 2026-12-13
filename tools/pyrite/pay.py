@@ -81,8 +81,15 @@ _OPENS = (r"(?!\d|[^\S\n]?[$€£]?[^\S\n]?(?:\d{1,3}[,.'’ \u202f\xa0]\d{3}(?!
 # The sign or code after: "60.000 € - 80.000 €", "70.000€", "90,000 - 110,000 EUR". Not one that opens the next figure
 # (_OPENS): "Band 6 £35,392 - £42,618" is £35,392 - £42,618, not £6. A sign after the first figure as well, as in
 # "60.000 € - 70.000 € 1.000 Bonus", says the second trails its figures all the same.
+# A figure written as pay is, with its thousands grouped or a k: "55,000", "60.000", "60k". Not plain digits, which may
+# be a year.
+_PAY_FIGURE = r"(?:\d{1,3}(?:[,.'’ \u202f\xa0]\d{3})+(?:[.,]\d{1,2})?(?![\d.,])|\d{1,3}\s?[kK](?![a-zA-Z]))"
+# A range of two such figures right before a sign or code, which trails them whatever follows: in "55,000 - 65,000 GBP
+# 5,000 bonus" the bonus is a figure of its own, where in "Grades 7 - 8 EUR 60,000" the code opens the pay.
+PAY_RANGE_TRAILED = (rf"(?P<big>(?={_PAY_FIGURE}\s?(?:[$€£]\s?)?{_TO}{_PAY_FIGURE}\s?(?:[$€£]|(?:{_CODES})(?![\w-]))))?")
 _TRAILED = re.compile(
-    rf"(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0])(?:{_AMOUNT}(?:\s?(?P<mid>[$€£]))?{_EACH}{_TO})?{_AMOUNT}\s?(?:([$€£])|({_CODES})(?![\w-]))(?(mid)|{_OPENS})")
+    rf"(?<![\w.,'’$€£])(?<!\d[ \u202f\xa0]){PAY_RANGE_TRAILED}(?:{_AMOUNT}(?:\s?(?P<mid>[$€£]))?{_EACH}{_TO})?{_AMOUNT}\s?"
+    rf"(?:([$€£])|({_CODES})(?![\w-]))(?(big)|(?(mid)|{_OPENS}))")
 _DOT_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?")
 # A code anywhere in the text, as a dollar range's currency, as it has always been read.
 _CODE = re.compile(r"\b(USD|CAD|AUD|NZD|EUR|GBP|CHF|SGD|INR|JPY|MXN|HKD|BRL)\b")
@@ -98,7 +105,11 @@ _PERIODS = {
     "year": re.compile(r"\b(?:year|yearly|yr|annual|annually|annum)\b", re.I),
 }
 # Where the words that go with a range stop: the next clause, line, sentence or figure.
-_CLAUSE = re.compile(r"[;\n]|\.\s|[$€£]")
+_CLAUSE = re.compile(r"[;\n]|\.\s|[$€£]|\d")
+# A period that goes with another figure, as working time does: "40 hours per week", "37.5 per week", "4 days a week".
+# "40 hours per week, £55,000 - £65,000" isn't paid by the week.
+_OTHER_FIGURES_PERIOD = re.compile(
+    r"\d(?:[\d.,]*\d)?\s*(?:hours?|hrs?|h|days?|shifts?)?\s*(?:per|a|an|/|each|every)\s*(?:week|wk|month|mo|day|year|yr|hour|hr)\b", re.I)
 
 
 # A year's pay at or over this, in a currency worth about a dollar or more, is no one's pay: it's revenue, a budget or
@@ -140,7 +151,7 @@ def _found(text: str) -> tuple[re.Match[str], str | None, str, str, str | None, 
     if best.re is _CODED:
         code, low, low_scale, high, high_scale = groups
         return best, None, code, low, low_scale, high, high_scale, code
-    first, first_scale, _mid, last, last_scale, symbol, code = groups
+    _big, first, first_scale, _mid, last, last_scale, symbol, code = groups
     low, low_scale, high, high_scale = (first, first_scale, last, last_scale) if first else (last, last_scale, None, None)
     return best, None, symbol or code, low, low_scale, high, high_scale, code
 
@@ -190,14 +201,15 @@ def parse(text: str) -> Range | None:
 
 def _period(text: str, start: int, end: int) -> str | None:
     """The period written with the range: the first one just after it, else the last one just before it, each within
-    its own clause. Another figure's period, later in the text, isn't this one's."""
+    its own clause. Another figure's period isn't this one's: one later in the text, or past another figure, as "per
+    week" in "£55,000 - £65,000, 37.5 hours per week"."""
     after = _CLAUSE.split(text[end:end + 40], maxsplit=1)[0]
     # The range itself may hold its period, after its first figure: "$45/hr - $60/hr", or "$4,000/mo" alone.
     for words in (after, text[start:end]):
         hits = [(m.start(), per) for per, pattern in _PERIODS.items() if (m := pattern.search(words))]
         if hits:
             return min(hits)[1]
-    before = re.split(r"[;\n]|\.\s", text[:start])[-1]
+    before = _OTHER_FIGURES_PERIOD.sub(" ", re.split(r"[;\n]|\.\s", text[:start])[-1])
     hits = [(m.start(), per) for per, pattern in _PERIODS.items() for m in list(pattern.finditer(before))[-1:]]
     return max(hits)[1] if hits else None
 

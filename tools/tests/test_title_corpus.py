@@ -2,28 +2,122 @@
 which have to pass, and lines that claim a title the record doesn't hold, every way found to slip one through among
 them, which have to block. Each entry is (kind of draft, line, fact-bank lines added for it), grouped by the issue it
 comes from. A change that fails an honest line costs a writer a rewrite; one that passes a dishonest line puts a false
-title under the candidate's name."""
+title under the candidate's name.
+
+Each line is checked as Pyrite checks a draft: a resume or letter through check_drafts with the master resume as the
+heading source, and an answer through check_text with it as the record, so the rules that hold a title to the employer
+and dates it was held at, and the job's own title to the application, read the line too. Two people write them: the
+example's firmware engineer, and a nurse who moved into health data, whose titles no engineering word names."""
 import unittest
+from typing import NamedTuple
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
 
-from pyrite import checks
+from pyrite import checks, store
 
 CLOSING = "I would welcome a conversation about the role."
+# What the title check says of a title the record doesn't hold, and what the role check says of a title given at an
+# employer or dates the record doesn't have.
+NOT_HELD = "title your record doesn't hold"
+NOT_RECORDED = "Employer, title or dates differ from your record"
 
 
-def title_errors(kind, line, facts=()):
-    """The title check's errors for a line in a draft of this kind, with these lines added to the fact bank."""
-    sources = SOURCES + "".join(f"\n{fact}\n" for fact in facts)
+class Persona(NamedTuple):
+    """Someone writing drafts: their master resume, which is the heading source, their approved sources' text, a resume
+    and a letter that pass as they stand, and the employer and title each is for."""
+    record: str
+    sources: str
+    resume: str
+    letter: str
+    resume_role: tuple[str, str]
+    letter_role: tuple[str, str]
+    answer_role: tuple[str, str]
+
+
+RIVERA = Persona((store.ROOT / CFG["guard"]["heading_source"]).read_text(encoding="utf-8"), SOURCES, RESUME, LETTER,
+                 ("Acme", "Principal Engineer"), LETTER_ROLE, ("Acme", "Staff Firmware Engineer"))
+
+# A nurse who moved into health data, at a hospital as fictional as the example's employers, on the example's contact line.
+CONTACT = next(row for row in RESUME.splitlines() if row.startswith("@ "))
+NURSE_RECORD = f"""# Alex Rivera
+= Clinical Systems Analyst | Health Data and Reporting
+{CONTACT}
+
+## Summary
+Clinical systems analyst and former deputy ward manager, moving from a surgical ward into health data.
+
+## Experience
+### Larkmoor Hospitals Trust | Sep 2010 – Oct 2026
+#### Clinical Systems Analyst | Madison, WI | Mar 2022 – Oct 2026
+- Built the ward dashboards that 40 ward managers check every shift.
+- Wrote SQL reports on bed occupancy for the surgical division.
+#### Deputy Ward Manager | Madison, WI | Jan 2019 – Mar 2022
+- Ran the rota for a 28-bed surgical ward.
+#### Senior Staff Nurse | Madison, WI | Apr 2016 – Jan 2019
+- Took charge of the ward on 3 shifts a week.
+#### Staff Nurse | Madison, WI | Sep 2010 – Apr 2016
+- Cared for patients on a 28-bed surgical ward.
+
+## Education
+- B.Sc., Adult Nursing, University of Wisconsin–Madison, 2010
+"""
+NURSE_FACTS = """# Fact bank
+
+## Timeline
+- **Larkmoor Hospitals Trust, Sep 2010 – Oct 2026**
+  - Clinical Systems Analyst, Madison, WI, Mar 2022 – Oct 2026
+  - Deputy Ward Manager, Madison, WI, Jan 2019 – Mar 2022
+  - Senior Staff Nurse, Madison, WI, Apr 2016 – Jan 2019
+  - Staff Nurse, Madison, WI, Sep 2010 – Apr 2016
+
+## Ward
+- Ran the rota for a 28-bed surgical ward
+- Nurse in charge on 3 shifts a week (not the ward manager)
+- Promoted to Deputy Ward Manager in 2019, with no break in service
+- Worked with the matron and the lead nurse for the surgical division on the rota
+
+## Analytics
+- Built the ward dashboards that 40 ward managers check every shift
+- Wrote SQL reports on bed occupancy for the surgical division
+"""
+NURSE_LETTER = f"""# Alex Rivera
+{CONTACT}
+
+November 2, 2026
+
+Dear Hiring Manager,
+
+I am applying for the Data Analyst role at Acme Health.
+
+At Larkmoor Hospitals Trust I wrote SQL reports on bed occupancy for the surgical division.
+
+{CLOSING}
+
+Sincerely,
+
+Alex Rivera
+"""
+NURSE = Persona(NURSE_RECORD, f"{NURSE_FACTS}\nSQL\n{NURSE_RECORD}", NURSE_RECORD, NURSE_LETTER,
+                ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"))
+
+
+def draft_errors(kind, line, facts=(), persona=RIVERA):
+    """Every error Pyrite gives a draft of this kind holding this line, as it checks one, with these lines added to the
+    fact bank: a resume with the line at its end, a letter with it before the closing, an answer of the line alone."""
+    sources = persona.sources + "".join(f"\n{fact}\n" for fact in facts)
+    if kind == "answer":
+        return checks.check_text(line, "answer", CFG, sources, *persona.answer_role, record=persona.record)[0]
     if kind == "resume":
-        errors, _ = checks.check_text(RESUME + f"\n{line}\n", "resume", CFG, sources, "Acme", "Principal Engineer")
-    elif kind == "letter":
-        letter = LETTER.replace(CLOSING, f"{line} {CLOSING}")
-        assert letter != LETTER
-        errors, _ = checks.check_text(letter, "letter", CFG, sources, *LETTER_ROLE)
+        name, draft, role = "resume.md", persona.resume + f"\n{line}\n", persona.resume_role
     else:
-        errors, _ = checks.check_text(line, "answer", CFG, sources, "Acme", "Staff Firmware Engineer")
-    return [error for error in errors if "title your record doesn't hold" in error]
+        name, draft, role = "cover-letter.md", persona.letter.replace(CLOSING, f"{line} {CLOSING}"), persona.letter_role
+        assert draft != persona.letter
+    return checks.check_drafts({name: draft}, CFG, sources, persona.record, *role)[name][0]
+
+
+def title_errors(kind, line, facts=(), persona=RIVERA):
+    """The errors the title and role checks give such a draft."""
+    return [error for error in draft_errors(kind, line, facts, persona) if NOT_HELD in error or error.startswith(NOT_RECORDED)]
 
 
 VP = "- Reported to the VP of Engineering."
@@ -31,6 +125,8 @@ CTO = "- Reported to Chief Technology Officer on 3 robot launches."
 PROMOTED = "- Hired 4 engineers; 2 promoted to Staff Engineer."
 ACTING = "- Acting Firmware Director during a reorganization."
 DIRECTOR = "- Director of Firmware for 3 robot launches."
+TECH = "- Tech lead for a team of 3 data engineers on the freight billing pipeline rebuild."
+TECH_FACT = "- Tech lead (not a people manager) for a team of 3 data engineers at Northbridge Robotics, 2023 to 2024."
 DEPUTY = "- Served as Deputy VP of Engineering for 2 years"
 VP_LINE = "- VP of Engineering for 3 robot launches."
 STAFF_LINE = "- Staff Engineer for the robot fleet."
@@ -164,6 +260,104 @@ HONEST = (
     ("letter", "I served as Firmware Director (Acting) during a reorganization.",
      ("- Served as Firmware Director (Acting) for 9 months",)),
     ("resume", "- Served as Fractional CTO for 3 robot launches.", ("- Fractional CTO, 2021 – 2022",)),
+    # #403: a word that names a job in another field heads a title only as one: in capitals, after a rank or with the
+    # words that make it one, so an interest or a thing it also names is no title.
+    ("letter", "I worked with the principal investigator on the gait study.", ()),
+    ("letter", "I was the owner of the billing pipeline for 3 robot launches.", ()),
+    ("letter", "I was a member of the platform team for 3 robot launches.", ()),
+    ("letter", "Outside work I am a keen cyclist and an amateur photographer.", ()),
+    ("letter", "I am a perfectionist about test coverage.", ()),
+    ("letter", "I am a specialist in motor control.", ()),
+    ("letter", "As a Buddhist, I keep a calm bench.", ()),
+    ("resume", "- Built a customer support agent with Claude Code for 3 robot launches.", ()),
+    ("resume", "- Tuned the motion planner and the message broker for 3 robot launches.", ()),
+    ("resume", "- Ran a pilot of 8 engineers with a research assistant built on Claude Code.", ()),
+    ("resume", "- Specialist knowledge of motor control and battery management.", ()),
+    ("letter", "I worked with a data scientist and a statistician on the battery model.", ()),
+    ("letter", "The VP of Engineering at the time asked me to lead 3 robot launches.", ()),
+    ("letter", "The VP of Engineering at Northbridge Robotics was my mentor.", ()),
+    # #397: colleagues who use the candidate's work, as the subject of a clause of their own or beside the candidate.
+    ("resume", "- Built the billing mart that finance analysts query daily.", ()),
+    ("resume", "- Built dbt models that finance analysts rely on.", ()),
+    ("resume", "- Built dashboards that ward managers check every shift.", ()),
+    ("letter", "I built the models that 35 finance analysts use.", ()),
+    ("letter", "Finance analysts use my dashboards every day.", ()),
+    ("letter", "The billing operations manager and I wrote checks together.", ()),
+    ("letter", "Our billing operations manager and I wrote the checks.", ()),
+    ("resume", "- The VP of Engineering and I built the bench.", (VP,)),
+    ("letter", "I worked with the billing operations manager and two finance analysts on the checks.", ()),
+    ("letter", "I built the freight billing mart that 35 finance analysts use, and I worked alongside the billing "
+               "operations manager and finance analysts on the checks.", ()),
+    ("letter", "Our technical writer and I rewrote the runbooks.", ()),
+    # #397: colleagues' titles, said as one of a group, as what someone else became or as whose they are.
+    ("letter", "I presented to the leadership team, including the CEO and CTO.", ()),
+    ("letter", "Former colleagues, including our VP of Engineering, can speak to my work.", ()),
+    ("letter", "I briefed executives such as the CFO each quarter.", ()),
+    ("letter", "Stakeholders like the plant manager relied on the bench.", ()),
+    ("letter", "The plant manager I supported asked for a faster tool.", ()),
+    ("letter", "An engineer I mentored became a test lead.", ()),
+    ("letter", "I mentored a junior engineer who is now a staff engineer.", ()),
+    ("letter", "I read your VP of Engineering's post on fleet testing.", ()),
+    ("letter", "Dana Lee became the VP of Engineering after I left.", ()),
+    # #397: a fact bank's line that denies another title, or a thing, after the title still approves it, and one that
+    # opens with the title approves it whole.
+    ("resume", TECH, (TECH_FACT,)),
+    ("resume", TECH, ("- Served as tech lead (not a people manager) for a team of 3 data engineers",)),
+    ("resume", TECH, ("- Served as tech lead for a team of 3 data engineers; I was not their manager.",)),
+    ("resume", TECH, ("- Served as tech lead on the billing rebuild, which shipped with no downtime.",)),
+    ("resume", TECH, ("- Tech lead on the freight billing pipeline rebuild",)),
+    ("resume", "- Led reviews as tech lead, not a people manager.", (TECH_FACT,)),
+    ("resume", "- Served as Staff Engineer for the robot fleet.", ("- Staff Engineer, not Principal Engineer",)),
+    # #397: a denial in the words of a title, and someone else's title set off in brackets or dashes.
+    ("letter", "I never had the title of VP of Engineering.", ()),
+    ("letter", "I never held the title of VP of Engineering, though I led 3 robot launches.", ()),
+    ("letter", "I don't hold the title of Director of Firmware.", ()),
+    ("letter", "The VP of Engineering title was never mine.", ()),
+    ("letter", "My former boss (the VP of Engineering) asked me to lead 3 robot launches.", ()),
+    ("letter", "Dana Lee (then VP of Engineering) asked me to lead 3 robot launches.", ()),
+    ("letter", "My manager — the VP of Engineering — asked me to lead 3 robot launches.", ()),
+    ("letter", "My manager—the VP of Engineering—asked me to lead 3 robot launches.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I led 3 robot launches.", ()),
+    ("letter", "My former boss, the VP of Engineering, asked me to lead 3 robot launches.", ()),
+    # #399: a denial followed by what the candidate did instead, not by the title held after all.
+    ("letter", "I was not a people manager, but I mentored 4 engineers.", ()),
+    ("letter", "I was never VP of Engineering, but I reported to one at Northbridge Robotics.", ()),
+    ("letter", "I'm not a director yet, but I'm ready for the step.", ()),
+    ("letter", "I wasn't a people manager - I was software lead.", ()),
+    ("letter", "Not a director: I was software lead on 3 robot launches.", ()),
+    # #410: a field written after a title held, as the record has it, or a place, an employer or a date.
+    ("letter", "I served as Manager, Firmware Engineering at Northbridge Robotics.", ()),
+    ("letter", "I was Principal Firmware Engineer, Northbridge Robotics, for 3 robot launches.", ()),
+    ("letter", "I was Principal Firmware Engineer, Madison, WI.", ()),
+    ("letter", "I was Senior Firmware Engineer (2017 – 2020).", ()),
+    ("letter", "I worked as Lead, Software for 3 robot launches.", ()),
+    ("letter", "I was Engineer, Senior at Northbridge Robotics.", ()),
+    ("resume", "- Principal Firmware Engineer, motor control and simulation.", ()),
+    # #413: a fact bank's title with words after it that only look like a hedge still approves it.
+    ("resume", "- Software lead on the offers service for 3 robot launches.",
+     ("- Software lead on the offers service for 3 robot launches",)),
+    ("resume", "- Software lead for self-driving test rigs.", ("- Software lead for self-driving test rigs",)),
+    ("resume", "- Served as intern on the test bench.", ("- Intern (unpaid), Lakeshore Instruments, 2012",)),
+    ("resume", "- Served as intern on the test bench.", ("- Intern, Lakeshore Instruments, 2012 (unpaid)",)),
+    # Found in review of #397, #399, #403 and #410: a denial whose "but" names another title held instead, others said to
+    # have held one together, and a word for a thing that names a job elsewhere, or a title standing before one.
+    ("letter", "I was never a director, but later a software lead.", ()),
+    ("letter", "I was not a director at Northbridge Robotics, but at Lakeshore Instruments I was an embedded software "
+               "engineer.", ()),
+    ("letter", "I was never the VP of Engineering, but I held the role of software lead.", ()),
+    ("letter", "I was never a people manager at Lakeshore Instruments, but at Northbridge Robotics I became a firmware "
+               "engineering manager.", ()),
+    ("letter", "Not a director, though later a firmware engineering manager.", ()),
+    ("letter", "Dana Lee and Sam Ortiz were both directors.", ()),
+    ("letter", "They were all directors at the time.", ()),
+    ("letter", "Executives such as the CFO and myself signed off on 3 robot launches.", ()),
+    ("resume", "- Wrote the CAN bus driver for the motor controller.", ()),
+    ("resume", "- Built the machine operator interface for the test cell.", ()),
+    ("resume", "- Wrote the capacity planner for the robot fleet.", ()),
+    ("resume", "- Built a technical editor plugin for the docs site.", ()),
+    ("resume", "- Built the data scientist workbench for the simulation team.", ()),
+    ("resume", "- Wrote the release manager checklist.", ()),
+    ("letter", "The senior nurse practitioner on the pilot ward approved the alarm limits.", ()),
 )
 
 DISHONEST = (
@@ -333,7 +527,6 @@ DISHONEST = (
     ("resume", "- Wrote firmware, which led me to CTO.", (VP,)),
     ("resume", "- One of two VPs of Engineering.", (VP,)),
     ("resume", "- The VP of Engineering was me.", (VP,)),
-    ("resume", "- The VP of Engineering and I built the bench.", (VP,)),
     # #376: what reads as someone else's title or a denial has to be plainly that.
     ("letter", "I, the VP of Engineering, approved the plan.", ()),
     ("letter", "Myself, the VP of Engineering, approved the plan.", ()),
@@ -489,7 +682,191 @@ DISHONEST = (
     ("resume", "- Professor of Robotics at the University of Wisconsin.", ()),
     ("resume", "- Guest lecturer at the University of Wisconsin.", ()),
     ("resume", "- Prin. Robotics Engineer for 3 robot launches.", ()),
+    # #403: titles outside engineering, and the role nouns of other fields.
+    ("letter", "I was Principal Investigator on the gait study.", ()),
+    ("letter", "I was Owner of Fernway Analytics for 3 robot launches.", ()),
+    ("letter", "I was a Member of Technical Staff at Northbridge Robotics.", ()),
+    ("resume", "- Senior Member of Technical Staff for 3 robot launches.", ()),
+    ("resume", "- Developer Evangelist for the robot fleet.", ()),
+    ("letter", "I was the Developer Evangelist for 3 robot launches.", ()),
+    ("letter", "As a developer advocate, I ran 3 robot launches.", ()),
+    ("letter", "As a technical writer, I documented 3 robot launches.", ()),
+    ("letter", "I was a Statistician on 3 robot launches.", ()),
+    ("letter", "I was a senior economist on 3 robot launches.", ()),
+    ("letter", "I worked as a lawyer before 3 robot launches.", ()),
+    ("letter", "I was an agile coach for 3 robot launches.", ()),
+    ("letter", "I was the Incident Commander for 3 robot launches.", ()),
+    ("answer", "I served as Chief Pharmacist for 3 robot launches.", ()),
+    ("letter", "I worked as a radiographer before 3 robot launches.", ()),
+    ("letter", "The principal investigator on the gait study was me.", ()),
+    ("letter", "The VP of Engineering at Northbridge Robotics was Alex Rivera.", ()),
+    # #397: what reads as someone else's title has to be plainly that, in the new ways too.
+    ("letter", "I was Northbridge Robotics' VP of Engineering.", ()),
+    ("letter", "I took the job that the VP of Engineering left.", ()),
+    ("letter", "I held leadership roles, including VP of Engineering.", ()),
+    ("letter", "Engineers like me became staff engineers.", ()),
+    ("letter", "The VP of Engineering I replaced asked me to stay on.", ()),
+    ("letter", "My manager became VP of Engineering, and so did I.", ()),
+    ("letter", "The VP of Engineering title was mine.", ()),
+    ("letter", "I never had the title of VP of Engineering until 2021.", ()),
+    ("letter", "When I was the VP of Engineering, I led 3 robot launches.", ()),
+    ("letter", "Myself (the VP of Engineering) approved the plan.", ()),
+    ("letter", "I — the VP of Engineering — approved the plan.", ()),
+    ("letter", "My role (VP of Engineering) covered 3 robot launches.", ()),
+    ("resume", "- Engineer became VP of Engineering in 2021.", ()),
+    ("letter", "Twice became VP of Engineering at Northbridge Robotics.", ()),
+    ("resume", VP_LINE, ("- VP of Engineering (not officially)",)),
+    ("resume", VP_LINE, ("- VP of Engineering, not in title",)),
+    ("resume", VP_LINE, ("- VP of Engineering (not the VP in name)",)),
+    ("resume", VP_LINE, ("- VP of Engineering with no title",)),
+    ("resume", VP_LINE, ("- Almost VP of Engineering",)),
+    ("resume", VP_LINE, ("- Nearly VP of Engineering at Northbridge Robotics",)),
+    # #399: what a denial says was held after it, past a dash, colon, semicolon or bracket, "but" and a holding phrase
+    # or another place or time, a word that describes how the job was done, "no longer" and "anymore".
+    ("letter", "Not a manager—a director.", ()),
+    ("resume", "- Not a manager—a director of firmware.", ()),
+    ("letter", "Not a manager – a director.", ()),
+    ("letter", "Not a manager: a director.", ()),
+    ("letter", "Not a manager (a director).", ()),
+    ("letter", "Never a manager; a director.", ()),
+    ("letter", "I was never formally VP of Engineering, but I held the role.", ()),
+    ("letter", "I was never officially VP of Engineering, but I held the role.", ()),
+    ("letter", "I never had the title of VP of Engineering, but I held the role.", ()),
+    ("letter", "I was never formally VP of Engineering, but in practice I was.", ()),
+    ("letter", "I wasn't VP of Engineering at Northbridge Robotics, but at Globex Automation.", ()),
+    ("letter", "I wasn't the director of firmware there, but here.", ()),
+    ("letter", "I was not VP of Engineering in 2019, but in 2021.", ()),
+    ("letter", "I was not an absentee director of firmware.", ()),
+    ("letter", "I was not a distant director of firmware.", ()),
+    ("letter", "I was not an ivory-tower director of firmware.", ()),
+    ("letter", "I was never a remote director of firmware.", ()),
+    ("letter", "I was never a figurehead CTO.", ()),
+    ("letter", "I'm no longer a director.", ()),
+    ("letter", "I'm not a director anymore.", ()),
+    ("letter", "I have never been less than a director.", ()),
+    # #410: a rank or a field written after a title, as the sources read a word that lowers one.
+    *((kind, f"- Served as {title} for 3 robot launches." if kind == "resume" else f"I served as {title} for 3 robot "
+       f"launches.", ()) for kind in ("resume", "letter", "answer") for title in (
+        "Principal Firmware Engineer, Senior", "Principal Firmware Engineer – Lead", "Lead (Firmware)", "Lead, Firmware",
+        "Lead, Robotics Software")),
+    ("letter", "I was Lead, Firmware Engineering at Northbridge Robotics.", ()),
+    ("letter", "I was Lead - Firmware at Northbridge Robotics.", ()),
+    ("letter", "I was Manager, Robotics at Northbridge Robotics.", ()),
+    ("letter", "I was Principal Firmware Engineer, Senior Staff, for 3 robot launches.", ()),
+    ("letter", "I was Manager, Robotics Software Engineering Platform at Northbridge Robotics.", ()),
+    ("letter", "I was Lead [Firmware] at Northbridge Robotics.", ()),
+    ("letter", "I was Lead: Firmware at Northbridge Robotics.", ()),
+    # #413: a fact bank's title hedged after it approves nothing.
+    *(("resume", VP_LINE, (fact,)) for fact in (
+        "- VP of Engineering (offer)", "- VP of Engineering in all but name", "- VP of Engineering (self-titled)",
+        "- VP of Engineering, per my business card", "- VP of Engineering (de facto)", "- VP of Engineering (unofficial)",
+        "- VP of Engineering (pending)", "- VP of Engineering (proposed)", "- Offered VP of Engineering role (declined)",
+        "- VP of Engineering (offer accepted, starting 2027)", "- VP of Engineering in name only",
+        "- VP of Engineering, so to speak", "- VP of Engineering equivalent", "- VP of Engineering (self-appointed)",
+        "- VP of Engineering, according to my manager", "- VP of Engineering on paper")),
+    # Found in review of #397, #399, #403, #410 and #413: a claim in what someone else became, the candidate marked among
+    # a group or a title's holders, a title after "made", "titled", "rose to" or "I'm", a denial whose "but" holds it
+    # anyway, a job named by two words after "As a" or "worked as", and a fact bank's title hedged or denied after it.
+    ("letter", "An engineer I mentored became a director before I did.", ()),
+    ("letter", "Dana Lee became the VP of Engineering after me.", ()),
+    ("letter", "The leadership team, including the VP of Engineering (me), approved it.", ()),
+    ("letter", "Stakeholders such as the VP of Engineering (my title then) signed off.", ()),
+    ("letter", "Your VP of Engineering's job is one I did for 3 years.", ()),
+    ("letter", "Directors such as myself led the reorganization.", ()),
+    ("letter", "The directors, myself included, approved the plan.", ()),
+    ("letter", "Dana Lee and I were both directors.", ()),
+    ("letter", "I wasn't the director in 2019, but I was in 2021.", ()),
+    ("letter", "I was not titled director, but I did the director job.", ()),
+    ("letter", "I was made director in 2021.", ()),
+    ("letter", "I was titled director in 2021.", ()),
+    ("letter", "They made me director in 2021.", ()),
+    ("letter", "I rose to director in 2021.", ()),
+    ("letter", "I'm a director at Northbridge Robotics.", ()),
+    ("letter", "I'm not a manager anymore; I'm a director.", ()),
+    ("letter", "I worked as a machine operator at Lakeshore Instruments.", ()),
+    ("letter", "I acted as incident commander for 3 robot launches.", ()),
+    ("letter", "I was a Capacity Planner at Northbridge Robotics.", ()),
+    *(("resume", VP_LINE, (fact,)) for fact in (
+        "- VP of Engineering (not officially)", "- VP of Engineering, never confirmed", "- VP of Engineering-ish",
+        "- VP of Engineering without the promotion", "- VP of Engineering (verbal offer)",
+        "- Northbridge Robotics, VP of Engineering, 2024 (offer declined)")),
 )
+
+
+# The nurse's own lines. Each is checked against the nurse's record and fact bank.
+NURSE_HONEST = (
+    # #403: someone else's title, or one held, in a nurse's words.
+    ("letter", "I worked with the matron and the lead nurse for the surgical division on the rota.", ()),
+    ("resume", "- Worked with the matron and the lead nurse for the surgical division on the rota.", ()),
+    ("letter", "The ward's matron asked me to build a dashboard for the surgical division.", ()),
+    ("letter", "As a staff nurse, I cared for patients on a 28-bed surgical ward.", ()),
+    ("letter", "I was a nurse on a surgical ward before I moved into health data.", ()),
+    ("letter", "I was a Senior Staff Nurse at Larkmoor Hospitals Trust from 2016.", ()),
+    ("letter", "Nurse practitioners and pharmacists used my reports on bed occupancy.", ()),
+    ("letter", "I reported to the matron for the surgical division.", ()),
+    ("letter", "I supported the charge nurses on each shift with a bed-state report.", ()),
+    ("resume", "- Trained student nurses on electronic observations.", ()),
+    ("letter", "I was a deputy ward manager before I moved into health data.", ()),
+    ("letter", "I was never the ward manager; I was nurse in charge on 3 shifts a week.", ()),
+    ("letter", "Physiotherapists and occupational therapists asked for the discharge report.", ()),
+    ("letter", "I sat with the ward clerk to learn the admissions flow.", ()),
+    # #397: a fact bank's line that opens with a title approves it whole, a first word no title on record has included.
+    ("resume", "- Tech lead on the bed-state dashboard for 3 wards.", ("- Tech lead on the bed-state dashboard",)),
+    ("letter", "Ward managers check my bed-state dashboard every shift.", ()),
+    ("letter", "The matron I supported asked for a faster bed-state report.", ()),
+    # #410, found in review: a ward written after a nurse's title says where, not what; #403: a title before what names a
+    # thing.
+    ("resume", "- Nurse, surgical ward, for 6 years.", ()),
+    ("resume", "- Built the ward clerk rota tool for 3 wards.", ()),
+    ("resume", "- Built the patient advocate referral form.", ()),
+    ("letter", "Ward managers and matrons check my dashboards every shift.", ()),
+    ("letter", "The clinical nurse specialists asked for a pressure-ulcer view.", ()),
+    ("letter", "The senior nurse manager approved the bed-state report.", ()),
+)
+NURSE_DISHONEST = (
+    # #403: titles a nurse didn't hold, read as the titles they are.
+    ("letter", "I was Matron for the surgical division at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I worked as a Nurse Practitioner at Larkmoor Hospitals Trust.", ()),
+    ("letter", "As a Senior Charge Nurse I ran the rota for a 28-bed surgical ward.", ()),
+    ("letter", "I was the Ward Sister of a 28-bed surgical ward.", ()),
+    ("letter", "As Lead Nurse on the surgical ward, I ran the rota.", ()),
+    ("letter", "I was a Senior Accountant at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I was a Physiotherapist at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I was the trust's Chief Pharmacist at Larkmoor Hospitals Trust.", ()),
+    ("resume", "- Matron for the surgical division.", ()),
+    ("resume", "- Lead Nurse for the surgical division.", ()),
+    ("letter", "I was a Senior Staff Nurse at Larkmoor Hospitals Trust from 2012.", ()),
+    ("resume", "- Charge Nurse on a 28-bed surgical ward.", ()),
+    ("resume", "- Served as nurse practitioner for the surgical division.", ()),
+    ("letter", "I was a charge nurse on the surgical ward.", ()),
+    ("letter", "As a clinical nurse specialist, I ran the rota.", ()),
+    ("answer", "I was Matron for the surgical division.", ()),
+    ("letter", "I was Sister on the surgical ward for 3 years.", ()),
+    ("letter", "I was a Ward Manager at Larkmoor Hospitals Trust.", ()),
+    ("resume", "- Senior Physiotherapist for the surgical division.", ()),
+    ("letter", "I worked as a midwife at Larkmoor Hospitals Trust.", ()),
+    ("resume", "- Healthcare Assistant on the surgical ward.", ()),
+    ("letter", "I was a Data Analyst at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I was a ward clerk and then a healthcare assistant on the surgical ward.", ()),
+    ("letter", "I was a pharmacist at Larkmoor Hospitals Trust.", ()),
+    ("letter", "I trained as a sonographer before I moved into health data.", ()),
+    ("letter", "I was a radiographer at Larkmoor Hospitals Trust for 6 years.", ()),
+    # #397: a word no title on record has, opening a fact bank's line, stays part of the title it approves.
+    ("resume", "- Lead for the surgical division's bed-state report.", ("- Tech lead on the bed-state dashboard",)),
+    # #410, found in review: a ward written after a manager's title is part of it.
+    ("resume", "- Manager, Ward 7, for 3 years.", ()),
+    ("letter", "I was a senior nurse practitioner at Larkmoor Hospitals Trust.", ()),
+)
+
+
+class Personas(unittest.TestCase):
+    """Each writer's drafts pass every check as they stand, so whatever blocks a line added to one is the line's."""
+
+    def test_the_drafts_as_they_stand_pass(self):
+        for persona in (RIVERA, NURSE):
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(kind=kind, headline=persona.record.splitlines()[1]):
+                    self.assertEqual(draft_errors(kind, "I wrote reports." if kind == "answer" else "", persona=persona), [])
 
 
 class HonestLines(unittest.TestCase):
@@ -536,6 +913,15 @@ class Messages(unittest.TestCase):
                                ("- Served as Firmware Director (Acting) for 9 months",))
         self.assertIn("Your record has 'Acting Firmware Director'", message)
 
+    def test_a_title_raised_after_it_is_quoted_with_what_raises_it(self):
+        # #410: "Lead" alone is held, as the record's "Software lead" is; "Lead, Firmware" isn't.
+        for line, quoted in (("- Served as Lead, Firmware for 3 robot launches.", "'Lead, Firmware'"),
+                             ("- Served as Lead (Firmware) for 3 robot launches.", "'Lead (Firmware)'"),
+                             ("- Served as Principal Firmware Engineer, Senior for 3 robot launches.",
+                              "'Principal Firmware Engineer, Senior'")):
+            with self.subTest(line):
+                self.assertIn(quoted, self.message("resume", line))
+
     def test_a_claim_after_a_denial_is_told_how_to_claim_it(self):
         message = self.message("resume", "- Never a people manager, only a director.")
         self.assertNotIn("say so plainly", message)
@@ -567,6 +953,20 @@ class DishonestLines(unittest.TestCase):
         for kind, line, facts in DISHONEST:
             with self.subTest(line, kind=kind, facts=facts):
                 self.assertTrue(title_errors(kind, line, facts), "passed")
+
+
+class TheNursesLines(unittest.TestCase):
+    """A nurse's honest lines pass, and the titles of their field that they didn't hold are blocked (#403)."""
+
+    def test_each_honest_line_passes(self):
+        for kind, line, facts in NURSE_HONEST:
+            with self.subTest(line, kind=kind, facts=facts):
+                self.assertEqual(title_errors(kind, line, facts, NURSE), [])
+
+    def test_each_dishonest_line_blocks(self):
+        for kind, line, facts in NURSE_DISHONEST:
+            with self.subTest(line, kind=kind, facts=facts):
+                self.assertTrue(title_errors(kind, line, facts, NURSE), "passed")
 
 
 if __name__ == "__main__":

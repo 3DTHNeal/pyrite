@@ -147,6 +147,8 @@ function profileLeftOut(box, left, what) {
 // facts.md. It was the Facts tab. It loads the file when opened, saves through /api/facts with a code where a save would
 // let drafts say more, and reloads the Profile tab after a save, since the section's form was read from the file before.
 const APPROVES_NOTHING = /^## (do not use|unsupported)/i;
+// Lines you confirmed as honest from a blocked draft (#417): each lets that one line through, and is no source.
+const CONFIRMED_LINES = /^## confirmed[- ]lines?\b/i;
 // Whether a part of a file is open to edit as text, so the page neither refreshes under it nor closes without asking.
 function profileTextOpen() { return Boolean(document.querySelector(".facts-editing")); }
 
@@ -205,6 +207,7 @@ function profileTextEditor(key) {
       h("div", { class: "facts-head" },
         file.key === "facts" ? h("h3", {}, heading || "Top of the file") : null,
         APPROVES_NOTHING.test(piece) ? pill("warn", "Approves nothing", "The assay never treats this section as a source. To block one of these by name, it also has to be listed under [guard] in profile/search.toml.") : null,
+        CONFIRMED_LINES.test(piece) ? pill("info", "Confirmed by you", "Lines you confirmed as honest on a blocked draft. Each lets that exact line through the title and role checks, and approves nothing else: its numbers, terms and citations are checked as on any line. Taking one off blocks it again; adding one here asks for a code.") : null,
         facts.editable ? edit : null),
       body);
   }

@@ -197,12 +197,15 @@ profileStep("where", {
         return;
       }
       if (!near || !near.found) {
-        // With the miles set too, the list was tried as soon as they were, so one that isn't here failed to download.
-        fill(around, h("small", { class: "muted" }, near && near.unmeasured
+        // With the miles set too, the list is downloaded when you set them here or at the next check of the boards. Only
+        // a try that failed says so: miles copied by init or written by hand haven't been tried yet.
+        fill(around, h("small", { class: "muted" }, near && near.unmeasured && near.failed
           ? "Pyrite finds home on the Census Bureau's list of places, which couldn't be downloaded. The next check of the boards tries again."
-          : near && near.have_list === false
-            ? "Pyrite finds home on the Census Bureau's list of places, which it downloads once you set the miles too."
-            : "Pyrite can't find this on the Census Bureau's list of places yet."));
+          : near && near.unmeasured
+            ? "Pyrite finds home on the Census Bureau's list of places, which the next check of the boards downloads."
+            : near && near.have_list === false
+              ? "Pyrite finds home on the Census Bureau's list of places, which it downloads once you set the miles too."
+              : "Pyrite can't find this on the Census Bureau's list of places yet."));
         return;
       }
       const towns = near.near ? near.near.towns : [];

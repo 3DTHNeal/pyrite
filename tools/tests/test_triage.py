@@ -128,6 +128,54 @@ class PostingDeadline(unittest.TestCase):
         self.assertEqual(deadline.in_posting("About us. Please submit a cover letter, résumé and three references through the "
                                              "online portal by March 1, 2027. Benefits.", today, "Austin, TX"), ("2027-03-01", True))
 
+    def test_a_priority_date_is_a_floor_not_a_closing_date(self):
+        # #405: each of these read as a firm closing date, so the pan dropped the posting and the sweep passed on it,
+        # though the posting stays open past it.
+        today = date(2026, 12, 13)
+        for text in ("Applications received by January 15, 2027 will receive priority consideration. Applications will be "
+                     "accepted until the position is filled.",
+                     "For full consideration, applications should be submitted by January 15, 2027.",
+                     "Priority will be given to applications received by January 15, 2027.",
+                     "CVs received by 15 January 2027 will be considered in the first round.",
+                     "Applications received by January 15, 2027 will be reviewed first.",
+                     "Applications received before January 15, 2027 are guaranteed consideration.",
+                     "Applications submitted by January 15, 2027 will be reviewed."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))
+                info = deadline.for_job(f"About us. {text} Benefits.", None, date(2027, 1, 20), place="Austin, TX")
+                self.assertFalse(deadline.expired(info))
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", date(2027, 1, 20), place="Austin, TX"), "")
+        # "Until filled" in the sentence after a closing date makes it a floor too.
+        self.assertEqual(deadline.in_posting("Applications close January 15, 2027. After that, applications will be accepted "
+                                             "until the position is filled.", today, "Austin, TX"), ("2027-01-15", False))
+        # One that must be in by then is still firm.
+        for text in ("Applications must be received by January 15, 2027.", "CVs must be submitted by January 15, 2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", True))
+
+    def test_closing_dates_the_candidate_submits_by_are_read(self):
+        # #405: tying the cues to applying in #388 lost these, so the job had no Apply by and no Closing soon.
+        today = date(2026, 12, 13)
+        for text in ("The deadline is 15 January 2027 for applications.", "The deadline is 15 January 2027 for all applications.",
+                     "The deadline is 15 January 2027 for receipt of applications.",
+                     "The deadline is 15 January 2027 for this position.", "The deadline is 15 January 2027 for this role.",
+                     "To apply, submit by January 15, 2027.", "Interested candidates should submit no later than January 15, 2027.",
+                     "Please submit a resume, cover letter, three references and a writing sample to the hiring committee by "
+                     "January 15, 2027.",
+                     "Interested applicants should submit their materials by January 15, 2027.",
+                     "Applicants must submit all materials by January 15, 2027.", "Candidates must submit by January 15, 2027.",
+                     "Candidates should submit a portfolio by January 15, 2027.", "To be considered, submit by January 15, 2027.",
+                     "Submit your materials by January 15, 2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", True))
+        # A duty of the job's, even a candidate's, still isn't one.
+        for text in ("The successful candidate will submit monthly reports by January 15, 2027.",
+                     "Candidates will help the team submit our 510(k) by January 15, 2027.",
+                     "Candidates may submit questions by January 15, 2027.",
+                     "The deadline is 15 January 2027 for phase one.", "Submit your expenses by January 15, 2027."):
+            with self.subTest(text):
+                self.assertIsNone(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX")[0])
+
     def test_a_date_written_day_first_is_read_day_first(self):
         # 02/04/2027 is 4 February in the US and 2 April almost everywhere else. A date with dots is always day first.
         self.assertEqual(deadline.in_posting("Closing date: 15.01.2027."), ("2027-01-15", True))
@@ -246,6 +294,26 @@ class PostingDeadline(unittest.TestCase):
                 with self.subTest(place):
                     self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01")
 
+    def test_a_city_alone_takes_its_country_from_the_place_of_yours_it_matched(self):
+        # #412: Personio, Recruitee and Teamtailor often give the office as the city alone, so "Hamburg" was read the US
+        # way though it matched your place "Hamburg, Germany", and Apply by said Dec 1 for 12 Jan.
+        closing = "Deadline for submissions: 12/01/2027"
+        yours = ("Hamburg, Germany", "Utrecht, NL", "Manchester, UK", "Lyon, France", "Madison, WI", "Toronto, Canada")
+        for place in ("Hamburg", "Utrecht", "Manchester", "Lyon", "Hamburg (Hybrid)", "Hamburg | Lyon"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-01-12")
+                self.assertEqual(deadline.for_job(closing, None, date(2026, 12, 13), place=place, places=yours)["deadline"],
+                                 "2027-01-12")
+                self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01")
+        # A place of yours in the US or Canada, or none that matches, leaves it the US way.
+        for place in ("Toronto", "Madison", "Bremen", "Hamburg, NY", "Manchester, NH", "Hamburg | Austin, TX"):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-12-01")
+        # The pan's check of a new posting and the sweep read it the same way.
+        cfg = {**CFG, "location": {**CFG["location"], "places": list(yours)}}
+        self.assertEqual(discover.gate(closing, date(2027, 1, 20), place="Hamburg", places=deadline.your_places(cfg)), "expired")
+        self.assertEqual(discover.gate(closing, date(2027, 1, 10), place="Hamburg", places=deadline.your_places(cfg)), "")
+
     def test_a_us_place_the_census_list_doesnt_name_stays_month_first(self):
         # #390: the list has incorporated places, not neighbourhoods or business districts, so "Chicago Loop, IL" isn't
         # on it, but Chicago is.
@@ -334,7 +402,8 @@ class Sluice(Base):
     def folder(self, name, checked=None):
         folder = store.ROOT / "applications" / name
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "resume.md").write_text("# Resume\n", encoding="utf-8")
+        # Opening with your name, as a draft that can pass does: one that doesn't can't be checked again (#409).
+        (folder / "resume.md").write_text(f"# {CFG['candidate']['name']}\n", encoding="utf-8")
         self.addCleanup(lambda: [p.unlink() for p in folder.iterdir()] and folder.rmdir())
         return f"applications/{name}", json.dumps({"ok": True, "checked": checked or {}})
 
@@ -372,6 +441,16 @@ class Sluice(Base):
         self.add(source_id="a", title="Changed", status="ready", app_folder=folder, check_result=result)
         orders = server.build_state(self.conn, CFG)["orders"]
         self.assertEqual([(o["kind"], o.get("action")) for o in orders], [("Check again", "recheck")])
+
+    def test_a_changed_draft_that_keeps_an_old_name_isnt_offered_check_again(self):
+        # Check again can't pass it, and a failed check uses a try, so To do says what will (#383, #409).
+        folder, result = self.folder("2026-11-acme-renamed", {"resume.md": "not the hash of what's there now"})
+        (store.ROOT / folder / "cover-letter.md").write_text(f"# {CFG['candidate']['name']}\n\nHello.\n\nMany thanks,\n\nDana Lee\n",
+                                                            encoding="utf-8")
+        self.add(source_id="a", title="Renamed", status="ready", app_folder=folder, check_result=result)
+        orders = server.build_state(self.conn, CFG)["orders"]
+        self.assertEqual([(o["kind"], o.get("action")) for o in orders], [("Check again", None)])
+        self.assertIn("name from before you changed it", orders[0]["detail"])
 
     def test_a_prospect_closing_soon_is_on_the_list_even_when_not_new(self):
         soon = date.today() + timedelta(days=2)

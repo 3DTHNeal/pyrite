@@ -84,6 +84,9 @@ ALIASES = {
 }
 
 _lock = threading.Lock()
+# Why each list's last download failed, by the file it would be kept in, while this program runs. A list that isn't
+# here was only tried and failed when it's in this, or a check of the boards says so (`discover.PLACES_MISSING_SINCE`).
+_failed: dict[str, str] = {}
 
 
 class Unavailable(Exception):
@@ -219,7 +222,20 @@ def fetch(kind: str = "place") -> Path:
 def ensure(kind: str = "place") -> Path:
     """The kept list, downloaded first if it isn't here yet. Raises Unavailable."""
     with _lock:
-        return path(kind) if have(kind) else fetch(kind)
+        if have(kind):
+            return path(kind)
+        try:
+            kept = fetch(kind)
+        except Unavailable as err:
+            _failed[str(path(kind))] = str(err)
+            raise
+        _failed.pop(str(path(kind)), None)
+        return kept
+
+
+def failed(kind: str = "place") -> bool:
+    """Whether this program tried to download a list that still isn't here, and couldn't."""
+    return not have(kind) and str(path(kind)) in _failed
 
 
 def _stamp(kind: str) -> tuple[str, float]:

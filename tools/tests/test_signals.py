@@ -352,6 +352,30 @@ class Pay(unittest.TestCase):
                 found = pay.parse(text)
                 self.assertEqual((found.low, found.high, found.currency), (52000, 52000, "EUR"))
 
+    def test_working_hours_after_a_range_are_not_its_period_and_a_bonus_after_it_isnt_the_pay(self):
+        # #411: "37.5 hours per week" after a range made it weekly pay, 52 times too high, and a bonus figure after a
+        # range whose code trails it took the code, so the range was lost.
+        for text in ("Salary: 55,000 - 65,000 GBP 37.5 hours per week", "£55,000 - £65,000 37.5 hours per week",
+                     "55,000 - 65,000 GBP 40 hours/week", "55,000 - 65,000 GBP 35 hours a week", "55,000 - 65,000 EUR 4 days a week",
+                     "Hours: 37.5 per week. Salary: £55,000 - £65,000", "40 hours per week, £55,000 - £65,000"):
+            with self.subTest(text):
+                found = pay.parse(text)
+                self.assertEqual((found.low, found.high), (55000, 65000))
+        for text, want, parsed in (
+                ("55,000 - 65,000 GBP 5,000 bonus", "55,000 - 65,000 GBP", (55000, 65000, "GBP")),
+                ("Salary 55,000 - 65,000 EUR 10,000 bonus", "55,000 - 65,000 EUR", (55000, 65000, "EUR")),
+                ("60.000 - 70.000 EUR 5.000 Bonus", "60.000 - 70.000 EUR", (60000, 70000, "EUR")),
+                ("55.000 - 65.000 € 5.000 € Bonus", "55.000 - 65.000 €", (55000, 65000, "EUR")),
+                ("60k - 70k EUR 5k bonus", "60k - 70k EUR", (60000, 70000, "EUR"))):
+            with self.subTest(text):
+                self.assertEqual(sources.find_comp(text), want)
+                found = pay.parse(text)
+                self.assertEqual((found.low, found.high, found.currency), parsed)
+        # The period still counts when it's the range's own, and a period before it in its clause still does.
+        self.assertEqual(pay.parse("£25 - £30 per hour, 37.5 hours per week").low, 52000)
+        self.assertEqual(pay.parse("Monthly salary: €4.000 - €5.000").low, 48000)
+        self.assertEqual(pay.parse("Monthly salary (2026): €4.000 - €5.000").low, 48000)
+
     def test_lever_pay_in_any_currency_is_read_in_it_or_not_at_all(self):
         for currency in ("SEK", "NOK", "DKK", "PLN", "CZK", "ZAR", "CHF", "JPY", "INR"):
             with self.subTest(currency):

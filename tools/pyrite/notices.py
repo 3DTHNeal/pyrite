@@ -98,7 +98,8 @@ def closing(conn, cfg: dict[str, Any], today: date | None = None) -> None:
     for row in rows:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
         # A closing date set on the job's panel wins, as it does on the dashboard.
-        days = deadline.for_job(row["description"] or "", folder, today, row["closes_on"], row["location"] or "")["days_to_deadline"]
+        days = deadline.for_job(row["description"] or "", folder, today, row["closes_on"], row["location"] or "",
+                                deadline.your_places(cfg))["days_to_deadline"]
         soon += days is not None and 0 <= days <= CLOSING_DAYS
     if not soon:
         return

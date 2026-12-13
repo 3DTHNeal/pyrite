@@ -120,6 +120,10 @@ _HALF_YEAR = 183
 
 # What an application is sent as, which ties "submit ... by" or "received no later than" to applying.
 _APPLYING = r"applications?|CVs?|r[eé]sum[eé]s?|cover letters?|candidac(?:y|ies)"
+# Who submits an application, as "Applicants must submit…" or "Interested candidates should submit…" says it. Not "The
+# successful candidate will submit monthly reports", which is the job, or "Candidates may submit questions by…".
+_SUBMITTER = (r"\b(?:applicants?|candidates?)\s+(?:should|must|need to"
+              r"|(?:are|is) (?:asked|required|requested|encouraged|invited|expected) to)")
 # What a posting says just before its closing date. The date has to follow within a few words. "No later than", "by"
 # and "must be received by" count only about applying, as "relocate no later than March 1", "submit our 510(k) by June
 # 30" and "invoices must be received by" aren't closing dates. A bare "Deadline:", "Closing:", "Closes:" or "Expiry
@@ -133,8 +137,10 @@ _CUE = re.compile(
     r"|(?:applications?|vacancy|position|role|posting|job)\b[^.\n]{0,20}?\bopen until|accepting applications until"
     r"|(?:^|(?<=[.!?|•]\s)|(?<=[(\[]))[^\S\n]*(?:[-*•]\s*)?(?:deadline|closing|closes|expiry date|expiration date)\s*:"
     rf"|\b(?:apply|{_APPLYING})\b[^.\n]{{0,40}}?no later than"
-    rf"|\bsubmit\b[^.\n]{{0,40}}?\b(?:{_APPLYING})\b[^.\n]{{0,60}}?\b(?:by|before)\b"
-    rf"|\b(?:{_APPLYING})\b[^.\n]{{0,30}}?\b(?:received|submitted) (?:by|before)\b|submissions? (?:will )?close"
+    rf"|\bsubmit\b[^.\n]{{0,40}}?\b(?:{_APPLYING})\b[^.\n]{{0,100}}?\b(?:by|before)\b"
+    rf"|(?:\bto (?:apply|be considered),?\s+(?:please\s+)?|{_SUBMITTER}\s+)submit\b[^.\n]{{0,100}}?\b(?:by|before|no later than)\b"
+    r"|\bsubmit (?:your|all|the) (?:application )?materials\b[^.\n]{0,40}?\b(?:by|before|no later than)\b"
+    rf"|(?P<received>\b(?:{_APPLYING})\b[^.\n]{{0,30}}?\b(?:received|submitted) (?:by|before)\b)|submissions? (?:will )?close"
     r"|posting (?:will )?(?:end|expire)s?",
     re.I | re.M,
 )
@@ -157,6 +163,24 @@ _CUE_STOP = re.compile(
     r"(?<![ap]\.m)(?<!\b[A-Za-z])[.!?;](?=\s+[A-Z])|\n|(?i:\bfilled\b|\bposted\b|\bstart(?:s|ing)?\b|\bbegins?\b)"
 )
 
+# Words in a closing date's sentence that make it a date for priority rather than the last day: "Applications received
+# by January 15 will receive priority consideration", "For full consideration, apply by…", "considered in the first
+# round". The posting stays open after it.
+_SOFT = re.compile(
+    r"\bpriority\b|\b(?:full|first|early|initial|guaranteed)\s+(?:consideration|review)\b|\bfirst round\b"
+    r"|\b(?:reviewed|considered) first\b|\bguaranteed\b[^.\n]{0,20}\bconsideration\b", re.I)
+# What a "received by" cue needs to be the last day: "must be received by", not "received by … will be reviewed".
+_MUST = re.compile(r"\b(?:must|needs? to|ha(?:ve|s) to|(?:are|is) to)\b", re.I)
+# A posting that stays open until it's filled, said in the sentence after its date: "Applications close January 15.
+# After that, applications will be accepted until the position is filled."
+_FILLED = re.compile(r"\buntil (?:the )?(?:position|role|job|opening|vacancy|post) (?:is|has been) filled\b"
+                     r"|\b(?:until|once|when) (?:it is |it's )?filled\b", re.I)
+# What a loose "The deadline is…" names after its date that is applying: "for applications", "for receipt of
+# applications", "for this position".
+_FOR_APPLYING = re.compile(
+    r"^[\s,]*for\s+(?:the\s+)?(?:receipt\s+of\s+|submission\s+of\s+|all\s+|your\s+|submitting\s+)?"
+    r"(?:applications?|applying|submissions?|this\s+(?:position|role|job|post|vacancy|opening)"
+    r"|the\s+(?:position|role|job|post|vacancy|opening))\b", re.I)
 # Words that make a date a floor rather than a closing date.
 _FLOOR = re.compile(
     r"at least|until (?:the )?(?:position|role|job|opening) (?:is|has been) filled|(?:once|when|until) (?:it is |it's )?filled|rolling",
@@ -183,22 +207,30 @@ _OPENING = re.compile(
     r"^(?:the (?:posting|role|job|position)|it|this (?:role|job|posting))\s+(?:requires|asks for|wants|needs|is|says)\s+", re.I)
 
 
-def day_first(text: str, place: str = "") -> bool:
+def your_places(cfg: dict[str, Any]) -> tuple[str, ...]:
+    """The places you list under [location], which say the country of a posting's town written alone."""
+    return tuple(score._plain((cfg.get("location") or {}).get("places")))
+
+
+def day_first(text: str, place: str = "", places: tuple[str, ...] = ()) -> bool:
     """Whether a posting writes 02/04/2027 for 2 April rather than 4 February. Its place decides first: in the US, or in
     Canada, where both are written, it's the month first, and elsewhere abroad the day. A code the US shares with a
-    country needs more to say which it is (`_country_way`). Without a place that says, as for a remote role, pay in
+    country needs more to say which it is (`_country_way`). A town written alone, as boards such as Personio give an
+    office, takes the country of the place of yours it matches (`places`, as `your_places` gives them): "Hamburg" is
+    in Germany for someone whose place is "Hamburg, Germany". Without a place that says, as for a remote role, pay in
     euros or pounds means the day first. Otherwise it's the US way."""
     # The Census list's time is part of the answer, as a list downloaded since can place a town it couldn't.
-    return _day_first(text or "", place or "", nearby._stamp("place"))
+    return _day_first(text or "", place or "", nearby._stamp("place"), tuple(places))
 
 
 @lru_cache(maxsize=5000)
-def _day_first(text: str, place: str, _places: tuple[str, float]) -> bool:
+def _day_first(text: str, place: str, _places: tuple[str, float], yours: tuple[str, ...] = ()) -> bool:
     if place:
         # Each place a posting lists on its own, so a country code that is also a state's, as in "Berlin, DE", names
         # the country it follows, and a US place anywhere in the list still makes it the US way.
         parts = [part for part in re.split(r"[|;]|\s+or\s+", place) if part.strip()]
         ways = [_country_way(part, text) for part in parts]
+        ways = [_your_way(part, yours) if way is None else way for part, way in zip(parts, ways, strict=True)]
         if False in ways:
             return False
         unknown = [part for part, way in zip(parts, ways, strict=True) if way is None]
@@ -209,6 +241,16 @@ def _day_first(text: str, place: str, _places: tuple[str, float]) -> bool:
         if score._foreign(place):
             return not _MONTH_FIRST_ABROAD.search(place)
     return _DAY_FIRST_MONEY.search(text) is not None
+
+
+def _your_way(part: str, yours: tuple[str, ...]) -> bool | None:
+    """How the country of the first place of yours that a posting's place matches writes its dates, as `_country_way`
+    reads your place, or None when none of yours that names a country matches it."""
+    for place in yours:
+        way = _country_way(place, "")
+        if way is not None and re.search(score.plain_pattern(place, place=True), part, re.I):
+            return way
+    return None
 
 
 def _country_way(place: str, text: str) -> bool | None:
@@ -249,6 +291,11 @@ def _country_way(place: str, text: str) -> bool | None:
 
 
 def _state_or_country(code: str, place: str, text: str) -> bool:
+    """`state_or_country`, with the state where nothing says which."""
+    return bool(state_or_country(code, place, text))
+
+
+def state_or_country(code: str, place: str, text: str = "") -> bool | None:
     """Whether a code that is both a US state's and a country's, such as DE, names the country, which writes the day
     first. In this order:
 
@@ -258,19 +305,23 @@ def _state_or_country(code: str, place: str, text: str) -> bool:
     3. A region's code between the town and the country, as HH in "Hamburg, HH, DE" or "DE-HH-Hamburg", names the
        country, and so does pay in the country's money. Pay in dollars names the state.
     4. Once the list is here, a town that has nothing of it in that state is abroad.
-    5. Otherwise it's the state, as it always was: a code with no town, as "Remote - DE", or a town Pyrite doesn't know
-       before the list is downloaded, which is only once home and miles are set."""
+    5. Otherwise nothing says, and it's None: a code with no town, as "Remote - DE", or a town Pyrite doesn't know
+       before the list is downloaded, which is only once home and miles are set. `_state_or_country` reads it as the
+       state, as it always was.
+
+    `score.place_code` reads the places you list the same way, with no posting's text."""
     if _known_abroad(code, place):
         return True
     towns = [(town, state) for town, state in nearby.towns_and_states(place)
              if state == code and not score.REMOTE.search(town)]
     if any(_on_census_list(town, state) for town, state in towns):
         return False
-    if _region_between(place, code) or _COUNTRY_MONEY[code].search(text):
+    money = _COUNTRY_MONEY.get(code)
+    if _region_between(place, code) or (money and money.search(text)):
         return True
     if _US_DOLLARS.search(text):
         return False
-    return bool(towns) and nearby.have("place")
+    return True if towns and nearby.have("place") else None
 
 
 def _shared_way(code: str, place: str, text: str) -> bool | None:
@@ -307,7 +358,7 @@ def _region_between(place: str, code: str) -> bool:
     if len(words) < 3 or words[-1] != code:
         return False
     region = words[-2]
-    return bool(re.fullmatch(r"[A-Z0-9]{1,3}", region)) and region not in score.US_STATES
+    return bool(re.fullmatch(r"[A-Z0-9]{1,3}", region)) and (region not in score.US_STATES or region in score.regions(code))
 
 
 def _on_census_list(town: str, state: str) -> bool:
@@ -367,25 +418,27 @@ def _without_year(text: str, today: date) -> date | None:
     return None
 
 
-def in_posting(description: str, today: date | None = None, place: str = "") -> tuple[str | None, bool]:
+def in_posting(description: str, today: date | None = None, place: str = "",
+               places: tuple[str, ...] = ()) -> tuple[str | None, bool]:
     """The closing date a posting states, as an ISO date or None, and whether it's firm rather than a floor. Given
     `today`, a date written without a year is read as the one nearest today. That year is a guess, so once the date
-    has gone by it counts as a floor: it never passes on a job by itself. `place`, where the job is, says whether
-    02/04/2027 is 2 April or 4 February, as `day_first` reads it."""
-    return _in_posting(description, today, place, nearby._stamp("place"))
+    has gone by it counts as a floor: it never passes on a job by itself. `place`, where the job is, and `places`, the
+    places you list, say whether 02/04/2027 is 2 April or 4 February, as `day_first` reads them."""
+    return _in_posting(description, today, place, nearby._stamp("place"), tuple(places))
 
 
 # The dashboard reads every job's deadline on each refresh, from text that rarely changes. The Census list's time is
 # part of the key, as `day_first` reads it.
 @lru_cache(maxsize=5000)
-def _in_posting(description: str, today: date | None, place: str, _places: tuple[str, float]) -> tuple[str | None, bool]:
+def _in_posting(description: str, today: date | None, place: str, _places: tuple[str, float],
+                yours: tuple[str, ...] = ()) -> tuple[str | None, bool]:
     by_day: bool | None = None
     for cue in _CUE.finditer(description or ""):
         after = description[cue.end():cue.end() + _CUE_REACH]
         stop = _CUE_STOP.search(after)
         near = after[:stop.start()] if stop else after
         if by_day is None:
-            by_day = day_first(description, place)
+            by_day = day_first(description, place, yours)
         when, guessed = first_date(near, by_day), False
         if not when and today:
             when, guessed = _without_year(near, today), True
@@ -396,17 +449,23 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
         # only after a sentence about applying. Without one it isn't sure enough to pass on the job by itself, so it's
         # read as a floor: shown, but never a reason to drop.
         unsure = False
+        sentences = _SENTENCES.split(description[max(0, cue.start() - 200):cue.start()])
         if cue["loose"]:
-            sentences = _SENTENCES.split(description[max(0, cue.start() - 200):cue.start()])
-            if not _APPLY_WORD.search(f"{sentences[-1]} {near}"):
-                rest = near[_date_end(near):]
-                time = _TIME_AFTER.match(rest)
-                rest = rest[time.end():] if time else rest
+            rest = near[_date_end(near):]
+            time = _TIME_AFTER.match(rest)
+            rest = rest[time.end():] if time else rest
+            if not _APPLY_WORD.search(f"{sentences[-1]} {near}") and not _FOR_APPLYING.match(rest):
                 if re.search(r"\w", rest):
                     continue  # "The deadline is 15 October for phase one" names what it's for, and it isn't applying.
                 unsure = len(sentences) < 2 or not _APPLY_WORD.search(sentences[-2])
+        # A date for priority or a first round, or one that applications needn't be in by, is a floor: the posting stays
+        # open after it, and passing on it then would drop an open job. So is one the next sentence says the job stays
+        # open past until it's filled.
+        soft = bool(_SOFT.search(f"{sentences[-1]} {cue.group(0)} {near}")) or bool(cue["received"] and not _MUST.search(cue.group(0)))
+        following = _SENTENCES.split(description[cue.end():cue.end() + 400], maxsplit=2)
         # "Or until the position is filled" sits past the stop, so the floor test reads the whole reach.
-        floor = unsure or bool(_FLOOR.search(cue.group(0) + after)) or (guessed and today is not None and when < today)
+        floor = (unsure or soft or bool(_FLOOR.search(cue.group(0) + after)) or bool(_FILLED.search(" ".join(following[:2])))
+                 or (guessed and today is not None and when < today))
         return when.isoformat(), not floor
     return None, True
 
@@ -518,7 +577,8 @@ def read_notes(folder: Path) -> tuple[str | None, list[str]]:
     return deadline, [whole for _label, whole in blockers]
 
 
-def for_job(description: str, folder: Path | None, today: date, closes_on: str | None = None, place: str = "") -> dict[str, Any]:
+def for_job(description: str, folder: Path | None, today: date, closes_on: str | None = None, place: str = "",
+            places: tuple[str, ...] = ()) -> dict[str, Any]:
     """A job's deadline and the things to settle before applying. Returns deadline (ISO or None), deadline_firm,
     days_to_deadline, blockers as whole sentences, and blocker_labels, the short label of each, keyed by its sentence,
     which a list shows in its place.
@@ -527,10 +587,11 @@ def for_job(description: str, folder: Path | None, today: date, closes_on: str |
     are matched by pattern. The posting's is the fallback for a job with no notes yet. Notes that restate the
     posting's floor date without its "at least" don't make it firm, since the posting's own words say it isn't.
     A closing date you set on the job's panel, `closes_on`, wins over both, and is firm. `place` is where the job is,
-    which says how the posting, and the notes read from it, write a date in numbers.
+    which says how the posting, and the notes read from it, write a date in numbers, with the places you list
+    (`places`) for a town written alone.
     """
-    when, firm, blockers = _notes(folder, day_first(description, place or "")) if folder else (None, True, [])
-    posted, posted_firm = in_posting(description, today, place or "")
+    when, firm, blockers = _notes(folder, day_first(description, place or "", places)) if folder else (None, True, [])
+    posted, posted_firm = in_posting(description, today, place or "", places)
     if closes_on:
         when, firm = closes_on, True
     elif not when:
