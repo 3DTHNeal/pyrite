@@ -166,6 +166,7 @@ class TheCheck(unittest.TestCase):
             with self.subTest(line):
                 resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
                 self.assertEqual(offered(resume), [], "never offered to confirm")
+                self.assertIn("Do not use", refused(resume)[line])
                 # Written in by hand, it's still blocked for what it names.
                 errors = check(resume, confirmed.add(FACTS, line))
                 self.assertTrue(any("confidential" in e or "unsupported claim" in e for e in errors), errors)
@@ -185,6 +186,36 @@ class TheCheck(unittest.TestCase):
         resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", second, 1)
         self.assertEqual({entry["text"] for entry in offered(resume)}, {HONEST, second})
 
+    def test_past_ten_lines_the_first_ten_are_offered_and_the_rest_say_why_not(self):
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        self.assertGreaterEqual(len(bullets), 12)
+        resume = RESUME
+        for number, bullet in enumerate(bullets[:12]):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {'abcdefghijkl'[number]}.", 1)
+        found = listed(resume)
+        self.assertEqual(len([entry for entry in found if not entry.get("refused")]), checks.CONFIRMABLE_LINES)
+        rest = [entry for entry in found if entry.get("refused")]
+        self.assertEqual(len(rest), 12 - checks.CONFIRMABLE_LINES)
+        self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES}" in entry["refused"] for entry in rest), rest)
+
+    def test_a_line_too_long_to_confirm_is_listed_with_the_reason(self):
+        paragraph = ("As Firmware lead on the bench rebuild, I " + "kept the motor-control tests running on every merge, "
+                     * 14).rstrip(", ") + "."
+        self.assertGreater(len(paragraph), confirmed.MAX_LINE)
+        letter = support.LETTER.replace("I would welcome a conversation about the role.", paragraph, 1)
+        self.assertIn(paragraph, letter)
+        self.assertTrue(any("'Firmware lead'" in error for error in check(letter, kind="cover-letter.md")))
+        found = listed(letter, kind="cover-letter.md")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(f"over {confirmed.MAX_LINE} characters", found[0]["refused"])
+
+    def test_with_facts_md_not_a_source_nothing_can_be_confirmed_and_it_says_why(self):
+        cfg = {**CFG, "guard": {**CFG["guard"], "approved_sources": [rel for rel in CFG["guard"]["approved_sources"]
+                                                                      if rel != checks.FACTS_FILE]}}
+        found = listed(BLOCKED_RESUME, cfg=cfg)
+        self.assertEqual([entry["text"] for entry in found], [HONEST])
+        self.assertIn("approved_sources", found[0]["refused"])
+
     def test_a_line_that_is_only_a_title_is_never_confirmed(self):
         # Confirmed, it would pass as a headline, a letter's signature title or a role line under any employer.
         for line in ("Firmware lead", "**Firmware lead**", "- Firmware lead.", "Firmware lead, Northbridge Robotics, 2021",
@@ -194,6 +225,7 @@ class TheCheck(unittest.TestCase):
                 resume = RESUME.replace(FALSE_TITLE_LINE, f"- Shipped the bench rebuild.\n{line}", 1)
                 self.assertTrue(check(resume))
                 self.assertEqual(offered(resume), [])
+                self.assertIn("only a title", refused(resume).get(line.strip(), ""), listed(resume))
                 with self.assertRaisesRegex(ValueError, "only a title"):
                     confirmed.add(FACTS, line)
         # Written in by hand, it confirms nothing: not under the name, nor anywhere else.
@@ -405,6 +437,24 @@ class Action(Dashboard):
                 self.assertEqual(self.call("/api/facts/confirm-line", body)[0], 400)
         self.assertEqual((self.titles, profile.read("facts")), ([], FACTS))
         self.assertIsNone(confirm._pending)
+
+    def test_a_line_that_cant_be_confirmed_is_refused_with_its_reason_before_any_code(self):
+        resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", "Firmware lead", 1)
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        status, job = self.call(f"/api/job/{self.job}")
+        self.assertEqual(status, 200)
+        self.assertIn("only a title", next(entry["refused"] for entry in job["confirmable"]["resume"]
+                                          if entry["text"] == "Firmware lead"))
+        status, data = self.call("/api/facts/confirm-line", self.body("Firmware lead"))
+        self.assertEqual(status, 400, data)
+        self.assertIn("only a title", data["error"])
+        guard = {**CFG["guard"], "approved_sources": [rel for rel in CFG["guard"]["approved_sources"]
+                                                      if rel != checks.FACTS_FILE]}
+        with mock.patch.object(server, "load_config", return_value={**CFG, "guard": guard}):
+            status, data = self.call("/api/facts/confirm-line", self.body())
+        self.assertEqual(status, 400, data)
+        self.assertIn("approved_sources", data["error"])
+        self.assertEqual((self.titles, profile.read("facts")), ([], FACTS))
 
     def test_the_demo_confirms_nothing(self):
         with mock.patch.object(store, "IS_EXAMPLE", True):

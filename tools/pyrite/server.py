@@ -2043,6 +2043,8 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         if entry is None:
             raise ValueError(f"That line isn't blocked for a title or a role in {drafts.FILES[kind]} now, so there's "
                              "nothing to confirm. Reload the job to see where its draft stands.")
+        if entry.get("refused"):
+            raise ValueError(entry["refused"])
         updated = confirmed.add(current, entry["text"])
         confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
         profile.write({"facts": updated}, based_on, f"Confirmed a line of the {job['company']} draft as honest")

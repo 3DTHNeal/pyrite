@@ -5114,25 +5114,33 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
     return found
 
 
-# The most lines of one document offered to confirm. Each costs a check of its own, and a draft with more lines blocked
-# for titles than this needs rewriting, not confirming line by line.
+# The most lines of one document offered to confirm at once. Each costs a check of its own, and a draft with more lines
+# blocked for titles than this needs rewriting more than confirming line by line. The rest are listed, saying so.
 CONFIRMABLE_LINES = 10
+# Why a line the check blocks for a title or a role can't be confirmed, when it isn't the line itself (confirmed.refusal).
+NOT_A_SOURCE = (f"{FACTS_FILE} isn't one of the approved_sources under [guard] in profile/search.toml, so a line "
+                "confirmed there would count for nothing. Add it back to approved_sources to confirm a line.")
+ABSOLUTE = ("This line also names something under “Do not use” or “Unsupported”, or holds a link or a placeholder, "
+            "which no confirmation covers. Take that out first.")
 
 
 def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
                 title: str, posting: str = "", source_key: str = "", source_id: str = "",
                 confirmed: frozenset[str] = frozenset()) -> dict[str, list[dict[str, Any]]]:
-    """The lines of each draft you could confirm as honest, by file name (#417): each blocked for a title or a role it
-    gives, as [{"line": n, "text": the line as the file has it, "stored": as the fact bank would hold it, "errors":
-    the title and role findings it causes}], counting from 1.
+    """The lines of each draft blocked for a title or a role, by file name (#417), as [{"line": n, "text": the line as
+    the file has it, "stored": as the fact bank would hold it, "errors": the title and role findings confirming it
+    would cover, "refused": why it can't be confirmed, when it can't}], counting from 1. A line with no "refused" can
+    be confirmed. Confirming covers those findings only: its numbers, terms and citations are checked as before.
 
     A line counts only if the check itself says so: with every other such line confirmed, a finding is left that isn't
     there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the title.
-    A line that names anything under "Do not use" or "Unsupported", or holds what a confirmation never covers, such as
-    a link, a placeholder or hidden characters, isn't offered, whatever else it's blocked for."""
+    A line that names anything under "Do not use" or "Unsupported", holds what a confirmation never covers, such as a
+    link, a placeholder or hidden characters, or is only a title, is listed with the reason and never offered, and so
+    is every line past the first CONFIRMABLE_LINES, and every line while facts.md isn't an approved source."""
     guard = cfg["guard"]
     blocked = [pattern for pattern, _where in blocked_patterns(cfg)]
     own = own_links(sources)
+    readable = FACTS_FILE in guard["approved_sources"]
 
     def claims(name: str, also: frozenset[str]) -> list[str]:
         said: dict[str, list[str]] = {}
@@ -5151,6 +5159,11 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
                 continue
         return bool(link(text, own) or PLACEHOLDER.search(text) or BLANK.search(text) or disguises(row, ""))
 
+    def entry(number: int, row: str, findings: list[str], refused: str | None) -> dict[str, Any]:
+        found = {"line": number, "text": row.strip(), "stored": confirmations.stored(row),
+                 "errors": [error.replace(ELSEWHERE, "") for error in findings]}
+        return {**found, "refused": refused} if refused else found
+
     found: dict[str, list[dict[str, Any]]] = {}
     for name, text in drafts.items():
         rows = text.split("\n")
@@ -5161,20 +5174,27 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
             line_key = confirmations.key(row)
             if line_key and line_key not in confirmed and line_key not in candidates:
                 candidates[line_key] = mark["line"]
-        candidates = dict(list(candidates.items())[:CONFIRMABLE_LINES])
         if not candidates:
             continue
+        # Read with every candidate confirmed, so a finding left over is no candidate's, however many there are.
         rest = set(claims(name, frozenset(candidates)))
-        offered = []
-        for line_key, number in candidates.items():
+        listed = []
+        for index, (line_key, number) in enumerate(candidates.items()):
             row = rows[number - 1]
-            own_findings = [error for error in claims(name, frozenset(candidates) - {line_key}) if error not in rest]
-            if not own_findings or absolute(row) or confirmations.refusal(row):
+            if index >= CONFIRMABLE_LINES:
+                listed.append(entry(number, row, [], (
+                    f"Only the first {CONFIRMABLE_LINES} lines blocked for a title or a role are offered at once. Confirm "
+                    "the ones above that are true, then Check again, or rewrite the draft: this many usually means it "
+                    "needs it.")))
                 continue
-            offered.append({"line": number, "text": row.strip(), "stored": confirmations.stored(row),
-                            "errors": [error.replace(ELSEWHERE, "") for error in own_findings]})
-        if offered:
-            found[name] = offered
+            own_findings = [error for error in claims(name, frozenset(candidates) - {line_key}) if error not in rest]
+            if not own_findings:
+                continue
+            refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
+                None if readable else NOT_A_SOURCE)
+            listed.append(entry(number, row, own_findings, refused))
+        if listed:
+            found[name] = listed
     return found
 
 
