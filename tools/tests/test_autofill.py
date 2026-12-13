@@ -1135,6 +1135,13 @@ class Gate(ClaudeRun):
         detail = server.job_detail(self.conn, self.job, renamed)
         self.assertEqual(detail["stale_name"], {"resume.md": "# Alex Rivera"})
         self.assertEqual(self.detail()["stale_name"], {})
+        # A letter signed with it can't pass either, so the desk names its sign-off too (#409).
+        (self.folder / "resume.md").write_text(self.draft.replace("# Alex Rivera", "# Alex Reyes"), encoding="utf-8")
+        (self.folder / "cover-letter.md").write_text("# Alex Reyes\n\nDear team,\n\nHello.\n\nMany thanks,\n\nAlex Rivera\n", encoding="utf-8")
+        renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex Reyes"}}
+        detail = server.job_detail(self.conn, self.job, renamed)
+        self.assertEqual((detail["stale_name"], detail["stale_sign_off"]), ({}, {"cover-letter.md": "Alex Rivera"}))
+        self.assertEqual(self.detail()["stale_sign_off"], {})
 
     def test_applying_freezes_the_documents_and_keeps_a_sent_copy(self):
         self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
@@ -1207,6 +1214,43 @@ class Gate(ClaudeRun):
         error = next(e for e in report["errors"] if e.startswith("Build failed"))
         self.assertTrue(error.endswith("and this has 4"), error)
         self.assertLess(len(error), 330)
+
+    def test_a_failed_build_leaves_out_libreoffices_noise(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))
+        said = ("Warning: failed to launch javaldx - java may not function correctly\n"
+                "R.pdf would not parse cleanly: the title 'Staff Nurse' isn't readable in the PDF.")
+        self.build.side_effect = subprocess.CalledProcessError(1, "build", output="", stderr=said)
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.assertIn("Build failed: R.pdf would not parse cleanly: the title 'Staff Nurse' isn't readable in the PDF.",
+                      report["errors"])
+
+    def test_a_draft_whose_build_failed_isnt_rewritten_by_the_daily_run(self):
+        # A rewrite can't fix a build that failed, so each run would only use up a try (#406).
+        job = self.add(source_id="unbuilt", status="shortlisted", score=90, title="Unbuilt", fit="strong")
+        report = {"ok": False, "errors": ["Build failed: making the documents took over 5 minutes, so it was stopped."]}
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(report), job))
+        store.set_status(self.conn, job, "needs_fix", "failed")
+        self.conn.commit()
+        queue = json.loads(self.command("queue"))
+        self.assertNotIn(job, [j["id"] for j in queue["to_tailor"]])
+        state = server.build_state(self.conn, CFG)
+        self.assertEqual(next(j for j in state["jobs"] if j["id"] == job)["queue_skip"], "build")
+        blocked = next(o for o in state["orders"] if o["kind"] == "Blocked" and o["job_id"] == job)
+        self.assertIn("couldn't be built", blocked["detail"])
+        self.assertNotIn("retries", blocked["detail"])
+        # One that failed on a line of the draft, which a rewrite can fix, stays in line.
+        report = {"ok": False, "errors": ["Build failed: resume.md: A role line has at most three parts, role | place | dates, and this has 4"]}
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(report), job))
+        self.conn.commit()
+        self.assertIn(job, [j["id"] for j in json.loads(self.command("queue"))["to_tailor"]])
+        report = {"ok": False, "errors": ["Build failed: R.pdf would not parse cleanly: the title 'X' isn't readable in the PDF."]}
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(report), job))
+        self.conn.commit()
+        self.assertNotIn(job, [j["id"] for j in json.loads(self.command("queue"))["to_tailor"]])
+        # Asked for by you, it's written all the same.
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        self.conn.commit()
+        self.assertIn(job, [j["id"] for j in json.loads(self.command("queue"))["to_tailor"]])
 
     def test_a_sent_copy_holds_only_the_documents_and_is_never_left_half_made(self):
         for name in ("Alex_Rivera_Resume_Acme.docx", "Alex_Rivera_Resume_Acme.pdf", "Alex_Rivera_Cover_Letter_Acme.txt"):

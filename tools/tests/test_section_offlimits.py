@@ -23,6 +23,22 @@ class OffLimits(support.ProfileSection):
         tested = self.draft("offlimits", {"test": "I haven't worked under ISO 26262 yet."})["preview"]["test"]
         self.assertFalse(tested["blocked"], tested)
 
+    def test_a_list_with_a_word_boundary_in_double_quotes_still_takes_a_block_and_an_unblock(self):
+        # Doctor says such a list needs no change, so blocking and unblocking have to work on it (#407).
+        path = self.root / "profile" / "search.toml"
+        text = path.read_text(encoding="utf-8")
+        line = next(row for row in text.splitlines() if row.startswith("forbidden = "))
+        path.write_text(text.replace(line, 'forbidden = ["Bluebird", "Falconer", "\\bhives?\\b", "SkyLift"]'),
+                        encoding="utf-8")
+        self.load()
+        result = self.draft("offlimits", {"never": {"add": ["Project Osprey"]}})
+        self.assertNotIn("error", result)
+        self.assertIn('"\\bhives?\\b", "SkyLift",', lf(result, "config"))
+        result = self.draft("offlimits", {"never": {"drop_patterns": ["SkyLift"]}})
+        self.assertNotIn("error", result)
+        self.assertIn('forbidden = ["Bluebird", "Falconer", "\\bhives?\\b"]', lf(result, "config"))
+        self.assertEqual(result["code"], ["unblock the never mention pattern “SkyLift”"])
+
     def test_blocking_a_term_writes_the_line_and_the_pattern(self):
         result = self.draft("offlimits", {"never": {"add": ["Project Osprey"]}, "test": "Shipped Project-Ospreys."})
         self.assertIn("- Customer names\n- Project Osprey\n", lf(result, "facts"))

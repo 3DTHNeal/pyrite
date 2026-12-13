@@ -3612,34 +3612,105 @@ def _fuller(key: tuple[str, ...], known: set[tuple[str, ...]], rows: list[str]) 
 
 
 # A letter's sign-off, which ends its prose: everything from it on is the closing.
-SIGN_OFF = re.compile(r"^(?:sincerely|best|regards|kind regards|warm regards|warmly|thank you|thanks|respectfully|"
-                      r"yours|cheers|with thanks|with gratitude|all the best)\b[^.!?]*$", re.I)
+SIGN_OFF = re.compile(r"^(?:sincerely|best|regards|kind(?:est)? regards|warm(?:est)? regards|warm(?:ly|est)?|warm wishes|"
+                      r"thank you|thanks|many thanks|respectfully|yours|very truly|truly|cheers|with thanks|with gratitude|"
+                      r"with appreciation|gratefully|cordially|all the best|talk soon|take care|looking forward)\b[^.!?]*$", re.I)
 GREETING = re.compile(r"^(?:dear|to|hello|hi|greetings)\b", re.I)
 # The most words a letter's sign-off line, or the name under it, has.
 SIGN_OFF_WORDS = 6
+# The most words in a closing that isn't one of SIGN_OFF's, such as "With thanks for your time and your patience,".
+CLOSING_WORDS = 8
+# The most lines after the name a letter signs with, such as a title, a phone number and an address.
+AFTER_SIGNATURE = 4
+# Words of a name that start in lowercase, as in "Ana de la Cruz" or "Ludwig van Beethoven".
+NAME_PARTICLES = {"d'", "da", "das", "de", "del", "della", "der", "di", "do", "dos", "du", "e", "el", "al", "bin", "ibn", "la", "le",
+                  "ten", "ter", "van", "von", "y"}
+# What may come before or after a name and isn't part of it: "Dr. Alex Rivera Jr." is still Alex Rivera.
+NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
+NAME_TITLES = {"dr", "mr", "mrs", "ms", "mx", "prof"}
+
+
+def _signs_like_name(signed: str) -> bool:
+    """Whether a line reads as a name, as in "Dana Lee", "A. Rivera" or "Dana Lee, PhD": up to SIGN_OFF_WORDS words of
+    letters before any comma, each capitalized or a particle such as "de", and nothing like a sentence."""
+    words = signed.split(",")[0].split()
+    return 0 < len(words) <= SIGN_OFF_WORDS and all(
+        re.fullmatch(r"[^\W\d_](?:[^\W\d_]|[-'’.])*", word) and (word[0].isupper() or word.casefold() in NAME_PARTICLES)
+        for word in words)
+
+
+def _closing(lines: list[str]) -> int | None:
+    """Where a letter's last closing is when it isn't one SIGN_OFF knows, as in "Looking forward to meeting you,": a
+    short line of its own that ends in a comma, starts a sentence and is followed by a name and little else (#409). The
+    first such line near the end, so a title under the name, as in "Staff Engineer,", isn't taken for it."""
+    tail = [i for i, line in enumerate(lines) if line][-(2 + AFTER_SIGNATURE):]
+    for at in tail:
+        row = lines[at].strip("*_ ")
+        if not row.endswith(",") or not row[:1].isupper() or len(row.split()) > CLOSING_WORDS or GREETING.match(row):
+            continue
+        before = next((line for line in reversed(lines[:at]) if line), "")
+        if before and lines[at - 1] and not re.search(r"[.!?:]$", before.strip("*_ ")):
+            continue  # A line of prose broken after a comma.
+        after = [line for line in lines[at + 1:] if line]
+        if after and len(after) <= 1 + AFTER_SIGNATURE and _signs_like_name(after[0].strip("*_ ")):
+            return at
+    return None
 
 
 def signature(text: str) -> str | None:
     """The name a letter signs with: what follows its last sign-off, on that line after a comma ("Best, Alex Rivera")
-    or on the next line with words, or None when it has no sign-off or nothing after it reads as a name."""
+    or on the next line with words, or None when it has no sign-off or nothing after it reads as a name. A closing
+    SIGN_OFF doesn't know counts when a name follows it (see _closing)."""
     lines = [row.strip() for row in text.splitlines()]
     at = next((i for i in range(len(lines) - 1, -1, -1) if SIGN_OFF.match(lines[i].strip("*_ "))
                and len(lines[i].split()) <= SIGN_OFF_WORDS), None)
+    known = at is not None
+    if not known:
+        at = _closing(lines)
     if at is None:
         return None
     _, comma, rest = lines[at].partition(",")
-    signed = rest if comma and rest.strip() else next((row for row in lines[at + 1:] if row), "")
+    signed = rest if known and comma and rest.strip() else next((row for row in lines[at + 1:] if row), "")
     signed = " ".join(signed.strip("*_ ").split())
-    if not signed or len(signed.split()) > SIGN_OFF_WORDS or re.search(r"[.!?:@|·]\s|[.!?:]$|^[#@=-]", signed):
+    if not signed or len(signed.split()) > SIGN_OFF_WORDS or re.search(r"^[#@=-]|[@|·]", signed):
         return None
+    if (not known or re.search(r"[.!?:]\s|[.!?:]$", signed) or signed[:1].islower()) and not _signs_like_name(signed):
+        return None  # A sentence, or one broken over lines, not a name. "Dana Lee." and "A. Rivera" are names.
     return signed
 
 
+def _name_words(text: str) -> list[str]:
+    words = [word.strip(".") for word in " ".join(matchable(text).split()).casefold().split(",")[0].split()]
+    words = [word for word in words if word]
+    while len(words) > 1 and words[-1] in NAME_SUFFIXES:
+        words.pop()
+    while len(words) > 1 and words[0] in NAME_TITLES:
+        words.pop(0)
+    return words
+
+
 def signs_as(signed: str, name: str) -> bool:
-    """Whether a letter's signature is this name: whole, with letters after it ("Alex Rivera, PhD"), or its first word
-    alone ("Alex")."""
-    signed, name = (" ".join(matchable(part).split()).casefold() for part in (signed, name))
-    return bool(name) and signed.split(",")[0].strip() in (name, name.split()[0])
+    """Whether a letter's signature is this name: whole, with letters after it ("Alex Rivera, PhD", "Alex Rivera Jr."),
+    or the name's own words in order, from its first: "Alex", "Alex Rivera" for Alex Jordan Rivera, an initial for a
+    word ("A. Rivera", "Alex J. Rivera"), and the start of the first word for it ("Alex" for Alexandra). An old name
+    after a change has a word the new one hasn't, as "Quenby" isn't "Quenby-Hart", so it's still caught (#409)."""
+    said, own = _name_words(signed), _name_words(name)
+    if not said or not own:
+        return False
+
+    def same(word: str, of: str, first: bool) -> bool:
+        return word == of or (len(word) == 1 and of.startswith(word)) or (
+            first and len(word) >= 3 and of.startswith(word) and of[len(word):].isalpha())
+
+    if not same(said[0], own[0], True):
+        return False
+    rest = iter(own[1:])
+    return all(any(same(word, of, False) for of in rest) for word in said[1:]) and (
+        len(said) == 1 or any(len(word) > 1 for word in said))
+
+
+# How a draft that keeps your old name is changed, which the draft editor leaves out of what it shows, being Edit.
+ELSEWHERE = " with Edit on the job, or Draft again, since Check again doesn't change your drafts"
 
 
 def signature_error(text: str, name: str, label: str) -> str | None:
@@ -3649,7 +3720,7 @@ def signature_error(text: str, name: str, label: str) -> str | None:
     if signed is None or not name.strip() or signs_as(signed, name):
         return None
     return (f"{label} signs off as {signed!r}, but your name is {name!r}. If that's your name from before you changed it, "
-            f"sign it '{name}' with Edit on the job, or Draft again, since Check again doesn't change your drafts.")
+            f"sign it '{name}'{ELSEWHERE}.")
 
 
 def _company_named(company: str, vocab: set[str]) -> re.Pattern[str]:

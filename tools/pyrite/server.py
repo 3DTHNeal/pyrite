@@ -208,6 +208,16 @@ def _text(body: dict[str, Any], key: str, label: str, limit: int) -> str:
     return value
 
 
+def _stale_sign_off(folder: Path, cfg: dict[str, Any]) -> dict[str, str]:
+    """The letter in a folder, with the name it signs off as, when that isn't your name as it is now."""
+    try:
+        signed = checks.signature((folder / "cover-letter.md").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return {}
+    name = str(cfg["candidate"]["name"])
+    return {"cover-letter.md": signed} if signed is not None and not checks.signs_as(signed, name) else {}
+
+
 def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = False, swept_at: str | None = None,
             context: signals.Context | None = None) -> dict[str, Any]:
     """One job as the page shows it. `context` is what judging pay and rarity needs to know about the other jobs:
@@ -223,6 +233,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # A draft that still opens with your name from before you changed it can't pass Check again, which doesn't change
     # drafts, so the Ready desk says what to do instead (#364).
     job["stale_name"] = checks.stale_names(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
+    # And a letter signed with it, which the desk names too, or changing only the "# " line still fails (#409).
+    job["stale_sign_off"] = _stale_sign_off(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
     # Once sent, the documents are a record, not a draft: nothing rebuilds or refreshes them.
     job["frozen"] = bool(job["applied_at"])
     if job["frozen"]:
@@ -425,7 +437,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         elif job["status"] == "needs_fix":
             tries = job.get("fix_attempts", 0)
             detail, own = "The draft failed the assay. The next run retries it.", ""
-            if tries >= fix_limit:
+            if job.get("queue_skip") == "build":
+                own = ("Its documents couldn't be built, which a rewrite can't fix, so the daily run leaves it to you. "
+                       "Open it to see why, fix that, then Check again.")
+                detail = own
+            elif tries >= fix_limit:
                 stopped = "so the daily run has stopped retrying it. Open it to see why, then use Tailor this one first to try again."
                 detail, own = f"The draft failed the assay {tries} times, {stopped}", f"Failed {tries} times, {stopped}"
             orders.append({"rank": 2, "kind": "Blocked", "job_id": job["id"], "text": name, "detail": detail, "own": own})
@@ -447,6 +463,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         first = f"Check first: {label}{'' if label[-1:] in '.?!…' else '.'}" if label else ""
         if job["changed_since_check"]:
             # Not ready to send: the pass no longer covers what's on file.
+            if job.get("stale_name") or job.get("stale_sign_off"):
+                # Checking again can't pass a draft that keeps your old name, and a failed check uses a try (#383, #409).
+                old = "It still has your name from before you changed it, which Check again doesn't change, so change it with Edit on the job, or Draft again."
+                orders.append({"rank": 1 if soon(job) else 2, "kind": "Check again", "job_id": job["id"],
+                               "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), old, first),
+                               "detail": joined(_deadline_text(job), old, first)})
+                continue
             orders.append({"rank": 1 if soon(job) else 2, "kind": "Check again", "job_id": job["id"], "action": "recheck",
                            "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), first),
                            "detail": joined(_deadline_text(job), "Its files changed after the assay passed it, so check it again before you send.", first)})
@@ -612,8 +635,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
-    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "dealbreaker",
-    # "score" or "stretch".
+    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "build",
+    # "dealbreaker", "score" or "stretch".
     line, left = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries)
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
     for job in jobs:

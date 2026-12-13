@@ -124,6 +124,20 @@ class Loosening(Workspace):
         on = self.config_with("workday", "autofill", True)
         self.assertEqual(confirm.loosening("config", on, config), [])
 
+    def test_a_word_boundary_reads_the_same_in_either_quotes(self):
+        # Pyrite reads "\b" in double quotes as written, so doctor's "\\b" form changes nothing to confirm (#407).
+        old = '[candidate]\nname = "Alex"\n[guard]\nforbidden = ["\\bhives?\\b"]\ndisclaimers = ["n\'t\\b"]\n'
+        for new in ('[candidate]\nname = "Alex"\n[guard]\nforbidden = ["\\\\bhives?\\\\b"]\ndisclaimers = ["n\'t\\\\b"]\n',
+                    "[candidate]\nname = \"Alex\"\n[guard]\nforbidden = ['\\bhives?\\b']\ndisclaimers = [\"n't\\b\"]\n"):
+            self.assertEqual(tomllib.loads(new)["guard"]["forbidden"], ["\\bhives?\\b"], new)
+            self.assertEqual(confirm.loosening("config", old, new), [], new)
+            self.assertEqual(confirm.loosening("config", new, old), [], new)
+        found = confirm.loosening("config", old, old.replace('["n\'t\\b"]', '["n\'t\\b", "\\bmaybe\\b"]'))
+        self.assertEqual(found, ["let “\\bmaybe\\b” excuse a claim as a denial"])
+        # A byte order mark, as Notepad saves one, doesn't make the file read as empty.
+        self.assertEqual(confirm.loosening("config", "\ufeff" + old, "\ufeff" + old.replace('"\\bhives?\\b"', "")),
+                         ["unblock the never mention pattern “\\bhives?\\b”"])
+
     def without_pattern(self, name: str, mark: str = "") -> None:
         """search.toml with the forbidden pattern for one "Do not use" name taken out, so the name alone blocks it."""
         config = profile.read("config")

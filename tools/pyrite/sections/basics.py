@@ -1,5 +1,8 @@
 """Name and contact: the name and contact line, everywhere they appear."""
 import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 from .. import factsdoc, profile, store, tomledit
@@ -79,15 +82,15 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
                 notes.append(f"{path} has no “# {old_name}” line, so its name wasn't changed. Its first line should be “# {name}”.")
             else:
                 lines[at] = _keep_end(lines[at], f"# {name}")
-            # A letter signs with the name too, on a line of its own after its sign-off (#387).
-            if key == "letter" and old_name and signature("".join(lines)) is not None:
-                signed = [i for i, row in enumerate(lines) if row.strip().strip("*_ ") == old_name]
+            # A letter signs with the name too, on a line of its own after its sign-off, whatever that is (#387, #409).
+            if key == "letter" and old_name:
+                signed = [i for i, row in enumerate(lines) if row.strip().strip("*_ ") in (old_name, f"{old_name}.")]
                 for i in signed:
-                    lines[i] = _keep_end(lines[i], lines[i].replace(old_name, name))
+                    lines[i] = _keep_end(lines[i], lines[i].replace(old_name, name, 1))
                 if signed:
                     notes.append(f"{path} signs off with your name, so its sign-off changes to “{name}” too.")
-                elif not signs_as(signature("".join(lines)) or "", name):
-                    notes.append(f"{path} signs off as “{signature(''.join(lines))}”, which this section doesn't change. "
+                elif (now := signature("".join(lines))) is not None and not signs_as(now, name):
+                    notes.append(f"{path} signs off as “{now}”, which this section doesn't change. "
                                  f"Sign it “{name}”, or every letter drafted from it is blocked.")
         at = next((i for i, row in enumerate(lines) if row.startswith("@ ")), None)
         if at is not None:
@@ -114,33 +117,51 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
         notes.append(f"Your master resume, {heading}, opens with your name. This section doesn't change it, so change "
                      f"“# {old_name}” there too.")
     if name != old_name and old_name:
-        stale = _opening_with(f"# {old_name}")
+        stale = _with_old_name(old_name, name)
         if stale:
-            notes.append(f"{len(stale)} draft{'s' if len(stale) != 1 else ''} you haven't sent still open with “# {old_name}”: "
-                         f"{', '.join(stale[:5])}{' and more' if len(stale) > 5 else ''}. The fact check holds each to "
-                         f"“# {name}”, and Check again doesn't change your drafts, so change that line with Edit on the "
-                         "job, or Draft again.")
+            notes.append(f"{len(stale)} draft{'s' if len(stale) != 1 else ''} you haven't sent still open with “# {old_name}” "
+                         f"or sign off as “{old_name}”: {', '.join(stale[:5])}{' and more' if len(stale) > 5 else ''}. The "
+                         f"fact check holds each to “{name}”, and Check again doesn't change your drafts, so change the "
+                         "“# ” line, and a letter's sign-off, with Edit on the job, or Draft again.")
     count = (name != old_name) + (contact != old_contact) + (paper != (old_paper or "letter")) + added
     return Draft(out, count, notes, {"name": name, "contact": contact, "paper": paper})
 
 
-def _opening_with(name_line: str) -> list[str]:
-    """The application folders whose resume or letter has this name line and that haven't been sent, whose documents
-    are then a record of what went."""
+def _with_old_name(old_name: str, name: str) -> list[str]:
+    """The drafts you haven't sent that open with "# old_name" or whose letter signs off with it, by job, as in "Lumen
+    Grove: Senior Data Engineer", or by folder for one no job has. A sent draft is a record of what went, so it's left
+    out."""
     apps = store.ROOT / "applications"
     found = []
     for folder in sorted(apps.iterdir()) if apps.is_dir() else []:
         if not folder.is_dir() or store.sent_copies(folder):
             continue
+        rows = {}
         for draft in ("resume.md", "cover-letter.md"):
             try:
-                rows = (folder / draft).read_text(encoding="utf-8").splitlines()
+                rows[draft] = (folder / draft).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            if any(row.strip() == name_line for row in rows):
-                found.append(folder.name)
-                break
-    return found
+        opens = any(row.strip() == f"# {old_name}" for text in rows.values() for row in text.splitlines())
+        signed = signature(rows.get("cover-letter.md", ""))
+        if opens or (signed is not None and signs_as(signed, old_name) and not signs_as(signed, name)):
+            found.append(folder)
+    return [label for label in _job_names(found).values()]
+
+
+def _job_names(folders: list[Path]) -> dict[Path, str]:
+    """Each folder's job as "Company: Title", or the folder's name where no job has it."""
+    names = {folder: folder.name for folder in folders}
+    conn = store.reader() if folders else None
+    if conn is None:
+        return names
+    with closing(conn):
+        try:
+            rows = conn.execute("SELECT app_folder, company, title FROM jobs WHERE app_folder IS NOT NULL AND app_folder != ''").fetchall()
+        except sqlite3.Error:
+            return names
+    by_folder = {(store.ROOT / row["app_folder"]).resolve(): f"{row['company']}: {row['title']}" for row in rows}
+    return {folder: by_folder.get(folder.resolve(), folder.name) for folder in folders}
 
 
 @view_part("basics")

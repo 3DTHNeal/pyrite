@@ -89,9 +89,15 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                 job["company"], job["title"], posting, job["source_key"], job["source_id"])
     result: dict[str, Any] = {}
+
+    def here(said: list[str]) -> list[str]:
+        """The findings without the way to Edit, since you're in it already (#383)."""
+        return [error.replace(checks.ELSEWHERE, "") for error in said]
+
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
-        result[kind] = {"errors": errors, "warnings": warnings, "lines": checks.locate(text, errors)}
+        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors)]
+        result[kind] = {"errors": here(errors), "warnings": warnings, "lines": lines}
     return result
 
 

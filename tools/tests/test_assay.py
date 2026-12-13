@@ -472,6 +472,69 @@ class Builder(unittest.TestCase):
         with mock.patch.object(self.build, "pdf_text", return_value=None):
             self.assertEqual(self.build.lint_pdf(MODEL / "resume.md", pdf), [])
 
+    NURSE_CONTACT = ("Manchester, UK · 07700 900417 · rhiannon.achterberg@example.com · "
+                     "linkedin.com/in/rhiannon-achterberg-example")
+
+    def test_a_contact_line_too_long_for_the_page_is_made_to_fit_without_breaking_an_item(self):
+        # Wrapped by the page, the LinkedIn slug broke at its hyphen and failed every draft's build (#406).
+        items = self.NURSE_CONTACT.split(" · ")
+        for paper in ("a4", "letter"):
+            width = (self.build.PAPER[paper][0] - 2 * self.build.SIDE_MARGIN) * 72
+            size, lines = self.build.contact_layout(items, width)
+            self.assertEqual(lines, [" | ".join(items)], paper)
+            self.assertLess(size, self.build.BODY_PT)
+            self.assertGreaterEqual(size, 9)
+            self.assertLessEqual(self.build.text_width(lines[0], size), width)
+        # A short one is left as it was.
+        self.assertEqual(self.build.contact_layout(["Madison, WI", "sam@example.com"], 480), (self.build.BODY_PT, ["Madison, WI | sam@example.com"]))
+        # One too long for any size that reads well goes onto more lines, broken only between items.
+        many = [*items, "github.com/rhiannon-achterberg-example", "rhiannon-achterberg-example.example.com"]
+        size, lines = self.build.contact_layout(many, 494)
+        self.assertEqual(size, self.build.BODY_PT)
+        self.assertGreater(len(lines), 1)
+        self.assertEqual(" | ".join(lines), " | ".join(many))
+        for line in lines:
+            self.assertLessEqual(self.build.text_width(line, size), 494)
+
+    @unittest.skipUnless(shutil.which("pdftotext") and importlib.util.find_spec("docx"), "needs poppler's pdftotext")
+    def test_a_long_contact_line_builds_and_reads_back_whole(self):
+        from pyrite.office import find_soffice
+        if not find_soffice():
+            self.skipTest("needs LibreOffice")
+        source = self.folder / "resume.md"
+        source.write_text(f"# Rhiannon Achterberg\n@ {self.NURSE_CONTACT}\n## Experience\n### Northgate Hospital\n"
+                          "#### Staff Nurse | Manchester | Mar 2019 – Oct 2026\n- Cared for patients.\n", encoding="utf-8")
+        for paper in ("a4", "letter"):
+            argv = ["build_resume", str(source), "--name", f"R_{paper}", "--paper", paper]
+            with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                self.build.main()
+            self.assertEqual(self.build.lint_pdf(source, self.folder / f"R_{paper}.pdf"), [], paper)
+
+    def test_libreoffice_noise_stays_out_of_a_failed_build_and_a_contact_problem_says_where_to_fix_it(self):
+        source = self.folder / "resume.md"
+        source.write_text("# Sam Doe\n@ Madison, WI · sam@example.com\n## Experience\n", encoding="utf-8")
+        noise = b"Warning: failed to launch javaldx - java may not function correctly\n"
+        failed = subprocess.CalledProcessError(1, "soffice", output=b"", stderr=noise + b"Error: source file could not be loaded\n")
+        argv = ["build_resume", str(source), "--name", "R"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(self.build, "export_pdfs", side_effect=failed), \
+                self.assertRaises(SystemExit) as caught:
+            self.build.main()
+        said = str(caught.exception.code)
+        self.assertNotIn("javaldx", said)
+        self.assertEqual(self.build.NOISE.pattern, pipeline.BUILD_NOISE.pattern, "finish leaves out the same noise")
+        self.assertIn("source file could not be loaded", said)
+        # LibreOffice's chatter on a conversion that works is kept from the output too.
+        with mock.patch.object(self.build, "find_soffice", return_value="/usr/bin/soffice"), \
+                mock.patch.object(self.build.subprocess, "run") as run:
+            self.build.export_pdfs([self.folder / "R.docx"])
+        self.assertEqual(run.call_args.kwargs.get("stderr"), subprocess.PIPE)
+        pdf = self.folder / "R.pdf"
+        pdf.write_bytes(b"%PDF-1.7\n")
+        with mock.patch.object(self.build, "pdf_text", return_value="Sam Doe\nMadison, WI |\nExperience\n"):
+            problems = self.build.lint_pdf(source, pdf)
+        self.assertEqual(problems, ["the contact detail 'sam@example.com' isn't readable in the PDF. Shorten it or take it "
+                                    "out in Profile › Name and contact, since every draft's contact line is that one"])
+
     def test_a_resume_and_its_letter_are_built_together_and_exported_in_one_session(self):
         shutil.copy(MODEL / "resume.md", self.folder / "resume.md")
         shutil.copy(MODEL / "cover-letter.md", self.folder / "cover-letter.md")

@@ -12,6 +12,8 @@ import tomllib
 from dataclasses import dataclass
 from typing import Any
 
+from .store import as_written
+
 BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 # TOML allows neither of these in a single-line string, and DEL in no basic string at all.
 CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
@@ -312,10 +314,12 @@ def _place(config: dict[str, Any], table: Path) -> dict[str, Any]:
 
 
 def _checked(old: str, new: str, table: Path, change) -> str:
-    """The new text, once it's proved to read as the old one with only this change made."""
-    expected = copy.deepcopy(_parse(old))
+    """The new text, once it's proved to read as the old one with only this change made. Both are read as
+    store.parse_config reads them, with a \\b in double quotes as written, so a list that holds one can still be changed
+    and `change` is given the values Pyrite reads (#407)."""
+    expected = as_written(_parse(old))
     change(_place(expected, table))
-    if _parse(new) != expected:
+    if as_written(_parse(new)) != expected:
         raise EditError("Making that change would have changed something else in the file, so nothing was changed.")
     return new
 
@@ -446,11 +450,10 @@ def edit_list(text: str, table: str | Path, key: str, remove=(), add=(), literal
                  and not item.array), None)
     if pair is None:
         return set_value(text, table, key, list(dict.fromkeys(add)), literal) if add else text
-    current = _place(_parse(text), table).get(key)
+    # A \\b in double quotes, a backspace to TOML, is read as written, as store.parse_config reads it (#377).
+    current = as_written(_place(_parse(text), table).get(key))
     if not isinstance(current, list) or not all(isinstance(value, str) for value in current):
         raise EditError(f"{key} isn't a list of text, so it can't be changed an item at a time.")
-    # A \\b in double quotes, a backspace to TOML, is read as written, as store.parse_config reads it (#377).
-    current = [value.replace("\b", "\\b") for value in current]
     gone = set(remove)
     expected = [value for value in current if value not in gone]
     for value in add:
