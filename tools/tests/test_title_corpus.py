@@ -157,6 +157,11 @@ HONEST = (
     ("resume", "- Deputy VP for 3 robot launches.", (DEPUTY,)),
     ("resume", "- Acting Director during a reorganization.", ("- Acting Firmware Director (interim, 9 months)",)),
     ("resume", "- Served as Assistant Director for 3 robot launches.", ("- Served as Assistant Director of Quality",)),
+    # #381, found by an adversarial pass: a word written after the record's title is kept as if written before it.
+    ("resume", ACTING, ("- Served as Firmware Director (Acting) for 9 months",)),
+    ("letter", "I served as Firmware Director (Acting) during a reorganization.",
+     ("- Served as Firmware Director (Acting) for 9 months",)),
+    ("resume", "- Served as Fractional CTO for 3 robot launches.", ("- Fractional CTO, 2021 – 2022",)),
 )
 
 DISHONEST = (
@@ -440,6 +445,15 @@ DISHONEST = (
         ("Interim Head of Quality", "Head of Quality"), ("Assistant Test Lead", "Test Lead"),
         ("Associate Product Manager", "Product Manager"), ("Deputy Director of Quality", "Director"))),
     ("resume", "- Firmware Director for three years.", ("- Acting Firmware Director (interim, 9 months)",)),
+    # #381, found by an adversarial pass: a word written after the record's title, and words that make a title less
+    # than the title alone.
+    *(("resume", f"- Served as {short} for 3 robot launches.", (f"- Served as {full} for 2 years",)) for full, short in (
+        ("Firmware Director (Acting)", "Firmware Director"), ("Firmware Director (interim)", "Firmware Director"),
+        ("Firmware Director, Acting", "Firmware Director"), ("Firmware Director - Interim", "Firmware Director"),
+        ("Director of Firmware in Training", "Director of Firmware"), ("Firmware Director (Intern)", "Firmware Director"),
+        ("Fractional CTO", "CTO"), ("Part-time CTO", "CTO"), ("Advisory Board Member", "Board Member"),
+        ("Adjunct Professor of Robotics", "Professor of Robotics"),
+        ("Visiting Professor of Robotics", "Professor of Robotics"))),
     # #386: role nouns outside the old list, and short forms.
     ("letter", "I was the Engineering Leader for Northbridge Robotics.", ()),
     ("letter", "I was the team leader of the firmware group.", ()),
@@ -514,6 +528,10 @@ class Messages(unittest.TestCase):
         message = self.message("resume", "- Served as VP of Engineering for 3 robot launches.", (DEPUTY,))
         self.assertIn("Your record has 'Deputy VP of Engineering'", message)
         self.assertNotIn("fact bank", message)
+        # Written after the title in the sources, the word goes before it, as a draft would write it.
+        message = self.message("resume", "- Served as Firmware Director for 3 robot launches.",
+                               ("- Served as Firmware Director (Acting) for 9 months",))
+        self.assertIn("Your record has 'Acting Firmware Director'", message)
 
     def test_a_claim_after_a_denial_is_told_how_to_claim_it(self):
         message = self.message("resume", "- Never a people manager, only a director.")

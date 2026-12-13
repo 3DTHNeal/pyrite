@@ -62,12 +62,12 @@ DRAFTER_VERSION = "3"
 # gives it away, set off by commas after the person who held it or owning something among them, and a plain denial of
 # holding one as no claim, and approves no title from a source line that gives it to someone else or names it as a goal,
 # from a section for other people or goals, or from a term alone on its line. Leaving words out of a title keeps its
-# head noun and any word that lowers its rank, such as Deputy, Assistant, Vice, Acting or Intern. Partner, principal,
-# chair, dean, professor, lecturer, leader, board member, product owner, SWE and short forms such as V.P., Dir. and
-# Prin. are read as titles. "Your" after a word that claims a title, a denial opened by a word that says it was held, a
-# word such as "other" or "peer" that puts the candidate among those a title names, and what a denial says was held
-# instead are claims. A title with more than APPLYING_REACH characters of its clause before it, or of its sentence after
-# it, isn't read as the role applied for.
+# head noun and any word that lowers its rank, such as Deputy, Assistant, Vice, Acting, Intern or Fractional, written
+# before it or after. Partner, principal, chair, dean, professor, lecturer, leader, board member, product owner, SWE and
+# short forms such as V.P., Dir. and Prin. are read as titles. "Your" after a word that claims a title, a denial opened
+# by a word that says it was held, a word such as "other" or "peer" that puts the candidate among those a title names,
+# and what a denial says was held instead are claims. A title with more than APPLYING_REACH characters of its clause
+# before it, or of its sentence after it, isn't read as the role applied for.
 CHECKS_VERSION = "8"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -2461,8 +2461,24 @@ def known_titles(sources: str) -> set[tuple[str, ...]]:
                 owned = True
             last = (end, owned)
             if owned:
-                known.add(key)
+                known.add(_qualified(key, after))
     return known
+
+
+def _qualified(key: tuple[str, ...], after: str) -> tuple[str, ...]:
+    """A title's key with a word that lowers its rank or makes it temporary, written after it as an aside, put before
+    it: "Firmware Director (Acting)", "Firmware Director, Interim" and "Director of Firmware in Training" are "Acting
+    Firmware Director", "Interim Firmware Director" and "Trainee Director of Firmware". A title that has such a word
+    already is left as it is: "Acting Firmware Director (interim, 9 months)" (#381)."""
+    if any(word in KEPT_QUALIFIERS for word in key):
+        return key
+    if re.match(r"\s+in[\s-]+training\b", after, re.I):
+        return ("trainee", *key)
+    aside = re.match(r"\s*(?:[(\[,:]|\s[-–—|])\s*([A-Za-z][\w-]*)\s*(?:$|[)\],;:.|]|\s[-–—]\s|\s+\d|"
+                     r"\s+(?:for|at|in|from|since|until|during|of)\b)", after, re.I)
+    if aside and _title_word(aside.group(1)) in KEPT_QUALIFIERS:
+        return (_title_word(aside.group(1)), *key)
+    return key
 
 
 # Words of a heading over lines about other people or goals: "## References", "### Mentors", "## Career goals" (#380).
@@ -2489,11 +2505,13 @@ def _sections_elsewhere(rows: list[str]) -> set[int]:
     return found
 
 
-# Words that lower a title's rank, share it or make it temporary or a trainee's, which leaving words out never drops:
-# "Deputy VP of Engineering" isn't "VP of Engineering", nor "Acting Firmware Director" "Firmware Director" (#381).
+# Words that lower a title's rank, share it, make it temporary or a trainee's, or make it less than the title alone,
+# which leaving words out never drops: "Deputy VP of Engineering" isn't "VP of Engineering", nor "Acting Firmware
+# Director" "Firmware Director", nor "Fractional CTO" "CTO" (#381).
 KEPT_QUALIFIERS = {"deputy", "assistant", "asst", "associate", "assoc", "vice", "acting", "interim", "intern", "trainee",
                    "apprentice", "junior", "jr", "co", "sub", "temporary", "temp", "provisional", "student", "graduate",
-                   "probationary", "volunteer"}
+                   "probationary", "volunteer", "fractional", "part", "adjunct", "visiting", "advisory", "honorary",
+                   "shadow", "elect", "designate"}
 
 
 def _held(key: tuple[str, ...], known: set[tuple[str, ...]]) -> bool:
@@ -2603,7 +2621,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
     sourced = {row.strip() for row in sources.splitlines() if row.strip().startswith("#")}
     said = _source_sentences(sources)
     own = _no_one_else(body, sources)
-    held: dict[tuple[tuple[str, ...], bool], bool] = {}
+    held: dict[tuple[tuple[str, ...], tuple[str, ...], bool], bool] = {}
     named: dict[str, bool] = {}
     rows: list[str] | None = None
     for row in body.splitlines():
@@ -2620,9 +2638,11 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         # the last one was found, and the line is read through once however many titles it gives (#369).
         cursor = 0
         for phrase, key, before, start, end, several in _claims(words, own):
-            if (key, on_headline) not in held:
-                held[key, on_headline] = _held(key, allowed)
-            if held[key, on_headline]:
+            # "Firmware Director (Acting)" is "Acting Firmware Director" (#381).
+            qualified = _qualified(key, words.after(end))
+            if (key, qualified, on_headline) not in held:
+                held[key, qualified, on_headline] = _held(key, allowed) or (qualified != key and _held(qualified, allowed))
+            if held[key, qualified, on_headline]:
                 continue
             # A sentence that says word for word what a sentence of the sources says claims nothing they don't: "Staff
             # Engineer hiring panel: interviewed 30 candidates".
@@ -2704,13 +2724,19 @@ def _looks_denied(before: list[str]) -> bool:
 def _fuller(key: tuple[str, ...], known: set[tuple[str, ...]], rows: list[str]) -> str | None:
     """The title on record that a title leaves words out of, where one of them is a word leaving words out keeps, as
     the sources write it: "Deputy VP of Engineering" for "VP of Engineering". None when there's none (#381, #383)."""
+    def find(words: tuple[str, ...]) -> str | None:
+        pattern = re.compile(r"(?<!\w)" + r"[\s/.\-]+".join(re.escape(word) + r"\w*'?\w*" for word in words) + r"(?!\w)",
+                             re.I)
+        return next((match.group(0) for row in rows if (match := pattern.search(row))), None)
+
     for title in sorted(known):
         rest = iter(title)
         if title in ORDINARY_TITLES or title == key or not all(word in rest for word in key):
             continue
-        pattern = re.compile(r"(?<!\w)" + r"[\s/.\-]+".join(re.escape(word) + r"\w*'?\w*" for word in title) + r"(?!\w)",
-                             re.I)
-        written = next((match.group(0) for row in rows if (match := pattern.search(row))), None)
+        written = find(title)
+        if written is None and len(title) > 1 and title[0] in KEPT_QUALIFIERS and (after := find(title[1:])):
+            # Written after it in the sources, "Firmware Director (Acting)", and named before it here (#381).
+            written = f"{title[0].capitalize() if after[:1].isupper() else title[0]} {after}"
         return written or " ".join(title)
     return None
 
