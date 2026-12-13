@@ -1005,6 +1005,32 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
 
+    # The employer as the subject before a relative clause, or before "had me as" (#401).
+    EMPLOYER_BEFORE_CLAUSE = (
+        "Acme Robotics, where I was Senior Firmware Engineer, taught me CAN.",
+        "Acme Robotics had me as its Senior Firmware Engineer for three years.",
+        "Globex Automation, where I worked as Senior Firmware Engineer, taught me CAN.",
+        "Globex Automation (where I was Senior Firmware Engineer) taught me CAN.",
+        "Globex Automation had me as Senior Firmware Engineer.",
+        "Globex Automation, where I served as Senior Firmware Engineer from 2017 to 2020, taught me CAN.",
+    )
+    EMPLOYER_BEFORE_CLAUSE_RIGHT = (
+        "Northbridge Robotics, where I was Senior Firmware Engineer, taught me CAN.",
+        "Northbridge Robotics had me as its Senior Firmware Engineer for three years.",
+        "I moved to Madison, where I was Senior Firmware Engineer at Northbridge Robotics.",
+        "Acme Robotics, where I hope to work as Principal Robotics Software Engineer, builds warehouse robots.",
+    )
+
+    def test_an_employer_before_a_where_clause_or_had_me_as_is_the_titles(self):
+        for line in self.EMPLOYER_BEFORE_CLAUSE:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("isn't an employer on your record" in error for error in errors), errors)
+        for line in self.EMPLOYER_BEFORE_CLAUSE_RIGHT:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
     def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
         # The candidate holds the job's own title at an employer on record, and still never worked at the company.
         title = ("Nordlicht Logistics", "Senior Firmware Engineer")

@@ -76,6 +76,7 @@ DRAFTER_VERSION = "3"
 # name.
 # 9 reads a denial written with a curly apostrophe, "haven’t", as one with a straight one, and a denial that praises
 # with an idiom, "haven't forgotten", "no problem", "never found X hard", or asks, "Who hasn't X?", as a claim.
+# It pairs a title with an employer named before "where I was" or "had me as".
 CHECKS_VERSION = "9"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -3191,7 +3192,10 @@ NAME_BEFORE = re.compile(rf"({_EMPLOYER_NAME})\Z")
 # An employer that hired you, named before the title: "Acme Robotics hired me as ...", "I was employed by Acme Robotics
 # as ..." (#379). This is what follows the name, which NAME_BEFORE finds.
 EMPLOYER_SUBJECT = re.compile(r"\s+(?:hired|employed|promoted|appointed|named|made|recruited|engaged|"
-                              r"contracted|retained|brought|took|kept|moved|onboarded|poached|headhunted)\s+me\b")
+                              r"contracted|retained|brought|took|kept|moved|onboarded|poached|headhunted|had)\s+me\b")
+# Or before a clause that says where you held it: "Acme Robotics, where I was ...", "Globex Automation (where I worked
+# as ...)" (#401). This too is what follows the name.
+WHERE_I = re.compile(r"\s*[,(]\s*where\s+(?:I|we)\b")
 EMPLOYED_BY = re.compile(rf"\b(?i:employed|hired|recruited|engaged|contracted|retained|promoted|appointed|named|poached|"
                          rf"headhunted|onboarded|taken\s+on|brought\s+on|brought\s+in)\s+(?i:by)\s+(?:the\s+)?({_EMPLOYER_NAME})"
                          rf"(?:{_NAME_END}|(?=\s+[a-z]))")
@@ -3364,11 +3368,14 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
     for m in AT_EMPLOYER.finditer(text):
         add(m, -2)
     # The employer as the subject, or after "by": "Acme Robotics hired me as ...", "I was employed by Acme Robotics as
-    # ..." (#379).
+    # ..." (#379), "Acme Robotics had me as ..." (#401).
     for m in EMPLOYER_SUBJECT.finditer(text):
         add(NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start()), -2, "by")
     for m in EMPLOYED_BY.finditer(text):
         add(m, -2, "by")
+    # A name the sources use before such a clause is as likely a place: "I moved to Madison, where I was ...".
+    for m in WHERE_I.finditer(text):
+        add(NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start()), -2, ",")
     leading = LEADING_EMPLOYER.match(text)
     if leading and any(start == leading.end() for _phrase, _key, _before, start in spans):
         add(leading, -2)
