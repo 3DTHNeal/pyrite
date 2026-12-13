@@ -3344,9 +3344,9 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
     anywhere = [i for i, m in enumerate(mentions) if m[4] == -1]
     earlier = [i for i, m in enumerate(mentions) if m[4] == -2]
     following: dict[int, list[int]] = {}
-    for i, m in enumerate(mentions):
-        if m[4] >= 0:
-            following.setdefault(m[4], []).append(i)
+    for i, mention in enumerate(mentions):
+        if mention[4] >= 0:
+            following.setdefault(mention[4], []).append(i)
     near_anywhere = _Nearby([mentions[i] for i in anywhere])
     near_earlier = _Nearby([mentions[i] for i in earlier])
     clauses: _Clauses | None = None
