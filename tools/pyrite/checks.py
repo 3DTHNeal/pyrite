@@ -74,7 +74,8 @@ DRAFTER_VERSION = "3"
 # names the job's title only in a frame that applies for it, pairs a title with an employer named as subject, after
 # "by", as a possessive or later in its clause, holds role dates in more forms, and holds a letter's signature to your
 # name.
-# 9 reads a denial written with a curly apostrophe, "haven’t", as one with a straight one.
+# 9 reads a denial written with a curly apostrophe, "haven’t", as one with a straight one, and a denial that praises
+# with an idiom, "haven't forgotten", "no problem", "never found X hard", or asks, "Who hasn't X?", as a claim.
 CHECKS_VERSION = "9"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -463,7 +464,17 @@ def disclaimer_patterns(guard: dict[str, Any]) -> list[str]:
 def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
     """How the confidential and unsupported checks read one piece of text, for the Profile tab's test box. See
     `assay.claims.explain`: a sentence that passes there passes in a draft."""
-    return claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), disclaimer_patterns(guard))
+    patterns = disclaimer_patterns(guard)
+    seen = claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), patterns)
+    # A denial that negates twice, or asks, makes its claim in a draft, so it does here too (#398).
+    text = seen["text"]
+    for hit in seen["hits"]:
+        if hit["kind"] == "denied":
+            whole = re.compile(r"\w*").match(text, hit["end"])
+            if _affirmed(text, hit["start"], whole.end() if whole else hit["end"], patterns):
+                hit["kind"] = "claim"
+    seen["blocked"] = any(hit["kind"] != "denied" for hit in seen["hits"])
+    return seen
 
 
 # A draft cites the fact behind a number as [#id], an id the fact bank gives that fact as {#id} at the end of its line.
@@ -644,12 +655,35 @@ NEGATIVE = re.compile(
     r"|\b(?:un|non)-?[a-z]{3,}(?:ed|ible|able)\b|\b(?:un|non)-[a-z]{3,}|\b(?:ir|im|il|in)[a-z]{3,}(?:ible|able)\b",
     re.I)
 # A word for difficulty, doubt or inexperience before a claim, which a negative turns into praise: "Never had trouble
-# reproducing X", "Not a beginner at X", "No gaps in X", "Not inexperienced in X" (#382). Only before it: in the claim's
-# own words, as in a denied "gap analysis", it's what's claimed.
+# reproducing X", "Not a beginner at X", "No gaps in X", "Not inexperienced in X" (#382), "Never doubted my X", "Never
+# worried about X", "Never a hard time with X". So is a verb that a negative turns into praise: "I haven't forgotten my
+# X", "I don't regret X", "I can't count how many X", "I can't wait to X", "I didn't expect to X so often", and a lie:
+# "I'd be lying if I said I hadn't X" (#398). Only before it: in the claim's own words, as in a denied "gap analysis",
+# it's what's claimed.
 DOUBT = re.compile(
     r"\b(?:troubl(?:e|es|ed|ing)|struggl(?:e|es|ed|ing)|hesita(?:te|tes|ted|ting|tion|nt)|reluctan(?:t|tly|ce)|afraid"
     r"|fear(?:s|ed|ful)?|sh(?:y|ied|ies|ying)|difficult(?:y|ies)?|hurdles?|newcomers?|beginners?|novices?|rookies?"
-    r"|strangers?|slouch|gaps?|shortages?|(?:in|un)experienced?|unfamiliar(?:ity)?)\b", re.I)
+    r"|strangers?|slouch|gaps?|shortages?|(?:in|un)experienced?|unfamiliar(?:ity)?|greenhorns?"
+    r"|doubt(?:s|ed|ing|ful)?|worr(?:y|ies|ied|ying)|(?:hard|tough|rough)\s+(?:time|going)"
+    r"|forg(?:et|ets|etting|ot|otten)|regret(?:s|ted|ting)?|count(?:s|ed|ing)?\s+(?:how|the\s+(?:times|number|ways))"
+    r"|lying|liar)\b", re.I)
+# A word for difficulty that a negative governs, a few words on, before a claim: "No problem reproducing X", "Never had
+# an issue with X", "Not a challenge", "Not green in X" (#398). Only there: "I have not taken on the challenge of X"
+# names a topic, and "I have not worked on green energy" no praise. And a wait or an expectation you deny having: "I
+# can't wait to X", "I didn't expect to X so often", though not one denied of you: "I wasn't expected to hold X".
+PRAISED = re.compile(r"(?:\b(?:no|not|never|without)|n['’]t)\s+(?:(?:had|have|has|having|found|find|faced|face|seen|met|"
+                     r"run\s+into|ran\s+into|been|was|is|a|an|any|real|big|major|much|single|once|ever|really|so)\s+){0,3}"
+                     r"(?:problems?|issues?|challenges?|worries|green)\b(?!-)"
+                     r"|(?:\b(?:ca|could)n['’]t|\bcannot|\b(?:can|could)\s+(?:not|hardly))\s+wait\b"
+                     r"|(?:\b(?:did|do|does|had|have|has)(?:n['’]t|\s+not)|(?<!\bwas\s)(?<!\bwere\s)\bnever)\s+"
+                     r"(?:(?:really|ever|once|even)\s+)?expect(?:s|ed)?\b", re.I)
+# The same after a claim, in its clause, once a negative leads up to it: "Never found X hard", "Never let my X lapse",
+# "Never once let an X expire".
+DOUBT_AFTER = re.compile(r"\b(?:hard(?![\s-]+real)|difficult|tough|challenging|daunting|laps(?:e|es|ed|ing)"
+                         r"|expir(?:e|es|ed|ing)|a\s+(?:problem|challenge|struggle|stretch|hurdle|worry))\b", re.I)
+# Where the clause after a denied claim ends: a question, as "Who hasn't X?" or "Isn't X what I did every week?", asks
+# the reader to agree (#398).
+QUESTION_END = re.compile(r"[.!?](?=\s|$)")
 # Where a sentence starts: after a full stop, a question or exclamation mark, or a line break.
 SENTENCE_BREAK = re.compile(r"[.!?]\s|\n")
 # Where a clause starts, as the assay reads one, but not at a new subject: "Never have I not reproduced X" negates
@@ -680,39 +714,55 @@ def _negatives(text: str, disclaimers: list[str], before: int = 0) -> int:
     return count
 
 
+def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | None:
+    """Why a denied claim at text[start:end] is made after all, or None when it's denied: "fused" for a negative before
+    a negated word or a comparison, "twice" for two negatives, and "question" for a question with a negative in it.
+    The claim's words are read whole, since a pattern may end inside one, with the clause that leads up to them: a
+    negative in a clause before it, as in "Without a budget, I have not ...", is about something else, and a question
+    in a clause after it, as in "I have not done X, is that a problem?", asks about something else."""
+    claim = text[start:end]
+    if FUSED_NEGATIVE.search(claim):
+        return "fused"
+    # The assay reads no further back than this for the negative that denies a claim.
+    before = text[max(0, start - claims.DENIAL_WINDOW):start]
+    opening = list(SENTENCE_BREAK.finditer(before))
+    clause = DENIAL_CLAUSE.split(before[opening[-1].end() if opening else 0:])[-1]
+    if _negatives(clause + claim, disclaimers, len(clause)) >= 2 or PRAISED.search(clause):
+        return "twice"
+    # Or one after it, of what you did to it: "I haven't met an X audit I couldn't pass" says you passed them all. Or a
+    # word for difficulty or a lapse: "Never found X hard", "Never let my X lapse".
+    after = DENIAL_CLAUSE.split(text[end:end + claims.DENIAL_WINDOW].split("\n", 1)[0])[0]
+    rest = SENTENCE_BREAK.split(after)[0]
+    if _negatives(clause, disclaimers) and (NEGATED_AFTER.search(rest) or DOUBT_AFTER.search(rest)):
+        return "twice"
+    closing = QUESTION_END.search(after)
+    return "question" if closing and closing.group(0) == "?" else None
+
+
 def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str] | None = None) -> tuple[list[str], list[str]]:
     """The denials that deny, and an error for each that negates twice and so makes its claim: "No field failures went
-    unreproduced" says every one was (#326), and so does "No field failures I could not reproduce" (#354). The claim's
-    words are read whole, since a pattern may end inside one, with the clause that leads up to them: a negative in a
-    clause before it, as in "Without a budget, I have not ...", is about something else."""
+    unreproduced" says every one was (#326), and so does "No field failures I could not reproduce" (#354), "I haven't
+    forgotten my X" and "Who hasn't X?" (#398). See _affirmed."""
     errors, refused = [], set()
     for span in dict.fromkeys(disclaimed):
-        twice = fused = False
+        why = None
         line = ""
         for found in re.finditer(re.escape(span) + r"\w*", text):
             line = text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0].strip()
-            if FUSED_NEGATIVE.search(found.group(0)):
-                fused = True
+            why = _affirmed(text, found.start(), found.end(), disclaimers or [])
+            if why:
                 break
-            # The assay reads no further back than this for the negative that denies a claim.
-            before = text[max(0, found.start() - claims.DENIAL_WINDOW):found.start()]
-            opening = list(SENTENCE_BREAK.finditer(before))
-            clause = DENIAL_CLAUSE.split(before[opening[-1].end() if opening else 0:])[-1]
-            if _negatives(clause + found.group(0), disclaimers or [], len(clause)) >= 2:
-                twice = True
-                break
-            # Or one after it, of what you did to it: "I haven't met an X audit I couldn't pass" says you passed them all.
-            rest = DENIAL_CLAUSE.split(text[found.end():found.end() + claims.DENIAL_WINDOW].split("\n", 1)[0])[0]
-            if _negatives(clause, disclaimers or []) and NEGATED_AFTER.search(SENTENCE_BREAK.split(rest)[0]):
-                twice = True
-                break
-        if fused:
+        if why == "fused":
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. A negative before a negated word, or before a "
                        "comparison such as \"fewer than\", affirms it.")
-        elif twice:
+        elif why == "twice":
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. It's denied with two negatives, as in \"never "
-                       "failed to\", \"none that weren't\" or \"never had trouble\", and two negatives affirm it. Deny it with one plain negative, "
-                       "as in \"I have not ...\", or leave it out.")
+                       "failed to\", \"none that weren't\", \"never had trouble\" or \"haven't forgotten\", and two negatives "
+                       "affirm it. Deny it with one plain negative, as in \"I have not ...\", or leave it out.")
+        elif why == "question":
+            message = (f"{label} makes an unsupported claim: {line[:140]!r}. A question with a negative in it, as in \"Who "
+                       "hasn't ...?\", asks the reader to agree, so it affirms it. Deny it with one plain negative, as in "
+                       "\"I have not ...\", or leave it out.")
         else:
             continue
         refused.add(span)

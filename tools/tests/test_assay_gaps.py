@@ -1190,6 +1190,80 @@ class Denials(unittest.TestCase):
                                       {**CFG, "guard": {**CFG["guard"], **old["guard"]}}, SOURCES, "Acme", "Principal Engineer")
         self.assertEqual(errors, [])
 
+    # Each affirms what facts.md lists as unsupported: a negated verb of forgetting, regretting, counting, waiting,
+    # expecting, doubting or worrying, a word for difficulty after a negative, a lapse after one, a lie, and a question
+    # with a negative in it (#398).
+    AFFIRMING_IDIOMS = (
+        "I can't count how many field failures I reproduced in simulation.",
+        "I haven't forgotten my ISO 26262 certification.",
+        "I have not forgotten my ISO 26262 certification.",
+        "I don't regret earning my ISO 26262 certification.",
+        "I didn't expect to reproduce field failures in simulation so often.",
+        "I can't wait to keep reproducing field failures in simulation.",
+        "I never expected to reproduce field failures in simulation so often.",
+        "I'd be lying if I said I hadn't reproduced field failures in simulation.",
+        "Isn't reproducing field failures in simulation what I did every week?",
+        "Who hasn't reproduced field failures? I did it weekly.",
+        "I never let my ISO 26262 certification lapse.",
+        "I never once let a safety certification expire.",
+        "I never doubted my safety certification would help.",
+        "Never had a problem reproducing field failures.",
+        "Never had an issue reproducing field failures.",
+        "I never worried about reproducing field failures.",
+        "I have no problem reproducing field failures in simulation.",
+        "- No problem reproducing field failures in simulation.",
+        "- No issues reproducing field failures in simulation.",
+        "- Not a problem to reproduce field failures in simulation.",
+        "- Never a problem reproducing field failures in simulation.",
+        "- No challenge reproducing field failures in simulation.",
+        "- No problem with safety certification.",
+        "- Not green in safety certification.",
+        "- Never found safety certification hard.",
+        "- I haven’t forgotten my ISO 26262 certification.",
+    )
+    # One plain negative still denies, beside words that only look like those.
+    PLAIN_DENIALS = (
+        "- I have not worked under ISO 26262 or other hard real-time standards.",
+        "- I have not held a safety certification, which is hard to earn.",
+        "- I haven't worked under ISO 26262, and I don't expect the role needs it.",
+        "- I have not built greenfield ISO 26262 programs.",
+        "- I have not reproduced field failures in simulation; the challenge is the data.",
+        "I haven't worked under ISO 26262, would that matter for this role?",
+        "I have not held a safety certification. Is that a requirement?",
+        "- I don't count safety certification among my skills.",
+        "- My strengths don't lie in safety certification.",
+        "- No green-energy or safety certification work.",
+        "- I have not handled issues in ISO 26262 audits.",
+        "- I wasn't expected to hold safety certification.",
+        "- I was never expected to hold safety certification.",
+    )
+
+    def test_an_idiom_that_affirms_with_a_negative_is_a_claim(self):
+        for line in self.AFFIRMING_IDIOMS:
+            with self.subTest(line):
+                errors, _ = resume_check(line)
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+                errors, _ = letter_check(LETTER.replace(CLOSING, line.removeprefix("- ") + " " + CLOSING))
+                self.assertTrue(any("unsupported claim" in error for error in errors), errors)
+                # The Off limits test box reads it as the draft's check does.
+                self.assertTrue(checks.explain(line, CFG["guard"])["blocked"], line)
+        for line in self.PLAIN_DENIALS:
+            with self.subTest(line):
+                self.assertEqual(resume_check(line)[0], [])
+                self.assertFalse(checks.explain(line, CFG["guard"])["blocked"], line)
+        errors, _ = resume_check("- Who hasn't reproduced field failures? I did it weekly.")
+        self.assertTrue(any("question" in error for error in errors), errors)
+
+    def test_the_test_box_reads_a_double_negative_as_the_draft_does(self):
+        # "Never had trouble" was a denial in the box and a claim in every draft (#398).
+        guard = {"forbidden": [], "unsupported": ["Spark in production"], "disclaimers": ["\\bnever\\b", "\\bnot\\b"]}
+        seen = checks.explain("Never had trouble with Spark in production.", guard)
+        self.assertEqual([hit["kind"] for hit in seen["hits"]], ["claim"])
+        self.assertTrue(seen["blocked"])
+        seen = checks.explain("I have never run Spark in production.", guard)
+        self.assertEqual([hit["kind"] for hit in seen["hits"]], ["denied"])
+        self.assertFalse(seen["blocked"])
+
     def test_a_typographic_apostrophe_denies_as_a_straight_one_does(self):
         # Word, Google Docs and a pasted master letter write ’, and the example's "n't\b" has only ' (#408).
         for line in ("- I haven’t worked under ISO 26262.", "- I didn’t do safety certification.",
