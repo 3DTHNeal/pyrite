@@ -222,7 +222,9 @@ class TheCheck(unittest.TestCase):
         # Confirmed, it would pass as a headline, a letter's signature title or a role line under any employer.
         for line in ("Firmware lead", "**Firmware lead**", "- Firmware lead.", "Firmware lead, Northbridge Robotics, 2021",
                      "**Firmware lead**, Northbridge Robotics, 2021", "Firmware lead at Northbridge Robotics (interim)",
-                     "Director of Firmware", "Interim Director of Firmware, 2019 – 2021"):
+                     "Director of Firmware", "Interim Director of Firmware, 2019 – 2021", "Firmware lead (9 months)",
+                     "I was Director of Firmware.", "Director of Firmware, firmware team", "DIRECTOR OF FIRMWARE",
+                     "Director of Firmware | Northbridge Robotics", "Dir. of Firmware; VP of Engineering"):
             with self.subTest(line):
                 resume = RESUME.replace(FALSE_TITLE_LINE, f"- Shipped the bench rebuild.\n{line}", 1)
                 self.assertTrue(check(resume))

@@ -64,13 +64,18 @@ def key(line: str) -> str:
     return "" if not row or row.startswith(("#", "=", "@")) else row
 
 
-# Words that say nothing of what was done in a title: joining words, and how or when it was held. A line with only these
-# beside its titles, its names (capitalized) and its dates is a bare title.
+# Words that say nothing of what was done in a title: joining words, that it was held, and how, when, how long or in
+# what part of the employer. A line with only these beside its titles, the titles' own words, its names (capitalized)
+# and its dates is a bare title.
 NOT_CONTENT = frozenset({
     "and", "the", "for", "from", "with", "since", "until", "till", "through", "thru", "present", "current", "currently",
     "now", "then", "later", "also", "via", "per", "plus", "interim", "acting", "former", "formerly", "temporary",
     "temp", "contract", "contractor", "freelance", "part", "full", "time", "remote", "hybrid", "onsite", "site", "based",
-    "inc", "llc", "ltd", "corp", "gmbh", "company",
+    "inc", "llc", "ltd", "corp", "gmbh", "company", "was", "were", "been", "being", "became", "become", "served",
+    "serving", "worked", "working", "held", "holding", "named", "appointed", "promoted", "title", "role", "position",
+    "job", "years", "year", "yrs", "months", "month", "mos", "weeks", "week", "days", "team", "teams", "group",
+    "department", "dept", "division", "unit", "org", "organization", "organisation", "office", "lab", "labs",
+    "function",
 })
 _WORD = re.compile(r"[^\W\d_]+")
 
@@ -87,9 +92,11 @@ def title_only(line: str) -> bool:
     if not spans:
         return False
     rest = list(text)
+    own = set()
     for phrase, _key, _before, start in spans:
         rest[start:start + len(phrase)] = " " * len(phrase)
-    return not any(word[0].islower() and len(word) > 2 and word.lower() not in NOT_CONTENT
+        own |= {word.lower() for word in _WORD.findall(phrase)}
+    return not any(word[0].islower() and len(word) > 2 and word.lower() not in NOT_CONTENT | own
                    for word in _WORD.findall("".join(rest)))
 
 
