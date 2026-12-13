@@ -121,8 +121,7 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
         location, link = job.get("location") or "", job.get("url") or ""
         yours = (*found["places"], *score._plain((cfg.get("location") or {}).get("places")))
         raw, plain, written = ([place for place in re.split(r"[|;]", each) if place.strip()]
-                               for each in (location, *(score.read_place(location, body, link, cfg, states, yours)
-                                                        for states in (False, True))))
+                               for each in (location, *score._readings(location, body, link, cfg, yours)))
         matchers = score.place_matchers(found["places"])
         named = [score.matched_place(matchers, raw[at], place, written[at]) for at, place in enumerate(plain)]
         if plain and all(named):

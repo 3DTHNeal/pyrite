@@ -373,7 +373,7 @@ def place_code(phrase: str) -> tuple[str, str]:
 @lru_cache(maxsize=1024)
 def _place_code(phrase: str, code: str, _places: tuple[str, float]) -> tuple[str, str]:
     from . import deadline  # Imported here, as it imports this module.
-    found = deadline.state_or_country(code, phrase)
+    found = deadline.state_or_country(code, phrase, stamp=_places)
     if found and (deadline._known_abroad(code, phrase) or deadline._region_between(phrase, code)):
         return "country", _BY_CODE[code]
     return ("either" if found else "state" if found is False else "unsure"), US_STATES[code]
@@ -509,10 +509,16 @@ def read_place(location: str, description: str = "", link: str = "", cfg: dict[s
     reads it (`deadline.written_out`). "Kassel, DE" paying in euros is "Kassel, Germany". With `states`, one read as the
     state, as where nothing says, is written as the state: "Kassel, Delaware". `yours` are the places read as yours,
     [location]'s places when left out."""
+    return _readings(location, description, link, cfg, yours)[states]
+
+
+def _readings(location: str, description: str = "", link: str = "", cfg: dict[str, Any] | None = None,
+              yours: tuple[str, ...] | None = None, stamp: tuple[str, float] | None = None) -> tuple[str, str]:
+    """read_place's place, without and with `states`."""
     from . import deadline  # Imported here, as it imports this module.
     if yours is None:
         yours = tuple(_plain(((cfg or {}).get("location") or {}).get("places")))
-    return deadline.written_out(location or "", description or "", link or "", yours, states)
+    return deadline.readings(location or "", description or "", link or "", yours, stamp)
 
 
 @lru_cache(maxsize=1024)
@@ -522,7 +528,7 @@ def _qualified(place: str) -> bool:
     return len(words) > 1 and bool(_state_at_end(words) or _country_at_end(words))
 
 
-def place_matchers(places: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str], str], ...]:
+def place_matchers(places: tuple[str, ...], stamp: tuple[str, float] | None = None) -> tuple[tuple[str, re.Pattern[str], str], ...]:
     """Each place you list with its pattern and what a posting's place is matched against: "read", the place with each
     code a US state shares with a country read as the country written out (read_place), for plain words, so your
     "Illinois" matches "Chicago, Illinois" but not "Chicago, IL", as your "Texas" doesn't match "Austin, TX"; "states",
@@ -530,7 +536,7 @@ def place_matchers(places: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str],
     which the Census list has in Indiana, isn't your "Salem, India"; or "either", that or the place as the posting
     writes it, for a place of yours that ends in such a code with nothing to say which it means (place_code), as
     "Kassel, DE" before the Census list, which matches a posting's "Kassel, DE" whatever that pays."""
-    return _place_matchers(tuple(places), nearby._stamp("place"))
+    return _place_matchers(tuple(places), stamp or nearby._stamp("place"))
 
 
 @lru_cache(maxsize=256)
@@ -582,7 +588,7 @@ def your_place(location: str, cfg: dict[str, Any], description: str = "", link: 
     if not matchers:
         return None
     raw = location or ""
-    return matched_place(matchers, raw, read_place(raw, description, link, cfg), read_place(raw, description, link, cfg, True))
+    return matched_place(matchers, raw, *_readings(raw, description, link, cfg))
 
 
 def classify_location(location: str, workplace: str, cfg: dict[str, Any], description: str = "", link: str = "") -> str:
@@ -590,11 +596,10 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
     (`description`) and `link` (read_place). Your own patterns match the place as the posting writes it or as it's read."""
     loc_cfg = cfg["location"]
     raw = location or ""
-    text = read_place(raw, description, link, cfg)
+    stamp = nearby._stamp("place")
+    text, states = _readings(raw, description, link, cfg, stamp=stamp)
     seen = (raw, text) if text != raw else (raw,)
-    matchers = place_matchers(tuple(_plain(loc_cfg.get("places"))))
-    states = read_place(raw, description, link, cfg, True) if any(mode != "read" for _, _, mode in matchers) else text
-    if (matched_place(matchers, raw, text, states)
+    if (matched_place(place_matchers(tuple(_plain(loc_cfg.get("places"))), stamp), raw, text, states)
             or any(_any(loc_cfg.get("local", []), each) for each in seen)
             or any(_any(loc_cfg.get("local_exact", []), each, flags=0) for each in seen)):
         return "local"
