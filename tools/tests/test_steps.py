@@ -42,6 +42,16 @@ class EditList(unittest.TestCase):
         new = tomledit.edit_list(text, "guard", "forbidden", remove=["\\bSkyLift\\b"])
         self.assertEqual(new, "[guard]\nforbidden = ['Falconer']\n")
 
+    def test_a_list_holding_a_word_boundary_in_double_quotes_still_takes_other_changes(self):
+        # Doctor says a "\b" in double quotes needs no change, so the editors have to work on such a list (#407).
+        text = '[guard]\nforbidden = ["Bluebird", "Falconer", "\\bhives?\\b", "SkyLift"]\nunsupported = ["\\bISO 26262\\b"]\n'
+        new = tomledit.edit_list(text, "guard", "forbidden", add=["Project Osprey"])
+        self.assertIn('"\\bhives?\\b", "SkyLift", "Project Osprey"]', new)
+        new = tomledit.edit_list(text, "guard", "forbidden", remove=["SkyLift"])
+        self.assertIn('forbidden = ["Bluebird", "Falconer", "\\bhives?\\b"]\n', new)
+        new = tomledit.edit_list(text, "guard", "unsupported", add=["x"])
+        self.assertIn('unsupported = ["\\bISO 26262\\b", "x"]', new)
+
     def test_a_new_item_gets_its_own_line_before_the_bracket(self):
         new = tomledit.edit_list(self.TEXT, "guard", "unsupported", add=["\\bKubernetes\\b"], literal=True)
         self.assertIn("  'field failures',\n  '\\bKubernetes\\b',\n]", new)

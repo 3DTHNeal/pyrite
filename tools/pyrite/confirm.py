@@ -64,8 +64,10 @@ def _excluded(text: str) -> dict[str, set[str]]:
 
 
 def _toml(text: str) -> dict[str, Any]:
+    """search.toml's settings as Pyrite reads them, so a \\b reads the same in either kind of quotes (#407)."""
+    text = text.removeprefix("\ufeff")
     try:
-        return tomllib.loads(text) if text.strip() else {}
+        return store.as_written(tomllib.loads(text)) if text.strip() else {}
     except tomllib.TOMLDecodeError:
         return {}  # A file that won't read is refused when it's written. Here it just has nothing to compare.
 
