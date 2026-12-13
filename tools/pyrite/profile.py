@@ -448,7 +448,7 @@ def _workspace_summary() -> tuple[bool, str]:
     made = backup.latest(store.ROOT)
     if made is None:
         return False, "No backup here yet"
-    return backup.is_fresh(store.ROOT), f"Last backup {made:%d %b %Y}"
+    return backup.is_fresh(store.ROOT), f"Last backup {made:%b} {made.day}, {made.year}"
 
 
 def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusable: str = "") -> list[dict[str, Any]]:
