@@ -484,12 +484,16 @@ def check_patterns(cfg: dict[str, Any]) -> None:
 
 def _is_candidate(title: str, location: str, cfg: dict[str, Any], workplace: str = "", company: str = "") -> bool:
     """Worth the slower call for a full description? A track limited to industries counts here, since the industry
-    is judged from the description this would fetch. So does a job outside your area in an industry kept anywhere."""
+    is judged from the description this would fetch. So does a job outside your area in an industry kept anywhere, and
+    one whose place the description's pay could put in your area."""
     if not scoring.match_track(title, cfg, {"company": company}, industry_unknown=True):
         return False
     if scoring.MULTI_LOCATION.match(location):
         return True
-    return scoring.classify_location(location, workplace, cfg) != "out" or bool(scoring.kept_anywhere(company, title, location, cfg))
+    # A code a US state shares with a country that only the posting's pay could settle, as in "Kassel, DE", is judged
+    # both ways here, since the pay isn't in until the fetch. The full reading after it decides.
+    return any(scoring.classify_location(place, workplace, cfg) != "out" or bool(scoring.kept_anywhere(company, title, place, cfg))
+               for place in dict.fromkeys((location, deadline.as_country(location))))
 
 
 def _probe_workday(spec: dict[str, Any], open_ids: list[str], hits: dict[str, Any], deadline: float) -> tuple[list[str], list[str]]:

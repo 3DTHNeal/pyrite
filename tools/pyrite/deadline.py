@@ -578,6 +578,19 @@ def written_out(place: str, text: str = "", link: str = "", places: tuple[str, .
     return _written_out(place, pays, link or "", tuple(places), states, stamp)
 
 
+def as_country(place: str) -> str:
+    """A posting's place with each code a US state shares with a country that nothing but pay or a link could settle
+    written as the country, as `written_out` writes it for a posting that pays in that country's money: "Kassel, DE" is
+    "Kassel, Germany", where "Wilmington, DE" stays as it is. For a board's listing, which has no pay to read until its
+    description is fetched."""
+    if not place or not _SHARED_CODE.search(place):
+        return place or ""
+    stamp = nearby._stamp("place")
+    if not _unsettled(place, stamp):
+        return place
+    return _written_out(place, tuple(_CURRENCY.values()), "", (), False, stamp)
+
+
 @lru_cache(maxsize=5000)
 def _unsettled(place: str, _places: tuple[str, float]) -> bool:
     """Whether a place lists one with a code a US state shares with a country that what Pyrite knows of its town

@@ -149,6 +149,22 @@ class Filtering(unittest.TestCase):
         self.assertFalse(discover._is_candidate(title, place, cfg, company="Initech"))
         self.assertFalse(discover._is_candidate(title, place, CFG, company="Cyberdyne Research"))
 
+    def test_a_listing_whose_code_could_be_a_country_is_fetched_to_read_its_pay(self):
+        # A board's listing has no pay to read yet, so "Kassel, DE" can't be settled before the fetch. It's fetched when
+        # it would pass as the country, and the full reading decides once the description is in.
+        title = "Principal Firmware Engineer"
+        germany = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": False, "places": ["Germany"]}}
+        with mock.patch.object(score.nearby, "folder", lambda: Path("/nonexistent-places")):
+            for place in ("Kassel, DE", "Felton, DE | Austin, TX", "Munich or Kassel, DE"):
+                with self.subTest(place):
+                    self.assertTrue(discover._is_candidate(title, place, germany))
+            for place in ("Wilmington, DE", "Chicago, IL", "Austin, TX"):
+                with self.subTest(place):
+                    self.assertFalse(discover._is_candidate(title, place, germany))
+            self.assertFalse(discover._is_candidate(title, "Kassel, DE", CFG))
+            self.assertFalse(score.evaluate(title, "Kassel, DE", "", "Pay: $90,000.", germany).keep)
+            self.assertTrue(score.evaluate(title, "Kassel, DE", "", "Gehalt: 60.000 €.", germany).keep)
+
     def test_places_and_titles_in_plain_words(self):
         # Someone starting out writes names, not patterns. Each is whole words in any case, with any spacing or commas.
         cfg = {**CFG, "location": {"local": [], "local_exact": [], "places": ["Springfield, IL", "Oak Park"],
