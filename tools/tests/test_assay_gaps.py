@@ -867,6 +867,10 @@ class RoleLines(unittest.TestCase):
         # FY2018 is a year, and 2018 is in no fact, so a letter can't hide it as a fiscal year.
         errors = self.letter_errors("In FY2018 I led 3 robot launches.")
         self.assertTrue(errors, errors)
+        # One the sources give approves it.
+        errors, _ = checks.check_text(LETTER.replace(CLOSING, "In FY2018 I led 3 robot launches. " + CLOSING), "letter",
+                                      CFG, SOURCES + "\n- In FY2018 I led 3 robot launches.\n", *LETTER_ROLE)
+        self.assertFalse([error for error in errors if "2018" in error], errors)
 
     def answer_errors(self, line):
         return checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)[0]
@@ -1076,6 +1080,10 @@ class RoleLines(unittest.TestCase):
         "In the Principal Robotics Software Engineer role, I would build on the bench I built at Northbridge Robotics.",
         "As Principal Robotics Software Engineer, I would build on the bench I built at Northbridge Robotics.",
         "I am applying for the Principal Robotics Software Engineer role, which matches my work at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, which I had hoped to see open.",
+        "The Principal Robotics Software Engineer role I had in mind builds robots.",
+        "I am applying for the Principal Robotics Software Engineer role, building on my current role at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role because it builds on the role I held at Northbridge Robotics.",
     )
 
     def test_the_jobs_title_is_no_application_when_the_clause_says_its_held(self):
@@ -1088,8 +1096,11 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
         # A title the job's title is held at an employer on record in the same clause is still a claim.
-        errors = self.letter_errors("In the Principal Robotics Software Engineer role at Northbridge Robotics, I built the bench.")
-        self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in ("In the Principal Robotics Software Engineer role at Northbridge Robotics, I built the bench.",
+                     "In the Principal Robotics Software Engineer role, I built the bench at Northbridge Robotics."):
+            with self.subTest(line):
+                errors = self.letter_errors(line)
+                self.assertTrue(any("differ from your record" in error for error in errors), errors)
 
     # A title before "experience", after "my" or "years of", or opening a resume's bullet, claims it (#400).
     TITLE_EXPERIENCE = (
@@ -1169,6 +1180,12 @@ class RoleLines(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(self.letter_errors(line), [])
                 self.assertEqual(self.answer_errors(line), [])
+        # A place after "in" or "to" is no employer, whatever the sources say of it.
+        for line in ("In Boston, where I was Senior Firmware Engineer, I built a test bench.",
+                     "I moved to Boston, where I was Senior Firmware Engineer, and built a test bench."):
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertFalse([error for error in errors if "differ from your record" in error], errors)
 
     def test_the_jobs_title_at_the_company_is_no_past_role_when_its_held_elsewhere(self):
         # The candidate holds the job's own title at an employer on record, and still never worked at the company.

@@ -998,8 +998,10 @@ def check_text(
 
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
-    # A fiscal year is a year, "FY2018" as "fiscal 2018", so its digits are read as a year's are (#402).
-    errors += number_errors(label, FISCAL_YEAR.sub(_fiscal, body), without_contact(sources), "not in the fact bank")
+    # A fiscal year is a year, "FY2018" as "fiscal 2018", in the draft and in the sources, so its digits are read as a
+    # year's are (#402).
+    errors += number_errors(label, FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources)),
+                            "not in the fact bank")
     errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
 
     # Specialist terms need a source. A resume can't name a skill you've never claimed, and a title
@@ -3234,6 +3236,8 @@ EMPLOYER_SUBJECT = re.compile(r"\s+(?:hired|employed|promoted|appointed|named|ma
 # Or before a clause that says where you held it: "Acme Robotics, where I was ...", "Globex Automation (where I worked
 # as ...)" (#401). This too is what follows the name.
 WHERE_I = re.compile(r"\s*[,(]\s*where\s+(?:I|we)\b")
+PLACE_LEAD = re.compile(r"(?i:in|to|from|near|around|outside|across|throughout)\s")
+PLACE_TAIL = re.compile(r"\b(?i:in|to|from|near|around|outside|across|throughout)\s+$")
 EMPLOYED_BY = re.compile(rf"\b(?i:employed|hired|recruited|engaged|contracted|retained|promoted|appointed|named|poached|"
                          rf"headhunted|onboarded|taken\s+on|brought\s+on|brought\s+in)\s+(?i:by)\s+(?:the\s+)?({_EMPLOYER_NAME})"
                          rf"(?:{_NAME_END}|(?=\s+[a-z]))")
@@ -3316,18 +3320,19 @@ APPLIED_AFTER = re.compile(r"(?:\s*,)?\s+(?:is|as)\s+(?:the|a|this)\s+(?:role|po
                            re.I)
 # Words right after a title that say it's held, though a sentence frames it as the application: "applying for the
 # Principal ... role, which I held at ...", "... role I already hold", "..., my current title", "..., the same title I've
-# had since 2023", "Your Principal ... role matches mine" (#400). Only a few words on, with no capitalized word between,
-# so "..., unlike the Lead role I held" is about another title.
+# had since 2023", "Your Principal ... role matches mine" (#400). Only right after it, so "..., building on the role I
+# held at ..." is about another role, and only where the verb ends the clause or goes on to where or when, so "..., which
+# I had hoped to see" and "... role I had in mind" are no claim.
+_HELD_END = (r"(?=\s+(?:at|for|since|before|until|from|with|there|here|today|now|currently|already|myself|previously"
+             r"|in\s+(?:19|20)\d\d)\b|\s*(?:[,.;:!?)]|$))")
 HELD_NEXT = re.compile(
-    r"(?:\s+(?:role|position|title|job|post|opening))?(?-i:[^.;!?A-HJ-Z]){0,30}?"
-    r"(?:\b(?:which|that)\s+I(?:['’]ve|\s+have|\s+had)?\s+(?:already\s+|also\s+|once\s+|previously\s+|long\s+)?"
-    r"(?:held|hold|had|filled|occupied)\b"
-    r"|\bI\s+(?:already|currently|now|still|also)\s+(?:hold|have|fill|occupy)\b"
-    r"|\b(?:role|title|position|job|post)\s+I(?:['’]ve|\s+have|\s+had)?\s+(?:already\s+|also\s+|previously\s+)?"
-    r"(?:held|hold|had|filled)\b"
-    r"|\bmy\s+(?:current|present|own|existing|old|former|previous|last|day)\s+(?:title|role|position|job)\b"
-    r"|\b(?:is|was)\s+(?:also\s+)?my\s+(?:title|role|position|job)\b"
-    r"|\bmatch(?:es|ed)?\s+mine\b|\bsame\s+(?:title|role|position)\s+(?:as\s+)?(?:mine|my|I)\b)", re.I)
+    r"(?:\s+(?:role|position|title|job|post|opening))?"
+    r"(?:\s*,?\s*(?:(?:the|a|an)\s+(?:same\s+)?(?:title|role|position|job|post)\s+)?(?:(?:which|that)\s+)?"
+    r"I(?:['’]ve|\s+have|\s+had)?\s+(?:already\s+|also\s+|once\s+|previously\s+|long\s+|currently\s+|still\s+)?"
+    rf"(?:held|hold|had|filled|fill|occupied|occupy){_HELD_END}"
+    r"|(?:\s*,\s*|\s+(?:is|was)\s+(?:also\s+)?)my\s+(?:(?:current|present|own|existing|old|former|previous|last|day)\s+)?"
+    r"(?:title|role|position|job)\b"
+    r"|\s+match(?:es|ed)?\s+mine\b)", re.I)
 # "As Principal ..., I would ...": the role applied for, as what you'd do in it.
 AS_WOULD = re.compile(r"\s*,\s*(?:I|we)(?:\s+(?:would|will|could|can|might|plan|intend|hope|aim|expect|want)\b|['’](?:d|ll)\b)",
                       re.I)
@@ -3437,9 +3442,12 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
         add(NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start()), -2, "by")
     for m in EMPLOYED_BY.finditer(text):
         add(m, -2, "by")
-    # A name the sources use before such a clause is as likely a place: "I moved to Madison, where I was ...".
+    # A name the sources use before such a clause is as likely a place: "I moved to Madison, where I was ...", and so
+    # is one after "in", "to" or "from": "In Boston, where I was ...".
     for m in WHERE_I.finditer(text):
-        add(NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start()), -2, ",")
+        named = NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start())
+        if named and not (PLACE_LEAD.match(named.group(1)) or PLACE_TAIL.search(text, max(0, named.start() - 14), named.start())):
+            add(named, -2, ",")
     leading = LEADING_EMPLOYER.match(text)
     if leading and any(start == leading.end() for _phrase, _key, _before, start in spans):
         add(leading, -2)
@@ -3550,13 +3558,16 @@ def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]], target: str =
     clauses: _Clauses | None = None
     for phrase, key, near, start, end in _paired(line, roles):
         if near is not None and (_held(key, every) or key == aim) and not _held(key, set(roles[near[2]])):
-            # Unless it's the job's, named as the role applied for, with the employer in a clause of its own: "In the
-            # ... role, I would build on the bench I built at Northbridge Robotics" (#400).
+            # Unless it's the job's, named as the role applied for, as what you would do in it, with the employer in a
+            # clause of its own: "In the ... role, I would build on the bench I built at Northbridge Robotics" (#400).
+            # "In the ... role, I built ..." says it was held.
             if key == aim and not _held(key, every):
                 text = _title_line(line)
                 low, high = (end, near[0]) if near[0] >= end else (near[1], start)
+                noun = ROLE_AFTER.match(text, end)
                 clauses = clauses or _Clauses(text)
-                if CLAUSE_AFTER_TITLE.search(text, low, high) and clauses.applying(start, end):
+                if (CLAUSE_AFTER_TITLE.search(text, low, high) and AS_WOULD.match(text, noun.end() if noun else end)
+                        and clauses.applying(start, end)):
                     continue
             return phrase, near[3]
     return None
@@ -3829,9 +3840,9 @@ def _month_number(month: str | None, default: int) -> int:
 
 
 def _fiscal(found: re.Match[str]) -> str:
-    """A fiscal year as "fiscal" and the year in four digits: "FY18" is "fiscal 2018"."""
+    """A fiscal year as "fiscal" and the year in four digits: "FY18" is "fiscal 2018", and "FY99" "fiscal 1999"."""
     year = found.group(1)
-    return f"fiscal {year if len(year) == 4 else '20' + year}"
+    return f"fiscal {year if len(year) == 4 else ('19' if int(year) >= 50 else '20') + year}"
 
 
 def _date_text(line: str) -> str:
