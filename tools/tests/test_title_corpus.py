@@ -152,6 +152,8 @@ HONEST = (
     ("resume", ACTING, ("- Acting Firmware Director (Northbridge Robotics, 2022)",)),
     ("resume", ACTING, ("- Shipped 3 robot launches — Acting Firmware Director at the time",)),
     ("resume", ACTING, ("## Leadership", "- Acting Firmware Director for 9 months")),
+    ("resume", STAFF_LINE, ("- Staff Engineer (my first staff role)",)),
+    ("resume", STAFF_LINE, ("- Staff Engineer - my first staff role",)),
     # #381: words left out keep the rank and the head noun.
     ("resume", "- Served as Deputy VP of Engineering for 3 robot launches.", (DEPUTY,)),
     ("resume", "- Deputy VP for 3 robot launches.", (DEPUTY,)),

@@ -2146,10 +2146,17 @@ def _names_holder(text: str) -> bool:
     if not words:
         return False
     if words[0] in ("my", "our", "his", "her", "their"):
-        return any(word in PERSON_NOUNS or word.removesuffix("s") in PERSON_NOUNS for word in words[1:3])
+        return any(_person_heads(words, k) for k in (1, 2))
     if any(word in ("skip-level", "skip", "dotted-line") for word in words[:3]):
         return True
     return len(words) <= 3 and words[-1] in PERSON_NOUNS - ROLE_NOUNS
+
+
+def _person_heads(words: list[str], k: int) -> bool:
+    """Whether the bare word at k is a word for a person that heads its phrase: "manager" in "my manager at Northbridge
+    Robotics", not "staff" in "my staff role" (#380)."""
+    return (k < len(words) and (words[k] in PERSON_NOUNS or words[k].removesuffix("s") in PERSON_NOUNS)
+            and (k + 1 == len(words) or words[k + 1] in PREPOSITIONS | {"and", "or", "&"}))
 
 
 def _plain(tokens: list[str]) -> bool:
@@ -2161,9 +2168,11 @@ def _plain(tokens: list[str]) -> bool:
             continue
         if word in PRONOUNS | RELATIVES | FIRST_PERSON | {"me", "us"} or _denies(word) or _verb_like(word):
             return False
-        if word in ("my", "our", "his", "her", "their") and k + 1 < len(tokens) and _bare(tokens[k + 1]) in (
-                GROUP_NOUNS | PERSON_NOUNS):
-            return False  # "on my team", "(my manager)" (#380).
+        if word in ("my", "our", "his", "her", "their") and k + 1 < len(tokens) and (
+                _bare(tokens[k + 1]) in GROUP_NOUNS or (_person_heads([_bare(token) for token in tokens[k:k + 3]], 1)
+                                                         or re.search(r"[,;:.!?)\]]$", tokens[k + 1])
+                                                         and _bare(tokens[k + 1]) in PERSON_NOUNS)):
+            return False  # "on my team", "(my manager)", not "(my staff role)" (#380).
         if k and tokens[k - 1].endswith(",") and ((token[:1].isupper() and not _dated(word)) or word in APPOSITION):
             return False
     return True
