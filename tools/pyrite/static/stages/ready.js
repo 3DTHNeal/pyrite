@@ -16,9 +16,9 @@ function readyGroups(jobs) {
   return { send: up.filter((job) => !changed(job)).sort(readyOrder), recheck: up.filter(changed).sort(readyOrder), down };
 }
 
-// Closing soonest first, among those inside decide_days or just past a floor date, so a deadline is never lost behind a
-// better-scored draft. The rest go by priority, as the to-do list's Send items do. A floor date gone by counts as
-// today: it may close any day, which is no later than a deadline of today.
+// Those inside decide_days or just past a floor date first, the one closing soonest first among them, so a deadline is
+// never lost behind a better-scored draft. The rest go by priority, as the to-do list's Send items do. A floor date
+// gone by counts as today: it may close any day, which is no later than a deadline of today.
 function readyOrder(a, b) {
   if (Boolean(a.decide_soon) !== Boolean(b.decide_soon)) return a.decide_soon ? -1 : 1;
   if (a.decide_soon) {
@@ -26,6 +26,14 @@ function readyOrder(a, b) {
     if (days) return days;
   }
   return b.rank - a.rank;
+}
+
+// What the In line list says of its order. Only drafts closing within decide_days go by date, so it says so, rather
+// than promising every deadline in order. Without the state's settings yet, it says "soon".
+function readyLineNote() {
+  const days = state && state.run ? state.run.decide_days : null;
+  const within = Number.isFinite(days) ? `within ${days} ${days === 1 ? "day" : "days"}` : "soon";
+  return `Closing ${within} first, then by priority. Click one to put it on the desk.`;
 }
 
 // When a draft closes, as the reason it's sent first.
@@ -387,7 +395,7 @@ stagePage("ready", {
         : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(desk));
     const pick = (job, extra) => readyPick(ctx, job, { on: job === desk, ...extra });
     const list = all.length < 2 ? [] : [
-      send.length ? stageSection("In line", "Closing soonest first, then by priority. Click one to put it on the desk.",
+      send.length ? stageSection("In line", readyLineNote(),
         h("ol", { class: "ready-list" }, send.map((job, i) => pick(job, { position: i + 1, pills: readyHoldPills(job) })))) : null,
       recheck.length ? stageSection("Check again first", "Their files changed after the assay passed them.",
         h("ul", { class: "ready-list" }, recheck.map((job) => pick(job, { pills: [pill("bad", "Changed since checked", `Changed: ${job.changed_since_check.join(", ")}`), deadlinePill(job)] })))) : null,
