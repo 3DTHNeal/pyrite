@@ -121,7 +121,7 @@ class Review(Workspace):
         before = profile.read("facts")
         config = profile.read("config")
         unenforced.whitelist(["Team size"], "Largest team I led was 7 -- not 10.")
-        after = profile.read("facts")
+        after = profile.read("facts").replace("\r\n", "\n")  # A Windows checkout has CRLF, which the note follows.
         self.assertRegex(after, r"- Team size\n  <!-- Reviewed \d{4}-\d{2}-\d{2}: Largest team I led was 7 – not 10\. -->\n")
         # The fact check reads the file without its comments, so nothing it approves or blocks has changed.
         self.assertEqual(visible(after), visible(before))
