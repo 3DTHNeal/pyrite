@@ -723,10 +723,15 @@ class Discovery(Base):
         stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
         self.sweep()
         self.conn.execute("UPDATE rejected SET company = NULL, title = NULL, location = NULL, workplace = NULL")
+        # One a board no longer lists, which can't be read again, and one on a board this pan doesn't read.
+        self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts) VALUES ('greenhouse:acme', '77', 'title', ?)", (store.now(),))
+        self.conn.execute("INSERT INTO rejected (source_key, source_id, reason, ts) VALUES ('greenhouse:elsewhere', '5', 'title', ?)", (store.now(),))
         self.conn.commit()
         self.clock.advance()
         stats = self.sweep()
-        self.assertEqual((stats["read_untitled"], stats["rejected"]["title"]), (1, 1))
+        self.assertEqual((stats["read_untitled"], stats["rejected"]["title"]), (1, 1), "only what a board still lists was read")
+        self.assertEqual([tuple(r) for r in self.conn.execute("SELECT source_key, source_id FROM rejected WHERE title IS NULL")],
+                         [("greenhouse:elsewhere", "5")])
         self.assertEqual(self.conn.execute("SELECT title FROM rejected WHERE source_id = '2'").fetchone()[0], "Head Gardener")
         self.clock.advance()
         self.assertEqual(self.sweep().get("read_untitled", 0), 0)  # Once only: it has its title now.

@@ -378,7 +378,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
 
 def _reviewed(cfg: dict[str, Any]) -> str:
     """How many of the lines no pattern blocks you've whitelisted, for Off limits' summary, or nothing with none."""
-    done = sum(row["state"] == "whitelisted" for row in unenforced.review(store.ROOT, cfg))
+    done = unenforced.reviewed_count(cfg, store.ROOT)
     return f", {done} reviewed" if done else ""
 
 

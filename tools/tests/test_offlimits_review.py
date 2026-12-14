@@ -8,8 +8,14 @@ import unittest.mock as mock
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, factsdoc, profile, server, steps, store, unenforced
+from assay import factbank
+from pyrite import doctor, factsdoc, gaps, profile, server, steps, store, unenforced
 from test_gaps import Workspace
+
+
+def visible(facts: str) -> list[str]:
+    """facts.md as the fact check reads it: without comments, each line trimmed, blank ones dropped."""
+    return [line.strip() for line in factbank.uncommented(facts).splitlines() if line.strip()]
 
 
 def offlimits_step(view):
@@ -111,12 +117,34 @@ class Review(Workspace):
         (self.root / "data" / unenforced.FILE).write_text("{not json", encoding="utf-8")
         self.assertEqual({row["state"] for row in self.listed()}, {"open"})
 
-    def test_whitelisting_changes_no_file_the_assay_reads(self):
-        before = {key: profile.read(key) for key in profile.FILES}
-        unenforced.whitelist(["Team size"], "Reviewed.")
-        self.assertEqual({key: profile.read(key) for key in profile.FILES}, before)
+    def test_the_reason_goes_into_facts_beside_the_line_and_approves_nothing(self):
+        before = profile.read("facts")
+        config = profile.read("config")
+        unenforced.whitelist(["Team size"], "Largest team I led was 7 -- not 10.")
+        after = profile.read("facts")
+        self.assertRegex(after, r"- Team size\n  <!-- Reviewed \d{4}-\d{2}-\d{2}: Largest team I led was 7 – not 10\. -->\n")
+        # The fact check reads the file without its comments, so nothing it approves or blocks has changed.
+        self.assertEqual(visible(after), visible(before))
+        self.assertEqual(factbank.unsupported_claims(after), factbank.unsupported_claims(before))
+        self.assertEqual(profile.read("config"), config)
+        self.assertEqual(profile.history()[0]["step"], "offlimits")
         saved = json.loads((self.root / "data" / unenforced.FILE).read_text(encoding="utf-8"))
         self.assertEqual([row["line"] for row in saved["whitelisted"]], ["Team size"])
+        # A new reason replaces the old one, and putting the line back takes its reason out.
+        unenforced.forget("Team size")
+        self.assertEqual(profile.read("facts"), before)
+        unenforced.whitelist(["Team size"], "First.")
+        unenforced.whitelist(["Team size"], "Second.")
+        self.assertEqual(profile.read("facts").count("<!-- Reviewed"), 1)
+        self.assertIn("Second.", profile.read("facts"))
+
+    def test_whitelisting_flags_the_unsent_drafts_written_without_the_reason(self):
+        server._offlimits_review({"action": "whitelist", "lines": ["Team size"], "reason": "Largest team was 7."})
+        flagged = [tuple(row) for row in self.conn.execute("SELECT job_id, detail FROM events WHERE kind = ?", (gaps.ANSWERED,))]
+        self.assertEqual([job for job, _ in flagged], [self.globex])  # Acme was sent, so it's a record.
+        self.assertIn("Largest team was 7.", flagged[0][1])
+        rework = [o for o in server.build_state(self.conn, support.CFG)["orders"] if o["kind"] == "Rework"]
+        self.assertEqual([o["job_id"] for o in rework], [self.globex])
 
     def test_the_dashboard_whitelists_and_puts_back_and_shows_the_list(self):
         page = server._offlimits_review({"action": "whitelist", "lines": ["Team size"], "reason": "Reviewed."})

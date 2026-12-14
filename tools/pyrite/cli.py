@@ -577,10 +577,13 @@ def cmd_gaps(args):
             if args.dismiss:
                 if not (args.reason or "").strip():
                     sys.exit('Say why with --reason "...": it\'s kept with the whitelisted gap for reference.')
-                gaps.dismiss(found, args.id, args.reason)
-                print(f"Whitelisted “{match['label']}”, with your reason. `pyrite gaps forget {args.id}` asks it again.")
+                gaps.dismiss(found, args.id, args.reason, conn)
+                print(f"Whitelisted “{match['label']}”. Your reason is in facts.md under Unsupported, for the drafter. "
+                      f"`pyrite gaps forget {args.id}` asks it again.")
                 return
             answer = "yes" if args.yes is not None else "no" if args.no is not None else None
+            if args.reason:
+                sys.exit("--reason goes with --dismiss: it's why you're whitelisting the gap.")
             if answer is None:
                 sys.exit('Answer with --yes "what you did" --section "Section", with --no, or with --dismiss.')
             text = args.yes if answer == "yes" else (args.no or match["label"])

@@ -31,14 +31,14 @@ profileStep("gaps", {
     const changed = (now) => send({ answers: wanted() }, now);
 
     // Whitelist and Ask again write no file the assay reads, so they don't wait for Save.
-    const question = async (action, id, button, reason) => {
+    const question = async (action, id, button, reason, ids) => {
       error.textContent = "";
       button.disabled = true;
       try {
-        profileData = await api("/api/gaps", { action, id, reason });
-        if (action === "dismiss_all") form.answers = {};
-        else delete form.answers[id];
-        toast({ dismiss: "Whitelisted, with your reason.", dismiss_all: "Whitelisted every open question. Only a new gap is asked now." }[action]
+        profileData = await api("/api/gaps", { action, id, reason, ids });
+        (ids || [id]).forEach((gone) => { delete form.answers[gone]; });
+        toast({ dismiss: "Whitelisted. Your reason is in facts.md for the drafter.",
+          dismiss_all: "Whitelisted. Your reason is in facts.md for the drafter, and only a new gap is asked now." }[action]
           || "It'll be asked again.");
         renderProfile();
       } catch (err) {
@@ -91,7 +91,7 @@ profileStep("gaps", {
             "aria-label": `Why you're whitelisting ${group.label}` }), "input", (e) => { a.reason = e.target.value; });
           fill(body, profileField("Reason, kept with it for reference", why), h("div", { class: "part-actions" },
             h("button", { class: "btn small", type: "button", disabled: off, onclick: (e) => question("dismiss", group.id, e.currentTarget, a.reason || "") }, "Whitelist"),
-            h("span", { class: "muted" }, "Stops asking and keeps it among the reviewed gaps. Nothing in facts.md changes.")));
+            h("span", { class: "muted" }, "Stops asking and keeps it among the reviewed gaps. The reason goes into facts.md as a note the drafter reads; it approves no claim.")));
         } else {
           fill(body);
         }
@@ -119,12 +119,18 @@ profileStep("gaps", {
     const restReason = on(h("input", { type: "text", value: form.reason, disabled: off, maxlength: 300,
       placeholder: "Why, such as: reviewed the first round; none of these are things I've done", "aria-label": "Why you're whitelisting the rest" }),
     "input", (e) => { form.reason = e.target.value; });
+    // A question you've started a yes or no on is left for its Save, so a whitelisting never throws that away.
+    const pending = (g) => ["yes", "no"].includes((form.answers[g.id] || {}).answer);
     const rest = asked.length ? h("section", { class: "panel stack", "aria-label": "Whitelist the rest" },
-      h("b", {}, `Been through them? Whitelist all ${asked.length} still open`),
-      h("small", { class: "muted" }, "Each is kept below with your reason, and only a gap new to your notes is asked after that. Nothing in facts.md changes."),
+      h("b", {}, "Been through them? Whitelist the rest still open"),
+      h("small", { class: "muted" }, "Each is kept below with your reason, which also goes into facts.md under Unsupported as a note the drafter reads. "
+        + "Only a gap new to your notes is asked after that. Ones you've started a yes or no on are left for Save."),
       profileField("Reason", restReason),
-      h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: (e) => question("dismiss_all", "", e.currentTarget, form.reason) },
-        `Whitelist all ${asked.length}`))) : null;
+      h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: (e) => {
+        const ids = asked.filter((g) => !pending(g)).map((g) => g.id);
+        if (!ids.length) { error.textContent = "Every open question has a yes or no waiting for Save."; return; }
+        question("dismiss_all", "", e.currentTarget, form.reason, ids);
+      } }, "Whitelist the rest"))) : null;
     const drawList = () => fill(list,
       asked.length ? asked.map(card) : h("p", { class: "muted" }, found.applications
         ? "Nothing comes up as a gap in more than one application's notes right now."

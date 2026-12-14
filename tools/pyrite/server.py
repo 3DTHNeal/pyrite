@@ -1829,10 +1829,12 @@ def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
     gap_id = str(body.get("id") or "")
-    if body.get("action") == "dismiss":
-        gaps.dismiss(gaps.view(), gap_id, body.get("reason"))
-    elif body.get("action") == "dismiss_all":
-        gaps.dismiss_all(gaps.view(), body.get("reason"))
+    if body.get("action") in ("dismiss", "dismiss_all"):
+        with closing(connect()) as conn:
+            if body.get("action") == "dismiss":
+                gaps.dismiss(gaps.view(conn), gap_id, body.get("reason"), conn)
+            else:
+                gaps.dismiss_all(gaps.view(conn), body.get("reason"), body.get("ids"), conn)
     elif body.get("action") == "forget":
         if not gaps.forget(gap_id):
             raise ValueError("That question wasn't answered, so there's nothing to ask again.")
@@ -1847,7 +1849,8 @@ def _offlimits_review(body: dict[str, Any]) -> dict[str, Any]:
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its lists can't be reviewed.")
     if body.get("action") == "whitelist":
-        unenforced.whitelist(body.get("lines"), body.get("reason"))
+        with closing(connect()) as conn:
+            unenforced.whitelist(body.get("lines"), body.get("reason"), conn=conn)
     elif body.get("action") == "forget":
         if not unenforced.forget(str(body.get("line") or "")):
             raise ValueError("That line wasn't whitelisted, so there's nothing to put back.")
