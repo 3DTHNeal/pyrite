@@ -6,6 +6,10 @@
 
 - A fact-bank line that says you only sought a title approves nothing, with a year as without one: "Ward Manager (interviewed, 2021)", "(second interview, 2021)", "(final round)", "(runner-up)", "(finalist, 2021)", "(shortlisted, 2021)" and "(applied, 2021)", and neither does one that gives it to someone else, as in "Ward Manager (my manager, 2019–2021)". A word there that lowers the title counts as it does on a line of its own, so "Ward Manager (acting, 2021)" approves "Acting Ward Manager", not "Ward Manager".
 
+- A title claimed after a denial is checked in more of the ways a sentence says so: after "always", "only ever" or "nothing but", a comma or a full stop, as in "Never a manager, always a director", "I was never a manager, only ever a director", "I have been nothing but a director", "Not a manager, a director" and "Not a manager. A director."; in "Less a manager than a director" and "I was more of a director than a manager"; and in a denial that says you held it at another time, as in "I wasn't always a director", "I wasn't a director initially", "I was not yet a director in 2020", "I haven't been a director for long" and "I haven't stopped being a director". A word for when or how a title was held no longer hides it, so "I was always a director", "I was once a director" and "I was briefly a director" are checked too.
+
 ### Fixed
+
+- "I have never been a people manager, and I have never been a director", "never a manager, a director or a VP" and "No, I wasn't a director" read as denials of each title they name, where they blocked.
 
 - A draft line that's one long run of capitalized words is checked in seconds again, where one of 208,000 characters took nearly half a minute.

@@ -1496,37 +1496,75 @@ def _single_title(raw: list[str], i: int) -> bool:
     if not opens:
         # Past what says whose it is or praises it, back to the word before: "as its director", "became the team's
         # director", "served as a strong director" (#386).
+        # And past a word for when or how it was held, unless a comma sets it apart: "was always a director", "was once a
+        # director", "wasn't always a director", "only ever a director", "was not yet a director", but "never a manager,
+        # always a director" (#419).
         k, owned = i - 1, False
-        while k > 0 and i - k <= 5 and not _ends_phrase(raw[k]):
+        while k > 0 and i - k <= 8 and not _ends_phrase(raw[k]):
             bare = _bare(raw[k])
             if bare in DETERMINERS or _possessive(raw[k]):
                 owned = owned or _possessive(raw[k])
+            elif _between(bare) and not _ends_phrase(raw[k - 1]):
+                pass
             elif not (owned and (_describes(bare) or bare in QUANTITIES)) and bare not in DESCRIPTORS:
                 break  # Past "the robotics team's" and "both teams'" to the word before.
             k -= 1
         cue = _bare(raw[k])
+        # After "a" or "the" opening a sentence: "A director." after "Not a manager." (#419).
+        start = -1 if k == 0 and cue in DETERMINERS else k
+        opened = start < i - 1 and all(_bare(word) in DETERMINERS for word in raw[start + 1:i]) and (
+            start < 0 or bool(re.search(r"[.!?]$|^[-*•–—]$|^\d+[.)]$", raw[start])))
+        # "software lead and director", "a manager, a director or a VP": one of a list of titles (#419).
         joined = (cue in ("and", "or", "&") and k > 0 and _role_word(raw[k - 1])) or (
-            raw[k].endswith(",") and _role_word(raw[k]) and k == i - 1)
-        # "never a people manager, but a director", and what a dash, colon, semicolon or bracket sets after a denial:
-        # "Not a manager—a director", "Not a manager: a director", "Not a manager (a director)" (#376, #399).
+            raw[k].endswith(",") and _role_word(raw[k]) and (k == i - 1 or (
+                i + 1 < len(raw) and not raw[i].endswith((".", ";", ":", "!", "?"))
+                and _bare(raw[i + 1]) in ("or", "nor", "and"))))
+        # "never a people manager, but a director", and what a dash, colon, semicolon, bracket or comma sets after a
+        # denial: "Not a manager—a director", "Not a manager: a director", "Not a manager (a director)", "Not a manager,
+        # a director", but not "never a manager, a director or a VP", which denies each (#376, #399, #419).
         marked = raw[k] in ("—", "–", "-") or raw[k].endswith((":", ";", "—", "–")) or any(
-            token[:1] in "([" for token in raw[k + 1:i + 1])
-        instead = (cue in INSTEAD or marked) and any(_bare(word) in NOT_HELD | {"no"} or _bare(word).endswith("n't")
-                                                     for word in raw[max(k - 8, 0):k + 1])
+            token[:1] in "([" for token in raw[k + 1:i + 1]) or (
+                raw[k].endswith(",") and _role_word(raw[k]) and not raw[i].endswith(",")
+                and _bare(following) not in ("or", "nor"))
+        instead = (cue in INSTEAD or marked) and any(_bare(word) in NOT_HELD | {"no", "nothing"}
+                                                     or _bare(word).endswith("n't") for word in raw[max(k - 8, 0):k + 1])
         # A negative, "no longer" or "less than" before it leaves _denied to say whether it's denied: "not a director"
         # is, "not a director anymore", "no longer a director" and "never less than a director" aren't (#399).
         negated = cue in NOT_HELD or cue.endswith("n't") or (cue == "longer" and k > 0 and _bare(raw[k - 1]) == "no") or (
             cue == "than" and k > 0 and _bare(raw[k - 1]) in ("less", "more", "rather", "other"))
-        # "rose to director", "moved up into director", "made me director" (#399).
+        # "rose to director", "moved up into director", "made me director" (#399), "more of a director", "less a manager
+        # than a director" (#419).
         moved = k > 0 and ((cue in ("to", "into") and _bare(raw[k - 1]) in MOVES | MOVE_PARTICLES)
                            or (cue == "me" and _bare(raw[k - 1]) in NAMING_VERBS)
-                           or (cue in ("both", "all") and _bare(raw[k - 1]) in SINGLE_CUES))  # "we were both directors"
-        if not (cue in SINGLE_CUES or joined or instead or negated or moved):
+                           or (cue in ("both", "all") and _bare(raw[k - 1]) in SINGLE_CUES)  # "we were both directors"
+                           or (cue == "of" and _bare(raw[k - 1]) in DEGREES)
+                           or (cue == "than" and any(_bare(word) == "less" for word in raw[max(k - 6, 0):k - 1])))
+        if not (cue in SINGLE_CUES or joined or instead or negated or moved or opened):
             return False
     elif not token[:1].isupper():
         return False
     word = _bare(following)
-    return not word or word in PREPOSITIONS | SINGLE_AFTER or _dated(word)
+    return not word or word in PREPOSITIONS | SINGLE_AFTER | HELD_AFTER_ALL or _dated(word)
+
+
+# Words for when or how a title was held, which may stand between it and what claims it: "was always a director", "was
+# once a director", "only ever a director", "wasn't always a director", "was not yet a director" (#419).
+BETWEEN = {"always", "ever", "once", "also", "then", "later", "eventually", "finally", "still", "yet", "already", "now",
+           "really", "actually", "truly", "first", "soon", "even", "just", "only", "too", "again", "long", "since"}
+
+
+def _between(word: str) -> bool:
+    return word in BETWEEN or (_adverb(word) and word not in LY_NOUNS)
+
+
+# Words in -ly that aren't adverbs: "my family", "the assembly", "a friendly director".
+LY_NOUNS = {"family", "assembly", "anomaly", "monopoly", "butterfly", "italy", "july", "belly", "jelly", "holly",
+            "bully", "rally", "ally", "supply", "reply", "early", "daily", "weekly", "monthly", "yearly", "quarterly",
+            "nightly", "hourly", "elderly", "friendly", "lovely", "lonely", "lively", "costly", "orderly", "likely"}
+
+
+# Words before "of a" that make what follows a claim: "more of a director", "something of a director" (#419).
+DEGREES = {"more", "less", "bit", "something", "kind", "sort", "lot", "much"}
 
 
 # Words after a role noun that put the candidate among those it names: "such as myself", "like me", "myself included".
@@ -1540,12 +1578,13 @@ GENERIC_ROLES = {"leader", "leaders", "partner", "partners", "chair", "chairs", 
                  "specialists"}
 # Words after which a role noun alone, in lowercase, is claimed: "served as director", "became director".
 SINGLE_CUES = {"as", "became", "become", "becoming", "named", "appointed", "elected", "was", "am", "were", "been",
-               "remained", "former", "formerly", "ex", "made", "titled", "designated", "i'm"}
+               "remained", "former", "formerly", "ex", "made", "titled", "designated", "i'm", "being"}
 # Words after a role noun alone that leave it a title: "director and ...", "not a director anymore" (#399).
-SINGLE_AFTER = {"and", "or", "by", "until", "anymore", "again", "now", "then", "yet", "too", "either", "already", "today"}
+SINGLE_AFTER = {"and", "or", "by", "until", "anymore", "again", "now", "then", "yet", "too", "either", "already", "today",
+                "than"}
 # Words that, after a denial, say what was held instead: "never a people manager, but a director", "not a manager, only
 # a director", "not only an engineer but also a director" (#376).
-INSTEAD = {"but", "only", "just", "merely", "simply", "solely", "rather", "instead", "also"}
+INSTEAD = {"but", "only", "just", "merely", "simply", "solely", "rather", "instead", "also", "always"}
 
 
 def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], int, int, int]]:
@@ -1580,7 +1619,9 @@ def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], 
                 if _bare(raw[k]) == "the" and not _ends_phrase(raw[k]) and k + 1 < count:
                     k += 1
                 m = k
-                while m < count and m - k < 4 and _complement(raw[m]):
+                # "For" a while is how long, not a field: "director for long", "director for three years" (#419).
+                while m < count and m - k < 4 and _complement(raw[m]) and not (
+                        _bare(raw[end]) == "for" and _bare(raw[m]) in HELD_AFTER_ALL | NUMBER_WORDS | QUANTITIES):
                     m += 1
                     if _ends_phrase(raw[m - 1]) or _bare(raw[m - 1]).endswith("'s"):
                         break
@@ -2249,12 +2290,25 @@ def _denied(before: list[str], after: str, phrase: str = "") -> bool:
     if not k:
         return False
     negative = words[k - 1]
+    # Negatives are counted in the title's own clause, so "I have never been a people manager, and I have never been a
+    # director" denies each, and so does "No, I wasn't a director" (#419).
+    clause = re.split(r",\s+(?:and|but|so|yet|or|nor|while|whereas|though|although)\s+", " ".join(tokens))[-1]
+    clause = re.sub(r"^\s*no\s*,\s*", "", clause, flags=re.I)
     if negative == "than":
-        if k < 2 or words[k - 2] != "rather" or _negatives(" ".join(tokens), []):
+        if k < 2 or words[k - 2] != "rather" or _negatives(clause, []):
             return False
-    elif not (negative in NOT_HELD or negative.endswith("n't")) or _negatives(" ".join(tokens), []) != 1:
+    elif not (negative in NOT_HELD or negative.endswith("n't")) or _negatives(clause, []) != 1:
+        return False
+    # "Yet" said of the past says it was held later: "I was not yet a director in 2020", "I hadn't yet been a director",
+    # "I wasn't a director yet". Said of now, it denies: "I'm not a director yet", "I haven't yet been a director" (#419).
+    if ("yet" in words[k:] or re.match(r"\s*yet\b", after, re.I)) and any(
+            word in PAST_TENSE for word in words[max(k - 3, 0):k]):
         return False
     return not _held_after_all(after, phrase)
+
+
+# Verbs of the past, which with "yet" say a title denied then was held later (#419).
+PAST_TENSE = {"was", "were", "wasn't", "weren't", "had", "hadn't", "did", "didn't"}
 
 
 def _denied_through(words: list[str]) -> int:
@@ -3110,7 +3164,9 @@ def _claims(words: _Words, own: frozenset[str] = frozenset()) -> list[tuple[str,
         among = _among(phrase, before)
         given = denied or (not among and _others(before, after, plural, phrase.endswith(("'s", "’s", "s'", "s’")), own))
         if (not given and not among and last is not None and last[1] and last[0] <= start
-                and _joined(words.text[last[0]:start], denied=last[2])
+                and (_joined(words.text[last[0]:start], denied=last[2]) or (
+                    # "never a manager, a director or a VP": a list the denial ends with "or" (#419).
+                    last[2] and _joined(words.text[last[0]:start]) and re.match(r",?\s+(?:or|nor)\s", after)))
                 and not (after.split()[:1] and _bare(after.split()[0]) in ROLE_WORDS)
                 and not (last[2] and _held_after_all(after))):
             given, denied = True, last[2]
