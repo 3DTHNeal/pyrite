@@ -43,6 +43,23 @@ Add `--save` to write it to `profile/resume.md` instead. The copy it replaces go
 3. Write `notes.md` with the posting link, fit and gaps.
 4. `pyrite finish <id>` builds the documents and runs the assay, and marks the job ready only if it passes.
 
+## A generic resume
+
+Sometimes a recruiter asks for a resume with no opening behind it. **Profile › Generic resume** on the dashboard, or `pyrite generic`, has Claude write one from your facts and master resume, with no posting to tailor it to.
+
+It can **lean towards** a strength your record already holds, so that strength leads the headline, the summary, the skills and the order of bullets while the rest of your record stays, shorter. The choices are each section of facts in `profile/facts.md` that holds a fact, such as Leadership, and each track under **Emphasis by track** in `profile/run-notes.md`. Contact, Timeline, Confirmed lines, Do not use and Unsupported are never offered, and there's no box to type a lean of your own, so a lean can't ask for something the record doesn't say. With no lean, the resume is balanced.
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py generic --list
+.venv/Scripts/python.exe tools/pyrite.py generic --lean facts:leadership
+```
+
+`--list` names each lean by its key and lists the generic resumes made so far with the assay's verdict on each. `--lean` with no key, or left out, writes a balanced one.
+
+Each one gets a folder of its own under `applications/generic/`, named for the day and the lean, such as `2026-12-14-leadership`. Claude may change only that folder's `resume.md` and `notes.md`, and can read nothing else in your applications. The assay checks it as it checks any draft, with up to three tries, and only a draft that passes is built, as `Your_Name_Resume`: the file says nothing about which lean it took, since a recruiter may pass it on. The notes say what it leads with and the questions worth asking whoever wants it, since their answers are what a tailored version would need. A change under `profile/` while Claude writes stops the run and takes its draft back, as for the daily run. It takes turns with the daily run and **Tailor these now**, and isn't tied to any job, so it changes nothing on your pipeline, gaps or work search log. Pyrite doesn't send it anywhere: what you do with it is up to you.
+
+The folder's `generic.json` keeps the lean and the assay's last verdict, which Pyrite writes, never Claude. A resume or document changed after that verdict is listed as **Changed since it was checked**, so check it again with `pyrite check applications/generic/<folder>` before you send it.
+
 To build a document without the assay, run the builder yourself, and confirm a resume is two pages:
 
 ```bash

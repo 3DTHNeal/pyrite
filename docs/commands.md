@@ -60,7 +60,7 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 |---|---|
 | `init`, `where`, `doctor`, `seed` | [Setting up](setup.md) |
 | `demo`, `check` | [The README](../README.md) |
-| `import-resume`, `folder`, `finish` | [Writing the documents](documents.md) |
+| `import-resume`, `folder`, `finish`, `generic` | [Writing the documents](documents.md) |
 | `serve`, `open` | [The dashboard](dashboard.md) |
 | `stop`, `backup`, `restore` | [Looking after Pyrite](upkeep.md) |
 | `relocate` | [Moving for a job](dashboard.md#moving-for-a-job) |
