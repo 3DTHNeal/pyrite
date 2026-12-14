@@ -1311,8 +1311,7 @@ class RoleLines(unittest.TestCase):
 
     def test_the_new_readings_of_a_long_line_take_linear_time(self):
         # #398, #400, #401 and #402 read a few words around each title, employer and claim, so a 285,000-character line
-        # still costs a few seconds.
-        import time
+        # still costs a few seconds. Timed as a ratio, since a slow runner took 15 s at 285,000 characters.
         company, title = LETTER_ROLE
         units = ["Principal Robotics Software Engineer role, which I held and ",
                  "My VP of Engineering experience and my ",
@@ -1321,17 +1320,16 @@ class RoleLines(unittest.TestCase):
                  "I can't count how many field failures I reproduced and ",
                  "Who hasn't reproduced field failures and "]
         for unit in units:
-            line = unit * (285_000 // len(unit))
-            with self.subTest(unit):
-                start = time.monotonic()
+            def read(n: int, unit: str = unit) -> None:
+                line = unit * (n // len(unit))
                 checks.check_text(line, "answer", CFG, SOURCES, company, title, record=MASTER)
                 checks.check_text(RESUME + f"\n- {line}\n", "resume", CFG, SOURCES, company, title)
-                self.assertLess(time.monotonic() - start, 15)
+            with self.subTest(unit):
+                assert_linear(self, read, 36_000)
 
     def test_the_readings_of_this_round_take_linear_time_on_a_long_line(self):
         # #420, #422, #423 and #425 read a few words around each title, date, employer and claim, so a 285,000-character
-        # line still costs a few seconds.
-        import time
+        # line still costs a few seconds. Timed as a ratio, since a slow runner took 15 s at 285,000 characters.
         company, title = LETTER_ROLE
         units = ["Principal Robotics Software Engineer role. I have held that title and ",
                  "Senior Firmware Engineer role, which I held at Globex Automation and ",
@@ -1341,12 +1339,12 @@ class RoleLines(unittest.TestCase):
                  "It was at Globex Automation that On Globex's lab At globex, I was Senior Firmware Engineer ",
                  "On Globex On Globex's Big ", "It Was At A B C D E F G H I J K L M N O P Q R S T U V W X Y Z "]
         for unit in units:
-            line = unit * (285_000 // len(unit))
-            with self.subTest(unit):
-                start = time.monotonic()
+            def read(n: int, unit: str = unit) -> None:
+                line = unit * (n // len(unit))
                 checks.check_text(line, "answer", CFG, SOURCES, company, title, record=MASTER)
                 checks.check_text(RESUME + f"\n- {line}\n", "resume", CFG, SOURCES, company, title)
-                self.assertLess(time.monotonic() - start, 15)
+            with self.subTest(unit):
+                assert_linear(self, read, 36_000)
 
     # The employer as the subject before a relative clause, or before "had me as" (#401).
     EMPLOYER_BEFORE_CLAUSE = (
