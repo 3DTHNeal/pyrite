@@ -242,6 +242,11 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         if checks.unfixable(report):
             return False  # Not something a rewrite can fix, such as a failed build.
         feedback = "\n".join(f"- {error}" for error in report["errors"])
+        # A title warning doesn't block, but a rewrite is a chance to say whose the title is (adv-warnings).
+        unsure = checks.title_warnings(report)
+        if unsure:
+            feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
+                         "title the record holds, or say plainly whose it is:\n" + "\n".join(f"- {warning}" for warning in unsure))
     return False
 
 
@@ -249,13 +254,15 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
            say=lambda step: None) -> None:
     """One more pass over a draft that passed with warnings a rewrite can clear, such as a letter naming unapproved
     terms or a resume that copies the posting's skill terms. Unless that pass passes the assay, the passing draft goes
-    back: when it fails, when Claude does, when you move the job on meanwhile, and when anything else goes wrong."""
+    back: when it fails, when it adds a title warning the draft didn't have (adv-warnings), when Claude does, when you
+    move the job on meanwhile, and when anything else goes wrong."""
     asks = checks.polish_requests(report, letter=cfg["run"].get("cover_letters", True))
     if not asks or not _time_left(deadline):
         return
     files = [ROOT / path for path in tailor_files(folder, cfg)]
     kept = _keep(files)
     failure: Exception | None = None
+    added: set[str] = set()
     try:
         text = tailor_prompt(get_job(conn, job_id), folder, cfg, polish="\n".join(f"- {ask}" for ask in asks))
         say("clearing the assay's warnings")
@@ -263,7 +270,10 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
         _profile_unchanged(conn, job_id, profile, files, kept)
         if get_job(conn, job_id)["status"] == "ready":
             say("checking the cleared draft")
-            if finish_job(conn, cfg, job_id)["ok"]:
+            checked = finish_job(conn, cfg, job_id)
+            # A pass that only polishes adds no title to check: one it adds puts the passing draft back (adv-warnings).
+            added = set(checks.title_warnings(checked)) - set(checks.title_warnings(report)) if checked["ok"] else set()
+            if checked["ok"] and not added:
                 log_event(conn, job_id, "polished", "Passed the assay with warnings, so one more pass cleared what it could: " + "; ".join(asks)[:400])
                 conn.commit()
                 return
@@ -275,7 +285,8 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
     if get_job(conn, job_id)["status"] in ("ready", "needs_fix"):
         say("putting the passing draft back")
         finish_job(conn, cfg, job_id)
-        log_event(conn, job_id, "polished", "A pass to clear the assay's warnings failed it instead, so the draft that passed is back.")
+        log_event(conn, job_id, "polished", "A pass to clear the assay's warnings added a title to check, so the draft that passed is "
+                  "back." if added else "A pass to clear the assay's warnings failed it instead, so the draft that passed is back.")
     else:
         # A sent job's folder is a record of what went, which is the draft that passed, so nothing is rebuilt.
         log_event(conn, job_id, "polished", "You moved this job on during a pass to clear the assay's warnings, so the draft that passed is back as it was.")
@@ -304,11 +315,12 @@ def first_failure(errors: list[str]) -> str:
 
 
 def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str], first_reason: str,
-             not_judged: int = 0, not_written: list[str] | None = None, errors: list[str] | None = None) -> str:
+             not_judged: int = 0, not_written: list[str] | None = None, errors: list[str] | None = None,
+             unsure: list[str] | None = None) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `not_judged` is how many of the `unjudged` Claude failed on, and `not_written` the drafts it failed on, with
-    `errors` what it said each time."""
+    `errors` what it said each time. `unsure` are the ready drafts with a title warning to read before sending."""
     parts = []
     total = sum(judged.values())
     if total:
@@ -322,6 +334,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     if ready:
         parts.append(f"{_count(len(ready), 'resume is', 'resumes are')} ready: {', '.join(ready)}.")
         parts.append(f"Send {ready[0]} first." + (f" {first_reason}" if first_reason else ""))
+        if unsure:
+            parts.append(f"Before sending {', '.join(unsure)}, read the title the assay asks you to check under Worth a look.")
     if blocked:
         parts.append(f"Blocked by the assay: {', '.join(blocked)}.")
     if not_written:
@@ -397,6 +411,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     ready: list[str] = []
     blocked: list[str] = []
     not_written: list[str] = []
+    unsure: list[str] = []
     first_reason = ""
     for index, job in enumerate(drafts, start=1):
         if time.monotonic() > deadline:
@@ -416,11 +431,13 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         if done:
             first_reason = first_reason or (job["fit_reason"] if not ready else "")
             ready.append(name)
+            if checks.title_warnings(json.loads(get_job(conn, job["id"])["check_result"] or "{}")):
+                unsure.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             blocked.append(name)
 
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first_reason,
-                    not_judged, not_written, errors)
+                    not_judged, not_written, errors, unsure)
     conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (now(), text))
     conn.commit()
     if errors and not worked:

@@ -6632,6 +6632,17 @@ def polish_requests(report: dict[str, Any], letter: bool = True) -> list[str]:
     return asks
 
 
+# What a warning about a title or its employer says, so the daily run can tell the writer and the briefing of it, and
+# keep a pass that only polishes from adding one (adv-warnings).
+TITLE_WARNING_MARKERS = ("names a title your record doesn't hold", _MAY_DIFFER)
+
+
+def title_warnings(report: dict[str, Any]) -> list[str]:
+    """The warnings in a report about a title the record doesn't hold or an employer it may not, which don't block a
+    draft but are the writer's to read: they may say you held a title you didn't."""
+    return [warning for warning in report.get("warnings", []) if any(marker in warning for marker in TITLE_WARNING_MARKERS)]
+
+
 def reads_as_copied(overlap: dict[str, Any] | None) -> str:
     """A sentence saying the resume uses too many of the posting's skill terms, or "" when it doesn't."""
     overlap = overlap or {}
