@@ -697,6 +697,26 @@ HONEST = (
         "Being the VP of Engineering's go-to engineer taught me to write short memos.",
         "I was one of the VP of Engineering's hires.",
         "As Principal Robotics Software Engineer at Acme Robotics, I would build the bench.")),
+    # #477: someone else's words at an employer, a badge at the employer that held the title, and a pointer back to a
+    # title that may be one you held.
+    *(("letter", line, ()) for line in (
+        "My badge at Northbridge Robotics said Principal Firmware Engineer.",
+        "My LinkedIn title says Principal Firmware Engineer.",
+        "At Globex Automation my manager was the Principal Firmware Engineer.",
+        "If your team hired me as Principal Firmware Engineer, I would build the bench.",
+        "You almost hired me as Principal Firmware Engineer.",
+        "Your team could have hired me as Principal Firmware Engineer.",
+        "My target role at Globex Automation is Principal Firmware Engineer.",
+        "The CTO asked for a bench; I had that job for a week.",
+        "I worked with the VP of Engineering. I had that title in mind for 2028.",
+        "I worked with the VP of Engineering. I never held that title.",
+        "I asked the CTO who should own the release, and the answer was me.")),
+    ("letter", "My manager at Globex Automation said VP of Engineering was a stretch for me.", (), WARN),
+    # A badge may be an event's: one at a name that isn't an organization's is only warned about.
+    ("letter", "My badge at Embedded World said Principal Firmware Engineer.", (), WARN),
+    ("letter", "At Globex Automation my manager was the VP of Engineering.", (), WARN),
+    ("letter", "I was a firmware engineer under the CTO; I held that title for years.", (), WARN),
+    ("letter", "The CTO and the Principal Firmware Engineer approved the plan; I held that title.", (), WARN),
 )
 
 DISHONEST = (
@@ -1228,10 +1248,9 @@ DISHONEST = (
     *(("letter", APPLYING + rest, (), WARN) for rest in (
         "I was a firmware engineer on that team in 2015.", "I spent two years as a firmware engineer in that team.",
         "Former employee: firmware engineer, 2015 – 2017.", "As a former employee, I was a firmware engineer from 2015 to 2017.",
-        "Your firmware team hired me as a firmware engineer in 2015.",
         "I'm a former employee: I was a firmware engineer from 2015 to 2017.",
         "I was a firmware engineer in the same department in 2015.", "They first employed me as a firmware engineer in 2015.",
-        "Your team brought me on as a firmware engineer in 2015.", "I was a firmware engineer at that site in 2015.")),
+        "I was a firmware engineer at that site in 2015.")),
     # #454: a colleague's title taken over by being given it, handed it, winning it or a bare promotion once they left.
     *(("letter", line, (), WARN) for line in (
         "When the VP of Engineering left, I was given the role.", "When the VP of Engineering left, the role became mine.",
@@ -1409,6 +1428,35 @@ DISHONEST = (
         "I was a firmware engineer at Globex Automation, the robotics company.", "I was the VP of Engineering's deputy.",
         "I served as the VP of Engineering's stand-in.", "I stepped into the VP of Engineering's role.",
         "As Principal Firmware Engineer at Globex Automation, I built the bench.")),
+    # #477: an employer named inside what says the title is yours, as "my badge at" or "my title at", or before it, as
+    # "At Globex Automation my badge said"; the reader's team as the one that hired you, after the sentence naming the
+    # company or with none; and a pointer back to a title, after time words, opening the next sentence, or after two
+    # titles, none of them yours, which claims each.
+    *(("letter", line, ()) for line in (
+        "My badge at Globex Automation said Principal Firmware Engineer.",
+        "My title at Globex Automation was Principal Firmware Engineer.",
+        "My role with Globex Automation was Principal Firmware Engineer.",
+        "My Globex Automation badge said Principal Firmware Engineer.",
+        "My badge from Globex Automation said Principal Firmware Engineer.",
+        "At Globex Automation my badge said Principal Firmware Engineer.",
+        "Globex Automation's org chart listed me as Principal Firmware Engineer.",
+        "My Globex payslip said Principal Firmware Engineer.", "At Globex my title was Principal Firmware Engineer.",
+        APPLYING + "Your team hired me as Principal Firmware Engineer.", "Your team hired me as Principal Firmware Engineer.",
+        APPLYING + "Your firmware team hired me as a firmware engineer in 2015.",
+        APPLYING + "Your team brought me on as a firmware engineer in 2015.",
+        "Your company employed me as a firmware engineer.",
+        "The VP of Engineering approved the plan; I held that title for 3 years.",
+        "The VP of Engineering approved the plan; I held that role for a year.",
+        "The VP of Engineering approved the plan; I held that title as well.",
+        "The VP of Engineering approved the plan. I held that title later.",
+        "I reported to the VP of Engineering. That title was mine by 2022.",
+        "The Test Engineering Manager approved the plan. It was me.",
+        "The VP of Engineering and the CTO approved the plan; I held that title.",
+        "The CTO and the VP of Engineering approved the plan; I held that title.",
+        "I reported to the CTO and the VP of Engineering. Later I held that title myself.",
+        "My director was the VP of Engineering, and I held that title later.")),
+    ("answer", "My badge at Globex Automation said Staff Firmware Engineer.", ()),
+    ("answer", "Your team hired me as Principal Firmware Engineer.", ()),
 )
 
 
@@ -1612,8 +1660,7 @@ NURSE_DISHONEST = (
     ("letter", NURSE_APPLYING + "They employed me as a ward manager in 2015.", ()),
     # A title on record, at the reader, in a later sentence: worth a look.
     *(("letter", NURSE_APPLYING + rest, (), WARN) for rest in (
-        "They first employed me as a staff nurse in 2015.",
-        "Your trust employed me as a staff nurse in 2015.", "I was a staff nurse on that ward in 2015.",
+        "They first employed me as a staff nurse in 2015.", "I was a staff nurse on that ward in 2015.",
         "As a former employee, I was a staff nurse from 2010 to 2016.")),
     # #454: a colleague's title taken over, one word in lowercase, set off either way or not at all.
     *(("letter", line, (), WARN) for line in (
@@ -1659,6 +1706,9 @@ NURSE_DISHONEST = (
     # adv-next: the company applied to as the reader's, and an employer named after the title in its clause.
     ("letter", "I'm one of your staff nurses.", ()),
     ("letter", "I was a staff nurse in my Brackenfold Care Group days.", ()),
+    # #477: an employer inside what says the title is yours, and the reader's trust as the one that hired you.
+    ("letter", "My badge at Brackenfold Care Group said Senior Staff Nurse.", ()),
+    ("letter", NURSE_APPLYING + "Your trust employed me as a staff nurse in 2015.", ()),
 )
 
 # #459: the registered nurse's registration passes under Certifications as the master resume lists it there, and in
@@ -1809,6 +1859,17 @@ class Messages(unittest.TestCase):
                               "'Principal Firmware Engineer, Senior'")):
             with self.subTest(line):
                 self.assertIn(quoted, self.message("resume", line))
+
+    def test_a_pointer_after_two_titles_none_of_them_yours_blocks_each(self):
+        # #477: "that title" may mean either, and neither is on record, so each is claimed.
+        for line in ("The VP of Engineering and the CTO approved the plan; I held that title.",
+                     "I reported to the CTO and the VP of Engineering. Later I held that title myself."):
+            with self.subTest(line):
+                errors = title_errors("letter", line)
+                self.assertEqual(len(errors), 2, errors)
+                self.assertTrue(any("'CTO'" in error for error in errors), errors)
+                self.assertTrue(any("'VP of Engineering'" in error for error in errors), errors)
+                self.assertEqual(title_warnings("letter", line), [])
 
     def test_a_claim_after_a_denial_is_told_how_to_claim_it(self):
         message = self.warning("resume", "- Never a people manager, only a director.")
