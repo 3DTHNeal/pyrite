@@ -668,7 +668,15 @@ HONEST = (
         "I reported to the VP of Engineering; I never held that title.",
         "The VP of Engineering approved the plan; I replaced the old rota.",
         "I mentored the Test Engineering Manager; it was me she thanked.",
-        "I applied for a Data Engineer job posting last year.")),
+        "I applied for a Data Engineer job posting last year.",
+        # Found in review: the reader's company named after a title only as what you'd like, admire or saw, and a job
+        # after "a", which is one of its kind.
+        "I'm a firmware engineer ready for your team's challenges.", "I'm a firmware engineer with a passion for your company's robots.",
+        "I'm a firmware engineer interested in your team.", "Inspired by what I saw at your company, I became a firmware engineer.",
+        "I'm a firmware engineer who admires your team.", "I'm a firmware engineer, and I've followed your company for years.",
+        "I saw a Test Engineering Manager job at Globex Automation.",
+        "The VP of Engineering approved the plan, and it was me who presented it.",
+        "The VP of Engineering signed off; that was me checking in.", "I was the VP of Engineering's equal.")),
     *(("letter", line, (), WARN) for line in (
         "The VP of Engineering was hired, and it was me who trained her.",
         "The VP of Engineering asked for a volunteer; it was me.",
@@ -1387,7 +1395,9 @@ DISHONEST = (
         "The VP of Engineering and the CTO approved the plan; I held that title.",
         "I'm one of your firmware engineers.", "I'm already one of your firmware engineers.",
         "I work for you as a firmware engineer.", "I'm a firmware engineer on your team.",
-        "I was Principal Firmware Engineer in my Globex Automation days.")),
+        "I was Principal Firmware Engineer in my Globex Automation days.", "I was a firmware engineer for you in 2015.",
+        "At your Madison plant, I was a firmware engineer.", "I reported to the CTO; I held that title later.",
+        "As Principal Robotics Software Engineer at Globex Automation, I would review every design.")),
     *(("letter", line, (), WARN) for line in (
         "I was Principal Firmware Engineer. That was at Globex Automation.",
         "I was Principal Firmware Engineer; this was at Globex Automation.")),

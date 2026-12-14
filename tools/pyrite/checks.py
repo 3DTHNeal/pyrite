@@ -1589,13 +1589,14 @@ def _verb_like(word: str) -> bool:
     return len(word) > 4 and word.endswith("ed") and word not in ED_WORDS
 
 
-def _thing_follows(following: list[str]) -> bool:
+def _thing_follows(following: list[str], lead: str = "") -> bool:
     """Whether the words after a role noun make it name a kind of thing, as COMPOUND_FOLLOWERS do: "developer tools",
-    "the Battery Manager module". "Job" does only before another noun, so "the Test Engineering Manager job went to me"
-    and "took the Test Engineering Manager job." name the title, while "a Data Engineer job posting" doesn't (adv-next)."""
+    "the Battery Manager module". "Job" does unless "the" or "my" comes before the title, `lead`, and no other noun
+    after it, so "the Test Engineering Manager job went to me" and "took the Test Engineering Manager job." name the
+    title, while "a Test Engineering Manager job" and "the Data Engineer job posting" don't (adv-next)."""
     if not following or _bare(following[0]) not in COMPOUND_FOLLOWERS:
         return False
-    if _bare(following[0]) != "job":
+    if _bare(following[0]) != "job" or _bare(lead) not in ("the", "my", "that", "this", "her", "his", "their"):
         return True
     if _ends_phrase(following[0]) or len(following) == 1:
         return False
@@ -1924,7 +1925,7 @@ def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], 
             continue  # "senior nurse" of "the senior nurse practitioner": the title the next word heads (#403).
         if end - begin == 1 and not _single_title(raw, i):
             continue
-        if (not _ends_phrase(raw[end - 1]) and end < count and _thing_follows(raw[end:end + 2])
+        if (not _ends_phrase(raw[end - 1]) and end < count and _thing_follows(raw[end:end + 2], raw[begin - 1] if begin else "")
                 and not _bare(raw[end - 1]).endswith("'s")):
             continue  # "developer tools", "Battery Manager module"
         if (not _ends_phrase(raw[end - 1]) and end + 1 < count and not _ends_phrase(raw[end])
@@ -2046,7 +2047,8 @@ def _spans(words: _Words) -> list[Span]:
             continue
         title = parts[:size]
         end = title[-1][1] + len(title[-1][0])
-        if _thing_follows(text[end:end + 40].split()[:2]) and not _bare(title[-1][0]).endswith("'s"):
+        if _thing_follows(text[end:end + 40].split()[:2], (words.before(title[0][1]) or [""])[-1]) and not _bare(
+                title[-1][0]).endswith("'s"):
             continue  # "the Battery Manager module"
         keys = [_title_word(word) for word, _ in title]
         written = [word for word, _ in title]  # once, not once a word: a run of thousands of capitals (#432)
@@ -2078,7 +2080,7 @@ def _spans(words: _Words) -> list[Span]:
         title = pieces[:noun + 1 + _level_after([word for word, _ in pieces], noun)]
         end = title[-1][1] + len(re.sub(r"[^\w'’+]+$", "", title[-1][0]))
         following = text[end:end + 40].split()
-        if (following and not _ends_phrase(title[-1][0]) and _thing_follows(following[:2])
+        if (following and not _ends_phrase(title[-1][0]) and _thing_follows(following[:2], (before or [""])[-1])
                 and not _bare(title[-1][0]).endswith("'s")):
             continue
         add([word for word, _ in title], title[0][1], end, noun)
@@ -4888,12 +4890,15 @@ THAT_WAS_AT = re.compile(rf"[^.;!?]{{0,{AFTER_CHARS}}}?[.;!?][\"'”’)]*\s+(?i
                          rf"(?:(?i:all|also|still)\s+)?(?i:at|with|for)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
 # Or the company applied to, unnamed, as the reader's in the title's clause: "I work for you as ...", "... on your
 # team", "you hired me as" (adv-next).
-YOURS = re.compile(
-    r"\b(?:for|under)\s+you\b(?!\s+(?:to|and)\b)|\breported\s+(?:directly\s+)?to\s+you\b"
-    r"|\b(?:on|in|within|at|for|with|into|joined)\s+(?:(?:one|some|each|all|two|three|several|many)\s+of\s+)?your\s+"
-    r"(?:[\w-]+\s+)?(?:team|teams|company|firm|organi[sz]ation|group|department|lab|trust|hospital|practice|wards?|sites?|"
-    r"offices?|plants?|clinics?|business|divisions?|units?|staff|ranks|payroll|crew|squad)\b"
-    r"|\byou\s+(?:(?-i:[a-z]+)\s+){0,2}?(?:hired|employed|recruited|promoted|appointed|onboarded|retained)\s+me\b", re.I)
+_YOUR_UNIT = (r"(?:on|in|within|at)\s+(?:(?:one|some|each|all|two|three|several|many)\s+of\s+)?your\s+(?:[\w-]+\s+)?"
+              r"(?:team|teams|company|firm|organi[sz]ation|group|department|lab|trust|hospital|practice|wards?|sites?|"
+              r"offices?|plants?|clinics?|business|divisions?|units?|staff|ranks|payroll|crew|squad)\b")
+# Before the title: "I worked for you as", "I reported to you as", "You hired me as", "At your Madison plant, I was".
+YOURS = re.compile(r"\b(?:for|under)\s+you\s+as\b|\breported\s+(?:directly\s+)?to\s+you\s+as\b"
+                   r"|\byou\s+(?:(?-i:[a-z]+)\s+){0,2}?(?:hired|employed|recruited|promoted|appointed|onboarded|retained)\s+me\b"
+                   rf"|(?:^|[.;!?]\s+)\W*{_YOUR_UNIT}", re.I)
+# Right after it: "... on your team", "... for you in 2015" (adv-next).
+YOURS_AFTER = re.compile(rf"\s+(?:{_YOUR_UNIT}|(?:for|under)\s+you\b(?!\s+(?:to|and)\b))", re.I)
 # A title set off after a name, which makes it a person's: "for Dana Lee, the VP of Engineering" (adv-honest).
 # Role nouns that describe a firm as well: "Madison Firmware, the leader in robot firmware".
 FIRM_ROLES = {"leader", "leaders", "pioneer", "pioneers", "partner", "partners", "provider", "providers", "maker", "makers",
@@ -5276,7 +5281,7 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
             opening = max(text.rfind(". ", reach, start), text.rfind("; ", reach, start), reach)
             yours = (YOUR_TITLE.search(text, max(opening, start - 40), start) or YOURS.search(text, opening, start)
                      or OF_YOURS.match(text, end))
-            yours_after = YOURS.search(clause) if yours is None else None
+            yours_after = YOURS_AFTER.match(clause) if yours is None else None
             closing = re.search(r"[.!?;](?:\s|$)", text[end:end + AFTER_CHARS])
             wished = WISHED_CLAUSE.search(text, opening, end + (closing.start() if closing else AFTER_CHARS))
             if (yours or yours_after) and not wished:
