@@ -393,7 +393,9 @@ class Filtering(unittest.TestCase):
                 self.assertEqual(score.classify_location(place, "remote", cfg), "remote")
         # Every place abroad is still out, however they're joined, and a slash inside one place splits nothing.
         for place in ("Remote (Hamburg, DE or Berlin, DE)", "Remote - Hamburg, DE / Kochi, IN", "Remote in Germany or Austria",
-                      "Remote - Toronto/ON", "Remote - CA or NY", "Remote - CA / NY"):
+                      "Remote - Toronto/ON", "Remote - CA or NY", "Remote - CA / NY",
+                      # A place the lists don't know is no US place, so it doesn't keep the job.
+                      "Remote - Toronto or Vancouver", "Remote in EU or UK", "Remote - Mexico City or Bogota"):
             with self.subTest(place):
                 self.assertEqual(score.classify_location(place, "remote", cfg), "out")
         # A job abroad stays dropped for an industry kept anywhere, and one that lists a US city too doesn't.

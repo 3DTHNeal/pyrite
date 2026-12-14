@@ -482,10 +482,11 @@ def title_patterns(track: dict[str, Any]) -> list[str]:
     return list(track.get("title", [])) + [plain_pattern(words) for words in _plain(track.get("titles"))]
 
 
-# Where one place a posting lists ends and the next begins: "|", ";", " or ", or a slash with spaces round it, as in
-# "Chicago, IL or Hamburg, DE" and "Austin, TX / Hamburg, DE". Not "and", which is in names such as "Trinidad and
-# Tobago", nor a slash with no spaces, as in "Toronto/ON".
-_PLACE_SPLIT = re.compile(r"[|;]|\s+or\s+|\s+/\s+", re.I)
+# Where one place ends and the next begins inside a place a posting lists between "|" or ";": " or ", or a slash with
+# spaces round it, as in "Chicago, IL or Hamburg, DE" and "Austin, TX / Hamburg, DE". Not "and", which is in names such
+# as "Trinidad and Tobago", nor a slash with no spaces, as in "Toronto/ON".
+_PLACE_SPLIT = re.compile(r"\s+or\s+|\s+/\s+", re.I)
+_US_STATE = re.compile(rf"(?<![A-Za-z]){_STATE}")
 
 
 def _foreign(text: str) -> bool:
@@ -504,9 +505,12 @@ def _foreign(text: str) -> bool:
 
 
 def _all_foreign(text: str) -> bool:
-    """Whether every place a posting lists is outside the US (_foreign), split as _PLACE_SPLIT splits them."""
-    places = [place for place in _PLACE_SPLIT.split(text) if REMOTE.sub("", place).strip(" -–,:()/")]
-    return bool(places) and all(_foreign(place) for place in places)
+    """Whether a place a posting lists is outside the US (_foreign). One that lists more, joined by "or" or a slash
+    (_PLACE_SPLIT), is open from the US when one of them names a US state and isn't abroad, as "Chicago, IL" in "Hamburg,
+    Germany or Chicago, IL". One the lists don't know, as Vancouver in "Toronto or Vancouver", leaves it abroad."""
+    if not _foreign(text):
+        return False
+    return not any(_US_STATE.search(part) and not _foreign(part) for part in _PLACE_SPLIT.split(text))
 
 
 def _open_from_home(place: str, home_state: str | None) -> bool:
@@ -677,8 +681,8 @@ def _abroad(location: str, loc_cfg: dict[str, Any]) -> bool:
     home, elsewhere = loc_cfg.get("remote_home"), loc_cfg.get("remote_elsewhere")
     if home is not None or elsewhere is not None:
         return not _any(home or [], location) and _any(elsewhere or [], location)
-    places = [place for place in _PLACE_SPLIT.split(location) if place.strip()]
-    return bool(places) and all(_foreign(place) for place in places)
+    places = [place for place in re.split(r"[|;]", location) if place.strip()]
+    return bool(places) and all(_all_foreign(place) for place in places)
 
 
 def kept_anywhere(company: str, title: str, location: str, cfg: dict[str, Any], description: str = "",
