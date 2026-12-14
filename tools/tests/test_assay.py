@@ -133,7 +133,17 @@ class FactChecker(unittest.TestCase):
 
     def test_changed_contact_line_blocked(self):
         errors = resume_errors(RESUME.replace("(555) 010-0142", "(555) 123-4567"))
-        self.assertIn("Resume contact line doesn't match the approved one.", errors)
+        self.assertTrue(errors[0].startswith("Resume contact line doesn't match the approved one."), errors)
+        # Said once, with what it reads and what would fix it, and not again as links that aren't yours and numbers
+        # missing from the fact bank, which the line from before a change in Name and contact holds (#429).
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("'@ Madison, WI · (555) 123-4567 · alex.rivera@example.com · linkedin.com/in/alex-rivera-example'", errors[0])
+        self.assertIn("'@ Madison, WI · (555) 010-0142 ·", errors[0])
+        self.assertIn(checks.ELSEWHERE, errors[0])
+        # Only that one line is let off: another line with a link of someone else's is blocked as ever.
+        errors = resume_errors(RESUME.replace("(555) 010-0142", "(555) 123-4567") + "\n@ evil-site.com\n- Cut costs 93%.\n")
+        self.assertTrue(any("evil-site.com" in error for error in errors), errors)
+        self.assertTrue(any("93" in error for error in errors), errors)
         # A contact line that's gone is blocked too, though nothing on the page is left to check in its place.
         lines = RESUME.splitlines()
         contact = next(line for line in lines if line.startswith("@ "))

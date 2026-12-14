@@ -1,6 +1,7 @@
 """Name and contact: the name and contact line, everywhere they appear."""
 import re
 import sqlite3
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -123,16 +124,22 @@ def _basics(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) -
                          f"or sign off as “{old_name}”: {', '.join(stale[:5])}{' and more' if len(stale) > 5 else ''}. The "
                          f"fact check holds each to “{name}”, and Check again doesn't change your drafts, so change the "
                          "“# ” line, and a letter's sign-off, with Edit on the job, or Draft again.")
+    if contact != old_contact:
+        stale, had = _with_other_contact(contact)
+        if stale:
+            which = f"still have “@ {old_contact}”" if had == {f"@ {old_contact}"} else f"have a contact line other than “@ {contact}”"
+            notes.append(f"{len(stale)} draft{'s' if len(stale) != 1 else ''} you haven't sent {which}: "
+                         f"{', '.join(stale[:5])}{' and more' if len(stale) > 5 else ''}. The fact check holds each to the "
+                         "new one, and Check again doesn't change your drafts, so change the “@ ” line with Edit on the "
+                         "job, or Draft again.")
     count = (name != old_name) + (contact != old_contact) + (paper != (old_paper or "letter")) + added
     return Draft(out, count, notes, {"name": name, "contact": contact, "paper": paper})
 
 
-def _with_old_name(old_name: str, name: str) -> list[str]:
-    """The drafts you haven't sent that open with "# old_name" or whose letter signs off with it, by job, as in "Lumen
-    Grove: Senior Data Engineer", or by folder for one no job has. A sent draft is a record of what went, so it's left
-    out."""
+def _unsent_drafts() -> Iterator[tuple[Path, dict[str, str]]]:
+    """Each application folder you haven't sent from, with the text of its resume and letter. A sent draft is a record
+    of what went, so it's left out."""
     apps = store.ROOT / "applications"
-    found = []
     for folder in sorted(apps.iterdir()) if apps.is_dir() else []:
         if not folder.is_dir() or store.sent_copies(folder):
             continue
@@ -142,11 +149,31 @@ def _with_old_name(old_name: str, name: str) -> list[str]:
                 rows[draft] = (folder / draft).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
+        yield folder, rows
+
+
+def _with_old_name(old_name: str, name: str) -> list[str]:
+    """The drafts you haven't sent that open with "# old_name" or whose letter signs off with it, by job, as in "Lumen
+    Grove: Senior Data Engineer", or by folder for one no job has."""
+    found = []
+    for folder, rows in _unsent_drafts():
         opens = any(row.strip() == f"# {old_name}" for text in rows.values() for row in text.splitlines())
         signed = signature(rows.get("cover-letter.md", ""))
         if opens or (signed is not None and signs_as(signed, old_name) and not signs_as(signed, name)):
             found.append(folder)
     return [label for label in _job_names(found).values()]
+
+
+def _with_other_contact(contact: str) -> tuple[list[str], set[str]]:
+    """The drafts you haven't sent whose contact line isn't "@ contact", by job as _with_old_name names them, and the
+    contact lines they have instead (#429)."""
+    found, lines = [], set()
+    for folder, rows in _unsent_drafts():
+        had = {row.strip() for text in rows.values() for row in text.splitlines() if row.startswith("@ ")}
+        if had - {f"@ {contact}"}:
+            found.append(folder)
+            lines |= had - {f"@ {contact}"}
+    return list(_job_names(found).values()), lines
 
 
 def _job_names(folders: list[Path]) -> dict[Path, str]:

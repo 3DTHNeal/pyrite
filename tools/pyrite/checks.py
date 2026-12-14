@@ -1025,6 +1025,16 @@ def _sentences(line: str) -> list[str]:
     return parts
 
 
+def contact_error(label: str, drafted: str | None, approved: str) -> str:
+    """A draft whose contact line isn't the approved one: what it reads, and how to fix one from before a change in Name
+    and contact, which no rebuild changes (#429)."""
+    said = f"{label} contact line doesn't match the approved one."
+    if not drafted:
+        return said
+    return (f"{said} It reads {drafted[:160]!r}: if that's your contact line from before you changed it, change it to "
+            f"{approved[:160]!r}{ELSEWHERE}.")
+
+
 def binding_errors(text: str, label: str, facts: str, contact_line: str | None, set_aside_text: Callable[[str], str]) -> list[str]:
     """Each number a sentence uses that no fact it cites holds (#210). Only once the fact bank gives its facts ids:
     until then, as before, a number anywhere in your sources approves it anywhere. Headings, the contact line and
@@ -1121,9 +1131,13 @@ def check_text(
     if contact_line is None:
         contact_line = next((row for row in sources.splitlines() if row.startswith("@ ")), None)
     contact_line = matchable(contact_line).strip() if contact_line else None
+    # The draft's own contact line when it isn't the approved one, most often the one from before a change in Name and
+    # contact. It's blocked for that alone, rather than again for the links and numbers it holds, which were yours (#429).
+    drafted_contact = None
     if kind != "answer":
         if contact_line and contact_line not in lines:
-            errors.append(f"{label} contact line doesn't match the approved one.")
+            drafted_contact = next((line for line in lines if line.startswith("@ ")), None)
+            errors.append(contact_error(label, drafted_contact, contact_line))
         name_line = f"# {cfg['candidate']['name']}"
         if not any(line == matchable(name_line).strip() for line in lines):
             # Most often the name from before a change in Name and contact, which no rebuild changes (#364).
@@ -1137,12 +1151,14 @@ def check_text(
         if signed_wrong:
             errors.append(signed_wrong)
 
-    # Only the approved contact line itself is exempt from what follows. Any other line is checked, whatever it starts with.
-    body = "\n".join(line for line in text.splitlines() if line.strip() != contact_line)
+    # Only the approved contact line itself is exempt from what follows, or the draft's own in its place, blocked above.
+    # Any other line is checked, whatever it starts with.
+    exempt = {line for line in (contact_line, drafted_contact) if line}
+    body = "\n".join(line for line in text.splitlines() if line.strip() not in exempt)
     # And the lines you confirmed as honest, from the title and role checks, each left as a blank row (#417). Nothing
     # else reads this: every other check reads the body.
     claimed_text = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(text.split("\n")))
-    claimed = "\n".join(line for line in claimed_text.splitlines() if line.strip() != contact_line)
+    claimed = "\n".join(line for line in claimed_text.splitlines() if line.strip() not in exempt)
     # The role is the one thing that's meant to change. The company is too, but only where a letter greets and closes:
     # named anywhere else it can read as experience ("Built data pipelines on Acme"), so a resume names it only as the
     # sources do, and a letter is warned.
@@ -1170,7 +1186,7 @@ def check_text(
 
     own = own_links(sources)
     for line in lines:
-        if line == contact_line:
+        if line in exempt:
             continue
         if link(line, own):
             errors.append(f"{label} contains a link or domain that isn't yours: {line[:120]!r}")
@@ -1200,6 +1216,9 @@ def check_text(
     # claim and its number (#284). It may use only what the line under "Unsupported" it denies holds (#326).
     denied = [(span, set_aside_text(span, denials=False)) for span in dict.fromkeys(disclaimed)]
     # A line you confirmed is held to its citations as any other is: a confirmation covers its title, not its numbers.
+    if drafted_contact:
+        # The draft's own contact line, blocked above, isn't held to citations either.
+        cited_text = "\n".join(row for row in cited_text.split("\n") if without_citations(row).strip() != drafted_contact)
     errors += binding_errors(cited_text, label,
                              fact_bank(cfg) if facts is None else confirmations.without(facts), contact_line, set_aside_text)
 
@@ -5851,7 +5870,8 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the title.
     A line that names anything under "Do not use" or "Unsupported", holds what a confirmation never covers, such as a
     link, a placeholder or hidden characters, or is only a title, is listed with the reason and never offered, and so
-    is every line past the first CONFIRMABLE_LINES, and every line while facts.md isn't an approved source."""
+    is every line while facts.md isn't an approved source, and every line that could be offered past the first
+    CONFIRMABLE_LINES that are."""
     guard = cfg["guard"]
     blocked = [pattern for pattern, _where in blocked_patterns(cfg)]
     own = own_links(sources)
@@ -5898,23 +5918,27 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         rest_claims, left = judged(name, text, every)
         rest = set(rest_claims)
         listed = []
-        for index, (line_key, number) in enumerate(candidates.items()):
+        offered = 0
+        for line_key, number in candidates.items():
             row = rows[number - 1]
-            if index >= CONFIRMABLE_LINES:
-                listed.append(entry(number, row, [], [], (
-                    f"A title or role finding points at this line too, and only the first {CONFIRMABLE_LINES} such lines "
-                    "are offered at once. Confirm the ones above that are true, then Check again, or rewrite the draft: "
-                    "this many usually means it needs it.")))
-                continue
+            # Each line is checked on its own, past the first CONFIRMABLE_LINES too, so one the check doesn't block
+            # isn't listed, and one that can't be confirmed says why rather than only that there are many (#434).
             own_findings = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
             if not own_findings:
+                continue
+            refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
+                None if readable else NOT_A_SOURCE)
+            if not refused and offered >= CONFIRMABLE_LINES:
+                listed.append(entry(number, row, own_findings, [], (
+                    f"It's blocked for a title or a role, and only the first {CONFIRMABLE_LINES} such lines are offered "
+                    "at once. Confirm the ones above that are true, then Check again, or rewrite the draft: this many "
+                    "usually means it needs it.")))
                 continue
             # What goes on blocking it once confirmed, such as a number, a term or a citation: what's left with it
             # confirmed that isn't there without the line at all.
             gone = set(judged(name, "\n".join("" if at == number - 1 else other for at, other in enumerate(rows)), every)[1])
             still = [error for error in left if error not in gone]
-            refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
-                None if readable else NOT_A_SOURCE)
+            offered += not refused
             listed.append(entry(number, row, own_findings, still, refused))
         if listed:
             found[name] = listed
@@ -5966,6 +5990,38 @@ def old_names(folder: Path, cfg: dict[str, Any], company: str) -> list[Path]:
 # Where finish puts a document it built under an older name, when it builds the new one. Pyrite never deletes your
 # documents unasked, so the old one is kept, out of the way of the pass.
 SUPERSEDED_FOLDER = "superseded"
+
+
+def approved_contact(cfg: dict[str, Any]) -> str | None:
+    """The contact line the fact check holds every draft to, as it reads it: the first "@ " line in the approved sources,
+    in the order search.toml lists them."""
+    for rel in cfg["guard"]["approved_sources"]:
+        try:
+            text = source_body(rel, _decode((ROOT / rel).read_bytes()))
+        except (OSError, UnicodeDecodeError):
+            continue
+        line = next((row for row in text.splitlines() if row.startswith("@ ")), None)
+        if line is not None:
+            return matchable(line).strip()
+    return None
+
+
+def stale_contacts(folder: Path, cfg: dict[str, Any]) -> dict[str, str]:
+    """The drafts in a folder whose contact line isn't the approved one, each with the line it has: after a change in
+    Name and contact, a draft keeps the old one, and nothing but an edit or a new draft changes it (#429)."""
+    approved = approved_contact(cfg)
+    if approved is None:
+        return {}
+    found: dict[str, str] = {}
+    for draft in ("resume.md", "cover-letter.md"):
+        try:
+            rows = [matchable(row).strip() for row in (folder / draft).read_text(encoding="utf-8").splitlines()]
+        except (OSError, UnicodeDecodeError):
+            continue
+        had = next((row for row in rows if row.startswith("@ ")), None)
+        if approved not in rows and had:
+            found[draft] = had
+    return found
 
 
 def stale_names(folder: Path, cfg: dict[str, Any]) -> dict[str, str]:

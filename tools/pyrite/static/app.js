@@ -2350,24 +2350,40 @@ const RUN_QUESTIONS = {
 
 // A writing run stops when something under profile/ changes while Claude writes. When the change was yours, these say
 // so: that one warning clears and the job's timeline keeps that you said it. Again also starts the same kind of run.
+// A line under Confirmed lines the dashboard didn't write needs the code first (#434): its prompt is kept here, by the
+// run it's for, so the status line drawing itself again doesn't lose what you typed.
+let acceptPrompt = null;
 function profileChangeAnswers(kind, task, tasks) {
   const writing = ["claude", "tailor"].find((other) => tasks[other] && tasks[other].state === "running");
   const why = state.demo ? DEMO_NO_RUNS : notReady(kind)
     || (writing ? `${RUNS[writing].name} is going, and both write drafts, so this waits for it.` : "");
-  return h("span", { class: "row run-answers" },
-    h("button", { class: "btn small", type: "button", title: "Clear this warning. The job's timeline keeps that you said so.",
+  const asking = acceptPrompt && acceptPrompt.id === task.id;
+  const answers = h("span", { class: "row run-answers" },
+    h("button", { class: "btn small", type: "button", disabled: asking, title: "Clear this warning. The job's timeline keeps that you said so.",
       onclick: () => acceptProfileChange(kind, task, false) }, "I made this change"),
-    h("button", { class: "btn small", type: "button", disabled: Boolean(why),
+    h("button", { class: "btn small", type: "button", disabled: asking || Boolean(why),
       title: why || "Clear this warning and start the run again. Uses your Claude plan.",
       onclick: () => acceptProfileChange(kind, task, true) }, kind === "tailor" ? "I made it, tailor again" : "I made it, run Claude again"));
+  return asking ? h("span", { class: "stack" }, answers, acceptPrompt.el) : answers;
 }
 
 async function acceptProfileChange(kind, task, retry) {
   if (retry && !window.confirm(RUN_QUESTIONS[kind])) return;
   runError = "";
+  const send = async (requestId, code) => {
+    await api("/api/run/accept", { id: task.id, retry, request_id: requestId, code });
+    acceptPrompt = null;
+  };
   try {
-    await api("/api/run/accept", { id: task.id, retry });
+    await send(null, null);
   } catch (err) {
+    if (err.status === 428) {
+      const prompt = codePrompt(err.data, async (requestId, code) => { await send(requestId, code); await refresh(); },
+        () => { acceptPrompt = null; renderRuns(); });
+      acceptPrompt = { id: task.id, el: prompt };
+      renderRuns();
+      return;
+    }
     runError = err.message;
   }
   await refresh();

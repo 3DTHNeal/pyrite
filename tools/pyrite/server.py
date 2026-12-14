@@ -78,7 +78,7 @@ from . import (
 )
 from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
-from .pipeline import finish_job, tailor_line
+from .pipeline import build_trouble, finish_job, tailor_line
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
     ACTIVE,
@@ -236,6 +236,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["stale_name"] = checks.stale_names(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
     # And a letter signed with it, which the desk names too, or changing only the "# " line still fails (#409).
     job["stale_sign_off"] = _stale_sign_off(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
+    # And a contact line from before a change, which Check again can't pass for the same reason (#429).
+    job["stale_contact"] = checks.stale_contacts(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
     # Once sent, the documents are a record, not a draft: nothing rebuilds or refreshes them.
     job["frozen"] = bool(job["applied_at"])
     if job["frozen"]:
@@ -468,9 +470,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         first = f"Check first: {label}{'' if label[-1:] in '.?!…' else '.'}" if label else ""
         if job["changed_since_check"]:
             # Not ready to send: the pass no longer covers what's on file.
-            if job.get("stale_name") or job.get("stale_sign_off"):
-                # Checking again can't pass a draft that keeps your old name, and a failed check uses a try (#383, #409).
-                old = "It still has your name from before you changed it, which Check again doesn't change, so change it with Edit on the job, or Draft again."
+            named, reached = bool(job.get("stale_name") or job.get("stale_sign_off")), bool(job.get("stale_contact"))
+            if named or reached:
+                # Checking again can't pass a draft that keeps your old name or contact line, and a failed check uses a
+                # try (#383, #409, #429).
+                what = " and ".join(part for part, kept in (("name", named), ("contact line", reached)) if kept)
+                old = (f"It still has your {what} from before you changed it, which Check again doesn't change, "
+                       "so change it with Edit on the job, or Draft again.")
                 orders.append({"rank": 1 if soon(job) else 2, "kind": "Check again", "job_id": job["id"],
                                "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), old, first),
                                "detail": joined(_deadline_text(job), old, first)})
@@ -647,6 +653,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     for job in jobs:
         job["queue_place"] = place.get(job["id"])
         job["queue_skip"] = left.get(job["id"])
+        # Whether a failed build was the converter's doing, so Being tailored doesn't send you to edit the draft.
+        job["build_trouble"] = build_trouble(job)
 
     applied =[j for j in jobs if j["applied_at"]]
     heard = [j for j in applied if j["response_at"]]
@@ -1528,7 +1536,13 @@ class Handler(BaseHTTPRequestHandler):
                 task_id = body.get("id")
                 if not isinstance(task_id, int) or isinstance(task_id, bool):
                     raise ValueError("Say which run's warning to clear.")
-                kind = tasks.accept_profile_change(conn, task_id)
+                try:
+                    kind = tasks.accept_profile_change(conn, task_id, body.get("request_id"), body.get("code"))
+                except confirm.CodeNeeded as err:
+                    # A line under Confirmed lines the dashboard didn't write: the page asks for the code (#434).
+                    return self._json(err.payload, 428)
+                except confirm.CodeError as err:
+                    return self._json({"error": str(err), "code_failed": True}, 403)
                 if body.get("retry") is True:
                     tasks.start(conn, kind)
                     return self._json({"ok": True, "started": kind}, 202)
