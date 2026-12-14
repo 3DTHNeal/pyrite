@@ -444,6 +444,11 @@ HONEST = (
     ("letter", "Test engineers across the company use the bench.", ()),
     ("letter", "I volunteered as a firefighter for two years.", ()),
     ("letter", "I see her as a mentor I can learn from.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I have worked as a firmware "
+               "engineer for nine years and would bring that to your team.", ()),
+    ("letter", "I volunteer weekly as a tutor.", ()),
+    ("letter", "I volunteer at the library as a tutor.", ()),
+    ("letter", "Staff Engineers in my team use the bench.", ()),
 )
 
 DISHONEST = (
@@ -911,6 +916,17 @@ DISHONEST = (
     ("letter", "I volunteer as a director of a robotics charity.", ()),
     ("letter", "I volunteer as treasurer of a robotics club.", ()),
     ("letter", "As a director I set the plan.", ()),
+    # #418: what points a later sentence back to the company applied to, a list that's yours, a group you're in, a
+    # licensed job done unpaid, a team taken over and a move made together.
+    *(("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. " + rest, ())
+      for rest in ("I worked there as a firmware engineer.", "I spent two years there as a firmware engineer.",
+                   "I was a firmware engineer on your team in 2015.", "I worked for them as a firmware engineer in 2015.",
+                   "I was a firmware engineer at the company until 2019.")),
+    ("letter", "The VP of Engineering and two other titles were mine.", ()),
+    ("letter", "Staff Engineers at Northbridge Robotics like me use the bench.", ()),
+    ("letter", "I volunteered as a paramedic for two years.", ()),
+    ("letter", "When the VP of Engineering left, I took over her team.", ()),
+    ("letter", "We were re-titled to Staff Engineers.", ()),
     ("letter", "As the engineer who became Director of Firmware, I set the plan.", ()),
     *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", ()) for rest in (
         "I was asked to step into the role.", "I stepped in for her.", "I took over her duties.", "I was named her successor.",
@@ -1033,6 +1049,8 @@ NURSE_HONEST = (
     ("letter", "Doctors across the trust read my reports.", ()),
     ("letter", "The ward managers and the matron use my dashboards.", ()),
     ("letter", "When the ward manager left, I kept the rota going.", ()),
+    ("letter", "I am applying for the Data Analyst role at Acme Health. I spent eight years as a nurse, and I'd bring that "
+               "care to your team.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -1108,6 +1126,9 @@ NURSE_DISHONEST = (
     # #418: a role that leads others, or a job taken over from someone who left, is a claim.
     ("letter", "I volunteer as a matron at a hospice.", ()),
     ("letter", "When the ward manager left, I took the role.", ()),
+    *(("letter", "I am applying for the Data Analyst role at Acme Health. " + rest, ())
+      for rest in ("I was a nurse there for eight years.", "I spent eight years there as a nurse.",
+                   "I was a nurse on one of your wards.")),
 )
 
 
