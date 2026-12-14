@@ -247,7 +247,11 @@ class PostingDeadline(unittest.TestCase):
         # One about the posting, or one that is a closing date's label, still is.
         for text in ("This posting will close on March 3, 2027.", "The application window will close on March 3, 2027.",
                      "Closing on March 3, 2027.", "- Closes on March 3, 2027", "Both positions will close on March 3, 2027.",
-                     "We will close the search on March 3, 2027; apply soon.", "Location: Austin. Closing on March 3, 2027."):
+                     "We will close the search on March 3, 2027; apply soon.", "Location: Austin. Closing on March 3, 2027.",
+                     # A label after a board's separator stands alone too.
+                     "Location: Austin | Closes on March 3, 2027", "Full time · Closing on March 3, 2027",
+                     "Salary: 40k (Closes on March 3, 2027)", "Status: Closes on March 3, 2027", "Austin - Closing on March 3, 2027",
+                     "Hiring closes on March 3, 2027."):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-03-03", True))
 

@@ -331,9 +331,11 @@ _AT_LEAST = re.compile(r"at least|rolling", re.I)
 # "Benefits enrollment will close on March 3" doesn't (#460). Without one, the same goes for one with words before it
 # in its sentence, as those, so only one standing alone, as "Closing on 3 February", is a closing date by itself (#474).
 _BARE_CLOSE = re.compile(r"(?:(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on)", re.I)
+# Where a board's label starts, as after "Location: Austin |", "Full time ·" or "(", so "Closes on" after one stands alone.
+_LABEL_BREAK = re.compile(r"[|•·:(\[]|\s[-–—]\s")
 _ABOUT_POSTING = re.compile(
     r"\b(?:applications?|applicants?|apply|applying|candidates?|CVs?|r[eé]sum[eé]s?|candidac(?:y|ies)|submissions?|posting"
-    r"|vacanc(?:y|ies)|roles?|positions?|jobs?|adverts?|openings?|postings|requisitions?|search|recruitment|portal)\b", re.I)
+    r"|vacanc(?:y|ies)|roles?|positions?|jobs?|adverts?|openings?|postings|requisitions?|search|recruitment|hiring|portal)\b", re.I)
 # How long after a floor date a posting still counts as closing any day. After that it's simply old.
 FLOOR_GRACE_DAYS = 14
 DECIDE_DAYS = 5  # A deadline this close puts the tailor-or-pass decision on the to-do list.
@@ -898,7 +900,7 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
                  or bool(_AT_LEAST.search(after)) or _stays_open(following) or (guessed and today is not None and when < today))
         # "The office closes on December 24" says nothing of the posting, so the floor stands, and with no floor it's no
         # closing date either (#474). With nothing before it in its sentence, as "Closing on 3 February", it's a label.
-        if (earlier is not None or re.search(r"\w", sentences[-1])) and _BARE_CLOSE.fullmatch(cue.group(0)) \
+        if (earlier is not None or re.search(r"\w", _LABEL_BREAK.split(sentences[-1])[-1])) and _BARE_CLOSE.fullmatch(cue.group(0)) \
                 and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {own}"):
             continue
         if not floor and (earlier is None or when > earlier):
