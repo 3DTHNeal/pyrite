@@ -85,7 +85,7 @@ DRAFTER_VERSION = "3"
 # job's title named as the application beside an employer in a clause of its own as no claim.
 # It holds a role's length before its title or after "of", "into 2023", "from 2017 and", fiscal years and a sentence
 # naming two dated roles, role by role, to the record.
-CHECKS_VERSION = "9"
+CHECKS_VERSION = "10"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -822,7 +822,8 @@ ECHOED = re.compile(r"[^.!?\n]{0,80}?(?:[,;:—–]\s*|[.!?]\s+|\s)(?:(?:but|and
                     r"(?:(?:now|today|already|still|certainly|definitely|actually)\s+)?(?:I|we)\s+"
                     r"(?:(?:certainly|definitely|really|now|already|still|actually)\s+)?"
                     r"(?:(do|did|does|have|had|am|was)|(don['’]t|do\s+not|didn['’]t|did\s+not))"
-                    r"(?:\s+(?:now|too|also|today|already|as\s+well))?\s*(?:[.!;,)]|$)", re.I)
+                    r"(?:\s+(?:now|too|also|today|already|as\s+well))?\s*(?:[.!;)]|,(?!\s*(?:however|though|but|on\s+the\s+other|in\s+fact))|$)",
+                    re.I)
 # A negative that's a lack, which "I don't" takes back: "Others lack X; I don't."
 LACKS = re.compile(r"\b(?:lack(?:s|ed|ing)?|miss(?:es|ed|ing)?|without)\b", re.I)
 # Where the clause after a denied claim ends: a question, as "Who hasn't X?" or "Isn't X what I did every week?", asks
@@ -834,10 +835,13 @@ SENTENCE_BREAK = re.compile(r"[.!?]\s|\n")
 # twice whoever's speaking.
 DENIAL_CLAUSE = re.compile(r"[;,:()]|\s[-–]\s|—|\b(?:but|however|although|though|whereas|while|and|after|before|when|which|"
                            r"who|where|since|because|then)\b", re.I)
-# And after the claim, at "so" or "as" too, which start a clause there unless a word for difficulty follows: "I have
-# never worked under X so it would be a stretch" gives a reason, "never found X so hard" praises (#423).
+# And after the claim, at "so" or "as" too, before a subject and its verb, which start a clause there unless a word for
+# difficulty follows: "I have never worked under X so it would be a stretch" gives a reason, while "never found X so
+# hard" praises and "an X audit as a lead that I couldn't pass" goes on with the claim (#423).
 AFTER_CLAUSE = re.compile(rf"{DENIAL_CLAUSE.pattern}|\b(?:so|as)\b(?!\s+(?:hard|difficult|tough|challenging|daunting|much"
-                          r"|many|far|very|well|long|often|easy|easily)\b)", re.I)
+                          r"|many|far|very|well|long|often|easy|easily)\b)(?=(?:\s+[\w'’]+){1,2}?\s+(?:would|will|was|were|is"
+                          r"|are|could|might|may|had|has|have|did|do|does|seemed|seems|felt|became|made|got|kept|can|cannot)\b)",
+                          re.I)
 
 
 # A negative after a denied claim, in a clause about it with a subject of its own: "...an X audit I couldn't pass",
@@ -3764,6 +3768,9 @@ def _signs_like_name(signed: str, any_case: bool = False) -> bool:
 # Words of a line in lowercase that make it a sentence, not a name typed in lowercase.
 UNNAMED = {"and", "or", "but", "the", "a", "an", "for", "to", "of", "with", "in", "on", "at", "by", "my", "your", "our",
            "i", "you", "we", "me", "us", "it", "is", "am", "are", "was", "be", "time", "team", "thanks", "thank", "again"}
+# Lines after a letter's last sentence that read as a name and aren't one (#430).
+NOT_SIGNED = {"enclosure", "enclosures", "encl", "enc", "attachment", "attachments", "attached", "cc", "bcc", "ps", "p.s",
+              "references", "resume", "portfolio", "postscript"}
 # A dash before a signature, as in "-- Dana Lee" or "— Dana Lee", which isn't part of the name (#430).
 SIGNATURE_DASH = re.compile(r"^(?:-{1,2}|[—–])\s*(?=[^\W\d_])")
 # The most words a name after a letter's last sentence has, with no sign-off between them (#430).
@@ -3786,6 +3793,7 @@ def _closing(lines: list[str]) -> int | None:
         if re.search(r"[.!]$", row) and not GREETING.match(row):
             name = SIGNATURE_DASH.sub("", after[0].strip("*_ "))
             if (len(name.split()) <= NAME_WORDS_ALONE and _signs_like_name(name) and not re.search(r"[.!?:]$", name.rstrip("."))
+                    and name.split()[0].strip(".:").casefold() not in NOT_SIGNED
                     and not any(re.search(r"[.!?]$", line.strip("*_ ")) or re.match(r"[-+*•]\s|\d+[.)]\s|#", line)
                                 for line in after[1:])):
                 return at
@@ -4221,13 +4229,16 @@ TITLE_AT_LOWER = re.compile(r"\s+at\s+(?!(?:the|a|an|that|this|first|last|once|s
 AT_EMPLOYER = re.compile(r"\b(?i:at|joined|join|joining|joins|for|with|served|serving|left|leaving|quit|seconded\s+to"
                          r"|on\s+loan\s+to|loaned(?:\s+out)?\s+to|placed\s+(?:at|with)|contracted\s+(?:out\s+)?to)"
                          rf"\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
-# Or set apart in a cleft: "It was at Globex Automation that I was ..." (#425).
-CLEFT_AT = re.compile(rf"\b(?i:it)\s+(?i:was|is)\s+(?i:at|with|for)\s+(?:the\s+)?({_EMPLOYER_NAME})\s+(?i:that|where)\b")
+# Or set apart in a cleft: "It was at Globex Automation that I was ...", found from the "that" after the name, back
+# over at most AFTER_CHARS characters, as NAME_BEFORE is (#425).
+CLEFT_AT = re.compile(rf"\b(?i:it)\s+(?i:was|is)\s+(?i:at|with|for)\s+(?:the\s+)?({_EMPLOYER_NAME})\Z")
+CLEFT_THAT = re.compile(r"\s+(?i:that|where)\b")
 # Or in lowercase opening a sentence before a clause of yours: "At globex automation, I was ..." (#425). "At first, I
 # was ..." and the like aren't names.
 AT_LOWER = re.compile(r"(?:^|[.;!?]\s+)\W*(?i:at)\s+(?!(?:the|a|an|that|this|first|last|once|scale|work|home|heart|night"
                       r"|times?|least|most|all|best|length|large|present|speed|ease|will|my|our|their|its|his|her|one|some"
-                      r"|any|each|every|no|school|university|college|lunch|noon|dawn|midnight|startup|launch|peak)\b)"
+                      r"|any|each|every|no|school|university|college|lunch|noon|dawn|midnight|startup|launch|peak|bottom|core|root"
+                      r"|worst|minimum|maximum|most|times|stake|risk|odds|issue|hand|play|rest|sea|war|large)\b)"
                       r"([a-z][\w&'’.-]*(?:[ \t]+[a-z][\w&'’.-]*){0,2})\s*,\s*(?:I|we)\b")
 # Or before a lab or team of its own: "At Globex's robotics lab, I was ..." (#425). This is what follows the name,
 # which NAME_BEFORE finds, and TEAM_LEAD what comes before it.
@@ -4243,8 +4254,12 @@ LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–
 NAME_BEFORE = re.compile(rf"({_EMPLOYER_NAME})\Z")
 # An employer that hired you, named before the title: "Acme Robotics hired me as ...", "I was employed by Acme Robotics
 # as ..." (#379). This is what follows the name, which NAME_BEFORE finds.
-EMPLOYER_SUBJECT = re.compile(r"\s+(?:(?:that|which)\s+)?(?:hired|employed|promoted|appointed|named|made|recruited|engaged|"
-                              r"contracted|retained|brought|took|kept|moved|onboarded|poached|headhunted|had)\s+me\b")
+EMPLOYER_SUBJECT = re.compile(r"\s+(?:hired|employed|promoted|appointed|named|made|recruited|engaged|"
+                              r"contracted|retained|brought|took|kept|moved|onboarded|poached|headhunted|had)\s+me\b"
+                              # Or in a cleft, with a verb only an employer is the subject of: "It was Globex Automation
+                              # that hired me as ..." (#425), not "It was Claude Code that made me a better ...".
+                              r"|\s+(?:that|which)\s+(?:hired|employed|recruited|contracted|retained|onboarded|poached"
+                              r"|headhunted)\s+me\b")
 # Or as what you worked for: "Globex Automation was my employer when I was ..." (#425). This too is what follows it.
 EMPLOYER_MINE = re.compile(r"\s+(?:was|is|has\s+been|had\s+been|became)\s+my\s+(?:[\w-]+\s+)?(?:employer|company|workplace)\b",
                            re.I)
@@ -4364,7 +4379,8 @@ POINTS_BACK = re.compile(
     rf"|\b(?:having|have|has|had|['’]ve)\s+{_ADVERBS}{_HOLDING}\s+{_BACK}"
     rf"|\b(?:it|that|this|which)?(?:['’]s|\s*\bis|\s*\bwas)\s+{_ADVERBS}(?:exactly\s+|just\s+)?"
     r"(?:(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|work)\s+(?:that\s+)?|what\s+)"
-    rf"I\s+{_ADVERBS}(?:hold|have|do|held|had|did|am\s+doing)\b"
+    rf"I\s+{_ADVERBS}(?:hold|have|do|held|had|did|am\s+doing)(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|today|currently|already"
+    r"|at|with|for|since|every|each|here|there|myself)\b)"
     r"|\b(?:it|that|this|which)?(?:['’]s|\s*\bis|\s*\bwas)\s+(?:also\s+|already\s+)?my\s+(?:(?:current|present|own|existing"
     r"|old|former|previous|last|day|actual)\s+)?(?:title|role|position|job)\b"
     rf"|\b(?:as\s+)?I\s+(?:was|am|have\s+been|['’]ve\s+been|had\s+been)\s+{_ADVERBS}one{_BACK_END}", re.I)
@@ -4491,8 +4507,8 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
 
     for m in AT_EMPLOYER.finditer(text):
         add(m, -2)
-    for m in CLEFT_AT.finditer(text):
-        add(m, -2, "at")
+    for m in CLEFT_THAT.finditer(text):
+        add(CLEFT_AT.search(text, max(0, m.start() - AFTER_CHARS), m.start()), -2, "at")
     firsts = {known.split()[0].casefold() for known in roles if known.split()}
     for m in AT_LOWER.finditer(text):
         # One on record, written in lowercase or by its first word, as in "At northbridge, I was ...", is that one.
@@ -4825,7 +4841,7 @@ ROLE_UNTIL = re.compile(rf"\b(?:until|till|til|through|thru|up\s+(?:to|until)|in
 # A negative before "until" in its clause makes it when the role began: "I wasn't ... until 2023", "I didn't become ...
 # until 2023", "It wasn't until 2023 that ...", "Not until 2023 did I ..." (#422). Not one about leaving: "I didn't
 # leave ... until 2023" gives its end.
-NOT_UNTIL = re.compile(r"(?:\b(?:not|never)\b|n['’]t\b)([^,;:()—.!?]{0,80})$", re.I)
+NOT_UNTIL = re.compile(r"(?:\b(?:not|never)\b|n['’]t\b)(?!\s+(?:only|just|merely)\b)([^,;:()—.!?]{0,80})$", re.I)
 ENDING_WORDS = re.compile(r"\b(?:leav(?:e|es|ing)|left|stop(?:s|ped|ping)?|quit(?:s|ting)?|resign(?:s|ed|ing)?"
                           r"|depart(?:s|ed|ing)?|step(?:s|ped|ping)?\s+(?:down|away|aside)|mov(?:e|es|ed|ing)\s+on"
                           r"|hand(?:s|ed|ing)?\s+(?:it\s+)?over|g(?:i|a)ve\s+up|finish(?:es|ed|ing)?|end(?:s|ed|ing)?"
@@ -4835,6 +4851,8 @@ ENDING_WORDS = re.compile(r"\b(?:leav(?:e|es|ing)|left|stop(?:s|ped|ping)?|quit(
 def _not_until(text: str, at: int) -> bool:
     """Whether a negative governs the "until" at text[at:], as in "I wasn't ... until 2023", so it gives the role's
     start rather than its end (#422)."""
+    if not re.match(r"(?i:until|till|til)\b", text[at:]):
+        return False  # "I didn't stay ... into 2023" still gives its end.
     found = NOT_UNTIL.search(text, max(0, at - 100), at)
     return found is not None and not ENDING_WORDS.search(found.group(1))
 
@@ -4973,7 +4991,7 @@ def _years_said(said: str) -> tuple[float, bool]:
     floor = re.search(r"\b(?:over|more than)\b", low) is not None
     if "decade" in low:
         return (5.0 if "half" in low else 10.0), floor
-    number = re.search(rf"(?<![\w]){_COUNT}(?![\w])", low)
+    number = re.search(rf"(?<!\w)(\d{{1,3}}|{'|'.join(COUNTED)})(?!\w)", low)
     count = 0 if number is None else int(number.group(1)) if number.group(1).isdigit() else COUNTED[number.group(1)]
     return (count / 12 if "month" in low else float(count)), floor
 

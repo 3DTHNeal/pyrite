@@ -918,6 +918,8 @@ class RoleLines(unittest.TestCase):
         "Firmware Engineering Manager, three years.",
         "Firmware Engineering Manager (three years), I hired engineers.",
         "I wasn't happy with the tools, so I stayed Firmware Engineering Manager until 2023.",
+        "I wasn't only Firmware Engineering Manager until 2023; I also led hiring.",
+        "I didn't stay Firmware Engineering Manager into 2023.",
     )
 
     def test_not_until_gives_a_start_and_lengths_in_other_words_are_held_to_the_record(self):
@@ -1202,6 +1204,7 @@ class RoleLines(unittest.TestCase):
         "I am applying for the Principal Robotics Software Engineer role. I haven't held it before.",
         "I am applying for the Principal Robotics Software Engineer role. It's the role I want next.",
         "I am applying for the Principal Robotics Software Engineer role. I have had it on my list for weeks.",
+        "I am applying for the Principal Robotics Software Engineer role. It's the role I have wanted for years.",
         "I am applying for the Principal Robotics Software Engineer role. I was Principal Firmware Engineer, and I have "
         "held that title since 2023.",
     )
@@ -1296,6 +1299,26 @@ class RoleLines(unittest.TestCase):
                 checks.check_text(RESUME + f"\n- {line}\n", "resume", CFG, SOURCES, company, title)
                 self.assertLess(time.monotonic() - start, 15)
 
+    def test_the_readings_of_this_round_take_linear_time_on_a_long_line(self):
+        # #420, #422, #423 and #425 read a few words around each title, date, employer and claim, so a 285,000-character
+        # line still costs a few seconds.
+        import time
+        company, title = LETTER_ROLE
+        units = ["Principal Robotics Software Engineer role. I have held that title and ",
+                 "Senior Firmware Engineer role, which I held at Globex Automation and ",
+                 "I wasn't Firmware Engineering Manager until 2023 and for 60 months and ",
+                 "Not everyone has ISO 26262 certification, but I do and ",
+                 "I wouldn't trade my ISO 26262 certification and no ISO 26262 audit stumped me so ",
+                 "It was at Globex Automation that On Globex's lab At globex, I was Senior Firmware Engineer ",
+                 "On Globex On Globex's Big ", "It Was At A B C D E F G H I J K L M N O P Q R S T U V W X Y Z "]
+        for unit in units:
+            line = unit * (285_000 // len(unit))
+            with self.subTest(unit):
+                start = time.monotonic()
+                checks.check_text(line, "answer", CFG, SOURCES, company, title, record=MASTER)
+                checks.check_text(RESUME + f"\n- {line}\n", "resume", CFG, SOURCES, company, title)
+                self.assertLess(time.monotonic() - start, 15)
+
     # The employer as the subject before a relative clause, or before "had me as" (#401).
     EMPLOYER_BEFORE_CLAUSE = (
         "Acme Robotics, where I was Senior Firmware Engineer, taught me CAN.",
@@ -1353,6 +1376,9 @@ class RoleLines(unittest.TestCase):
         "At first, I was Senior Firmware Engineer at Northbridge Robotics.",
         "At that point, I was Senior Firmware Engineer at Northbridge Robotics.",
         "Madison is where I was Senior Firmware Engineer at Northbridge Robotics.",
+        "It was Claude Code that made me a better Senior Firmware Engineer at Northbridge Robotics.",
+        "It was Claude Code that made me a better Senior Firmware Engineer.",
+        "At bottom, I was a Senior Firmware Engineer at heart.",
     )
 
     def test_an_unrecorded_employer_pairs_with_a_title_in_more_forms(self):
@@ -1638,6 +1664,7 @@ class Denials(unittest.TestCase):
         "I'd be remiss not to mention my ISO 26262 certification.",
         "I don't take my ISO 26262 certification lightly.",
         "I would never give up my safety certification.",
+        "I haven't met an ISO 26262 audit as a lead that I couldn't pass.",
         "I never took my safety certification for granted.",
         "Most teams don't use ISO 26262; we do.",
     )
@@ -1660,6 +1687,7 @@ class Denials(unittest.TestCase):
         "I don't have ISO 26262 experience, but I will.",
         "I didn't take the ISO 26262 course lightly.",
         "I have not worked under ISO 26262, but I do know what it asks of firmware.",
+        "I have no ISO 26262 experience. I do, however, know what it asks of firmware.",
     )
 
     def test_a_negative_on_others_or_on_losing_a_claim_makes_it(self):
@@ -1777,7 +1805,8 @@ class SignOff(unittest.TestCase):
                        "Sincerely,\n\n-- Alex Rivera", "Sincerely,\n\nalex rivera",
                        # A heading and bullets after a last paragraph are no signature.
                        "I shipped three robots.\n\nKey Projects\n- Motor control rewrite.\n- Test bench.",
-                       "I shipped three robots.\n\nAlex Rivera\n\nPS: I will be in Boston next week."):
+                       "I shipped three robots.\n\nAlex Rivera\n\nPS: I will be in Boston next week.",
+                       "Thank you for your consideration.\n\nAlex Rivera\n\nEnclosure", "I shipped three robots.\n\nEnclosures"):
             with self.subTest(ending):
                 self.assertEqual(letter_check(self.signed(ending))[0], [])
 
