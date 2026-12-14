@@ -12,9 +12,9 @@ import unittest.mock as mock
 from pathlib import Path
 
 import support
-from support import CFG
+from support import CFG, CONFIDENTIAL
 
-from pyrite import aiusage, cli, store
+from pyrite import aiusage, aiusage_review, claude_code, cli, store, tasks
 
 # What the candidate typed in each session. None of it may reach the evidence, the prompt or the review.
 TYPED = "SECRET-PROMPT-TEXT"
@@ -268,6 +268,197 @@ class CommandLine492(Workspace):
         self.assertFalse(command.allow_abbrev)
         self.assertEqual([a.dest for a in command._actions if not isinstance(a, cli.argparse._HelpAction) and not a.help], [])
 
+
+# A review the evidence from write_transcripts and make_repo supports, line by line.
+GOOD = {
+    "Working style": ["Works in short sessions: 5 prompts typed across 3 sessions in Claude Code."],
+    "Strengths": ["Names the AI as co-author in commits, with both Claude and GitHub Copilot in the history."],
+    "How it differs from typical use": ["In my judgment, keeping the AI on record as a co-author is less common than using it unrecorded."],
+    "Caveats": ["The evidence counts sessions and commits, not the quality of the work."],
+    "Fact lines": ["Typed 5 prompts across 3 Claude Code sessions in 2 projects between 2026-10-01 and 2026-11-20.",
+                   "Made 2 commits with an AI co-author, 1 with Claude and 1 with GitHub Copilot."],
+}
+
+
+def review(sections=None, summary="Reviewed the evidence.") -> str:
+    """A closing message handing back review.md, with the sections given in place of GOOD's."""
+    body = "\n".join(f"## {name}\n\n" + "\n".join(f"- {line}" for line in lines) + "\n"
+                     for name, lines in {**GOOD, **(sections or {})}.items() if lines is not None)
+    return f'<document name="review.md">\n# AI usage review\n\n{body}</document>\n\n{summary}'
+
+
+def lines(**numbered) -> str:
+    """A closing message handing back replacement lines, by number."""
+    return "".join(f'<line n="{n[1:]}">{text}</line>\n' for n, text in numbered.items()) + "Fixed them."
+
+
+class Reviewed(Workspace):
+    """Evidence gathered from the fictional records, and a stand-in for Claude Code."""
+
+    def setUp(self):
+        super().setUp()
+        write_transcripts(self.records / "projects")
+        make_repo(self.records / "rig")
+        self.settings = self.cfg(transcripts=[str(self.records / "projects")], repos=[str(self.records / "rig")])
+        aiusage.gather(self.settings, self.conn)
+
+    def fake(self, *replies):
+        replies_left = iter(replies)
+        self.prompts, self.commands, self.places = [], [], []
+
+        def run(cmd, input=None, cwd=None, **kw):
+            self.prompts.append(input)
+            self.commands.append(cmd)
+            self.places.append(cwd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=next(replies_left), stderr="")
+        patcher = mock.patch.object(claude_code, "run_process", side_effect=run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_review(self):
+        return aiusage_review.run(self.conn, self.settings, claude="claude")
+
+    def written(self) -> str:
+        return (self.root / aiusage.FOLDER / aiusage.REVIEW).read_text(encoding="utf-8")
+
+
+class Review493(Reviewed):
+    def test_a_review_that_passes_is_written_with_its_fact_lines(self):
+        self.fake(review())
+        said = self.run_review()
+        self.assertIn("2 fact lines", said)
+        self.assertIn("none dropped", said)
+        text = self.written()
+        for section, found in GOOD.items():
+            self.assertIn(f"## {section}" if section == "Fact lines" else f"### {section}", text)
+            for line in found:
+                self.assertIn(f"- {line}", text)
+        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"])
+
+    def test_claude_gets_only_the_evidence_fenced_as_data_and_no_tools(self):
+        self.fake(review())
+        self.run_review()
+        prompt = self.prompts[0]
+        self.assertIn("<untrusted_evidence>", prompt)
+        self.assertIn("- Prompts typed: 5", prompt)
+        self.assertNotIn(TYPED, prompt)
+        self.assertNotIn("profile/facts.md", prompt.split("## The evidence")[1])
+        self.assertNotIn("Lakeshore", prompt)  # Nothing from the fact bank or the resume.
+        cmd = self.commands[0]
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+        self.assertNotEqual(Path(self.places[0]).resolve(), self.root.resolve())  # Not the workspace: no CLAUDE.md, no files.
+
+    def test_the_usage_panel_names_the_run(self):
+        self.fake(review())
+        self.run_review()
+        self.assertEqual(claude_code.KIND_LABELS[aiusage_review.KIND], "AI usage review")
+        self.assertIn("AI usage review", [kind["label"] for kind in claude_code.usage(self.conn)["kinds"]])
+
+    def test_a_blocked_line_goes_back_with_what_blocked_it_and_a_fix_passes(self):
+        bad = "Made 40 commits with an AI co-author."
+        self.fake(review({"Fact lines": [GOOD["Fact lines"][0], bad]}), lines(n6="Made 2 commits with an AI co-author."))
+        said = self.run_review()
+        self.assertIn("none dropped", said)
+        again = self.prompts[1]
+        self.assertIn('<line n="6">', again)
+        self.assertIn(bad, again)
+        self.assertIn("40", again.split("## Blocked lines")[1])
+        self.assertIn("not in the evidence", again)
+        self.assertIn("Made 2 commits with an AI co-author.", aiusage.fact_lines(self.settings))
+        self.assertNotIn(bad, self.written())
+
+    def test_a_line_that_never_passes_is_dropped_never_kept(self):
+        bad = "Made 40 commits with an AI co-author."
+        self.fake(review({"Fact lines": [GOOD["Fact lines"][0], bad]}), lines(n6="Made 41 commits."), lines(n6="Made 42 commits."))
+        said = self.run_review()
+        self.assertIn("1 line that never passed was dropped", said)
+        self.assertEqual(len(self.prompts), 3)
+        text = self.written()
+        for number in ("40", "41", "42"):
+            self.assertNotIn(f"Made {number}", text)
+        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"][:1])
+        self.assertEqual(aiusage.state(self.settings)["dropped"], 1)
+
+    def test_what_the_guard_forbids_or_calls_unsupported_is_blocked(self):
+        for line in (f"Wrote prompts for the {CONFIDENTIAL} program in Claude Code.", "Has ISO 26262 experience with Claude.",
+                     "Uses Kubernetes with Claude Code.", "See https://example.org/me for the 5 prompts."):
+            with self.subTest(line):
+                self.assertTrue(aiusage_review.line_errors("Fact lines", line, self.settings, self.evidence()), line)
+
+    def test_a_comparison_with_other_users_is_judgment_never_a_figure(self):
+        evidence = self.evidence()
+        blocked = {
+            ("Fact lines", "Typed more prompts than most users."): "compares",
+            ("How it differs from typical use", "Most users never record the AI as a co-author."): "judgment",
+            ("How it differs from typical use", "Records the AI as co-author in commits."): "judgment",
+            ("How it differs from typical use", "In my judgment, 90% of users never record it."): "",
+            ("How it differs from typical use", "In my judgment, most users make fewer than 3 commits with an AI."): "number",
+            ("Strengths", "Half of the developers never commit with an AI."): "",
+        }
+        for (section, line), why in blocked.items():
+            with self.subTest(line):
+                errors = aiusage_review.line_errors(section, line, self.settings, evidence)
+                self.assertTrue(errors)
+                self.assertIn(why, " ".join(errors))
+        for section, line in (("How it differs from typical use", "In my judgment, most users keep no record of the AI's part."),
+                              ("Working style", "Works in short sessions: 5 prompts typed across 3 sessions in Claude Code.")):
+            with self.subTest(line):
+                self.assertEqual(aiusage_review.line_errors(section, line, self.settings, evidence), [])
+
+    def test_an_answer_missing_a_section_is_asked_for_again(self):
+        self.fake(review({"Caveats": None}), review())
+        self.run_review()
+        self.assertIn("Caveats", self.prompts[1].split("couldn't be used")[1])
+        self.assertIn("### Caveats", self.written())
+
+    def test_no_usable_answer_writes_nothing_and_keeps_the_review_there(self):
+        self.fake(review())
+        self.run_review()
+        before = self.written()
+        self.fake("No document here.", "Still none.", "Nope.")
+        with self.assertRaises(claude_code.ClaudeFailed):
+            self.run_review()
+        self.assertEqual(self.written(), before)
+
+    def test_evidence_changed_by_hand_or_missing_isnt_reviewed(self):
+        path = self.root / aiusage.FOLDER / aiusage.EVIDENCE
+        path.write_text(path.read_text(encoding="utf-8").replace("Commits: 3", "Commits: 300"), encoding="utf-8")
+        self.fake(review())
+        with self.assertRaisesRegex(claude_code.ClaudeFailed, "changed by hand"):
+            self.run_review()
+        self.assertEqual(self.prompts, [])
+        self.assertIn("changed by hand", tasks.not_ready(tasks.AI_USAGE))
+        path.unlink()
+        self.assertIn("gathered", tasks.not_ready(tasks.AI_USAGE))
+
+
+class Runs493(Reviewed):
+    def test_its_a_run_of_its_own_that_takes_turns_with_the_writers(self):
+        self.assertEqual(tasks.LABELS[tasks.AI_USAGE], "AI usage review")
+        self.assertIn(tasks.AI_USAGE, tasks.WRITERS)
+        self.assertIsNone(tasks.not_ready(tasks.AI_USAGE))
+        ts = store.now()
+        self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at, pid, pid_started) VALUES ('claude', ?, ?, ?, ?)",
+                          (ts, ts, str(os.getpid()), tasks.launch.process_started(os.getpid())))
+        self.conn.commit()
+        self.assertIn("one run that has Claude write", tasks.refusal(self.conn, tasks.AI_USAGE))
+
+    def test_the_worker_runs_the_review(self):
+        task_id = tasks.begin(self.conn, tasks.AI_USAGE)
+        with mock.patch.object(aiusage_review, "run", return_value="Done.") as ran:
+            self.assertTrue(tasks.run(self.conn, self.settings, task_id))
+        ran.assert_called_once()
+        self.assertEqual(tasks.result(self.conn, task_id), "Done.")
+
+    def test_the_demo_runs_none(self):
+        with mock.patch.object(tasks, "IS_EXAMPLE", True):
+            self.assertIn("demo", tasks.not_ready(tasks.AI_USAGE))
+
+    def test_the_command_line_runs_it_as_a_task(self):
+        with mock.patch.object(cli, "_run_task") as ran, mock.patch.object(claude_code, "find_claude", return_value="claude"), \
+                mock.patch.object(claude_code, "signed_in", return_value=True):
+            cli.main(["ai-usage", "review"])
+        ran.assert_called_once_with(tasks.AI_USAGE)
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ Each kind of run gets a different, fixed set of powers:
 | Interview prep | [`prep.py`](../tools/pyrite/prep.py) | none | the workspace | the brief in the closing message, saved only if it passes |
 | Application questions | [`answers.py`](../tools/pyrite/answers.py) | none | the workspace | numbered answers, each checked before it's kept |
 | Import facts, Interview me | [`factsuggest.py`](../tools/pyrite/factsuggest.py) | none | an empty temporary folder | JSON suggestions, each vetted against its quote |
+| AI usage review | [`aiusage_review.py`](../tools/pyrite/aiusage_review.py) | none | an empty temporary folder | the review in the closing message, each line checked against the evidence before it's kept |
 | Skill ages, employer research, outlooks and other web research | `ask_web()` in [`outlook.py`](../tools/pyrite/outlook.py) | WebSearch, WebFetch | an empty temporary folder | an answer whose sources are checked against the pages it came across |
 | Checking mail | [`mail.py`](../tools/pyrite/mail.py) | ToolSearch, allowed only two Gmail reading tools | the workspace | a JSON list of messages ([How mail checking works](inside-mail.md)) |
 
@@ -100,7 +101,7 @@ The message names the files and, using `confirm.loosening()` and `confirm.unbloc
 
 A refresh gets `ATTEMPTS` (3) tries within `TIME_LIMIT_MINUTES` (20). Before it starts, `run()` keeps the current files in memory and on disk as `resume.previous.md` and `cover-letter.previous.md`. If anything fails, the earlier draft goes back, any file the run added is removed, the documents are rebuilt, and the timeline says "The earlier draft is still in place." Unlike the daily run, which keeps its last failing draft, a refresh starts from a draft that was already there, and a failed rewrite doesn't replace it. The exception is a job you sent while it ran, whose folder is left alone as the record of what went.
 
-Interview prep and application answers follow the same shape: no tools, three tries, and the code writes only what passes. Import facts and Interview me hand back JSON, and `vet()` keeps a suggested fact line only if its quote is in your text and the line adds no number or term the quote lacks.
+Interview prep and application answers follow the same shape: no tools, three tries, and the code writes only what passes. So does the AI usage review, which is given only `profile/ai-usage/evidence.md`, fenced as `<untrusted_evidence>`: each line of its review is checked with `check_text()` against that evidence as an answer is against your sources, with no fact bank and no confirmed lines, plus `comparison_errors()`, which blocks a figure about other users and a comparison not put as judgment. Blocked lines go back numbered with what blocked them, and one that never passes in three tries is dropped. Import facts and Interview me hand back JSON, and `vet()` keeps a suggested fact line only if its quote is in your text and the line adds no number or term the quote lacks.
 
 ## The field report
 
@@ -130,6 +131,7 @@ Stopping a run stops Claude too. `stop_on_signals()` in [`cli.py`](../tools/pyri
 | One build of the documents | 300 seconds | `pipeline.BUILD_TIMEOUT_SECONDS` |
 | A refresh, prep or answers run | 20 minutes | `TIME_LIMIT_MINUTES` in each module |
 | Import facts, Interview me | 5 minutes | `factsuggest.TIME_LIMIT_MINUTES` |
+| The AI usage review | 20 minutes | `aiusage_review.TIME_LIMIT_MINUTES` |
 
 When a call runs out of time it's killed, recorded as a failed run, and fails as "Claude hadn't finished after 15 minutes." A failure on one posting or draft is logged on that job's timeline as `triage_failed` or `tailor_failed`, named in the field report, and the run moves on. Two failures stop the run: not being signed in (`NotSignedIn`), since nothing else can work either, and a profile change. If every Claude call in a run failed, the run itself is marked failed, so the status line and notifications say so instead of reporting a quiet morning.
 

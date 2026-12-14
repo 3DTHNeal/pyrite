@@ -341,3 +341,148 @@ def gathered_said(found: dict[str, Any]) -> str:
     if found["not_read"]:
         said += " Not read: " + " ".join(found["not_read"])
     return said
+
+
+# ---------- The review, which the AI owns ----------
+
+REVIEW_SECTIONS = ("Working style", "Strengths", "How it differs from typical use", "Caveats")
+FACTS = "Fact lines"
+SECTIONS = (*REVIEW_SECTIONS, FACTS)
+REVIEW_NOTE = ("<!-- Written by Claude from profile/ai-usage/evidence.md, with every line checked against that evidence by "
+               "the assay. It's the AI's judgment, not yours, so Pyrite seals it: changed by hand, it stops counting as a "
+               "source until it's run again. To keep a line off every document, hide it on the Profile tab. -->")
+BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
+HEADING = re.compile(r"^\s*#{2,4}\s+(.*?)\s*#*\s*$")
+
+
+def line_id(section: str, text: str) -> str:
+    """A line's id, the same for the same words in the same section, so a line hidden stays hidden when a later review
+    writes it again."""
+    return seal.digest(f"{section}\n{' '.join(text.split())}".encode())[:12]
+
+
+def section_named(heading: str) -> str | None:
+    """Which section a heading names, whatever its case or spacing."""
+    key = " ".join(heading.lower().split()).rstrip(":")
+    return next((name for name in SECTIONS if name.lower() == key), None)
+
+
+def parse_review(text: str) -> list[dict[str, str]]:
+    """The lines of a review, each with its section and id, in order. Only a bullet under a section's heading is a line."""
+    found: list[dict[str, str]] = []
+    section = None
+    for row in text.splitlines():
+        heading = HEADING.match(row)
+        if heading:
+            section = section_named(heading.group(1))
+            continue
+        bullet = BULLET.match(row)
+        if section and bullet:
+            found.append({"id": line_id(section, bullet.group(1)), "section": section, "text": bullet.group(1)})
+    return found
+
+
+def review_markdown(items: list[tuple[str, str]], dropped: int, today: date | None = None) -> str:
+    """review.md as Pyrite writes it: its headings are Pyrite's, and each line the run wrote is a bullet under one."""
+    today = today or date.today()
+    left_out = (f" {util.plural(dropped, 'line')} that never passed {'was' if dropped == 1 else 'were'} left out."
+                if dropped else "")
+    out = ["# AI usage review", "", REVIEW_NOTE, "",
+           f"Written by Claude on {today.isoformat()} from the evidence in {FOLDER}/{EVIDENCE}, each line checked against "
+           f"it.{left_out}", "", "## Review", ""]
+    for section in SECTIONS:
+        out += ["## Fact lines" if section == FACTS else f"### {section}", ""]
+        mine = [text for name, text in items if name == section]
+        out += [f"- {text}" for text in mine] or ["*Nothing in this section passed the check.*"]
+        out.append("")
+    return "\n".join(out).rstrip() + "\n"
+
+
+def rules_digest(cfg: dict[str, Any], root: Path | None = None) -> str:
+    """A hash of the rules a review was checked under: the [guard] patterns and the names your sources forbid."""
+    from . import checks  # Here, since checks reaches much of Pyrite and store reads [ai_usage] through this module.
+
+    if not isinstance(cfg.get("guard"), dict):
+        return "unknown"
+    with checks.judged_in(root or store.ROOT):
+        return seal.value_digest({"guard": cfg["guard"], "blocked": checks.blocked_patterns(cfg)})
+
+
+def write_review(items: list[tuple[str, str]], cfg: dict[str, Any], evidence_digest: str, dropped: int) -> str:
+    """Write review.md and seal it, with the evidence and the rules its lines were checked against. Only the review run
+    calls this, and only with lines that passed. Returns the path written, in the workspace."""
+    from .checks import CHECKER_VERSION
+
+    data = review_markdown(items, dropped).encode("utf-8")
+    folder = _folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / REVIEW).write_bytes(data)
+    found = read_seal()
+    found["review"] = {REVIEW: seal.digest(data), EVIDENCE: evidence_digest, "rules": rules_digest(cfg),
+                       "checker": CHECKER_VERSION, "written": store.now(), "dropped": dropped}
+    _write_seal(found)
+    return f"{FOLDER}/{REVIEW}"
+
+
+def hidden_ids(root: Path | None = None) -> set[str]:
+    try:
+        found = json.loads((_folder(root) / HIDDEN).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    ids = found.get("hidden") if isinstance(found, dict) else None
+    return {item for item in ids if isinstance(item, str)} if isinstance(ids, list) else set()
+
+
+def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[str, Any]:
+    """The review as it stands: "none" with no review, "broken" when review.md was changed after Pyrite wrote it,
+    "stale" when the evidence or the rules it was checked against have changed since, and "sealed" when it holds. Only a
+    sealed review counts as a source. Each line comes with whether you've hidden it."""
+    from .checks import CHECKER_VERSION
+
+    cfg = store.load_config() if cfg is None else cfg
+    folder = _folder(root)
+    path = folder / REVIEW
+    evidence = evidence_problem(root)
+    found: dict[str, Any] = {"status": "none", "why": "", "written": "", "dropped": 0, "lines": [],
+                             "evidence": {"problem": evidence, "path": f"{FOLDER}/{EVIDENCE}",
+                                          "gathered": (read_seal(root).get("evidence") or {}).get("gathered", "")},
+                             "path": f"{FOLDER}/{REVIEW}"}
+    if not path.is_file():
+        return found
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        text = ""
+    hidden = hidden_ids(root)
+    found["lines"] = [{**line, "hidden": line["id"] in hidden} for line in parse_review(text)]
+    recorded = read_seal(root).get("review") or {}
+    found["written"], found["dropped"] = recorded.get("written", ""), recorded.get("dropped", 0)
+    if recorded.get(REVIEW) != _digest(path):
+        found["status"] = "broken"
+        found["why"] = (f"{FOLDER}/{REVIEW} was changed after Pyrite wrote it, so its seal is broken and it isn't used as a "
+                        "source. The review is the AI's judgment of your evidence, so it isn't edited by hand: run it again "
+                        "to replace it, and hide any line you'd rather not use.")
+        return found
+    changed = []
+    if recorded.get(EVIDENCE) != _digest(folder / EVIDENCE) or (evidence and "changed by hand" in evidence):
+        changed.append("the evidence was gathered again or changed")
+    if recorded.get("rules") != rules_digest(cfg, root):
+        changed.append("the rules under [guard] or the names your sources forbid changed")
+    if recorded.get("checker") != CHECKER_VERSION:
+        changed.append("Pyrite's fact checker is a newer version")
+    if changed:
+        found["status"] = "stale"
+        found["why"] = (f"The review was checked before {' and '.join(changed)}, so it isn't used as a source until it's "
+                        "run again.")
+        return found
+    found["status"] = "sealed"
+    return found
+
+
+def fact_lines(cfg: dict[str, Any] | None = None, root: Path | None = None) -> list[str]:
+    """The review's fact lines that may be used as facts: only from a sealed review, and never one you've hidden. Empty
+    otherwise."""
+    found = state(cfg, root)
+    if found["status"] != "sealed":
+        return []
+    return [line["text"] for line in found["lines"] if line["section"] == FACTS and not line["hidden"]]

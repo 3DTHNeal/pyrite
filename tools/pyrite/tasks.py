@@ -1,9 +1,9 @@
-"""Runs you start yourself, from the dashboard or the command line: a sweep, the Claude run, a tailoring batch or a
-generic resume.
+"""Runs you start yourself, from the dashboard or the command line: a sweep, the Claude run, a tailoring batch, a
+generic resume or the AI usage review.
 
 Each runs in its own process, one of each kind at a time, and reports its progress through the
-`tasks` table so the dashboard can show it. The Claude run, the tailoring batch and a generic resume
-all have Claude write, so only one of those goes at a time.
+`tasks` table so the dashboard can show it. The Claude run, the tailoring batch, a generic resume
+and the AI usage review all have Claude write, so only one of those goes at a time.
 """
 import hashlib
 import json
@@ -19,16 +19,19 @@ from . import backup, claude_code, confirm, confirmed, discover, doctor, launch,
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
-SWEEP, CLAUDE, TAILOR, GENERIC = "sweep", "claude", "tailor", "generic"
-LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume"}
-WRITERS = (CLAUDE, TAILOR, GENERIC)  # all have Claude write, so they take turns
+SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE = "sweep", "claude", "tailor", "generic", "ai_usage"
+LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume", AI_USAGE: "AI usage review"}
+WRITERS = (CLAUDE, TAILOR, GENERIC, AI_USAGE)  # all have Claude write, so they take turns
+# The writers that write from your fact bank, so can't start while it's the example's or blank. The AI usage review
+# writes from the evidence alone, and writes under profile/, so it only takes turns with them.
+FROM_FACTS = (CLAUDE, TAILOR, GENERIC)
 # With no word from a run for this long, when its worker's process can't be told apart from another, it must have
 # died, for instance when the PC restarted.
 # The Claude run and the tailoring batch say what they're doing before every step, and the longest step is one Claude
 # run or one build of the documents (five minutes at most), so their limit is that step with room to spare. A limit
 # for a whole job would let a long tailoring job look dead while it still writes, and a second writer start beside it.
 STEP_MINUTES = claude_code.ASK_MINUTES + 10
-STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES, GENERIC: STEP_MINUTES}
+STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES, GENERIC: STEP_MINUTES, AI_USAGE: STEP_MINUTES}
 # How long `pyrite run`, as the daily run's timer starts it, waits for a pan or a tailoring batch before it gives up for
 # the day, and how often it looks. A pan takes minutes; a long tailoring batch can take an hour or more.
 WAIT_MINUTES = 120
@@ -209,14 +212,20 @@ def not_ready(kind: str) -> str | None:
             return "The demo doesn't run Claude. In your own workspace, this writes every draft waiting under Being tailored."
         if kind == GENERIC:
             return "The demo doesn't run Claude. In your own workspace, this writes a generic resume."
+        if kind == AI_USAGE:
+            return "The demo doesn't run Claude. In your own workspace, this reviews how you use AI from the evidence you gather."
         return "The demo doesn't run Claude. In your own workspace, this judges new postings and tailors resumes."
-    if kind in WRITERS and _facts_still_example():
+    if kind == AI_USAGE:
+        from . import aiusage  # Here, since it reads the checker's rules.
+
+        return aiusage.evidence_problem()
+    if kind in FROM_FACTS and _facts_still_example():
         return ("profile/facts.md is still the fictional example's, so Claude would judge and write for someone else. "
                 "Make it yours first: `pyrite doctor` lists what else is left.")
-    if kind in WRITERS and "profile/facts.md" in doctor.still_blank(ROOT):
+    if kind in FROM_FACTS and "profile/facts.md" in doctor.still_blank(ROOT):
         return ("profile/facts.md is still blank, so Claude has nothing true to write from. Fill it in first: "
                 "`pyrite doctor` lists what else is left.")
-    if kind in WRITERS:
+    if kind in FROM_FACTS:
         unwritten = doctor.not_written_yet(ROOT, _config())
         if unwritten:
             return f"{unwritten['what']} {unwritten['fix']}"
@@ -236,7 +245,7 @@ def refusal(conn, kind: str) -> str | None:
     if kind in WRITERS:
         for other in WRITERS:
             if other != kind and other in running:
-                if GENERIC in (kind, other):
+                if {kind, other} - {CLAUDE, TAILOR}:
                     return (f"A {LABELS[other]} is already going, and only one run that has Claude write goes at a time. "
                             "Start this once it's done.")
                 return f"A {LABELS[other]} is already going, and both write drafts, so this waits for it."
@@ -518,6 +527,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
             from . import generic
 
             said = generic.run(conn, cfg, lambda text: progress(conn, task_id, text), lean=row["args"] or "")
+        elif kind == AI_USAGE:
+            from . import aiusage_review
+
+            said = aiusage_review.run(conn, cfg, lambda text: progress(conn, task_id, text))
         else:
             from . import daily  # Here, because daily needs pipeline, and through it much of the package.
 

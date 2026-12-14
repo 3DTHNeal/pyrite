@@ -726,6 +726,20 @@ def cmd_ai_usage(args):
     """The AI usage review: gather the evidence, and show what's there."""
     from . import aiusage
 
+    if args.action == "review":
+        from . import tasks
+
+        # Said before anything is claimed, as the dashboard's button says it, so a run that can't work starts nothing.
+        why = tasks.not_ready(tasks.AI_USAGE)
+        if why:
+            sys.exit(why)
+        claude = claude_code.find_claude()
+        if not claude:
+            sys.exit("Claude Code wasn't found on this PC, so the review can't run.")
+        if not claude_code.signed_in(claude):
+            sys.exit(claude_code.sign_in_help(claude))
+        _run_task(tasks.AI_USAGE)
+        return
     if args.action == "gather":
         with closing(_open_db()) as conn:
             found = aiusage.gather(load_config(), conn)
@@ -1645,14 +1659,16 @@ def build_parser() -> argparse.ArgumentParser:
     _json_flag(p)
     p.set_defaults(func=cmd_generic)
 
-    p = command("ai-usage", "gather evidence of how you use AI, counted from what you name under [ai_usage]",
+    p = command("ai-usage", "gather evidence of how you use AI, and have Claude review it, checked against that evidence",
                 description="Count how you use AI from what [ai_usage] in profile/search.toml names: Claude Code's "
                             "transcripts, git repositories, and Pyrite's own record of its Claude runs. Nothing else is "
                             "read, and no prompt text, commit message or file is copied. gather writes "
-                            "profile/ai-usage/evidence.md, one figure to a line with where it came from.",
+                            "profile/ai-usage/evidence.md, one figure to a line with where it came from. review has Claude, "
+                            "with no tools, write its judgment of that evidence, and keeps only the lines the assay finds "
+                            "the evidence supports, in profile/ai-usage/review.md.",
                 epilog="See docs/profile.md under AI usage review.")
-    p.add_argument("action", nargs="?", choices=("gather",),
-                   help="gather the evidence. Left out, says what's there")
+    p.add_argument("action", nargs="?", choices=("gather", "review"),
+                   help="gather the evidence, or run the review. Left out, says what's there")
     _json_flag(p)
     p.set_defaults(func=cmd_ai_usage)
 

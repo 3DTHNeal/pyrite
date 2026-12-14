@@ -1,6 +1,7 @@
 ### Added
 
 - `pyrite ai-usage gather` counts how you use AI from what you name under the new `[ai_usage]` table in `search.toml`: Claude Code's transcript folders, git repositories, and Pyrite's own record of its Claude runs. It writes `profile/ai-usage/evidence.md`, one figure to a line with where it came from: sessions, prompts typed, projects and dates; commits, the ones with an AI named as co-author, and dates; and Pyrite's runs by kind with their tokens and estimated cost. Nothing is read unless it's named, no prompt text, commit message or file is copied, and no model is involved.
+- `pyrite ai-usage review` has Claude, with no tools and only the evidence, write a review of how you use AI (working style, strengths, how it differs from typical use, caveats) and a few resume-safe fact lines. The assay checks every line against the evidence; a blocked line goes back with what blocked it, up to three tries, and one that never passes is dropped, never kept. A comparison with other users must be put as judgment and can carry no figure. The run shows as **AI usage review** on the Claude usage panel.
 
 ### Changed
 
