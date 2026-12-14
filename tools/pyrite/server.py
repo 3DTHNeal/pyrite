@@ -1824,8 +1824,8 @@ def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
-    """Whitelist a gap with a reason, whitelist every open question at once, or ask about one again. None of them
-    changes a file the assay reads."""
+    """Whitelist a gap with a reason, whitelist the rest of the open questions at once, or ask about one again. A
+    reason goes into facts.md as a note the fact check reads past, so none of them changes what it approves or blocks."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
     gap_id = str(body.get("id") or "")
@@ -1844,8 +1844,8 @@ def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _offlimits_review(body: dict[str, Any]) -> dict[str, Any]:
-    """Whitelist lines under Unsupported that no pattern blocks, with a reason, or put one back to be asked about. Neither
-    changes a file the assay reads."""
+    """Whitelist lines under Unsupported that no pattern blocks, with a reason, or put one back to be asked about. A
+    reason goes into facts.md as a note the fact check reads past, so neither changes what it approves or blocks."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its lists can't be reviewed.")
     if body.get("action") == "whitelist":

@@ -9,6 +9,8 @@ can never let a draft say more. A line's reason sits under its bullet; a gap's, 
 import re
 from datetime import date
 
+from assay import factbank
+
 from . import factsdoc
 
 UNSUPPORTED_TITLE = "Unsupported, so don't claim without new evidence"
@@ -25,6 +27,23 @@ def _safe(text: str) -> str:
     while "--" in text:
         text = text.replace("--", "–")
     return text
+
+
+def _reading(text: str) -> tuple[list[str], list[str], list[str]]:
+    def lines(part: str) -> list[str]:
+        return [line.strip() for line in part.splitlines() if line.strip()]
+    return lines(factbank.claimable(text)), lines(factbank.do_not_use(text)), factbank.unsupported_claims(text)
+
+
+def _checked(before: str, after: str) -> str:
+    """`after`, once it's plain the fact check reads it as it reads `before`: the same facts approved, the same names
+    never to use and the same claims unsupported. A comment left open elsewhere in the file would be closed by a note's
+    own end, which could bring commented-out text back, so then nothing is changed."""
+    if _reading(after) != _reading(before):
+        raise ValueError("Your reason can't go into facts.md without changing what the fact check reads there, most likely "
+                         "because a <!-- comment in it is never closed. Nothing was changed. Close that comment in facts.md, "
+                         "then try again.")
+    return after
 
 
 def _key(line: str) -> str:
@@ -49,7 +68,7 @@ def without_line_note(facts: str, line: str) -> str:
     for index in range(item.end - 1, item.line, -1):
         if _LINE_NOTE.fullmatch(doc.bare(index)):
             doc.delete(index, index + 1)
-    return doc.render()
+    return _checked(facts, doc.render())
 
 
 def with_line_note(facts: str, line: str, reason: str, day: date | None = None) -> str:
@@ -59,8 +78,9 @@ def with_line_note(facts: str, line: str, reason: str, day: date | None = None) 
     item = _item(doc, line)
     if item is None:
         return facts
-    doc.insert(item.end, [f"  <!-- Reviewed {(day or date.today()).isoformat()}: {_safe(reason)} -->"])
-    return doc.render()
+    # Indented past its bullet, so it reads as part of that line however deep the bullet is.
+    doc.insert(item.end, [f"{'  ' * (item.level + 1)}<!-- Reviewed {(day or date.today()).isoformat()}: {_safe(reason)} -->"])
+    return _checked(facts, doc.render())
 
 
 def without_gap_note(facts: str, label: str) -> str:
@@ -73,7 +93,7 @@ def without_gap_note(facts: str, label: str) -> str:
     for index in range(section.end - 1, section.start, -1):
         if note.fullmatch(doc.bare(index)):
             doc.delete(index, index + 1)
-    return doc.render()
+    return _checked(facts, doc.render())
 
 
 def with_gap_note(facts: str, label: str, reason: str, day: date | None = None) -> str:
@@ -81,8 +101,11 @@ def with_gap_note(facts: str, label: str, reason: str, day: date | None = None) 
     section if there isn't one."""
     doc = factsdoc.Doc(without_gap_note(facts, label))
     section = _unsupported(doc) or doc.add_section(UNSUPPORTED_TITLE)
-    at = section.end
-    while at > section.start + 1 and not doc.bare(at - 1).strip():
-        at -= 1
+    # After the section's last line, and after the gap notes already there. Not at the section's end: a heading inside a
+    # comment further down still ends the section as factsdoc reads it, and a note there would close that comment.
+    items = doc.items(section)
+    at = max((item.end for item in items), default=section.start + 1)
+    while at < section.end and doc.bare(at).startswith("<!-- Reviewed gap "):
+        at += 1
     doc.insert(at, [f"<!-- Reviewed gap “{_safe(label)}”, {(day or date.today()).isoformat()}: {_safe(reason)} -->"])
-    return doc.render()
+    return _checked(facts, doc.render())

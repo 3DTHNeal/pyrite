@@ -125,19 +125,20 @@ def _write_facts(change, reason: str) -> None:
     before = profile.read("facts")
     after = change(before)
     if after != before:
-        profile.write({"facts": after}, profile.versions(), reason, "offlimits")
+        # Based on the text read here, so a save made in between is refused rather than overwritten.
+        profile.write({"facts": after}, {"facts": profile.version(before)}, reason, "offlimits")
 
 
 def _flag(conn, made: list[dict[str, Any]], root: Path) -> list[int]:
     """Flag the unsent drafts whose notes list a gap naming a whitelisted line, since they were written without your
     reason, the way an answer on Gaps to answer flags them."""
     found = gaps.view(conn, root)
+    # Each group once, however many of the lines name it, so a draft isn't told the same thing twice.
+    groups = {group["id"]: (group, row) for row in made for group in found["groups"]
+              if any(gaps.same(gaps.tokens(row["line"]), gaps.tokens(member["name"])) for member in group["members"])}
     flagged: list[int] = []
-    for row in made:
-        words = gaps.tokens(row["line"])
-        for group in found["groups"]:
-            if any(gaps.same(words, gaps.tokens(member["name"])) for member in group["members"]):
-                flagged += gaps.flag(conn, group, {"answer": "dismissed", "reason": row["reason"]})
+    for group, row in groups.values():
+        flagged += gaps.flag(conn, group, {"answer": "dismissed", "reason": row["reason"]})
     return list(dict.fromkeys(flagged))
 
 

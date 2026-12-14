@@ -37,8 +37,8 @@ profileStep("gaps", {
       try {
         profileData = await api("/api/gaps", { action, id, reason, ids });
         (ids || [id]).forEach((gone) => { delete form.answers[gone]; });
-        toast({ dismiss: "Whitelisted. Your reason is in facts.md for the drafter.",
-          dismiss_all: "Whitelisted. Your reason is in facts.md for the drafter, and only a new gap is asked now." }[action]
+        toast({ dismiss: "Whitelisted, with your reason.",
+          dismiss_all: "Whitelisted, with your reason. Only a new gap is asked now." }[action]
           || "It'll be asked again.");
         renderProfile();
       } catch (err) {

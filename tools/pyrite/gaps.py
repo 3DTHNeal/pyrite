@@ -470,7 +470,8 @@ def _write_facts(change, reason: str) -> None:
     before = profile.read("facts")
     after = change(before)
     if after != before:
-        profile.write({"facts": after}, profile.versions(), reason, "gaps")
+        # Based on the text read here, so a save made in between is refused rather than overwritten.
+        profile.write({"facts": after}, {"facts": profile.version(before)}, reason, "gaps")
 
 
 def dismiss(found: dict[str, Any], gap_id: str, reason: object = None, conn=None) -> dict[str, Any]:

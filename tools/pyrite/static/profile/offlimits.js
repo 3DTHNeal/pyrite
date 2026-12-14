@@ -190,7 +190,7 @@ profileStep("offlimits", {
       const whitelistTicked = h("button", { class: "btn small", type: "button", disabled: off || !picks.ticked.length }, `Whitelist ticked (${picks.ticked.length})`);
       reason.addEventListener("input", () => { picks.reason = reason.value; });
       whitelistTicked.addEventListener("click", (e) => reviewOf({ action: "whitelist", lines: picks.ticked, reason: picks.reason }, e.currentTarget,
-        `Whitelisted ${profileCount(picks.ticked.length, "line")}. Your reason is in facts.md for the drafter.`));
+        `Whitelisted ${profileCount(picks.ticked.length, "line")}. Your reason is kept with each.`));
       const rows = waiting.map((row) => {
         const box = h("input", { type: "checkbox", checked: picks.ticked.includes(row.line), disabled: off, "aria-label": `Tick ${row.line}` });
         box.addEventListener("change", () => {
@@ -213,8 +213,8 @@ profileStep("offlimits", {
         waiting.length ? h("div", { class: "stack" }, profileField("Reason, kept with each line you whitelist", reason),
           h("div", { class: "row" }, whitelistTicked,
             h("button", { class: "btn small", type: "button", disabled: off || !unqueued.length, onclick: (e) => reviewOf({ action: "whitelist", lines: unqueued.map((row) => row.line), reason: picks.reason },
-              e.currentTarget, `Whitelisted ${profileCount(unqueued.length, "line")}. Your reason is in facts.md for the drafter.`) },
-            unqueued.length < waiting.length ? `Whitelist the other ${unqueued.length}` : `Whitelist all ${waiting.length}`))) : null,
+              e.currentTarget, `Whitelisted ${profileCount(unqueued.length, "line")}. Your reason is kept with each.`) },
+            !unqueued.length ? "All queued to block" : unqueued.length < waiting.length ? `Whitelist the other ${unqueued.length}` : `Whitelist all ${waiting.length}`))) : null,
         reviewError,
         done.length ? h("details", {}, h("summary", {}, `Whitelisted (${done.length})`),
           h("ul", { class: "stack" }, done.map((row) => h("li", {}, h("b", {}, row.line), " ", mentions(row),
