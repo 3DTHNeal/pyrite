@@ -3,3 +3,4 @@
 - "Priority application deadline:", "…to ensure priority", "…to be considered with priority" and "Priority filing date:" mark a floor again, not a firm closing date, so a job isn't passed once that date has gone by while the posting stays open.
 - A later date beats a floor only when it's about applying or the posting: "The office closes on December 24 for the holidays" or "Benefits enrollment will close on March 3" no longer shows as the job's **Apply by**.
 - A floor to come is no longer called a closing date on **Ready to send**'s **Send next**, in **Being tailored**'s "Closes before its turn" note, or in the desktop notice of jobs closing within two days.
+- Opening the panel of a blocked job whose draft has many lines blocked for a title or a role is fast again: only the lines it could offer to confirm are each checked on their own, so a resume with 80 such lines no longer takes seconds.

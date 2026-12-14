@@ -220,6 +220,23 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(len(rest), 12 - checks.CONFIRMABLE_LINES)
         self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in rest), rest)
 
+    def test_past_ten_lines_the_check_runs_no_more_times_however_many_lines_there_are(self):
+        # #465: each line the check blocked cost a check of its own, past the first ten too, so opening the panel of a
+        # draft with many such lines took seconds per dozen lines.
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        resume = RESUME
+        for number, bullet in enumerate(bullets):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {chr(ord('a') + number)}.", 1)
+        resume += "".join(f"\n- Firmware lead for the test rig, stage {chr(ord('a') + number)}." for number in range(20))
+        with mock.patch.object(checks, "check_drafts", wraps=checks.check_drafts) as spy:
+            found = listed(resume)
+        self.assertEqual(len(found), len(bullets) + 20)
+        self.assertEqual(len([entry for entry in found if not entry.get("refused")]), checks.CONFIRMABLE_LINES)
+        self.assertLessEqual(spy.call_count, 2 + 2 * checks.CONFIRMABLE_LINES)
+        late = [entry for entry in found if entry.get("refused")]
+        self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in late), late)
+        self.assertTrue(all(any("Firmware lead" in error for error in entry["errors"]) for entry in late), late)
+
     def test_a_line_too_long_to_confirm_is_listed_with_the_reason(self):
         paragraph = ("As Firmware lead on the bench rebuild, I " + "kept the motor-control tests running on every merge, "
                      * 14).rstrip(", ") + "."
