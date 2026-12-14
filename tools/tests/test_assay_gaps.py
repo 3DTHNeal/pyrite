@@ -1483,6 +1483,34 @@ class RoleLines(unittest.TestCase):
         draft = RESUME.replace("## Education", "## Certifications\n- Registered Nurse (NMC), 2012 – present\n\n## Education")
         self.assertTrue(any("differ from your record" in error for error in checks.check_resume_structure(draft, CFG)[0]))
 
+    def test_a_licence_only_the_fact_bank_lists_says_where_it_has_to_be(self):
+        # #475: a licence in facts.md but not the master resume was blocked under Certifications with no word of why.
+        # Only the master resume vouches for a line shaped like a role, so it's still blocked, and says to add it there.
+        licence = "- Registered Nurse (NMC), 2012 – present"
+        facts_md = (store.ROOT / checks.FACTS_FILE).read_text(encoding="utf-8")
+        for facts in (facts_md.replace("- **Certifications:** Certified ScrumMaster",
+                                       "- **Certifications:** Certified ScrumMaster; Registered Nurse (NMC), 2012 – present"),
+                      facts_md.replace("- **Certifications:** Certified ScrumMaster",
+                                       "- **Certifications:**\n  - Registered Nurse (NMC), 2012 – present"),
+                      facts_md.replace("## Robotics and firmware", f"## Licences\n{licence}\n\n## Robotics and firmware")):
+            self.assertNotEqual(facts, facts_md)
+            for heading in ("## Certifications", "## Experience extras"):
+                draft = RESUME.replace("## Education", f"{heading}\n{licence}\n\n## Education")
+                with self.subTest(facts=facts[-300:], heading=heading):
+                    errors = checks.check_resume_structure(draft, CFG, MASTER, facts=facts)[0]
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn("differ from your record", errors[0])
+                    self.assertIn("Your fact bank lists it as a licence", errors[0])
+                    self.assertIn("master resume", errors[0])
+        # One the fact bank doesn't list as a licence gets no such word, nor does a role the fact bank lists elsewhere.
+        for line in ("- Registered Nurse (NMC), 2010 – present", "- Certified ScrumMaster, Northbridge Robotics, 2012 – 2017"):
+            draft = RESUME.replace("## Education", f"## Certifications\n{line}\n\n## Education")
+            with self.subTest(line):
+                errors = checks.check_resume_structure(draft, CFG, MASTER, facts=facts_md.replace(
+                    "## Robotics and firmware", f"## Licences\n{licence}\n\n## Robotics and firmware"))[0]
+                self.assertTrue(errors)
+                self.assertFalse(any("fact bank lists it" in error for error in errors), errors)
+
     def test_a_letters_role_headings_are_held_to_the_record(self):
         lakeshore = "### Lakeshore Instruments | Aug 2012 – Jun 2017"
         for headings, found in ((f"{lakeshore}\n#### Principal Firmware Engineer | Milwaukee, WI | Aug 2012 – Jun 2017", "differ from your record"),

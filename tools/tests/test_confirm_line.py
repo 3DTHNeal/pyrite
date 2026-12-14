@@ -285,6 +285,18 @@ class TheCheck(unittest.TestCase):
         # One refused for itself isn't one of them: it says its own reason.
         self.assertFalse(any(entry.get("later") for entry in found if "northbridge" in entry["text"]), found)
 
+    def test_a_licence_the_master_resume_doesnt_list_isnt_refused_as_only_a_title(self):
+        # #475: it was refused as "only a title ... Add a title you held to your master resume", which isn't what's
+        # wrong with it: the master resume needs it under a heading for licences.
+        licence = "- Registered Nurse (NMC), 2012 – present"
+        facts = FACTS.replace("## Robotics and firmware", f"## Licences\n{licence}\n\n## Robotics and firmware", 1)
+        resume = RESUME.replace("## Education", f"## Certifications\n{licence}\n\n## Education", 1)
+        found = [entry for entry in listed(resume, facts) if entry["text"] == licence]
+        self.assertEqual(len(found), 1, listed(resume, facts))
+        self.assertNotIn("only a title", found[0]["refused"])
+        self.assertIn("licence", found[0]["refused"])
+        self.assertIn("master resume", found[0]["refused"])
+
     def test_a_line_too_long_to_confirm_is_listed_with_the_reason(self):
         paragraph = ("As Firmware lead on the bench rebuild, I " + "kept the motor-control tests running on every merge, "
                      * 14).rstrip(", ") + "."

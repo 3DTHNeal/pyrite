@@ -4563,10 +4563,12 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
 
 
 def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None = None,
-                           confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None) -> tuple[list[str], list[str]]:
+                           confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
+                           facts: str | None = None) -> tuple[list[str], list[str]]:
     """The draft's employers, titles and dates against the heading source. `reference` is that source's text when the
     caller has read it already, as check_application does so that what it hashes is what was compared. A line you
-    confirmed as honest isn't held to it, as in check_text, and claims_out gains each role finding."""
+    confirmed as honest isn't held to it, as in check_text, and claims_out gains each role finding. `facts` is the fact
+    bank's text, by default read from the workspace, which only says where a licence it lists has to be (#475)."""
     errors: list[str] = []
     warnings: list[str] = []
     source = ROOT / cfg["guard"]["heading_source"]
@@ -4577,7 +4579,7 @@ def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None
         return [f"heading_source under [guard] in profile/search.toml is {cfg['guard']['heading_source']!r}, which isn't in "
                 "your workspace. Point it at your own master resume."], warnings
     roles_found = role_errors(_unconfirmed(text, confirmed_lines(cfg) if confirmed is None else confirmed), reference,
-                              warnings=warnings)
+                              warnings=warnings, facts=fact_bank(cfg) if facts is None else facts)
     errors += roles_found
     if claims_out is not None:
         claims_out += roles_found
@@ -4646,13 +4648,14 @@ def experience_title_errors(body: str, sources: str, label: str) -> list[str]:
 
 
 def role_errors(text: str, reference: str, company: str = "", target: str = "", sources: str = "",
-                warnings: list[str] | None = None) -> list[str]:
+                warnings: list[str] | None = None, facts: str = "") -> list[str]:
     """The employers, titles and dates a resume or letter prints that the heading source doesn't hold as written. The
     builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282). `company`
     and `target` are the employer and title applied for: a letter may name that title at that company, as what it's
     applying for, but at no employer on record, and gives no other title at an employer the record doesn't have (#324).
     A title the line doesn't plainly claim, or an employer it doesn't name in the title's clause, gives
-    a warning in `warnings` instead, for the writer to check (s2-warn)."""
+    a warning in `warnings` instead, for the writer to check (s2-warn). `facts`, the fact bank's text, vouches for
+    nothing here: a licence it lists that the record doesn't is blocked as before, saying to add it there (#475)."""
     errors: list[str] = []
     notes: list[str] = []
     text, reference = printed(text), printed(reference)
@@ -4674,6 +4677,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     dates = _record_dates(reference)
     employed = _employer_dates(reference)
     licences = _licences(reference)
+    banked = _licences(facts, labelled=True) if facts else []
     # The candidate's name, so a title said of it is theirs: "Alex Rivera, who was VP of Engineering at ..." (adv-who).
     own = _no_one_else(text, reference)
     listed = False
@@ -4688,6 +4692,8 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                 errors.append(f"Employer, title or dates differ from your record: {line!r}" + (
                     ". Your master resume lists it as a licence, so put it under a heading for them, such as "
                     "## Certifications, where it doesn't read as a role." if licensed
+                    else FACT_BANK_LICENCE + ("it passes here." if listed else "put it under one here too.")
+                    if any(_comparable(fields) <= licence for licence in banked)
                     else _dates_wrong(line, roles, dates, employed) or ""))
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
@@ -5647,20 +5653,36 @@ def _held_roles(reference: str) -> list[set[str]]:
 
 # A section heading over licences, as "## Certifications" or "## Licences & Registrations". A line under it such as
 # "Registered Nurse (NMC), 2012 – present" gives a licence and the year it was granted, not a role held then (#459).
-LICENCE_HEADING = re.compile(r"##\s+(?=.*\b(?:certifications?|certificates?|licen[cs]es?|licensure|licensing|credentials?"
-                             r"|registrations?|accreditations?)\b)", re.I)
+LICENCE_WORDS = (r"\b(?:certifications?|certificates?|licen[cs]es?|licensure|licensing|credentials?|registrations?"
+                 r"|accreditations?)\b")
+LICENCE_HEADING = re.compile(rf"##\s+(?=.*{LICENCE_WORDS})", re.I)
+# A fact bank's label over licences, as "- **Certifications:** Registered Nurse (NMC), 2012 – present; CPR" (#475).
+LICENCE_LABEL = re.compile(rf"^(\s*)(?:[-*+]\s+)?\*\*(?=[^*]*{LICENCE_WORDS})[^*]*\*\*:?(.*)$", re.I)
+# What a licence the fact bank lists but the master resume doesn't is told, as only the record vouches for a line
+# shaped like a role (#475).
+FACT_BANK_LICENCE = (". Your fact bank lists it as a licence, but a line like this, with its dates, is held to your master "
+                     "resume: add it there under a heading for licences, such as ## Certifications, and ")
 
 
-def _licences(reference: str) -> list[set[str]]:
+def _licences(reference: str, labelled: bool = False) -> list[set[str]]:
     """The parts of each line the record lists under a heading over licences, as a line shaped like a role there may
-    give them (#459)."""
+    give them (#459). `labelled` reads a fact bank's way too: each of the licences after a bold label over them, split
+    at semicolons, and each line indented under it (#475)."""
     found: list[set[str]] = []
     listed = False
+    under: int | None = None  # How far in a label over licences stands, while the lines under it are read.
     for row in reference.splitlines():
         line = row.strip()
+        label = LICENCE_LABEL.match(row) if labelled else None
+        if under is not None and line and len(row) - len(row.lstrip()) <= under:
+            under = None
         if line.startswith(("# ", "## ")):
             listed = bool(LICENCE_HEADING.match(line))
-        elif listed and not line.startswith("#"):
+        elif label:
+            under = len(label[1])
+            found += [_comparable({part.lower() for part in _role_parts(item)}, years=True)
+                      for item in label[2].split(";") if item.strip()]
+        elif (listed or under is not None) and line and not line.startswith("#"):
             found.append(_comparable({part.lower() for part in _role_parts(line)}, years=True))
     return found
 
@@ -6295,6 +6317,9 @@ NOT_A_SOURCE = (f"{FACTS_FILE} isn't one of the approved_sources under [guard] i
                 "confirmed there would count for nothing. Add it back to approved_sources to confirm a line.")
 ABSOLUTE = ("This line also names something under “Do not use” or “Unsupported”, or holds a link or a placeholder, "
             "which no confirmation covers. Take that out first.")
+# Why a licence with its dates can't be, when the check says where it passes instead of a bare title's reason (#475).
+LICENCE_REFUSAL = ("That line gives a licence and its dates, which is held to your master resume rather than confirmed. "
+                   "What it's blocked for says where it passes.")
 
 
 def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
@@ -6404,6 +6429,9 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
                         "offered at once. Confirm the ones above that are true, then Check again, or rewrite the draft: "
                         "this many usually means it needs it.")), "later": True})
                     continue
+                if confirmations.title_only(confirmations.stored(row)) and any(
+                        "lists it as a licence" in error for error in own_findings):
+                    refused = LICENCE_REFUSAL
                 listed.append(entry(number, row, own_findings, besides_at.get(number, []), refused))
                 continue
             own_findings = checked[line_key]
