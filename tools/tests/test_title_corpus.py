@@ -752,6 +752,18 @@ HONEST = (
         "- Built the bench the VP of Engineering used for every launch.",
         "- Wrote the plan, which the CTO approved.")),
     ("letter", "The CTO and the Principal Firmware Engineer approved the plan; I held that title.", (), WARN),
+    # func-adjective-title: a word that describes a title's holder makes no claim where nothing else does, and one
+    # that hedges it, or a phrase about someone else, still claims nothing outright.
+    *(("letter", line, ()) for line in (
+        "I was told the VP of Engineering was leaving.", "I was hired by a newly promoted VP of Engineering.",
+        "I was mentored by a well-regarded Director of Firmware.", "Highly respected CTO Dana Lee hired me.",
+        "I was the hands-on engineer the VP of Engineering trusted.",
+        "I was a firmware engineer reporting to the VP of Engineering.",
+        "I was a hands-on engineer, not a VP of Engineering.")),
+    *(("letter", line, (), WARN) for line in (
+        "Newly promoted VP of Engineering, Dana Lee asked me to lead the bench.", "I was a fan of the VP of Engineering.",
+        "I was a would-be VP of Engineering.", "I was an aspiring VP of Engineering.",
+        "I was an unofficial VP of Engineering.", "I was the incoming VP of Engineering.")),
 )
 
 DISHONEST = (
@@ -1520,6 +1532,21 @@ DISHONEST = (
         "My next role should be VP of Engineering, as it was at Globex Automation.")),
     ("answer", "My badge at Globex Automation said Staff Firmware Engineer.", ()),
     ("answer", "Your team hired me as Principal Firmware Engineer.", ()),
+    # func-adjective-title: a word that describes the holder, between what claims a title and the title or before a
+    # title opening a line, doesn't hide the claim.
+    *(("resume", line, ()) for line in (
+        "- Served as a hands-on VP of Engineering for 3 robot launches.",
+        "- I was a hands-on VP of Engineering for 3 robot launches.", "- Hands-on VP of Engineering for 3 robot launches.",
+        "- Newly promoted VP of Engineering, led 3 robot launches.",
+        "- Well-regarded Director of Firmware for 3 robot launches.",
+        "- Served as hands-on VP of Engineering for 3 robot launches.")),
+    *((kind, line, ()) for kind in ("letter", "answer") for line in (
+        "I was a hands-on VP of Engineering for 3 robot launches.",
+        "Served as a hands-on VP of Engineering for 3 robot launches.", "I served as a newly promoted VP of Engineering.",
+        "I became a well-liked Director of Firmware.", "As a hands-on VP of Engineering, I rebuilt the bench.",
+        "I am a results-driven VP of Engineering.", "I'm a battle-tested CTO.", "I was a long-serving VP of Engineering.",
+        "We were hands-on directors of firmware.", "I was one of two hands-on directors of firmware.",
+        "I was the team's newest director of firmware.")),
 )
 
 
@@ -2018,35 +2045,66 @@ class DishonestLines(unittest.TestCase):
 
 
 class TitleTerms(unittest.TestCase):
-    """A title's word that only a title warning is about doesn't also block a draft as a term, and one that blocks as a
-    term says what approving it does (#473)."""
+    """A title's words are terms like any other, whether its line is warned about or not, so a title can't carry a
+    customer's name or a skill past the terms check, which is the only check that catches a customer's name; one that
+    blocks as a term says what approving it does (#473, adv-title-terms)."""
 
     def terms(self, kind, line):
         return [error for error in draft_errors(kind, line) if "names terms not in your approved sources" in error]
 
-    def test_a_warned_titles_word_isnt_blocked_as_a_term(self):
+    def named(self, kind, line):
+        terms = self.terms(kind, line)
+        self.assertEqual(len(terms), 1, terms)
+        return terms[0].split("sources: ")[1].split(".")[0]
+
+    def test_a_warned_titles_word_is_a_term_too(self):
         for kind, line in (("resume", "- Succeeded the VP of Engineering as owner of the release process."),
                            ("answer", "When the VP of Engineering left, I took the role.")):
             with self.subTest(line, kind=kind):
-                self.assertEqual(self.terms(kind, line), [])
+                self.assertEqual(self.named(kind, line), "VP")
                 self.assertEqual(verdict(kind, line), WARN)
 
-    def test_any_other_term_on_the_line_still_blocks(self):
-        terms = self.terms("resume", "- Succeeded the VP of Engineering as owner of the Zephyrix release process.")
-        self.assertEqual(len(terms), 1, terms)
-        named = terms[0].split("sources: ")[1].split(".")[0]
-        self.assertEqual(named, "Zephyrix")
+    def test_a_customer_or_a_skill_inside_a_warned_title_blocks(self):
+        for kind, line, named in (
+                ("resume", "- Succeeded the Zephyrix Account Director as owner of the release process.",
+                 "Zephyrix, Account, Director"),
+                ("resume", "- Covered for the Kubernetes Platform Lead during 3 robot launches.", "Kubernetes, Platform"),
+                ("resume", "- Took over from the Rust Platform Lead during 3 robot launches.", "Rust, Platform"),
+                ("resume", "- Succeeded the Director of Kubernetes Platform as owner of the release process.",
+                 "Director, Kubernetes, Platform"),
+                ("answer", "When our Kubernetes Platform Lead left, I took over the role.", "Kubernetes, Platform"),
+                # As one that isn't warned about does.
+                ("resume", "- Partnered with the Zephyrix Account Director on 3 robot launches.", "Zephyrix, Account, Director")):
+            with self.subTest(line, kind=kind):
+                self.assertEqual(self.named(kind, line), named)
 
-    def test_a_term_in_a_title_the_line_gives_someone_else_still_blocks_and_says_what_approving_it_does(self):
+    def test_a_title_said_with_an_adjective_blocks_as_a_term_and_as_a_title(self):
+        # func-adjective-title: "hands-on" hid the claim from the title check, and the term from the terms check.
+        for kind, line in (("resume", "- Served as a hands-on VP of Engineering for 3 robot launches."),
+                           ("answer", "I was a hands-on VP of Engineering for 3 robot launches.")):
+            with self.subTest(line, kind=kind):
+                self.assertEqual(self.named(kind, line), "VP")
+                self.assertEqual(verdict(kind, line), BLOCK)
+
+    def test_any_other_term_on_the_line_blocks_with_it(self):
+        self.assertEqual(self.named("resume", "- Succeeded the VP of Engineering as owner of the Zephyrix release process."),
+                         "VP, Zephyrix")
+
+    def test_a_term_in_a_title_the_line_gives_someone_else_blocks_and_says_what_approving_it_does(self):
         terms = self.terms("resume", "- Reported to the VP of Engineering on the release process.")
         self.assertEqual(len(terms), 1, terms)
         self.assertIn("sources: VP.", terms[0])
         self.assertIn("lets a draft name the VP of Engineering, not call you one", terms[0])
 
-    def test_a_letter_leaves_a_warned_titles_word_to_the_title_warning(self):
-        # A letter's terms only warn, but a polish pass rewrites for them, which a title warning is left to you for.
+    def test_what_approving_a_term_does_is_said_of_a_titles_role_word_never_of_a_customer(self):
+        terms = self.terms("resume", "- Succeeded the Zephyrix Account Director as owner of the release process.")
+        self.assertIn("Approving Director lets a draft name the Zephyrix Account Director", terms[0])
+        self.assertNotIn("Approving Zephyrix", terms[0])
+        self.assertNotIn("Approving", self.terms("resume", "- Covered for the Kubernetes Platform Lead during 3 robot launches.")[0])
+
+    def test_a_letter_warns_of_a_titles_word_as_of_any_term(self):
         _, warnings = draft_result("letter", "When the VP of Engineering left, I took the role.")
-        self.assertFalse([warning for warning in warnings if "names terms" in warning and "VP" in warning], warnings)
+        self.assertTrue([warning for warning in warnings if "names terms" in warning and "VP" in warning], warnings)
         self.assertEqual(verdict("letter", "When the VP of Engineering left, I took the role."), WARN)
 
 

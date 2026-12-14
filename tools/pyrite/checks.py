@@ -1345,8 +1345,7 @@ def check_text(
             errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
 
     held_by = sources if record is None else f"{sources}\n{matchable(confirmations.without(record))}"
-    warned_titles: dict[int, set[str]] = {}
-    titles_found = (title_errors(claimed, held_by, guard, label, kind, title, warnings, warned_titles)
+    titles_found = (title_errors(claimed, held_by, guard, label, kind, title, warnings)
                     + experience_title_errors(claimed, held_by, label))
     errors += titles_found
     if claims_out is not None:
@@ -1388,13 +1387,9 @@ def check_text(
     # A placeholder is reported above, so "[X]" isn't named again as a term. One line at a time, as above, so a
     # bracket left open on one line and closed on a later one can't hide the words between from this check.
     # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own.
+    # A title's words are terms like any other, warned about or not: a title the line may claim can't hide a customer's
+    # name or a skill inside it, and approving a title's word lets a draft name the title, not hold it.
     plain_rows = [_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in body.splitlines()]
-    # A title only warned about is the writer's to judge, so its words aren't named as terms too, which would block a
-    # resume or answer, and send a letter to a rewrite, for the title alone (#473). Row for row with the title check's.
-    if warned_titles and len(plain_rows) == len(claimed.splitlines()):
-        for number, phrases in warned_titles.items():
-            for phrase in phrases:
-                plain_rows[number] = _title_pattern(phrase).sub(" ", plain_rows[number])
     plain = "\n".join(plain_rows)
     allowed = vocabulary("" if kind == "resume" else f"{company} {title}")
     allowed |= {w.lower() for w in guard.get("ordinary_words", [])}
@@ -1427,14 +1422,15 @@ def check_text(
 
 
 def _title_term_note(rows: list[str], terms: list[str]) -> str:
-    """What approving a term does, for the first of `terms` that's a word of a title the draft names, as VP is of "the
-    VP of Engineering": it lets a draft name the title, not claim it (#473). "" when none is."""
+    """What approving a term does, for the first of `terms` that's the role word of a title the draft names, as VP is of
+    "the VP of Engineering": it lets a draft name the title, not claim it (#473). "" when none is: a customer's name or a
+    skill inside a title, as Zephyrix is in "the Zephyrix Account Director", is a term like any other."""
     wanted = {term.lower() for term in terms}
     for row in rows:
         if not any(term in row.lower() for term in wanted):
             continue
         for phrase, _key, _start, _end, _plural in _spans(_Words(_title_line(row))):
-            word = next((word for word in phrase.split() if word.lower() in wanted), None)
+            word = next((word for word in phrase.split() if word.lower() in wanted and _role_word(word)), None)
             if word is not None:
                 title = re.sub(r"(?:'s|’s|(?<=s)'|(?<=s)’)$", "", phrase)
                 return (f" Approving {word} lets a draft name the {title}, not call you one: a title is yours only where "
@@ -3061,15 +3057,31 @@ SENTENCE_BREAK = re.compile(r"[.!?][\"'”’)\]]*(?:\s+|$)")
 # where the candidate's name was taken off a signature line.
 _OPENING = r"(?:\s*(?:[-+*•]|\d{1,2}[.)])\s+|\s*[,—–|]\s*)?[\"'“‘(]*"
 # Words that may stand between what claims a title and the title: "I was the first VP", "became our acting VP", "served
-# as Globex's VP", "I was one of the directors", "I was briefly VP". Only these, so "I was told the VP" isn't a claim.
+# as Globex's VP", "I was one of the directors", "I was briefly VP". Only these, or after "a" or "the" the words below,
+# so "I was told the VP" isn't a claim.
 _FRAME_WORDS = DESCRIPTORS | {"first", "only", "sole", "new", "founding", "acting", "interim", "permanent", "official",
                               "youngest", "then", "current", "very", "former", "eventual", "full-time", "part-time",
                               "de", "facto", "own", "lead", "senior", "junior", "deputy", "last", "next", "both", "all",
                               "practising", "practicing", "retired", "qualified", "working"}
+# Words that hedge a title, or say it's still to come, which no word describing its holder is: "a would-be VP", "an
+# unofficial VP", "the incoming VP".
+_HEDGED = "|".join(sorted(DENIALS | HEDGES | {"hardly", "barely", "scarcely", "nearly", "almost", "supposedly", "allegedly",
+                                              "reportedly", "apparently", "seemingly", "only", "self", "pretend", "fake",
+                                              "faux", "mock", "shadow", "titular", "honorary", "incoming", "upcoming",
+                                              "budding", "presumptive", "designate", "elect", "intended", "hoped"}))
+# Words that describe a title's holder, which stand between what claims it and the title without hiding the claim: "a
+# hands-on VP", "a well-regarded director", "a newly promoted VP", and the frame's own words above.
+_HOLDER_WORD = (rf"(?:hands\s+o(?:n|ff)|well\s+(?-i:[a-z])[\w'’]*|(?!(?:{_HEDGED})\b)\w+ly(?:\s+(?-i:[a-z])\w*(?:ed|en)\b)?"
+                rf"|{'|'.join(sorted(_FRAME_WORDS))})")
+# After "a", "the" or the like, any word in lowercase that isn't a hedge or a word that starts another phrase describes
+# the holder too: "I was a strategic VP", "I served as the team's newest director". "I was told the VP", "I was a fan of
+# the VP" and "I was the engineer the CTO trusted" still claim nothing.
+_ANY_HOLDER_WORD = rf"(?:{_HOLDER_WORD}|(?!(?:{'|'.join(sorted(TITLE_STOPS))}|{_HEDGED})\b)(?-i:[a-z])[\w'’]*)"
 _GAP = (r"(?:\s+(?!(?:hardly|barely|scarcely|nearly|almost|supposedly|allegedly|only)\b)(?:\w+ly|always|once|ever|still|"
         r"again|twice|also|already))?(?:\s+(?:one\s+of|among|amongst))?(?:\s+(?:a|an|the|this|that|its|their|his|her|our|your|my|\d+|two|three|"
-        r"four|five|six|seven|eight|nine|ten))?(?:(?:\s+[\w&-]+){1,3}?(?:['’]s|s['’]))?"
-        rf"(?:\s+(?:\w+ly|{'|'.join(sorted(_FRAME_WORDS))}))*\s+")
+        r"four|five|six|seven|eight|nine|ten)(?:(?:\s+[\w&-]+){1,3}?(?:['’]s|s['’]))?(?:\s+" + _ANY_HOLDER_WORD + r"){0,4}"
+        r"|(?:(?:\s+[\w&-]+){1,3}?(?:['’]s|s['’]))?)"
+        rf"(?:\s+{_HOLDER_WORD})*\s+")
 # The candidate as the subject, and the words that may stand between it and the verb: "I have also been", "we were".
 _SELF = r"(?:\b(?-i:I)(?:['’](?:ve|d|m))?|\bwe(?:['’](?:ve|d|re))?)"
 _AUX = (r"(?:\s+(?:have|has|had|will|would|also|then|later|eventually|soon|once|already|still|always|officially|"
@@ -3081,6 +3093,10 @@ _AUX = (r"(?:\s+(?:have|has|had|will|would|also|then|later|eventually|soon|once|
 # as ...", "Later promoted to ...".
 _LEADING = (r"(?:(?:in|from|since|by|during|after)\s+(?:\w+\s+)?(?:19|20)\d\d\s*,?\s+|(?:then|later|eventually|"
             r"previously|formerly|briefly|also|now|most\s+recently|recently|subsequently|finally)\s*,?\s+)?")
+# A line or sentence that opens with words that describe a title's holder before the title, as a resume's bullet may:
+# "Hands-on VP of Engineering for 3 robot launches", "Newly promoted VP of Engineering, led ...". Not where it sets off
+# whom it's said of after it, as "Newly promoted VP of Engineering, Dana Lee asked me ..." does.
+HOLDER_OPENING = re.compile(rf"\x02{_LEADING}(?:{_HOLDER_WORD}\s+)+", re.I)
 # Verbs that give the title after them to their subject: "I was", "I became", "I was named".
 _BEING = (r"(?:['’]m|\s+(?:am|was|were|been|be|became|become|remained|remain|stayed|stay))"
           r"(?:\s+(?:named|made|appointed|elected|titled|designated|confirmed|promoted|hired|recruited|employed|engaged|"
@@ -3859,6 +3875,8 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
             and re.match(r"\s+with\b", after)) or re.fullmatch(
                 rf"\x02(?:(?:{'|'.join(sorted(DESCRIPTORS))})\s+)+", before, re.I):
         return CLAIMED  # A summary of what you are: "A firmware director with nine years", "Seasoned firmware director".
+    if ends and not plural and HOLDER_OPENING.fullmatch(before) and not _set_off_after(after):
+        return CLAIMED  # "Hands-on VP of Engineering for 3 launches", "Newly promoted VP of Engineering, led ...".
     if IN_ROLE.search(before) and IN_ROLE_DONE.match(after):
         return CLAIMED  # "In the VP of Engineering role at Globex, I built the bench": done in it, so held.
     if (MY_TITLE_WAS.search(before) and ends) or SAID_SELF.match(after):
@@ -4349,13 +4367,12 @@ def _no_one_else(body: str, sources: str) -> frozenset[str]:
 
 
 def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kind: str = "resume", target: str = "",
-                 warnings: list[str] | None = None, warned_out: dict[int, set[str]] | None = None) -> list[str]:
+                 warnings: list[str] | None = None) -> list[str]:
     """Titles the draft gives that the record doesn't hold. Role headings are checked against the heading source on
     their own, and a letter's greeting names its reader, so neither is read here. The job's own title may head a
     resume, as what it's applying for, and a letter may name it anywhere; in a resume's body it's a claim like any
     other. A title under headline_titles in [guard] passes on the headline alone: approving what a resume calls you
-    isn't approving a role you held. `warned_out`, when given, gains for each row of the body the titles it's only
-    warned about, each where every time the row names it is, so the terms check leaves their words to the warning (#473)."""
+    isn't approving a role you held."""
     known = known_titles(sources)
     approved = guard.get("headline_titles", [])
     approved = [approved] if isinstance(approved, str) else approved if isinstance(approved, list) else []
@@ -4378,11 +4395,10 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
              for word in part.split()}
     held: dict[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...] | None, bool], bool] = {}
     rows: list[str] | None = None
-    for number, row in enumerate(body.splitlines()):
+    for row in body.splitlines():
         row = row.strip()
         if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
             continue
-        warned: list[str] = []
         on_headline = row.startswith("= ")
         allowed = known | headline if on_headline else set(known)
         if role and (on_headline or kind in ("letter", "answer")):
@@ -4420,7 +4436,6 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
                                        words.text[low:high].strip(), _looks_denied(before))
                 if warnings is not None and note not in warnings:
                     warnings.append(note)
-                warned.append(re.sub(r"(?:'s|’s|(?<=s)'|(?<=s)’)$", "", phrase))
                 continue
             # Quoted as the draft writes it, "Staff-level", "Sr." and "V.P." included, and without a possessive, so a
             # search of the draft finds it. Once one isn't found, the rest of the line is quoted as read (#383).
@@ -4452,11 +4467,6 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
             if message not in given:
                 given.add(message)
                 errors.append(message)
-        # A title warned about everywhere the row names it, so none of its words there is a claim of its own (#473).
-        if warned_out is not None:
-            for phrase in dict.fromkeys(warned):
-                if warned.count(phrase) >= len(_title_pattern(phrase).findall(words.text)):
-                    warned_out.setdefault(number, set()).add(phrase)
     return errors
 
 
