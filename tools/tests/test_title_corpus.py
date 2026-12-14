@@ -677,6 +677,18 @@ HONEST = (
         "The Test Engineering Manager left; I became the new one.", "When the VP of Engineering left, I was promoted into it.",
         "The Test Engineering Manager approved the plan; I succeeded her in 2021.")),
     ("answer", "When the Test Engineering Manager left, the board picked me.", (), WARN),
+    # adv-honest: a person after "for", "on ...'s" or "at ...'s" is no employer, a title after "the" owns what follows it,
+    # and the role applied for at the company applied to, in the future.
+    *(("letter", line, ()) for line in (
+        "I worked for the CTO as a firmware engineer.", "I worked as a firmware engineer for the CTO.",
+        "I was a firmware engineer for the CTO.", "I was the firmware engineer for the VP of Engineering.",
+        "As Firmware Engineering Manager for the CTO, I led 7 engineers.", "I was a firmware engineer on the CTO's team.",
+        "I was a firmware engineer at the CTO's request.", "I was a firmware engineer for Dana Lee, the VP of Engineering.",
+        "I was the CTO's pick for the bench rebuild.", "I was the VP of Engineering's first hire.",
+        "I became the VP of Engineering's point person for safety reviews.",
+        "Being the VP of Engineering's go-to engineer taught me to write short memos.",
+        "I was one of the VP of Engineering's hires.",
+        "As Principal Robotics Software Engineer at Acme Robotics, I would build the bench.")),
 )
 
 DISHONEST = (
@@ -1379,6 +1391,14 @@ DISHONEST = (
     *(("letter", line, (), WARN) for line in (
         "I was Principal Firmware Engineer. That was at Globex Automation.",
         "I was Principal Firmware Engineer; this was at Globex Automation.")),
+    # adv-honest: an employer set off with what it is, a title's own role or deputy after "the", and a title held at
+    # another employer in the past, as the role applied for is said in the future.
+    *(("letter", line, ()) for line in (
+        "I was a firmware engineer for Globex Automation.", "I was a firmware engineer for Madison Firmware, the Madison startup.",
+        "I was a firmware engineer for Madison Firmware, the leader in robot firmware.",
+        "I was a firmware engineer at Globex Automation, the robotics company.", "I was the VP of Engineering's deputy.",
+        "I served as the VP of Engineering's stand-in.", "I stepped into the VP of Engineering's role.",
+        "As Principal Firmware Engineer at Globex Automation, I built the bench.")),
 )
 
 
@@ -1492,6 +1512,11 @@ NURSE_HONEST = (
     ("letter", "I joined Larkmoor Hospitals Trust in 2010. They hired me as a staff nurse.", ()),
     # adv-next: a holder's successor, which may be a role taken over without its title, is warned about.
     ("letter", "The ward manager left; I was her successor.", (), WARN),
+    # adv-honest: a person after "for" is no employer, and a title after "the" owns what follows it.
+    *(("letter", line, ()) for line in (
+        "I was a staff nurse for the Matron.", "I was the clinical lead's analyst.",
+        "I was the ward managers' main contact for bed data.", "I was the matron's first choice for the rota rebuild.",
+        "I was the ward sister's right hand.")),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.

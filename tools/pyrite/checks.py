@@ -3570,6 +3570,12 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
         # "the director's plan" is the director's, but "Served as the director's lead" claims a title like it, and
         # "the director's duties" and "took over the director's team" are the role.
         if CLAIM_FRAMES.search(before):
+            # But "I was the CTO's pick", "the VP of Engineering's first hire" and "one of the matron's analysts" say
+            # whose you were: a title after "the" owns what follows it, unless that's its role (adv-honest).
+            if (re.search(r"\b(?:the|our|their|his|her|my|your|its)\s+\Z", before, re.I) and not OWNS_ROLE.match(after)
+                    and not re.match(r"\s+(?:deputy|stand[-\s]?in|replacement|successor|acting|interim|number\s+two|second)\b",
+                                     after, re.I)):
+                return OTHERS_TITLE
             return CLAIMED
         if SAID_SELF.match(after):
             return CLAIMED
@@ -4888,6 +4894,11 @@ YOURS = re.compile(
     r"(?:[\w-]+\s+)?(?:team|teams|company|firm|organi[sz]ation|group|department|lab|trust|hospital|practice|wards?|sites?|"
     r"offices?|plants?|clinics?|business|divisions?|units?|staff|ranks|payroll|crew|squad)\b"
     r"|\byou\s+(?:(?-i:[a-z]+)\s+){0,2}?(?:hired|employed|recruited|promoted|appointed|onboarded|retained)\s+me\b", re.I)
+# A title set off after a name, which makes it a person's: "for Dana Lee, the VP of Engineering" (adv-honest).
+# Role nouns that describe a firm as well: "Madison Firmware, the leader in robot firmware".
+FIRM_ROLES = {"leader", "leaders", "pioneer", "pioneers", "partner", "partners", "provider", "providers", "maker", "makers",
+              "supplier", "suppliers", "vendor", "vendors", "owner", "owners", "operator", "operators", "employer"}
+PERSON_SET_OFF = re.compile(r"\s*[,(]\s*(?:the|our|my|their|his|her)\s+((?:[\w'’-]+\s+){0,3}[\w'’-]+)", re.I)
 # Or after "in", which may as well name a place, so only warned about (#456).
 TITLE_IN = re.compile(rf"\s+(?i:in)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
 # Or in lowercase opening a sentence before a clause of yours: "At globex automation, I was ..." (#425). "At first, I
@@ -5083,7 +5094,8 @@ def _held_back(text: str, end: int, limit: int | None = None) -> int | None:
 
 
 # "As Principal ..., I would ...": the role applied for, as what you'd do in it.
-AS_WOULD = re.compile(r"\s*,\s*(?:I|we)(?:\s+(?:would|will|could|can|might|plan|intend|hope|aim|expect|want)\b|['’](?:d|ll)\b)",
+AS_WOULD = re.compile(r"(?:\s+(?:at|with|for|on)\s+[^,.;:!?]{1,60}?)?\s*,\s*(?:I|we)"
+                      r"(?:\s+(?:would|will|could|can|might|plan|intend|hope|aim|expect|want)\b|['’](?:d|ll)\b)",
                       re.I)
 # A sentence that's a subject line: "Re: Principal ...", "Position — Principal ...".
 SUBJECT_LINE = re.compile(r"^\s*(?:re|subject|position|role|job|application)\s*[:–—-]", re.I)
@@ -5287,6 +5299,12 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
         at += max(written.find(name), 0)
         if applied is not None and applied.match(name) and not recorded(name):
             mentions.append((at, at + len(name), name, "applied", follows))
+            continue
+        # A person after "for" or "with" is no employer: "a firmware engineer for the CTO", "... on the CTO's team",
+        # "... for Dana Lee, the VP of Engineering" (adv-honest).
+        if not _organization(name) and (any(_role_word(word) for word in name.split()) or (
+                introducer in ("for", "with") and (person := PERSON_SET_OFF.match(text, at + len(name)))
+                and any(_role_word(word) and _bare(word) not in FIRM_ROLES for word in person.group(1).split()))):
             continue
         if (recorded(name) or covered.overlapping(at, at + len(name))
                 or re.fullmatch(r"[\d\s.,–-]+", name) or re.match(r"(?i:req|requisition|ref|job|id|no)\b", name)
