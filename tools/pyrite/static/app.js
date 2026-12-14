@@ -3200,7 +3200,8 @@ const confirmedLines = new Map();
 // A line of a blocked draft that the title and role checks stop, which you can confirm as honest (#417). It goes into
 // facts.md under "Confirmed lines", where only that exact line passes those two checks: its numbers, terms and
 // citations are checked as before. The server decides which lines can be, and says why when one can't: a bare title,
-// a line naming anything under Do not use or Unsupported, or one past the first ten is listed without a button.
+// or a line naming anything under Do not use or Unsupported, is listed without a button, and those past the first ten
+// are counted in one note.
 // Confirming asks for a code, as approving a term does, so nothing but you at this computer can add one.
 let confirmLineIds = 0;
 function confirmLinesBlock(job) {
@@ -3284,12 +3285,26 @@ function confirmLinesBlock(job) {
     li.append(h("span", { class: "muted" }, where), quote, ...findings, h("div", { class: "row" }, button), error);
     return li;
   };
+  // The lines past the first ten offered are said once for them all, not each with its own copy of the reason (#472).
+  const later = entries.filter((entry) => entry.later);
+  const laterNote = () => {
+    const where = Object.entries(DRAFT_FILES).map(([kind, file]) => {
+      const lines = later.filter((entry) => entry.kind === kind).map((entry) => entry.line);
+      if (!lines.length) return null;
+      const shown = lines.slice(0, 12).join(", ");
+      return `${file}, line${lines.length === 1 ? "" : "s"} ${shown}${lines.length > 12 ? ` and ${lines.length - 12} more` : ""}`;
+    }).filter(Boolean).join("; ");
+    return h("li", { class: "stack confirm-later" },
+      h("strong", {}, later.length === 1 ? "1 more line is blocked for a title or a role" : `${later.length} more lines are blocked for a title or a role`),
+      h("span", { class: "muted" }, where),
+      h("p", {}, "They're offered once you've dealt with the lines above: confirm the ones that are true, then Check again. This many usually means the draft needs rewriting more than confirming line by line."));
+  };
   const heading = offered.length === 0 ? "Blocked for a title or a role"
     : offered.length === 1 ? "Is this line true as written?" : "Are these lines true as written?";
   const block = h("div", { class: "stack" }, doneBlock, h("div", { class: "callout confirm-lines" },
     h("strong", {}, heading),
     h("p", {}, `The title and role checks are strict on purpose, so now and then they block a true line. If one of these is true exactly as it stands, confirm it: it goes into facts.md under “Confirmed lines”, and that line passes the title and role checks as written. Only those: its numbers, terms and citations are checked as on any line, any other line, or this one changed, is checked as before, and nothing under Do not use or Unsupported can be confirmed. ${codeNote}`),
-    h("ul", { class: "confirm-list" }, entries.map(item))));
+    h("ul", { class: "confirm-list" }, entries.filter((entry) => !entry.later).map(item), later.length ? laterNote() : null)));
   return block;
 }
 

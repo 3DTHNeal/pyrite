@@ -141,16 +141,29 @@ function tailoringAtRisk(job, at, next, never) {
   return (next && next.at ? next.offset + at.run - 1 : at.run) > Math.max(days, 0);
 }
 
-// When a posting closes, in words for a list: Mon, Dec 8 (in 3 days), or may close any day.
-const tailoringCloses = (job) => (tailoringFloorPassed(job) ? "may close any day" : `${dayName(job.deadline)} (${dueText(job.deadline)})`);
+// When a posting closes, in words for a list: Mon, Dec 8 (in 3 days), open until at least Mon, Dec 8 (in 3 days) for a
+// floor to come, or may close any day.
+const tailoringCloses = (job) => (tailoringFloorPassed(job) ? "may close any day"
+  : `${job.deadline_firm === false ? "open until at least " : ""}${dayName(job.deadline)} (${dueText(job.deadline)})`);
 
 function tailoringRiskWhy(job, at, next) {
   const closes = tailoringFloorPassed(job)
     ? `The posting took applications at least until ${dayName(job.deadline)}, so it may close any day`
-    : `The posting closes ${dayName(job.deadline)}, ${dueText(job.deadline)}`;
+    : job.deadline_firm === false
+      ? `The posting takes applications at least until ${dayName(job.deadline)}, ${dueText(job.deadline)}, and may close after that`
+      : `The posting closes ${dayName(job.deadline)}, ${dueText(job.deadline)}`;
   if (!at || !at.run) return `${closes}, and the daily run won't write it by itself. Tailor this one first puts it at the front of the line.`;
   const when = tailoringRunWhen(at.run, next);
   return `${closes}, and its turn may not come until ${tailoringRunPhrase(at.run)}${when ? `, ${when}` : ""}. Tailor this one first puts it at the front of the line.`;
+}
+
+// The pill on a job whose posting may close before it's written, `when` being "its turn" or "it's written". A floor to
+// come, such as a priority date, isn't a closing date, so its pill says the date passes first, and isn't red (#474).
+const tailoringFloorToCome = (job) => job.deadline_firm === false && !tailoringFloorPassed(job);
+function tailoringRiskPill(job, at, next, when) {
+  if (tailoringFloorToCome(job)) return pill("warn", `Date passes before ${when}`, tailoringRiskWhy(job, at, next));
+  return pill(tailoringFloorPassed(job) ? "warn" : "bad", `${tailoringFloorPassed(job) ? "May close" : "Closes"} before ${when}`,
+    tailoringRiskWhy(job, at, next));
 }
 
 // A button for one job whose words name the job too, for a screen reader going through many rows of the same buttons.
@@ -215,7 +228,7 @@ function tailoringLineSection(line, settings, next, risky) {
   const hint = `The daily run's order: your picks, then any closing ${decide}, then strong fits before good, then by priority.${pace}`;
   const row = (job) => {
     const at = line.place.get(job.id);
-    return tailoringRow(job, { at, risk: risky.has(job.id) ? pill("bad", "Closes before its turn", tailoringRiskWhy(job, at, next)) : null });
+    return tailoringRow(job, { at, risk: risky.has(job.id) ? tailoringRiskPill(job, at, next, "its turn") : null });
   };
   const groups = line.runs.map((run, index) => {
     const k = index + 1;
@@ -375,7 +388,7 @@ function tailoringLeftSection(line, risky, next) {
   const held = left.some(({ job }) => job.queue_skip === "dealbreaker");
   return stageSection("Left to you", "The daily run doesn't write these by itself.",
     h("ul", { class: "tailoring-line" }, left.map(({ job, why }) => tailoringRow(job, {
-      risk: risky.has(job.id) ? pill("bad", "Closes before it's written", tailoringRiskWhy(job, null, next)) : null,
+      risk: risky.has(job.id) ? tailoringRiskPill(job, null, next, "it's written") : null,
       why: [why ? h("p", {}, why) : null, job.fit === "stretch" && job.fit_reason ? h("p", { class: "muted" }, clip(job.fit_reason, 240)) : null],
     }))),
     held ? h("p", { class: "muted tailoring-foot" }, tailoringToDealbreakers(), " sets what holds a job back.") : null);
@@ -407,7 +420,9 @@ function tailoringNotices(ctx, line, settings, next, risky) {
   const closing = ctx.jobs.filter((job) => risky.has(job.id)).sort((a, b) => Math.max(a.days_to_deadline, 0) - Math.max(b.days_to_deadline, 0));
   if (closing.length) {
     notices.push(h("div", { class: "callout bad" },
-      h("strong", {}, `${closing.length === 1 ? "A posting" : `${closing.length} postings`} may close before ${closing.length === 1 ? "its draft is" : "their drafts are"} written`),
+      h("strong", {}, closing.every(tailoringFloorToCome)
+        ? `${closing.length === 1 ? "A posting's date" : `${closing.length} postings' dates`} to apply by may pass before ${closing.length === 1 ? "its draft is" : "their drafts are"} written`
+        : `${closing.length === 1 ? "A posting" : `${closing.length} postings`} may close before ${closing.length === 1 ? "its draft is" : "their drafts are"} written`),
       h("p", {}, closing.map((job) => `${job.company}, ${tailoringCloses(job)}`).join("; "), "."),
       h("p", {}, "Tailor this one first puts a job at the front of the line, Tailor these now writes the line now, or pass on any you've cooled on.")));
   }

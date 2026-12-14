@@ -260,7 +260,8 @@ def _ask(conn, cfg, job_id: int, folder: str, claude: str, text: str, deadline: 
 
 def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, Any], deadline: float, which: str, ask: str) -> None:
     """One more pass over a rewrite that passed with warnings it can clear. Only the warnings about what this run
-    writes are asked about. If the pass fails the assay, the rewrite that passed goes back."""
+    writes are asked about. If the pass fails the assay, or adds a title warning the rewrite didn't have (adv-warnings),
+    the rewrite that passed goes back."""
     asks = checks.polish_requests(report, letter=which != RESUME_KIND)
     if which == LETTER_KIND:
         asks = [item for item in asks if item.startswith("Cover letter")]
@@ -271,7 +272,8 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     try:
         text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which)
-        if finish_job(conn, cfg, job_id)["ok"]:
+        checked = finish_job(conn, cfg, job_id)
+        if checked["ok"] and not set(checks.title_warnings(checked)) - set(checks.title_warnings(report)):
             return
     except ClaudeFailed:
         pass  # Moving the job on meanwhile lands here too, before anything was saved.
@@ -304,6 +306,10 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
         if checks.unfixable(report):
             raise RefreshFailed("; ".join(report["errors"]))
         feedback = "\n".join(f"- {error}" for error in report["errors"])
+        unsure = checks.title_warnings(report)
+        if unsure:  # A title warning doesn't block, but a rewrite is a chance to say whose it is (adv-warnings).
+            feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
+                         "title the record holds, or say plainly whose it is:\n" + "\n".join(f"- {warning}" for warning in unsure))
     if missing:
         raise RefreshFailed(f"{missing} It was asked {ATTEMPTS} times.")
     raise RefreshFailed(f"The rewrite didn't pass the assay after {ATTEMPTS} tries: {feedback}")

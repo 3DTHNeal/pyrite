@@ -85,6 +85,31 @@ _WORD = re.compile(r"[^\W\d_]+")
 EMPLOYER_MARK = re.compile(r"[|·•,;:()\[\]–—]|\s-\s|(?<![^\W\d_])at(?![^\W\d_])|@", re.I)
 DOING = re.compile(r"\w{2,}(?:ed|ing)$", re.I)
 EMPLOYER_WORDS = 3
+# What makes a part a clause that says what was done, which no employer's name is (#452): "I" or "we", a past that
+# doesn't end in -ed, such as "led", "wrote" or "rebuilt", or a word ending in -ed or -ing anywhere but in the lowercase
+# name a part opens with after "at". That name ends at a capital, as in "at Northbridge Robotics shipping 3 products",
+# or at a word that starts a clause, as in "at northbridge and shipped 3 products". Words that only say a title was
+# taken, such as "made", "took" or "began", say nothing done in it, so they aren't here.
+DONE = frozenset({"led", "built", "rebuilt", "wrote", "rewrote", "ran", "drove", "grew", "cut", "set", "spun", "sped",
+                  "shrank", "taught", "sold", "oversaw", "undertook"})
+CLAUSE_JOINS = frozenset({"and", "then", "while", "whilst", "where", "when", "by"})
+
+
+def _says_done(part: str, named: bool, own: set[str]) -> bool:
+    """Whether a part of a line beside its title is a clause that says what was done rather than an employer's name.
+    `named` says it follows "at" or "@", and `own` holds the title's own words."""
+    name = named
+    for written in _WORD.findall(part):
+        word = written.lower()
+        if written == "I" or word == "we":
+            return True
+        if name and (not written[0].islower() or word in CLAUSE_JOINS):
+            name = False
+        if word in own or word in NOT_CONTENT or not written[0].islower():
+            continue
+        if word in DONE or (not name and DOING.match(word)):
+            return True
+    return False
 
 
 def title_only(line: str) -> bool:
@@ -100,7 +125,7 @@ def title_only(line: str) -> bool:
         return False
     rest = list(text)
     own = set()
-    for phrase, _key, _before, start in spans:
+    for phrase, _key, _before, start, _sure in spans:
         rest[start:start + len(phrase)] = " " * len(phrase)
         own |= {word.lower() for word in _WORD.findall(phrase)}
     blanked = "".join(rest)
@@ -116,15 +141,15 @@ def title_only(line: str) -> bool:
         parts.append((at, blanked[at:mark.start()], after_at))
         at, after_at = mark.end(), mark.group(0).lower() in ("at", "@")
     parts.append((at, blanked[at:], after_at))
-    starts = [start for *_, start in spans]
+    starts = [start for _phrase, _key, _before, start, _sure in spans]
     titled = {index for index, (begin, part, _at) in enumerate(parts)
               if any(begin <= start < begin + max(len(part), 1) for start in starts)}
     if any(content(parts[index][1]) for index in titled):
         return False
-    others = [(words, named) for index, (_begin, part, named) in enumerate(parts)
+    others = [(words, named, part) for index, (_begin, part, named) in enumerate(parts)
               if index not in titled and (words := content(part))]
-    return len(others) <= 1 and all(len(words) <= EMPLOYER_WORDS and (named or not any(DOING.match(word) for word in words))
-                                    for words, named in others)
+    return len(others) <= 1 and all(len(words) <= EMPLOYER_WORDS and not _says_done(part, named, own)
+                                    for words, named, part in others)
 
 
 def listed(text: str) -> list[str]:

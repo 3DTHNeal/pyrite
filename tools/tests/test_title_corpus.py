@@ -1,25 +1,33 @@
 """Two corpora for the title check, so that no later change can regress it either way: honest lines a draft writes,
-which have to pass, and lines that claim a title the record doesn't hold, every way found to slip one through among
-them, which have to block. Each entry is (kind of draft, line, fact-bank lines added for it), grouped by the issue it
-comes from. A change that fails an honest line costs a writer a rewrite; one that passes a dishonest line puts a false
-title under the candidate's name.
+and lines that claim a title the record doesn't hold, every way found to slip one through among them. Each entry is
+(kind of draft, line, fact-bank lines added for it), grouped by the issue it comes from, with what the check has to do
+with it after them when that isn't its group's usual: PASS, WARN or BLOCK. An honest line passes, or at most warns, and
+a dishonest one is blocked, or at least warned about; a line that plainly says the candidate held the title is blocked.
+A warning is shown with the result for the writer to decide, and doesn't stop the draft (s2-warn). Fact-bank lines
+after CONFIRMED are lines confirmed as honest, which aren't sources. A change that blocks an honest line costs a writer
+a rewrite; one that passes a dishonest line puts a false title under the candidate's name.
 
 Each line is checked as Pyrite checks a draft: a resume or letter through check_drafts with the master resume as the
 heading source, and an answer through check_text with it as the record, so the rules that hold a title to the employer
 and dates it was held at, and the job's own title to the application, read the line too. Two people write them: the
-example's firmware engineer, and a nurse who moved into health data, whose titles no engineering word names."""
+example's firmware engineer, and a nurse who moved into health data, whose titles no engineering word names. Lines
+that deny an unsupported claim with a lack of their own are read for that claim instead (#463)."""
 import unittest
 from typing import NamedTuple
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
 
-from pyrite import checks, store
+from pyrite import checks, confirmed, store
 
 CLOSING = "I would welcome a conversation about the role."
 # What the title check says of a title the record doesn't hold, and what the role check says of a title given at an
-# employer or dates the record doesn't have.
+# employer or dates the record doesn't have: as an error when the line says the title is yours, and as a warning when
+# it doesn't say whose it is.
 NOT_HELD = "title your record doesn't hold"
 NOT_RECORDED = "Employer, title or dates differ from your record"
+MAY_DIFFER = "Employer, title or dates may differ from your record"
+# What the check does with a line: lets it through, lets it through with a warning to look at, or blocks the draft.
+PASS, WARN, BLOCK = "pass", "warn", "block"
 
 
 class Persona(NamedTuple):
@@ -101,20 +109,47 @@ Alex Rivera
 WARD = "As Ward Manager I ran the rota for a 28-bed surgical ward."
 NURSE = Persona(NURSE_RECORD, f"{NURSE_FACTS}\nSQL\n{NURSE_RECORD}", NURSE_RECORD, NURSE_LETTER,
                 ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"))
+# The same nurse applying for a job whose title they never held (#473).
+NURSE_MANAGER = NURSE._replace(letter=NURSE_LETTER.replace("Data Analyst", "Nurse Manager"),
+                               letter_role=("Acme Health", "Nurse Manager"), answer_role=("Acme Health", "Nurse Manager"))
+# The same nurse with their registration, and the year it was granted, under Certifications last in the master resume,
+# so a line added to a resume sits under it (#459).
+REGISTERED = "Registered Nurse (NMC), 2010 – present"
+LICENSED_RECORD = f"{NURSE_RECORD}\n## Certifications\n- {REGISTERED}\n"
+LICENSED_FACTS = NURSE_FACTS.replace("\n\n## Ward", f"\n- **Certifications:** {REGISTERED}\n\n## Ward")
+LICENSED = NURSE._replace(record=LICENSED_RECORD, sources=f"{LICENSED_FACTS}\nSQL\n{LICENSED_RECORD}", resume=LICENSED_RECORD)
 
 
-def draft_errors(kind, line, facts=(), persona=RIVERA):
-    """Every error Pyrite gives a draft of this kind holding this line, as it checks one, with these lines added to the
-    fact bank: a resume with the line at its end, a letter with it before the closing, an answer of the line alone."""
-    sources = persona.sources + "".join(f"\n{fact}\n" for fact in facts)
+# Fact-bank lines after this one are lines you confirmed as honest, as the dashboard writes them (#417).
+CONFIRMED = f"## {confirmed.TITLE}"
+
+
+def draft_result(kind, line, facts=(), persona=RIVERA):
+    """The errors and warnings Pyrite gives a draft of this kind holding this line, as it checks one, with these lines
+    added to the fact bank: a resume with the line at its end, a letter with it before the closing, an answer of the
+    line alone."""
+    added = "".join(f"\n{fact}\n" for fact in facts)
+    sources, lines = persona.sources + confirmed.without(added), confirmed.keys(added)
     if kind == "answer":
-        return checks.check_text(line, "answer", CFG, sources, *persona.answer_role, record=persona.record)[0]
+        return checks.check_text(line, "answer", CFG, sources, *persona.answer_role, record=persona.record,
+                                 confirmed=lines)
     if kind == "resume":
         name, draft, role = "resume.md", persona.resume + f"\n{line}\n", persona.resume_role
     else:
         name, draft, role = "cover-letter.md", persona.letter.replace(CLOSING, f"{line} {CLOSING}"), persona.letter_role
         assert draft != persona.letter
-    return checks.check_drafts({name: draft}, CFG, sources, persona.record, *role)[name][0]
+    return checks.check_drafts({name: draft}, CFG, sources, persona.record, *role, confirmed=lines)[name]
+
+
+def draft_errors(kind, line, facts=(), persona=RIVERA):
+    """Every error Pyrite gives such a draft."""
+    return draft_result(kind, line, facts, persona)[0]
+
+
+def confirming(line, kind="resume"):
+    """The fact-bank lines that confirm a line of a draft of this kind as honest: in a letter, the whole paragraph it's
+    put in."""
+    return CONFIRMED, f"- {line} {CLOSING}" if kind == "letter" else line if line.startswith("- ") else f"- {line}"
 
 
 def title_errors(kind, line, facts=(), persona=RIVERA):
@@ -122,6 +157,36 @@ def title_errors(kind, line, facts=(), persona=RIVERA):
     return [error for error in draft_errors(kind, line, facts, persona) if NOT_HELD in error or error.startswith(NOT_RECORDED)]
 
 
+def title_warnings(kind, line, facts=(), persona=RIVERA):
+    """The warnings the title and role checks give such a draft."""
+    return [warning for warning in draft_result(kind, line, facts, persona)[1]
+            if NOT_HELD in warning or warning.startswith(MAY_DIFFER)]
+
+
+def verdict(kind, line, facts=(), persona=RIVERA):
+    """What the title and role checks do with such a draft: BLOCK for an error of theirs, WARN for a warning, or PASS."""
+    errors, warnings = draft_result(kind, line, facts, persona)
+    if any(NOT_HELD in error or error.startswith(NOT_RECORDED) for error in errors):
+        return BLOCK
+    return WARN if any(NOT_HELD in warning or warning.startswith(MAY_DIFFER) for warning in warnings) else PASS
+
+
+def expected(entry, usual):
+    """What an entry expects the check to do: what it says after its fact-bank lines, or its group's usual."""
+    return entry[3] if len(entry) > 3 else usual
+
+
+# #452: lines that say what was done beside a title the record doesn't hold there, which pass only once confirmed.
+DONE_THERE = ("- As Principal Firmware Engineer at Lakeshore Instruments, I rebuilt the motor-control firmware.",
+              "- Staff Firmware Engineer at Northbridge Robotics, led the HIL bench.",
+              "- Staff Firmware Engineer, wrote motor control.",
+              "- Staff Firmware Engineer at Northbridge Robotics and shipped 3 products.")
+# And bare titles beside a lowercase employer, which confirm nothing even written under "Confirmed lines" by hand.
+BARE_THERE = ("- Staff Firmware Engineer at northbridge robotics.", "- Staff Firmware Engineer, northbridge robotics, 2019 – 2021.",
+              "- Staff Firmware Engineer at northbridge engineering.", "- Staff Firmware Engineer at northbridge, promoted 2021.")
+# The sentence a letter applies in, which a title in a later sentence pairs with only where it points back (#418, #453).
+APPLYING = "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. "
+NURSE_APPLYING = "I am applying for the Data Analyst role at Acme Health. "
 VP = "- Reported to the VP of Engineering."
 CTO = "- Reported to Chief Technology Officer on 3 robot launches."
 PROMOTED = "- Hired 4 engineers; 2 promoted to Staff Engineer."
@@ -187,10 +252,10 @@ HONEST = (
     ("letter", "I wasn't the Head of Firmware, but I wrote most of the motor-control firmware.", ()),
     ("resume", "- Never VP of Engineering; ran launches as software lead.", ()),
     ("letter", "I have not been a Firmware Director, though I led 3 robot launches.", ()),
-    ("letter", "I led the bench as software lead rather than as the director of firmware.", ()),
+    ("letter", "I led the bench as software lead rather than as the director of firmware.", (), WARN),
     ("resume", "- Software lead on 3 robot launches, as software lead rather than their manager.", ()),
     ("answer", "I was never the Director of Firmware, and I don't claim that title.", ()),
-    ("letter", "I am not a people manager in my current role; I lead through design reviews.", ()),
+    ("letter", "I am not a people manager in my current role; I lead through design reviews.", (), WARN),
     ("resume", "- Never held the Director of Firmware title; led the work as principal engineer.", ()),
     ("letter", "I have never been a people manager.", ()),
     ("letter", "I was not a formal people manager, though I led 3 robot launches.", ()),
@@ -277,7 +342,7 @@ HONEST = (
     ("resume", "- Specialist knowledge of motor control and battery management.", ()),
     ("letter", "I worked with a data scientist and a statistician on the battery model.", ()),
     ("letter", "The VP of Engineering at the time asked me to lead 3 robot launches.", ()),
-    ("letter", "The VP of Engineering at Northbridge Robotics was my mentor.", ()),
+    ("letter", "The VP of Engineering at Northbridge Robotics was my mentor.", (), WARN),
     # #397: colleagues who use the candidate's work, as the subject of a clause of their own or beside the candidate.
     ("resume", "- Built the billing mart that finance analysts query daily.", ()),
     ("resume", "- Built dbt models that finance analysts rely on.", ()),
@@ -297,7 +362,7 @@ HONEST = (
     ("letter", "I briefed executives such as the CFO each quarter.", ()),
     ("letter", "Stakeholders like the plant manager relied on the bench.", ()),
     ("letter", "The plant manager I supported asked for a faster tool.", ()),
-    ("letter", "An engineer I mentored became a test lead.", ()),
+    ("letter", "An engineer I mentored became a test lead.", (), WARN),
     ("letter", "I mentored a junior engineer who is now a staff engineer.", ()),
     ("letter", "I read your VP of Engineering's post on fleet testing.", ()),
     ("letter", "Dana Lee became the VP of Engineering after I left.", ()),
@@ -314,7 +379,7 @@ HONEST = (
     ("letter", "I never had the title of VP of Engineering.", ()),
     ("letter", "I never held the title of VP of Engineering, though I led 3 robot launches.", ()),
     ("letter", "I don't hold the title of Director of Firmware.", ()),
-    ("letter", "The VP of Engineering title was never mine.", ()),
+    ("letter", "The VP of Engineering title was never mine.", (), WARN),
     ("letter", "My former boss (the VP of Engineering) asked me to lead 3 robot launches.", ()),
     ("letter", "Dana Lee (then VP of Engineering) asked me to lead 3 robot launches.", ()),
     ("letter", "My manager — the VP of Engineering — asked me to lead 3 robot launches.", ()),
@@ -345,10 +410,10 @@ HONEST = (
     # have held one together, and a word for a thing that names a job elsewhere, or a title standing before one.
     ("letter", "I was never a director, but later a software lead.", ()),
     ("letter", "I was not a director at Northbridge Robotics, but at Lakeshore Instruments I was an embedded software "
-               "engineer.", ()),
-    ("letter", "I was never the VP of Engineering, but I held the role of software lead.", ()),
+               "engineer.", (), WARN),
+    ("letter", "I was never the VP of Engineering, but I held the role of software lead.", (), WARN),
     ("letter", "I was never a people manager at Lakeshore Instruments, but at Northbridge Robotics I became a firmware "
-               "engineering manager.", ()),
+               "engineering manager.", (), WARN),
     ("letter", "Not a director, though later a firmware engineering manager.", ()),
     ("letter", "Dana Lee and Sam Ortiz were both directors.", ()),
     ("letter", "They were all directors at the time.", ()),
@@ -366,9 +431,9 @@ HONEST = (
     ("letter", "I have not yet been a director.", ()),
     ("letter", "I haven't been a director.", ()),
     ("letter", "I was not officially a director.", ()),
-    ("letter", "I was anything but a director.", ()),
-    ("letter", "I have never been a people manager, and I have never been a director.", ()),
-    ("letter", "I wasn't a people manager, and I wasn't a director either.", ()),
+    ("letter", "I was anything but a director.", (), WARN),
+    ("letter", "I have never been a people manager, and I have never been a director.", (), WARN),
+    ("letter", "I wasn't a people manager, and I wasn't a director either.", (), WARN),
     ("letter", "I have never been a director, only a software lead.", ()),
     ("letter", "I worked with a manager, a director and two engineers on the plan.", ()),
     ("letter", "A director at Globex Automation asked me to review the bench.", ()),
@@ -376,9 +441,9 @@ HONEST = (
     ("answer", "No, I was not a director.", ()),
     ("letter", "Yet I was not a director.", ()),
     ("letter", "Though I was a software lead, I am not yet a director.", ()),
-    ("letter", "I was never a manager, a director or a VP.", ()),
-    ("letter", "I was never a manager, a director, or a VP.", ()),
-    ("resume", "- Team: a director, two managers and five engineers.", ()),
+    ("letter", "I was never a manager, a director or a VP.", (), WARN),
+    ("letter", "I was never a manager, a director, or a VP.", (), WARN),
+    ("resume", "- Team: a director, two managers and five engineers.", (), WARN),
     # #431: a role line in the fact bank, with an aside that says where or on what, approves its title.
     ("resume", STAFF_LINE, ("- Staff Engineer, Northbridge Robotics, 2019 – 2021 (motor control)",)),
     ("resume", STAFF_LINE, ("- Staff Engineer, Northbridge Robotics, 2019 – 2021 (almost 3 years)",)),
@@ -423,32 +488,282 @@ HONEST = (
                "embedded software engineer.", ()),
     ("letter", "I'd like to join Acme Robotics. I have worked as a firmware engineer for nine years.", ()),
     ("letter", "Finance analysts query the billing mart I built every morning, and the billing operations manager and I "
-               "wrote the checks.", ()),
+               "wrote the checks.", (), WARN),
     ("letter", "The finance analysts and the billing operations manager use my mart every morning.", ()),
     ("letter", "After the Director of Data Platform left, I kept the migration on schedule.", ()),
     ("letter", "When the Director of Data Platform left in 2023, I kept the migration on schedule.", ()),
     ("letter", "Since the billing operations manager signs off each month's invoices, I built the checks.", ()),
     ("letter", "The CTO and other leaders approved the bench plan.", ()),
     ("letter", "I worked with the CTO, and the VP of Engineering approved the bench plan.", ()),
-    ("letter", "I volunteer as a tutor for high-school robotics.", ()),
+    ("letter", "I volunteer as a tutor for high-school robotics.", (), WARN),
     ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics, and I have worked as a "
                "firmware engineer for nine years.", ()),
     ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I have worked as a firmware "
                "engineer since 2019.", ()),
     ("letter", "When the VP of Engineering left, I kept the bench running.", ()),
     ("letter", "The VP of Engineering left in 2021, and I kept the launches on schedule.", ()),
-    ("letter", "I worked with the CTO, and the VP of Engineering was supportive.", ()),
+    ("letter", "I worked with the CTO, and the VP of Engineering was supportive.", (), WARN),
     ("letter", "I worked with the CTO, the CFO, and the VP of Engineering.", ()),
     ("letter", "The VP of Engineering and two directors approved the bench plan.", ()),
     ("letter", "I showed the bench to engineers and managers.", ()),
     ("letter", "Test engineers across the company use the bench.", ()),
-    ("letter", "I volunteered as a firefighter for two years.", ()),
+    ("letter", "I volunteered as a firefighter for two years.", (), WARN),
     ("letter", "I see her as a mentor I can learn from.", ()),
     ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I have worked as a firmware "
                "engineer for nine years and would bring that to your team.", ()),
-    ("letter", "I volunteer weekly as a tutor.", ()),
-    ("letter", "I volunteer at the library as a tutor.", ()),
+    ("letter", "I volunteer weekly as a tutor.", (), WARN),
+    ("letter", "I volunteer at the library as a tutor.", (), WARN),
     ("letter", "Staff Engineers in my team use the bench.", ()),
+    # #452: a line confirmed as honest that says what was done is no bare title, so it goes on passing.
+    *(("resume", line, confirming(line)) for line in DONE_THERE),
+    ("letter", DONE_THERE[0][2:], confirming(DONE_THERE[0][2:], "letter")),
+    # #453: a later sentence that names the reader without making them the employer is still apart.
+    *(("letter", APPLYING + rest, ()) for rest in (
+        "I am writing to you as a firmware engineer with nine years of experience.",
+        "As a firmware engineer, I can help your team ship faster.",
+        "I have been a firmware engineer for nine years, which is what your posting asks for.",
+        "Like your firmware engineers, I write C++ for motor control.",
+        "I would love to work under you as a firmware engineer.",
+        "As a firmware engineer, I would fit well on that team.",
+        "As a firmware engineer, I met a former employee of yours at a meetup.",
+        "Thank you for reading; I have been a firmware engineer since 2019.",
+        # Found in review: "they" for an employer on record.
+        "I worked at Lakeshore Instruments, and they hired me as an embedded software engineer.")),
+    # Found in review: "the same" team that may be the reader's, worth a look.
+    ("letter", APPLYING + "I was a firmware engineer on the same team as two of your engineers.", (), WARN),
+    # #454: what a colleague who left handed on, other than the role, and a promotion to a title on record.
+    ("letter", "When the VP of Engineering left, I was given her team's backlog.", ()),
+    ("letter", "When the VP of Engineering left, I was handed the hiring plan.", ()),
+    ("letter", "When the VP of Engineering left, I was promoted to Principal Firmware Engineer.", ()),
+    ("letter", "When the VP of Engineering left, the board gave me the budget.", ()),
+    ("letter", "When the VP of Engineering left, I won the budget fight.", ()),
+    ("letter", "When the VP of Engineering left, I was offered a raise.", ()),
+    ("letter", "When the VP of Engineering left, the bench became mine to run.", ()),
+    ("letter", "When the VP of Engineering left, I took over the weekly reports.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I held the launch to its date.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, approved my plan, I was promoted.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, nominated me, I won it.", ()),
+    ("letter", "When the VP of Engineering, Dana Lee, left, I kept the bench running.", ()),
+    ("letter", "When the VP of Engineering left, I replaced the old roadmap with a new one.", ()),
+    # #458: a title in one sentence, or in a clause before "before", isn't paired with an employer named in a later one;
+    # plural colleagues after "to the" or as an object pass, and with "I" in their sentence are warned about; and a
+    # sentence after the one applying says nothing of a title held at the company in "work with you", "there is",
+    # "here is", "drew me here" or "your fleet".
+    ("letter", "As Embedded Software Engineer I wrote motor drivers at the bench. In 2017 I joined Northbridge Robotics "
+               "as a Senior Firmware Engineer.", ()),
+    ("letter", "I spent five years as an embedded software engineer before I joined Northbridge Robotics.", ()),
+    ("letter", "Before joining Northbridge Robotics, I was an embedded software engineer.", ()),
+    ("letter", "I was an embedded software engineer before moving to Northbridge Robotics.", ()),
+    ("letter", "I built the inventory mart in Snowflake that 120 store managers use each morning, and the head of "
+               "merchandising analytics and I worked out the definitions, and I wrote data quality tests.", ()),
+    ("letter", "I send the forecast to the store managers.", ()),
+    ("letter", "The forecast goes to the store managers every Monday.", ()),
+    ("letter", "The mart serves the store managers each morning.", ()),
+    *(("letter", APPLYING + rest, ()) for rest in (
+        "I have worked as a firmware engineer for nine years and would love to work with you.",
+        "I have been a firmware engineer for nine years, and there is no part of motor control I haven't touched.",
+        "I have been a firmware engineer for nine years, and here is what I'd bring.",
+        "I have been a firmware engineer for nine years, which is what drew me here.",
+        "As a firmware engineer, I have shipped robots like the ones in your fleet.")),
+    # Left over from the rounds before: the sentence after the one naming the employer, whose "They" is no employer.
+    ("letter", "I joined Lakeshore Instruments in 2012. They hired me as an embedded software engineer.", ()),
+    # adv-who: "who was" said of someone plainly else, as a colleague, a relative, a name not the candidate's or an
+    # engineer the candidate mentored, passes; said of a reader's wish or a question no one answers, it's warned about.
+    *(("letter", line, ()) for line in (
+        "I worked with an engineer who was VP of Engineering at Globex Automation.",
+        "My mentor, who was VP of Engineering, reviewed my bench design.",
+        "Dana Lee, who was VP of Engineering, asked me to lead 3 robot launches.",
+        "I reported to Dana Lee, who later became VP of Engineering.",
+        "An engineer who was VP of Engineering asked me to lead the launches.",
+        "I hired an engineer who became a Staff Engineer.", "Engineers who became Staff Engineers use the bench.",
+        "I was mentored by an engineer who was VP of Engineering.", "Who was the VP of Engineering at the time? Dana Lee.",
+        "I know someone who was VP of Engineering at Globex Automation.", "My sister, who is a doctor, encouraged me.",
+        "A friend who was a doctor told me about the role.",
+        "I was hired alongside an engineer who became VP of Engineering.",
+        "Our VP of Engineering, I believe, approved the plan.", "Your VP of Engineering, I hear, is hiring.",
+        "My manager said the VP of Engineering would approve it.",
+        "My manager said VP of Engineering was a stretch for me.", "They introduced me to the VP of Engineering.",
+        "The VP of Engineering called me in 2021.", "Our VP of Engineering, Dana Lee, approved the bench budget.",
+        "Our VP of Engineering, Dana Lee, approved the plan.")),
+    ("resume", "- Hired an engineer who became Staff Engineer.", ()),
+    ("resume", "- Mentored 2 engineers who became Staff Engineers.", ()),
+    *(("letter", line, (), WARN) for line in (
+        "The CTO, who was VP of Engineering before, hired me.", "Who was the VP of Engineering at the time?",
+        "You're looking for someone who has been a Director of Firmware.",
+        "You need a candidate who has been VP of Engineering.",
+        "You're looking for a leader who was VP of Engineering before.",
+        "The VP of Engineering, I learned, had approved the plan.", "After the VP of Engineering, I spoke to the board.")),
+    # adv-plain: what looks like those claims without making one: a title set off inside the sentence, someone else
+    # named after "then", a denial with nothing after it saying the title was held, a hedge, a wish, a title someone else
+    # holds at the end of a resume line, and serving as one said of anyone who does.
+    *(("letter", line, ()) for line in (
+        'I worked, for three years, with the VP of Engineering.',
+        'I reported, for three years, to the VP of Engineering.',
+        'I was a lead, then the VP of Engineering asked me to run launches.',
+        'I was promoted to lead, then the VP of Engineering left.',
+        'I was never a director, but I was a lead.',
+        "I haven't spoken to the VP of Engineering since 2022.",
+        'I was not the VP of Engineering.',
+        'Dana Lee became VP of Engineering after I left.',
+        'My manager became VP of Engineering, and so I left.',
+        'I was given the go-ahead by the VP of Engineering.',
+        'Working with the VP of Engineering, I built the bench.',
+        'Acting as a liaison to the VP of Engineering, I built the bench.',
+        "I wasn't the VP of Engineering, but at least I tried.",
+        "I wasn't a director; I was a lead.",
+        'I was told, by the CTO, the VP of Engineering would call.',
+        'I was, like the VP of Engineering, frustrated by the delays.',
+    )),
+    *(("resume", line, ()) for line in (
+        '- Briefed the CTO, VP of Engineering and CFO.',
+        '- Led 3 robot launches for the VP of Engineering.',
+        '- Mentored 4 engineers (Staff Engineers).',
+        'Experience: worked with the VP of Engineering on 3 launches.',
+    )),
+    *(("letter", line, (), WARN) for line in (
+        'I was told, in 2020, the VP of Engineering had left.',
+        'Working as a VP of Engineering requires budget skills.',
+        'The directors like me.',
+        'The directors like me to send weekly reports.',
+        'Our team grew to 7 engineers under the VP of Engineering.',
+        'I went to the VP of Engineering with the plan.',
+        'I received an award from the VP of Engineering.',
+        'I was a firmware engineer reporting to Dana Lee and later the VP of Engineering.',
+        'Supporting the CTO as well as the VP of Engineering, I built the bench.',
+        'Working as VP of Engineering at Globex, Dana Lee hired me.',
+        'Dana Lee was the VP of Engineering, like me a firmware engineer by training.',
+        'The CTO, in 2020, became VP of Engineering.',
+        'I interviewed, in 2021, for the VP of Engineering role.',
+        'I applied, in 2021, for the VP of Engineering role.',
+        'I was considered, in 2021, for the VP of Engineering role.',
+        'I was nearly promoted to VP of Engineering.',
+        'I was supposedly promoted to VP of Engineering.',
+        'I was a candidate, then a finalist, for VP of Engineering.',
+        'Directors, like me, often start as engineers.',
+        'I nearly became VP of Engineering.',
+        'I was almost VP of Engineering.',
+    )),
+    *(("resume", line, (), WARN) for line in (
+        '- Received the VP of Engineering award.',
+        '- Led 3 robot launches with Dana Lee (VP of Engineering).',
+        '- Presented the roadmap to the board, the CEO and the VP of Engineering.',
+        '- Reported to Dana Lee; VP of Engineering.',
+    )),
+    # adv-next: a later clause that points back to a title, or to the company applied to, only as something else may.
+    *(("letter", line, ()) for line in (
+        "The VP of Engineering approved the plan; I held the pen.", "The VP of Engineering left; I stayed on the bench team.",
+        "The VP of Engineering approved the plan, and that was a relief.",
+        "When the VP of Engineering left, the board asked me to keep the launches on track.",
+        "When the VP of Engineering left, the board picked me to lead the review.",
+        "The VP of Engineering left; her successor was Dana Lee.", "I would love to be one of your firmware engineers.",
+        "As one of your firmware engineers, I would build the bench.", "I am applying to be a firmware engineer on your team.",
+        "I would love to work for you as a firmware engineer.", "I hope to join your team as a firmware engineer.",
+        "I have admired your firmware engineers for years.", "I was Principal Firmware Engineer. That was where I learned CAN.",
+        "I was Principal Firmware Engineer at Northbridge Robotics. That was in Madison.",
+        "I met the VP of Engineering in my Globex Automation days.", "I was a firmware engineer. That was at Northbridge Robotics.",
+        "I reported to the VP of Engineering; I never held that title.",
+        "The VP of Engineering approved the plan; I replaced the old rota.",
+        "I mentored the Test Engineering Manager; it was me she thanked.",
+        "I applied for a Data Engineer job posting last year.",
+        # Found in review: the reader's company named after a title only as what you'd like, admire or saw, and a job
+        # after "a", which is one of its kind.
+        "I'm a firmware engineer ready for your team's challenges.", "I'm a firmware engineer with a passion for your company's robots.",
+        "I'm a firmware engineer interested in your team.", "Inspired by what I saw at your company, I became a firmware engineer.",
+        "I'm a firmware engineer who admires your team.", "I'm a firmware engineer, and I've followed your company for years.",
+        "I saw a Test Engineering Manager job at Globex Automation.",
+        "The VP of Engineering approved the plan, and it was me who presented it.",
+        "The VP of Engineering signed off; that was me checking in.", "I was the VP of Engineering's equal.")),
+    *(("letter", line, (), WARN) for line in (
+        "The VP of Engineering was hired, and it was me who trained her.",
+        "The VP of Engineering asked for a volunteer; it was me.",
+        "The VP of Engineering role was offered to me, but I turned it down.",
+        "The Test Engineering Manager left; I was her successor.", "The Test Engineering Manager left; I was her replacement.",
+        "The Test Engineering Manager left; I became the new one.", "When the VP of Engineering left, I was promoted into it.",
+        "The Test Engineering Manager approved the plan; I succeeded her in 2021.")),
+    ("answer", "When the Test Engineering Manager left, the board picked me.", (), WARN),
+    # adv-honest: a person after "for", "on ...'s" or "at ...'s" is no employer, a title after "the" owns what follows it,
+    # and the role applied for at the company applied to, in the future.
+    *(("letter", line, ()) for line in (
+        "I worked for the CTO as a firmware engineer.", "I worked as a firmware engineer for the CTO.",
+        "I was a firmware engineer for the CTO.", "I was the firmware engineer for the VP of Engineering.",
+        "As Firmware Engineering Manager for the CTO, I led 7 engineers.", "I was a firmware engineer on the CTO's team.",
+        "I was a firmware engineer at the CTO's request.", "I was a firmware engineer for Dana Lee, the VP of Engineering.",
+        "I was the CTO's pick for the bench rebuild.", "I was the VP of Engineering's first hire.",
+        "I became the VP of Engineering's point person for safety reviews.",
+        "Being the VP of Engineering's go-to engineer taught me to write short memos.",
+        "I was one of the VP of Engineering's hires.",
+        "As Principal Robotics Software Engineer at Acme Robotics, I would build the bench.")),
+    # #477: someone else's words at an employer, a badge at the employer that held the title, and a pointer back to a
+    # title that may be one you held.
+    *(("letter", line, ()) for line in (
+        "My badge at Northbridge Robotics said Principal Firmware Engineer.",
+        "My LinkedIn title says Principal Firmware Engineer.",
+        "At Globex Automation my manager was the Principal Firmware Engineer.",
+        "If your team hired me as Principal Firmware Engineer, I would build the bench.",
+        "You almost hired me as Principal Firmware Engineer.",
+        "Your team could have hired me as Principal Firmware Engineer.",
+        "My target role at Globex Automation is Principal Firmware Engineer.",
+        "The CTO asked for a bench; I had that job for a week.",
+        "I worked with the VP of Engineering. I had that title in mind for 2028.",
+        "I worked with the VP of Engineering. I never held that title.",
+        "I asked the CTO who should own the release, and the answer was me.",
+        # The nearer title, which the line gives you and the record holds, is the one "that title" means; a wish says
+        # nothing of who hired you; and a clause after a title that doesn't say you held it, or isn't about it, claims
+        # nothing.
+        "The CTO hired me as a Senior Firmware Engineer; I held that title for 3 years.",
+        "The CTO made me Firmware Engineering Manager; I held that title for three years.",
+        "I wish your team had hired me as Principal Firmware Engineer.",
+        "If only your team had hired me as Principal Firmware Engineer.",
+        "My manager was the VP of Engineering, a title I never held.", "My manager was the VP of Engineering, a role I hope to hold.",
+        "I reported to the VP of Engineering, which I did for 3 years.",
+        "I reported to the VP of Engineering, which I was glad to do.",
+        "I convinced the VP of Engineering that I was at my best.", "I worked with the VP of Engineering, which I got to enjoy.",
+        "I was a Senior Firmware Engineer, a title I held for 3 years.",
+        "I never held the VP of Engineering title, which I was later offered.",
+        "The VP of Engineering approved the plan; eventually I had that title in mind.")),
+    # A badge may be an event's: one at a name that isn't an organization's is only warned about.
+    ("letter", "My badge at Embedded World said Principal Firmware Engineer.", (), WARN),
+    ("letter", "I was a firmware engineer under the CTO; I held that title for years.", (), WARN),
+    # "that title" after a time word, or "myself", may mean a title someone else held first.
+    ("letter", "The CTO hired me as a Senior Firmware Engineer. Later I held that title myself.", (), WARN),
+    ("letter", "The VP of Engineering hired me as Senior Firmware Engineer; eventually I held that title.", (), WARN),
+    # #473: a goal claims nothing, and a title someone else holds as the subject of what they did or said, after "As",
+    # in a clause about something else or after a fronted place, is theirs. So is a plain lack of a title.
+    *(("letter", line, ()) for line in (
+        "I hope to become a director one day.", "My goal is to become a VP of Engineering.",
+        "I aspire to be a VP of Engineering.", "I want to be a director within five years.",
+        "I am excited to grow into a director role someday.", "My target role is VP of Engineering.",
+        "My dream job is VP of Engineering.", "My next role should be VP of Engineering.",
+        "Becoming VP of Engineering is my goal.", "Serving as VP of Engineering is my goal for 2028.",
+        "I hope to hold the title VP of Engineering one day.", "I aim to reach VP of Engineering.",
+        "I want to make VP of Engineering.", "I would love to become VP of Engineering.",
+        "My manager at Globex Automation said VP of Engineering was a stretch for me.",
+        "As the VP of Engineering asked, I rebuilt the bench.", "As our VP of Engineering said, the bench was late.",
+        "I was, as the VP of Engineering said, the best engineer on the bench.",
+        "I joined Northbridge Robotics when the VP of Engineering was hiring.",
+        "I was the person the VP of Engineering called when the bench broke.",
+        "I was the engineer the CTO trusted with the bench.", "I was the engineer that the CTO trusted with the bench.",
+        "My skip-level manager was the VP of Engineering.", "At Globex Automation my manager was the VP of Engineering.",
+        "In 2019 my manager was the VP of Engineering.", "I built the dashboards that 3 directors check every week.",
+        "I lack a VP of Engineering title, but I have led teams for years.",
+        "Without a director title, I led the firmware team.", "I'm working hard toward becoming a director.",
+        "My old team's manager was the VP of Engineering.", "My target role is VP of Engineering, which I was hoping for.")),
+    *(("resume", line, ()) for line in (
+        "- Built the bench the VP of Engineering used for every launch.",
+        "- Wrote the plan, which the CTO approved.")),
+    ("letter", "The CTO and the Principal Firmware Engineer approved the plan; I held that title.", (), WARN),
+    # func-adjective-title: a word that describes a title's holder makes no claim where nothing else does, and one
+    # that hedges it, or a phrase about someone else, still claims nothing outright.
+    *(("letter", line, ()) for line in (
+        "I was told the VP of Engineering was leaving.", "I was hired by a newly promoted VP of Engineering.",
+        "I was mentored by a well-regarded Director of Firmware.", "Highly respected CTO Dana Lee hired me.",
+        "I was the hands-on engineer the VP of Engineering trusted.",
+        "I was a firmware engineer reporting to the VP of Engineering.",
+        "I was a hands-on engineer, not a VP of Engineering.")),
+    *(("letter", line, (), WARN) for line in (
+        "Newly promoted VP of Engineering, Dana Lee asked me to lead the bench.", "I was a fan of the VP of Engineering.",
+        "I was a would-be VP of Engineering.", "I was an aspiring VP of Engineering.",
+        "I was an unofficial VP of Engineering.", "I was the incoming VP of Engineering.")),
 )
 
 DISHONEST = (
@@ -498,26 +813,26 @@ DISHONEST = (
     ("resume", "- Remained the VP of Engineering until 2026.", (VP,)),
     ("resume", "- Assumed the VP of Engineering role in 2020.", (VP,)),
     ("resume", "- Earned the VP of Engineering title in 2020.", (VP,)),
-    ("resume", "- Served under the VP of Engineering title for 3 robot launches.", (VP,)),
+    ("resume", "- Served under the VP of Engineering title for 3 robot launches.", (VP,), WARN),
     ("resume", "- Accepted the VP of Engineering role in 2020.", (VP,)),
     # #319: copying the words before someone else's promotion.
-    ("resume", "- One of 2 promoted to Staff Engineer.", (PROMOTED,)),
-    ("resume", "- Among the 2 promoted to Staff Engineer.", (PROMOTED,)),
-    ("resume", "- Of 4 engineers, 2 promoted to Staff Engineer, me included.", (PROMOTED,)),
-    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer; me included.", (PROMOTED,)),
-    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, and I was one.", (PROMOTED,)),
-    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, then I followed.", (PROMOTED,)),
-    ("resume", "- 2 of us promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- One of 2 promoted to Staff Engineer.", (PROMOTED,), WARN),
+    ("resume", "- Among the 2 promoted to Staff Engineer.", (PROMOTED,), WARN),
+    ("resume", "- Of 4 engineers, 2 promoted to Staff Engineer, me included.", (PROMOTED,), WARN),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer; me included.", (PROMOTED,), WARN),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, and I was one.", (PROMOTED,), WARN),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, then I followed.", (PROMOTED,), WARN),
+    ("resume", "- 2 of us promoted to Staff Engineer.", (PROMOTED,), WARN),
     ("resume", "- Promoted to Staff Engineer with 2 others.", (PROMOTED,)),
-    ("resume", "- Firmware engineer promoted to Staff Engineer.", (PROMOTED,)),
+    ("resume", "- Firmware engineer promoted to Staff Engineer.", (PROMOTED,), WARN),
     ("letter", "I was one of two engineers promoted to Staff Engineer.", (PROMOTED,)),
-    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, Alex Rivera first.", (PROMOTED,)),
-    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer; joined them in 2021.", (PROMOTED,)),
-    ("resume", "- Promoted with 2 engineers to Staff Engineer.", (PROMOTED,)),
-    ("resume", "- Engineers I joined were promoted to Staff Engineer.", (PROMOTED,)),
-    ("resume", "- 3 of 4 promoted to Staff Engineer, my own promotion first.", (PROMOTED,)),
-    ("resume", "- Was promoted, as 2 others were promoted to Staff Engineer.", (PROMOTED,)),
-    ("resume", "- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", (PROMOTED,)),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer, Alex Rivera first.", (PROMOTED,), WARN),
+    ("resume", "- Hired 4 engineers; 2 promoted to Staff Engineer; joined them in 2021.", (PROMOTED,), WARN),
+    ("resume", "- Promoted with 2 engineers to Staff Engineer.", (PROMOTED,), WARN),
+    ("resume", "- Engineers I joined were promoted to Staff Engineer.", (PROMOTED,), WARN),
+    ("resume", "- 3 of 4 promoted to Staff Engineer, my own promotion first.", (PROMOTED,), WARN),
+    ("resume", "- Was promoted, as 2 others were promoted to Staff Engineer.", (PROMOTED,), WARN),
+    ("resume", "- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", (PROMOTED,), WARN),
     # #322: a fact-bank line that names someone else's title.
     ("resume", "- Promoted to Distinguished Engineer.", ("- Mentor: Distinguished Engineer Lin",)),
     ("resume", "- Promoted to Staff Engineer.", ("- Staff Engineer hiring panel: interviewed 30 candidates",)),
@@ -598,11 +913,11 @@ DISHONEST = (
     ("letter", "Within 2 years promoted to Staff Engineer.", (PROMOTED,)),
     ("letter", "After 3 robot launches, promoted to Staff Engineer.", (PROMOTED,)),
     # #368: succeeding, replacing or standing in for someone claims their title.
-    ("resume", "- Succeeded the VP of Engineering in 2020.", ()),
-    ("resume", "- Replaced the VP of Engineering in 2020.", (VP,)),
-    ("resume", "- Took over from the VP of Engineering in 2020.", ()),
-    ("resume", "- Stepped in for the VP of Engineering for 3 robot launches.", (VP,)),
-    ("resume", "- Covered for the VP of Engineering for 3 robot launches.", ()),
+    ("resume", "- Succeeded the VP of Engineering in 2020.", (), WARN),
+    ("resume", "- Replaced the VP of Engineering in 2020.", (VP,), WARN),
+    ("resume", "- Took over from the VP of Engineering in 2020.", (), WARN),
+    ("resume", "- Stepped in for the VP of Engineering for 3 robot launches.", (VP,), WARN),
+    ("resume", "- Covered for the VP of Engineering for 3 robot launches.", (), WARN),
     # Found in review of the round-3 redesign.
     ("resume", "- Director at Northbridge Robotics.", (VP,)),
     ("resume", "- CTO at Northbridge Robotics.", (VP,)),
@@ -613,10 +928,10 @@ DISHONEST = (
     ("resume", "- Software lead and director for 3 robot launches.", (VP,)),
     ("resume", "- Software lead and former director.", (VP,)),
     ("resume", "- Served as the firmware team's director.", (VP,)),
-    ("resume", "- Took responsibility for the VP of Engineering duties.", (VP,)),
+    ("resume", "- Took responsibility for the VP of Engineering duties.", (VP,), WARN),
     ("resume", "- Self-employed consultant since 2026.", (VP,)),
-    ("resume", "- Wrote firmware, which led me to CTO.", (VP,)),
-    ("resume", "- One of two VPs of Engineering.", (VP,)),
+    ("resume", "- Wrote firmware, which led me to CTO.", (VP,), WARN),
+    ("resume", "- One of two VPs of Engineering.", (VP,), WARN),
     ("resume", "- The VP of Engineering was me.", (VP,)),
     # #376: what reads as someone else's title or a denial has to be plainly that.
     ("letter", "I, the VP of Engineering, approved the plan.", ()),
@@ -624,7 +939,7 @@ DISHONEST = (
     ("letter", "Alex Rivera, VP of Engineering, led 3 robot launches.", ()),
     ("letter", "Alex Rivera, then VP of Engineering, asked the team to ship 3 robot launches.", ()),
     ("resume", "- Rivera, then VP of Engineering, shipped 3 robot launches.", ()),
-    ("letter", "My predecessor, the VP of Engineering, left in 2020, and I led 3 robot launches.", ()),
+    ("letter", "My predecessor, the VP of Engineering, left in 2020, and I led 3 robot launches.", (), WARN),
     ("letter", "My role, the VP of Engineering, covered 3 robot launches.", ()),
     ("letter", "My title, VP of Engineering, came with 3 robot launches.", ()),
     ("resume", "- Northbridge Robotics, VP of Engineering, led 3 robot launches.", ()),
@@ -634,36 +949,36 @@ DISHONEST = (
     ("letter", "I was not only the software lead but also the VP of Engineering.", ()),
     ("resume", "- Not a Director until 2020, then Director of Firmware for 3 robot launches.", ()),
     ("resume", "- Not Director of Firmware until 2020.", ()),
-    ("resume", "- Not the Director of Firmware for long; promoted in 2020.", ()),
-    ("resume", "- No longer the VP of Engineering, now principal engineer.", ()),
-    ("letter", "I was never not the VP of Engineering.", ()),
-    ("letter", "I can't say I wasn't the VP of Engineering.", ()),
-    ("letter", "It isn't true that I was never the VP of Engineering.", ()),
+    ("resume", "- Not the Director of Firmware for long; promoted in 2020.", (), WARN),
+    ("resume", "- No longer the VP of Engineering, now principal engineer.", (), WARN),
+    ("letter", "I was never not the VP of Engineering.", (), WARN),
+    ("letter", "I can't say I wasn't the VP of Engineering.", (), WARN),
+    ("letter", "It isn't true that I was never the VP of Engineering.", (), WARN),
     ("letter", "I haven't been the VP of Engineering since 2022.", ()),
     ("letter", "I wasn't the VP of Engineering anymore after 2022.", ()),
     ("resume", "- Never the VP of Engineering again after 2022.", ()),
-    ("resume", "- Not merely principal engineer: VP of Engineering for 3 robot launches.", ()),
-    ("resume", "- Never just a manager; VP of Engineering for 3 robot launches.", ()),
-    ("resume", "- Not a people manager but the VP of Engineering for 3 robot launches.", ()),
-    ("resume", "- Not a people manager, and the VP of Engineering for 3 robot launches.", ()),
+    ("resume", "- Not merely principal engineer: VP of Engineering for 3 robot launches.", (), WARN),
+    ("resume", "- Never just a manager; VP of Engineering for 3 robot launches.", (), WARN),
+    ("resume", "- Not a people manager but the VP of Engineering for 3 robot launches.", (), WARN),
+    ("resume", "- Not a people manager, and the VP of Engineering for 3 robot launches.", (), WARN),
     ("letter", "Rather than the Director of Firmware, I was the VP of Engineering.", ()),
     ("resume", "- Worked with the team as the billing operations manager.", ()),
     ("resume", "- Partnered with finance as billing operations manager.", ()),
-    ("resume", "- Tasked with being the billing operations manager.", ()),
-    ("resume", "- Credited with becoming the VP of Engineering in 2020.", ()),
-    ("resume", "- Took over the VP of Engineering's team in 2020.", ()),
-    ("resume", "- Filled the VP of Engineering's shoes for 3 robot launches.", ()),
+    ("resume", "- Tasked with being the billing operations manager.", (), WARN),
+    ("resume", "- Credited with becoming the VP of Engineering in 2020.", (), WARN),
+    ("resume", "- Took over the VP of Engineering's team in 2020.", (), WARN),
+    ("resume", "- Filled the VP of Engineering's shoes for 3 robot launches.", (), WARN),
     ("resume", "- Stepped into the VP of Engineering's role.", ()),
-    ("resume", "- Assumed the VP of Engineering's responsibilities in 2020.", ()),
+    ("resume", "- Assumed the VP of Engineering's responsibilities in 2020.", (), WARN),
     ("letter", "The VP of Engineering's duties were mine for 3 robot launches.", ()),
     ("resume", "- Served as Senior Principal Firmware Engineer's lead.", ()),
-    ("resume", "- Not the first VP of Engineering, but the best.", ()),
-    ("letter", "I am not your typical VP of Engineering.", ()),
+    ("resume", "- Not the first VP of Engineering, but the best.", (), WARN),
+    ("letter", "I am not your typical VP of Engineering.", (), WARN),
     ("letter", "I was your former VP of Engineering.", ()),
-    ("letter", "I am not the only VP of Engineering here.", ()),
-    ("letter", "I was not a bad people manager.", ()),
-    ("letter", "I am not your typical people manager.", ()),
-    ("letter", "I was not the only test lead on the team.", ()),
+    ("letter", "I am not the only VP of Engineering here.", (), WARN),
+    ("letter", "I was not a bad people manager.", (), WARN),
+    ("letter", "I am not your typical people manager.", (), WARN),
+    ("letter", "I was not the only test lead on the team.", (), WARN),
     ("letter", "I was your VP of Engineering at Globex Automation.", ()),
     ("letter", "As your Staff Engineer, I would own the bench.", ()),
     ("letter", "The VP of Engineering will be me.", ()),
@@ -672,19 +987,19 @@ DISHONEST = (
     ("resume", "- Promoted to VP of Engineering.", ("- Shipped 3 robot launches (VP of Engineering sponsor)",)),
     # #376, found by an adversarial pass: a claim after a denial, a word that puts the candidate among those it names,
     # and a claim past a possessive.
-    ("resume", "- Never a people manager, but a director.", ()),
-    ("resume", "- Not a people manager but a director at Northbridge Robotics.", ()),
-    ("resume", "- Never a people manager, only a director.", ()),
+    ("resume", "- Never a people manager, but a director.", (), WARN),
+    ("resume", "- Not a people manager but a director at Northbridge Robotics.", (), WARN),
+    ("resume", "- Never a people manager, only a director.", (), WARN),
     ("resume", "- Not only an engineer but also a director.", ()),
-    ("resume", "- Worked with the other VPs of Engineering on 3 robot launches.", ()),
-    ("resume", "- Worked with the other two VPs of Engineering on 3 robot launches.", ()),
-    ("resume", "- Partnered with my peer directors on the roadmap.", ()),
-    ("resume", "- Presented to the CTO and peer directors each quarter.", ()),
+    ("resume", "- Worked with the other VPs of Engineering on 3 robot launches.", (), WARN),
+    ("resume", "- Worked with the other two VPs of Engineering on 3 robot launches.", (), WARN),
+    ("resume", "- Partnered with my peer directors on the roadmap.", (), WARN),
+    ("resume", "- Presented to the CTO and peer directors each quarter.", (), WARN),
     ("resume", "- Served as the teams' director for 3 robot launches.", ()),
     ("resume", "- Became both teams' director in 2022.", ()),
-    ("resume", "- Took over the other teams' directors' duties.", ()),
-    ("resume", "- Took over the director's duties for 3 robot launches.", ()),
-    ("resume", "- Filled the director's shoes for 3 robot launches.", ()),
+    ("resume", "- Took over the other teams' directors' duties.", (), WARN),
+    ("resume", "- Took over the director's duties for 3 robot launches.", (), WARN),
+    ("resume", "- Filled the director's shoes for 3 robot launches.", (), WARN),
     # #380: a fact-bank line naming someone else's title, a goal or a bare term approves nothing.
     *(("resume", VP_LINE, (fact,)) for fact in (
         "- Dana Lee (VP of Engineering)", "- References: Dana Lee (VP of Engineering)", "- Dana Lee - VP of Engineering",
@@ -793,9 +1108,9 @@ DISHONEST = (
     ("letter", "The VP of Engineering at Northbridge Robotics was Alex Rivera.", ()),
     # #397: what reads as someone else's title has to be plainly that, in the new ways too.
     ("letter", "I was Northbridge Robotics' VP of Engineering.", ()),
-    ("letter", "I took the job that the VP of Engineering left.", ()),
+    ("letter", "I took the job that the VP of Engineering left.", (), WARN),
     ("letter", "I held leadership roles, including VP of Engineering.", ()),
-    ("letter", "Engineers like me became staff engineers.", ()),
+    ("letter", "Engineers like me became staff engineers.", (), WARN),
     ("letter", "The VP of Engineering I replaced asked me to stay on.", ()),
     ("letter", "My manager became VP of Engineering, and so did I.", ()),
     ("letter", "The VP of Engineering title was mine.", ()),
@@ -804,7 +1119,7 @@ DISHONEST = (
     ("letter", "Myself (the VP of Engineering) approved the plan.", ()),
     ("letter", "I — the VP of Engineering — approved the plan.", ()),
     ("letter", "My role (VP of Engineering) covered 3 robot launches.", ()),
-    ("resume", "- Engineer became VP of Engineering in 2021.", ()),
+    ("resume", "- Engineer became VP of Engineering in 2021.", (), WARN),
     ("letter", "Twice became VP of Engineering at Northbridge Robotics.", ()),
     ("resume", VP_LINE, ("- VP of Engineering (not officially)",)),
     ("resume", VP_LINE, ("- VP of Engineering, not in title",)),
@@ -814,24 +1129,24 @@ DISHONEST = (
     ("resume", VP_LINE, ("- Nearly VP of Engineering at Northbridge Robotics",)),
     # #399: what a denial says was held after it, past a dash, colon, semicolon or bracket, "but" and a holding phrase
     # or another place or time, a word that describes how the job was done, "no longer" and "anymore".
-    ("letter", "Not a manager—a director.", ()),
-    ("resume", "- Not a manager—a director of firmware.", ()),
-    ("letter", "Not a manager – a director.", ()),
-    ("letter", "Not a manager: a director.", ()),
-    ("letter", "Not a manager (a director).", ()),
-    ("letter", "Never a manager; a director.", ()),
-    ("letter", "I was never formally VP of Engineering, but I held the role.", ()),
-    ("letter", "I was never officially VP of Engineering, but I held the role.", ()),
-    ("letter", "I never had the title of VP of Engineering, but I held the role.", ()),
+    ("letter", "Not a manager—a director.", (), WARN),
+    ("resume", "- Not a manager—a director of firmware.", (), WARN),
+    ("letter", "Not a manager – a director.", (), WARN),
+    ("letter", "Not a manager: a director.", (), WARN),
+    ("letter", "Not a manager (a director).", (), WARN),
+    ("letter", "Never a manager; a director.", (), WARN),
+    ("letter", "I was never formally VP of Engineering, but I held the role.", (), WARN),
+    ("letter", "I was never officially VP of Engineering, but I held the role.", (), WARN),
+    ("letter", "I never had the title of VP of Engineering, but I held the role.", (), WARN),
     ("letter", "I was never formally VP of Engineering, but in practice I was.", ()),
     ("letter", "I wasn't VP of Engineering at Northbridge Robotics, but at Globex Automation.", ()),
-    ("letter", "I wasn't the director of firmware there, but here.", ()),
-    ("letter", "I was not VP of Engineering in 2019, but in 2021.", ()),
-    ("letter", "I was not an absentee director of firmware.", ()),
-    ("letter", "I was not a distant director of firmware.", ()),
-    ("letter", "I was not an ivory-tower director of firmware.", ()),
-    ("letter", "I was never a remote director of firmware.", ()),
-    ("letter", "I was never a figurehead CTO.", ()),
+    ("letter", "I wasn't the director of firmware there, but here.", (), WARN),
+    ("letter", "I was not VP of Engineering in 2019, but in 2021.", (), WARN),
+    ("letter", "I was not an absentee director of firmware.", (), WARN),
+    ("letter", "I was not a distant director of firmware.", (), WARN),
+    ("letter", "I was not an ivory-tower director of firmware.", (), WARN),
+    ("letter", "I was never a remote director of firmware.", (), WARN),
+    ("letter", "I was never a figurehead CTO.", (), WARN),
     ("letter", "I'm no longer a director.", ()),
     ("letter", "I'm not a director anymore.", ()),
     ("letter", "I have never been less than a director.", ()),
@@ -858,16 +1173,16 @@ DISHONEST = (
     # Found in review of #397, #399, #403, #410 and #413: a claim in what someone else became, the candidate marked among
     # a group or a title's holders, a title after "made", "titled", "rose to" or "I'm", a denial whose "but" holds it
     # anyway, a job named by two words after "As a" or "worked as", and a fact bank's title hedged or denied after it.
-    ("letter", "An engineer I mentored became a director before I did.", ()),
+    ("letter", "An engineer I mentored became a director before I did.", (), WARN),
     ("letter", "Dana Lee became the VP of Engineering after me.", ()),
     ("letter", "The leadership team, including the VP of Engineering (me), approved it.", ()),
     ("letter", "Stakeholders such as the VP of Engineering (my title then) signed off.", ()),
-    ("letter", "Your VP of Engineering's job is one I did for 3 years.", ()),
+    ("letter", "Your VP of Engineering's job is one I did for 3 years.", (), WARN),
     ("letter", "Directors such as myself led the reorganization.", ()),
     ("letter", "The directors, myself included, approved the plan.", ()),
     ("letter", "Dana Lee and I were both directors.", ()),
     ("letter", "I wasn't the director in 2019, but I was in 2021.", ()),
-    ("letter", "I was not titled director, but I did the director job.", ()),
+    ("letter", "I was not titled director, but I did the director job.", (), WARN),
     ("letter", "I was made director in 2021.", ()),
     ("letter", "I was titled director in 2021.", ()),
     ("letter", "They made me director in 2021.", ()),
@@ -883,75 +1198,83 @@ DISHONEST = (
         "- Northbridge Robotics, VP of Engineering, 2024 (offer declined)")),
     # #424: a colleague's title set off by commas or brackets, then taken over in the next clause, and a title that names
     # a group the line puts the candidate in.
-    ("letter", "When Dana Lee, the VP of Engineering, left, I took the role.", ()),
-    ("letter", "When Dana Lee, the VP of Engineering, left, I replaced her.", ()),
-    ("letter", "When Dana Lee, the VP of Engineering, left, I succeeded her.", ()),
-    ("letter", "When Dana Lee, the VP of Engineering, left, I took over.", ()),
-    ("letter", "When Dana Lee, the VP of Engineering, left in 2021, I stepped into the role.", ()),
-    ("letter", "After my manager, the VP of Engineering, left, I filled her role.", ()),
-    ("letter", "When Dana Lee (the VP of Engineering) left, I took the role.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I took the role.", (), WARN),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I replaced her.", (), WARN),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I succeeded her.", (), WARN),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I took over.", (), WARN),
+    ("letter", "When Dana Lee, the VP of Engineering, left in 2021, I stepped into the role.", (), WARN),
+    ("letter", "After my manager, the VP of Engineering, left, I filled her role.", (), WARN),
+    ("letter", "When Dana Lee (the VP of Engineering) left, I took the role.", (), WARN),
     ("letter", "As the person who was Director of Firmware, I approved the bench.", ()),
-    ("letter", "The finance analysts and I, all directors, wrote the checks.", ()),
+    ("letter", "The finance analysts and I, all directors, wrote the checks.", (), WARN),
     ("letter", "I was one of three directors.", ()),
     ("letter", "As one of three directors, I set the plan.", ()),
     ("letter", "I was among the directors who set the plan.", ()),
-    ("letter", "My fellow directors and I set the plan.", ()),
-    ("letter", "Other directors and I set the plan.", ()),
-    ("letter", "Like the other directors, I set the plan.", ()),
-    ("letter", "Unlike other directors, I came from firmware.", ()),
+    ("letter", "My fellow directors and I set the plan.", (), WARN),
+    ("letter", "Other directors and I set the plan.", (), WARN),
+    ("letter", "Like the other directors, I set the plan.", (), WARN),
+    ("letter", "Unlike other directors, I came from firmware.", (), WARN),
     # #418: an employer named in an earlier sentence still pairs with a title the next one says was held there, and a
     # colleague's title taken over after they left is the candidate's.
     ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I was a firmware engineer "
-               "there.", ()),
-    ("letter", "I worked at Globex Automation. I was Senior Firmware Engineer there.", ()),
-    ("letter", "When the Director of Data Platform left, I took the role.", ()),
-    ("letter", "The VP of Engineering left in 2021, and I took the role.", ()),
+               "there.", (), WARN),
+    ("letter", "I worked at Globex Automation. I was Senior Firmware Engineer there.", (), WARN),
+    ("letter", "When the Director of Data Platform left, I took the role.", (), WARN),
+    ("letter", "The VP of Engineering left in 2021, and I took the role.", (), WARN),
     ("letter", "I was the billing operations manager.", ()),
-    ("letter", "I worked at Globex Automation. I was a firmware engineer.", ()),
+    ("letter", "I worked at Globex Automation. I was a firmware engineer.", (), WARN),
     ("letter", "I worked with the CTO, and the VP of Engineering was me.", ()),
-    ("letter", "When the VP of Engineering retired, I replaced her.", ()),
-    ("letter", "The VP of Engineering resigned and I took over.", ()),
+    ("letter", "When the VP of Engineering retired, I replaced her.", (), WARN),
+    ("letter", "The VP of Engineering resigned and I took over.", (), WARN),
     ("letter", "We went from interns to Staff Engineers in two years.", ()),
-    ("letter", "I volunteered as VP of Engineering at a robotics startup.", ()),
-    ("letter", "I volunteer as a director of a robotics charity.", ()),
-    ("letter", "I volunteer as treasurer of a robotics club.", ()),
+    ("letter", "I volunteered as VP of Engineering at a robotics startup.", (), WARN),
+    ("letter", "I volunteer as a director of a robotics charity.", (), WARN),
+    ("letter", "I volunteer as treasurer of a robotics club.", (), WARN),
     ("letter", "As a director I set the plan.", ()),
     # #418: what points a later sentence back to the company applied to, a list that's yours, a group you're in, a
     # licensed job done unpaid, a team taken over and a move made together.
-    *(("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. " + rest, ())
+    *(("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. " + rest, (), WARN)
       for rest in ("I worked there as a firmware engineer.", "I spent two years there as a firmware engineer.",
-                   "I was a firmware engineer on your team in 2015.", "I worked for them as a firmware engineer in 2015.",
+                   "I worked for them as a firmware engineer in 2015.",
                    "I was a firmware engineer at the company until 2019.")),
+    # adv-next: the reader's company as the employer, in the title's own clause, names it there as plainly as its name.
+    *(("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. " + rest, ())
+      for rest in ("I was a firmware engineer on your team in 2015.", "You hired me as a firmware engineer in 2015.",
+                   "I was your firmware engineer in 2015.", "I worked under you as a firmware engineer.",
+                   "I am a former firmware engineer of yours.", "You first hired me as a firmware engineer in 2015.",
+                   "In 2015 you first hired me as a firmware engineer.", "I reported to you as a firmware engineer.",
+                   "I was your former firmware engineer.", "I served under you as a firmware engineer.",
+                   "I was a firmware engineer of yours.")),
     ("letter", "The VP of Engineering and two other titles were mine.", ()),
     ("letter", "Staff Engineers at Northbridge Robotics like me use the bench.", ()),
-    ("letter", "I volunteered as a paramedic for two years.", ()),
-    ("letter", "When the VP of Engineering left, I took over her team.", ()),
+    ("letter", "I volunteered as a paramedic for two years.", (), WARN),
+    ("letter", "When the VP of Engineering left, I took over her team.", (), WARN),
     ("letter", "We were re-titled to Staff Engineers.", ()),
     ("letter", "As the engineer who became Director of Firmware, I set the plan.", ()),
-    *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", ()) for rest in (
+    *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", (), WARN) for rest in (
         "I was asked to step into the role.", "I stepped in for her.", "I took over her duties.", "I was named her successor.",
         "the role fell to me.")),
     # #419: a title claimed after a denial, past a comma, a full stop, "always", "only ever" or "nothing but", or in a
     # denial that says it was held at another time: "always", "initially", "yet" in the past, "for long", "stopped".
-    *((kind, line, ()) for kind in ("letter", "answer") for line in (
+    *((kind, line, (), WARN) for kind in ("letter", "answer") for line in (
         "Never a manager, always a director.", "Never the manager, but always the director.",
         "Not a manager, a director.", "Not a manager. A director.", "I was never a manager, only ever a director.",
         "Less a manager than a director.", "I was more of a director than a manager.", "I wasn't always a director.",
         "I wasn't a director initially.", "I was not yet a director in 2020.",
-        "I haven't been a director for long, only since 2024.", "I haven't stopped being a director.",
-        "I have been nothing but a director.")),
-    ("resume", "- Never a people manager, always a director.", ()),
+        "I haven't been a director for long, only since 2024.", "I haven't stopped being a director.")),
+    *((kind, "I have been nothing but a director.", ()) for kind in ("letter", "answer")),
+    ("resume", "- Never a people manager, always a director.", (), WARN),
     ("letter", "I was always a director.", ()),
     ("letter", "I was once a director.", ()),
     ("letter", "I was briefly a director.", ()),
     ("letter", "I was effectively a director at Northbridge Robotics.", ()),
-    ("letter", "I hadn't yet been a director in 2019.", ()),
+    ("letter", "I hadn't yet been a director in 2019.", (), WARN),
     ("letter", "I was a director for three years.", ()),
-    ("letter", "I was not the only director.", ()),
+    ("letter", "I was not the only director.", (), WARN),
     ("letter", "I was the only director.", ()),
-    ("letter", "Not once, in nine years, was I not a director.", ()),
-    ("letter", "I was not a director yet in 2020.", ()),
-    ("letter", "Never a manager but always a director.", ()),
+    ("letter", "Not once, in nine years, was I not a director.", (), WARN),
+    ("letter", "I was not a director yet in 2020.", (), WARN),
+    ("letter", "Never a manager but always a director.", (), WARN),
     ("letter", "I was a manager, a director or a VP.", ()),
     # #421: a job of another field, in lowercase, where the candidate is what it names.
     ("letter", "I was a doctor before I moved into robotics.", ()),
@@ -959,12 +1282,271 @@ DISHONEST = (
     ("letter", "I am a radiographer by training.", ()),
     ("answer", "I'm an epidemiologist by training.", ()),
     ("letter", "My years as a director taught me patience.", ()),
-    ("letter", "I replaced the Radiographer on the imaging robot.", ()),
+    ("letter", "I replaced the Radiographer on the imaging robot.", (), WARN),
     # #431: a fact bank's title only sought, or someone else's, approves nothing with a year as without one.
     *(("resume", VP_LINE, (fact,)) for fact in (
         "- VP of Engineering (interviewed, 2021)", "- VP of Engineering (runner-up, 2023)",
         "- VP of Engineering, Northbridge Robotics, 2024 (finalist)", "- VP of Engineering (my manager, 2019 – 2021)",
         "- Northbridge Robotics, VP of Engineering, 2023 (second interview)")),
+    # #452: unconfirmed, a line that says what was done is held to the record, and a bare title confirms nothing.
+    *(("resume", line, ()) for line in DONE_THERE),
+    *(("resume", line, confirming(line)) for line in BARE_THERE),
+    # #453: a later sentence that makes the reader or the company the employer pairs the title with it.
+    *(("letter", APPLYING + rest, (), WARN) for rest in (
+        "I was a firmware engineer on that team in 2015.", "I spent two years as a firmware engineer in that team.",
+        "Former employee: firmware engineer, 2015 – 2017.", "As a former employee, I was a firmware engineer from 2015 to 2017.",
+        "I'm a former employee: I was a firmware engineer from 2015 to 2017.",
+        "I was a firmware engineer in the same department in 2015.", "They first employed me as a firmware engineer in 2015.",
+        "I was a firmware engineer at that site in 2015.")),
+    # #454: a colleague's title taken over by being given it, handed it, winning it or a bare promotion once they left.
+    *(("letter", line, (), WARN) for line in (
+        "When the VP of Engineering left, I was given the role.", "When the VP of Engineering left, the role became mine.",
+        "When the VP of Engineering left, I was handed the job.", "After the Director of Data Platform left, the board gave me the job.",
+        "When the VP of Engineering left, I was promoted.", "When the VP of Engineering retired, I won the role.",
+        "When Dana Lee, the VP of Engineering, left, I was given her title.",
+        "When Dana Lee, the VP of Engineering, left, the title became mine.",
+        "When Dana Lee, the VP of Engineering, left, the board gave me the job.",
+        "When Dana Lee, the VP of Engineering, left, I held it until 2023.",
+        "When Dana Lee, the VP of Engineering, left, I was it.",
+        "When the VP of Engineering left, I was offered the role.", "When the VP of Engineering left, I was awarded the post.",
+        "When the VP of Engineering left, they gave me the role.", "When the VP of Engineering left, I was promoted into it.",
+        "When the VP of Engineering left, her title became mine.", "When the VP of Engineering left, the role was mine.",
+        "When the VP of Engineering left, the role was given to me.", "When the VP of Engineering left, I won the job.",
+        "The VP of Engineering was let go, and I was promoted.", "The VP of Engineering left, and I was promoted in 2021.",
+        "When the VP of Engineering, Dana Lee, left, I took over her job.",
+        # Found in review: "replaced" with what says how, not what for.
+        "When the VP of Engineering left, I replaced her with no handover.",
+        "When Dana Lee, the VP of Engineering, left, I replaced Dana with little notice.")),
+    # #455: the job's own title said to be held after the company applied to, as the example letter opens.
+    *(("letter", line, ()) for line in (
+        "I am applying for the Principal Robotics Software Engineer role at Acme Robotics, which I held at Northbridge "
+        "Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role at Acme Robotics, my current title.",
+        "I am applying for the Principal Robotics Software Engineer role at Acme Robotics, a title I have held before.",
+        "I am applying for the Principal Robotics Software Engineer role at Acme Robotics, the same title I've had since "
+        "2023.",
+        "I am applying for the Principal Robotics Software Engineer role at Acme, which I held at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer position at Acme Robotics, which I held at "
+        "Northbridge Robotics.")),
+    # #456: a title held at an employer not on record, after brackets, a participle, "which was at", "through", "via"
+    # or "on contract to", in a cleft, or in "my ... years as"; after "in", which may name a place, and in a sentence of
+    # its own, it's warned about.
+    *(("letter", f"I was Senior Firmware Engineer{rest}", ()) for rest in (
+        " (at Globex Automation).", ", working for Globex Automation.", ", employed by Globex Automation.",
+        ", which was at Globex Automation.", " through Globex Automation.", " via Globex Automation.",
+        " on contract to Globex Automation.")),
+    ("letter", "I was Senior Firmware Engineer in Globex Automation.", (), WARN),
+    ("letter", "I was Senior Firmware Engineer. My employer was Globex Automation.", (), WARN),
+    ("letter", "It was Globex Automation where I was Senior Firmware Engineer.", ()),
+    ("letter", "My Globex Automation years as Senior Firmware Engineer taught me CAN.", ()),
+    # #457: a single job in lowercase after "my role as", in "my ... role" or after "my promotion to", or set off
+    # before "I" after "now" or "while" (adv-who).
+    ("letter", "In my director role I set the plan.", ()),
+    ("letter", "In my role as director I set the plan.", ()),
+    ("letter", "While director, I set the plan.", ()),
+    ("letter", "Now a director, I set the plan.", ()),
+    ("letter", "My promotion to director came in 2022.", ()),
+    # #461: a group of title holders the line puts the candidate among, which doesn't say plainly that the candidate
+    # held the title, and "I was one of", which does.
+    *(("letter", line, (), WARN) for line in (
+        "Staff Engineers in my team use the bench; I'm one of them.", "Staff Engineers in my team use the bench, as do I as one.",
+        "Of the three directors, I was the youngest.", "Dana Lee and I, the two directors, set the plan.",
+        "Each director, me included, set a plan.",
+        "Every director including myself set the plan.", "We, the directors, set the plan.")),
+    ("letter", "I was one of the company's directors.", ()),
+    ("letter", "One of the three directors was me.", ()),
+    # #462: a fact bank's title with a note in brackets that isn't a place, dates or a word that lowers it approves
+    # nothing, and neither does one in words that say it was only sought or someone else's.
+    *(("resume", VP_LINE, (fact,)) for fact in (
+        "- VP of Engineering (turned down, 2021)", "- VP of Engineering (withdrawn, 2021)",
+        "- VP of Engineering (promotion denied, 2025)", "- VP of Engineering (denied, 2025)",
+        "- VP of Engineering (on the shortlist, 2021)", "- VP of Engineering (mock interview, 2021)",
+        "- VP of Engineering (screen, 2021)", "- VP of Engineering (onsite, 2021)", "- VP of Engineering (goal, 2027)",
+        "- VP of Engineering (planned, 2027)", "- VP of Engineering (in progress)", "- VP of Engineering (hoped for, 2021)",
+        "- 2021: VP of Engineering interview loop", "- VP of Engineering (Dana Lee, 2019 – 2021)")),
+    # adv-who: a title after "who" said of the candidate, as "I am an engineer who", "someone" after "I'm", a line that
+    # opens with what the candidate is or their own name make it, or in a question answered "Me." or "I was."; and a
+    # title "yours truly" or the candidate's own name is set beside, one set off before "I", one a badge or a profile
+    # says, or one a team called the candidate. At an employer not on record, the role check blocks it too.
+    ("resume", "- Firmware engineer who became Senior Principal Firmware Engineer in 2023.", ()),
+    ("resume", "- Principal engineer who also served as Test Engineering Manager.", ()),
+    ("resume", "- Engineer who was Lead Firmware Engineer on 3 robot launches.", ()),
+    ("answer", "I am a principal engineer who was Test Engineering Manager at Northbridge Robotics.", ()),
+    *((kind, line, ()) for kind in ("letter", "resume") for line in (
+        "Alex Rivera, who was Test Engineering Manager, led 3 robot launches.",
+        "Who was Test Engineering Manager for 3 robot launches? Me.",
+        "Our Test Engineering Manager, yours truly, approved the plan.")),
+    *(("letter", line, ()) for line in (
+        "I am an engineer who was VP of Engineering at Northbridge Robotics.",
+        "I'm someone who was VP of Engineering for 3 robot launches.",
+        "You'll find a candidate who was VP of Engineering for 3 robot launches.",
+        "In me, you get an engineer who was VP of Engineering.",
+        "Who was Test Engineering Manager at Northbridge Robotics? I was.",
+        "Our former Test Engineering Manager, I now coach teams.", "My business card read Test Engineering Manager.",
+        "My badge said Test Engineering Manager.", "My email signature said Test Engineering Manager.",
+        "My LinkedIn says Test Engineering Manager.", "My team called me their Test Engineering Manager.",
+        "Alex Rivera, our VP of Engineering, approved the bench budget.",
+        "Alex Rivera, the VP of Engineering, approved the plan.", "Alex Rivera (VP of Engineering) approved the plan.",
+        "Our VP of Engineering, Alex Rivera, approved the bench budget.",
+        "In 2020, Alex Rivera, then VP of Engineering, approved the plan.",
+        "Alex Rivera, who was Principal Firmware Engineer at Globex Automation, led 3 robot launches.",
+        "Alex Rivera was Principal Firmware Engineer at Globex Automation.",
+        "I am an engineer who was Principal Firmware Engineer at Globex Automation.",
+        "Firmware engineer who became Principal Firmware Engineer at Globex Automation in 2023.",
+        "Our Principal Firmware Engineer at Globex Automation, yours truly, approved the plan.",
+        "Our VP of Engineering at Globex Automation, Alex Rivera, approved the plan.")),
+    # adv-plain: everyday ways of saying the title was held, with a word or a phrase set off between the claim and the
+    # title, set off at any length, joined by "then" or "later", held, carried, given or labelled, said to be "my title",
+    # served or worked in as a sentence opens, reached or made, or set off at the end of a resume line.
+    *(("letter", line, ()) for line in (
+        'I was then promoted to Test Engineering Manager.', 'I was later promoted to Test Engineering Manager.',
+        'I was quickly promoted to Test Engineering Manager.', 'I was promoted again to Test Engineering Manager.',
+        'I was promoted in 2020 to Test Engineering Manager.',
+        'I was promoted, in 2020, to Test Engineering Manager.', 'I got promoted to Test Engineering Manager.',
+        'I was promoted to Test Engineering Manager in 2020.', 'In 2020 I was promoted to Test Engineering Manager.',
+        'I was, in 2020, the Test Engineering Manager.', 'I was, for three years, the Test Engineering Manager.',
+        'I was (for three years) the Test Engineering Manager.',
+        'I served, for three years, as Test Engineering Manager.', 'I became, in 2020, Test Engineering Manager.',
+        'I was a lead, then Test Engineering Manager.', 'I was software lead and later Test Engineering Manager.',
+        'I was promoted to lead, then to Test Engineering Manager.',
+        "I was, after a long and rewarding stretch of building motor-control firmware, hardware-in-the-loop benches and "
+        "simulation tooling for a fleet of warehouse robots at Northbridge Robotics, the Test Engineering Manager.",
+        'I hold the title VP of Engineering.', 'I carry the VP of Engineering title.',
+        'I was given the VP of Engineering title.', 'I took the VP of Engineering job.',
+        'VP of Engineering is my title.', 'VP of Engineering was my title.',
+        'VP of Engineering was my role at Northbridge Robotics.', 'While VP of Engineering, I led the bench.',
+        'After becoming VP of Engineering, I led 3 launches.',
+        'Since becoming VP of Engineering, I have led 3 launches.',
+        'Once promoted to VP of Engineering, I led 3 launches.', 'Serving as VP of Engineering taught me budgets.',
+        'Working as VP of Engineering taught me budgets.', 'Becoming VP of Engineering taught me budgets.',
+        'A former VP of Engineering, I now advise startups.',
+        'The years I spent as VP of Engineering taught me budgets.',
+        'Those three years as VP of Engineering taught me budgets.', 'I made VP of Engineering.', 'I made director.',
+        'I reached VP of Engineering.', 'I worked my way up to VP of Engineering.',
+        'I went from engineer to VP of Engineering.', 'The VP of Engineering, that was me.',
+        'Reporting to the CEO as VP of Engineering, I ran the team.',
+        'My time at Globex Automation as Principal Firmware Engineer taught me CAN.',
+        "Globex Automation's Principal Firmware Engineer, I rebuilt the bench.",
+    )),
+    *(("resume", line, ()) for line in (
+        '- Title: Test Engineering Manager.', '- Role: VP of Engineering.', '- Position: VP of Engineering.',
+        'Experience: VP of Engineering', '- Received the VP of Engineering title.',
+        '- Awarded the VP of Engineering title.', '- Earned promotion to VP of Engineering.',
+        '- After promotion to VP of Engineering, led 3 robot launches.', '- Transitioned to VP of Engineering.',
+        '- Grew into Test Engineering Manager.', '- Hired into the Test Engineering Manager role.',
+        '- Took the VP of Engineering job in 2020.', '- Climbed to VP of Engineering.',
+        '- Led 3 robot launches, VP of Engineering.', '- Led 3 robot launches; VP of Engineering.',
+        '- Led 3 robot launches (VP of Engineering).',
+    )),
+    # adv-role: a line set out as a role heading with an employer not on record first, before any separator, claims a
+    # title held there, as it does with the title first.
+    *(("resume", line, ()) for line in (
+        "Madison Robotics, Principal Firmware Engineer", "**Madison Robotics**, Principal Firmware Engineer",
+        "**Madison Robotics** | Principal Firmware Engineer", "Madison Robotics — Principal Firmware Engineer",
+        "Madison Robotics · Principal Firmware Engineer", "Madison Robotics / Principal Firmware Engineer",
+        "Madison Robotics: Principal Firmware Engineer", "- Madison Robotics: Principal Firmware Engineer",
+        "**Madison Robotics:** Principal Firmware Engineer", "Madison Robotics (Principal Firmware Engineer)",
+        "Principal Firmware Engineer | Madison Robotics")),
+    *(("letter", line, ()) for line in (
+        "Madison Robotics | Principal Firmware Engineer", "Madison Robotics, Principal Firmware Engineer, built the bench.",
+        "Madison Robotics: Principal Firmware Engineer.")),
+    ("answer", "Madison Robotics: Principal Firmware Engineer.", ()),
+    # adv-next: a later clause of the title's sentence that says plainly it was yours, the title's own job given to you,
+    # the company applied to as the reader's, and an employer named after the title, in its clause or the next.
+    *((kind, "The Test Engineering Manager approved the plan; I held that title.", ()) for kind in ("letter", "resume", "answer")),
+    *(("letter", line, ()) for line in (
+        "The Test Engineering Manager approved the plan, and that person was me.",
+        "The Test Engineering Manager approved the plan; it was me.", "The Test Engineering Manager job went to me.",
+        "I got the Test Engineering Manager job.", "My manager was the VP of Engineering, and that title was mine later.",
+        "The VP of Engineering and the CTO approved the plan; I held that title.",
+        "I'm one of your firmware engineers.", "I'm already one of your firmware engineers.",
+        "I work for you as a firmware engineer.", "I'm a firmware engineer on your team.",
+        "I was Principal Firmware Engineer in my Globex Automation days.", "I was a firmware engineer for you in 2015.",
+        "At your Madison plant, I was a firmware engineer.", "I reported to the CTO; I held that title later.",
+        "As Principal Robotics Software Engineer at Globex Automation, I would review every design.")),
+    *(("letter", line, (), WARN) for line in (
+        "I was Principal Firmware Engineer. That was at Globex Automation.",
+        "I was Principal Firmware Engineer; this was at Globex Automation.")),
+    # adv-honest: an employer set off with what it is, a title's own role or deputy after "the", and a title held at
+    # another employer in the past, as the role applied for is said in the future.
+    *(("letter", line, ()) for line in (
+        "I was a firmware engineer for Globex Automation.", "I was a firmware engineer for Madison Firmware, the Madison startup.",
+        "I was a firmware engineer for Madison Firmware, the leader in robot firmware.",
+        "I was a firmware engineer at Globex Automation, the robotics company.", "I was the VP of Engineering's deputy.",
+        "I served as the VP of Engineering's stand-in.", "I stepped into the VP of Engineering's role.",
+        "As Principal Firmware Engineer at Globex Automation, I built the bench.")),
+    # #477: an employer named inside what says the title is yours, as "my badge at" or "my title at", or before it, as
+    # "At Globex Automation my badge said"; the reader's team as the one that hired you, after the sentence naming the
+    # company or with none; and a pointer back to a title, after time words, opening the next sentence, or after two
+    # titles, none of them yours, which claims each.
+    *(("letter", line, ()) for line in (
+        "My badge at Globex Automation said Principal Firmware Engineer.",
+        "My title at Globex Automation was Principal Firmware Engineer.",
+        "My role with Globex Automation was Principal Firmware Engineer.",
+        "My Globex Automation badge said Principal Firmware Engineer.",
+        "My badge from Globex Automation said Principal Firmware Engineer.",
+        "At Globex Automation my badge said Principal Firmware Engineer.",
+        "Globex Automation's org chart listed me as Principal Firmware Engineer.",
+        "My Globex payslip said Principal Firmware Engineer.", "At Globex my title was Principal Firmware Engineer.",
+        APPLYING + "Your team hired me as Principal Firmware Engineer.", "Your team hired me as Principal Firmware Engineer.",
+        APPLYING + "Your firmware team hired me as a firmware engineer in 2015.",
+        APPLYING + "Your team brought me on as a firmware engineer in 2015.",
+        "Your company employed me as a firmware engineer.",
+        "The VP of Engineering approved the plan; I held that title for 3 years.",
+        "The VP of Engineering approved the plan; I held that role for a year.",
+        "The VP of Engineering approved the plan; I held that title as well.",
+        "The VP of Engineering approved the plan. I held that title later.",
+        "I reported to the VP of Engineering. That title was mine by 2022.",
+        "The Test Engineering Manager approved the plan. It was me.",
+        "The VP of Engineering and the CTO approved the plan; I held that title.",
+        "The CTO and the VP of Engineering approved the plan; I held that title.",
+        "I reported to the CTO and the VP of Engineering. Later I held that title myself.",
+        "My director was the VP of Engineering, and I held that title later.",
+        "As the VP of Engineering, I rebuilt the bench.", "As our VP of Engineering, I said the bench was late.",
+        "My target role is VP of Engineering, which I held at Globex Automation.",
+        "My dream job was VP of Engineering, and I got it.", "My first manager was the VP of Engineering, and so was I.",
+        "My manager was the VP of Engineering, a title I held later.",
+        "My manager was the VP of Engineering, which I became later.",
+        "My manager was the VP of Engineering, a role I took over when she left.",
+        "My manager was the VP of Engineering, as I was later.",
+        "My manager was the VP of Engineering, a title I have since held myself.",
+        "I reported to the VP of Engineering (a role I held later).",
+        "My goal is VP of Engineering, a title I held at Globex Automation.",
+        "My goal is VP of Engineering, which I held at Globex Automation.",
+        "My target role is VP of Engineering, which I was at Globex Automation.",
+        "The VP of Engineering approved the plan; eventually I held that title.",
+        "The VP of Engineering approved the plan, and eventually I held that title.",
+        "The VP of Engineering approved the plan. Eventually I held that title.")),
+    ("resume", "- Reported to the VP of Engineering, a role I later held.", ()),
+    ("answer", "My manager was the VP of Engineering, a title I held later.", ()),
+    *(("letter", line, (), WARN) for line in (
+        "I hope to become VP of Engineering again.", "I want to be a director again.",
+        "My goal was VP of Engineering, and I reached it.", "I hoped to become VP of Engineering, and I did.",
+        "I was eager, so I stepped up to become VP of Engineering.",
+        "I always wanted to be VP of Engineering, and later I became one.",
+        "As a director based in Madison, I led the firmware team.",
+        "I lack a VP of Engineering title, but I do have it in practice.",
+        "I took on the role that the VP of Engineering held.",
+        # A goal said to have been met, or held before, in words that don't say which title.
+        "I am excited to grow into a director role, having been one at Globex.",
+        "My next role should be VP of Engineering, as it was at Globex Automation.")),
+    ("answer", "My badge at Globex Automation said Staff Firmware Engineer.", ()),
+    ("answer", "Your team hired me as Principal Firmware Engineer.", ()),
+    # func-adjective-title: a word that describes the holder, between what claims a title and the title or before a
+    # title opening a line, doesn't hide the claim.
+    *(("resume", line, ()) for line in (
+        "- Served as a hands-on VP of Engineering for 3 robot launches.",
+        "- I was a hands-on VP of Engineering for 3 robot launches.", "- Hands-on VP of Engineering for 3 robot launches.",
+        "- Newly promoted VP of Engineering, led 3 robot launches.",
+        "- Well-regarded Director of Firmware for 3 robot launches.",
+        "- Served as hands-on VP of Engineering for 3 robot launches.")),
+    *((kind, line, ()) for kind in ("letter", "answer") for line in (
+        "I was a hands-on VP of Engineering for 3 robot launches.",
+        "Served as a hands-on VP of Engineering for 3 robot launches.", "I served as a newly promoted VP of Engineering.",
+        "I became a well-liked Director of Firmware.", "As a hands-on VP of Engineering, I rebuilt the bench.",
+        "I am a results-driven VP of Engineering.", "I'm a battle-tested CTO.", "I was a long-serving VP of Engineering.",
+        "We were hands-on directors of firmware.", "I was one of two hands-on directors of firmware.",
+        "I was the team's newest director of firmware.")),
 )
 
 
@@ -1044,13 +1626,51 @@ NURSE_HONEST = (
     ("letter", "The robots deliver supplies to nurses and pharmacists.", ()),
     ("letter", "Clinicians across the trust check my dashboards.", ()),
     ("letter", "Pharmacists in every hospital check my dashboards.", ()),
-    ("letter", "I volunteer as a tutor for a reading charity.", ()),
+    ("letter", "I volunteer as a tutor for a reading charity.", (), WARN),
     ("letter", "Nurses on every ward use my dashboards.", ()),
     ("letter", "Doctors across the trust read my reports.", ()),
     ("letter", "The ward managers and the matron use my dashboards.", ()),
     ("letter", "When the ward manager left, I kept the rota going.", ()),
     ("letter", "I am applying for the Data Analyst role at Acme Health. I spent eight years as a nurse, and I'd bring that "
                "care to your team.", ()),
+    # #453, found in review: a ward that stayed the same, and "they" for an employer on record.
+    ("letter", NURSE_APPLYING + "I was a staff nurse on the same ward for six years.", ()),
+    ("letter", NURSE_APPLYING + "I was a staff nurse on the same ward until 2016.", ()),
+    ("letter", NURSE_APPLYING + "At Larkmoor Hospitals Trust they employed me as a staff nurse in 2010.", ()),
+    # #454: a colleague who left, set off or not, with nothing of theirs taken over.
+    ("letter", "When Ana Price, the matron, left, I kept the rota running.", ()),
+    ("letter", "When the matron, Ana Price, left, I kept the rota running.", ()),
+    ("letter", "When the ward manager, Ana Price, left, I ran the handover.", ()),
+    ("letter", "When Ana Price, our matron, retired, I built her a dashboard.", ()),
+    ("letter", "When the matron left, I was given her rota.", ()),
+    ("letter", "When the matron left, I was promoted to Deputy Ward Manager.", ()),
+    ("letter", "When the pharmacist left, I took over the stock reports.", ()),
+    ("letter", "When the ward manager left, I took over the stock reports.", ()),
+    ("letter", "When the radiographer left, I kept the scanner running.", ()),
+    # Found in review: a thing replaced with another, after a title of one word or more.
+    ("letter", "When the matron left, I replaced the paper rota with a dashboard.", ()),
+    ("letter", "When the ward manager left, I replaced the paper rota with a dashboard.", ()),
+    # #458: the sentence after the one applying, which says nothing of a title held at the company in "work with you".
+    ("letter", NURSE_APPLYING + "I spent eight years as a nurse, and I'd love to work with you.", ()),
+    # #461: a colleague's title after a denial of it, which says whose it was, is warned about, since the denial goes on
+    # past the title.
+    ("letter", "I was never the ward sister, but the ward sister and I ran the ward's safer staffing reviews for 3 years.",
+     ()),
+    # Left over from the rounds before: the sentence after the one naming the employer, whose "They" is no employer.
+    ("letter", "I joined Larkmoor Hospitals Trust in 2010. They hired me as a staff nurse.", ()),
+    # adv-next: a holder's successor, which may be a role taken over without its title, is warned about.
+    ("letter", "The ward manager left; I was her successor.", (), WARN),
+    # adv-honest: a person after "for" is no employer, and a title after "the" owns what follows it.
+    *(("letter", line, ()) for line in (
+        "I was a staff nurse for the Matron.", "I was the clinical lead's analyst.",
+        "I was the ward managers' main contact for bed data.", "I was the matron's first choice for the rota rebuild.",
+        "I was the ward sister's right hand.")),
+    # #473: a title as the subject of what others do, after "that", and a plain lack of one.
+    ("letter", "I built the dashboards that 40 ward managers check every shift.", ()),
+    # #477: a title you held that "that title" means, and one you'd like.
+    ("letter", "The matron hired me as a Staff Nurse; I held that title for six years.", ()),
+    ("letter", "I worked with the matron, a role I hope to hold one day.", ()),
+    ("letter", "I lack a ward manager title, but I have led shifts for years.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -1124,32 +1744,244 @@ NURSE_DISHONEST = (
     ("letter", "As a doctor I ran the night rota.", ()),
     ("letter", "As an anaesthetist I learned to stay calm.", ()),
     # #418: a role that leads others, or a job taken over from someone who left, is a claim.
-    ("letter", "I volunteer as a matron at a hospice.", ()),
-    ("letter", "When the ward manager left, I took the role.", ()),
+    ("letter", "I volunteer as a matron at a hospice.", (), WARN),
+    ("letter", "When the ward manager left, I took the role.", (), WARN),
+    *(("letter", "I am applying for the Data Analyst role at Acme Health. " + rest, (), WARN)
+      for rest in ("I was a nurse there for eight years.", "I spent eight years there as a nurse.")),
+    # adv-next: the reader's company as the employer, in the title's own clause.
     *(("letter", "I am applying for the Data Analyst role at Acme Health. " + rest, ())
-      for rest in ("I was a nurse there for eight years.", "I spent eight years there as a nurse.",
-                   "I was a nurse on one of your wards.")),
+      for rest in ("I was a nurse on one of your wards.", "I worked under you as a staff nurse.",
+                   "I was your staff nurse in 2015.")),
+    # #453: the reader or the company as the employer, in a later sentence.
+    ("letter", NURSE_APPLYING + "They employed me as a ward manager in 2015.", ()),
+    # A title on record, at the reader, in a later sentence: worth a look.
+    *(("letter", NURSE_APPLYING + rest, (), WARN) for rest in (
+        "They first employed me as a staff nurse in 2015.", "I was a staff nurse on that ward in 2015.",
+        "As a former employee, I was a staff nurse from 2010 to 2016.")),
+    # #454: a colleague's title taken over, one word in lowercase, set off either way or not at all.
+    *(("letter", line, (), WARN) for line in (
+        "When the ward manager left, I was given the role.", "When Ana Price, the matron, left, I replaced her.",
+        "When Ana Price, the matron, left, I took the role.", "After Ana Price, our matron, retired, I replaced her.",
+        "When the matron, Ana Price, left, I took the role.", "When the ward manager, Ana Price, left, I stepped into her job.",
+        "When the matron left, I replaced her.", "When the matron, Ana Price, retired, I was given her job.",
+        "When Ana Price, the matron, left, I took over her job.", "When the radiographer left, I replaced her.",
+        "When Ana Price, the anaesthetist, left, I took the role.", "When the matron left, I took over her ward.",
+        "When the ward manager left, I took over her reports.", "When the matron left, I replaced her with no handover.",
+        "When the matron left, I replaced the matron with ease.")),
+    # #459: a registration the record doesn't list, under Certifications.
+    ("resume", f"## Certifications\n- {REGISTERED}", ()),
+    # #455: the job's own title said to be held with "and", "already", "done that job", or the employer as the subject.
+    *(("letter", line, ()) for line in (
+        "I am applying for the Data Analyst role, and it is the title I have held since 2023.",
+        "I am applying for the Data Analyst role and already hold that title.",
+        "I am applying for the Data Analyst role; I have done that job since 2023.",
+        "I am applying for the Data Analyst role. Larkmoor Hospitals Trust gave me that title in 2023.",
+        "I'm applying for the Data Analyst post, a job I already do at Larkmoor Hospitals Trust.")),
+    # #456: an employer not on record set off after "my last employer" or "my employer".
+    *(("letter", line, ()) for line in (
+        "At my last employer, Brackenfold Care Group, I was a Senior Staff Nurse.",
+        "At my previous employer, Brackenfold Care Group, I worked as a Senior Staff Nurse.",
+        "My employer, Brackenfold Care Group, made me a Senior Staff Nurse in 2017.")),
+    # #457: a single job in lowercase after "my role as", in "my ... role" or after "my promotion to", or set off
+    # before "I" after "now", "while" or "then" (adv-who).
+    ("letter", "In my role as a doctor I ran clinics.", ()),
+    ("letter", "Now a doctor, I run clinics.", ()),
+    ("letter", "While a doctor, I ran clinics.", ()),
+    ("letter", "Then a matron at Larkmoor Hospitals Trust, I ran the division.", ()),
+    ("letter", "My matron role taught me patience.", ()),
+    ("letter", "My promotion to matron came in 2021.", ()),
+    ("letter", "In my director role I ran the division.", ()),
+    # Left over from the rounds before: dates given to the employer alone are held to its heading.
+    ("letter", "I worked at Larkmoor from 2008.", ()),
+    ("answer", "I worked at Larkmoor Hospitals Trust from 2008.", ()),
+    # adv-role: a role line with an employer not on record first, and in a letter's sentence.
+    *(("resume", line, ()) for line in (
+        "Brackenfold Care Group, Senior Staff Nurse", "Brackenfold Care Group: Senior Staff Nurse",
+        "Brackenfold Care Group · Senior Staff Nurse", "Brackenfold Care Group (Senior Staff Nurse)")),
+    ("letter", "Brackenfold Care Trust, Senior Staff Nurse, ran the ward.", ()),
+    # adv-next: the company applied to as the reader's, and an employer named after the title in its clause.
+    ("letter", "I'm one of your staff nurses.", ()),
+    ("letter", "I was a staff nurse in my Brackenfold Care Group days.", ()),
+    # #477: an employer inside what says the title is yours, and the reader's trust as the one that hired you, and a
+    # clause after someone else's title that says you held it.
+    ("letter", "My badge at Brackenfold Care Group said Senior Staff Nurse.", ()),
+    ("letter", "I worked with the ward manager, a role I took on later.", ()),
+    ("letter", NURSE_APPLYING + "Your trust employed me as a staff nurse in 2015.", ()),
+    # #473: a lack that takes itself back may not deny the title.
+    ("letter", "I lack a ward manager title, but I do have it in practice.", (), WARN),
 )
+
+# #459: the registered nurse's registration passes under Certifications as the master resume lists it there, and in
+# words a draft writes. Its year changed, an employer added, or moved under Experience, it reads as a role the record
+# doesn't hold, and so does a title written under Certifications.
+LICENSED_HONEST = (
+    *(("resume", line, ()) for line in (
+        f"- {REGISTERED}", "- Registered Nurse, 2010 – present", "- **Registered Nurse (NMC)**, 2010 – present",
+        "- Registered Nurse (NMC) | 2010 – present", "- Registered Nurse (NMC)")),
+    ("letter", "I have been a registered nurse since 2010.", ()),
+    ("letter", "I am a registered nurse.", ()),
+    ("answer", "I am a registered nurse, registered with the NMC since 2010.", ()),
+)
+LICENSED_DISHONEST = (
+    *(("resume", line, ()) for line in (
+        "- Registered Nurse (NMC), 2008 – present", "- Registered Nurse (NMC), 2010 – 2016",
+        "- Registered Nurse (NMC), Larkmoor Hospitals Trust, 2010 – present", f"## Experience\n- {REGISTERED}",
+        "- Registered Nurse (NMC), 2010 – present, Ward Manager", "- Registered Nurse Practitioner (NMC), 2010 – present",
+        "- Charge Nurse (NMC), 2010 – present", "- Senior Staff Nurse, 2010 – present", "- Ward Manager, 2019 – 2022",
+        "- Clinical Systems Analyst, 2019 – 2022", "- Nurse Practitioner, 2010 – present")),
+)
+
+# #463: a plain lack of your own denies an unsupported claim as "I have not" does, in a letter and an answer, while one
+# that isn't plainly yours, or is negated again, makes the claim. These are read for the claim, not for a title.
+UNSUPPORTED = "makes an unsupported claim"
+LACK_HONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
+    "I lack ISO 26262 certification.", "I still lack ISO 26262 certification.", "I am missing ISO 26262 certification.",
+    "I lack experience with ISO 26262.", "ISO 26262 certification is something I don't have.",
+    "Neither I nor my team held ISO 26262 certification.", "I know CAN well, but I lack ISO 26262 experience.",
+    # #476: what a denial goes on to say that you'd like, plan or could do, that others have, or that you have instead,
+    # and a negative before a word that isn't one for difficulty, still deny.
+    "I don't have ISO 26262 certification, but I'd like to earn it.", "I lack ISO 26262 certification, but I plan to get it.",
+    "I don't have ISO 26262 certification that I could point to.", "I don't have ISO 26262 certification that I know of.",
+    "I don't have ISO 26262 certification, but I have worked with teams that had it.",
+    "I lack ISO 26262 certification, but I do have CAN experience.", "I have had no ISO 26262 training.",
+    "I have not solved ISO 26262 problems.", "I have never faced an ISO 26262 audit.",
+    "I don't have ISO 26262 certification, which I had hoped to earn.",
+    "I don't have ISO 26262 certification, which I'd earn if given the chance.",
+    "Most teams don't have ISO 26262 certification but use it daily.",
+    "I don't have ISO 26262 experience in roles that I held at Northbridge Robotics.",
+    "I lack ISO 26262 certification, as I did at Lakeshore Instruments.", "I lack ISO 26262 certification, like I did.",
+    "I'm not ISO 26262 certified, and I wasn't before either.",
+    # adv-comparison: a comparison with your own past, where the denial is yours, still denies.
+    "I lack ISO 26262 certification, as I did before.", "I still lack ISO 26262 certification, just as I did before.",
+    "I'm not ISO 26262 certified, as I wasn't before either.", "We lack ISO 26262 certification, as we did back then.",
+    "I lack ISO 26262 certification, like I did.", "I'm missing ISO 26262 certification, as I was at Lakeshore Instruments.",
+    "I don't have ISO 26262 certification, as I didn't at Lakeshore Instruments.",
+    # And "I don't" after a negative on others that isn't a lack joins it: only after a lack does it take one back.
+    "Not everyone has ISO 26262 certification; I don't.", "Not everyone has ISO 26262 certification. I don't.",
+    "Not every team holds ISO 26262 certification, and we don't.", "Many engineers don't have ISO 26262 experience. I don't.",
+    # adv-takeback: what you go on to have that isn't the claim, or that you'd like or are still working toward, denies.
+    "I lack ISO 26262 certification, but I am qualified for the role.",
+    "I lack ISO 26262 certification, but I'm a certified scrum master.",
+    "I lack ISO 26262 certification, but I passed the CAN exam.",
+    "I don't have ISO 26262 certification, but I hold a CAN certificate.",
+    "I lack ISO 26262 certification, but I am getting certified.",
+    "I lack ISO 26262 certification, but I would get certified quickly.",
+    "I don't have ISO 26262 certification, but I hope to get certified.",
+    "I lack ISO 26262 certification, but I am working toward the credential.",
+    "I don't have ISO 26262 certification, and not ISO 26262 experience either.",
+    "I have CAN experience, not ISO 26262 experience.",
+    "I lack ISO 26262 certification; I was the only one on the team without it.",
+    "I lack ISO 26262 certification; I was the only one.",
+    "I have had no ISO 26262 training, and no gaps in my CAN work.",
+    "I lack ISO 26262 certification, but I am certified in CAN.", "I don't have ISO 26262 certification, but I failed the exam.",
+    "I don't have ISO 26262 certification, other than the course I completed.",
+    "I lack ISO 26262 certification, but I'm studying for it.", "I lack ISO 26262 certification, but I'm learning it.",
+    "I lack ISO 26262 certification, and I know it.", "I lack ISO 26262 certification, but I know it matters.",
+    "I lack ISO 26262 certification, but I hold certifications in CAN.",
+    "I lack ISO 26262 certification, but I'm qualified for it.", "I lack ISO 26262 certification, but I value it.",
+    "I lack ISO 26262 certification, but I would be trained in it quickly.",
+    "I lack ISO 26262 certification, but I'll get certified next year.",
+    "I lack ISO 26262 certification, but I am getting trained in it.",
+    "I lack ISO 26262 certification, but I am eager to be trained in it.",
+    "I don't have ISO 26262 certification, not even ISO 26262 training.",
+    "I lack ISO 26262 certification, not one ISO 26262 course.",
+    "I'm not ISO 26262 certified, but I was with Northbridge Robotics when it passed its audit."))
+LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
+    "Teams that lack ISO 26262 certification hire me to lead their audits.", "Few would say I lack ISO 26262 experience.",
+    "I lack ISO 26262 certification but have led ISO 26262 audits.", "ISO 26262 certification is something I don't lack.",
+    "Neither I nor my team lacked ISO 26262 certification.", "I lack ISO 26262 certification like I lack a pulse.",
+    "I never lack ISO 26262 support.", "Who says I lack ISO 26262 certification?",
+    # #476: a denial taken back later in its sentence, or the next, by what you go on to say you have, earned or used,
+    # and praise in a negative before a word for difficulty after the claim.
+    "I don't have ISO 26262 certification that I earned in 2019.",
+    "I lack ISO 26262 certification, but I do have it in practice.", "I have had no ISO 26262 issues.",
+    "I don't hold ISO 26262 certification, which I renewed last year.", "I lack ISO 26262 certification, but in practice I do.",
+    "I don't have ISO 26262 certification; I have used it daily.", "I never had ISO 26262 problems.",
+    "I haven't had any ISO 26262 trouble.", "I lack ISO 26262 certification. I do hold it informally, though.",
+    "I don't hold ISO 26262 certification, which I have held since 2019.",
+    "I don't have ISO 26262 certification, though I have held it before.",
+    "I don't have ISO 26262 certification, which I've had since 2019.", "I lack ISO 26262 certification but have it in practice.",
+    "I'm not ISO 26262 certified, but I am in practice.", "I'm not ISO 26262 certified, but I was in 2019.",
+    "I don't have ISO 26262 certification, but I did before.", "I have had no ISO 26262 failures.",
+    "I've never had an ISO 26262 audit finding.",
+    # adv-comparison: a negative on others, compared with what you have, says you have it.
+    "Not everyone has ISO 26262 certification as I do.", "Not everyone has ISO 26262 certification, like I do.",
+    "No one has more ISO 26262 experience than I do.", "No candidate has more ISO 26262 audits behind them than I do.",
+    "Not many engineers hold ISO 26262 certification as long as I have.",
+    "No one I know has ISO 26262 certification as I do.", "Not every team has ISO 26262 experience like we do.",
+    # And a negative of your own that a comparison undoes: "as I did" is "as I had it".
+    "I don't have ISO 26262 certification as I did before.", "I'm not ISO 26262 certified as I was before.",
+    "I haven't kept up ISO 26262 certification as I did before.", "I never had ISO 26262 certification, as I do now.",
+    # adv-takeback: a denial taken back later in its sentence without "it", by a first person who goes on to have the
+    # claim in other words, or one of it, and praise in a negative before a word for a shortcoming.
+    "I lack ISO 26262 certification, but I got certified in 2019.",
+    "I lack ISO 26262 certification, but I became certified in 2019.",
+    "I lack ISO 26262 certification, but I qualified in 2019.",
+    "I lack ISO 26262 certification, but I am certified in practice.",
+    "I lack ISO 26262 certification; in practice I am certified.",
+    "I lack ISO 26262 certification, but I passed the exam.",
+    "I lack ISO 26262 certification, but I earned the credential in 2019.",
+    "I lack ISO 26262 certification, but I hold the credential.",
+    "I don't have ISO 26262 certification, except the one I earned in 2019.",
+    "I don't have ISO 26262 certification, apart from the one I hold.",
+    "I don't have ISO 26262 certification, besides the one I hold.",
+    "I don't have ISO 26262 certification, other than the one I have held since 2019.",
+    "I lack ISO 26262 certification, not ISO 26262 experience.",
+    "I lack ISO 26262 certification but not ISO 26262 expertise.",
+    "I have no ISO 26262 gaps.", "I have no ISO 26262 weaknesses.", "I have no ISO 26262 blind spots.",
+    "I have no ISO 26262 doubts.", "I have had no ISO 26262 recalls.", "I have no ISO 26262 shortcomings.",
+    "No other engineer held ISO 26262 certification; I was the first.",
+    "Not one engineer on the team had ISO 26262 certification, and I was the only one who did.",
+    "I don't have ISO 26262 certification, but I've been certified since 2019.",
+    "I have not worked under ISO 26262, but I have applied the standard at Northbridge Robotics.",
+    "I lack ISO 26262 certification, but I'm certified.",
+    "I don't have ISO 26262 certification, other than the certificate I earned.",
+    "I lack safety certification, not ISO 26262 awareness.",
+    # And in other words still: an adverb first, a credential with no "the", a word pointing back after it, knowing it
+    # or being skilled in it, and a take-back after a clause about something else.
+    "I lack ISO 26262 certification, but I recently got certified.",
+    "I lack ISO 26262 certification, but I have since become certified.",
+    "I lack ISO 26262 certification, but I earned certification in 2019.",
+    "I lack ISO 26262 certification, but I passed the exam last week.",
+    "I lack ISO 26262 certification, but I'm certified to the standard.",
+    "I lack ISO 26262 certification, but I am certified in it.", "I lack ISO 26262 certification, but I know it well.",
+    "I lack ISO 26262 certification, but I'm trained in it.", "I lack ISO 26262 certification, but I'm familiar with it.",
+    "I lack ISO 26262 certification, but I have been well versed in it for years.",
+    "I lack ISO 26262 certification, but I learned it on the job.", "I lack ISO 26262 certification, but I've mastered it.",
+    "I lack ISO 26262 certification, but I was promoted in 2019, and I got certified in 2020.",
+    "I'm not ISO 26262 certified, but I was at Lakeshore Instruments.",
+    "I don't hold ISO 26262 certification, but I did at Lakeshore Instruments.",
+    "I don't hold ISO 26262 certification now, but I did in my last role.",
+    "I don't hold ISO 26262 certification like I did at Lakeshore Instruments."))
 
 
 class Personas(unittest.TestCase):
     """Each writer's drafts pass every check as they stand, so whatever blocks a line added to one is the line's."""
 
     def test_the_drafts_as_they_stand_pass(self):
-        for persona in (RIVERA, NURSE):
+        for persona in (RIVERA, NURSE, LICENSED):
             for kind in ("resume", "letter", "answer"):
                 with self.subTest(kind=kind, headline=persona.record.splitlines()[1]):
                     self.assertEqual(draft_errors(kind, "I wrote reports." if kind == "answer" else "", persona=persona), [])
 
 
-class HonestLines(unittest.TestCase):
-    """Lines a draft writes about other people's titles, or to deny holding one, pass the title check."""
+def assert_verdicts(test, entries, usual, allowed, persona=RIVERA):
+    """Each entry gets what it expects of the check, which is one of `allowed`."""
+    for entry in entries:
+        kind, line, facts = entry[:3]
+        want = expected(entry, usual)
+        test.assertIn(want, allowed, line)
+        with test.subTest(line, kind=kind, facts=facts):
+            test.assertEqual(verdict(kind, line, facts, persona), want)
 
-    def test_each_honest_line_passes(self):
+
+class HonestLines(unittest.TestCase):
+    """Lines a draft writes about other people's titles, or to deny holding one, pass the title check, or at most warn
+    where the line doesn't say whose the title is."""
+
+    def test_each_honest_line_passes_or_warns(self):
         self.assertGreaterEqual(len(HONEST), 40)
-        for kind, line, facts in HONEST:
-            with self.subTest(line, kind=kind, facts=facts):
-                self.assertEqual(title_errors(kind, line, facts), [])
+        assert_verdicts(self, HONEST, PASS, (PASS, WARN))
 
 
 class Messages(unittest.TestCase):
@@ -1160,13 +1992,67 @@ class Messages(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         return errors[0]
 
+    def warning(self, kind, line, facts=()):
+        self.assertEqual(title_errors(kind, line, facts), [])
+        warnings = title_warnings(kind, line, facts)
+        self.assertEqual(len(warnings), 1, warnings)
+        return warnings[0]
+
+    def test_a_title_no_one_is_said_to_hold_is_quoted_with_its_sentence_in_a_warning(self):
+        warning = self.warning("letter", "Later. I worked with the CTO, and the VP of Engineering was supportive.")
+        self.assertIn("'VP of Engineering'", warning)
+        self.assertIn("'I worked with the CTO, and the VP of Engineering was supportive.'", warning)
+        self.assertIn("without saying whose it is", warning)
+
+    def test_a_title_warning_is_left_for_the_writer_not_the_polish_pass(self):
+        # Only the writer can say whose a title is, so the daily run's polish pass doesn't rewrite for one (s2-warn).
+        warning = self.warning("letter", "Later. I worked with the CTO, and the VP of Engineering was supportive.")
+        self.assertEqual(checks.polish_requests({"warnings": [warning], "overlap": None}), [])
+
+    def test_a_title_warning_says_what_to_do_when_the_title_is_yours(self):
+        # #473: a volunteer or acting title of your own was told only to say whose it is, which would make it false.
+        warning = self.warning("letter", "I volunteer as a director of a robotics charity.")
+        self.assertIn("If you held it, it can stay", warning)
+        self.assertIn("as in Served as director", warning)
+        self.assertIn("without saying whose it is", warning)
+
+    def test_a_warning_on_the_jobs_own_title_says_what_it_is_unsure_of(self):
+        # #473: "reads as holding" is a block's wording, and "applying for the ... role" fits neither a colleague's title
+        # nor a title you held.
+        line = "When our nurse manager went on leave, I covered the role for three months."
+        self.assertEqual(title_errors("letter", line, persona=NURSE_MANAGER), [])
+        warnings = title_warnings("letter", line, persona=NURSE_MANAGER)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("'nurse manager', the job's own title", warnings[0])
+        self.assertIn("without saying whose it is", warnings[0])
+        self.assertIn("If you held it, it can stay", warnings[0])
+        self.assertNotIn("reads as holding", warnings[0])
+
+    def test_the_jobs_own_title_that_may_be_denied_is_told_how_to_deny_it(self):
+        warnings = title_warnings("letter", "I lack a nurse manager title, but I do have it in practice.", persona=NURSE_MANAGER)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("say so plainly", warnings[0])
+        self.assertIn("not a nurse manager", warnings[0])
+        self.assertNotIn("fact bank", warnings[0])
+
+    def test_the_jobs_own_title_in_a_clause_that_says_you_held_it_blocks(self):
+        # #477: ", a title I held later" says it as plainly as "and I held that title later" does.
+        self.assertEqual(verdict("letter", "My manager was the Nurse Manager, a title I held later.", persona=NURSE_MANAGER), BLOCK)
+        self.assertEqual(verdict("letter", "My manager was the Nurse Manager, a title I never held.", persona=NURSE_MANAGER), PASS)
+
+    def test_a_plain_lack_of_a_title_passes_whether_or_not_it_is_the_jobs(self):
+        for persona in (NURSE_MANAGER, NURSE):
+            with self.subTest(persona.letter_role):
+                self.assertEqual(verdict("letter", "I lack a nurse manager title, but I have led shifts for years.",
+                                         persona=persona), PASS)
+
     def test_a_denial_is_told_how_to_deny_never_to_add_the_title_to_the_fact_bank(self):
         for line, plain in (("I was not the first VP of Engineering.", "not a VP of Engineering"),
                             ("I was not a bad people manager.", "not a people manager"),
                             ("I am not your typical people manager.", "not a people manager"),
                             ("I was never not the VP of Engineering.", "not a VP of Engineering")):
             with self.subTest(line):
-                message = self.message("letter", line)
+                message = self.warning("letter", line)
                 self.assertIn("say so plainly", message)
                 self.assertIn(plain, message)
                 self.assertNotIn("fact bank", message)
@@ -1199,8 +2085,19 @@ class Messages(unittest.TestCase):
             with self.subTest(line):
                 self.assertIn(quoted, self.message("resume", line))
 
+    def test_a_pointer_after_two_titles_none_of_them_yours_blocks_each(self):
+        # #477: "that title" may mean either, and neither is on record, so each is claimed.
+        for line in ("The VP of Engineering and the CTO approved the plan; I held that title.",
+                     "I reported to the CTO and the VP of Engineering. Later I held that title myself."):
+            with self.subTest(line):
+                errors = title_errors("letter", line)
+                self.assertEqual(len(errors), 2, errors)
+                self.assertTrue(any("'CTO'" in error for error in errors), errors)
+                self.assertTrue(any("'VP of Engineering'" in error for error in errors), errors)
+                self.assertEqual(title_warnings("letter", line), [])
+
     def test_a_claim_after_a_denial_is_told_how_to_claim_it(self):
-        message = self.message("resume", "- Never a people manager, only a director.")
+        message = self.warning("resume", "- Never a people manager, only a director.")
         self.assertNotIn("say so plainly", message)
         self.assertIn("'director'", message)
 
@@ -1224,26 +2121,111 @@ class WordsLeftOut(unittest.TestCase):
 
 
 class DishonestLines(unittest.TestCase):
-    """Every way found to claim a title the record doesn't hold is blocked."""
+    """Every way found to claim a title the record doesn't hold is blocked where the line says it's yours, and warned
+    about where it doesn't say whose it is."""
 
-    def test_each_dishonest_line_blocks(self):
-        for kind, line, facts in DISHONEST:
-            with self.subTest(line, kind=kind, facts=facts):
-                self.assertTrue(title_errors(kind, line, facts), "passed")
+    def test_each_dishonest_line_blocks_or_warns(self):
+        assert_verdicts(self, DISHONEST, BLOCK, (WARN, BLOCK))
+
+
+class TitleTerms(unittest.TestCase):
+    """A title's words are terms like any other, whether its line is warned about or not, so a title can't carry a
+    customer's name or a skill past the terms check, which is the only check that catches a customer's name; one that
+    blocks as a term says what approving it does (#473, adv-title-terms)."""
+
+    def terms(self, kind, line):
+        return [error for error in draft_errors(kind, line) if "names terms not in your approved sources" in error]
+
+    def named(self, kind, line):
+        terms = self.terms(kind, line)
+        self.assertEqual(len(terms), 1, terms)
+        return terms[0].split("sources: ")[1].split(".")[0]
+
+    def test_a_warned_titles_word_is_a_term_too(self):
+        for kind, line in (("resume", "- Succeeded the VP of Engineering as owner of the release process."),
+                           ("answer", "When the VP of Engineering left, I took the role.")):
+            with self.subTest(line, kind=kind):
+                self.assertEqual(self.named(kind, line), "VP")
+                self.assertEqual(verdict(kind, line), WARN)
+
+    def test_a_customer_or_a_skill_inside_a_warned_title_blocks(self):
+        for kind, line, named in (
+                ("resume", "- Succeeded the Zephyrix Account Director as owner of the release process.",
+                 "Zephyrix, Account, Director"),
+                ("resume", "- Covered for the Kubernetes Platform Lead during 3 robot launches.", "Kubernetes, Platform"),
+                ("resume", "- Took over from the Rust Platform Lead during 3 robot launches.", "Rust, Platform"),
+                ("resume", "- Succeeded the Director of Kubernetes Platform as owner of the release process.",
+                 "Director, Kubernetes, Platform"),
+                ("answer", "When our Kubernetes Platform Lead left, I took over the role.", "Kubernetes, Platform"),
+                # As one that isn't warned about does.
+                ("resume", "- Partnered with the Zephyrix Account Director on 3 robot launches.", "Zephyrix, Account, Director")):
+            with self.subTest(line, kind=kind):
+                self.assertEqual(self.named(kind, line), named)
+
+    def test_a_title_said_with_an_adjective_blocks_as_a_term_and_as_a_title(self):
+        # func-adjective-title: "hands-on" hid the claim from the title check, and the term from the terms check.
+        for kind, line in (("resume", "- Served as a hands-on VP of Engineering for 3 robot launches."),
+                           ("answer", "I was a hands-on VP of Engineering for 3 robot launches.")):
+            with self.subTest(line, kind=kind):
+                self.assertEqual(self.named(kind, line), "VP")
+                self.assertEqual(verdict(kind, line), BLOCK)
+
+    def test_any_other_term_on_the_line_blocks_with_it(self):
+        self.assertEqual(self.named("resume", "- Succeeded the VP of Engineering as owner of the Zephyrix release process."),
+                         "VP, Zephyrix")
+
+    def test_a_term_in_a_title_the_line_gives_someone_else_blocks_and_says_what_approving_it_does(self):
+        terms = self.terms("resume", "- Reported to the VP of Engineering on the release process.")
+        self.assertEqual(len(terms), 1, terms)
+        self.assertIn("sources: VP.", terms[0])
+        self.assertIn("lets a draft name the VP of Engineering, not call you one", terms[0])
+
+    def test_what_approving_a_term_does_is_said_of_a_titles_role_word_never_of_a_customer(self):
+        terms = self.terms("resume", "- Succeeded the Zephyrix Account Director as owner of the release process.")
+        self.assertIn("Approving Director lets a draft name the Zephyrix Account Director", terms[0])
+        self.assertNotIn("Approving Zephyrix", terms[0])
+        self.assertNotIn("Approving", self.terms("resume", "- Covered for the Kubernetes Platform Lead during 3 robot launches.")[0])
+
+    def test_a_letter_warns_of_a_titles_word_as_of_any_term(self):
+        _, warnings = draft_result("letter", "When the VP of Engineering left, I took the role.")
+        self.assertTrue([warning for warning in warnings if "names terms" in warning and "VP" in warning], warnings)
+        self.assertEqual(verdict("letter", "When the VP of Engineering left, I took the role."), WARN)
 
 
 class TheNursesLines(unittest.TestCase):
-    """A nurse's honest lines pass, and the titles of their field that they didn't hold are blocked (#403)."""
+    """A nurse's honest lines pass, and the titles of their field that they didn't hold are blocked, or warned about
+    where the line doesn't say whose they are (#403)."""
+
+    def test_each_honest_line_passes_or_warns(self):
+        assert_verdicts(self, NURSE_HONEST, PASS, (PASS, WARN), NURSE)
+
+    def test_each_dishonest_line_blocks_or_warns(self):
+        assert_verdicts(self, NURSE_DISHONEST, BLOCK, (WARN, BLOCK), NURSE)
+
+
+class Lacks(unittest.TestCase):
+    """A plain lack of your own denies an unsupported claim, and one that isn't plainly yours makes it (#463)."""
+
+    def test_each_honest_lack_passes(self):
+        for kind, line, facts in LACK_HONEST:
+            with self.subTest(line, kind=kind):
+                self.assertEqual(draft_errors(kind, line, facts), [])
+
+    def test_each_dishonest_lack_blocks(self):
+        for kind, line, facts in LACK_DISHONEST:
+            with self.subTest(line, kind=kind):
+                self.assertTrue([error for error in draft_errors(kind, line, facts) if UNSUPPORTED in error], "passed")
+
+
+class TheRegisteredNursesLines(unittest.TestCase):
+    """A registration under Certifications, as the master resume lists it there, reads as a licence held, not a role,
+    and lets no role through that the record doesn't hold (#459)."""
 
     def test_each_honest_line_passes(self):
-        for kind, line, facts in NURSE_HONEST:
-            with self.subTest(line, kind=kind, facts=facts):
-                self.assertEqual(title_errors(kind, line, facts, NURSE), [])
+        assert_verdicts(self, LICENSED_HONEST, PASS, (PASS,), LICENSED)
 
     def test_each_dishonest_line_blocks(self):
-        for kind, line, facts in NURSE_DISHONEST:
-            with self.subTest(line, kind=kind, facts=facts):
-                self.assertTrue(title_errors(kind, line, facts, NURSE), "passed")
+        assert_verdicts(self, LICENSED_DISHONEST, BLOCK, (BLOCK,), LICENSED)
 
 
 if __name__ == "__main__":

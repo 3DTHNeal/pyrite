@@ -94,6 +94,19 @@ class RefreshResume(ClaudeRun):
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
 
+    def test_a_polish_that_adds_a_title_to_check_keeps_the_rewrite_that_passed(self):
+        # adv-warnings: as in the daily run, a polish may not add a title warning the rewrite didn't have.
+        dashed = self.draft + "\n- Cut the build — and the wait.\n"
+        self.claude(dashed, self.draft + "\n- When the Test Engineering Manager left, I took the role.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
+
+    def test_a_rewrite_after_a_block_is_told_of_the_title_warnings_too(self):
+        unsure = "\n- When the Test Engineering Manager left, I took the role.\n"
+        self.claude(self.draft + unsure + f"- Built {CONFIDENTIAL} tooling.\n", self.draft + "\n- Fixed.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertIn("say plainly whose it is", self.prompts[1])
+
     def test_with_its_time_spent_a_refresh_stops_without_starting_claude(self):
         self.claude(self.draft + "\n- Wrote more.\n")
         with mock.patch.object(refresh, "TIME_LIMIT_MINUTES", 0.5):
@@ -913,6 +926,50 @@ class RunClaudeNow(ClaudeRun):
         report = json.loads(row["check_result"])
         self.assertTrue(report["ok"])
         self.assertTrue(any("em dash" in w for w in report["warnings"]))
+
+    # A line whose title the record doesn't hold and the line doesn't say whose it is: a warning, which doesn't block.
+    UNSURE = "\n- When the Test Engineering Manager left, I took the role.\n"
+
+    def test_a_polish_that_adds_a_title_to_check_puts_the_passing_draft_back(self):
+        # adv-warnings: a rewrite that passed with a new title warning was kept, with nothing to say so.
+        dashed = self.draft + "\n- Cut the build — and the wait.\n"
+        self.claude_says(drafts=[dashed, self.draft + self.UNSURE])
+        self.run_it()
+        row = self.row()
+        self.assertEqual(row["status"], "ready")
+        self.assertEqual(self.resume_on_disk(), dashed)
+        self.assertFalse(any("Test Engineering Manager" in w for w in json.loads(row["check_result"])["warnings"]))
+        said = [r["detail"] for r in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'polished'", (self.posting,))]
+        self.assertIn("added a title to check", said[-1])
+
+    def test_a_polish_keeps_a_title_warning_the_draft_already_had(self):
+        dashed = self.draft + self.UNSURE + "- Cut the build — and the wait.\n"
+        self.claude_says(drafts=[dashed, self.draft + self.UNSURE])
+        self.run_it()
+        self.assertEqual(self.resume_on_disk(), self.draft + self.UNSURE)
+
+    def test_the_briefing_names_a_ready_draft_with_a_title_to_check(self):
+        self.claude_says(drafts=[self.draft + self.UNSURE])
+        said = self.run_it()
+        self.assertEqual(self.row()["status"], "ready")
+        self.assertIn("read the title the assay asks you to check", said)
+        self.assertIn(self.posting_name(), said.split("Before sending")[1])
+
+    def test_the_briefing_says_nothing_of_titles_when_there_are_none(self):
+        self.claude_says()
+        self.assertNotIn("Before sending", self.run_it())
+
+    def test_a_rewrite_after_a_block_is_told_of_the_title_warnings_too(self):
+        self.claude_says(drafts=[self.draft + self.UNSURE + f"- Built {CONFIDENTIAL} tooling.\n", self.draft])
+        self.run_it()
+        writing = [text for cmd, text in self.asked if "--allowedTools" in cmd]
+        self.assertIn("say plainly whose it is", writing[1])
+        self.assertIn("Test Engineering Manager", writing[1])
+        self.assertNotIn("say plainly whose it is", writing[0])
+
+    def posting_name(self):
+        row = self.row()
+        return f"{row['company']} ({row['title']})"
 
     def resume_on_disk(self):
         return (self.root / self.row()["app_folder"] / "resume.md").read_text(encoding="utf-8")

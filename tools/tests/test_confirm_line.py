@@ -220,6 +220,83 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(len(rest), 12 - checks.CONFIRMABLE_LINES)
         self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in rest), rest)
 
+    def test_past_ten_lines_the_check_runs_no_more_times_however_many_lines_there_are(self):
+        # #465: each line the check blocked cost a check of its own, past the first ten too, so opening the panel of a
+        # draft with many such lines took seconds per dozen lines.
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        resume = RESUME
+        for number, bullet in enumerate(bullets):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {chr(ord('a') + number)}.", 1)
+        resume += "".join(f"\n- Firmware lead for the test rig, stage {chr(ord('a') + number)}." for number in range(20))
+        with mock.patch.object(checks, "check_drafts", wraps=checks.check_drafts) as spy:
+            found = listed(resume)
+        self.assertEqual(len(found), len(bullets) + 20)
+        self.assertEqual(len([entry for entry in found if not entry.get("refused")]), checks.CONFIRMABLE_LINES)
+        # One more reads what the lines past them are blocked for between them (#472).
+        self.assertLessEqual(spy.call_count, 3 + 2 * checks.CONFIRMABLE_LINES)
+        late = [entry for entry in found if entry.get("refused")]
+        self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in late), late)
+        self.assertTrue(all(any("Firmware lead" in error for error in entry["errors"]) for entry in late), late)
+
+    def test_lines_that_cant_be_confirmed_cost_no_check_of_their_own(self):
+        # #472: each line refused, here for naming a "Do not use" term, still ran a check of the whole draft for what
+        # else blocks it, so a draft that kept naming a confidential project took seconds per dozen lines.
+        resume = RESUME + "".join(f"\n- Firmware lead on the Bluebird program, phase {chr(ord('a') + number)}."
+                                  for number in range(20))
+        with mock.patch.object(checks, "check_drafts", wraps=checks.check_drafts) as spy:
+            found = listed(resume)
+        late = [entry for entry in found if "Bluebird" in entry["text"]]
+        self.assertEqual(len(late), 20, found)
+        self.assertLessEqual(spy.call_count, 4)
+        self.assertTrue(all(entry["refused"] == checks.ABSOLUTE for entry in late), late)
+        self.assertTrue(all(any("'Firmware lead'" in error for error in entry["errors"]) for entry in late), late)
+        # What else blocks it is still said, from the findings that quote it.
+        self.assertTrue(all(any("'Bluebird'" in error for error in entry["still"]) for entry in late), late)
+
+    def test_a_line_listed_without_a_check_of_its_own_doesnt_take_another_lines_finding(self):
+        # #472: a line that can't be confirmed took its findings from what they quote, so a line naming someone else's
+        # title showed the finding of the line that claims it.
+        colleague = "- Reported to the Firmware lead on the Bluebird program."
+        resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", colleague, 1)
+        self.assertIn("'Firmware lead'", " ".join(check(resume)))
+        found = listed(resume)
+        self.assertEqual([entry["text"] for entry in found], [HONEST], found)
+        # Nor that of a line past the first ten, which isn't checked on its own either.
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        resume = RESUME
+        for number, bullet in enumerate(bullets[:11]):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {'abcdefghijk'[number]}.", 1)
+        resume = resume.replace(bullets[11], colleague, 1)
+        found = listed(resume)
+        self.assertNotIn(colleague, [entry["text"] for entry in found], found)
+        self.assertEqual(len([entry for entry in found if entry.get("later")]), 1, found)
+
+    def test_lines_past_the_first_ten_are_marked_to_be_listed_once(self):
+        # #472: each line past the first ten came with its own copy of the same paragraph, 150 of them for 150 lines.
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        resume = RESUME
+        for number, bullet in enumerate(bullets[:12]):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {'abcdefghijkl'[number]}.", 1)
+        resume = resume.replace(bullets[12], "- Firmware lead at northbridge robotics.", 1)
+        found = listed(resume)
+        late = [entry for entry in found if entry.get("later")]
+        self.assertEqual(len(late), 2, found)
+        self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in late), late)
+        # One refused for itself isn't one of them: it says its own reason.
+        self.assertFalse(any(entry.get("later") for entry in found if "northbridge" in entry["text"]), found)
+
+    def test_a_licence_the_master_resume_doesnt_list_isnt_refused_as_only_a_title(self):
+        # #475: it was refused as "only a title ... Add a title you held to your master resume", which isn't what's
+        # wrong with it: the master resume needs it under a heading for licences.
+        licence = "- Registered Nurse (NMC), 2012 – present"
+        facts = FACTS.replace("## Robotics and firmware", f"## Licences\n{licence}\n\n## Robotics and firmware", 1)
+        resume = RESUME.replace("## Education", f"## Certifications\n{licence}\n\n## Education", 1)
+        found = [entry for entry in listed(resume, facts) if entry["text"] == licence]
+        self.assertEqual(len(found), 1, listed(resume, facts))
+        self.assertNotIn("only a title", found[0]["refused"])
+        self.assertIn("licence", found[0]["refused"])
+        self.assertIn("master resume", found[0]["refused"])
+
     def test_a_line_too_long_to_confirm_is_listed_with_the_reason(self):
         paragraph = ("As Firmware lead on the bench rebuild, I " + "kept the motor-control tests running on every merge, "
                      * 14).rstrip(", ") + "."
@@ -282,6 +359,40 @@ class TheCheck(unittest.TestCase):
                      "- Firmware lead, rebuilt the bench and shipped the motor tests."):
             with self.subTest(line):
                 self.assertFalse(confirmed.title_only(line))
+        # An employer whose lowercase name ends in -ing or -ed, after "at", is still only an employer.
+        for line in ("Firmware lead at northbridge engineering", "Firmware lead at united airlines",
+                     "Firmware lead at the boeing company", "Firmware lead at university of reading",
+                     "Firmware lead at johnson and johnson", "Firmware lead at northbridge, promoted 2021"):
+            with self.subTest(line):
+                self.assertTrue(confirmed.title_only(line))
+
+    def test_a_line_that_says_what_you_did_after_a_title_is_no_bare_title(self):
+        # #434 read any one other part of up to 3 lowercase words as an employer, even after a comma, so these were
+        # refused, and dropped from the fact bank where they were confirmed already (#452). An employer's name has no
+        # "I" or "we" in it, no "led", "wrote" or "rebuilt", and nothing ending in -ed or -ing after "and" or a name.
+        lines = ("As Principal Firmware Engineer at Lakeshore Instruments, I rebuilt the motor-control firmware",
+                 "Staff Firmware Engineer at Northbridge Robotics, led the HIL bench",
+                 "Staff Firmware Engineer, wrote motor control",
+                 "Staff Firmware Engineer at Northbridge Robotics and shipped 3 products",
+                 "Staff Firmware Engineer at northbridge and shipped 3 products",
+                 "Staff Firmware Engineer at Northbridge Robotics shipping 3 products",
+                 "Staff Firmware Engineer at Northbridge Robotics and led 3 launches",
+                 "Staff Firmware Engineer – ran the HIL bench", "Staff Firmware Engineer; built the HIL bench",
+                 "Firmware lead, we shipped the motor tests", "Staff Firmware Engineer, set up the HIL bench",
+                 "Staff Firmware Engineer (cut boot time)", "Firmware lead at northbridge where I led launches")
+        facts = FACTS
+        for line in lines:
+            with self.subTest(line):
+                self.assertFalse(confirmed.title_only(line))
+                self.assertIsNone(confirmed.refusal(line))
+                facts = confirmed.add(facts, line)
+        self.assertEqual(confirmed.keys(facts), frozenset(confirmed.key(line) for line in lines))
+        # So a draft with one, blocked until it's confirmed, passes once it is, and goes on passing.
+        line = "- As Principal Firmware Engineer at Lakeshore Instruments, I rebuilt the motor-control firmware."
+        resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+        self.assertTrue(any("differ from your record" in error for error in check(resume)), check(resume))
+        self.assertEqual([entry["text"] for entry in offered(resume)], [line])
+        self.assertEqual(check(resume, confirmed.add(FACTS, line)), [])
 
     def test_headings_and_the_headline_are_never_offered(self):
         resume = RESUME.replace("#### Firmware Engineering Manager | Madison, WI | Mar 2020 – Jan 2023",
@@ -674,6 +785,40 @@ class InTheBrowser(Dashboard):
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
         status, job = self.call(f"/api/job/{self.job}")
         self.assertEqual([entry["text"] for entry in job["confirmable"]["resume"] if not entry.get("refused")], [self.SECOND])
+
+    def test_lines_past_the_first_ten_are_counted_in_one_note(self):
+        # #472: each came with its own copy of the reason, so 150 such lines pushed the rest of the tab far down.
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        resume = RESUME + "".join(f"\n- Firmware lead for the test rig, stage {chr(ord('a') + number)}." for number in range(14))
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1920, "height": 1080})
+                page.goto(f"http://127.0.0.1:{self.httpd.server_address[1]}/#job-{self.job}")
+                page.wait_for_selector("#drawer:not([hidden]) .job-number")
+                page.click("#drawer [role=tab]:text-is('Documents')")
+                block = page.locator("#drawer .confirm-lines")
+                block.wait_for()
+                buttons = block.locator("button:text-is('This line is honest')").count()
+                notes = block.locator(".confirm-later").all_inner_texts()
+                quoted = block.locator(".confirm-line-text").count()
+                text = block.inner_text()
+            finally:
+                browser.close()
+        self.assertEqual(buttons, checks.CONFIRMABLE_LINES)
+        self.assertEqual(quoted, checks.CONFIRMABLE_LINES)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("4 more lines are blocked for a title or a role", notes[0])
+        self.assertIn("resume.md, lines ", notes[0])
+        self.assertNotIn(f"first {checks.CONFIRMABLE_LINES} such lines", text)
 
 
 if __name__ == "__main__":

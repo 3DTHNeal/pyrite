@@ -1,5 +1,6 @@
 """Two gaps the probe found, closed by decision (#78): a job title put together from words the sources use, and the
 company being applied to approving its own name as a skill. docs/assay.md records the decisions."""
+import re
 import time
 import tomllib
 import unittest
@@ -274,6 +275,12 @@ class TitleOwnership(unittest.TestCase):
         errors, _ = resume_check(line, sources=sources)
         self.assertEqual(title_errors_of(errors), [])
 
+    def assertFlagged(self, line, sources=SOURCES):
+        """Blocked, or warned about: a line that doesn't say plainly that a title is yours is shown for you to judge
+        (s2-warn)."""
+        errors, warnings = resume_check(line, sources=sources)
+        self.assertTrue(title_errors_of(errors) or title_errors_of(warnings), (errors, warnings))
+
     def test_a_possessive_after_a_claim_is_a_claim(self):
         # #318: "its", "their" after "as", "became", "named" or "me" claims the title.
         sources = SOURCES + "\n- Reported to Chief Technology Officer on 3 robot launches.\n"
@@ -325,8 +332,9 @@ class TitleOwnership(unittest.TestCase):
                      "- Promoted to Staff Engineer with 2 others.",
                      "- Firmware engineer promoted to Staff Engineer."):
             with self.subTest(line):
-                self.assertBlocked(line, sources)
-        self.assertTrue(letter_titles("I was one of two engineers promoted to Staff Engineer.", sources))
+                self.assertFlagged(line, sources)
+        letter = LETTER.replace(CLOSING, f"I was one of two engineers promoted to Staff Engineer. {CLOSING}")
+        self.assertTrue(title_errors_of(sum(checks.check_text(letter, "letter", CFG, sources, *LETTER_ROLE), [])))
 
     def test_someone_elses_promotion_may_be_reworded(self):
         # #319: a promotion the draft plainly gives to others, of a title the sources name, isn't a claim.
@@ -339,7 +347,7 @@ class TitleOwnership(unittest.TestCase):
                 self.assertPasses(line, sources)
         self.assertEqual(letter_titles("Two engineers I hired were promoted to Staff Engineer.", sources), [])
         # The title still has to be one the sources name.
-        self.assertBlocked("- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", sources)
+        self.assertFlagged("- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", sources)
 
     def test_a_fact_that_names_someone_elses_title_approves_nothing(self):
         # #322: a label, a name, an aside or a noun after the title gives it to someone else.
@@ -416,10 +424,10 @@ class TitleOwnership(unittest.TestCase):
         # Found by an adversarial pass over the fixes for #318, #319, #322, #323 and #338.
         vp = SOURCES + "\n- Reported to the VP of Engineering.\n"
         for line in ("- Assumed the VP of Engineering role in 2020.", "- Earned the VP of Engineering title in 2020.",
-                     "- Served under the VP of Engineering title for 3 robot launches.",
                      "- Accepted the VP of Engineering role in 2020."):
             with self.subTest(line):
                 self.assertBlocked(line, vp)
+        self.assertFlagged("- Served under the VP of Engineering title for 3 robot launches.", vp)
         self.assertPasses("- Interviewed candidates for the VP of Engineering role.", vp)
         self.assertEqual(letter_titles("Their VP of Engineering, Dana Lee, hired me.", vp), [])
         promoted = SOURCES + "\n- Hired 4 engineers; 2 promoted to Staff Engineer.\n"
@@ -430,7 +438,7 @@ class TitleOwnership(unittest.TestCase):
                      "- 3 of 4 promoted to Staff Engineer, my own promotion first.",
                      "- Was promoted, as 2 others were promoted to Staff Engineer."):
             with self.subTest(line):
-                self.assertBlocked(line, promoted)
+                self.assertFlagged(line, promoted)
         for line in ("- Hired 4 engineers, 2 of whom were promoted to Staff Engineer.", "- Grew 2 engineers to Staff Engineer."):
             with self.subTest(line):
                 self.assertPasses(line, promoted)
@@ -558,7 +566,7 @@ class TitleOwnership(unittest.TestCase):
                      "- Covered for the VP of Engineering for 3 robot launches."):
             for sources in (SOURCES, vp):
                 with self.subTest(line, vp=sources is vp):
-                    self.assertBlocked(line, sources)
+                    self.assertFlagged(line, sources)
 
     def test_someone_elses_title_doing_something_to_the_candidate_is_theirs(self):
         # #368: a title followed by what it did, "asked me", "made me", is the subject, so it's someone else's.
@@ -576,11 +584,13 @@ class TitleOwnership(unittest.TestCase):
                      "- VP Engineering at Northbridge Robotics.", "- We were Staff Engineers on the fleet.",
                      "- Ran firmware as its director.", "- Software lead and director for 3 robot launches.",
                      "- Software lead and former director.", "- Served as the firmware team's director.",
-                     "- Took responsibility for the VP of Engineering duties.", "- Self-employed consultant since 2026.",
-                     "- Wrote firmware, which led me to CTO.", "- One of two VPs of Engineering.",
-                     "- The VP of Engineering was me."):
+                     "- Self-employed consultant since 2026.", "- The VP of Engineering was me."):
             with self.subTest(line):
                 self.assertBlocked(line, vp)
+        for line in ("- Took responsibility for the VP of Engineering duties.", "- Wrote firmware, which led me to CTO.",
+                     "- One of two VPs of Engineering."):
+            with self.subTest(line):
+                self.assertFlagged(line, vp)
         # "The VP of Engineering and I" names someone beside the candidate, as #397 asks of "The billing operations
         # manager and I wrote the checks".
         for line in ("- The VP of Engineering and I built the bench.",
@@ -1063,11 +1073,14 @@ class RoleLines(unittest.TestCase):
         for line in self.APPLYING:
             with self.subTest(line):
                 self.assertEqual(self.answer_errors(lead + line), [])
+        # A clause too long to read with confidence isn't read as the application: its title is warned about (s2-warn).
         filler = "with care for every detail of the work and the people " * 20
         for line in (f"I am applying for {filler}the Principal Robotics Software Engineer role at Acme Robotics.",
                      f"As Principal Robotics Software Engineer, I would lead the simulation work {filler}."):
             with self.subTest(line):
-                self.assertTrue(any("the role you're applying for" in error for error in self.answer_errors(line)))
+                errors, warnings = checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)
+                self.assertTrue(any("'Principal Robotics Software Engineer'" in note for note in errors + warnings),
+                                (errors, warnings))
         self.assertEqual(self.answer_errors(f"I worked {filler}. As Principal Robotics Software Engineer, I would lead "
                                             "the simulation work."), [])
 
@@ -1298,8 +1311,7 @@ class RoleLines(unittest.TestCase):
 
     def test_the_new_readings_of_a_long_line_take_linear_time(self):
         # #398, #400, #401 and #402 read a few words around each title, employer and claim, so a 285,000-character line
-        # still costs a few seconds.
-        import time
+        # still costs a few seconds. Timed as a ratio, since a slow runner took 15 s at 285,000 characters.
         company, title = LETTER_ROLE
         units = ["Principal Robotics Software Engineer role, which I held and ",
                  "My VP of Engineering experience and my ",
@@ -1308,17 +1320,16 @@ class RoleLines(unittest.TestCase):
                  "I can't count how many field failures I reproduced and ",
                  "Who hasn't reproduced field failures and "]
         for unit in units:
-            line = unit * (285_000 // len(unit))
-            with self.subTest(unit):
-                start = time.monotonic()
+            def read(n: int, unit: str = unit) -> None:
+                line = unit * (n // len(unit))
                 checks.check_text(line, "answer", CFG, SOURCES, company, title, record=MASTER)
                 checks.check_text(RESUME + f"\n- {line}\n", "resume", CFG, SOURCES, company, title)
-                self.assertLess(time.monotonic() - start, 15)
+            with self.subTest(unit):
+                assert_linear(self, read, 36_000)
 
     def test_the_readings_of_this_round_take_linear_time_on_a_long_line(self):
         # #420, #422, #423 and #425 read a few words around each title, date, employer and claim, so a 285,000-character
-        # line still costs a few seconds.
-        import time
+        # line still costs a few seconds. Timed as a ratio, since a slow runner took 15 s at 285,000 characters.
         company, title = LETTER_ROLE
         units = ["Principal Robotics Software Engineer role. I have held that title and ",
                  "Senior Firmware Engineer role, which I held at Globex Automation and ",
@@ -1328,12 +1339,12 @@ class RoleLines(unittest.TestCase):
                  "It was at Globex Automation that On Globex's lab At globex, I was Senior Firmware Engineer ",
                  "On Globex On Globex's Big ", "It Was At A B C D E F G H I J K L M N O P Q R S T U V W X Y Z "]
         for unit in units:
-            line = unit * (285_000 // len(unit))
-            with self.subTest(unit):
-                start = time.monotonic()
+            def read(n: int, unit: str = unit) -> None:
+                line = unit * (n // len(unit))
                 checks.check_text(line, "answer", CFG, SOURCES, company, title, record=MASTER)
                 checks.check_text(RESUME + f"\n- {line}\n", "resume", CFG, SOURCES, company, title)
-                self.assertLess(time.monotonic() - start, 15)
+            with self.subTest(unit):
+                assert_linear(self, read, 36_000)
 
     # The employer as the subject before a relative clause, or before "had me as" (#401).
     EMPLOYER_BEFORE_CLAUSE = (
@@ -1442,6 +1453,61 @@ class RoleLines(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(self.resume_errors(line), [])
                 self.assertEqual(self.letter_errors(line), [])
+
+    def test_a_licence_under_certifications_is_held_to_the_records_licences_not_its_roles(self):
+        # #459: a licence with the year it was granted reads as a licence held, under a heading that lists them, and
+        # passes as the master resume lists it there. Anywhere else it reads as a role, as do the parts it doesn't hold.
+        for licence in ("- Registered Nurse (NMC), 2012 – present", "- Certified Public Accountant (CPA), 2015",
+                        "- Professional Engineer (PE), Ohio, 2019", "- Licensed Clinical Social Worker, 2018",
+                        "- Registered Dietitian, 2014"):
+            for heading in ("## Certifications", "## Licenses and Certifications", "## Licences & Registrations",
+                            "## Professional Accreditations"):
+                master = MASTER.replace("## Education", f"{heading}\n{licence}\n\n## Education")
+                with self.subTest(licence, heading=heading):
+                    self.assertEqual(checks.check_resume_structure(master, CFG, master)[0], [])
+                    self.assertEqual(checks.check_resume_structure(
+                        RESUME.replace("## Education", f"## Certifications\n{licence}\n\n## Education"), CFG, master)[0], [])
+                    title, *_rest = checks._role_parts(licence)
+                    for draft in (RESUME.replace("## Education", f"{licence}\n\n## Education"),
+                                  RESUME.replace("## Education", f"## Certifications\n{licence.replace('20', '19', 1)}\n\n## Education"),
+                                  RESUME.replace("## Education", f"## Certifications\n- {title}, Northbridge Robotics, 2012\n\n## Education"),
+                                  RESUME.replace("## Education", f"{heading}\n- Principal Firmware Engineer, 2012 – 2017\n\n## Education")):
+                        errors = checks.check_resume_structure(draft, CFG, master)[0]
+                        self.assertTrue(any("differ from your record" in error for error in errors), (draft, errors))
+                    # Under another heading, the message says where it passes.
+                    errors = checks.check_resume_structure(RESUME.replace("## Education", f"{licence}\n\n## Education"), CFG, master)[0]
+                    self.assertIn("lists it as a licence, so put it under a heading for them", errors[0])
+        # A licence the record doesn't list is held to its roles, under any heading.
+        draft = RESUME.replace("## Education", "## Certifications\n- Registered Nurse (NMC), 2012 – present\n\n## Education")
+        self.assertTrue(any("differ from your record" in error for error in checks.check_resume_structure(draft, CFG)[0]))
+
+    def test_a_licence_only_the_fact_bank_lists_says_where_it_has_to_be(self):
+        # #475: a licence in facts.md but not the master resume was blocked under Certifications with no word of why.
+        # Only the master resume vouches for a line shaped like a role, so it's still blocked, and says to add it there.
+        licence = "- Registered Nurse (NMC), 2012 – present"
+        facts_md = (store.ROOT / checks.FACTS_FILE).read_text(encoding="utf-8")
+        for facts in (facts_md.replace("- **Certifications:** Certified ScrumMaster",
+                                       "- **Certifications:** Certified ScrumMaster; Registered Nurse (NMC), 2012 – present"),
+                      facts_md.replace("- **Certifications:** Certified ScrumMaster",
+                                       "- **Certifications:**\n  - Registered Nurse (NMC), 2012 – present"),
+                      facts_md.replace("## Robotics and firmware", f"## Licences\n{licence}\n\n## Robotics and firmware")):
+            self.assertNotEqual(facts, facts_md)
+            for heading in ("## Certifications", "## Experience extras"):
+                draft = RESUME.replace("## Education", f"{heading}\n{licence}\n\n## Education")
+                with self.subTest(facts=facts[-300:], heading=heading):
+                    errors = checks.check_resume_structure(draft, CFG, MASTER, facts=facts)[0]
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn("differ from your record", errors[0])
+                    self.assertIn("Your fact bank lists it as a licence", errors[0])
+                    self.assertIn("master resume", errors[0])
+        # One the fact bank doesn't list as a licence gets no such word, nor does a role the fact bank lists elsewhere.
+        for line in ("- Registered Nurse (NMC), 2010 – present", "- Certified ScrumMaster, Northbridge Robotics, 2012 – 2017"):
+            draft = RESUME.replace("## Education", f"## Certifications\n{line}\n\n## Education")
+            with self.subTest(line):
+                errors = checks.check_resume_structure(draft, CFG, MASTER, facts=facts_md.replace(
+                    "## Robotics and firmware", f"## Licences\n{licence}\n\n## Robotics and firmware"))[0]
+                self.assertTrue(errors)
+                self.assertFalse(any("fact bank lists it" in error for error in errors), errors)
 
     def test_a_letters_role_headings_are_held_to_the_record(self):
         lakeshore = "### Lakeshore Instruments | Aug 2012 – Jun 2017"
@@ -1683,6 +1749,10 @@ class Denials(unittest.TestCase):
         "I haven't met an ISO 26262 audit as a lead that I couldn't pass.",
         "I never took my safety certification for granted.",
         "Most teams don't use ISO 26262; we do.",
+        # #476: a denial taken back later in its sentence, and praise in a negative before a word for difficulty.
+        "I don't have ISO 26262 certification that I earned in 2019.",
+        "I lack ISO 26262 certification, but I do have it in practice.",
+        "I have had no ISO 26262 issues.",
     )
     # One plain negative, followed by "so" or "as" and a word for difficulty about something else, denies (#423). So do
     # negatives on others with a denial of your own, and a certification you're still working on.
@@ -1704,6 +1774,11 @@ class Denials(unittest.TestCase):
         "I didn't take the ISO 26262 course lightly.",
         "I have not worked under ISO 26262, but I do know what it asks of firmware.",
         "I have no ISO 26262 experience. I do, however, know what it asks of firmware.",
+        # #476: what you'd like or could do with it, or what others had, after a denial, still denies.
+        "I don't have ISO 26262 certification, but I'd like to earn it.",
+        "I don't have ISO 26262 certification that I could point to.",
+        "I don't have ISO 26262 certification, but I have worked with teams that had it.",
+        "I have not solved ISO 26262 problems.",
     )
 
     def test_a_negative_on_others_or_on_losing_a_claim_makes_it(self):
@@ -1720,6 +1795,67 @@ class Denials(unittest.TestCase):
                 self.assertEqual(checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE)[0], [])
                 self.assertFalse(checks.explain(line, CFG["guard"])["blocked"], line)
 
+    # A plain lack in the first person, opening its clause, denies as "I have not" does, and so does a claim said to be
+    # something you don't have, and "Neither I nor ..." (#463).
+    LACKS = (
+        "I lack ISO 26262 certification.",
+        "I still lack ISO 26262 certification.",
+        "I am missing ISO 26262 certification.",
+        "I lack experience with ISO 26262.",
+        "ISO 26262 certification is something I don't have.",
+        "Neither I nor my team held ISO 26262 certification.",
+        "I'm missing a safety certification.",
+        "I currently lack formal experience with ISO 26262.",
+        "Honestly, I lack ISO 26262 certification.",
+        "I know CAN well, but I lack ISO 26262 experience.",
+        "We lack ISO 26262 experience on my current team.",
+        "Neither my team nor I have held ISO 26262 certification.",
+        "Neither I nor my team has ever held ISO 26262 certification.",
+        "Safety certification is something I don't have yet.",
+    )
+    # A lack that isn't plainly yours, isn't plain or is negated again still claims, and the message says how to deny.
+    LACKS_THAT_CLAIM = (
+        "Teams that lack ISO 26262 certification hire me to lead their audits.",
+        "Clients who lack ISO 26262 certification hire me to run their audits.",
+        "Few would say I lack ISO 26262 experience.",
+        "Nobody would say I lack ISO 26262 experience.",
+        "Who says I lack ISO 26262 certification?",
+        "Do I lack ISO 26262 experience? No.",
+        "I am missing ISO 26262 certification? Hardly.",
+        "I never lack ISO 26262 support.",
+        "I lack nothing in ISO 26262 experience.",
+        "I lack ISO 26262 certification but have led ISO 26262 audits.",
+        "ISO 26262 certification is something I don't lack.",
+        "ISO 26262 certification is something I don't have to prove.",
+        "Neither I nor my team ever failed an ISO 26262 audit.",
+        "Neither I nor my team lacked ISO 26262 certification.",
+        "I lack ISO 26262 certification like I lack a pulse.",
+        "I lack ISO 26262 certification as much as I lack firmware skills.",
+        "I'm missing ISO 26262 certification like I'm missing a pulse.",
+    )
+
+    def test_a_plain_lack_of_your_own_denies(self):
+        for line in self.LACKS:
+            with self.subTest(line):
+                self.assertEqual(letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))[0], [])
+                self.assertEqual(checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE)[0], [])
+                self.assertEqual(resume_check("- " + line)[0], [])
+                self.assertFalse(checks.explain(line, CFG["guard"])["blocked"], line)
+        for line in self.LACKS_THAT_CLAIM:
+            with self.subTest(line):
+                for errors in (letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))[0],
+                               checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE)[0]):
+                    claimed = [error for error in errors if "unsupported claim" in error]
+                    self.assertEqual(len(claimed), 1, errors)
+                    self.assertTrue("\"I don't have ...\"" in claimed[0] or "one plain negative" in claimed[0], claimed)
+                self.assertTrue(checks.explain(line, CFG["guard"])["blocked"], line)
+        # A claim with no negative in it isn't told how to deny one, nor is one with a word that only negates a little.
+        for line in ("I led ISO 26262 audits.", "I led ISO 26262 audits to avoid recalls."):
+            with self.subTest(line):
+                errors, _ = letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))
+                self.assertEqual([error for error in errors if "unsupported claim" in error],
+                                 [f"Cover letter makes an unsupported claim: {line!r}"])
+
     def test_a_claim_is_reported_once(self):
         # The plain finding and the one saying why the denial makes the claim were both given for one line (#423).
         for line in ("Never had an issue with ISO 26262 audits.", "Never had an issue reproducing field failures.",
@@ -1731,11 +1867,12 @@ class Denials(unittest.TestCase):
                 errors, _ = resume_check("- " + line)
                 claimed = [error for error in errors if "unsupported claim" in error]
                 self.assertEqual(len(claimed), 1, claimed)
-        # A denial elsewhere in the letter of what that line claims still denies, and isn't reported for the claim.
+        # A denial elsewhere in the letter of what that line claims still denies, and isn't reported for the claim. The
+        # line's negative doesn't deny it, so the message says how to (#463).
         letter = LETTER.replace(CLOSING, "I have not worked under ISO 26262. Never had an issue with ISO 26262 audits. " + CLOSING)
         errors, _ = letter_check(letter)
         self.assertEqual([error for error in errors if "unsupported claim" in error],
-                         ["Cover letter makes an unsupported claim: 'Never had an issue with ISO 26262 audits.'"])
+                         ["Cover letter makes an unsupported claim: 'Never had an issue with ISO 26262 audits.'" + checks.PLAINLY])
 
     def test_the_test_box_reads_a_double_negative_as_the_draft_does(self):
         # "Never had trouble" was a denial in the box and a claim in every draft (#398).
@@ -1825,6 +1962,59 @@ class SignOff(unittest.TestCase):
                        "Thank you for your consideration.\n\nAlex Rivera\n\nEnclosure", "I shipped three robots.\n\nEnclosures"):
             with self.subTest(ending):
                 self.assertEqual(letter_check(self.signed(ending))[0], [])
+
+    def test_an_old_name_after_a_dash_on_the_closing_line_is_blocked(self):
+        # #468: only a comma after the sign-off was read on its line, so "Warm regards — Dana Lee" passed with an old name.
+        letter_end = self.signed("").rstrip()
+        for letter in (self.signed("Warm regards — Dana Lee"), self.signed("Kind regards - Dana Lee"),
+                       self.signed("Thank you — Dana Lee"), self.signed("Best–Dana Lee"), self.signed("Thanks -- Dana Lee"),
+                       self.signed("Warm regards — Dana Lee\ndana@example.com"), self.signed("Cheers — D. Lee"),
+                       self.signed("Thank you — Dana Lee — Staff Engineer"), self.signed("Best — Dana Lee, Staff Engineer"),
+                       f"{letter_end} Thank you — Dana Lee\n"):
+            with self.subTest(letter[-60:]):
+                self.assertTrue(re.match(r"D(?:ana|\.) Lee", checks.signature(letter) or ""), checks.signature(letter))
+                errors, _ = letter_check(letter)
+                self.assertTrue(any("signs off as 'D" in error for error in errors), errors)
+        # Your own name passes, and words after a dash that aren't a name are no signature.
+        for letter in (self.signed("Warm regards — Alex Rivera"), self.signed("Kind regards - Alex Rivera"),
+                       f"{letter_end} Thank you — Alex Rivera\n", self.signed("Thank you — I look forward to hearing from you"),
+                       f"{letter_end} I built it in Python — and it shipped\n",
+                       f"{letter_end} Thank you — it was a pleasure to write\n"):
+            with self.subTest(letter[-60:]):
+                self.assertEqual(letter_check(letter)[0], [])
+
+    def test_your_name_with_your_title_after_a_comma_is_no_employer(self):
+        # #468: "Alex Rivera, Principal Firmware Engineer" under a sign-off read your name as the employer of the title.
+        for ending in ("Kind regards,\nAlex Rivera, Principal Firmware Engineer", "Kind regards,\n\n**Alex Rivera**, Principal Firmware Engineer",
+                       "Thank you for your consideration.\n\nAlex Rivera, Principal Firmware Engineer",
+                       "Kind regards,\nAlex Rivera, Principal Firmware Engineer, Northbridge Robotics",
+                       "Kind regards,\nAlex Rivera\nPrincipal Firmware Engineer",
+                       "Sincerely,\n\nAlex Rivera — Principal Firmware Engineer", "Warm regards — Alex Rivera, Principal Firmware Engineer"):
+            with self.subTest(ending):
+                found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
+                self.assertEqual(found["cover-letter.md"][0], [])
+        # A title your record doesn't hold, or one at an employer it doesn't, is still blocked beside your name.
+        for ending in ("Kind regards,\nAlex Rivera, Staff Data Engineer", "Kind regards,\nAlex Rivera, Principal Firmware Engineer, Globex"):
+            with self.subTest(ending):
+                found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
+                self.assertNotEqual(found["cover-letter.md"][0], [])
+
+    def test_a_title_after_your_name_on_the_sign_off_line_blocks_as_on_the_next(self):
+        # func-signoff-title-oneline: sign-off, name and a title not on record on one line read as not saying whose the
+        # title is, and only warned, and the job's own title passed.
+        for ending in ("Best regards, Alex Rivera, Staff Data Engineer", "Kind regards - Alex Rivera, Staff Data Engineer",
+                       "Warm regards — Alex Rivera, Staff Data Engineer", "Thank you — Alex Rivera, Staff Data Engineer",
+                       "Sincerely, Alex Rivera, Staff Data Engineer", f"Best — Alex Rivera, {LETTER_ROLE[1]}",
+                       f"Best regards, Alex Rivera, {LETTER_ROLE[1]}", "Kind regards,\nAlex Rivera, Staff Data Engineer"):
+            with self.subTest(ending):
+                found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
+                self.assertTrue([error for error in found["cover-letter.md"][0]
+                                 if "title your record doesn't hold" in error or "reads as holding" in error])
+        # Your own title after your name still passes, whatever separates the sign-off from it.
+        for ending in ("Best regards, Alex Rivera, Principal Firmware Engineer", "Thank you - Alex Rivera, Principal Firmware Engineer"):
+            with self.subTest(ending):
+                found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
+                self.assertEqual(found["cover-letter.md"][0], [])
 
     def test_an_old_name_is_pointed_at_on_its_own_line(self):
         # The finding quoted your name too, so the draft editor marked the "# Alex Rivera" line as well (#423).

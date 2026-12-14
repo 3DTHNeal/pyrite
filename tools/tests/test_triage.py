@@ -188,7 +188,8 @@ class PostingDeadline(unittest.TestCase):
                      "Applications must be received by January 15, 2027, and first round interviews begin February 1.",
                      "Closing date: 15 January 2027 (first round interviews w/c 25 January).",
                      "Applications close January 15, 2027 (priority given to internal candidates).",
-                     "Applications close January 15, 2027; internal candidates will be given priority."):
+                     "Applications close January 15, 2027; internal candidates will be given priority.",
+                     "Applications close January 15, 2027; internal candidates will be considered with priority."):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", True))
         # Priority for those who apply by then is still a floor.
@@ -200,6 +201,72 @@ class PostingDeadline(unittest.TestCase):
                      "Applications received by January 15, 2027 will be considered in the first round of interviews."):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))
+
+    def test_priority_wordings_stay_floors(self):
+        # #460: narrowing the priority words in #426 made these firm, so the job turned red and was passed after the
+        # date, though the posting stays open.
+        today = date(2026, 12, 13)
+        for text in ("Priority application deadline: January 15, 2027.",
+                     "Applications must be received by January 15, 2027 to ensure priority.",
+                     "Apply by January 15, 2027 to be considered with priority.",
+                     "Priority filing date: Applications accepted until January 15, 2027.",
+                     "Apply by January 15, 2027 to guarantee priority."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", date(2027, 1, 20), place="Austin, TX"), "")
+
+    def test_a_later_date_beats_a_floor_only_when_its_about_applying(self):
+        # #460: any later "closes on" or "will close", such as an office closure or benefits enrollment, beat the floor
+        # and showed as the job's Apply by.
+        today = date(2026, 12, 13)
+        for text in ("Applications are accepted at least until January 15, 2027. The office closes on December 24, 2027 for "
+                     "the holidays.",
+                     "Applications are accepted at least until January 15, 2027. Benefits enrollment will close on March 3, 2027.",
+                     "Priority deadline: January 15, 2027. Our campus is scheduled to close on March 3, 2027 for renovation."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))
+        for text in ("Applications are accepted at least until January 15, 2027. This posting will close on March 3, 2027.",
+                     "Priority deadline: January 15, 2027. The position closes on March 3, 2027.",
+                     "Priority deadline: January 15, 2027. Applications will close on March 3, 2027.",
+                     "Priority deadline: January 15, 2027. We will close the search on March 3, 2027; apply soon.",
+                     "Applications are accepted at least until January 15, 2027. Both positions will close on March 3, 2027.",
+                     "Priority deadline: January 15, 2027. This requisition closes on March 3, 2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-03-03", True))
+
+    def test_a_bare_close_about_something_else_isnt_a_deadline_without_a_floor_either(self):
+        # #474: the #460 test ran only after a floor, so with none, an office closure was the job's firm Apply by.
+        today = date(2026, 12, 13)
+        for text in ("The office closes on December 24, 2026 for the holidays.",
+                     "Benefits enrollment will close on March 3, 2027.",
+                     "Our campus is scheduled to close on March 3, 2027 for renovation.",
+                     "Our Leeds site will close on March 3, 2027, and the team moves to York.",
+                     # func-closes-on: what closes is plainly something else: a place, a holiday, a deal.
+                     "Our offices will close on December 24, 2026 for the holidays.",
+                     "The building closes on December 24, 2026.", "Holiday hours: the site closes on December 24, 2026.",
+                     "The acquisition is expected to close on March 3, 2027.",
+                     "The benefits enrollment window closes on March 3, 2027.",
+                     "We're based in a historic building, which closes on December 24, 2026 for the holidays.",
+                     "Our offices, which will close on December 24, 2026, reopen in January."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), (None, True))
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", date(2027, 4, 1), place="Austin, TX"), "")
+        # One about the posting, or one that is a closing date's label, still is.
+        for text in ("This posting will close on March 3, 2027.", "The application window will close on March 3, 2027.",
+                     "Closing on March 3, 2027.", "- Closes on March 3, 2027", "Both positions will close on March 3, 2027.",
+                     "We will close the search on March 3, 2027; apply soon.", "Location: Austin. Closing on March 3, 2027.",
+                     # A label after a board's separator stands alone too.
+                     "Location: Austin | Closes on March 3, 2027", "Full time · Closing on March 3, 2027",
+                     "Salary: 40k (Closes on March 3, 2027)", "Status: Closes on March 3, 2027", "Austin - Closing on March 3, 2027",
+                     "Hiring closes on March 3, 2027.",
+                     # func-closes-on: a posting calls itself many things, so a "closes on" counts unless what closes is
+                     # plainly something else.
+                     "This opportunity closes on March 3, 2027.", "The listing closes on March 3, 2027.",
+                     "This competition closes on March 3, 2027.", "The req closes on March 3, 2027.",
+                     "The window closes on March 3, 2027.", "This advertisement will close on March 3, 2027.",
+                     "Based in our Austin office, this listing closes on March 3, 2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-03-03", True))
 
     def test_a_closing_date_that_may_come_early_once_filled_stays_firm(self):
         # #426: closing early once filled leaves the date the last day, and interviews until it's filled say nothing of
