@@ -266,6 +266,29 @@ def usage(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+GENERIC_VERDICTS = {"passed": "passed the assay", "blocked": "blocked by the assay", "changed": "changed since it was checked",
+                    "unchecked": "not checked", "unwritten": "not written"}
+
+
+def generic(found: dict[str, Any]) -> str:
+    """`pyrite generic --list` for a person: what a generic resume can lean towards, by key, then the ones made."""
+    lines = ["What a generic resume can lean towards (pyrite generic --lean KEY):"]
+    if not found["leanings"]:
+        lines.append("  Nothing yet: add sections of facts to profile/facts.md, or tracks under Emphasis by track in "
+                     "profile/run-notes.md.")
+    for lean in found["leanings"]:
+        where = "facts.md" if lean["source"] == "facts" else "run-notes.md"
+        lines.append(f"  {plain(lean['key'])}  {plain(lean['label'])} ({where})")
+    lines.append("Left out, the resume is balanced.")
+    if found["made"]:
+        lines.append("")
+        lines.append("Made so far, newest first:")
+        for item in found["made"]:
+            lean = plain(item["label"]) if item["label"] else "no lean"
+            lines.append(f"  {plain(item['folder'])}  {lean}, {GENERIC_VERDICTS.get(item['verdict'], item['verdict'])}")
+    return "\n".join(lines)
+
+
 def sources(report: list[dict[str, Any]]) -> str:
     """One line a source, the failing ones first, then how many answered."""
     from .discover import error_words  # Here, since this module has a discover() of its own.

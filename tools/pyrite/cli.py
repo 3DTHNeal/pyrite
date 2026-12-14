@@ -456,7 +456,7 @@ def stop_on_signals() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def _run_task(kind: str, wait: bool = False) -> None:
+def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
     """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there. With `wait`, as
     the daily run has, it first waits its turn behind a pan or the other writing run, and a run that can't start is
     shown on the dashboard as failed, with why, rather than lost without a word (#289)."""
@@ -487,7 +487,7 @@ def _run_task(kind: str, wait: bool = False) -> None:
                         raise
                 sys.exit(why)
         try:
-            task_id = tasks.begin(conn, kind)
+            task_id = tasks.begin(conn, kind, args)
         except ValueError as err:
             if wait:
                 tasks.record_refusal(conn, kind, str(err))
@@ -650,6 +650,47 @@ def cmd_run(args):
     """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
     if not _held(args):
         _run_task("claude", wait=True)
+
+
+def cmd_generic(args):
+    """Write a generic resume, for no posting, or list what one can lean towards and the ones made so far."""
+    from . import generic, tasks
+
+    if args.list:
+        found = {"leanings": generic.leanings(), "made": generic.listing()}
+        if _as_json(args):
+            _print_json(found)
+        else:
+            print(words.generic(found))
+        return
+    if args.finish:
+        _generic_finish(args, generic)
+        return
+    try:
+        generic.leaning(args.lean)
+    except ValueError as err:
+        sys.exit(str(err))
+    # Said before anything is opened or made, as the dashboard's button says it, so a run that can't work starts nothing.
+    why = tasks.not_ready(tasks.GENERIC)
+    if why:
+        sys.exit(why)
+    claude = claude_code.find_claude()
+    if not claude:
+        sys.exit("Claude Code wasn't found on this PC, so the run can't start.")
+    if not claude_code.signed_in(claude):
+        sys.exit(claude_code.sign_in_help(claude))
+    _run_task("generic", args=args.lean or "")
+
+
+def _generic_finish(args, generic) -> None:
+    """Check a generic resume again, after an edit by hand, and build it if it passes: `finish` for a folder no job has."""
+    folder = _application_folder(args.finish)
+    parent = (ROOT / generic.FOLDER).resolve()
+    if folder.parent != parent:
+        _no_folder(f"{args.finish} isn't a generic resume's folder. Those are in {generic.FOLDER}/; "
+                   "`pyrite generic --list` names them.")
+    report = generic.finish(load_config(), folder.relative_to(ROOT.resolve()).as_posix())
+    _check_said(args, report)
 
 
 @_with_db
@@ -1571,6 +1612,19 @@ def build_parser() -> argparse.ArgumentParser:
             epilog="See docs/schedule.md for the daily run and its settings.")
     p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
     p.set_defaults(func=cmd_run)
+
+    p = command("generic", "write a generic resume for no particular posting, optionally leaning towards a strength",
+                description="Write a one-off resume with no posting behind it, as when a recruiter asks for one without "
+                            "a requisition. It can lean towards a strength from your own record: a section of your fact "
+                            "bank or a track under Emphasis by track in your run notes. It passes the same assay as a "
+                            "tailored draft before it's built. Pyrite doesn't send it anywhere.",
+                epilog="See docs/documents.md under A generic resume.")
+    p.add_argument("--lean", metavar="KEY", default="", help="what to lean towards, by its key from --list. Left out, the resume is balanced")
+    p.add_argument("--list", action="store_true", help="list what it can lean towards, and the generic resumes made so far")
+    p.add_argument("--finish", metavar="FOLDER", help="check a generic resume again after you edited it, and build it if it "
+                   "passes, as applications/generic/2026-12-14-leadership")
+    _json_flag(p)
+    p.set_defaults(func=cmd_generic)
 
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
     p = sub.add_parser("task", allow_abbrev=False)

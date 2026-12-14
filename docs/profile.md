@@ -81,6 +81,10 @@ For each kind of role under Roles you want, what its postings of the last 90 day
 
 This section edits `profile/resume.md` and `profile/cover-letter.md`: the headline, the text under each heading, and the letter's body. The name, contact line and headings come from the sections above and can't be typed here. A master with no contact line fails every draft, so when one lacks it, the section opens with the line from Name and contact put under your name, ready to save, and says so; saving **Name and contact** does the same. Its fact check also fails a master that lacks what the assay needs before it reads a draft, such as that line. Each change runs the fact check on both, and lists what only the master says, such as a number not in `facts.md`. Drafts may use those, because the master is an approved source, so it's worth checking each is true. If `heading_source` names another file, the section says so. Work history writes the resume's headings, so the form can be whole with nothing under it. The section counts as set once the resume has something under its headings and the letter has a body, since every draft starts from them, and **Needs you** says which is missing until then. With `cover_letters = false` under `[run]`, the letter isn't needed.
 
+### Generic resume
+
+A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts or a track from your run notes, or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
+
 ## Your search
 
 The sections under **Your search** decide which postings Pyrite keeps. Lists in `search.toml` are changed an item at a time, so the other items, their lines and any comments among them stay as they were.

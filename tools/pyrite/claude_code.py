@@ -98,7 +98,7 @@ KIND_LABELS = {"refresh": "Refresh resume", "refresh_letter": "Refresh cover let
                "answers": "Application questions",               "prep": "Interview prep", "triage": "Judging postings", "tailor": "Tailoring resumes",
                "mail": "Checking mail", "outlook": "Industry outlook", "culture": "Employer research", "skills": "Skill ages",
                "localtax": "Local tax research", "worksearch": "Work search rules", "model": "Checking a model's name",
-               "fact_import": "Importing facts", "fact_interview": "Interview me"}
+               "fact_import": "Importing facts", "fact_interview": "Interview me", "generic": "Generic resumes"}
 INPUT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 # The longest a single Claude run of a judging or writing job may take. How long a task can go quiet before it
 # counts as dead is worked out from this, so it covers one step, not a whole job.
@@ -320,15 +320,19 @@ def other_reads(root: Path, folder: str) -> list[str]:
     Its prompt carries every file it needs, and it reads only so it may edit its own drafts. So it has no reason to read
     another job's notes, which would say where else the candidate is interviewing, or anything private that NEVER_READ
     doesn't name, and a posting could ask it to put what it read in a letter. Each top-level entry but applications/ is
-    denied, then each other folder in applications/.
+    denied, then each other folder in applications/, and for a folder deeper in, such as a generic resume's in
+    applications/generic/, each other folder beside it at every level down.
     """
     rules = [f"Read(./{entry.name}/**)" if entry.is_dir() else f"Read(./{entry.name})"
              for entry in sorted(root.iterdir()) if entry.name != "applications"]
-    own = folder.split("/")[1] if folder.startswith("applications/") else ""
-    apps = root / "applications"
-    if apps.is_dir():
-        rules += [f"Read(./applications/{entry.name}/**)" if entry.is_dir() else f"Read(./applications/{entry.name})"
-                  for entry in sorted(apps.iterdir()) if entry.name != own]
+    parts = folder.split("/") if folder.startswith("applications/") else ["applications"]
+    for depth in range(1, max(len(parts), 2)):
+        here = root.joinpath(*parts[:depth])
+        own = parts[depth] if depth < len(parts) else ""
+        if here.is_dir():
+            prefix = "/".join(parts[:depth])
+            rules += [f"Read(./{prefix}/{entry.name}/**)" if entry.is_dir() else f"Read(./{prefix}/{entry.name})"
+                      for entry in sorted(here.iterdir()) if entry.name != own]
     return rules
 
 

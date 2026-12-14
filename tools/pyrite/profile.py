@@ -110,6 +110,13 @@ STEPS: tuple[dict[str, Any], ...] = (
      "meanwhile": "By hand: profile/resume.md and profile/cover-letter.md in any text editor.",
      "why": "Your master resume and letter. Every draft starts from these, and they must pass the fact check first.",
      "writes": ("resume.md", "cover-letter.md")},
+    {"id": "generic", "group": "About you", "label": "Generic resume", "required": False, "fallback": None,
+     "files": (),
+     "meanwhile": "In a terminal: `pyrite generic --list` names what one can lean towards, and `pyrite generic --lean KEY` "
+                  "writes one.",
+     "why": "A resume for no particular posting, as when a recruiter asks for one without a req. It can lean towards a "
+            "strength from your own facts, and it passes the same fact check as any draft. Pyrite doesn't send it anywhere.",
+     "writes": ("applications/generic/ › a folder for each one",)},
     {"id": "roles", "group": "Your search", "label": "Roles you want", "required": True, "fallback": None,
      "files": ("config", "run_notes"),
      "meanwhile": "By hand: [[track]] and [scoring] in profile/search.toml hold the same settings.",
@@ -365,6 +372,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "gaps": (True, _questions(found or gaps.view())),
         "coverage": _coverage_summary(cfg, texts["facts"]),
         "masters": (has_master, master),
+        "generic": _generic_summary(),
         "roles": (bool(tracks), roles_summary(tracks)),
         "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
         "companies": (bool(watched or by_hand), f"{watched} watched, {by_hand} by hand"),
@@ -374,6 +382,15 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "schedule": _schedule_summary(cfg),
         "workspace": _workspace_summary(),
     }
+
+
+def _generic_summary() -> tuple[bool, str]:
+    """How many generic resumes have been made. Nothing to set, so it always counts as set."""
+    from . import generic
+
+    made = generic.listing()
+    passed = sum(item["verdict"] == "passed" for item in made)
+    return True, f"{len(made)} made, {passed} passed" if made else "None made yet"
 
 
 def _reviewed(cfg: dict[str, Any]) -> str:
