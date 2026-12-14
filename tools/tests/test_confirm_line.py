@@ -232,10 +232,58 @@ class TheCheck(unittest.TestCase):
             found = listed(resume)
         self.assertEqual(len(found), len(bullets) + 20)
         self.assertEqual(len([entry for entry in found if not entry.get("refused")]), checks.CONFIRMABLE_LINES)
-        self.assertLessEqual(spy.call_count, 2 + 2 * checks.CONFIRMABLE_LINES)
+        # One more reads what the lines past them are blocked for between them (#472).
+        self.assertLessEqual(spy.call_count, 3 + 2 * checks.CONFIRMABLE_LINES)
         late = [entry for entry in found if entry.get("refused")]
         self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in late), late)
         self.assertTrue(all(any("Firmware lead" in error for error in entry["errors"]) for entry in late), late)
+
+    def test_lines_that_cant_be_confirmed_cost_no_check_of_their_own(self):
+        # #472: each line refused, here for naming a "Do not use" term, still ran a check of the whole draft for what
+        # else blocks it, so a draft that kept naming a confidential project took seconds per dozen lines.
+        resume = RESUME + "".join(f"\n- Firmware lead on the Bluebird program, phase {chr(ord('a') + number)}."
+                                  for number in range(20))
+        with mock.patch.object(checks, "check_drafts", wraps=checks.check_drafts) as spy:
+            found = listed(resume)
+        late = [entry for entry in found if "Bluebird" in entry["text"]]
+        self.assertEqual(len(late), 20, found)
+        self.assertLessEqual(spy.call_count, 4)
+        self.assertTrue(all(entry["refused"] == checks.ABSOLUTE for entry in late), late)
+        self.assertTrue(all(any("'Firmware lead'" in error for error in entry["errors"]) for entry in late), late)
+        # What else blocks it is still said, from the findings that quote it.
+        self.assertTrue(all(any("'Bluebird'" in error for error in entry["still"]) for entry in late), late)
+
+    def test_a_line_listed_without_a_check_of_its_own_doesnt_take_another_lines_finding(self):
+        # #472: a line that can't be confirmed took its findings from what they quote, so a line naming someone else's
+        # title showed the finding of the line that claims it.
+        colleague = "- Reported to the Firmware lead on the Bluebird program."
+        resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", colleague, 1)
+        self.assertIn("'Firmware lead'", " ".join(check(resume)))
+        found = listed(resume)
+        self.assertEqual([entry["text"] for entry in found], [HONEST], found)
+        # Nor that of a line past the first ten, which isn't checked on its own either.
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        resume = RESUME
+        for number, bullet in enumerate(bullets[:11]):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {'abcdefghijk'[number]}.", 1)
+        resume = resume.replace(bullets[11], colleague, 1)
+        found = listed(resume)
+        self.assertNotIn(colleague, [entry["text"] for entry in found], found)
+        self.assertEqual(len([entry for entry in found if entry.get("later")]), 1, found)
+
+    def test_lines_past_the_first_ten_are_marked_to_be_listed_once(self):
+        # #472: each line past the first ten came with its own copy of the same paragraph, 150 of them for 150 lines.
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        resume = RESUME
+        for number, bullet in enumerate(bullets[:12]):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {'abcdefghijkl'[number]}.", 1)
+        resume = resume.replace(bullets[12], "- Firmware lead at northbridge robotics.", 1)
+        found = listed(resume)
+        late = [entry for entry in found if entry.get("later")]
+        self.assertEqual(len(late), 2, found)
+        self.assertTrue(all(f"first {checks.CONFIRMABLE_LINES} such lines" in entry["refused"] for entry in late), late)
+        # One refused for itself isn't one of them: it says its own reason.
+        self.assertFalse(any(entry.get("later") for entry in found if "northbridge" in entry["text"]), found)
 
     def test_a_line_too_long_to_confirm_is_listed_with_the_reason(self):
         paragraph = ("As Firmware lead on the bench rebuild, I " + "kept the motor-control tests running on every merge, "
@@ -725,6 +773,40 @@ class InTheBrowser(Dashboard):
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
         status, job = self.call(f"/api/job/{self.job}")
         self.assertEqual([entry["text"] for entry in job["confirmable"]["resume"] if not entry.get("refused")], [self.SECOND])
+
+    def test_lines_past_the_first_ten_are_counted_in_one_note(self):
+        # #472: each came with its own copy of the reason, so 150 such lines pushed the rest of the tab far down.
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        resume = RESUME + "".join(f"\n- Firmware lead for the test rig, stage {chr(ord('a') + number)}." for number in range(14))
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1920, "height": 1080})
+                page.goto(f"http://127.0.0.1:{self.httpd.server_address[1]}/#job-{self.job}")
+                page.wait_for_selector("#drawer:not([hidden]) .job-number")
+                page.click("#drawer [role=tab]:text-is('Documents')")
+                block = page.locator("#drawer .confirm-lines")
+                block.wait_for()
+                buttons = block.locator("button:text-is('This line is honest')").count()
+                notes = block.locator(".confirm-later").all_inner_texts()
+                quoted = block.locator(".confirm-line-text").count()
+                text = block.inner_text()
+            finally:
+                browser.close()
+        self.assertEqual(buttons, checks.CONFIRMABLE_LINES)
+        self.assertEqual(quoted, checks.CONFIRMABLE_LINES)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("4 more lines are blocked for a title or a role", notes[0])
+        self.assertIn("resume.md, lines ", notes[0])
+        self.assertNotIn(f"first {checks.CONFIRMABLE_LINES} such lines", text)
 
 
 if __name__ == "__main__":

@@ -6303,12 +6303,14 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     """The lines of each draft blocked for a title or a role, by file name (#417), as [{"line": n, "text": the line as
     the file has it, "stored": as the fact bank would hold it, "errors": the title and role findings confirming it
     would cover, "still": the findings that point at it and that confirming leaves, "refused": why it can't be
-    confirmed, when it can't}], counting from 1. A line with no "refused" can be confirmed. Confirming covers "errors"
-    only: its numbers, terms and citations are checked as before, so "still" goes on blocking it.
+    confirmed, when it can't, and "later": true on a line refused only for coming past the first CONFIRMABLE_LINES,
+    which the panel lists once for them all}], counting from 1. A line with no "refused" can be confirmed. Confirming
+    covers "errors" only: its numbers, terms and citations are checked as before, so "still" goes on blocking it.
 
     A line offered counts only if the check itself says so: with every other such line confirmed, a finding is left that
     isn't there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the
-    title. A line never offered is only listed, so it is read that cheaper way, from what confirming every line clears.
+    title. A line never offered is only listed, so it is read a cheaper way: from what its group, those refused or those
+    past the first CONFIRMABLE_LINES, is blocked for with every other line confirmed, it takes what quotes it (#472).
     A line that names anything under "Do not use" or "Unsupported", holds what a confirmation never covers, such as a
     link, a placeholder or hidden characters, or is only a title, is listed with the reason and never offered, and so
     is every line while facts.md isn't an approved source, and every line that could be offered past the first
@@ -6360,33 +6362,57 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         every = frozenset(candidates)
         rest_claims, left = judged(name, text, every)
         rest = set(rest_claims)
-        listed = []
+        refusals = {line_key: confirmations.refusal(rows[number - 1]) or (ABSOLUTE if absolute(rows[number - 1]) else None)
+                    or (None if readable else NOT_A_SOURCE) for line_key, number in candidates.items()}
+        # A line that could be offered is checked on its own, so one the check doesn't block isn't offered, up to the
+        # first CONFIRMABLE_LINES the check does block.
+        checked: dict[str, list[str]] = {}
         offered = 0
+        for line_key in candidates:
+            if refusals[line_key] or offered >= CONFIRMABLE_LINES:
+                continue
+            checked[line_key] = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
+            offered += bool(checked[line_key])
+        # The rest, those that can't be confirmed and those past the first CONFIRMABLE_LINES, are only listed, as a check
+        # each would cost the square of the draft's length (#434, #465, #472). Each group is read with only its own
+        # lines left unconfirmed, so what it's blocked for is its lines' between them and no other line's, however many
+        # there are, and each line takes from that what quotes it.
+        unread = [line_key for line_key in candidates if line_key not in checked]
+        refused_keys = frozenset(line_key for line_key in unread if refusals[line_key])
+        later_keys = frozenset(unread) - refused_keys
+        theirs = {keys: set(judged(name, text, every - keys)[0]) - rest if keys else set()
+                  for keys in (refused_keys, later_keys)}
+        # What goes on blocking a refused line besides, such as a "Do not use" term, a number or a citation: what's left
+        # with every line confirmed that isn't there without the refused lines at all, and quotes it.
+        blanked = {candidates[line_key] - 1 for line_key in refused_keys}
+        besides = [error for error in left if error not in judged(
+            name, "\n".join("" if at in blanked else other for at, other in enumerate(rows)), every)[1]] if refused_keys else []
+        besides_at = {mark["line"]: mark["errors"] for mark in locate(text, besides)}
+        listed = []
         for line_key, number in candidates.items():
             row = rows[number - 1]
-            refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
-                None if readable else NOT_A_SOURCE)
-            # A line that could be offered is checked on its own, so one the check doesn't block isn't offered. One that
-            # can't be, or comes past the first CONFIRMABLE_LINES offered, is read from what its findings quote that
-            # confirming every line clears, as a check each would cost the square of the draft's length (#434, #465).
-            if refused or offered >= CONFIRMABLE_LINES:
-                own_findings = list(dict.fromkeys(error for error in pointed.get(number, []) if error not in rest))
-            else:
-                own_findings = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
-            if not own_findings:
+            refused = refusals[line_key]
+            if line_key not in checked:
+                quoted = list(dict.fromkeys(pointed.get(number, [])))
+                own_findings = [error for error in quoted if error in theirs[refused_keys if refused else later_keys]]
+                if not own_findings:
+                    continue
+                if not refused:
+                    # Listed once for them all by the panel, not line by line.
+                    listed.append({**entry(number, row, own_findings, [], (
+                        f"It's blocked for a title or a role, and only the first {CONFIRMABLE_LINES} such lines are "
+                        "offered at once. Confirm the ones above that are true, then Check again, or rewrite the draft: "
+                        "this many usually means it needs it.")), "later": True})
+                    continue
+                listed.append(entry(number, row, own_findings, besides_at.get(number, []), refused))
                 continue
-            if not refused and offered >= CONFIRMABLE_LINES:
-                listed.append(entry(number, row, own_findings, [], (
-                    f"It's blocked for a title or a role, and only the first {CONFIRMABLE_LINES} such lines are offered "
-                    "at once. Confirm the ones above that are true, then Check again, or rewrite the draft: this many "
-                    "usually means it needs it.")))
+            own_findings = checked[line_key]
+            if not own_findings:
                 continue
             # What goes on blocking it once confirmed, such as a number, a term or a citation: what's left with it
             # confirmed that isn't there without the line at all.
             gone = set(judged(name, "\n".join("" if at == number - 1 else other for at, other in enumerate(rows)), every)[1])
-            still = [error for error in left if error not in gone]
-            offered += not refused
-            listed.append(entry(number, row, own_findings, still, refused))
+            listed.append(entry(number, row, own_findings, [error for error in left if error not in gone], None))
         if listed:
             found[name] = listed
     return found
