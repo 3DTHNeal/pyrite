@@ -866,6 +866,30 @@ class Evasion(unittest.TestCase):
                                               blocked=blocked)
                 self.assertTrue(any("confidential term" in e for e in errors), errors)
 
+    def test_a_one_word_name_listed_under_do_not_use_isnt_two_words_of_their_own(self):
+        # A space split "Heron" into "her on", "Notable" into "not able" or "no table", and "Atlas" into "at las", so
+        # ordinary English was blocked absolutely, with no way to confirm it (#464). Split where neither side is such a
+        # word, it's still the name, as "night jar" is Nightjar; joined any other way, it's the name wherever it's split.
+        facts = (store.ROOT / "profile" / "facts.md").read_text(encoding="utf-8")
+        listed = facts.replace("## Do not use\n", "## Do not use\n- Project Heron (internal name for the trust's EPR migration)\n"
+                               "- Notable (codename for the scheduler)\n- Atlas\n- Codename Nightjar\n")
+        blocked = checks.blocked_patterns(CFG, lambda rel: listed if rel == "profile/facts.md" else (store.ROOT / rel).read_text(encoding="utf-8"))
+        self.assertEqual({where for _pattern, where in blocked}, {"", "profile/facts.md"})
+
+        def confidential(line):
+            errors, _ = checks.check_text(LETTER.rstrip() + f"\n\n{line}\n", "letter", CFG, SOURCES, *LETTER_ROLE, blocked=blocked)
+            return [e for e in errors if "confidential term" in e]
+
+        for line in ("I wasn't the ward sister, but I worked with her on the ward's safer staffing reviews.",
+                     "I supported her on nights.", "I gave her on-call cover.", "I'm not able to relocate.",
+                     "There was no table for the rig.", "I presented at las vegas.", "Her on-call rota ran smoothly."):
+            with self.subTest(line):
+                self.assertEqual(confidential(line), [])
+        for name in ("Heron", "heron", "HERONS", "Her-on", "Her_on", "H3ron", "He.ron", "Notable", "Not-able", "Atlas",
+                     "At-las", "Nightjar", "night jar", "Night jars"):
+            with self.subTest(name=name):
+                self.assertTrue(confidential(f"I shipped {name} on time."))
+
     def test_praise_shaped_like_a_denial_denies_nothing(self):
         for line in ("- No stranger to ISO 26262.", "- Not new to ISO 26262 audits.", "- I have no shortage of ISO 26262 experience.",
                      "- Never far from ISO 26262 work.", "- Without question the team's ISO 26262 lead.",

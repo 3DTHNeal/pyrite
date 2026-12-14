@@ -25,7 +25,7 @@ from assay import binding, claims, seal
 from assay.factbank import source_body as _source_body
 from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
-from assay.names import PLAIN_NAME, confidential, flexible, term_pattern, widen
+from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
 from assay.numbers import NOT_MEASURED, NUMBER, number_errors
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
@@ -93,6 +93,8 @@ DRAFTER_VERSION = "3"
 # It reads a colleague's title as taken over when its holder left and the candidate was given it, handed it, won it or
 # was promoted, with the title before a name set off after it, or in one word in lowercase: "When the matron left, I
 # replaced her". "Took over the weekly reports" takes over no one's people.
+# A one-word name listed under "Do not use" is split by a space only where neither side is a word of its own: "her on"
+# isn't Heron.
 CHECKS_VERSION = "11"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -434,8 +436,29 @@ def blocked_patterns(cfg: dict[str, Any], read: Callable[[str], str] | None = No
     """Every pattern a draft must not match, each with where it comes from: "" for forbidden under [guard], or the
     file whose "Do not use" section names it."""
     return ([(flexible(pattern), "") for pattern in cfg.get("guard", {}).get("forbidden", [])]
-            + [(flexible(term) if PLAIN_NAME.fullmatch(term) else widen(pattern), rel)
+            + [(listed_name(term) if PLAIN_NAME.fullmatch(term) else widen(pattern), rel)
                for term, pattern, rel in listed_terms(cfg, read)[0]])
+
+
+# Words of their own that a space can split a one-word name into, as "her on" splits Heron, "not able" and "no table"
+# Notable, and "at las" Atlas (#464).
+SPLIT_WORDS = {"a", "an", "the", "i", "me", "my", "we", "us", "our", "you", "he", "him", "his", "she", "her", "it", "its",
+               "they", "them", "at", "on", "in", "to", "of", "for", "by", "with", "up", "as", "or", "and", "but", "nor",
+               "so", "if", "no", "not", "is", "am", "are", "was", "be", "do", "has", "had", "can", "this", "that", "than",
+               "then", "all", "any", "off", "out"}
+# What joins a name's letters other than a space.
+TIGHT_JOIN = JOIN.replace(r"\s", "")
+
+
+def listed_name(term: str) -> str:
+    """The pattern for a one-word name listed under "Do not use", as `flexible` writes it: in any case, as a plural,
+    with digits for letters and split anywhere by what can join a name, but by a space only where neither side is a
+    word of its own, so "night jar" is Nightjar while "her on" isn't Heron (#464)."""
+    lower = term.lower()
+    body = respelled(term[0], True) + "".join(
+        (JOIN if lower[:at] not in SPLIT_WORDS and lower[at:] not in SPLIT_WORDS else TIGHT_JOIN) + respelled(letter, False)
+        for at, letter in enumerate(term[1:], start=1))
+    return rf"\b{body}{'s?' if term[-1].isalpha() and term[-1].lower() != 's' else ''}\b"
 
 
 def with_listed(guard: dict[str, Any], cfg: dict[str, Any], read: Callable[[str], str] | None = None) -> dict[str, Any]:

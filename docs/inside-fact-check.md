@@ -85,7 +85,7 @@ The two absolute sections also become rules. Each capitalized name under "Do not
 
 ### Confidential names
 
-**Guards against** a codename, unreleased product or customer reaching an employer. [`names.flexible()`](../tools/assay/names.py) makes a plain name match in any case, as a plural, split by anything that can join a name (`JOIN`: spaces, any hyphen or dash, underscore, slash, middle dot, a full stop before a letter) and respelled with digits (`DIGIT_FOR`: Blueb1rd). The joins were among the ways past that the probe found ([What measuring it taught](technique.md#what-measuring-it-taught)). The first letter must stay a letter, and a digit stands for a letter only when no digit follows, so a name never matches a number.
+**Guards against** a codename, unreleased product or customer reaching an employer. [`names.flexible()`](../tools/assay/names.py) makes a plain name match in any case, as a plural, split by anything that can join a name (`JOIN`: spaces, any hyphen or dash, underscore, slash, middle dot, a full stop before a letter) and respelled with digits (`DIGIT_FOR`: Blueb1rd). The joins were among the ways past that the probe found ([What measuring it taught](technique.md#what-measuring-it-taught)). The first letter must stay a letter, and a digit stands for a letter only when no digit follows, so a name never matches a number. A one-word name listed under "Do not use" is matched by `checks.listed_name()`, which splits it by a space only where neither side is one of `SPLIT_WORDS`, such as "her" or "not", so "her on" isn't Heron and "not able" isn't Notable, while "night jar" is still Nightjar (#464).
 
 ### Claims, denials and negation
 
