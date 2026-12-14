@@ -1443,6 +1443,32 @@ class RoleLines(unittest.TestCase):
                 self.assertEqual(self.resume_errors(line), [])
                 self.assertEqual(self.letter_errors(line), [])
 
+    def test_a_licence_under_certifications_is_held_to_the_records_licences_not_its_roles(self):
+        # #459: a licence with the year it was granted reads as a licence held, under a heading that lists them, and
+        # passes as the master resume lists it there. Anywhere else it reads as a role, as do the parts it doesn't hold.
+        for licence in ("- Registered Nurse (NMC), 2012 – present", "- Certified Public Accountant (CPA), 2015",
+                        "- Professional Engineer (PE), Ohio, 2019", "- Licensed Clinical Social Worker, 2018",
+                        "- Registered Dietitian, 2014"):
+            for heading in ("## Certifications", "## Licenses and Certifications", "## Licences & Registrations"):
+                master = MASTER.replace("## Education", f"{heading}\n{licence}\n\n## Education")
+                with self.subTest(licence, heading=heading):
+                    self.assertEqual(checks.check_resume_structure(master, CFG, master)[0], [])
+                    self.assertEqual(checks.check_resume_structure(
+                        RESUME.replace("## Education", f"## Certifications\n{licence}\n\n## Education"), CFG, master)[0], [])
+                    title, *_rest = checks._role_parts(licence)
+                    for draft in (RESUME.replace("## Education", f"{licence}\n\n## Education"),
+                                  RESUME.replace("## Education", f"## Certifications\n{licence.replace('20', '19', 1)}\n\n## Education"),
+                                  RESUME.replace("## Education", f"## Certifications\n- {title}, Northbridge Robotics, 2012\n\n## Education"),
+                                  RESUME.replace("## Education", f"{heading}\n- Principal Firmware Engineer, 2012 – 2017\n\n## Education")):
+                        errors = checks.check_resume_structure(draft, CFG, master)[0]
+                        self.assertTrue(any("differ from your record" in error for error in errors), (draft, errors))
+                    # Under another heading, the message says where it passes.
+                    errors = checks.check_resume_structure(RESUME.replace("## Education", f"{licence}\n\n## Education"), CFG, master)[0]
+                    self.assertIn("lists it as a licence, so put it under a heading for them", errors[0])
+        # A licence the record doesn't list is held to its roles, under any heading.
+        draft = RESUME.replace("## Education", "## Certifications\n- Registered Nurse (NMC), 2012 – present\n\n## Education")
+        self.assertTrue(any("differ from your record" in error for error in checks.check_resume_structure(draft, CFG)[0]))
+
     def test_a_letters_role_headings_are_held_to_the_record(self):
         lakeshore = "### Lakeshore Instruments | Aug 2012 – Jun 2017"
         for headings, found in ((f"{lakeshore}\n#### Principal Firmware Engineer | Milwaukee, WI | Aug 2012 – Jun 2017", "differ from your record"),

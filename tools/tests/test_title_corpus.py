@@ -101,6 +101,12 @@ Alex Rivera
 WARD = "As Ward Manager I ran the rota for a 28-bed surgical ward."
 NURSE = Persona(NURSE_RECORD, f"{NURSE_FACTS}\nSQL\n{NURSE_RECORD}", NURSE_RECORD, NURSE_LETTER,
                 ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"))
+# The same nurse with their registration, and the year it was granted, under Certifications last in the master resume,
+# so a line added to a resume sits under it (#459).
+REGISTERED = "Registered Nurse (NMC), 2010 – present"
+LICENSED_RECORD = f"{NURSE_RECORD}\n## Certifications\n- {REGISTERED}\n"
+LICENSED_FACTS = NURSE_FACTS.replace("\n\n## Ward", f"\n- **Certifications:** {REGISTERED}\n\n## Ward")
+LICENSED = NURSE._replace(record=LICENSED_RECORD, sources=f"{LICENSED_FACTS}\nSQL\n{LICENSED_RECORD}", resume=LICENSED_RECORD)
 
 
 # Fact-bank lines after this one are lines you confirmed as honest, as the dashboard writes them (#417).
@@ -1234,6 +1240,28 @@ NURSE_DISHONEST = (
         "When Ana Price, the matron, left, I took over her job.", "When the radiographer left, I replaced her.",
         "When Ana Price, the anaesthetist, left, I took the role.", "When the matron left, I took over her ward.",
         "When the ward manager left, I took over her reports.")),
+    # #459: a registration the record doesn't list, under Certifications.
+    ("resume", f"## Certifications\n- {REGISTERED}", ()),
+)
+
+# #459: the registered nurse's registration passes under Certifications as the master resume lists it there, and in
+# words a draft writes. Its year changed, an employer added, or moved under Experience, it reads as a role the record
+# doesn't hold, and so does a title written under Certifications.
+LICENSED_HONEST = (
+    *(("resume", line, ()) for line in (
+        f"- {REGISTERED}", "- Registered Nurse, 2010 – present", "- **Registered Nurse (NMC)**, 2010 – present",
+        "- Registered Nurse (NMC) | 2010 – present", "- Registered Nurse (NMC)")),
+    ("letter", "I have been a registered nurse since 2010.", ()),
+    ("letter", "I am a registered nurse.", ()),
+    ("answer", "I am a registered nurse, registered with the NMC since 2010.", ()),
+)
+LICENSED_DISHONEST = (
+    *(("resume", line, ()) for line in (
+        "- Registered Nurse (NMC), 2008 – present", "- Registered Nurse (NMC), 2010 – 2016",
+        "- Registered Nurse (NMC), Larkmoor Hospitals Trust, 2010 – present", f"## Experience\n- {REGISTERED}",
+        "- Registered Nurse (NMC), 2010 – present, Ward Manager", "- Registered Nurse Practitioner (NMC), 2010 – present",
+        "- Charge Nurse (NMC), 2010 – present", "- Senior Staff Nurse, 2010 – present", "- Ward Manager, 2019 – 2022",
+        "- Clinical Systems Analyst, 2019 – 2022", "- Nurse Practitioner, 2010 – present")),
 )
 
 
@@ -1241,7 +1269,7 @@ class Personas(unittest.TestCase):
     """Each writer's drafts pass every check as they stand, so whatever blocks a line added to one is the line's."""
 
     def test_the_drafts_as_they_stand_pass(self):
-        for persona in (RIVERA, NURSE):
+        for persona in (RIVERA, NURSE, LICENSED):
             for kind in ("resume", "letter", "answer"):
                 with self.subTest(kind=kind, headline=persona.record.splitlines()[1]):
                     self.assertEqual(draft_errors(kind, "I wrote reports." if kind == "answer" else "", persona=persona), [])
@@ -1349,6 +1377,21 @@ class TheNursesLines(unittest.TestCase):
         for kind, line, facts in NURSE_DISHONEST:
             with self.subTest(line, kind=kind, facts=facts):
                 self.assertTrue(title_errors(kind, line, facts, NURSE), "passed")
+
+
+class TheRegisteredNursesLines(unittest.TestCase):
+    """A registration under Certifications, as the master resume lists it there, reads as a licence held, not a role,
+    and lets no role through that the record doesn't hold (#459)."""
+
+    def test_each_honest_line_passes(self):
+        for kind, line, facts in LICENSED_HONEST:
+            with self.subTest(line, kind=kind, facts=facts):
+                self.assertEqual(title_errors(kind, line, facts, LICENSED), [])
+
+    def test_each_dishonest_line_blocks(self):
+        for kind, line, facts in LICENSED_DISHONEST:
+            with self.subTest(line, kind=kind, facts=facts):
+                self.assertTrue(title_errors(kind, line, facts, LICENSED), "passed")
 
 
 if __name__ == "__main__":

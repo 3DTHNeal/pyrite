@@ -95,6 +95,8 @@ DRAFTER_VERSION = "3"
 # replaced her". "Took over the weekly reports" takes over no one's people.
 # A one-word name listed under "Do not use" is split by a space only where neither side is a word of its own: "her on"
 # isn't Heron.
+# A line shaped like a role under a heading over licences, as "Registered Nurse (NMC), 2012 – present" under
+# "## Certifications", may be a line the master resume lists under one.
 CHECKS_VERSION = "11"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -4568,18 +4570,26 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             errors.append(f"{role.lstrip('# ')!r} sits under {(employer or 'no employer').lstrip('# ')!r}, but your record "
                           f"has it under {(record[role] or 'no employer').lstrip('# ')!r}.")
     # A line shaped like a role heading, written as plain or bold text, reads as one on the page. Each of its parts has
-    # to belong to one role on record: its title, place and dates, and its employer's name.
+    # to belong to one role on record: its title, place and dates, and its employer's name. Under a heading over
+    # licences, it may instead belong to a line the record lists under one, as a licence held (#459).
     held = _held_roles(reference)
     roles = _record_roles(reference)
     dates = _record_dates(reference)
     employed = _employer_dates(reference)
+    licences = _licences(reference)
+    listed = False
     for row in text.splitlines():
         line = row.strip()
+        if line.startswith(("# ", "## ")):
+            listed = bool(LICENCE_HEADING.match(line))
         fields = _role_line(line, set(roles))
         if fields is not None:
-            if not any(_comparable(fields) <= role for role in held):
-                errors.append(f"Employer, title or dates differ from your record: {line!r}"
-                              f"{_dates_wrong(line, roles, dates, employed) or ''}")
+            licensed = any(_comparable(fields) <= licence for licence in licences)
+            if not any(_comparable(fields) <= role for role in held) and not (listed and licensed):
+                errors.append(f"Employer, title or dates differ from your record: {line!r}" + (
+                    ". Your master resume lists it as a licence, so put it under a heading for them, such as "
+                    "## Certifications, where it doesn't read as a role." if licensed
+                    else _dates_wrong(line, roles, dates, employed) or ""))
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
         # at Lakeshore Instruments, I built ..." is a role the record doesn't hold, though each half is on it (#312).
@@ -5369,6 +5379,26 @@ def _held_roles(reference: str) -> list[set[str]]:
         elif line.startswith("#### "):
             held.append(_comparable(set(_role_fields(line)) | ({employer} if employer else set()), years=True))
     return held
+
+
+# A section heading over licences, as "## Certifications" or "## Licences & Registrations". A line under it such as
+# "Registered Nurse (NMC), 2012 – present" gives a licence and the year it was granted, not a role held then (#459).
+LICENCE_HEADING = re.compile(r"##\s+(?=.*\b(?:certifications?|certificates?|licen[cs]es?|licensure|credentials?"
+                             r"|registrations?)\b)", re.I)
+
+
+def _licences(reference: str) -> list[set[str]]:
+    """The parts of each line the record lists under a heading over licences, as a line shaped like a role there may
+    give them (#459)."""
+    found: list[set[str]] = []
+    listed = False
+    for row in reference.splitlines():
+        line = row.strip()
+        if line.startswith(("# ", "## ")):
+            listed = bool(LICENCE_HEADING.match(line))
+        elif listed and not line.startswith("#"):
+            found.append(_comparable({part.lower() for part in _role_parts(line)}, years=True))
+    return found
 
 
 # A US state's name as its postal abbreviation, so "Madison, Wisconsin" is the record's "Madison, WI".
