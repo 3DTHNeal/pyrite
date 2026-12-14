@@ -1205,6 +1205,8 @@ class RoleLines(unittest.TestCase):
         "I am applying for the Principal Robotics Software Engineer role. It's the role I want next.",
         "I am applying for the Principal Robotics Software Engineer role. I have had it on my list for weeks.",
         "I am applying for the Principal Robotics Software Engineer role. It's the role I have wanted for years.",
+        "Your Principal Robotics Software Engineer role asks for motor control, which is what I do now.",
+        "I am applying for the Principal Robotics Software Engineer role. That is what I do now at Northbridge Robotics.",
         "I am applying for the Principal Robotics Software Engineer role. I was Principal Firmware Engineer, and I have "
         "held that title since 2023.",
     )

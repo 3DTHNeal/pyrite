@@ -4378,12 +4378,19 @@ POINTS_BACK = re.compile(
     rf"\bI(?:['’]ve|\s+have|\s+had)?\s+{_ADVERBS}{_HOLDING}\s+{_BACK}"
     rf"|\b(?:having|have|has|had|['’]ve)\s+{_ADVERBS}{_HOLDING}\s+{_BACK}"
     rf"|\b(?:it|that|this|which)?(?:['’]s|\s*\bis|\s*\bwas)\s+{_ADVERBS}(?:exactly\s+|just\s+)?"
-    r"(?:(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|work)\s+(?:that\s+)?|what\s+)"
-    rf"I\s+{_ADVERBS}(?:hold|have|do|held|had|did|am\s+doing)(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|today|currently|already"
-    r"|at|with|for|since|every|each|here|there|myself)\b)"
+    rf"(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|post)\s+(?:that\s+)?I\s+{_ADVERBS}(?:hold|have|held|had)"
+    r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|today|currently|already|at|with|for|since|here|there|myself)\b)"
     r"|\b(?:it|that|this|which)?(?:['’]s|\s*\bis|\s*\bwas)\s+(?:also\s+|already\s+)?my\s+(?:(?:current|present|own|existing"
     r"|old|former|previous|last|day|actual)\s+)?(?:title|role|position|job)\b"
     rf"|\b(?:as\s+)?I\s+(?:was|am|have\s+been|['’]ve\s+been|had\s+been)\s+{_ADVERBS}one{_BACK_END}", re.I)
+# Or right after it, with the title the subject: "The ... role is the role I hold now", "... is the same job I do
+# today", "Your ... role is exactly what I do now" (#420). Only there: in "Your ... role asks for motor control, which
+# is what I do now" what you do is motor control.
+IS_WHAT_I_DO = re.compile(
+    rf"(?:\s+(?:role|position|title|job|post|opening))?\s+(?:is|was)\s+{_ADVERBS}(?:exactly\s+|just\s+|precisely\s+)?"
+    rf"(?:(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|work)\s+(?:that\s+)?|what\s+)I\s+{_ADVERBS}"
+    r"(?:hold|have|do|held|had|did|am\s+doing)(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|today|currently|already|at|with|for|since"
+    r"|every|each|here|there|myself)\b)", re.I)
 # How far after the job's title such words are read for: to the end of the next sentence, and no further than this.
 BACK_REACH = 200
 # An employer named right after them: "... which I held at Lakeshore Instruments".
@@ -4395,7 +4402,7 @@ def _held_back(text: str, end: int, limit: int | None = None) -> int | None:
     it or POINTS_BACK in the rest of its sentence and the next one (#400, #420), or None when nothing says so. They
     point back at it only before `limit`, where the next title starts, as in ". Before that I was Embedded ..., and I
     held that title at ..."."""
-    found = HELD_NEXT.match(text, end)
+    found = HELD_NEXT.match(text, end) or IS_WHAT_I_DO.match(text, end)
     if found:
         return found.end()
     window = text[end:min(end + BACK_REACH, len(text) if limit is None else limit)]
@@ -4630,7 +4637,7 @@ def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: 
     # One the title check reads as the opening or the reader's, "applying for the ... role" or "Your ... role", is held
     # all the same when the words right after it say so: "..., which I held at ...", "... matches mine" (#400), or the
     # next clause or sentence points back at it: "...; I held that title at ...", ". It's the title I hold today" (#420).
-    if HELD_NEXT.search(text) or POINTS_BACK.search(text):
+    if HELD_NEXT.search(text) or POINTS_BACK.search(text) or IS_WHAT_I_DO.search(text):
         spans = _spans(_Words(text))
         starts = sorted(start for _phrase, _key, start, _end, _plural in spans)
         for phrase, key, _start, end, _plural in spans:
@@ -4653,7 +4660,7 @@ def _job_title_held_at(line: str, roles: dict[str, list[tuple[str, ...]]], targe
     if not target.strip():
         return None
     text = _title_line(line)
-    if not (HELD_NEXT.search(text) or POINTS_BACK.search(text)):
+    if not (HELD_NEXT.search(text) or POINTS_BACK.search(text) or IS_WHAT_I_DO.search(text)):
         return None
     aim = _title_key(_title_line(target).split())
     applied = _company_named(company, set()) if company.strip() else None
