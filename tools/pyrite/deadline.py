@@ -290,7 +290,7 @@ _CUE_STOP = re.compile(
 # the date.
 _SOFT = re.compile(
     r"\bpriority\s+(?:(?:application|applicant|filing|submission)\s+)?(?:consideration|review|screening|deadline|date)\b"
-    r"|\b(?:for|to (?:be given|receive|get|have)) priority\b|\b(?:ensure|guarantee|secure|considered with|reviewed with) priority\b"
+    r"|\b(?:for|to (?:be given|receive|get|have)) priority\b|\bto (?:ensure|guarantee|secure|be considered with|be reviewed with) priority\b"
     r"|\(\s*priority\s*\)"
     r"|(?<!candidates )(?<!applicants )(?<!employees )(?<!veterans )(?<!staff )\b(?:will|shall) (?:receive|be given|get) priority\b"
     r"|\bpriority\b[^.\n]{0,30}?\b(?:to|for) (?:all )?(?:applications?|applicants?|candidates?|CVs?|r[eé]sum[eé]s?|those)\b"
@@ -332,7 +332,7 @@ _AT_LEAST = re.compile(r"at least|rolling", re.I)
 _BARE_CLOSE = re.compile(r"(?:(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on)", re.I)
 _ABOUT_POSTING = re.compile(
     r"\b(?:applications?|applicants?|apply|applying|candidates?|CVs?|r[eé]sum[eé]s?|candidac(?:y|ies)|submissions?|posting"
-    r"|vacanc(?:y|ies)|role|position|job|advert|opening|search|recruitment|portal)\b", re.I)
+    r"|vacanc(?:y|ies)|roles?|positions?|jobs?|adverts?|openings?|postings|requisitions?|search|recruitment|portal)\b", re.I)
 # How long after a floor date a posting still counts as closing any day. After that it's simply old.
 FLOOR_GRACE_DAYS = 14
 DECIDE_DAYS = 5  # A deadline this close puts the tailor-or-pass decision on the to-do list.
