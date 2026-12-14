@@ -922,6 +922,8 @@ LACK_AFTER = re.compile(
 LACK_SUBJECT = re.compile(r"(?:^\s*(?:[-+*•]\s+)?|[;:]\s*)(?:(?:the|a|an|any|formal)\s+)?$", re.I)
 # What an unsupported claim's message adds when a negative in its sentence doesn't deny it, as in "Teams that lack X
 # hire me" or "Few would say I lack X", so the writer knows how to (#463).
+TRIED_DENIAL = re.compile(r"\b(?:not|no|never|none|nobody|nothing|neither|nor|without|lack(?:s|ed|ing)?|miss(?:es|ed|ing)?)\b"
+                          r"|n['’]t\b", re.I)
 PLAINLY = (". Its negative doesn't deny it: to say you don't have it, say so plainly right before it, as in \"I don't "
            "have ...\" or \"I have not worked under ...\", or leave it out.")
 
@@ -1007,7 +1009,7 @@ def _unsupported(text: str, patterns: list[str], disclaimers: list[str], label: 
                 claimed = True
         if claimed:
             errors.append(f"{label} makes an unsupported claim: {sentence.strip()[:140]!r}"
-                          + (PLAINLY if NEGATIVE.search(sentence) else ""))
+                          + (PLAINLY if TRIED_DENIAL.search(sentence) else ""))
     return errors, denied
 
 

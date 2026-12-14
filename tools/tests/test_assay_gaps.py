@@ -1801,10 +1801,12 @@ class Denials(unittest.TestCase):
                     self.assertEqual(len(claimed), 1, errors)
                     self.assertTrue("\"I don't have ...\"" in claimed[0] or "one plain negative" in claimed[0], claimed)
                 self.assertTrue(checks.explain(line, CFG["guard"])["blocked"], line)
-        # A claim with no negative in it isn't told how to deny one.
-        errors, _ = letter_check(LETTER.replace(CLOSING, "I led ISO 26262 audits. " + CLOSING))
-        self.assertEqual([error for error in errors if "unsupported claim" in error],
-                         ["Cover letter makes an unsupported claim: 'I led ISO 26262 audits.'"])
+        # A claim with no negative in it isn't told how to deny one, nor is one with a word that only negates a little.
+        for line in ("I led ISO 26262 audits.", "I led ISO 26262 audits to avoid recalls."):
+            with self.subTest(line):
+                errors, _ = letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))
+                self.assertEqual([error for error in errors if "unsupported claim" in error],
+                                 [f"Cover letter makes an unsupported claim: {line!r}"])
 
     def test_a_claim_is_reported_once(self):
         # The plain finding and the one saying why the denial makes the claim were both given for one line (#423).
