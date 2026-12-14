@@ -44,10 +44,12 @@ profileStep("offlimits", {
     };
     const panels = {};
     const advanced = {};
+    let renderReview = null;  // Set once the review panel is built; draw() redraws it so its buttons follow the form.
     const chip = (text, attrs, onRemove, label) => h("span", attrs, h("span", {}, text),
       h("button", { type: "button", "aria-label": label, title: label, disabled: off, onclick: onRemove }, "✕"));
 
     const draw = () => {
+      if (renderReview) renderReview();
       for (const kind of Object.keys(KINDS)) {
         const k = KINDS[kind];
         const change = form[kind];
@@ -155,8 +157,78 @@ profileStep("offlimits", {
       ["A clean line", "Cut boot time from 42 s to 9 s across the fleet."],
     ];
 
+    // Lines under Unsupported that no pattern blocks, most raised in your applications' notes first. Each is blocked as
+    // worded, which adds a pattern on Save, or whitelisted with a reason, which is kept here for reference and changes no
+    // file the fact check reads. Once each has been looked at, the section is done until a new line comes.
+    const unenforced = lists.unenforced || [];
+    if (!memo.review) memo.review = { ticked: [], reason: "" };
+    const picks = memo.review;
+    const reviewError = h("p", { class: "error", role: "alert" });
+    const reviewOf = async (body, button, said) => {
+      reviewError.textContent = "";
+      button.disabled = true;
+      try {
+        profileData = await api("/api/offlimits/review", body);
+        picks.ticked = [];
+        toast(said);
+        renderProfile();
+      } catch (err) {
+        reviewError.textContent = err.message;
+        button.disabled = false;
+      }
+    };
+    const reviewPanel = () => {
+      if (!unenforced.length) return null;
+      const waiting = unenforced.filter((row) => row.state === "open");
+      // A line queued to be blocked on Save needs no whitelisting too.
+      const unqueued = waiting.filter((row) => !form.nottrue.add.includes(row.line));
+      const done = unenforced.filter((row) => row.state === "whitelisted");
+      picks.ticked = picks.ticked.filter((line) => waiting.some((row) => row.line === line));
+      const mentions = (row) => pill(row.mentions >= 3 ? "warn" : "", row.mentions ? profileCount(row.mentions, "application") : "not in any notes");
+      const reason = h("input", { type: "text", value: picks.reason, disabled: off, maxlength: 300,
+        placeholder: "Why, such as: drafts read it from facts.md, and it's too vague for a pattern", "aria-label": "Why you're whitelisting them" });
+      const whitelistTicked = h("button", { class: "btn small", type: "button", disabled: off || !picks.ticked.length }, `Whitelist ticked (${picks.ticked.length})`);
+      reason.addEventListener("input", () => { picks.reason = reason.value; });
+      whitelistTicked.addEventListener("click", (e) => reviewOf({ action: "whitelist", lines: picks.ticked, reason: picks.reason }, e.currentTarget,
+        `Whitelisted ${profileCount(picks.ticked.length, "line")}. Your reason is kept with each.`));
+      const rows = waiting.map((row) => {
+        const box = h("input", { type: "checkbox", checked: picks.ticked.includes(row.line), disabled: off, "aria-label": `Tick ${row.line}` });
+        box.addEventListener("change", () => {
+          picks.ticked = box.checked ? [...picks.ticked, row.line] : picks.ticked.filter((line) => line !== row.line);
+          whitelistTicked.disabled = off || !picks.ticked.length;
+          whitelistTicked.textContent = `Whitelist ticked (${picks.ticked.length})`;
+        });
+        const adding = form.nottrue.add.includes(row.line);
+        return h("li", { class: "row" }, box, h("span", {}, row.line), " ", mentions(row), h("span", { class: "spacer" }),
+          h("button", { class: "btn small", type: "button", disabled: off || adding, title: "Adds a pattern for these words when you save",
+            onclick: () => { form.nottrue.add.push(row.line); draw(); changed(true); } }, adding ? "Blocked on save" : "Block as worded"));
+      });
+      return h("section", { class: "panel stack", "aria-label": "Not blocked by a pattern" },
+        h("div", { class: "row" }, h("h3", { class: "profile-sub" }, "Not blocked by a pattern"), h("span", { class: "spacer" }),
+          waiting.length ? pill("warn", `${waiting.length} to review`) : pill("good", "reviewed")),
+        h("small", { class: "muted" }, "Lines under Haven't done that the fact check can't catch, since no pattern matches them. Drafts are still told "
+          + "not to claim them. Most raised in your applications' notes first. A reason you give goes into facts.md under the line, as a note the "
+          + "drafter reads, and your unsent drafts written without it are flagged for rework."),
+        waiting.length ? h("ul", { class: "stack" }, rows) : h("p", { class: "muted" }, "Every line has been looked at. A new one will be asked about here."),
+        waiting.length ? h("div", { class: "stack" }, profileField("Reason, kept with each line you whitelist", reason),
+          h("div", { class: "row" }, whitelistTicked,
+            h("button", { class: "btn small", type: "button", disabled: off || !unqueued.length, onclick: (e) => reviewOf({ action: "whitelist", lines: unqueued.map((row) => row.line), reason: picks.reason },
+              e.currentTarget, `Whitelisted ${profileCount(unqueued.length, "line")}. Your reason is kept with each.`) },
+            !unqueued.length ? "All queued to block" : unqueued.length < waiting.length ? `Whitelist the other ${unqueued.length}` : `Whitelist all ${waiting.length}`))) : null,
+        reviewError,
+        done.length ? h("details", {}, h("summary", {}, `Whitelisted (${done.length})`),
+          h("ul", { class: "stack" }, done.map((row) => h("li", {}, h("b", {}, row.line), " ", mentions(row),
+            h("span", { class: "muted" }, ` · ${String(row.at || "").slice(0, 10)}: ${row.reason}`), " ",
+            h("button", { class: "btn small", type: "button", disabled: off, onclick: (e) => reviewOf({ action: "forget", line: row.line }, e.currentTarget,
+              "It'll be asked about again.") }, "Ask again"))))) : null);
+    };
+    const reviewBox = h("div");
+    renderReview = () => fill(reviewBox, reviewPanel());
+    renderReview();
+
     const main = h("div", { class: "stack profile-form" },
       byName,
+      reviewBox,
       h("div", { class: "profile-pair" }, panel("never"), panel("nottrue")),
       h("small", { class: "muted" }, data.setting_up
         ? "Blocking takes effect when you save. Your workspace is new, so taking something off needs no code yet. Once setup is done, it asks for one from this computer, because it lets drafts say more."

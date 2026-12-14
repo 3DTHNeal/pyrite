@@ -6,7 +6,7 @@ from typing import Any
 from assay import factbank
 from assay.names import term_pattern
 
-from .. import checks, factsdoc, profile, tomledit
+from .. import checks, factsdoc, profile, store, tomledit, unenforced
 from ..steps import Draft, Plan, _list, _one_line, _pattern, _reader, _section_end, drafter, view_part
 
 DO_NOT_USE_TITLE = "Do not use"
@@ -126,4 +126,5 @@ def _offlimits_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any
             "items": [{"line": item.line, "text": item.text} for item in doc.items(section)] if section else [],
             "patterns": list(guard.get(key, [])),
         }
-    return {"off_limits_lists": {**lists, "by_name": _by_name(cfg, _reader(texts))}}
+    return {"off_limits_lists": {**lists, "by_name": _by_name(cfg, _reader(texts)),
+                                 "unenforced": unenforced.review(store.ROOT, cfg)}}

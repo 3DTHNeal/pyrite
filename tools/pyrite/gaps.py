@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import factsdoc, forms, settings, store
+from . import factsdoc, forms, reviewnotes, settings, store
 
 NOTES = "notes.md"
 # The numbered list under this heading is what's read. The fit table's Gap rows repeat it, so they aren't.
@@ -413,7 +413,7 @@ def _phrase(row: dict[str, Any]) -> str:
         return f"you've done it, and added “{row['lines'][0]}” to your facts" if row.get("lines") else "you've done it"
     if row["answer"] == "no":
         return "you haven't done it, so it's under Unsupported now"
-    return "it doesn't apply"
+    return f"you whitelisted it: {row['reason']}" if row.get("reason") else "it doesn't apply"
 
 
 def record(conn, found: dict[str, Any], wanted: object, before: str, after: str) -> list[dict[str, Any]]:
@@ -442,32 +442,93 @@ def record(conn, found: dict[str, Any], wanted: object, before: str, after: str)
     return [{**row, "flagged": flag(conn, find(found, row["id"]), row)} for row in kept]
 
 
-def _remember(rows: list[dict[str, Any]], match: dict[str, Any], answer: str, lines: list[str]) -> dict[str, Any]:
+def _remember(rows: list[dict[str, Any]], match: dict[str, Any], answer: str, lines: list[str],
+              reason: str = "") -> dict[str, Any]:
     keys = [sorted(tokens(m["name"])) for m in match["members"]]
     row = {"id": match["id"], "label": match["label"], "answer": answer, "at": store.now(), "lines": lines,
            "keys": [list(key) for key in dict.fromkeys(tuple(key) for key in keys if key)]}
+    if reason:
+        row["reason"] = reason
     rows[:] = [r for r in rows if r.get("id") != match["id"]] + [row]
     return row
 
 
-def dismiss(found: dict[str, Any], gap_id: str) -> dict[str, Any]:
-    """Stop asking about a gap that isn't a fact to settle, such as whether to travel. No file changes."""
+def _reason(value: object) -> str:
+    """Why a gap is whitelisted, as one line. A whitelisting is kept for reference, so it has to say why."""
+    text = forms.one_line(value if isinstance(value, str) else "", "The reason")
+    if not text:
+        raise ValueError("Say why, in a few words: the reason is kept with the whitelisted gap for reference.")
+    if len(text) > MAX_TEXT:
+        raise ValueError(f"The reason is over {MAX_TEXT} characters. Keep it to a line.")
+    return text
+
+
+def _write_facts(change, reason: str) -> None:
+    """Rewrite facts.md with `change` applied, kept in History under Gaps to answer, when it changes anything."""
+    from . import profile  # Here, since profile reads this module for the Profile tab.
+
+    before = profile.read("facts")
+    after = change(before)
+    if after != before:
+        # Based on the text read here, so a save made in between is refused rather than overwritten.
+        profile.write({"facts": after}, {"facts": profile.version(before)}, reason, "gaps")
+
+
+def dismiss(found: dict[str, Any], gap_id: str, reason: object = None, conn=None) -> dict[str, Any]:
+    """Whitelist a gap: stop asking about it, and keep it, with why, among the reviewed ones. It may be a decision
+    rather than a fact, such as whether to travel, or one you've thought about and are leaving as a gap. The reason is
+    evidence about you, so it goes into facts.md as a note under Unsupported that the drafter reads and the fact check
+    reads past (reviewnotes). With `conn`, the unsent drafts that list the gap are flagged for rework, since they were
+    written without it. A requirement new to the notes is still asked."""
+    return dismiss_all(found, reason, [gap_id], conn, only_asked=False)[0]
+
+
+def dismiss_all(found: dict[str, Any], reason: object, ids: object, conn=None, only_asked: bool = True) -> list[dict[str, Any]]:
+    """Whitelist the gaps named, with one reason, so a round you've been through stops asking until a gap new to the
+    notes comes up. `ids` is what the page showed: each must still be a question, so one answered since, or one the page
+    never showed, means it's out of date. A gap raised by one application isn't asked, so whitelisting every question
+    leaves those as they are."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
+    why = _reason(reason)
+    wanted = list(dict.fromkeys(str(i) for i in ids)) if isinstance(ids, list) else []
+    if not wanted:
+        raise ValueError("Choose the gaps to whitelist.")
+    if only_asked:
+        asked = {g["id"]: g for g in questions(found)}
+        if any(gap_id not in asked for gap_id in wanted):
+            raise ValueError("The questions have changed since the page read them. Reload and try again.")
+        matches = [asked[gap_id] for gap_id in wanted]
+    else:
+        matches = [find(found, gap_id) for gap_id in wanted]
+
+    def noted(facts: str) -> str:
+        for match in matches:
+            facts = reviewnotes.with_gap_note(facts, match["label"], why)
+        return facts
+    _write_facts(noted, f"Gaps to answer: whitelisted {matches[0]['label'] if len(matches) == 1 else f'{len(matches)} gaps'}")
     rows = answers()
-    row = _remember(rows, find(found, gap_id), "dismissed", [])
+    kept = [_remember(rows, match, "dismissed", [], why) for match in matches]
     _save_answers(rows)
-    return row
+    if conn is not None:
+        for match, row in zip(matches, kept, strict=True):
+            flag(conn, match, row)
+    return kept
 
 
 def forget(gap_id: str) -> bool:
-    """Ask about a gap again. The fact bank is left as it is: a line an answer added stays until you change it."""
+    """Ask about a gap again. A whitelisting's reason comes out of facts.md; a line a yes or no added stays until you
+    change it."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
     rows = answers()
     left = [row for row in rows if row.get("id") != gap_id]
     if len(left) == len(rows):
         return False
+    for row in rows:
+        if row.get("id") == gap_id and row.get("answer") == "dismissed" and row.get("reason"):
+            label = str(row.get("label") or "")
+            _write_facts(lambda facts, label=label: reviewnotes.without_gap_note(facts, label), f"Gaps to answer: asked about {label} again")
     _save_answers(left)
     return True
 

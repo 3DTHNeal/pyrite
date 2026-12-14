@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import backup, blocked, coverage, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, util, workspace
+from . import backup, blocked, coverage, dealbreakers, doctor, factsdoc, gaps, schedule, score, settings, store, unenforced, util, workspace
 
 # What may be written, by key. The paths are fixed here and never come from a request.
 FILES = {
@@ -276,6 +276,9 @@ def _questions(found: dict[str, Any]) -> str:
     asked = gaps.questions(found)
     if asked:
         return f"{util.plural(len(asked), 'question')} from {util.plural(found['applications'], 'application')}"
+    whitelisted = sum(1 for g in found["groups"] if g["state"] == "answered" and g["answer"].get("answer") == "dismissed")
+    if whitelisted:
+        return f"Reviewed: {whitelisted} whitelisted, nothing new"
     return "Nothing keeps coming up" if found["applications"] else "No applications yet"
 
 
@@ -354,7 +357,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "history": (bool(employers), f"{util.plural(roles, 'role')} at {util.plural(len(employers), 'employer')}" if employers
                     else "No employers yet"),
         "achievements": (facts > 0, f"{util.plural(facts, 'fact')} in {util.plural(themes, 'section')}" if facts else "No facts yet"),
-        "offlimits": (bool(never or not_done), f"{never} never mentioned, {not_done} not done"),
+        "offlimits": (bool(never or not_done), f"{never} never mentioned, {not_done} not done" + _reviewed(cfg)),
         "skills": (terms > 0, f"{util.plural(terms, 'approved term')}" if terms else "No approved terms"),
         "import_facts": (True, "From resumes and letters you have"),
         "interview": (True, "A few questions about one role"),
@@ -371,6 +374,12 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "schedule": _schedule_summary(cfg),
         "workspace": _workspace_summary(),
     }
+
+
+def _reviewed(cfg: dict[str, Any]) -> str:
+    """How many of the lines no pattern blocks you've whitelisted, for Off limits' summary, or nothing with none."""
+    done = unenforced.reviewed_count(cfg, store.ROOT)
+    return f", {done} reviewed" if done else ""
 
 
 def _blocked_summary(cfg: dict[str, Any]) -> tuple[bool, str]:

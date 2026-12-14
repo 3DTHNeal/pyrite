@@ -592,6 +592,10 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             conn.execute("DELETE FROM rejected")
         _places_measured(conn, unmeasured, started)
         read_again = _let_in_again(conn, cfg)
+        boards = _watchlist(cfg)
+        if only:
+            boards = [item for item in boards if only.lower() in f"{item[0]}:{item[1]}".lower()]
+        untitled = _read_untitled_again(conn, {f"{kind}:{ident}" for kind, ident, _ in boards})
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
         rescored = rescore_if_outdated(conn, cfg)
@@ -614,9 +618,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
         ):
             open_ids.setdefault(row["source_key"], []).append(row["source_id"])
 
-        items = _watchlist(cfg)
-        if only:
-            items = [item for item in items if only.lower() in f"{item[0]}:{item[1]}".lower()]
+        items = boards
 
         deadline = time.monotonic() + max_minutes * 60
         stats = {"partial": bool(only), "sources": len(items), "failed": 0, "postings": 0, "new": 0,
@@ -668,6 +670,10 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             raise
         pool.shutdown()
         _take_in_deferred(conn, pan, items, cfg, stats, started)
+        # Only the ones a board still lists were read again. The rest are gone from the boards, so there was nothing to read.
+        reread = sum(len(untitled.get(result["source_key"], set()) & set(result["seen"])) for result in saved)
+        if reread:
+            stats["read_untitled"] = reread
 
         # Only once every board is saved, so a job one board dropped but another still lists stays as it is.
         for result in saved:
@@ -710,7 +716,7 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     left out for what only the whole posting says, such as its industry, so it stays left out. Where those settings
     aren't known, as in a workspace from before they were kept, or were judged while the Census list was missing, each
     one the settings now let past is read again, once. A posting left out before Pyrite kept its title and place can't
-    be judged, so it stays left out.
+    be judged from what's kept, so _read_untitled_again has the pan read it again instead.
 
     A score comes from the whole posting, which isn't kept, so one left out for its score is read again whenever its
     title and place still pass and the change could raise a score: anything that scores it, or a lower `min_score`.
@@ -741,6 +747,21 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
     set_meta(conn, LEFT_OUT_SETTINGS, used)
     return len(gone)
+
+
+def _read_untitled_again(conn, boards: set[str]) -> dict[str, set[str]]:
+    """Forget each posting on these boards left out for its title or place before Pyrite kept those, so this pan reads
+    it again, once, as a new one. Returns them by board. Nothing kept says what it was, so no setting could ever let it
+    back in: a filter widened since would pass over it for good. This read keeps its title and place, so from here on
+    it's judged as the rest. Judging a title and place again costs nothing more than reading the board. One left out for
+    its score would have its whole posting fetched again, so those stay as they are."""
+    found: dict[str, set[str]] = {}
+    for row in conn.execute("SELECT source_key, source_id FROM rejected WHERE title IS NULL AND reason IN ('title', 'location')"):
+        if row["source_key"] in boards:
+            found.setdefault(row["source_key"], set()).add(row["source_id"])
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?",
+                     [(board, source_id) for board, ids in found.items() for source_id in ids])
+    return found
 
 
 def _score_may_rise(had: str | None, used: str) -> bool:

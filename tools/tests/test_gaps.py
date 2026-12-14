@@ -14,6 +14,7 @@ from pathlib import Path
 
 import support  # Points Pyrite at a throwaway workspace before it loads.
 
+from assay import factbank
 from pyrite import cli, confirm, factsdoc, gaps, profile, server, steps, store
 
 ACME = "applications/2026-11-acme-robotics-principal-robotics-software-engineer"
@@ -40,6 +41,11 @@ NOTES = """# Initech Controls: Firmware Engineering Manager
 1. **Not a gap.** This list isn't read.
 """
 
+
+
+def visible(facts: str) -> list[str]:
+    """facts.md as the fact check reads it: without comments, each line trimmed, blank ones dropped."""
+    return [line.strip() for line in factbank.uncommented(facts).splitlines() if line.strip()]
 
 class Reading(unittest.TestCase):
     def test_the_numbered_list_under_the_gaps_heading_is_read(self):
@@ -260,18 +266,72 @@ class Answering(Workspace):
         os.utime(resume, (later, later))
         self.assertFalse([o for o in server.build_state(self.conn, support.CFG)["orders"] if o["kind"] == "Rework"])
 
-    def test_dismissing_and_asking_again_change_no_file(self):
+    def test_dismissing_and_asking_again_change_nothing_the_fact_check_reads(self):
         before = self.facts()
-        page = server._gap_question({"action": "dismiss", "id": "team-size"})
-        self.assertEqual(self.facts(), before)
+        page = server._gap_question({"action": "dismiss", "id": "team-size", "reason": "Not a fact to settle."})
+        self.assertEqual(visible(self.facts()), visible(before))
         self.assertEqual([g["id"] for g in gaps.questions(page["gaps"])], ["rust"])
-        self.assertEqual(self.events(), [])
         page = server._gap_question({"action": "forget", "id": "team-size"})
+        self.assertEqual(self.facts(), before)
         self.assertEqual([g["id"] for g in gaps.questions(page["gaps"])], ["rust", "team-size"])
         with self.assertRaisesRegex(ValueError, "wasn't answered"):
             server._gap_question({"action": "forget", "id": "team-size"})
         with self.assertRaisesRegex(ValueError, "dismiss"):
             server._gap_question({"action": "delete", "id": "team-size"})
+
+    def test_whitelisting_needs_a_reason_and_keeps_it(self):
+        for reason in ("", "  ", None):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "reason"):
+                server._gap_question({"action": "dismiss", "id": "rust", "reason": reason})
+        self.assertEqual(gaps.answers(), [])
+        before = self.facts()
+        page = server._gap_question({"action": "dismiss", "id": "rust", "reason": "Rust isn't the job; C is."})
+        rust = next(g for g in page["gaps"]["groups"] if g["id"] == "rust")
+        self.assertEqual(rust["state"], "answered")
+        self.assertEqual(rust["answer"]["answer"], "dismissed")
+        self.assertEqual(rust["answer"]["reason"], "Rust isn't the job; C is.")
+        # The reason is evidence the drafter reads: a note under Unsupported, which the fact check reads past.
+        self.assertRegex(self.facts(), r"<!-- Reviewed gap “Rust”, \d{4}-\d{2}-\d{2}: Rust isn't the job; C is\. -->")
+        self.assertEqual(visible(self.facts()), visible(before))
+        # And the unsent draft that lists the gap was written without it, so it's flagged for rework.
+        flagged = self.events()
+        self.assertEqual([job for job, _ in flagged], [self.globex])
+        self.assertIn("Rust isn't the job; C is.", flagged[0][1])
+        server._gap_question({"action": "forget", "id": "rust"})
+        self.assertEqual(self.facts(), before)
+
+    def test_whitelisting_the_rest_reviews_the_round_until_a_new_gap_comes(self):
+        before = self.facts()
+        self.assertEqual(next(s for s in profile.view()["steps"] if s["id"] == "gaps")["status"], "attention")
+        with self.assertRaisesRegex(ValueError, "reason"):
+            server._gap_question({"action": "dismiss_all", "ids": ["rust", "team-size"], "reason": ""})
+        # Only what the page showed: a question it didn't, or one answered since, means it's out of date.
+        for ids in (["rust", "travel"], ["nope"], [], None):
+            with self.subTest(ids=ids), self.assertRaisesRegex(ValueError, "Reload|Choose"):
+                server._gap_question({"action": "dismiss_all", "ids": ids, "reason": "Reviewed."})
+        page = server._gap_question({"action": "dismiss_all", "ids": ["rust", "team-size"], "reason": "Reviewed the first round."})
+        self.assertEqual(visible(self.facts()), visible(before))
+        self.assertEqual(gaps.questions(page["gaps"]), [])
+        # Only the questions are whitelisted: a gap raised once was never asked, so it isn't.
+        rows = {r["id"]: r for r in gaps.answers()}
+        self.assertEqual(set(rows), {"rust", "team-size"})
+        self.assertEqual({r["reason"] for r in rows.values()}, {"Reviewed the first round."})
+        view = profile.view()
+        section = next(s for s in view["steps"] if s["id"] == "gaps")
+        self.assertEqual(section["status"], "set")
+        self.assertEqual(section["summary"], "Reviewed: 2 whitelisted, nothing new")
+        self.assertFalse(any(n["step"] == "gaps" for n in view["needs"]))
+        # A requirement that's new to the notes is asked, alone, and the section wants you again.
+        fourth = self.root / "applications" / "2026-12-hooli-firmware-lead"
+        fifth = self.root / "applications" / "2026-12-umbrella-firmware-lead"
+        for folder in (fourth, fifth):
+            folder.mkdir()
+            (folder / "notes.md").write_text("# X: Y\n\n## Gaps to prepare for\n\n1. **Hands-on Zephyr RTOS.** Nothing on record.\n",
+                                             encoding="utf-8")
+        found = gaps.view(self.conn)
+        self.assertEqual([g["label"] for g in gaps.questions(found)], ["Hands-on Zephyr RTOS"])
+        self.assertEqual(next(s for s in profile.view()["steps"] if s["id"] == "gaps")["status"], "attention")
+        self.assertEqual(self.facts().count("<!-- Reviewed gap"), 2)
 
     def test_a_new_wording_of_an_answered_gap_counts_as_answered(self):
         self.save({"id": "rust", "answer": "no"})
@@ -334,7 +394,9 @@ class Command(Workspace):
         self.assertEqual({r["id"]: r["answer"] for r in gaps.answers()}, {"rust": "yes", "team-size": "no"})
         self.assertIn("Choose the section", self.run_cli("answer", "travel", "--yes", "Travelled a lot"))
         self.assertIn("Answer with --yes", self.run_cli("answer", "travel"))
-        self.assertIn("Stopped asking", self.run_cli("answer", "travel", "--dismiss"))
+        self.assertIn("--reason", self.run_cli("answer", "travel", "--dismiss"))
+        self.assertIn("Whitelisted", self.run_cli("answer", "travel", "--dismiss", "--reason", "A choice, not a fact."))
+        self.assertEqual({r["id"]: r.get("reason") for r in gaps.answers()}["travel"], "A choice, not a fact.")
         self.assertIn("will be asked again", self.run_cli("forget", "travel"))
         self.assertIn("No gap called", self.run_cli("answer", "nope", "--no"))
 
@@ -342,7 +404,7 @@ class Command(Workspace):
         with mock.patch.object(store, "IS_EXAMPLE", True):
             self.assertIn("fictional example", self.run_cli("answer", "rust", "--no"))
             with self.assertRaisesRegex(ValueError, "demo"):
-                server._gap_question({"action": "dismiss", "id": "rust"})
+                server._gap_question({"action": "dismiss", "id": "rust", "reason": "Because."})
 
 
 class Untouched(unittest.TestCase):

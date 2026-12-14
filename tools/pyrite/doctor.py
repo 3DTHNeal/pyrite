@@ -19,8 +19,8 @@ from typing import Any
 
 from assay.factbank import uncommented
 
-from . import discover, factsdoc, inbox, mail, nearby, score, util
-from .checks import listed_terms, signature, signs_as, unenforced_claims
+from . import discover, factsdoc, inbox, mail, nearby, score, unenforced, util
+from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
 from .store import DB_PATH, EXAMPLE_ROOT, IS_EXAMPLE, backspaced, command_line
@@ -432,11 +432,12 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Lines under "Unsupported" that no pattern under [guard] unsupported matches. The assay blocks an unsupported
-    claim by pattern, so a draft can make these and pass."""
+    """Lines under "Unsupported" that no pattern under [guard] unsupported matches and you haven't whitelisted on Off
+    limits. The assay blocks an unsupported claim by pattern, so a draft can make these and pass. Once you've looked at
+    a line, blocking it or whitelisting it with a reason, it isn't asked about again."""
     if "profile/facts.md" in still_example(root):
         return []
-    loose = unenforced_claims(cfg, lambda rel: _text(root / rel) or "")
+    loose = unenforced.open_lines(cfg, root, lambda rel: _text(root / rel) or "")
     if not loose:
         return []
     lines = [line if len(line) <= 70 else line[:67].rstrip() + "..." for line, _rel in loose]
@@ -446,7 +447,12 @@ def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                      f"under [guard] unsupported matches, so a draft can make {'it' if one else 'them'} and pass the assay: "
                      f"{'; '.join(f'“{line}”' for line in lines[:3])}{more}.",
              "fix": "For each, add a pattern to unsupported under [guard] in profile/search.toml that matches how a draft "
-                    "would word the claim, such as 'safety[- ]certifi\\w+' for a safety certification.",
+                    "would word the claim, such as 'safety[- ]certifi\\w+' for a safety certification, or whitelist it with "
+                    "a reason on the dashboard's Profile tab, under Off limits.",
+             "title": f"{util.plural(len(lines), 'line')} under Unsupported {'has' if one else 'have'} no pattern blocking "
+                      f"{'it' if one else 'them'} and {'is' if one else 'are'} waiting for your review.",
+             "detail": "Block each with a pattern, or whitelist it with a reason. A whitelisted line stays under "
+                       "Unsupported for the drafter, and only a new line asks again.",
              "step": "offlimits"}]
 
 
