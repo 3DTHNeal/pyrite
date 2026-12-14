@@ -8,8 +8,12 @@
 
 - A title claimed after a denial is checked in more of the ways a sentence says so: after "always", "only ever" or "nothing but", a comma or a full stop, as in "Never a manager, always a director", "I was never a manager, only ever a director", "I have been nothing but a director", "Not a manager, a director" and "Not a manager. A director."; in "Less a manager than a director" and "I was more of a director than a manager"; and in a denial that says you held it at another time, as in "I wasn't always a director", "I wasn't a director initially", "I was not yet a director in 2020", "I haven't been a director for long" and "I haven't stopped being a director". A word for when or how a title was held no longer hides it, so "I was always a director", "I was once a director" and "I was briefly a director" are checked too.
 
+- A job of another field written in lowercase is checked where the line says you're what it names: "As an anaesthetist, I ...", "I am an optometrist", "I'm an epidemiologist by training", "I was a phlebotomist", "I spent six years as a radiographer" and "My years as a sonographer taught me patience". Doctor, GP, registrar, veterinarian, firefighter, detective, "army captain" and "physician associate" are titles too, and so is a job alone before "experience", as in "My matron experience" and "years of matron experience".
+
 ### Fixed
 
 - "I have never been a people manager, and I have never been a director", "never a manager, a director or a VP" and "No, I wasn't a director" read as denials of each title they name, where they blocked.
+
+- A family member's job is theirs, so "My father was a surgeon" and "My mother worked as a pharmacist" pass, and so do a tool or library whose name looks like a job, as in "I integrated Cartographer" and "tasks in Todoist", "a large teacher model", "a VPS", "a scientist at heart" and "I was a panelist at the robotics summit".
 
 - A draft line that's one long run of capitalized words is checked in seconds again, where one of 208,000 characters took nearly half a minute.

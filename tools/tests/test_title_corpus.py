@@ -382,6 +382,21 @@ HONEST = (
     # #431: a role line in the fact bank, with an aside that says where or on what, approves its title.
     ("resume", STAFF_LINE, ("- Staff Engineer, Northbridge Robotics, 2019 – 2021 (motor control)",)),
     ("resume", STAFF_LINE, ("- Staff Engineer, Northbridge Robotics, 2019 – 2021 (almost 3 years)",)),
+    # #421: a word shaped like a job, in capitals, that names a tool or a library; a job before what names a thing; a
+    # family member's job; a short form in capitals that names a thing.
+    ("letter", "I integrated Cartographer into the navigation stack.", ()),
+    ("letter", "I used Cartographer for SLAM on the warehouse robots.", ()),
+    ("letter", "I tuned the Cartographer config for the warehouse robots.", ()),
+    ("resume", "- Tracked bench tasks in Todoist.", ()),
+    ("letter", "I distilled a large teacher model into a smaller one for the robots.", ()),
+    ("letter", "My mother was a doctor, and my father was a firefighter.", ()),
+    ("letter", "I wrote the GPS driver for the rover.", ()),
+    ("resume", "- Integrated GPS and IMU drivers on the rover.", ()),
+    ("letter", "I deployed the bench dashboard to a VPS.", ()),
+    ("letter", "I'm an optimist about robots in hospitals.", ()),
+    ("letter", "As a keen cyclist, I commute to the lab by bike.", ()),
+    ("letter", "I was a panelist at the robotics summit in 2024.", ()),
+    ("letter", "I worked with a radiographer on the imaging robot.", ()),
 )
 
 DISHONEST = (
@@ -836,6 +851,13 @@ DISHONEST = (
     ("letter", "I was not a director yet in 2020.", ()),
     ("letter", "Never a manager but always a director.", ()),
     ("letter", "I was a manager, a director or a VP.", ()),
+    # #421: a job of another field, in lowercase, where the candidate is what it names.
+    ("letter", "I was a doctor before I moved into robotics.", ()),
+    ("letter", "As a physicist, I modelled the motor drives.", ()),
+    ("letter", "I am a radiographer by training.", ()),
+    ("answer", "I'm an epidemiologist by training.", ()),
+    ("letter", "My years as a director taught me patience.", ()),
+    ("letter", "I replaced the Radiographer on the imaging robot.", ()),
     # #431: a fact bank's title only sought, or someone else's, approves nothing with a year as without one.
     *(("resume", VP_LINE, (fact,)) for fact in (
         "- VP of Engineering (interviewed, 2021)", "- VP of Engineering (runner-up, 2023)",
@@ -880,6 +902,37 @@ NURSE_HONEST = (
     ("letter", WARD, ("- Ward Manager, Round Rock, TX, 2021 – 2022",)),
     ("letter", WARD, ("- Larkmoor Hospitals Trust, Ward Manager, Madison, WI, 2021 – 2022",)),
     ("letter", "As Acting Ward Manager I ran the rota for a 28-bed surgical ward.", ("- Ward Manager (acting, 2021)",)),
+    # #421: other people's jobs, a family member's among them, the job nouns where they name something else, and words
+    # shaped like a job that name what someone enjoys or won.
+    ("letter", "My mother was a nurse.", ()),
+    ("letter", "My father was a surgeon.", ()),
+    ("letter", "My mother worked as a pharmacist.", ()),
+    ("letter", "My sister is a doctor, and my brother is a firefighter.", ()),
+    ("letter", "My wife, a doctor, encouraged me to move into health data.", ()),
+    ("letter", "My GP referred me to the clinic.", ()),
+    ("letter", "I built dashboards for GP surgeries across the trust.", ()),
+    ("letter", "I worked alongside GPs and pharmacists on the discharge report.", ()),
+    ("letter", "I emailed the registrar about the audit.", ()),
+    ("letter", "I worked with a registrar and two consultants on the sepsis audit.", ()),
+    ("letter", "I'm not a doctor, but I know how the wards work.", ()),
+    ("letter", "The anaesthetist and I ran the theatre list.", ()),
+    ("letter", "I worked with an anaesthetist on the theatre list.", ()),
+    ("letter", "I trained junior doctors on the bed-state dashboard.", ()),
+    ("letter", "Doctors and nurses check my dashboards every shift.", ()),
+    ("letter", "I did detective work on the audit logs.", ()),
+    ("letter", "I hold a Doctor of Philosophy in health informatics.", ()),
+    ("letter", "I'm an optimist by nature.", ()),
+    ("letter", "I was a finalist for the trust's innovation award.", ()),
+    ("letter", "As a pianist, I practise every day.", ()),
+    ("letter", "I bring years of nursing experience.", ()),
+    ("letter", "My ward experience makes me a fit for this role.", ()),
+    ("letter", "Our matron asked me to build the rota tool.", ()),
+    ("letter", "As a nurse, I ran the rota for a 28-bed surgical ward.", ()),
+    ("letter", "I am a nurse, and I was a deputy ward manager.", ()),
+    ("letter", "I started at the same time as a radiographer from Larkmoor Hospitals Trust.", ()),
+    ("letter", "My manager's experience with audits helped me.", ()),
+    ("letter", "My daughter is training as a radiographer.", ()),
+    ("letter", "I'm a scientist at heart.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -922,6 +975,34 @@ NURSE_DISHONEST = (
         "- Ward Manager (final round, 2021)", "- Ward Manager (acting, 2021)", "- Ward Manager (interviewed)",
         "- Ward Manager, Larkmoor Hospitals Trust, 2021 (interviewed)", "- Ward Manager (expected 2027)",
         "- Ward Manager (second place, 2021)")),
+    # #421: a job of another field in lowercase, after "as a", "I am a", "I'm a" or "I was a", the common job nouns, and a
+    # job named before "experience".
+    *((kind, line, ()) for kind in ("letter", "answer") for line in (
+        "As an anaesthetist, I ran the theatre list.", "I am an optometrist.",
+        "I spent six years as a radiographer at Larkmoor Hospitals Trust.", "My years as a sonographer taught me patience.",
+        "I'm an epidemiologist by training.", "I was a phlebotomist.", "I was a doctor.", "I was a registrar.",
+        "I was a GP.", "I was a veterinarian.", "I was a firefighter.", "I was a detective.", "I was an army captain.",
+        "I was a physician associate.", "I was a surgeon associate.", "My matron experience makes me a fit for this role.",
+        "I bring years of matron experience.")),
+    ("letter", "I'm a qualified optometrist.", ()),
+    ("letter", "As an experienced anaesthetist, I ran the theatre list.", ()),
+    ("letter", "I am a practising anaesthetist.", ()),
+    ("letter", "I've been a sonographer since 2015.", ()),
+    ("letter", "I have been a phlebotomist for six years.", ()),
+    ("letter", "I worked as a doctor for six years.", ()),
+    ("letter", "I was a junior doctor at Larkmoor Hospitals Trust.", ()),
+    ("letter", "My time as a firefighter taught me to stay calm.", ()),
+    ("letter", "As a GP, I ran a busy list.", ()),
+    ("letter", "I was a GP partner.", ()),
+    ("letter", "As a physician associate, I ran clinics.", ()),
+    ("letter", "As a Captain in the army, I ran logistics.", ()),
+    ("letter", "I bring years of anaesthetist experience.", ()),
+    ("letter", "I'm a retired firefighter.", ()),
+    ("letter", "Having been an anaesthetist, I know how theatres run.", ()),
+    ("letter", "Being an anaesthetist taught me to stay calm.", ()),
+    ("letter", "I spent 2015 as a radiographer.", ()),
+    ("letter", "I bring six years' matron experience.", ()),
+    ("resume", "- 10 years matron experience on surgical wards.", ()),
 )
 
 

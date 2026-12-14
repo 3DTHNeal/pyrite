@@ -125,6 +125,8 @@ ROLE_NOUNS = {
     "teacher", "tutor", "educator", "librarian", "superintendent", "foreman", "surveyor", "secretary", "receptionist",
     "banker", "economist", "statistician", "journalist", "electrician", "plumber", "carpenter", "sergeant", "lieutenant",
     "colonel", "admiral", "corporal", "proprietor",
+    # And the common ones no ending marks as jobs (#421).
+    "doctor", "gp", "registrar", "veterinarian", "firefighter", "detective",
 }
 # Role nouns that head a title only after one of these words: "Board Member" and "Product Owner", not "team member" or
 # "code owner" (#386). So do the words that name a thing, or anyone at all, as often as a job: "Ward Sister", not "a
@@ -170,11 +172,14 @@ COMPOUND_ROLES = {
     "resident": {"medical", "surgical", "chief", "senior", "junior", "pediatric", "paediatric"},
     "instructor": {"flight", "clinical", "driving", "fitness", "lead", "senior", "adjunct", "course", "laboratory", "lab",
                    "technical", "certified"},
+    # "army captain", not the captain of a robotics team (#421).
+    "captain": {"army", "navy", "naval", "marine", "marines", "infantry", "artillery", "cavalry", "air", "group", "flight",
+                "airline", "sea", "ship", "boat", "fishing", "harbour", "harbor", "port", "river", "fire", "police"},
 }
 # Role nouns that head a title in capitals inside a sentence, or in a run of capitals, but not in lowercase and not
 # capitalized only because they open one: "a Member of Technical Staff", "Owner of Fernway Analytics", "I was Sister on
 # the ward", not "a member of the platform team" or "Owner of the billing pipeline." opening a resume's line (#403).
-CAPITAL_ROLES = {"owner", "member", "sister"}
+CAPITAL_ROLES = {"owner", "member", "sister", "captain"}
 # Role nouns of COMPOUND_ROLES that name a thing in lowercase more often than a job, even after the words that make them
 # one: "the capacity planner", "the machine operator interface", "a technical editor plugin", "served as incident
 # commander". They head a title in capitals, after a rank or where the words around say it's a job: "Capacity Planner",
@@ -195,6 +200,10 @@ NOT_AGENTS = {
     "hobbyist", "finalist", "semifinalist", "tourist", "cyclist", "motorist", "futurist", "extremist", "conformist",
     "nonconformist", "individualist", "traditionalist", "moralist", "alarmist", "opportunist", "egotist", "narcissist",
     "chauvinist", "separatist", "terrorist", "nudist",
+    # What someone plays, or was picked for or won, as a hobby or an honour: "As a pianist, I practise every day", "I was a
+    # panelist at the robotics summit" (#421).
+    "musician", "pianist", "guitarist", "violinist", "cellist", "bassist", "flautist", "harpist", "organist",
+    "percussionist", "vocalist", "soloist", "panelist", "panellist", "medalist", "medallist", "motorcyclist", "bicyclist",
 }
 # Ranks that open a title written in lowercase as readily as in capitals. "Lead" is one too, unless a verb: "to lead".
 RANKS = ("senior", "staff", "principal", "distinguished", "chief", "junior", "associate", "executive", "sr", "jr", "lead")
@@ -1183,7 +1192,10 @@ def _set_aside_title(text: str, title: str, kind: str) -> str:
 def _title_word(word: str) -> str:
     """One word of a title as compared: lowercase, without a possessive, a short form spelled out, a plural as its
     singular. "Engineers'", "Engineer's" and "engineer" are all "engineer"; "Sr" is "senior"."""
-    word = re.sub(r"^\W+|[^\w']+$", "", word.lower().replace("’", "'"))
+    written = re.sub(r"^\W+|[^\w']+$", "", word.replace("’", "'"))
+    word = written.lower()
+    if len(written) <= 4 and written.isalpha() and written.isupper() and written.endswith("S"):
+        return word  # "GPS" and "VPS" aren't "GPs" and "VPs" (#421).
     word = re.sub(r"'s$|'$", "", word)
     word = TITLE_ABBREVIATIONS.get(word, word)
     if word.endswith("s") and word[:-1] in ROLE_NOUNS:
@@ -1375,6 +1387,8 @@ COMPOUND_FOLLOWERS = {
     "interface", "interfaces", "hmi", "ui", "plugin", "plugins", "extension", "extensions", "system", "systems", "form",
     "forms", "rota", "rotas", "workbench", "workbenches", "checklist", "checklists", "template", "templates", "screen",
     "screens", "page", "pages", "widget", "widgets", "database", "databases", "queue", "queues", "bot", "bots",
+    # "a large teacher model" (#421).
+    "model", "models",
 }
 # Phrases a role noun heads that name no one's title: "the industry leader in warehouse robots" (#386).
 NOT_TITLES = {("industry", "lead"), ("market", "lead"), ("thought", "lead"), ("category", "lead"), ("world", "lead"),
@@ -1450,6 +1464,10 @@ def _leads_title(word: str) -> bool:
     return (len(bare) > 4 and bare.endswith(("ed", "ing"))) or bare in IRREGULAR_VERBS or bare in FINITE_VERBS
 
 
+# Words for a span of time, which no title holds.
+TIME_SPANS = {"year", "years", "month", "months", "week", "weeks", "day", "days", "decade", "decades"}
+
+
 def _modifier(raw: list[str], k: int) -> bool:
     """Whether the word at k can stand in a title before its role noun: "firmware" in "firmware director", but not
     "an", "former", "experienced", "led" or a number."""
@@ -1461,6 +1479,8 @@ def _modifier(raw: list[str], k: int) -> bool:
         return False  # "Lin's manager", "the team's director", "other teams' managers": whose it is, not a word of it.
     if bare in TITLE_STOPS | NUMBER_WORDS | QUANTITIES or _title_word(token) in TITLE_LEADS | OTHERS or bare in DESCRIPTORS:
         return False
+    if bare in TIME_SPANS:
+        return False  # "10 years VP of Engineering experience", "six years matron experience" (#421)
     if bare == "lead" and k and _bare(raw[k - 1]) in LEAD_AS_VERB:
         return False  # "would lead firmware engineer hiring"
     if bare in RANKS or bare in TITLE_PARTICIPLES:
@@ -1485,7 +1505,8 @@ def _single_title(raw: list[str], i: int) -> bool:
     if _plural(raw[i]) and SELF_AMONG.match(" ".join(raw[i + 1:i + 4])):
         return True  # "Directors such as myself", "the directors, myself included": the candidate among them (#397).
     opens = not i or bool(re.search(r"[.!?:;]$|^[-*•–—]$|^\d+[.)]$", raw[i - 1]))
-    if token[:1].isupper() and not opens:
+    named = _named_in_capitals(token)
+    if token[:1].isupper() and not opens and not named:
         return True
     if _title_word(token) in CAPITAL_ROLES:
         return False  # "Member of the platform team" opening a line (#403).
@@ -1506,8 +1527,9 @@ def _single_title(raw: list[str], i: int) -> bool:
                 owned = owned or _possessive(raw[k])
             elif _between(bare) and not _ends_phrase(raw[k - 1]):
                 pass
-            elif not (owned and (_describes(bare) or bare in QUANTITIES)) and bare not in DESCRIPTORS:
-                break  # Past "the robotics team's" and "both teams'" to the word before.
+            elif not (owned and (_describes(bare) or bare in QUANTITIES)) and bare not in DESCRIPTORS and (
+                    bare not in JOB_DESCRIBERS or bare == "former"):
+                break  # Past "the robotics team's", "both teams'" and "a practising" to the word before (#421).
             k -= 1
         cue = _bare(raw[k])
         # After "a" or "the" opening a sentence: "A director." after "Not a manager." (#419).
@@ -1539,12 +1561,31 @@ def _single_title(raw: list[str], i: int) -> bool:
                            or (cue in ("both", "all") and _bare(raw[k - 1]) in SINGLE_CUES)  # "we were both directors"
                            or (cue == "of" and _bare(raw[k - 1]) in DEGREES)
                            or (cue == "than" and any(_bare(word) == "less" for word in raw[max(k - 6, 0):k - 1])))
-        if not (cue in SINGLE_CUES or joined or instead or negated or moved or opened):
+        # One that may be a name is a title after a word claiming it, as a role noun in lowercase is, or after "the", "a" or
+        # a possessive: "replaced the Radiographer", "My GP", not "integrated Cartographer" or "in Todoist" (#421).
+        fronted = named and any(_bare(word) in DETERMINERS or _possessive(word) for word in raw[k:i])
+        if not (cue in SINGLE_CUES or joined or instead or negated or moved or opened or fronted):
             return False
+        # After "as" said of a job, or "being", what follows says what it did: "My years as a sonographer taught me
+        # patience", "Being a director taught me calm" (#421).
+        served = (cue == "as" and _job_as(raw, k)) or cue == "being"
     elif not token[:1].isupper():
         return False
+    else:
+        served = False
     word = _bare(following)
-    return not word or word in PREPOSITIONS | SINGLE_AFTER | HELD_AFTER_ALL or _dated(word)
+    if word in ("at", "by") and i + 2 < len(raw) and raw[i + 2][:1].islower() and _bare(raw[i + 2]) in ("heart", "nature"):
+        return False  # "a scientist at heart", "a strategist by nature": what someone is like (#421).
+    return not word or word in PREPOSITIONS | SINGLE_AFTER | HELD_AFTER_ALL or _dated(word) or (served and _verb_like(word))
+
+
+def _named_in_capitals(token: str) -> bool:
+    """Whether a role noun in capitals may be a name, or name a thing: a word only shaped like a job, as "Cartographer"
+    and "Todoist" are, or one in capitals throughout that isn't a short form for a title alone, as "GP" in "GP
+    surgeries" isn't (#421)."""
+    key = _title_word(token)
+    word = re.sub(r"^\W+|[^\w']+$", "", token)
+    return (_agent_noun(key) and key not in ROLE_NOUNS) or (len(word) > 1 and word.isupper() and key not in ACRONYM_TITLES)
 
 
 # Words for when or how a title was held, which may stand between it and what claims it: "was always a director", "was
@@ -1603,13 +1644,18 @@ def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], 
         if _title_word(token) == "principal" and i + 1 < count and not _ends_phrase(token) and _modifier(raw, i + 1):
             continue  # "senior principal firmware engineer" is headed by "engineer", "principal investigator" by none.
         begin = i
-        # A word that opens a bracket opens the title too: "data engineers (tech lead" is "tech lead" (#376).
-        while begin > 0 and i - begin < 5 and raw[begin][:1] not in OPENERS and _modifier(raw, begin - 1):
+        # A word that opens a bracket opens the title too: "data engineers (tech lead" is "tech lead" (#376). One that may
+        # be a name takes only a rank before it: "senior Radiographer", not "integrated Cartographer" (#421).
+        named = token[:1].isupper() and _named_in_capitals(token)
+        while begin > 0 and i - begin < 5 and raw[begin][:1] not in OPENERS and _modifier(raw, begin - 1) and not (
+                named and _bare(raw[begin - 1]) not in RANKS):
             begin -= 1
         end = i + 1
         if not _ends_phrase(token) and end < count:
             if LEVEL.fullmatch(raw[end]):
                 end += 1
+            elif _bare(raw[end]) == "associate" and not _plural(token):
+                end += 1  # "physician associate", "nurse associate" (#421)
             elif (begin == i and end + 1 < count and not _ends_phrase(raw[end])
                   and ((_bare(raw[end]) == "of" and _title_word(token) in OF_HEADS)
                        or (_bare(raw[end]) == "for" and _title_word(token) in FOR_HEADS))):
@@ -1619,9 +1665,11 @@ def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], 
                 if _bare(raw[k]) == "the" and not _ends_phrase(raw[k]) and k + 1 < count:
                     k += 1
                 m = k
-                # "For" a while is how long, not a field: "director for long", "director for three years" (#419).
+                # "For" a while is how long, not a field: "director for long", "director for three years" (#419). Nor
+                # is the experience a title gives: "10 years VP of Engineering experience" (#421).
                 while m < count and m - k < 4 and _complement(raw[m]) and not (
-                        _bare(raw[end]) == "for" and _bare(raw[m]) in HELD_AFTER_ALL | NUMBER_WORDS | QUANTITIES):
+                        _bare(raw[end]) == "for" and _bare(raw[m]) in HELD_AFTER_ALL | NUMBER_WORDS | QUANTITIES) and not (
+                        raw[m][:1].islower() and _bare(raw[m]) in ("experience", "background", "expertise", "tenure")):
                     m += 1
                     if _ends_phrase(raw[m - 1]) or _bare(raw[m - 1]).endswith("'s"):
                         break
@@ -1648,33 +1696,62 @@ def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], 
 def _job_cued(raw: list[str], i: int, begin: int | None = None) -> bool:
     """Whether the words around the one at i, in a title that starts at begin, say it's a job: "worked as a
     radiographer", "trained as a sonographer", "became a typist", "was a radiographer at Larkmoor Hospitals Trust",
-    "worked as a machine operator", not "as a keen pianist" or "am a pianist and a data analyst" (#403)."""
+    "worked as a machine operator", "My years as a sonographer", not "as a keen pianist" or "am a pianist and a data
+    analyst" (#403, #421)."""
     begin = i if begin is None else begin
     k = begin - 1
-    while k > 0 and begin - k <= 2 and _bare(raw[k]) in ("a", "an", "the") and not _ends_phrase(raw[k - 1]):
+    # Back past "a" or "the", a word for when, and what describes whoever holds it: "a qualified optometrist", "once an
+    # experienced anaesthetist" (#421).
+    while k > 0 and begin - k <= 4 and (_bare(raw[k]) in ("a", "an", "the") or _bare(raw[k]) in DESCRIPTORS | JOB_DESCRIBERS
+                                        or _between(_bare(raw[k]))) and not _ends_phrase(raw[k - 1]):
         k -= 1
     cue = _bare(raw[k]) if 0 <= k < begin else ""
-    # A title of two words, as "technical writer" is, is a job wherever the candidate is what it names: "As a technical
-    # writer, I ...", "I was a machine operator", "I'm a technical writer".
-    compound = begin < i and k < begin - 1
+    # A title, as "technical writer" or "anaesthetist" is, is a job wherever the candidate is what it names: "As a
+    # technical writer, I ...", "I was a machine operator", "I'm a technical writer", "As an anaesthetist, I ...", "I am
+    # an optometrist", "I'm an epidemiologist by training", "I have been a phlebotomist" (#421).
     opens = k == 0 or _ends_phrase(raw[k - 1]) or bool(re.fullmatch(r"[-*•–—]|\d+[.)]", raw[k - 1]))
-    if compound and (cue in ("i'm", "i've") or (cue == "as" and opens) or (
-            cue in ("was", "am", "been") and k > 0 and _bare(raw[k - 1]) in FIRST_PERSON)):
+    if k < begin - 1 and (cue in ("i'm", "i've", "being") or (cue == "as" and opens) or (
+            cue in ("was", "am", "been") and _said_of_self(raw, k))):
         return True
     if cue in ("was", "were", "am", "is", "been", "be") and k < begin - 1:
         if k > 0 and _bare(raw[k - 1]) in ("it", "this", "that", "which", "there"):
             return False  # "It was a capacity planner for the fleet": a thing.
         following = _bare(raw[i + 1]) if i + 1 < len(raw) and not _ends_phrase(raw[i]) else ""
         return following in ("at", "for", "with", "in", "on", "from", "until", "since", "between")
-    return cue in ("became", "become", "becoming") or (cue == "as" and k > 0 and _bare(raw[k - 1]) in JOB_AS)
+    return cue in ("became", "become", "becoming") or (cue == "as" and _job_as(raw, k))
 
 
-# Words before "as" that make what follows a job: "worked as", "trained as", "my role as".
+def _job_as(raw: list[str], k: int) -> bool:
+    """Whether the word before "as" at k makes what follows it a job: "worked as", "my years as", not "at the same time
+    as" or "as many years as" (#421)."""
+    before = _bare(raw[k - 1]) if k > 0 else ""
+    return (before in JOB_AS or _date_word(before)) and not (k > 1 and _bare(raw[k - 2]) in ("same", "as", "so", "many",
+                                                                                            "much"))
+
+
+def _said_of_self(raw: list[str], k: int) -> bool:
+    """Whether the word at k, as "was" or "been", is said of the candidate: "I was", "I have been", "I've also been"."""
+    m = k - 1
+    while m > 0 and k - m <= 3 and (_bare(raw[m]) in ("have", "had") or _between(_bare(raw[m]))) and not _ends_phrase(
+            raw[m - 1]):
+        m -= 1
+    return m >= 0 and _bare(raw[m]) in FIRST_PERSON | {"having"} and not _ends_phrase(raw[m])
+
+
+# Words before "as" that make what follows a job: "worked as", "trained as", "my role as", "my years as", "spent six
+# years as", "came in as" (#421).
 JOB_AS = {"worked", "working", "work", "works", "employed", "served", "serving", "hired", "trained", "training",
           "qualified", "qualifying", "job", "career", "role", "position", "post", "started", "began", "retrained",
           "practised", "practiced", "practising", "practicing", "registered", "licensed", "certified", "promoted",
           "appointed", "named", "moonlighted", "freelanced", "freelancing", "contracted", "temped", "acted", "acting",
-          "functioned", "functioning"}
+          "functioned", "functioning", "years", "year", "months", "decade", "decades", "days", "time", "stint", "spell",
+          "tenure", "experience", "background", "living", "joined", "rejoined", "returned", "stayed", "remained",
+          "continued", "doubled", "doubling", "in", "on", "back"}
+# Words before a job that describe whoever holds it as working in it: "a qualified optometrist", "a practising
+# anaesthetist", "a retired firefighter" (#421).
+JOB_DESCRIBERS = {"qualified", "registered", "licensed", "certified", "chartered", "accredited", "trained", "practising",
+                  "practicing", "professional", "retired", "former", "locum", "freelance", "trainee", "student",
+                  "apprentice"}
 
 
 # What a word that opens a bracket or a quote starts with.
@@ -1705,8 +1782,8 @@ def _spans(words: _Words) -> list[Span]:
         if not phrase:
             return
         key = _title_key(phrase.split())
-        if key[-2:] in NOT_TITLES:
-            return
+        if key[-2:] in NOT_TITLES or key[:2] == ("doctor", "of"):
+            return  # "the industry leader", and a degree: "a Doctor of Philosophy" (#421)
         found.setdefault((start, end), (phrase, key, start, end, _plural(parts[head])))
 
     covered: set[int] = set()
@@ -1924,6 +2001,9 @@ def _others(before: list[str], after: str = "", plural: bool = False, possessive
         # "the models that 35 finance analysts use", "the plan that the VP of Engineering approved": the subject of a
         # clause of its own, as a title opening the line is. Not "took the job that the VP of Engineering left" (#397).
         return _does_something(after, own, plural)
+    if prev == "as" and earlier and earlier[-1] in WORKED_AS:
+        # "My mother worked as a pharmacist": what someone else worked as (#421).
+        return _subject_else(earlier[:-1], tokens[:len(earlier) - 1], own) and not _self_after(after)
     if prev in CLAIM_CUES or prev in ("into", "former", "ex", "one", "among", "amongst", "joined"):
         # "An engineer I mentored became a test lead", "a junior engineer who is now a staff engineer", "Dana Lee
         # became the VP": what someone else became, with nothing after it that says the candidate did too (#397).
@@ -2088,6 +2168,10 @@ def _self_after(after: str) -> bool:
     return False
 
 
+# Verbs before "as" that say what someone worked as: "My mother worked as a pharmacist" (#421).
+WORKED_AS = {"worked", "works", "work", "working", "served", "serves", "serving", "trained", "trains", "training",
+             "qualified", "started", "began", "retrained", "practised", "practiced", "practises", "practices", "retired",
+             "moonlighted", "freelanced", "temped"}
 # Words that, with the candidate named in the same sentence, say a title was theirs too: "and I did too" (#397).
 SELF_TOO = {"too", "likewise", "also", "both", "well", "included", "including", "either"}
 # Words before "me" that say the title was the candidate's too: "after me", "earlier than me", "like me".
@@ -3230,7 +3314,12 @@ PEOPLE = {"report", "hire", "mentee", "teammate", "colleague", "peer", "member",
 # "My predecessor" isn't one: a predecessor's title is the one the candidate went on to hold.
 PERSON_NOUNS = PEOPLE | {"boss", "mentor", "sponsor", "colleague", "coworker", "peer", "client", "customer", "friend",
                          "teammate", "counterpart", "champion", "advocate", "reference", "referee", "contact", "coach",
-                         "advisor", "adviser", "supervisor", "partner", "founder", "investor", "manager", "lead"}
+                         "advisor", "adviser", "supervisor", "partner", "founder", "investor", "manager", "lead",
+                         # Family and the people at home: "My father was a surgeon" (#421).
+                         "mother", "father", "mom", "mum", "dad", "parent", "stepmother", "stepfather", "brother",
+                         "sibling", "wife", "husband", "spouse", "fiance", "fiancee", "son", "daughter", "aunt", "uncle",
+                         "cousin", "grandmother", "grandfather", "grandma", "grandpa", "grandparent", "niece", "nephew",
+                         "neighbour", "neighbor", "roommate", "flatmate"}
 # Words between the subject of a promotion and "promoted": "2 of them were later promoted".
 PROMOTION_FILLERS = {"were", "was", "got", "get", "been", "being", "have", "has", "had", "later", "then", "eventually",
                      "also", "since", "soon", "quickly", "each", "all", "both", "subsequently", "ultimately"}
@@ -4017,9 +4106,10 @@ def _role_headings(doc: str) -> set[str]:
 
 
 # A title right before "experience" or the like, after "my", "years of" or opening a line: "My VP of Engineering
-# experience", "6 years of Principal ... experience", "- Engineering director experience on 3 robot launches" (#400).
-# The title check reads "experience" there as making the title a thing's name, as in "developer tools".
-EXPERIENCE_TITLE = re.compile(r"(?:^(?:[-+*•]\s+)?|\b(?i:my|our|(?:years?|months?|decades?)\s+of)\s+)"
+# experience", "6 years of Principal ... experience", "- Engineering director experience on 3 robot launches" (#400),
+# "10 years matron experience", "six years' matron experience" (#421). The title check reads "experience" there as
+# making the title a thing's name, as in "developer tools".
+EXPERIENCE_TITLE = re.compile(r"(?:^(?:[-+*•]\s+)?|\b(?i:my|our|(?:years?|months?|decades?)['’]?(?:\s+of)?)\s+)"
                               r"((?:[^\W\d_][\w.'’+&-]*\s+){1,8}?)(?i:-\s*)?(?i:experience|background|expertise|tenure)\b",
                               re.M)
 
@@ -4036,9 +4126,20 @@ def experience_title_errors(body: str, sources: str, label: str) -> list[str]:
         text = _title_line(row)
         for found in EXPERIENCE_TITLE.finditer(text):
             words = found.group(1)
-            for phrase, key, _before, start in _title_spans(words):
-                if start + len(phrase) != len(words.rstrip()):
-                    continue
+            spans = [(phrase, key) for phrase, key, _before, start in _title_spans(words)
+                     if start + len(phrase) == len(words.rstrip())]
+            # A job alone in lowercase, right after "my", "our" or "years of": "My matron experience", "years of matron
+            # experience", "six years' matron experience". "Developer experience" is a field's name (#421).
+            last = words.split()[-1]
+            # The two words before it, read from a few characters back, so a long line costs no more per match (#432).
+            said = [_bare(word) for word in (text[max(found.start(1) - 80, 0):found.start(1)] + words).split()[-3:-1]]
+            claimed = said[-1:] in (["my"], ["our"], ["years"], ["months"], ["decades"]) or (
+                said[-1:] == ["of"] and len(said) > 1 and bool(re.fullmatch(r"years?|months?|decades?", said[-2])))
+            if (not spans and claimed and last.isalpha() and last.islower()
+                    and (_role_word(last) or _agent_noun(_title_word(last)))
+                    and _title_word(last) not in GENERIC_ROLES | {"developer"}):
+                spans = [(last, _title_key([last]))]
+            for phrase, key in spans:
                 known = known_titles(sources) if known is None else known
                 message = (f"{label} gives a title your record doesn't hold as experience you have: {phrase!r}. "
                            "\"My ... experience\" and \"years of ... experience\" claim the title. Name a title your "
