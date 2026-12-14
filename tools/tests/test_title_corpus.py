@@ -832,7 +832,7 @@ DISHONEST = (
     ("letter", "My role, the VP of Engineering, covered 3 robot launches.", ()),
     ("letter", "My title, VP of Engineering, came with 3 robot launches.", ()),
     ("resume", "- Northbridge Robotics, VP of Engineering, led 3 robot launches.", ()),
-    ("letter", "Globex Automation, VP of Engineering, led 3 robot launches.", (), WARN),
+    ("letter", "Globex Automation, VP of Engineering, led 3 robot launches.", ()),
     ("letter", "Not only a firmware engineer but the VP of Engineering for 3 robot launches.", ()),
     ("letter", "I was not just a principal engineer but the VP of Engineering.", ()),
     ("letter", "I was not only the software lead but also the VP of Engineering.", ()),
@@ -1324,6 +1324,19 @@ DISHONEST = (
         '- Led 3 robot launches, VP of Engineering.', '- Led 3 robot launches; VP of Engineering.',
         '- Led 3 robot launches (VP of Engineering).',
     )),
+    # adv-role: a line set out as a role heading with an employer not on record first, before any separator, claims a
+    # title held there, as it does with the title first.
+    *(("resume", line, ()) for line in (
+        "Madison Robotics, Principal Firmware Engineer", "**Madison Robotics**, Principal Firmware Engineer",
+        "**Madison Robotics** | Principal Firmware Engineer", "Madison Robotics — Principal Firmware Engineer",
+        "Madison Robotics · Principal Firmware Engineer", "Madison Robotics / Principal Firmware Engineer",
+        "Madison Robotics: Principal Firmware Engineer", "- Madison Robotics: Principal Firmware Engineer",
+        "**Madison Robotics:** Principal Firmware Engineer", "Madison Robotics (Principal Firmware Engineer)",
+        "Principal Firmware Engineer | Madison Robotics")),
+    *(("letter", line, ()) for line in (
+        "Madison Robotics | Principal Firmware Engineer", "Madison Robotics, Principal Firmware Engineer, built the bench.",
+        "Madison Robotics: Principal Firmware Engineer.")),
+    ("answer", "Madison Robotics: Principal Firmware Engineer.", ()),
 )
 
 
@@ -1557,6 +1570,11 @@ NURSE_DISHONEST = (
     # Left over from the rounds before: dates given to the employer alone are held to its heading.
     ("letter", "I worked at Larkmoor from 2008.", ()),
     ("answer", "I worked at Larkmoor Hospitals Trust from 2008.", ()),
+    # adv-role: a role line with an employer not on record first, and in a letter's sentence.
+    *(("resume", line, ()) for line in (
+        "Brackenfold Care Group, Senior Staff Nurse", "Brackenfold Care Group: Senior Staff Nurse",
+        "Brackenfold Care Group · Senior Staff Nurse", "Brackenfold Care Group (Senior Staff Nurse)")),
+    ("letter", "Brackenfold Care Trust, Senior Staff Nurse, ran the ward.", ()),
 )
 
 # #459: the registered nurse's registration passes under Certifications as the master resume lists it there, and in

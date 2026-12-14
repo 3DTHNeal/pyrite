@@ -3146,6 +3146,14 @@ OWN_AFTER = re.compile(rf"{_HELD_WHERE}\s*(?:,|\(|—|–|\s-)\s*"
                        r"((?-i:[A-Z][\w'’.-]*)(?:\s+(?-i:[A-Z][\w'’.-]*)){0,3})\s*(?:,|\)|—|–|\s-|[.;!?]|$)", re.I)
 
 
+def _organization(name: str) -> bool:
+    """Whether a name as written is an organization's: words in capitals, the last one a word organizations end with,
+    as in "Madison Robotics" or "Larkmoor Health" (adv-role)."""
+    words = name.split()
+    return (0 < len(words) <= 6 and all(word[:1].isupper() or word[:1].isdigit() or word in ("&", "of", "and") for word in words)
+            and _bare(words[-1]) in (ORGANIZATION_WORDS | {"trust", "hospitals"}) - {"team", "department", "board"})
+
+
 def _own_name(name: str, own: frozenset[str]) -> bool:
     """Whether a name as written is the candidate's own: each of its words among `own`, and not an employer's, as one
     ending in "Robotics" or "Trust" is."""
@@ -3482,8 +3490,11 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
         # \x02 marks where the sentence opens, past a bullet or a quotation mark.
         opened = re.match(_OPENING, lead)
         rest = lead[opened.end() if opened else 0:]
-        named = re.match(r"((?:[\w'’.-]+\s+){0,5}[\w'’.-]+)\s*(?:,|[—–|]|\s-{1,2})\s*", rest)
-        if (named and own and all(_bare(word) in own for word in named.group(1).split())
+        named = re.match(r"((?:[\w'’.&-]+\s+){0,5}[\w'’.&-]+)\s*(?:,|[—–|·/:(]|\s-{1,2})\s*", rest)
+        # An employer's name opens a line as yours does: one on record, or one that ends as an organization's does, as
+        # "Madison Robotics: Principal ..." or "Madison Robotics (Principal ...)" set out as a role line (adv-role).
+        if (named and ((own and all(_bare(word) in own for word in named.group(1).split()))
+                       or _organization(named.group(1)))
                 and not re.match(r"who\b", rest[named.end():], re.I)):
             rest = rest[named.end():]  # Not before "who", which is said of it: "Alex Rivera, who was ...".
             own_lead = _own_name(named.group(1), own)
@@ -4808,6 +4819,11 @@ TEAM_LEADS = {"at", "in", "on", "within", "inside", "for", "with", "joined"}
 TEAM_LEAD = re.compile(r"\b(?i:at|in|on|within|inside|for|with|joined)\s+(?:the\s+)?\Z")
 # Or opening a line before it, as a role heading does: "Globex Automation — Senior Firmware Engineer".
 LEADING_EMPLOYER = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME})\s*(?:,|[—–|]|\s[-‐‑]\s)\s*")
+# Or before another separator a role line may use, one whose name ends as an organization's does: "Madison Robotics:
+# Principal ...", "Madison Robotics · ...", "Madison Robotics / ...", "Madison Robotics (Principal ...)" (adv-role).
+LEADING_ORGANIZATION = re.compile(rf"^(?:[-+*]\s+)?({_EMPLOYER_NAME}[ \t]+(?i:"
+                                  rf"{'|'.join(sorted((ORGANIZATION_WORDS | {'trust', 'hospitals'}) - {'team', 'department', 'board'}))}))"
+                                  r"\s*[·:/(]\s*")
 # A name that ends where a search does, starting as far back as it can: the employer before "hired me" or "'s former".
 # Each is found from the words after it, back over at most AFTER_CHARS characters, so a line of thousands of capitals
 # costs what its length does (#385).
@@ -5121,7 +5137,7 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
         named = NAME_BEFORE.search(text, max(0, m.start() - AFTER_CHARS), m.start())
         if named and not (PLACE_LEAD.match(named.group(1)) or PLACE_TAIL.search(text, max(0, named.start() - 14), named.start())):
             add(named, -2, ",")
-    leading = LEADING_EMPLOYER.match(text)
+    leading = LEADING_EMPLOYER.match(text) or LEADING_ORGANIZATION.match(text)
     if leading and any(start == leading.end() for _phrase, _key, _before, start, _sure in spans):
         add(leading, -2)
     # A time set apart in commas or brackets doesn't end the clause: "Senior Firmware Engineer, for three years, at ...".
