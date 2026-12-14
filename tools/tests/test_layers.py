@@ -8,21 +8,33 @@ from support import CODE_ROOT
 PACKAGE = CODE_ROOT / "tools" / "pyrite"
 
 
-def imports_of(source):
-    """The pyrite modules a file imports, by name: relative (`from . import x`, `from .x import y`) and absolute
-    (`from pyrite import x`, `from pyrite.x import y`, `import pyrite.x`) alike. Takes a path or the source itself."""
+def modules():
+    """Every Python file in the package, subpackages such as sections/ included, as (its path from the package, its
+    path)."""
+    return sorted((path.relative_to(PACKAGE).as_posix(), path) for path in PACKAGE.rglob("*.py")
+                  if "__pycache__" not in path.parts)
+
+
+def imports_of(source, where=""):
+    """The pyrite modules a file imports, by the name of the package's own module or subpackage: relative (`from . import
+    x`, `from .x import y`, and `from .. import x` in a subpackage) and absolute (`from pyrite import x`, `from pyrite.x
+    import y`, `import pyrite.x`) alike. Takes a path or the source itself. `where` is the file's path from the package,
+    such as "sections/basics.py", which says what its relative imports are relative to."""
     text = source if isinstance(source, str) else source.read_text(encoding="utf-8")
+    package = where.split("/")[:-1]  # The subpackages the file is in: [] for the package itself, ["sections"] below.
     found = set()
     for node in ast.walk(ast.parse(text)):
         if isinstance(node, ast.ImportFrom):
-            if node.level == 1:
-                module = node.module
-            elif node.level == 0 and node.module and (node.module == "pyrite" or node.module.startswith("pyrite.")):
-                module = node.module.partition(".")[2] or None
+            if node.level:
+                if node.level - 1 > len(package):
+                    continue  # Above the package, so none of its own.
+                parts = package[:len(package) - (node.level - 1)] + (node.module.split(".") if node.module else [])
+            elif node.module and (node.module == "pyrite" or node.module.startswith("pyrite.")):
+                parts = node.module.split(".")[1:]
             else:
                 continue
-            if module:
-                found.add(module.split(".")[0])
+            if parts:
+                found.add(parts[0])
             else:
                 found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.Import):
@@ -45,15 +57,35 @@ class Layers(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertNotIn("cli", imports_of(source))
 
+    def test_a_subpackages_imports_count_from_two_dots_up(self):
+        # #467: only one dot was read, so `from .. import server` in sections/ went unnoticed.
+        for source in ("from .. import server", "from ..server import Handler", "from ..server.x import y",
+                       "def f():\n    from .. import cli, server\n"):
+            with self.subTest(source=source):
+                self.assertIn("server", imports_of(source, "sections/zz_planted.py"))
+        # One dot in a subpackage is its own modules, and more dots than it's deep are outside the package.
+        for source in ("from . import server", "from .server import Handler", "from ... import server"):
+            with self.subTest(source=source):
+                self.assertNotIn("server", imports_of(source, "sections/zz_planted.py"))
+        self.assertEqual(imports_of("from . import basics", "sections/zz_planted.py"), {"sections"})
+        self.assertNotIn("server", imports_of("from .. import server", "store.py"))
+
+    def test_every_file_is_read_subpackages_too(self):
+        names = [name for name, _path in modules()]
+        self.assertIn("sections/basics.py", names)
+        self.assertIn("sections/__init__.py", names)
+        self.assertIn("cli.py", names)
+        self.assertIn("checks", imports_of(PACKAGE / "sections" / "basics.py", "sections/basics.py"))
+
     def test_nothing_in_the_package_imports_the_command_line(self):
         # tools/pyrite.py is the entry point, outside the package. Inside it, the workflow lives in pipeline.py.
-        users = sorted(path.name for path in PACKAGE.glob("*.py") if path.name not in ("cli.py", *ENTRY_POINTS) and "cli" in imports_of(path))
+        users = [name for name, path in modules() if name not in ("cli.py", *ENTRY_POINTS) and "cli" in imports_of(path, name)]
         self.assertEqual(users, [])
 
     def test_nothing_in_the_package_imports_the_dashboard_server(self):
         # Only the front ends that start it: the command line's serve and the launcher.
-        users = sorted(path.name for path in PACKAGE.glob("*.py")
-                       if path.name not in ("server.py", "cli.py", "launch.py", *ENTRY_POINTS) and "server" in imports_of(path))
+        users = [name for name, path in modules()
+                 if name not in ("server.py", "cli.py", "launch.py", *ENTRY_POINTS) and "server" in imports_of(path, name)]
         self.assertEqual(users, [])
 
 
