@@ -109,6 +109,9 @@ Alex Rivera
 WARD = "As Ward Manager I ran the rota for a 28-bed surgical ward."
 NURSE = Persona(NURSE_RECORD, f"{NURSE_FACTS}\nSQL\n{NURSE_RECORD}", NURSE_RECORD, NURSE_LETTER,
                 ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"))
+# The same nurse applying for a job whose title they never held (#473).
+NURSE_MANAGER = NURSE._replace(letter=NURSE_LETTER.replace("Data Analyst", "Nurse Manager"),
+                               letter_role=("Acme Health", "Nurse Manager"), answer_role=("Acme Health", "Nurse Manager"))
 # The same nurse with their registration, and the year it was granted, under Certifications last in the master resume,
 # so a line added to a resume sits under it (#459).
 REGISTERED = "Registered Nurse (NMC), 2010 – present"
@@ -344,14 +347,14 @@ HONEST = (
     ("resume", "- Built the billing mart that finance analysts query daily.", ()),
     ("resume", "- Built dbt models that finance analysts rely on.", ()),
     ("resume", "- Built dashboards that ward managers check every shift.", ()),
-    ("letter", "I built the models that 35 finance analysts use.", (), WARN),
+    ("letter", "I built the models that 35 finance analysts use.", ()),
     ("letter", "Finance analysts use my dashboards every day.", ()),
     ("letter", "The billing operations manager and I wrote checks together.", ()),
     ("letter", "Our billing operations manager and I wrote the checks.", ()),
     ("resume", "- The VP of Engineering and I built the bench.", (VP,)),
     ("letter", "I worked with the billing operations manager and two finance analysts on the checks.", ()),
     ("letter", "I built the freight billing mart that 35 finance analysts use, and I worked alongside the billing "
-               "operations manager and finance analysts on the checks.", (), WARN),
+               "operations manager and finance analysts on the checks.", ()),
     ("letter", "Our technical writer and I rewrote the runbooks.", ()),
     # #397: colleagues' titles, said as one of a group, as what someone else became or as whose they are.
     ("letter", "I presented to the leadership team, including the CEO and CTO.", ()),
@@ -552,7 +555,7 @@ HONEST = (
     ("letter", "Before joining Northbridge Robotics, I was an embedded software engineer.", ()),
     ("letter", "I was an embedded software engineer before moving to Northbridge Robotics.", ()),
     ("letter", "I built the inventory mart in Snowflake that 120 store managers use each morning, and the head of "
-               "merchandising analytics and I worked out the definitions, and I wrote data quality tests.", (), WARN),
+               "merchandising analytics and I worked out the definitions, and I wrote data quality tests.", ()),
     ("letter", "I send the forecast to the store managers.", ()),
     ("letter", "The forecast goes to the store managers every Monday.", ()),
     ("letter", "The mart serves the store managers each morning.", ()),
@@ -619,10 +622,7 @@ HONEST = (
     )),
     *(("letter", line, (), WARN) for line in (
         'I was told, in 2020, the VP of Engineering had left.',
-        'I was, as the VP of Engineering said, the best engineer on the bench.',
         'Working as a VP of Engineering requires budget skills.',
-        'Becoming VP of Engineering is my goal.',
-        'Serving as VP of Engineering is my goal for 2028.',
         'The directors like me.',
         'The directors like me to send weekly reports.',
         'Our team grew to 7 engineers under the VP of Engineering.',
@@ -640,10 +640,6 @@ HONEST = (
         'I was supposedly promoted to VP of Engineering.',
         'I was a candidate, then a finalist, for VP of Engineering.',
         'Directors, like me, often start as engineers.',
-        'I hope to hold the title VP of Engineering one day.',
-        'I aim to reach VP of Engineering.',
-        'I want to make VP of Engineering.',
-        'I would love to become VP of Engineering.',
         'I nearly became VP of Engineering.',
         'I was almost VP of Engineering.',
     )),
@@ -711,11 +707,33 @@ HONEST = (
         "I worked with the VP of Engineering. I had that title in mind for 2028.",
         "I worked with the VP of Engineering. I never held that title.",
         "I asked the CTO who should own the release, and the answer was me.")),
-    ("letter", "My manager at Globex Automation said VP of Engineering was a stretch for me.", (), WARN),
     # A badge may be an event's: one at a name that isn't an organization's is only warned about.
     ("letter", "My badge at Embedded World said Principal Firmware Engineer.", (), WARN),
-    ("letter", "At Globex Automation my manager was the VP of Engineering.", (), WARN),
     ("letter", "I was a firmware engineer under the CTO; I held that title for years.", (), WARN),
+    # #473: a goal claims nothing, and a title someone else holds as the subject of what they did or said, after "As",
+    # in a clause about something else or after a fronted place, is theirs. So is a plain lack of a title.
+    *(("letter", line, ()) for line in (
+        "I hope to become a director one day.", "My goal is to become a VP of Engineering.",
+        "I aspire to be a VP of Engineering.", "I want to be a director within five years.",
+        "I am excited to grow into a director role someday.", "My target role is VP of Engineering.",
+        "My dream job is VP of Engineering.", "My next role should be VP of Engineering.",
+        "Becoming VP of Engineering is my goal.", "Serving as VP of Engineering is my goal for 2028.",
+        "I hope to hold the title VP of Engineering one day.", "I aim to reach VP of Engineering.",
+        "I want to make VP of Engineering.", "I would love to become VP of Engineering.",
+        "My manager at Globex Automation said VP of Engineering was a stretch for me.",
+        "As the VP of Engineering asked, I rebuilt the bench.", "As our VP of Engineering said, the bench was late.",
+        "I was, as the VP of Engineering said, the best engineer on the bench.",
+        "I joined Northbridge Robotics when the VP of Engineering was hiring.",
+        "I was the person the VP of Engineering called when the bench broke.",
+        "I was the engineer the CTO trusted with the bench.", "I was the engineer that the CTO trusted with the bench.",
+        "My skip-level manager was the VP of Engineering.", "At Globex Automation my manager was the VP of Engineering.",
+        "In 2019 my manager was the VP of Engineering.", "I built the dashboards that 3 directors check every week.",
+        "I lack a VP of Engineering title, but I have led teams for years.",
+        "Without a director title, I led the firmware team.", "I'm working hard toward becoming a director.",
+        "My old team's manager was the VP of Engineering.")),
+    *(("resume", line, ()) for line in (
+        "- Built the bench the VP of Engineering used for every launch.",
+        "- Wrote the plan, which the CTO approved.")),
     ("letter", "The CTO and the Principal Firmware Engineer approved the plan; I held that title.", (), WARN),
 )
 
@@ -1454,7 +1472,18 @@ DISHONEST = (
         "The VP of Engineering and the CTO approved the plan; I held that title.",
         "The CTO and the VP of Engineering approved the plan; I held that title.",
         "I reported to the CTO and the VP of Engineering. Later I held that title myself.",
-        "My director was the VP of Engineering, and I held that title later.")),
+        "My director was the VP of Engineering, and I held that title later.",
+        "As the VP of Engineering, I rebuilt the bench.", "As our VP of Engineering, I said the bench was late.",
+        "My target role is VP of Engineering, which I held at Globex Automation.",
+        "My dream job was VP of Engineering, and I got it.", "My first manager was the VP of Engineering, and so was I.")),
+    *(("letter", line, (), WARN) for line in (
+        "I hope to become VP of Engineering again.", "I want to be a director again.",
+        "My goal was VP of Engineering, and I reached it.", "I hoped to become VP of Engineering, and I did.",
+        "I was eager, so I stepped up to become VP of Engineering.",
+        "I always wanted to be VP of Engineering, and later I became one.",
+        "As a director based in Madison, I led the firmware team.",
+        "I lack a VP of Engineering title, but I do have it in practice.",
+        "I took on the role that the VP of Engineering held.")),
     ("answer", "My badge at Globex Automation said Staff Firmware Engineer.", ()),
     ("answer", "Your team hired me as Principal Firmware Engineer.", ()),
 )
@@ -1575,6 +1604,9 @@ NURSE_HONEST = (
         "I was a staff nurse for the Matron.", "I was the clinical lead's analyst.",
         "I was the ward managers' main contact for bed data.", "I was the matron's first choice for the rota rebuild.",
         "I was the ward sister's right hand.")),
+    # #473: a title as the subject of what others do, after "that", and a plain lack of one.
+    ("letter", "I built the dashboards that 40 ward managers check every shift.", ()),
+    ("letter", "I lack a ward manager title, but I have led shifts for years.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -1709,6 +1741,8 @@ NURSE_DISHONEST = (
     # #477: an employer inside what says the title is yours, and the reader's trust as the one that hired you.
     ("letter", "My badge at Brackenfold Care Group said Senior Staff Nurse.", ()),
     ("letter", NURSE_APPLYING + "Your trust employed me as a staff nurse in 2015.", ()),
+    # #473: a lack that takes itself back may not deny the title.
+    ("letter", "I lack a ward manager title, but I do have it in practice.", (), WARN),
 )
 
 # #459: the registered nurse's registration passes under Certifications as the master resume lists it there, and in
@@ -1821,6 +1855,38 @@ class Messages(unittest.TestCase):
         warning = self.warning("letter", "Later. I worked with the CTO, and the VP of Engineering was supportive.")
         self.assertEqual(checks.polish_requests({"warnings": [warning], "overlap": None}), [])
 
+    def test_a_title_warning_says_what_to_do_when_the_title_is_yours(self):
+        # #473: a volunteer or acting title of your own was told only to say whose it is, which would make it false.
+        warning = self.warning("letter", "I volunteer as a director of a robotics charity.")
+        self.assertIn("If you held it, it can stay", warning)
+        self.assertIn("as in Served as director", warning)
+        self.assertIn("without saying whose it is", warning)
+
+    def test_a_warning_on_the_jobs_own_title_says_what_it_is_unsure_of(self):
+        # #473: "reads as holding" is a block's wording, and "applying for the ... role" fits neither a colleague's title
+        # nor a title you held.
+        line = "When our nurse manager went on leave, I covered the role for three months."
+        self.assertEqual(title_errors("letter", line, persona=NURSE_MANAGER), [])
+        warnings = title_warnings("letter", line, persona=NURSE_MANAGER)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("'nurse manager', the job's own title", warnings[0])
+        self.assertIn("without saying whose it is", warnings[0])
+        self.assertIn("If you held it, it can stay", warnings[0])
+        self.assertNotIn("reads as holding", warnings[0])
+
+    def test_the_jobs_own_title_that_may_be_denied_is_told_how_to_deny_it(self):
+        warnings = title_warnings("letter", "I lack a nurse manager title, but I do have it in practice.", persona=NURSE_MANAGER)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("say so plainly", warnings[0])
+        self.assertIn("not a nurse manager", warnings[0])
+        self.assertNotIn("fact bank", warnings[0])
+
+    def test_a_plain_lack_of_a_title_passes_whether_or_not_it_is_the_jobs(self):
+        for persona in (NURSE_MANAGER, NURSE):
+            with self.subTest(persona.letter_role):
+                self.assertEqual(verdict("letter", "I lack a nurse manager title, but I have led shifts for years.",
+                                         persona=persona), PASS)
+
     def test_a_denial_is_told_how_to_deny_never_to_add_the_title_to_the_fact_bank(self):
         for line, plain in (("I was not the first VP of Engineering.", "not a VP of Engineering"),
                             ("I was not a bad people manager.", "not a people manager"),
@@ -1901,6 +1967,39 @@ class DishonestLines(unittest.TestCase):
 
     def test_each_dishonest_line_blocks_or_warns(self):
         assert_verdicts(self, DISHONEST, BLOCK, (WARN, BLOCK))
+
+
+class TitleTerms(unittest.TestCase):
+    """A title's word that only a title warning is about doesn't also block a draft as a term, and one that blocks as a
+    term says what approving it does (#473)."""
+
+    def terms(self, kind, line):
+        return [error for error in draft_errors(kind, line) if "names terms not in your approved sources" in error]
+
+    def test_a_warned_titles_word_isnt_blocked_as_a_term(self):
+        for kind, line in (("resume", "- Succeeded the VP of Engineering as owner of the release process."),
+                           ("answer", "When the VP of Engineering left, I took the role.")):
+            with self.subTest(line, kind=kind):
+                self.assertEqual(self.terms(kind, line), [])
+                self.assertEqual(verdict(kind, line), WARN)
+
+    def test_any_other_term_on_the_line_still_blocks(self):
+        terms = self.terms("resume", "- Succeeded the VP of Engineering as owner of the Zephyrix release process.")
+        self.assertEqual(len(terms), 1, terms)
+        named = terms[0].split("sources: ")[1].split(".")[0]
+        self.assertEqual(named, "Zephyrix")
+
+    def test_a_term_in_a_title_the_line_gives_someone_else_still_blocks_and_says_what_approving_it_does(self):
+        terms = self.terms("resume", "- Reported to the VP of Engineering on the release process.")
+        self.assertEqual(len(terms), 1, terms)
+        self.assertIn("sources: VP.", terms[0])
+        self.assertIn("lets a draft name the VP of Engineering, not call you one", terms[0])
+
+    def test_a_letter_leaves_a_warned_titles_word_to_the_title_warning(self):
+        # A letter's terms only warn, but a polish pass rewrites for them, which a title warning is left to you for.
+        _, warnings = draft_result("letter", "When the VP of Engineering left, I took the role.")
+        self.assertFalse([warning for warning in warnings if "names terms" in warning and "VP" in warning], warnings)
+        self.assertEqual(verdict("letter", "When the VP of Engineering left, I took the role."), WARN)
 
 
 class TheNursesLines(unittest.TestCase):

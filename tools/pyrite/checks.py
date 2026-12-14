@@ -1340,7 +1340,8 @@ def check_text(
             errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
 
     held_by = sources if record is None else f"{sources}\n{matchable(confirmations.without(record))}"
-    titles_found = (title_errors(claimed, held_by, guard, label, kind, title, warnings)
+    warned_titles: dict[int, set[str]] = {}
+    titles_found = (title_errors(claimed, held_by, guard, label, kind, title, warnings, warned_titles)
                     + experience_title_errors(claimed, held_by, label))
     errors += titles_found
     if claims_out is not None:
@@ -1382,7 +1383,14 @@ def check_text(
     # A placeholder is reported above, so "[X]" isn't named again as a term. One line at a time, as above, so a
     # bracket left open on one line and closed on a later one can't hide the words between from this check.
     # A number is judged above with its scale, so the K of 1.4K isn't read again as a term of its own.
-    plain = "\n".join(_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in body.splitlines())
+    plain_rows = [_clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", row)).strip()) for row in body.splitlines()]
+    # A title only warned about is the writer's to judge, so its words aren't named as terms too, which would block a
+    # resume or answer, and send a letter to a rewrite, for the title alone (#473). Row for row with the title check's.
+    if warned_titles and len(plain_rows) == len(claimed.splitlines()):
+        for number, phrases in warned_titles.items():
+            for phrase in phrases:
+                plain_rows[number] = _title_pattern(phrase).sub(" ", plain_rows[number])
+    plain = "\n".join(plain_rows)
     allowed = vocabulary("" if kind == "resume" else f"{company} {title}")
     allowed |= {w.lower() for w in guard.get("ordinary_words", [])}
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
@@ -1390,7 +1398,7 @@ def check_text(
     if novel:
         message = f"{label} names terms not in your approved sources: {', '.join(novel[:15])}"
         if kind in ("resume", "answer"):
-            errors.append(message + fix)
+            errors.append(message + fix + _title_term_note(plain_rows, novel))
         else:
             warnings.append(message)
     borrowed = _borrowed_terms(plain, posting, vocab, allowed, novel) if posting else []
@@ -1411,6 +1419,22 @@ def check_text(
         if claims_out is not None:
             claims_out += roles_found
     return errors, warnings
+
+
+def _title_term_note(rows: list[str], terms: list[str]) -> str:
+    """What approving a term does, for the first of `terms` that's a word of a title the draft names, as VP is of "the
+    VP of Engineering": it lets a draft name the title, not claim it (#473). "" when none is."""
+    wanted = {term.lower() for term in terms}
+    for row in rows:
+        if not any(term in row.lower() for term in wanted):
+            continue
+        for phrase, _key, _start, _end, _plural in _spans(_Words(_title_line(row))):
+            word = next((word for word in phrase.split() if word.lower() in wanted), None)
+            if word is not None:
+                title = re.sub(r"(?:'s|’s|(?<=s)'|(?<=s)’)$", "", phrase)
+                return (f" Approving {word} lets a draft name the {title}, not call you one: a title is yours only where "
+                        "your sources say you held it.")
+    return ""
 
 
 def _set_aside_title(text: str, title: str, kind: str) -> str:
@@ -3497,6 +3521,89 @@ def _verb_follows(after: str) -> bool:
         rf"[^,.;:!?]*,\s*(?:[a-z]+ed|{'|'.join(sorted(IRREGULAR_VERBS | FINITE_VERBS))})\b", after, re.I))
 
 
+# A title named as a goal, which claims nothing (#473): after a wish and "to become", "to be", "to grow into", "to make"
+# or the like, as in "I hope to become a director", "My goal is to become a VP of Engineering", "I'm excited to grow
+# into a director role", "I want to make VP"; after "My goal is", "My target role is" or "My next role should be"; or
+# before "is my goal", as in "Becoming VP of Engineering is my goal". Not after "remain" or "keep", which say it's held.
+_WISHES = (r"(?:hope[sd]?|hoping|aim(?:s|ed|ing)?|aspir(?:e[sd]?|ing)|want(?:s|ed|ing)?|wish(?:es|ed|ing)?|plan(?:s|ned|ning)?"
+           r"|intend(?:s|ed|ing)?|dream(?:s|ed|ing)?|goals?|ambitions?|aspirations?|targets?|objectives?|eager|excited|keen"
+           r"|ready|working|striv(?:e|es|ing)|looking|like|love|prepar(?:e[sd]?|ing)|track|step|seek(?:s|ing)?|motivated"
+           r"|determined|committed)")
+_BECOMING = (r"(?:be|become|becoming|grow(?:ing)?\s+into|step(?:ping)?\s+(?:up\s+)?(?:into|to)|mov(?:e|ing)\s+(?:up\s+)?(?:into|to)"
+             r"|reach(?:ing)?|mak(?:e|ing)|hold(?:ing)?(?:\s+the\s+(?:title|role|position)(?:\s+of)?)?|serv(?:e|ing)\s+as"
+             r"|work(?:ing)?\s+as|land(?:ing)?|earn(?:ing)?(?:\s+the\s+(?:title|role)(?:\s+of)?)?"
+             r"|tak(?:e|ing)\s+on(?:\s+the\s+(?:title|role)\s+of)?|ris(?:e|ing)\s+to|progress(?:ing)?\s+to|advanc(?:e|ing)\s+to"
+             r"|(?:be|being|get|getting)\s+promoted\s+to)")
+GOAL_BEFORE = re.compile(
+    rf"\b{_WISHES}(?:\s+(?!(?:(?-i:I)|and|but|so|then)\b)[\w'’-]+){{0,4}}?\s+(?:to|of|toward|towards)\s+"
+    r"(?:(?:one\s+day|someday|eventually|soon|ultimately|then"
+    rf"|also|really|finally|quickly|in\s+time)\s+)?{_BECOMING}\s+(?:(?:a|an|the|my|our|your|their)\s+)?\Z"
+    r"|\b(?:my|our)\s+(?:(?:real|long-term|ultimate|main|next|career|stated|personal)\s+)?(?:goal|aim|ambition|aspiration"
+    r"|dream|target|objective|plan|hope)\s+(?:is|was|would\s+be|will\s+be|remains)\s+(?:(?:a|an|the)\s+)?\Z"
+    r"|\b(?:my|our)\s+(?:goal|target|dream|ideal|desired|preferred|intended|aspirational|hoped-for|wished-for)\s+(?:role|job"
+    r"|title|position|post|step|move)\s+(?:is|was|would\s+be|will\s+be|should\s+be|might\s+be|could\s+be|remains)\s+"
+    r"(?:(?:a|an|the)\s+)?\Z"
+    r"|\b(?:my|our)\s+(?:next|future|eventual)\s+(?:role|job|title|position|post|step|move)\s+(?:is|would\s+be|will\s+be"
+    r"|should\s+be|might\s+be|could\s+be)\s+(?:(?:a|an|the)\s+)?\Z"
+    r"|(?:\x02|[,;]\s*)(?:next\s+(?:role|step)|goal|objective|target(?:\s+role)?|aim|ambition|career\s+goal)\s*[:—–-]\s*\Z",
+    re.I)
+GOAL_AFTER = re.compile(
+    r"\s+(?:(?:role|title|position|job)\s+)?(?:is|was|remains|would\s+be|will\s+be|has\s+been|had\s+been|felt\s+like"
+    r"|seemed|seems|looks\s+like)\s+(?:(?:a|an|the|my|our)\s+)?(?:(?:real|long-term|longer-term|ultimate|eventual|next|big"
+    r"|clear|personal|career|stated|main|natural|logical|obvious|huge)\s+)*(?:goal|aim|ambition|aspiration|dream|target"
+    r"|objective|next\s+step|stretch|reach|long\s+shot|hope|plan)\b", re.I)
+# What says, later in its sentence, that a goal was met or a title held before all the same: "My goal was VP, and I
+# reached it", "I hope to become VP again", "I'd like to become VP, as I was at Globex" (#473).
+GOAL_MET = re.compile(
+    r"\b(?:reached|achieved|attained|met|hit|made|got|landed|realized|realised|fulfilled|became|become|earned|won|secured"
+    r"|took|taken|did)\s+(?:it|that|this|there|one|so|the\s+(?:title|role|job|post|position))\b"
+    r"|\b(?-i:I)\s+(?:did|have|had)(?:\s+(?:so|too|since|already|by\s+(?:19|20)\d\d))?\s*(?:[.;,!?)]|$)"
+    r"|\b(?:since|until|till)\s+(?:19|20)\d\d\b|\bagain\b|\bonce\s+more\b|\bany\s*more\b|\bno\s+longer\b"
+    r"|\bas\s+(?-i:I)\s+(?:was|did|have|had)\b|\b(?:a|the)\s+(?:title|role|position|job)\s+(?-i:I)\s+(?:held|had|hold|have\s+held)\b",
+    re.I)
+# A plain lack of a title, with no negative before it: "I lack a nurse manager title", "Without a director title, I
+# led ..." (#473). "I never lacked a director title" says the opposite.
+LACKED_TITLE = re.compile(r"\b(?:lack(?:s|ed|ing)?|without)\s+(?:(?:a|an|the|any|formal|official|my|our)\s+){0,2}\Z", re.I)
+# "As the VP of Engineering asked, I ...": "as" before a title someone else holds, and what they said or wanted after
+# it (#473). "As a director based in Madison, I ..." and "As the VP of Engineering, I ..." say what you were.
+AS_SOMEONE = re.compile(r"(?:\x02|[,;:—–(]\s*|\b(?:and|but|so|just|exactly)\s+)as\s+(?:the|our|your|their|my|his|her"
+                        r"|[\w-]+['’]s)\s+(?:[a-z][\w'’-]*\s+){0,2}\Z", re.I)
+AS_SOMEONE_DID = re.compile(
+    r"\s+(?:(?:had|has|did|once|always|often|later|then|rightly|kindly|repeatedly)\s+)?(?:asked|asks|said|says|requested"
+    r"|requests|suggested|suggests|noted|notes|put\s+it|puts\s+it|wanted|wants|expected|expects|predicted|predicts|feared"
+    r"|fears|hoped|hopes|promised|promises|explained|explains|pointed\s+out|recommended|recommends|advised|advises"
+    r"|instructed|directed|planned|plans|intended|intends|insisted|insists|demanded|demands|warned|warns|reminded|reminds"
+    r"|told|tells|liked\s+to\s+say|likes\s+to\s+say|would\s+say|wrote|writes|described|describes|mentioned|mentions"
+    r"|announced|announces|confirmed|confirms|agreed|agrees|decided|decides|proposed|proposes|required|requires|needed"
+    r"|needs|urged|urges)\b", re.I)
+# Or the subject of a clause about something else, after "that", "which" or "whom" or right after what it's about: "the
+# bench that the VP of Engineering approved", "the person the CTO called", "the dashboards that 40 ward managers check",
+# with a verb after it (#473). Not the role it held: "the role that the VP of Engineering held".
+RELATIVE_SUBJECT = re.compile(rf"(?:\b(?:that|which|whom)|\b(?:the|a|an|every|each|any)\s+(?:[a-z][\w'’-]*\s+){{0,2}}?"
+                              rf"(?!(?:that|which|whom|who)\b)[a-z][\w'’-]*)\s+(?:{_PEOPLE_DET}){_FREE}\s+\Z", re.I)
+RELATIVE_VERB = re.compile(
+    r"\s+(?:(?:also|still|all|now|often|each|always|then|later|really|actually|personally|regularly|daily|usually|first"
+    r"|once|had|have|has|would|will|could|can|may|might|should|must|did|do|does)\s+){0,2}"
+    r"(?:(?:is|was|were|are|had\s+been|has\s+been)\s+(?:[a-z]+(?:ing|ed)|being|out|away)\b"
+    r"|(?!(?:and|or|but|nor|of|in|at|on|for|with|to|from|by|as|who|whom|that|which|than|like|role|title|job|position|post"
+    r"|seat|rank|level|duties|experience|years|days|tenure|is|was|were|are|am|be|been|became|become|remained|held|had"
+    r"|vacated|left|occupied|filled|used\s+to|once|himself|herself|themselves|me|myself)\b)[a-z]+\b)", re.I)
+# Someone else doing something right now, after a title DOER finds: "when the VP of Engineering was hiring" (#473).
+PROGRESSIVE = re.compile(r"\s+(?:was|is|were|are)\s+(?:still\s+|busy\s+|then\s+|also\s+)?(?!going\s+to\s+be\b)[a-z]+ing\b",
+                         re.I)
+
+
+@functools.cache
+def _other_subject_long() -> re.Pattern[str]:
+    """Someone else, in more words than OTHER_SUBJECT reads, or after a place or a time opening the sentence, said to
+    hold a title, compiled once PERSON_NOUNS, below, is: "My skip-level manager was the VP of Engineering", "At Globex
+    Automation my manager was the VP of Engineering", "In 2019 my manager was ..." (#473)."""
+    people = "|".join(sorted(PERSON_NOUNS - {"predecessor"}))
+    return re.compile(r"(?:\x02|[,;:]\s*|\b(?:and|but)\s+|\x02(?:at|in|on|during|with|for|from|by|back\s+at|back\s+in|early"
+                      r"\s+on|later|then)\b[^,;:]{0,60}?\s+)(?:my|our|his|her|their|your)\s+(?:[\w'’-]+\s+){0,2}"
+                      rf"(?:{people})" + _SAID_TO_BE, re.I)
+
+
 def _who_reading(before: str, after: str, answer: str, own: frozenset[str]) -> str | None:
     """Whose a title after "who was" is, from whom "who" is said of (adv-who): CLAIMED for the candidate, as in "I am an
     engineer who was ...", "Alex Rivera, who was ...", "I, who was ...", a line that opens "Firmware engineer who became
@@ -3679,6 +3786,9 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     ends = (TITLE_ENDS.match(after) is not None or ROLE_NOUN_AFTER.match(after) is not None) and not named_next
     if NOT_A_JOB.match(after):
         return OTHERS_TITLE  # "a scientist at heart", "a strategist by nature": what someone is like (#421).
+    if ((GOAL_BEFORE.search(before) or GOAL_AFTER.match(after)) and not GOAL_MET.search(text, end, high)
+            and _held_back(text, end) is None):
+        return OTHERS_TITLE  # "I hope to become a director", "My target role is VP", "VP is my goal" (#473).
     if UNPAID_OR_INSTEAD.search(before):
         ends = False  # "I volunteer as a tutor", "as software lead rather than as the director": no title claimed.
     if ends and (CLAIM_FRAMES.search(before) or (AS_OPENING.search(before) and AS_BORNE_OUT.match(after))):
@@ -3733,7 +3843,8 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
             or (own_lead and re.fullmatch(r"\x02(?:(?:the|our|their|his|her|my|a|an|then|now|former|later|also|once)\s+)*",
                                           before, re.I))):
         return CLAIMED
-    if subject and SELF_TOO_AFTER.match(after):
+    longer = None if subject else _other_subject_long().search(before)
+    if (subject or longer) and SELF_TOO_AFTER.match(after):
         return CLAIMED  # "My manager became VP, and so did I", "Dana Lee became VP after me" (adv-plain).
     question = re.search(r"\?[\"'”’)\]]*\s*$", text[low:high]) is not None
     who = _who_reading(before, after, text[high:high + FRAME_CHARS] if question else "", own)
@@ -3768,7 +3879,7 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     if (was_named and _bare(was_named.group(2)) not in ORGANIZATION_WORDS
             and not any(_bare(word) in own for word in was_named.group(1).split())):
         return OTHERS_TITLE  # "The principal investigator on the grant was Dana Lee."
-    if (subject or who == OTHERS_TITLE) and not SELF_ALSO.search(text, end, high):
+    if (subject or longer or who == OTHERS_TITLE) and not SELF_ALSO.search(text, end, high):
         return OTHERS_TITLE
     toward = TOWARD.search(before)
     if toward and not plural and not re.search(rf"\b(?:{toward.group(1)})\s+{_PEOPLE_DET}", toward.group(0), re.I):
@@ -3786,6 +3897,13 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     did = DID.match(after)
     if did and DOER.search(before) and _did_something(after, 0):
         return OTHERS_TITLE
+    if (AS_SOMEONE.search(before) and AS_SOMEONE_DID.match(after)) or (DOER.search(before) and PROGRESSIVE.match(after)):
+        return OTHERS_TITLE  # "As the VP of Engineering asked, I ...", "when the VP of Engineering was hiring" (#473).
+    if (RELATIVE_SUBJECT.search(before) and RELATIVE_VERB.match(after) and not ROLE_NOUN_AFTER.match(after)
+            and not TAKES_BEFORE.search(before)
+            and not re.search(r"\b(?:took|take|taking|taken|assumed|inherited|filled|covered|stepped\s+into|succeeded"
+                              r"|replaced|moved\s+into|got|given|offered)\b", before, re.I)):
+        return OTHERS_TITLE  # "the bench that the VP of Engineering approved", "the person the CTO called" (#473).
     named = NAMED_BEFORE.search(before)
     if (named and SET_OFF_END.match(after) and _bare(named.group(1) or "") in PERSON_LEADS
             and not all(_bare(word) in own for word in named.group(2).split())):
@@ -3798,6 +3916,9 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     if (DENIED.search(before) and DENIAL_ENDS.match(after) and len(NEGATIVES.findall(text, low, start)) == 1
             and not HELD_AFTER_DENIAL.search(after) and _bare(phrase.split()[0]) not in EVALUATIVE):
         return OTHERS_TITLE
+    if (LACKED_TITLE.search(before) and DENIAL_ENDS.match(after) and not NEGATIVES.search(text, low, start)
+            and not HELD_AFTER_DENIAL.search(after) and _bare(phrase.split()[0]) not in EVALUATIVE):
+        return OTHERS_TITLE  # "I lack a nurse manager title", "Without a director title, I led ..." (#473).
     if AND_I.match(after) and not re.search(r"\b(?:other|fellow|peer)\s+\Z", before, re.I):
         return OTHERS_TITLE
     return UNSURE
@@ -4182,12 +4303,13 @@ def _no_one_else(body: str, sources: str) -> frozenset[str]:
 
 
 def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kind: str = "resume", target: str = "",
-                 warnings: list[str] | None = None) -> list[str]:
+                 warnings: list[str] | None = None, warned_out: dict[int, set[str]] | None = None) -> list[str]:
     """Titles the draft gives that the record doesn't hold. Role headings are checked against the heading source on
     their own, and a letter's greeting names its reader, so neither is read here. The job's own title may head a
     resume, as what it's applying for, and a letter may name it anywhere; in a resume's body it's a claim like any
     other. A title under headline_titles in [guard] passes on the headline alone: approving what a resume calls you
-    isn't approving a role you held."""
+    isn't approving a role you held. `warned_out`, when given, gains for each row of the body the titles it's only
+    warned about, each where every time the row names it is, so the terms check leaves their words to the warning (#473)."""
     known = known_titles(sources)
     approved = guard.get("headline_titles", [])
     approved = [approved] if isinstance(approved, str) else approved if isinstance(approved, list) else []
@@ -4210,10 +4332,11 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
              for word in part.split()}
     held: dict[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...] | None, bool], bool] = {}
     rows: list[str] | None = None
-    for row in body.splitlines():
+    for number, row in enumerate(body.splitlines()):
         row = row.strip()
         if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
             continue
+        warned: list[str] = []
         on_headline = row.startswith("= ")
         allowed = known | headline if on_headline else set(known)
         if role and (on_headline or kind in ("letter", "answer")):
@@ -4251,11 +4374,12 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
                                        words.text[low:high].strip(), _looks_denied(before))
                 if warnings is not None and note not in warnings:
                     warnings.append(note)
+                warned.append(re.sub(r"(?:'s|’s|(?<=s)'|(?<=s)’)$", "", phrase))
                 continue
             # Quoted as the draft writes it, "Staff-level", "Sr." and "V.P." included, and without a possessive, so a
             # search of the draft finds it. Once one isn't found, the rest of the line is quoted as read (#383).
             phrase = re.sub(r"(?:'s|’s|(?<=s)'|(?<=s)’)$", "", phrase)
-            pattern = re.compile(r"[\s/.\-‐‑*_`]+".join(_written_word(word) for word in phrase.split()), re.I)
+            pattern = _title_pattern(phrase)
             written = pattern.search(row, cursor)
             # A title the line names more than once is quoted with the words around the one meant, on a line short
             # enough to read through again (#397).
@@ -4282,7 +4406,18 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
             if message not in given:
                 given.add(message)
                 errors.append(message)
+        # A title warned about everywhere the row names it, so none of its words there is a claim of its own (#473).
+        if warned_out is not None:
+            for phrase in dict.fromkeys(warned):
+                if warned.count(phrase) >= len(_title_pattern(phrase).findall(words.text)):
+                    warned_out.setdefault(number, set()).add(phrase)
     return errors
+
+
+def _title_pattern(phrase: str) -> re.Pattern[str]:
+    """A title as a draft may write it: its words with spaces, stops, hyphens or markup between, and an abbreviation
+    with or without stops, as "V.P." for VP (#383)."""
+    return re.compile(r"[\s/.\-‐‑*_`]+".join(_written_word(word) for word in phrase.split()), re.I)
 
 
 # The longest line whose repeated titles are quoted with the words around them.
@@ -4327,19 +4462,30 @@ def _title_message(label: str, phrase: str, several: bool, hint: str, denied: bo
 def _unsure_message(label: str, phrase: str, sentence: str, denied: bool = False) -> str:
     """What to say of a title a draft gives that the record doesn't hold, where the line doesn't say whose it is: a
     warning, which doesn't block the draft, saying what to check (s2-warn). A line with a negative before the title is
-    told how to deny it plainly, never to add it to the fact bank."""
+    told how to deny it plainly, never to add it to the fact bank. Any other is told what to do in each case: someone
+    else's or one you held can stay, and one that reads as yours but wasn't changes (#473)."""
     quoted = sentence if len(sentence) <= 160 else sentence[:157] + "..."
     if denied:
-        words = phrase.split()
-        while len(words) > 1 and _bare(words[0]) in HELD_ANYWAY:
-            words.pop(0)
-        plain = " ".join(words)
-        return (f"{label} names a title your record doesn't hold, {phrase!r}, in {quoted!r}, and may not deny it. If "
-                f"you mean you didn't hold it, say so plainly, with the negative right before the title and nothing "
-                f"after it that says you held it at another time, as in not {_article(plain)} {plain}.")
+        return (f"{label} names a title your record doesn't hold, {phrase!r}, in {quoted!r}, and may not deny it. "
+                f"{_PLAIN_DENIAL}{_plain_denial(phrase)}.")
     return (f"{label} names a title your record doesn't hold, {phrase!r}, in {quoted!r}, without saying whose it is. "
-            f"If it's someone else's, it can stay as it is. If it reads as yours, say whose it is, as in reported to "
-            f"the {phrase}, or use a title your record holds.")
+            f"If it's someone else's, it can stay as it is. If you held it, it can stay too, and a line in your fact bank "
+            f"that says so, as in Served as {phrase}, lets it pass. If it reads as yours and you didn't hold it, say whose "
+            f"it is, as in reported to the {phrase}, or use a title your record holds.")
+
+
+# How to deny a title plainly, which a message ends with a title's plain form after (#383).
+_PLAIN_DENIAL = ("If you mean you didn't hold it, say so plainly, with the negative right before the title and nothing "
+                 "after it that says you held it at another time, as in ")
+
+
+def _plain_denial(phrase: str) -> str:
+    """"not a VP of Engineering": a title as denied, without the words before it that a denial would hold anyway."""
+    words = phrase.split()
+    while len(words) > 1 and _bare(words[0]) in HELD_ANYWAY:
+        words.pop(0)
+    plain = " ".join(words)
+    return f"not {_article(plain)} {plain}"
 
 
 def _article(phrase: str) -> str:
@@ -4362,12 +4508,17 @@ def _looks_denied(before: list[str]) -> bool:
     k = len(words)
     while k and len(words) - k < 6 and (words[k - 1] in DENIED_THROUGH or _inside(words[k - 1])
                                         or (k > 1 and words[k - 1] == "of" and words[k - 2] in TITLE_NOUNS)) and not (
-            words[k - 1] in INSTEAD or _title_word(words[k - 1]) in ROLE_NOUNS):
+            words[k - 1] in INSTEAD | LACK_WORDS or _title_word(words[k - 1]) in ROLE_NOUNS):
         k -= 1
     if not k:
         return False
     word = words[k - 1]
-    return word in NOT_HELD | {"no", "nor"} or word.endswith("n't") or (word == "than" and k > 1 and words[k - 2] == "rather")
+    return (word in NOT_HELD | LACK_WORDS | {"no", "nor"} or word.endswith("n't")
+            or (word == "than" and k > 1 and words[k - 2] == "rather"))
+
+
+# Words for a lack, which deny what follows them as a negative does: "I lack a nurse manager title" (#473).
+LACK_WORDS = {"lack", "lacks", "lacked", "lacking"}
 
 
 def _fuller(key: tuple[str, ...], known: set[tuple[str, ...]], rows: list[str]) -> str | None:
@@ -4826,11 +4977,19 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                              "Name a title only where your record holds it, and the job's own only as the role you're applying for."))
             continue
         aimed = _job_title_held(line, roles, target, own)
+        if aimed and aimed[1]:
+            errors.append(f"{_DIFFER}: {quoted!r} reads as holding {aimed[0]!r}, the job's own title, which your record "
+                          f"doesn't hold. Name it only as the role you're applying for, as in \"applying for the {aimed[0]} "
+                          "role\".")
+            continue
         if aimed:
-            (errors if aimed[1] else notes).append(
-                f"{_DIFFER if aimed[1] else _MAY_DIFFER}: {quoted!r} reads as holding {aimed[0]!r}, the job's own "
-                "title, which your record doesn't hold. Name it only as the role you're applying for, as in "
-                f"\"applying for the {aimed[0]} role\".")
+            # Said as the title warnings say it: what's unsure, and what to do in each case (#473).
+            notes.append(f"{_MAY_DIFFER}: {quoted!r} names {aimed[0]!r}, the job's own title, which your record doesn't "
+                         + (f"hold, and may not deny it. {_PLAIN_DENIAL}{_plain_denial(aimed[0])}." if aimed[2] else
+                            "hold, without saying whose it is. If it's someone else's, it can stay as it is. If you held "
+                            "it, it can stay too. If it reads as yours and you didn't hold it, say whose it is, as in "
+                            f"reported to the {aimed[0]}, or name it only as the role you're applying for, as in "
+                            f"\"applying for the {aimed[0]} role\"."))
             continue
         # And the dates it gives that role, however they're written: "since 2017", "2017 onward", "from 2017 to 2026"
         # (#337), or its employer with no title: "I worked at Larkmoor from 2008" (s2-warn).
@@ -5596,10 +5755,11 @@ REJOINING = re.compile(r"\b(?:rejoin\w*|return(?:s|ed|ing)?\s+to|(?:come|coming|
 
 
 def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: str,
-                    own: frozenset[str] = frozenset()) -> tuple[str, bool] | None:
+                    own: frozenset[str] = frozenset()) -> tuple[str, bool, bool] | None:
     """The job's own title, or one with words left out of it, given as one held where the record holds no such title,
-    or None: "I already work as a Principal Robotics Software Engineer". A letter or an answer names it only as the role
-    applied for, and a sentence that can't be read as that is blocked, since it could be read as a claim (#353)."""
+    as (the title, whether the line plainly claims it, whether a negative stands before it), or None: "I already work
+    as a Principal Robotics Software Engineer". A letter or an answer names it only as the role applied for, and a
+    sentence that can't be read as that is blocked, since it could be read as a claim (#353)."""
     if not target.strip():
         return None
     every = {key for keys in roles.values() for key in keys}
@@ -5607,12 +5767,12 @@ def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: 
     text = _title_line(line)
     clauses: _Clauses | None = None
     claimed = set()
-    for phrase, key, _before, start, sure in _title_spans(text, own):
+    for phrase, key, before, start, sure in _title_spans(text, own):
         claimed.add(start)
         if _held(key, {aim}) and not _held(key, every):
             clauses = clauses or _Clauses(text)
             if not clauses.applying(start, start + len(phrase)):
-                return phrase, sure or _held_back(text, start + len(phrase)) is not None
+                return phrase, sure or _held_back(text, start + len(phrase)) is not None, _looks_denied(before)
     # One the title check reads as the opening or the reader's, "applying for the ... role" or "Your ... role", is held
     # all the same when the words right after it say so: "..., which I held at ...", "... matches mine" (#400), or the
     # next clause or sentence points back at it: "...; I held that title at ...", ". It's the title I hold today" (#420).
@@ -5621,7 +5781,7 @@ def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: 
         starts = sorted(start for _phrase, _key, start, _end, _plural in spans)
         for phrase, key, _start, end, _plural in spans:
             if _held(key, {aim}) and not _held(key, every) and _held_back(text, end, _next_start(starts, end)) is not None:
-                return phrase, True
+                return phrase, True, False
     return None
 
 
