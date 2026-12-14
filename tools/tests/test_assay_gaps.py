@@ -1964,6 +1964,23 @@ class SignOff(unittest.TestCase):
                 found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
                 self.assertNotEqual(found["cover-letter.md"][0], [])
 
+    def test_a_title_after_your_name_on_the_sign_off_line_blocks_as_on_the_next(self):
+        # func-signoff-title-oneline: sign-off, name and a title not on record on one line read as not saying whose the
+        # title is, and only warned, and the job's own title passed.
+        for ending in ("Best regards, Alex Rivera, Staff Data Engineer", "Kind regards - Alex Rivera, Staff Data Engineer",
+                       "Warm regards — Alex Rivera, Staff Data Engineer", "Thank you — Alex Rivera, Staff Data Engineer",
+                       "Sincerely, Alex Rivera, Staff Data Engineer", f"Best — Alex Rivera, {LETTER_ROLE[1]}",
+                       f"Best regards, Alex Rivera, {LETTER_ROLE[1]}", "Kind regards,\nAlex Rivera, Staff Data Engineer"):
+            with self.subTest(ending):
+                found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
+                self.assertTrue([error for error in found["cover-letter.md"][0]
+                                 if "title your record doesn't hold" in error or "reads as holding" in error])
+        # Your own title after your name still passes, whatever separates the sign-off from it.
+        for ending in ("Best regards, Alex Rivera, Principal Firmware Engineer", "Thank you - Alex Rivera, Principal Firmware Engineer"):
+            with self.subTest(ending):
+                found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
+                self.assertEqual(found["cover-letter.md"][0], [])
+
     def test_an_old_name_is_pointed_at_on_its_own_line(self):
         # The finding quoted your name too, so the draft editor marked the "# Alex Rivera" line as well (#423).
         letter = self.signed("Sincerely,\n\nDana Lee")
