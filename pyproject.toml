@@ -46,11 +46,14 @@ Security = "https://github.com/3DTHNeal/pyrite/security/policy"
 [tool.setuptools]
 package-dir = { "" = "tools" }
 # assay is the fact checker's general half, which knows nothing about resumes. It's a mirror of a package kept upstream:
-# see tools/assay/mirror.txt, and tools/assay/__init__.py for what it holds.
-packages = ["pyrite", "assay"]
+# see tools/assay/mirror.txt, and tools/assay/__init__.py for what it holds. drillcore is Drillcore's own package, which
+# imports assay, mirrored from the same upstream with it: see tools/drillcore/mirror.txt.
+packages = ["pyrite", "assay", "drillcore"]
 
 [tool.setuptools.package-data]
 pyrite = ["*.md", "*.toml", "imap.env.example", "static/*", "static/icons/*", "systemd/*", "blank/*"]
+# The page drillcore's `review` serves.
+drillcore = ["static/*.html", "static/*.css", "static/*.js"]
 
 [tool.ruff]
 target-version = "py311"
@@ -86,9 +89,12 @@ ignore = [
 "tools/tests/**" = ["E501", "S105", "S106", "S108", "S310", "S311", "S324"]
 # The daily run's instructions are prose, one paragraph to a line, as Claude reads them.
 "tools/pyrite/daily.py" = ["E501"]
+# A mirror, kept to the rules upstream. Its `noqa: S608` comments are needed there, where S608 is on, and would read as
+# stale here, where it's off for the whole repository; the mirror can't be edited to drop them.
+"tools/drillcore/**" = ["RUF100"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["pyrite", "assay", "check_public", "build_resume", "changelog"]
+known-first-party = ["pyrite", "assay", "drillcore", "check_public", "build_resume", "changelog"]
 split-on-trailing-comma = false
 # The tests' support module points PYRITE_HOME at a throwaway workspace, so it has to load before anything from pyrite.
 section-order = ["future", "standard-library", "third-party", "test-support", "first-party", "local-folder"]
@@ -98,7 +104,7 @@ test-support = ["support"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["tools/pyrite", "tools/assay", "tools/check_public.py", "tools/build_resume.py", "tools/changelog.py"]
+files = ["tools/pyrite", "tools/assay", "tools/drillcore", "tools/check_public.py", "tools/build_resume.py", "tools/changelog.py"]
 mypy_path = "tools"
 ignore_missing_imports = true
 # Without this, mypy skips the body of every function that has no annotations, which is most of the commands.
@@ -114,7 +120,9 @@ source = ["tools"]
 branch = true
 # assay/titles.py is part of the upstream package that nothing here imports yet (see tools/assay/__init__.py), so its
 # lines would only count against Pyrite. Take it out of this list once something imports it.
-omit = ["tools/tests/*", "tools/assay/titles.py"]
+# tools/drillcore is a mirror too, some 18,000 lines that Drillcore's own suite tests upstream. Pyrite uses a small part
+# of it, so counting the rest here would only measure what this repository doesn't test, and sink the floor below.
+omit = ["tools/tests/*", "tools/assay/titles.py", "tools/drillcore/*"]
 
 [tool.coverage.report]
 # A floor with some room, not the figure: the code itself, tests excluded, was 87.5% covered, branches included, in

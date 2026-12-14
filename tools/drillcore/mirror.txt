@@ -1,0 +1,6 @@
+# tools/drillcore is a mirror of Drillcore's own package, which is kept and changed upstream and copied here whole by a script there.
+# A test checks that the files still match the digest below, so an edit made here fails: carry it upstream instead.
+# It was mirrored with the tools/assay beside it, whose digest is on the assay line.
+version 0.1.0
+sha256 a28aa769748c9d4673c77f1576e682499260e0b92b88ac73f4066fa62549ee28
+assay 562ffa35265eb10b45279e0ea1b79a06a3b1978a73cd592bc736abef5bf98e43

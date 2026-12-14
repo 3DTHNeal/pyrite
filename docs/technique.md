@@ -112,7 +112,7 @@ The general half of the assay is a package of its own, [`tools/assay`](../tools/
 
 A test, `tools/tests/test_assay_core.py`, keeps it that way. The package may import only itself and a short list of the standard library, so it can't start a program, reach the network or read a database, and it may not mention Pyrite. Another tool that needs truthful text can build its own gate from the same parts and add its own rules beside them.
 
-One already does. The package is kept and changed upstream, beside that tool, and copied here whole. `tools/assay/mirror.txt` records the version copied and a digest of its modules, and the same test file fails when they no longer match, so an edit made here can't be lost at the next copy. A change to the general checks is made upstream and mirrored back; the resume rules in `checks.py` are changed here as before.
+One already does. The package is kept and changed upstream, beside that tool, and copied here whole. `tools/assay/mirror.txt` records the version copied and a digest of its modules, and the same test file fails when they no longer match, so an edit made here can't be lost at the next copy. A change to the general checks is made upstream and mirrored back; the resume rules in `checks.py` are changed here as before. The rest of that tool comes over the same way, as `tools/drillcore`, so Pyrite can use its checks, such as reading Claude Code's transcripts, without a second install.
 
 Two things in the number check are there for such a tool. Pyrite uses neither, and its verdicts are as they were.
 

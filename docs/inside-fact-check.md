@@ -8,7 +8,7 @@ The fact check, the assay, decides whether a resume or cover letter may be marke
 
 [`tools/assay`](../tools/assay/__init__.py) is a general package that knows nothing about resumes. Each function takes text and the evidence to judge it by, and returns what it found. It reads no files of its own choosing, starts no programs and opens no network connection, so the same input always gets the same verdict. [`test_assay_core.py`](../tools/tests/test_assay_core.py) holds it to that: it may import only itself and a short list of standard-library modules, and may not mention Pyrite.
 
-The package is a mirror, kept and changed upstream and copied here whole by a script there. [`mirror.txt`](../tools/assay/mirror.txt) records the version (1.7.0) and a SHA-256 digest of the modules, and `test_assay_core.py` fails if a module stops matching, so `tools/assay` is never edited in this repository.
+The package is a mirror, kept and changed upstream and copied here whole by a script there. [`mirror.txt`](../tools/assay/mirror.txt) records the version (1.9.0) and a SHA-256 digest of the modules, and `test_assay_core.py` fails if a module stops matching, so `tools/assay` is never edited in this repository. The same script copies Drillcore's own package, which is built on the assay, into [`tools/drillcore`](../tools/drillcore/mirror.txt), whose stamp also records the digest of the assay it was mirrored with; `test_drillcore_core.py` fails on an edit to it, or on an assay that isn't that one.
 
 [`checks.py`](../tools/pyrite/checks.py) is Pyrite's layer: the workspace's files and `[guard]` rules, the name and contact lines, titles and roles, a letter's date and requisition number, page limits and the seal. The package has a `titles` module for the upstream tool, but Pyrite doesn't use it: `checks.py` has its own, stricter `title_errors()`, described under [Titles, roles and dates](#titles-roles-and-dates).
 
@@ -171,7 +171,7 @@ Tightening is free. A change saved on the dashboard that lets drafts say more ne
 
 On a pass, `check_application()` stores `checked`, a SHA-256 hash of each draft and built document, and `checked_sources`, hashes of each source, of the `[guard]` rules (`seal.value_digest()`, key order aside) and the checker's version under `CHECKER_KEY`, "the assay". [`not_covered()`](../tools/pyrite/checks.py) hashes again and names what changed. The fill sheet says so at its top, Workday autofill refuses to type role text that didn't pass, and a reopened job goes back to ready only if the pass still holds. Confirming a line edits `facts.md`, so earlier passes show as changed too.
 
-`CHECKER_VERSION` is `"1.7.0 + pyrite 12"`: the package's `__version__`, whose minor number rises whenever a verdict could change, and `CHECKS_VERSION`, which `checks.py` bumps whenever a change could turn a pass into a block or back, with a comment recording what each version changed. A draft passed by an older checker is flagged "The assay was updated after it passed the draft, and may judge it differently now".
+`CHECKER_VERSION` is `"1.9.0 + pyrite 12"`: the package's `__version__`, whose minor number rises whenever a verdict could change, and `CHECKS_VERSION`, which `checks.py` bumps whenever a change could turn a pass into a block or back, with a comment recording what each version changed. A draft passed by an older checker is flagged "The assay was updated after it passed the draft, and may judge it differently now".
 
 ## How the catch rate is measured
 
