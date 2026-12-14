@@ -1421,6 +1421,14 @@ class Handler(BaseHTTPRequestHandler):
                     conn.close()
                 name = f"pyrite-job-{match.group(1)}-{f'round-{match.group(2)}' if match.group(2) else 'next-step'}.ics"
                 return self._send(200, text.encode(), "text/calendar; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
+            if path == "/api/generic":
+                # Profile › Generic resume: what one can lean towards, the ones made, and the latest run of the kind.
+                from . import generic
+
+                with closing(connect()) as conn:
+                    run = tasks.latest(conn).get(tasks.GENERIC)
+                return self._json({"leanings": generic.leanings(), "made": generic.listing(), "run": run,
+                                   "not_ready": tasks.not_ready(tasks.GENERIC)})
             if path == "/api/settings/pause":
                 with closing(connect()) as conn:
                     return self._json({"paused": interviews.paused(conn)})
@@ -1530,7 +1538,11 @@ class Handler(BaseHTTPRequestHandler):
                 # What the posting at a link says, so the Add a posting form can fill itself in. Nothing is saved.
                 return self._json(link.read(_text(body, "url", "The link", MAX_LINK)))
             if path == "/api/run":
-                tasks.start(conn, str(body.get("kind") or ""))
+                kind = str(body.get("kind") or "")
+                lean = body.get("lean")
+                if kind == tasks.GENERIC and lean is not None and not isinstance(lean, str):
+                    raise ValueError("Say which lean to take by its key, or none for a balanced resume.")
+                tasks.start(conn, kind, lean if kind == tasks.GENERIC else None)
                 return self._json({"ok": True}, 202)
             if path == "/api/run/accept":
                 # "I made this change": clears one run's profile-changed warning, and with retry starts that run again.
