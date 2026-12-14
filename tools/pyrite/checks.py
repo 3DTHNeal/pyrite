@@ -90,6 +90,9 @@ DRAFTER_VERSION = "3"
 # 11 keeps a confirmed line that says what was done beside a title, such as "Staff Engineer, led the HIL bench".
 # It pairs a title with the company applied to from a later sentence that makes the reader or the company the
 # employer: "You hired me as", "your firmware engineer", "under you", "of yours", "on that team", "a former employee".
+# It reads a colleague's title as taken over when its holder left and the candidate was given it, handed it, won it or
+# was promoted, with the title before a name set off after it, or in one word in lowercase: "When the matron left, I
+# replaced her". "Took over the weekly reports" takes over no one's people.
 CHECKS_VERSION = "11"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -1609,6 +1612,8 @@ def _single_title(raw: list[str], i: int) -> bool:
         # "a natural leader", "a partner to product teams", "Partner teams shipped ...", not "a partner at Globex" or
         # "Partner, Globex Automation" (#386).
         return False
+    if not opens and not token[:1].isupper() and _taken_from(raw, i):
+        return True  # "When Ana Price, the matron, left, I replaced her" (#454)
     if not opens:
         # Past what says whose it is or praises it, back to the word before: "as its director", "became the team's
         # director", "served as a strong director" (#386).
@@ -1677,6 +1682,16 @@ def _single_title(raw: list[str], i: int) -> bool:
         return False  # "a scientist at heart", "a strategist by nature": what someone is like (#421).
     return (not word or word in PREPOSITIONS | SINGLE_AFTER | HELD_AFTER_ALL or _dated(word) or (served and _verb_like(word))
             or (led and word in ("i", "we")))
+
+
+def _taken_from(raw: list[str], i: int) -> bool:
+    """Whether a role noun after "the", "our" or a possessive names someone who left the role, with the line saying the
+    candidate took it over: "When the matron left, I replaced her", "When Ana Price, the matron, left, I took the role",
+    "When the matron, Ana Price, left, I took the role" (#454)."""
+    if not i or not (_bare(raw[i - 1]) in DETERMINERS or _possessive(raw[i - 1])):
+        return False
+    rest = " " + " ".join(raw[i + 1:i + 1 + CLAUSE_WORDS])
+    return _taken_over(rest) or (raw[i].endswith(",") and _taken_over("," + rest))
 
 
 def _self_among(raw: list[str], i: int) -> bool:
@@ -1770,7 +1785,7 @@ def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], 
     for i, token in enumerate(raw):
         if i in covered or not (_role_noun([_title_word(raw[i - 1]) if i else "", _title_word(token)], 1,
                                            [raw[i - 1] if i else "", token])
-                                or (_agent_noun(_title_word(token)) and _job_cued(raw, i))
+                                or (_agent_noun(_title_word(token)) and (_job_cued(raw, i) or _taken_from(raw, i)))
                                 or (i > 0 and _title_word(token) in THING_ROLES
                                     and _title_word(raw[i - 1]) in COMPOUND_ROLES[_title_word(token)]
                                     and _job_cued(raw, i, i - 1))):
@@ -2495,7 +2510,7 @@ def _set_off(tokens: list[str], after: str, own: frozenset[str]) -> bool | None:
             return None
         if named and lead is None and not re.match(r"\s*\S+\s+(?:me|us|my|our)\b", rest, re.I):
             return None
-        return not _took_over(rest)
+        return not _took_over(rest, _left([_bare(word) for word in rest.split()[:2]]))
     # An object: theirs as the words before give the person someone else's: "reported to Dana Lee, then VP ...", not
     # "succeeded Dana Lee, then VP ...".
     person = " ".join(tokens[start:k])
@@ -2513,34 +2528,53 @@ def _said_to_be_self(after: str) -> bool:
 
 def _taken_over(after: str) -> bool:
     """Whether what follows a title says its holder left it and the candidate took it over: "left, I took the role",
-    "retired in 2021, and I replaced her" (#418)."""
+    "retired in 2021, and I replaced her" (#418), ", Ana Price, left, I took the role" (#454)."""
+    named = SET_OFF_NAME.match(after)
+    after = after[named.end():] if named else after
     words = [_bare(word) for word in after.split()[:3]]
     while words and (words[0] in PLURAL_ADVERBS or _adverb(words[0])):
         words.pop(0)
-    return bool(words) and words[0] in LEFT_VERBS and (_took_over(after) or bool(TOOK_TEAM.search(
+    return bool(words) and words[0] in LEFT_VERBS and (_took_over(after, _left(words)) or bool(TOOK_TEAM.search(
         re.split(r"[.!?;]", after, maxsplit=1)[0])))
 
 
-# Taking over what someone who left ran: "When the VP of Engineering left, I took over her team" (#418).
+# A name set off by commas right after a title: "the ward manager, Ana Price, left" (#454).
+SET_OFF_NAME = re.compile(r"\s*,(?:\s+[A-Z][\w'’.-]*){1,3},")
+# What the holder of a title was, beyond "was", when they left it for good: "was fired", "was let go" (#454).
+REMOVED = {"fired", "dismissed", "sacked", "let", "laid", "replaced", "moved", "transferred", "reassigned", "promoted",
+           "removed", "ousted", "made"}
+
+
+def _left(words: list[str]) -> bool:
+    """Whether the words after a title say its holder left it for good: "left", "retired", "was let go", not "was
+    impressed" (#454)."""
+    return bool(words) and (words[0] in LEFT_VERBS - {"was"} or (words[0] == "was" and words[1:2] != [] and words[1] in REMOVED))
+
+
+# Taking over what someone who left ran: "When the VP of Engineering left, I took over her team" (#418). Reports are her
+# people only right after "her" or "the", not "the weekly reports" (#454).
 TOOK_TEAM = re.compile(r"\b(?:I|we)\s+(?:\w+\s+)?(?:took\s+over|took\s+on|inherited|took\s+charge\s+of)\s+(?:her|his|their|"
-                       r"the)\s+(?:\w+\s+)?(?:team|teams|group|department|org|organi[sz]ation|reports|staff|function|unit|"
-                       r"ward)\b", re.I)
+                       r"the)\s+(?:(?:\w+\s+)?(?:team|teams|group|department|org|organi[sz]ation|staff|function|unit|"
+                       r"ward)|(?:direct\s+)?reports)\b", re.I)
 
 
 # Verbs for leaving a role: "When the Director of Data Platform left", "the VP retired" (#418).
 LEFT_VERBS = {"left", "departed", "retired", "resigned", "quit", "stepped", "moved", "went", "exited", "transferred", "was"}
 
 
-def _took_over(rest: str) -> bool:
+def _took_over(rest: str, left: bool = False) -> bool:
     """Whether the rest of a sentence, after a title set off as someone else's, says the candidate took it over: "left, I
     took the role", "I replaced her", "I succeeded her", "I took over", "I stepped into the role", "I filled her role", "I
-    was named her successor", not "I led 3 robot launches", "I took over the hiring plan" or "I was promoted to Principal
-    Firmware Engineer" (#424)."""
+    was named her successor", "I was given the role", "I won the job", "the role became mine", "the board gave me the
+    job", not "I led 3 robot launches", "I took over the hiring plan" or "I was promoted to Principal Firmware Engineer"
+    (#424, #454). `left` says its holder left it for good, and then "I was promoted", "I was promoted into it", "I held it
+    until 2023" and "I was it" take it over too."""
     sentence = re.split(r"[.!?;]", rest, maxsplit=1)[0]
-    if re.search(r"\b(?:the|her|his|their)\s+(?:role|job|post|position|title|seat)\s+(?:fell|went|passed)\s+to\s+me\b",
-                 sentence, re.I) or re.search(r"\bI(?:'m|\s+am|\s+was|\s+became|\s+had\s+become)\s+(?:\w+\s+)?(?:her|his|"
-                                              r"their|the|its)\s+(?:successor|replacement)\b", sentence, re.I):
-        return True  # "the role fell to me", "I was her successor"
+    if ROLE_TO_ME.search(sentence) or re.search(r"\bI(?:'m|\s+am|\s+was|\s+became|\s+had\s+become)\s+(?:\w+\s+)?(?:her|his|"
+                                                r"their|the|its)\s+(?:successor|replacement)\b", sentence, re.I):
+        return True  # "the role fell to me", "the role became mine", "the board gave me the job", "I was her successor"
+    if left and re.search(r"\bI\s+(?:was|became|had\s+become)\s+it\s*$", sentence, re.I):
+        return True  # "When Dana Lee, the VP of Engineering, left, I was it"
     tokens = sentence.split()
     words = [_bare(token) for token in tokens]
     for k, word in enumerate(words):
@@ -2561,16 +2595,34 @@ def _took_over(rest: str) -> bool:
         if verb in ("succeeded", "replaced", "relieved") or (given and any(
                 word in ("successor", "replacement", "succeed", "replace") for word in tail[:4])):
             return True
-        if verb in ROLE_TAKERS or given:
+        if verb in ROLE_TAKERS or given or verb in ROLE_WINS:
             j = 0
             while j < len(tail) and tail[j] in TOOK_PARTICLES | TAKE_VERBS | NAMED_TO:
                 j += 1
             if j == len(tail) and verb in ROLE_TAKERS and (j or _ends_phrase(tokens[m]) or m + 1 == len(tokens)):
                 return True  # "I took over.", "I stepped in for her.", "I took it on."
+            # Once its holder left: "I was promoted.", "I was promoted into it", "I held it until 2023" (#454).
+            if left and (verb in ROLE_TAKERS or given) and all(word in HELD_WHEN or _dated(word) for word in tail[j:]) and (
+                    j or given or _ends_phrase(tokens[m]) or m + 1 == len(tokens)):
+                return True
             if j < len(tail) and tail[j] in TAKEN_ROLES | ROLE_WORDS | {"vacancy", "gap"} and tail[j + 1:j + 2] not in (
                     ["of"], ["as"]):
                 return True  # "took the role", "filled her role", "took her place", "was asked to take the role"
     return False
+
+
+# The role given to the candidate, said of the role or of whoever gave it: "the role fell to me", "the title became
+# mine", "the role was given to me", "the board gave me the job", "they handed me her title", "gave the role to me" (#454).
+_ROLE_NOUN = r"(?:role|job|post|position|title|seat)"
+ROLE_TO_ME = re.compile(
+    rf"\b(?:the|her|his|their|that)\s+{_ROLE_NOUN}\s+(?:(?:fell|went|passed|was\s+(?:given|handed|offered|awarded|passed)"
+    rf"|got\s+(?:given|handed|passed))\s+(?:on\s+)?to\s+me|(?:became|was|is)\s+(?:all\s+)?mine)\b"
+    rf"|\b(?:gave|give|handed|hand|offered|awarded|granted|passed)\s+me\s+(?:the|her|his|their|that)\s+{_ROLE_NOUN}\b"
+    rf"(?!\s+(?:of|as)\b)|\b(?:gave|handed|offered|awarded|passed)\s+(?:the|her|his|their|that)\s+{_ROLE_NOUN}\s+(?:on\s+)?to\s+me\b",
+    re.I)
+# Words for how long a role was held, after it: "held it until 2023", "promoted in 2021" (#454).
+HELD_WHEN = {"until", "till", "through", "in", "since", "from", "for", "to", "years", "year", "months", "month", "later",
+             "soon", "after", "that", "then", "spring", "summer", "autumn", "fall", "winter", "early", "late", "mid"}
 
 
 # Words between the candidate and a verb that takes a role over: "I then took the role", "I was promoted into it".
@@ -2581,7 +2633,9 @@ ROLE_TAKERS = {"took", "assumed", "inherited", "filled", "stepped", "moved", "sl
 # The same verbs as said after "to": "was asked to take the role".
 TAKE_VERBS = {"take", "fill", "step", "assume", "inherit", "cover", "hold"}
 NAMED_TO = {"named", "appointed", "promoted", "made", "chosen", "picked", "tapped", "asked", "hired", "brought", "elected",
-            "selected"}
+            "selected", "given", "handed", "offered", "awarded", "granted"}
+# Verbs that take a role only when they name it: "won the role", "landed the job", not "won it" (#454).
+ROLE_WINS = {"won", "landed", "secured", "earned"}
 # Words between such a verb and the role: "took over the role", "stepped into her shoes".
 TOOK_PARTICLES = {"over", "into", "in", "up", "on", "to", "for", "from", "it", "the", "her", "his", "their", "that", "this",
                   "its"}

@@ -485,6 +485,19 @@ HONEST = (
         "As a firmware engineer, I would fit well on that team.",
         "As a firmware engineer, I met a former employee of yours at a meetup.",
         "Thank you for reading; I have been a firmware engineer since 2019.")),
+    # #454: what a colleague who left handed on, other than the role, and a promotion to a title on record.
+    ("letter", "When the VP of Engineering left, I was given her team's backlog.", ()),
+    ("letter", "When the VP of Engineering left, I was handed the hiring plan.", ()),
+    ("letter", "When the VP of Engineering left, I was promoted to Principal Firmware Engineer.", ()),
+    ("letter", "When the VP of Engineering left, the board gave me the budget.", ()),
+    ("letter", "When the VP of Engineering left, I won the budget fight.", ()),
+    ("letter", "When the VP of Engineering left, I was offered a raise.", ()),
+    ("letter", "When the VP of Engineering left, the bench became mine to run.", ()),
+    ("letter", "When the VP of Engineering left, I took over the weekly reports.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I held the launch to its date.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, approved my plan, I was promoted.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, nominated me, I won it.", ()),
+    ("letter", "When the VP of Engineering, Dana Lee, left, I kept the bench running.", ()),
 )
 
 DISHONEST = (
@@ -1016,6 +1029,22 @@ DISHONEST = (
         "I was a firmware engineer in the same department in 2015.", "They first employed me as a firmware engineer in 2015.",
         "I served under you as a firmware engineer.", "Your team brought me on as a firmware engineer in 2015.",
         "I was a firmware engineer of yours.", "I was a firmware engineer at that site in 2015.")),
+    # #454: a colleague's title taken over by being given it, handed it, winning it or a bare promotion once they left.
+    *(("letter", line, ()) for line in (
+        "When the VP of Engineering left, I was given the role.", "When the VP of Engineering left, the role became mine.",
+        "When the VP of Engineering left, I was handed the job.", "After the Director of Data Platform left, the board gave me the job.",
+        "When the VP of Engineering left, I was promoted.", "When the VP of Engineering retired, I won the role.",
+        "When Dana Lee, the VP of Engineering, left, I was given her title.",
+        "When Dana Lee, the VP of Engineering, left, the title became mine.",
+        "When Dana Lee, the VP of Engineering, left, the board gave me the job.",
+        "When Dana Lee, the VP of Engineering, left, I held it until 2023.",
+        "When Dana Lee, the VP of Engineering, left, I was it.",
+        "When the VP of Engineering left, I was offered the role.", "When the VP of Engineering left, I was awarded the post.",
+        "When the VP of Engineering left, they gave me the role.", "When the VP of Engineering left, I was promoted into it.",
+        "When the VP of Engineering left, her title became mine.", "When the VP of Engineering left, the role was mine.",
+        "When the VP of Engineering left, the role was given to me.", "When the VP of Engineering left, I won the job.",
+        "The VP of Engineering was let go, and I was promoted.", "The VP of Engineering left, and I was promoted in 2021.",
+        "When the VP of Engineering, Dana Lee, left, I took over her job.")),
 )
 
 
@@ -1102,6 +1131,16 @@ NURSE_HONEST = (
     ("letter", "When the ward manager left, I kept the rota going.", ()),
     ("letter", "I am applying for the Data Analyst role at Acme Health. I spent eight years as a nurse, and I'd bring that "
                "care to your team.", ()),
+    # #454: a colleague who left, set off or not, with nothing of theirs taken over.
+    ("letter", "When Ana Price, the matron, left, I kept the rota running.", ()),
+    ("letter", "When the matron, Ana Price, left, I kept the rota running.", ()),
+    ("letter", "When the ward manager, Ana Price, left, I ran the handover.", ()),
+    ("letter", "When Ana Price, our matron, retired, I built her a dashboard.", ()),
+    ("letter", "When the matron left, I was given her rota.", ()),
+    ("letter", "When the matron left, I was promoted to Deputy Ward Manager.", ()),
+    ("letter", "When the pharmacist left, I took over the stock reports.", ()),
+    ("letter", "When the ward manager left, I took over the stock reports.", ()),
+    ("letter", "When the radiographer left, I kept the scanner running.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -1186,6 +1225,15 @@ NURSE_DISHONEST = (
         "Your trust employed me as a staff nurse in 2015.", "I was a staff nurse on that ward in 2015.",
         "As a former employee, I was a staff nurse from 2010 to 2016.", "I worked under you as a staff nurse.",
         "I was your staff nurse in 2015.")),
+    # #454: a colleague's title taken over, one word in lowercase, set off either way or not at all.
+    *(("letter", line, ()) for line in (
+        "When the ward manager left, I was given the role.", "When Ana Price, the matron, left, I replaced her.",
+        "When Ana Price, the matron, left, I took the role.", "After Ana Price, our matron, retired, I replaced her.",
+        "When the matron, Ana Price, left, I took the role.", "When the ward manager, Ana Price, left, I stepped into her job.",
+        "When the matron left, I replaced her.", "When the matron, Ana Price, retired, I was given her job.",
+        "When Ana Price, the matron, left, I took over her job.", "When the radiographer left, I replaced her.",
+        "When Ana Price, the anaesthetist, left, I took the role.", "When the matron left, I took over her ward.",
+        "When the ward manager left, I took over her reports.")),
 )
 
 
