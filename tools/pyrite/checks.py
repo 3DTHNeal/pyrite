@@ -6771,6 +6771,12 @@ def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str 
     if CHECKER_KEY in sources:
         sources.remove(CHECKER_KEY)
         reasons.append("The assay was updated after it passed the draft, and may judge it differently now.")
+    if AI_REVIEW_KEY in sources:
+        # Its lines are recorded by their hash, not the file's: a hidden line changes them and leaves review.md as it is.
+        sources.remove(AI_REVIEW_KEY)
+        reasons.append("The AI usage review lines it was checked with changed after the assay passed the draft: a line "
+                       "was hidden or shown, the review was run again, or it stopped being sealed. So the pass no longer "
+                       "vouches for it.")
     if sources:
         reasons.append(f"{', '.join(sources)} changed after the assay passed the draft, so the pass no longer vouches for it.")
     return " ".join(reasons)

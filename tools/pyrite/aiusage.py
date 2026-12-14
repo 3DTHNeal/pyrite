@@ -412,6 +412,21 @@ def evidence_problem(root: Path | None = None) -> str | None:
     return None
 
 
+EVIDENCE_SOURCE = re.compile(r"^## (Claude Code transcripts|Git repository): (.+)$", re.M)
+
+
+def evidence_sources(root: Path | None = None) -> list[dict[str, str]]:
+    """What the evidence on file was gathered from, by its own headings, each as {"kind": "transcripts" or "repo",
+    "path": as written}: what [ai_usage] named then, which may not be what it names now."""
+    try:
+        text = (_folder(root) / EVIDENCE).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return []
+    return [{"kind": "transcripts" if kind.startswith("Claude") else "repo", "path": path.strip()}
+            for kind, path in EVIDENCE_SOURCE.findall(text)
+            if path.strip() not in ("all folders named", "all named")]
+
+
 def gathered_said(found: dict[str, Any]) -> str:
     """What gathering found, in a line or two, for the command line and the dashboard."""
     said = f"Wrote {found['path']}, with {util.plural(found['figures'], 'figure')}."
@@ -468,11 +483,21 @@ def parse_review(text: str) -> list[dict[str, str]]:
     return found
 
 
-def review_markdown(items: list[tuple[str, str]], dropped: int, today: date | None = None) -> str:
+def left_out_said(dropped: int, over: int) -> str:
+    """The lines a run didn't keep, in words: those that never passed, and those over a section's limit, which were
+    never checked."""
+    said = []
+    if dropped:
+        said.append(f"{util.plural(dropped, 'line')} that never passed {'was' if dropped == 1 else 'were'}")
+    if over:
+        said.append(f"{util.plural(over, 'line')} over a section's limit {'was' if over == 1 else 'were'}")
+    return " and ".join(said) + " left out" if said else ""
+
+
+def review_markdown(items: list[tuple[str, str]], dropped: int, today: date | None = None, over: int = 0) -> str:
     """review.md as Pyrite writes it: its headings are Pyrite's, and each line the run wrote is a bullet under one."""
     today = today or date.today()
-    left_out = (f" {util.plural(dropped, 'line')} that never passed {'was' if dropped == 1 else 'were'} left out."
-                if dropped else "")
+    left_out = f" {left_out_said(dropped, over).capitalize()}." if dropped or over else ""
     out = ["# AI usage review", "", REVIEW_NOTE, "",
            f"Written by Claude on {today.isoformat()} from the evidence in {FOLDER}/{EVIDENCE}, each line checked against "
            f"it.{left_out}", "", "## Review", ""]
@@ -494,18 +519,19 @@ def rules_digest(cfg: dict[str, Any], root: Path | None = None) -> str:
         return seal.value_digest({"guard": cfg["guard"], "blocked": checks.blocked_patterns(cfg)})
 
 
-def write_review(items: list[tuple[str, str]], cfg: dict[str, Any], evidence_digest: str, dropped: int) -> str:
+def write_review(items: list[tuple[str, str]], cfg: dict[str, Any], evidence_digest: str, dropped: int,
+                 over: int = 0) -> str:
     """Write review.md and seal it, with the evidence and the rules its lines were checked against. Only the review run
     calls this, and only with lines that passed. Returns the path written, in the workspace."""
     from .checks import CHECKER_VERSION
 
-    data = review_markdown(items, dropped).encode("utf-8")
+    data = review_markdown(items, dropped, over=over).encode("utf-8")
     folder = _folder()
     folder.mkdir(parents=True, exist_ok=True)
     (folder / REVIEW).write_bytes(data)
     found = read_seal()
     found["review"] = {REVIEW: text_digest(data), EVIDENCE: evidence_digest, "rules": rules_digest(cfg),
-                       "checker": CHECKER_VERSION, "written": store.now(), "dropped": dropped}
+                       "checker": CHECKER_VERSION, "written": store.now(), "dropped": dropped, "over": over}
     _write_seal(found)
     return f"{FOLDER}/{REVIEW}"
 
@@ -529,9 +555,10 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
     folder = _folder(root)
     path = folder / REVIEW
     evidence = evidence_problem(root)
-    found: dict[str, Any] = {"status": "none", "why": "", "written": "", "dropped": 0, "lines": [],
+    found: dict[str, Any] = {"status": "none", "why": "", "written": "", "dropped": 0, "over": 0, "lines": [],
                              "evidence": {"problem": evidence, "path": f"{FOLDER}/{EVIDENCE}",
-                                          "gathered": (read_seal(root).get("evidence") or {}).get("gathered", "")},
+                                          "gathered": (read_seal(root).get("evidence") or {}).get("gathered", ""),
+                                          "sources": evidence_sources(root)},
                              "path": f"{FOLDER}/{REVIEW}"}
     if not path.is_file():
         return found
@@ -543,6 +570,7 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
     found["lines"] = [{**line, "hidden": line["id"] in hidden} for line in parse_review(text)]
     recorded = read_seal(root).get("review") or {}
     found["written"], found["dropped"] = recorded.get("written", ""), recorded.get("dropped", 0)
+    found["over"] = recorded.get("over", 0)
     if recorded.get(REVIEW) != _digest(path):
         found["status"] = "broken"
         found["why"] = (f"{FOLDER}/{REVIEW} was changed after Pyrite wrote it, so its seal is broken and it isn't used as a "
@@ -915,7 +943,8 @@ def described(now: dict[str, Any]) -> str:
     """The review as words for the command line: where it stands, then each line with its id."""
     if now["status"] == "none":
         return now["evidence"]["problem"] or "Evidence gathered, no review yet. `pyrite ai-usage review` writes one."
-    said = {"sealed": "The review is sealed and used as a source.", "broken": now["why"], "stale": now["why"]}[now["status"]]
+    said = {"sealed": "The review is sealed, and its fact lines are used where a job asks for AI skills.",
+            "broken": now["why"], "stale": now["why"]}[now["status"]]
     out = [said, f"Written {now['written'][:10]}." if now["written"] else ""]
     section = None
     for line in now["lines"]:

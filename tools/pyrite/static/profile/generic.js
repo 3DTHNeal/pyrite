@@ -26,7 +26,7 @@ profileStep("generic", {
       const choose = h("select", { "aria-label": "Lean towards" },
         h("option", { value: "" }, "No lean: a balanced resume"),
         data.leanings.map((lean) => h("option", { value: lean.key },
-          `${lean.label} (${lean.source === "facts" ? "facts" : "run notes"})`)));
+          `${lean.label} (${{ facts: "facts", "ai-usage": "its fact lines" }[lean.source] || "run notes"})`)));
       const shown = h("ul", { class: "muted generic-lines", hidden: true });
       const showLines = () => {
         const lean = data.leanings.find((l) => l.key === choose.value);

@@ -22,6 +22,7 @@ import support
 from support import CFG, CONFIDENTIAL
 
 from pyrite import aiusage, aiusage_review, answers, checks, claude_code, cli, daily, generic, profile, refresh, server, steps, store, tasks
+from pyrite.words import generic as words_generic
 
 # What the candidate typed in each session. None of it may reach the evidence, the prompt or the review.
 TYPED = "SECRET-PROMPT-TEXT"
@@ -363,6 +364,17 @@ class CommandLine492(Workspace):
     def test_it_needs_a_workspace_of_your_own(self):
         self.assertIn("ai-usage", cli.NEEDS_WORKSPACE)
 
+    def test_only_what_writes_needs_a_workspace_of_your_own(self):
+        with mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(cli, "load_config", return_value=self.cfg()):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                cli.main(["ai-usage"])
+            self.assertIn("No evidence has been gathered yet", out.getvalue())
+            for action in ("gather", "review", "hide", "show"):
+                with self.subTest(action), self.assertRaises(SystemExit) as stopped, contextlib.redirect_stderr(io.StringIO()):
+                    cli.main(["ai-usage", action, *(["abc"] if action in ("hide", "show") else [])])
+                self.assertIn("No workspace is set", str(stopped.exception.code))
+
     def test_every_option_says_what_it_is(self):
         parser = cli.build_parser()
         sub = next(action for action in parser._actions if isinstance(action, cli.argparse._SubParsersAction))
@@ -586,6 +598,23 @@ class Review493(Reviewed):
                     evidence = (store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE).read_text(encoding="utf-8")
                     self.assertEqual(aiusage_review.fact_errors(line, evidence), [])
 
+    def test_lines_over_a_sections_limit_arent_counted_as_never_passing(self):
+        extra = [f"The evidence can't show {thing}." for thing in (
+            "the quality of the work", "how much of each commit was the AI's", "work done elsewhere", "how hard the work was",
+            "who reviewed the commits", "what the prompts asked", "how long each session took", "which projects mattered most")]
+        self.fake(review({"Caveats": extra}))
+        said = self.run_review()
+        self.assertIn("none dropped", said)
+        self.assertIn(f"{len(extra) - aiusage_review.MOST_LINES} lines over a section's limit were left out", said)
+        now = aiusage.state(self.settings)
+        self.assertEqual((now["dropped"], now["over"]), (0, len(extra) - aiusage_review.MOST_LINES))
+        self.assertNotIn("never passed", self.written())
+
+    def test_the_command_line_says_where_sealed_lines_are_used(self):
+        self.fake(review())
+        self.run_review()
+        self.assertIn("used where a job asks for AI skills", aiusage.described(aiusage.state(self.settings)))
+
     def test_an_answer_missing_a_section_is_asked_for_again(self):
         self.fake(review({"Caveats": None}), review())
         self.run_review()
@@ -766,6 +795,15 @@ class Section494(support.ProfileSection):
         self.assertEqual([todo["fix"] for todo in todos], [f"Delete {aiusage.FOLDER}, then gather your own evidence and run the review."])
         # Said once: the note says what it is, and the fix says what to do.
         self.assertNotIn("Delete", todos[0]["what"])
+
+    def test_the_panel_names_what_the_evidence_on_file_was_gathered_from(self):
+        found = aiusage.state(store.read_config(store.EXAMPLE_ROOT / "profile" / "search.toml"), store.EXAMPLE_ROOT)
+        self.assertEqual(found["evidence"]["sources"], [{"kind": "transcripts", "path": "~/.claude/projects"},
+                                                        {"kind": "repo", "path": "~/code/motion-sim"}])
+        script = (server.STATIC / "profile" / "ai_usage.js").read_text(encoding="utf-8")
+        self.assertIn("evidence.sources", script)
+        self.assertIn("The evidence on file was gathered from", script)
+        self.assertNotIn("Sealed, used as a source", script)
 
     def test_the_page_has_no_text_box_to_edit_it(self):
         script = (server.STATIC / "profile" / "ai_usage.js").read_text(encoding="utf-8")
@@ -1009,7 +1047,10 @@ class Source495(Sealed495):
         self.assertEqual(checks.not_covered(self.folder, self.settings, report), "")
         target = self.line(STATED)["id"]
         aiusage.hide(target)
-        self.assertIn(checks.AI_REVIEW_KEY, checks.not_covered(self.folder, self.settings, report))
+        said = checks.not_covered(self.folder, self.settings, report)
+        self.assertIn("AI usage review", said)
+        self.assertIn("hidden or shown", said)
+        self.assertNotIn(f"{checks.AI_REVIEW_KEY} changed", said)  # Nothing changed review.md: a line was hidden.
         aiusage.show(target)
         self.assertEqual(checks.not_covered(self.folder, self.settings, report), "")
 
@@ -1137,6 +1178,25 @@ class Generic495(Sealed495):
             with mock.patch.object(checks, "check_application", return_value=failed) as check:
                 generic.finish(self.settings, rel)
             self.assertIs(check.call_args.kwargs["ai"], called, key)
+
+    def test_the_review_lean_is_named_as_the_review_not_run_notes(self):
+        found = {"leanings": generic.leanings(), "made": []}
+        line = next(row for row in words_generic(found).splitlines() if generic.AI_LEAN in row)
+        self.assertIn("(ai-usage/review.md)", line)
+        self.assertNotIn("run-notes", line)
+        script = (server.STATIC / "profile" / "generic.js").read_text(encoding="utf-8")
+        self.assertIn('"ai-usage"', script)
+
+    def test_pyrite_check_on_a_generic_folder_takes_its_lean_too(self):
+        passed = {"ok": True, "errors": [], "warnings": []}
+        for key, called in ((generic.AI_LEAN, True), ("facts:leadership", False)):
+            rel = generic.new_folder(key)
+            (self.root / rel / "resume.md").write_text(self.stating, encoding="utf-8")
+            with mock.patch.object(checks, "check_application", return_value=passed) as check, \
+                    mock.patch.object(cli, "load_config", return_value=self.settings), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["check", str(self.root / rel)])
+            self.assertIs(check.call_args.kwargs.get("ai"), called, key)
 
 
 

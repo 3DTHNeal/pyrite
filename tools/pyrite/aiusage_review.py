@@ -416,12 +416,15 @@ def run(conn, cfg: dict[str, Any], say=lambda text: None, claude: str | None = N
     if not passed:
         raise ClaudeFailed(f"No line of the review passed the check against the evidence after {ATTEMPTS} tries, so nothing "
                            "was written.")
-    dropped = len(failing) + over
+    dropped = len(failing)
     items = [passed[n] for n in sorted(passed)]
-    aiusage.write_review(items, cfg, evidence_digest, dropped)
+    aiusage.write_review(items, cfg, evidence_digest, dropped, over)
     facts = sum(1 for section, _ in items if section == FACTS)
     left_out = (f"{util.plural(dropped, 'line')} that never passed {'was' if dropped == 1 else 'were'} dropped" if dropped
                 else "none dropped")
+    if over:
+        left_out += (f", and {util.plural(over, 'line')} over a section's limit {'was' if over == 1 else 'were'} left "
+                     "out unchecked")
     review = sum(1 for section, _ in items if section in REVIEW_SECTIONS)
     return (f"Wrote the AI usage review: {util.plural(review, 'line')} of review and {util.plural(facts, 'fact line')}, each "
             f"checked against the evidence; {left_out}.")

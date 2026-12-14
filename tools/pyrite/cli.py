@@ -815,7 +815,11 @@ def cmd_check(args):
                 report = checks.check_application(folder, store.read_config(store.EXAMPLE_ROOT / "profile" / "search.toml"),
                                                   company, title, names=False)
             return _check_said(args, report)
-    report = checks.check_application(folder, cfg, company, title, **posting, names=names)
+    # A generic resume has no posting, so its lean says whether the AI usage review's lines are called for, as
+    # `pyrite generic` reads it when it finishes the folder, so both give the same verdict.
+    from . import generic
+    lean = generic.folder_leans_to_ai(folder) if not posting else None
+    report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean)
     _check_said(args, report)
 
 
@@ -1904,7 +1908,10 @@ def main(argv=None):
     args, extra = parser.parse_known_args(argv)
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}{_quote_hint(argv, extra)}")
-    if store.IS_EXAMPLE and args.command in NEEDS_WORKSPACE and not (store.NEEDS_SETUP and args.command in SETUP_COMMANDS):
+    # Plain `pyrite ai-usage` only shows the review, so the demo's own can be read; what gathers, runs or hides writes.
+    read_only = args.command == "ai-usage" and not getattr(args, "action", None)
+    if (store.IS_EXAMPLE and args.command in NEEDS_WORKSPACE and not read_only
+            and not (store.NEEDS_SETUP and args.command in SETUP_COMMANDS)):
         sys.exit(
             f"No workspace is set, so `pyrite {args.command}` would write into the fictional example inside this repository.\n"
             f"{INIT_YOURS} makes your own workspace outside it and points Pyrite there. `pyrite demo` looks around without one."

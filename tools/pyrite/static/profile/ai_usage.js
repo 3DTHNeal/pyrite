@@ -5,7 +5,7 @@
 // Show, which the server keeps apart from the sealed text. Nothing here sends anything anywhere.
 
 const AI_USAGE_STATES = {
-  sealed: ["good", "Sealed, used as a source"],
+  sealed: ["good", "Sealed, used where a job asks for AI skills"],
   broken: ["bad", "Changed by hand, not used"],
   stale: ["warn", "Out of date, not used"],
   none: ["", "No review yet"],
@@ -39,13 +39,19 @@ profileStep("ai_usage", {
       gather.addEventListener("click", () => send("/api/ai-usage/gather", {}, gather));
       const sources = [...named.transcripts.map((path) => `Transcripts: ${path}`), ...named.repos.map((path) => `Repository: ${path}`)];
       const evidence = data.evidence || {};
+      // What the evidence on file was gathered from, by its own headings, as the example's is: [ai_usage] may name
+      // nothing now, or something else.
+      const onFile = (evidence.sources || []).map((s) => `${s.kind === "repo" ? "Repository" : "Transcripts"}: ${s.path}`);
       return h("section", { class: "panel stack", "aria-label": "The evidence" },
         h("h3", { class: "profile-sub" }, "The evidence"),
         h("p", {}, "Counted by code from what [ai_usage] in search.toml names, and from Pyrite's own Claude runs. No prompt "
           + "text, commit message or file is copied, and no model is involved."),
         sources.length
           ? h("ul", { class: "muted ai-usage-sources" }, sources.map((line) => h("li", {}, line)))
-          : h("p", { class: "muted" }, "Nothing is named yet, so only Pyrite's own runs are counted. Add transcripts and repos under [ai_usage] in search.toml."),
+          : h("p", { class: "muted" }, onFile.length
+            ? "Nothing is named under [ai_usage] in search.toml now. The evidence on file was gathered from these:"
+            : "Nothing is named yet, so only Pyrite's own runs are counted. Add transcripts and repos under [ai_usage] in search.toml."),
+        !sources.length && onFile.length ? h("ul", { class: "muted ai-usage-sources" }, onFile.map((line) => h("li", {}, line))) : null,
         evidence.problem ? h("p", { class: "muted" }, evidence.problem)
           : h("p", { class: "muted" }, `Gathered ${(evidence.gathered || "").slice(0, 10)}, in ${evidence.path}.`),
         h("div", { class: "part-actions" }, gather));
@@ -76,7 +82,9 @@ profileStep("ai_usage", {
           + "not edit one."),
         data.why ? h("p", { class: data.status === "broken" ? "error" : "muted" }, data.why) : null,
         data.written ? h("small", { class: "muted" }, `Written ${data.written.slice(0, 10)}`
-          + (data.dropped ? `, with ${profileCount(data.dropped, "line")} dropped for not passing.` : ".")) : null,
+          + (data.dropped ? `, with ${profileCount(data.dropped, "line")} dropped for not passing` : "")
+          + (data.over ? `${data.dropped ? " and" : ", with"} ${profileCount(data.over, "line")} over a section's limit left out` : "")
+          + ".") : null,
         h("div", { class: "part-actions" }, go, why ? h("span", { class: "muted" }, why) : null),
         data.run ? h("p", { class: data.run.state === "failed" ? "error" : "muted" }, data.run.detail || "") : null);
     };

@@ -158,6 +158,13 @@ def _record(folder: Path) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
+def folder_leans_to_ai(folder: Path) -> bool | None:
+    """Whether a generic resume's folder leans towards AI, by its lean as it was when the folder was made, as finish()
+    reads it: None for a folder that isn't a generic resume's."""
+    record = _record(folder)
+    return None if record is None else leans_to_ai(record.get("lean"), record.get("label"))
+
+
 def _built_files(folder: Path) -> list[Path]:
     return sorted(path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in BUILT)
 
@@ -277,8 +284,7 @@ def finish(cfg: dict[str, Any], rel: str, pitch: str = "") -> dict[str, Any]:
     page count. The verdict goes into the folder's record either way."""
     folder = store.ROOT / rel
     _set_aside(folder)
-    record = _record(folder) or {}
-    ai = leans_to_ai(record.get("lean"), record.get("label"))  # As the lean was when the folder was made.
+    ai = bool(folder_leans_to_ai(folder))  # As the lean was when the folder was made.
     report = checks.check_application(folder, cfg, "", "", names=False, ai=ai)
     if report["ok"]:
         paper = cfg.get("documents", {}).get("paper", "letter")
