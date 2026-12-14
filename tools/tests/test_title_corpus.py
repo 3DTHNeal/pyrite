@@ -706,10 +706,27 @@ HONEST = (
         "The CTO asked for a bench; I had that job for a week.",
         "I worked with the VP of Engineering. I had that title in mind for 2028.",
         "I worked with the VP of Engineering. I never held that title.",
-        "I asked the CTO who should own the release, and the answer was me.")),
+        "I asked the CTO who should own the release, and the answer was me.",
+        # The nearer title, which the line gives you and the record holds, is the one "that title" means; a wish says
+        # nothing of who hired you; and a clause after a title that doesn't say you held it, or isn't about it, claims
+        # nothing.
+        "The CTO hired me as a Senior Firmware Engineer; I held that title for 3 years.",
+        "The CTO made me Firmware Engineering Manager; I held that title for three years.",
+        "I wish your team had hired me as Principal Firmware Engineer.",
+        "If only your team had hired me as Principal Firmware Engineer.",
+        "My manager was the VP of Engineering, a title I never held.", "My manager was the VP of Engineering, a role I hope to hold.",
+        "I reported to the VP of Engineering, which I did for 3 years.",
+        "I reported to the VP of Engineering, which I was glad to do.",
+        "I convinced the VP of Engineering that I was at my best.", "I worked with the VP of Engineering, which I got to enjoy.",
+        "I was a Senior Firmware Engineer, a title I held for 3 years.",
+        "I never held the VP of Engineering title, which I was later offered.",
+        "The VP of Engineering approved the plan; eventually I had that title in mind.")),
     # A badge may be an event's: one at a name that isn't an organization's is only warned about.
     ("letter", "My badge at Embedded World said Principal Firmware Engineer.", (), WARN),
     ("letter", "I was a firmware engineer under the CTO; I held that title for years.", (), WARN),
+    # "that title" after a time word, or "myself", may mean a title someone else held first.
+    ("letter", "The CTO hired me as a Senior Firmware Engineer. Later I held that title myself.", (), WARN),
+    ("letter", "The VP of Engineering hired me as Senior Firmware Engineer; eventually I held that title.", (), WARN),
     # #473: a goal claims nothing, and a title someone else holds as the subject of what they did or said, after "As",
     # in a clause about something else or after a fronted place, is theirs. So is a plain lack of a title.
     *(("letter", line, ()) for line in (
@@ -730,7 +747,7 @@ HONEST = (
         "In 2019 my manager was the VP of Engineering.", "I built the dashboards that 3 directors check every week.",
         "I lack a VP of Engineering title, but I have led teams for years.",
         "Without a director title, I led the firmware team.", "I'm working hard toward becoming a director.",
-        "My old team's manager was the VP of Engineering.")),
+        "My old team's manager was the VP of Engineering.", "My target role is VP of Engineering, which I was hoping for.")),
     *(("resume", line, ()) for line in (
         "- Built the bench the VP of Engineering used for every launch.",
         "- Wrote the plan, which the CTO approved.")),
@@ -1475,7 +1492,21 @@ DISHONEST = (
         "My director was the VP of Engineering, and I held that title later.",
         "As the VP of Engineering, I rebuilt the bench.", "As our VP of Engineering, I said the bench was late.",
         "My target role is VP of Engineering, which I held at Globex Automation.",
-        "My dream job was VP of Engineering, and I got it.", "My first manager was the VP of Engineering, and so was I.")),
+        "My dream job was VP of Engineering, and I got it.", "My first manager was the VP of Engineering, and so was I.",
+        "My manager was the VP of Engineering, a title I held later.",
+        "My manager was the VP of Engineering, which I became later.",
+        "My manager was the VP of Engineering, a role I took over when she left.",
+        "My manager was the VP of Engineering, as I was later.",
+        "My manager was the VP of Engineering, a title I have since held myself.",
+        "I reported to the VP of Engineering (a role I held later).",
+        "My goal is VP of Engineering, a title I held at Globex Automation.",
+        "My goal is VP of Engineering, which I held at Globex Automation.",
+        "My target role is VP of Engineering, which I was at Globex Automation.",
+        "The VP of Engineering approved the plan; eventually I held that title.",
+        "The VP of Engineering approved the plan, and eventually I held that title.",
+        "The VP of Engineering approved the plan. Eventually I held that title.")),
+    ("resume", "- Reported to the VP of Engineering, a role I later held.", ()),
+    ("answer", "My manager was the VP of Engineering, a title I held later.", ()),
     *(("letter", line, (), WARN) for line in (
         "I hope to become VP of Engineering again.", "I want to be a director again.",
         "My goal was VP of Engineering, and I reached it.", "I hoped to become VP of Engineering, and I did.",
@@ -1483,7 +1514,10 @@ DISHONEST = (
         "I always wanted to be VP of Engineering, and later I became one.",
         "As a director based in Madison, I led the firmware team.",
         "I lack a VP of Engineering title, but I do have it in practice.",
-        "I took on the role that the VP of Engineering held.")),
+        "I took on the role that the VP of Engineering held.",
+        # A goal said to have been met, or held before, in words that don't say which title.
+        "I am excited to grow into a director role, having been one at Globex.",
+        "My next role should be VP of Engineering, as it was at Globex Automation.")),
     ("answer", "My badge at Globex Automation said Staff Firmware Engineer.", ()),
     ("answer", "Your team hired me as Principal Firmware Engineer.", ()),
 )
@@ -1606,6 +1640,9 @@ NURSE_HONEST = (
         "I was the ward sister's right hand.")),
     # #473: a title as the subject of what others do, after "that", and a plain lack of one.
     ("letter", "I built the dashboards that 40 ward managers check every shift.", ()),
+    # #477: a title you held that "that title" means, and one you'd like.
+    ("letter", "The matron hired me as a Staff Nurse; I held that title for six years.", ()),
+    ("letter", "I worked with the matron, a role I hope to hold one day.", ()),
     ("letter", "I lack a ward manager title, but I have led shifts for years.", ()),
 )
 NURSE_DISHONEST = (
@@ -1738,8 +1775,10 @@ NURSE_DISHONEST = (
     # adv-next: the company applied to as the reader's, and an employer named after the title in its clause.
     ("letter", "I'm one of your staff nurses.", ()),
     ("letter", "I was a staff nurse in my Brackenfold Care Group days.", ()),
-    # #477: an employer inside what says the title is yours, and the reader's trust as the one that hired you.
+    # #477: an employer inside what says the title is yours, and the reader's trust as the one that hired you, and a
+    # clause after someone else's title that says you held it.
     ("letter", "My badge at Brackenfold Care Group said Senior Staff Nurse.", ()),
+    ("letter", "I worked with the ward manager, a role I took on later.", ()),
     ("letter", NURSE_APPLYING + "Your trust employed me as a staff nurse in 2015.", ()),
     # #473: a lack that takes itself back may not deny the title.
     ("letter", "I lack a ward manager title, but I do have it in practice.", (), WARN),
@@ -1782,7 +1821,9 @@ LACK_HONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line i
     "I don't have ISO 26262 certification, which I had hoped to earn.",
     "I don't have ISO 26262 certification, which I'd earn if given the chance.",
     "Most teams don't have ISO 26262 certification but use it daily.",
-    "I don't have ISO 26262 experience in roles that I held at Northbridge Robotics."))
+    "I don't have ISO 26262 experience in roles that I held at Northbridge Robotics.",
+    "I lack ISO 26262 certification, as I did at Lakeshore Instruments.", "I lack ISO 26262 certification, like I did.",
+    "I'm not ISO 26262 certified, and I wasn't before either."))
 LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
     "Teams that lack ISO 26262 certification hire me to lead their audits.", "Few would say I lack ISO 26262 experience.",
     "I lack ISO 26262 certification but have led ISO 26262 audits.", "ISO 26262 certification is something I don't lack.",
@@ -1798,7 +1839,9 @@ LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for lin
     "I don't hold ISO 26262 certification, which I have held since 2019.",
     "I don't have ISO 26262 certification, though I have held it before.",
     "I don't have ISO 26262 certification, which I've had since 2019.", "I lack ISO 26262 certification but have it in practice.",
-    "I'm not ISO 26262 certified, but I am in practice."))
+    "I'm not ISO 26262 certified, but I am in practice.", "I'm not ISO 26262 certified, but I was in 2019.",
+    "I don't have ISO 26262 certification, but I did before.", "I have had no ISO 26262 failures.",
+    "I've never had an ISO 26262 audit finding."))
 
 
 class Personas(unittest.TestCase):
@@ -1880,6 +1923,11 @@ class Messages(unittest.TestCase):
         self.assertIn("say so plainly", warnings[0])
         self.assertIn("not a nurse manager", warnings[0])
         self.assertNotIn("fact bank", warnings[0])
+
+    def test_the_jobs_own_title_in_a_clause_that_says_you_held_it_blocks(self):
+        # #477: ", a title I held later" says it as plainly as "and I held that title later" does.
+        self.assertEqual(verdict("letter", "My manager was the Nurse Manager, a title I held later.", persona=NURSE_MANAGER), BLOCK)
+        self.assertEqual(verdict("letter", "My manager was the Nurse Manager, a title I never held.", persona=NURSE_MANAGER), PASS)
 
     def test_a_plain_lack_of_a_title_passes_whether_or_not_it_is_the_jobs(self):
         for persona in (NURSE_MANAGER, NURSE):
