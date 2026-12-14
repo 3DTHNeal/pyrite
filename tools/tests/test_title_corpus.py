@@ -1850,7 +1850,15 @@ LACK_HONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line i
     "Most teams don't have ISO 26262 certification but use it daily.",
     "I don't have ISO 26262 experience in roles that I held at Northbridge Robotics.",
     "I lack ISO 26262 certification, as I did at Lakeshore Instruments.", "I lack ISO 26262 certification, like I did.",
-    "I'm not ISO 26262 certified, and I wasn't before either."))
+    "I'm not ISO 26262 certified, and I wasn't before either.",
+    # adv-comparison: a comparison with your own past, where the denial is yours, still denies.
+    "I lack ISO 26262 certification, as I did before.", "I still lack ISO 26262 certification, just as I did before.",
+    "I'm not ISO 26262 certified, as I wasn't before either.", "We lack ISO 26262 certification, as we did back then.",
+    "I lack ISO 26262 certification, like I did.", "I'm missing ISO 26262 certification, as I was at Lakeshore Instruments.",
+    "I don't have ISO 26262 certification, as I didn't at Lakeshore Instruments.",
+    # And "I don't" after a negative on others that isn't a lack joins it: only after a lack does it take one back.
+    "Not everyone has ISO 26262 certification; I don't.", "Not everyone has ISO 26262 certification. I don't.",
+    "Not every team holds ISO 26262 certification, and we don't.", "Many engineers don't have ISO 26262 experience. I don't."))
 LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
     "Teams that lack ISO 26262 certification hire me to lead their audits.", "Few would say I lack ISO 26262 experience.",
     "I lack ISO 26262 certification but have led ISO 26262 audits.", "ISO 26262 certification is something I don't lack.",
@@ -1868,7 +1876,15 @@ LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for lin
     "I don't have ISO 26262 certification, which I've had since 2019.", "I lack ISO 26262 certification but have it in practice.",
     "I'm not ISO 26262 certified, but I am in practice.", "I'm not ISO 26262 certified, but I was in 2019.",
     "I don't have ISO 26262 certification, but I did before.", "I have had no ISO 26262 failures.",
-    "I've never had an ISO 26262 audit finding."))
+    "I've never had an ISO 26262 audit finding.",
+    # adv-comparison: a negative on others, compared with what you have, says you have it.
+    "Not everyone has ISO 26262 certification as I do.", "Not everyone has ISO 26262 certification, like I do.",
+    "No one has more ISO 26262 experience than I do.", "No candidate has more ISO 26262 audits behind them than I do.",
+    "Not many engineers hold ISO 26262 certification as long as I have.",
+    "No one I know has ISO 26262 certification as I do.", "Not every team has ISO 26262 experience like we do.",
+    # And a negative of your own that a comparison undoes: "as I did" is "as I had it".
+    "I don't have ISO 26262 certification as I did before.", "I'm not ISO 26262 certified as I was before.",
+    "I haven't kept up ISO 26262 certification as I did before.", "I never had ISO 26262 certification, as I do now."))
 
 
 class Personas(unittest.TestCase):

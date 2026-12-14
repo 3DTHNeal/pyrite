@@ -862,12 +862,10 @@ TAKEN_LIGHTLY = re.compile(r"\b(?:lightly|for\s+granted)\b", re.I)
 # am in practice", "..., but I effectively am" (#476). And "I don't" after others who lack it: "Others lack X; I don't."
 # It reads on into the next sentence.
 ECHOED = re.compile(r"[^.!?\n]{0,80}?(?:[,;:—–]\s*|[.!?]\s+|\s)(?:(?:but|and|yet|while|whereas|though|although)\s+)?"
-                    # Not after "as", "like" or "than", which compare: "I lack X, as I did in 2019".
-                    r"(?:(?:now|today|already|still|certainly|definitely|actually)\s+)?(?<!\bas\s)(?<!\blike\s)(?<!\bthan\s)"
-                    r"(?:I|we)\s+"
+                    r"(?:(?:now|today|already|still|certainly|definitely|actually)\s+)?(?P<who>I|we)\s+"
                     r"(?:(?:certainly|definitely|really|now|already|still|actually|effectively|essentially|practically"
                     r"|informally|unofficially)\s+)?"
-                    r"(?:(do|did|does|have|had|am|was)|(don['’]t|do\s+not|didn['’]t|did\s+not))"
+                    r"(?:(?P<has>do|did|does|have|had|am|was)|(don['’]t|do\s+not|didn['’]t|did\s+not))"
                     r"(?:\s+(?:now|too|also|today|already|as\s+well|in\s+(?:practice|fact|effect|all\s+but\s+name)|informally"
                     # Or once: "I'm not X certified, but I was in 2019", "..., but I did before" (#476).
                     r"|unofficially|effectively|once|before|previously|back\s+then|at\s+one\s+point|until\s+recently"
@@ -875,6 +873,15 @@ ECHOED = re.compile(r"[^.!?\n]{0,80}?(?:[,;:—–]\s*|[.!?]\s+|\s)(?:(?:but|and
                     re.I)
 # A negative that's a lack, which "I don't" takes back: "Others lack X; I don't."
 LACKS = re.compile(r"\b(?:lack(?:s|ed|ing)?|miss(?:es|ed|ing)?|without)\b", re.I)
+# "As", "like" or "than" right before such a first person, which compares: with a lack of your own, "I lack X, as I did
+# at Lakeshore Instruments" says you lacked it then too, and still denies (#476); with a negative on others, "Not
+# everyone has X as I do" and "No one has more X than I do" say you have it, and so, with a negative of your own, does
+# "I don't have X as I did before" (adv-comparison).
+COMPARED = re.compile(r"\b(?:as|like|than)\s+$", re.I)
+# A clause whose subject is the first person, which a negative in it is said of: "I lack ", "We don't have ", "Still,
+# I'm not ". Not "Not everyone has ", "No one I know has " or "Neither my team nor I held ".
+OWN_SUBJECT = re.compile(r"\s*(?:(?:but|and|yet|so|though|although|still|sadly|frankly|honestly|admittedly|unfortunately"
+                         r"|currently|today|now)\s*,?\s+)*(?:(?-i:I)|we)(?:['’]\w+)?\b", re.I)
 # A denied claim taken back after it, by a first person who has it or has used it: in a clause about it, "I don't have
 # X that I earned in 2019", "..., which I renewed last year", or in a clause that opens with "but", "though" or the like,
 # a semicolon, a dash or the next sentence, or with an emphatic "do", and points back at it: "I lack X, but I do have it
@@ -1028,7 +1035,9 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
     if negated and re.search(r"\b(?:my|our)\s+(?:[\w-]+\s+)?$", clause[-40:]) and TAKEN_LIGHTLY.search(rest):
         return "mine"
     echo = ECHOED.match(line_after) if negated else None
-    if (echo and (echo.group(1) or LACKS.search(clause))) or (negated and (
+    if echo and COMPARED.search(line_after, 0, echo.start("who")) and OWN_SUBJECT.match(clause) and LACKS.search(clause):
+        echo = None  # "I lack X, as I did at Lakeshore Instruments" compares your own past lack, and still denies.
+    if (echo and (echo.group("has") or LACKS.search(clause))) or (negated and (
             TAKEN_BACK.match(line_after) or (FIRST_PERSON_CLAUSE.search(clause) and KEPT_TOO.match(line_after)))):
         return "echo"
     closing = QUESTION_END.search(DENIAL_CLAUSE.split(line_after)[0])
