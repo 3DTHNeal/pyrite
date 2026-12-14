@@ -45,11 +45,12 @@ function readyLineNote() {
   return `Closing ${within} first, then by priority. Click one to put it on the desk.`;
 }
 
-// When a draft closes, as the reason it's sent first.
+// When a draft closes, as the reason it's sent first. A floor to come, such as a priority date, isn't when it closes.
 function readyDue(job) {
   const days = job.days_to_deadline;
   const on = dayName(job.deadline);
   if (days < 0) return `it took applications at least until ${on}, so it may close any day`;
+  if (job.deadline_firm === false) return `it takes applications at least until ${on}, ${dueText(job.deadline)}, and may close after that`;
   if (days === 0) return `it closes today, ${on}`;
   if (days === 1) return `it closes tomorrow, ${on}`;
   return `it closes ${on}, in ${days} days`;

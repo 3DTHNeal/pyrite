@@ -4374,14 +4374,38 @@ def _closing(lines: list[str]) -> int | None:
     return None
 
 
+# A dash between a sign-off and the name on its line, as in "Warm regards — Dana Lee" or "Kind regards - Dana Lee" (#468).
+# A hyphen needs a space before it, so "Okafor-Reyes" splits nothing.
+SIGN_OFF_DASH = re.compile(r"\s*[—–]\s*|\s+-{1,2}\s*")
+
+
+def _dashed_signature(sentence: str) -> str | None:
+    """The name after a sign-off and a dash in one sentence, as in "Thank you — Dana Lee", or None (#468)."""
+    parts = SIGN_OFF_DASH.split(sentence.strip("*_ "), maxsplit=1)
+    if len(parts) < 2:
+        return None
+    head, name = parts[0].strip("*_ "), " ".join(parts[1].split()).strip("*_ ")
+    if (not SIGN_OFF.match(head) or len(head.split()) > SIGN_OFF_WORDS or not name or len(name.split()) > SIGN_OFF_WORDS
+            or re.search(r"[@|·]", name)):
+        return None
+    return name if _signs_like_name(NAME_END.split(name)[0].strip().rstrip("."), True) else None
+
+
 def signature(text: str) -> str | None:
     """The name a letter signs with: what follows its last sign-off, on that line after a comma ("Best, Alex Rivera")
-    or on the next line with words, or None when it has no sign-off or nothing after it reads as a name. A closing
-    SIGN_OFF doesn't know counts when a name follows it (see _closing)."""
+    or a dash ("Warm regards — Alex Rivera", also as the letter's last sentence), or on the next line with words, or
+    None when it has no sign-off or nothing after it reads as a name. A closing SIGN_OFF doesn't know counts when a name
+    follows it (see _closing)."""
     lines = [row.strip() for row in text.splitlines()]
     at = next((i for i in range(len(lines) - 1, -1, -1) if SIGN_OFF.match(lines[i].strip("*_ "))
                and len(lines[i].split()) <= SIGN_OFF_WORDS), None)
     known = at is not None
+    # A dash after the sign-off on its own line, or in the last sentence of the letter's last line (#468).
+    last = next((row for row in reversed(lines) if row), "")
+    for sentence in (last, re.split(r"(?<=[.!?])\s+", last)[-1], lines[at] if at is not None else ""):
+        dashed = _dashed_signature(sentence) if sentence else None
+        if dashed:
+            return dashed
     if not known:
         at = _closing(lines)
     if at is None:
@@ -4396,8 +4420,14 @@ def signature(text: str) -> str | None:
     return signed
 
 
+# Where a name ends and what follows it begins: a comma, or a dash with a space before it or no hyphen, so the hyphen of
+# "Okafor-Reyes" is part of the name.
+NAME_END = re.compile(r",|\s+-{1,2}\s|\s*[—–]")
+
+
 def _name_words(text: str) -> list[str]:
-    words = [word.strip(".") for word in " ".join(matchable(text).split()).casefold().split(",")[0].split()]
+    # A title after the name, set off by a comma or a dash, as in "Alex Rivera — Principal Firmware Engineer" (#468).
+    words = [word.strip(".") for word in NAME_END.split(" ".join(matchable(text).split()).casefold())[0].split()]
     words = [word for word in words if word]
     while len(words) > 1 and words[-1] in NAME_SUFFIXES:
         words.pop()
@@ -6017,7 +6047,21 @@ def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None
     whole, and with no heading source a resume is blocked for it already. `sources` are the approved sources' text,
     whose names after "with" or "for" are tools or customers more often than employers."""
     reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
-    return role_errors(text, reference, company, title, sources) if reference is not None else []
+    return role_errors(_own_name_aside(text, cfg), reference, company, title, sources) if reference is not None else []
+
+
+def _own_name_aside(text: str, cfg: dict[str, Any]) -> str:
+    """The text with your own name blanked where it starts a line before a comma or a dash, as under a sign-off in "Alex
+    Rivera, Principal Firmware Engineer", so it isn't read as the employer of the title after it (#468). The title, and an
+    employer after it, are read as before."""
+    name = str((cfg.get("candidate") or {}).get("name") or "")
+    if not name.strip():
+        return text
+
+    def aside(found: re.Match[str]) -> str:
+        return found[1] + " " * len(found[2]) if signs_as(found[2].strip("*_ "), name) else found[0]
+
+    return re.sub(r"^([ \t>*_]*)([^,—–\n]{1,80}?)(?=,|\s+-{1,2}\s|\s*[—–])", aside, text, flags=re.M)
 
 
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
@@ -6072,8 +6116,9 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     confirmed, when it can't}], counting from 1. A line with no "refused" can be confirmed. Confirming covers "errors"
     only: its numbers, terms and citations are checked as before, so "still" goes on blocking it.
 
-    A line counts only if the check itself says so: with every other such line confirmed, a finding is left that isn't
-    there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the title.
+    A line offered counts only if the check itself says so: with every other such line confirmed, a finding is left that
+    isn't there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the
+    title. A line never offered is only listed, so it is read that cheaper way, from what confirming every line clears.
     A line that names anything under "Do not use" or "Unsupported", holds what a confirmation never covers, such as a
     link, a placeholder or hidden characters, or is only a title, is listed with the reason and never offered, and so
     is every line while facts.md isn't an approved source, and every line that could be offered past the first
@@ -6112,7 +6157,9 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         rows = text.split("\n")
         everything = judged(name, text, frozenset())[0]
         candidates: dict[str, int] = {}
+        pointed: dict[int, list[str]] = {}  # What each line's findings quote, for the lines no check of their own reads.
         for mark in locate(text, everything):
+            pointed.setdefault(mark["line"], []).extend(mark["errors"])
             row = rows[mark["line"] - 1]
             line_key = confirmations.key(row)
             if line_key and line_key not in confirmed and line_key not in candidates:
@@ -6127,13 +6174,17 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         offered = 0
         for line_key, number in candidates.items():
             row = rows[number - 1]
-            # Each line is checked on its own, past the first CONFIRMABLE_LINES too, so one the check doesn't block
-            # isn't listed, and one that can't be confirmed says why rather than only that there are many (#434).
-            own_findings = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
-            if not own_findings:
-                continue
             refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
                 None if readable else NOT_A_SOURCE)
+            # A line that could be offered is checked on its own, so one the check doesn't block isn't offered. One that
+            # can't be, or comes past the first CONFIRMABLE_LINES offered, is read from what its findings quote that
+            # confirming every line clears, as a check each would cost the square of the draft's length (#434, #465).
+            if refused or offered >= CONFIRMABLE_LINES:
+                own_findings = list(dict.fromkeys(error for error in pointed.get(number, []) if error not in rest))
+            else:
+                own_findings = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
+            if not own_findings:
+                continue
             if not refused and offered >= CONFIRMABLE_LINES:
                 listed.append(entry(number, row, own_findings, [], (
                     f"It's blocked for a title or a role, and only the first {CONFIRMABLE_LINES} such lines are offered "

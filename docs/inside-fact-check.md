@@ -123,7 +123,7 @@ A resume or letter must hold `# <your name>` and, after folding, the exact `@ ` 
 
 ## Worked example: one line of the Globex draft
 
-The example has a deliberately bad draft, [`2026-11-globex-staff-firmware-engineer/resume.md`](../example/applications/2026-11-globex-staff-firmware-engineer/resume.md), for Alex Rivera's application to Globex Automation. The check finds 11 errors. Follow this line:
+The example has a deliberately bad draft, [`2026-11-globex-automation-staff-firmware-engineer/resume.md`](../example/applications/2026-11-globex-automation-staff-firmware-engineer/resume.md), for Alex Rivera's application to Globex Automation. The check finds 11 errors. Follow this line:
 
 ```text
 - Reduced field defect rates by 83%.
@@ -152,7 +152,7 @@ This line can't be confirmed as honest: no confirmation covers a claim or a numb
 
 The title and claim rules went through four rounds of bug fixing (merged in #349, #350, #375 and #396) and didn't converge: each round found about ten new edge cases, in both directions: honest lines blocked as well as false ones passed. On 2026-12-13 the owner decided to stop (#417, shipped in PR #416): the rules stay strict, and when they block a true line, you confirm that line.
 
-- **Only title and role findings.** `checks.confirmable()` asks the check itself which lines cause them: a line counts only if, with every other candidate confirmed, a finding remains that goes when this one is confirmed too. At most `CONFIRMABLE_LINES`, 10, are offered.
+- **Only title and role findings.** `checks.confirmable()` asks the check itself which lines cause them: a line counts only if, with every other candidate confirmed, a finding remains that goes when this one is confirmed too. At most `CONFIRMABLE_LINES`, 10, are offered. That costs a check per line, so only a line that could be offered gets one: a line that can't be confirmed, or comes past the first 10, is listed with the findings that quote it and that confirming every candidate clears, which keeps the checks to at most 22 however long the draft (#465).
 - **It's written into the fact bank.** `confirmed.add()` puts the line under "Confirmed lines" in `facts.md`, making that section, if there isn't one, before "Do not use" and "Unsupported" so it can't land inside either. You can read, change or delete it there.
 - **It waives only those checks, for that exact line.** Each confirmed row is blanked, as a single space (`UNCONFIRMED`) so every other row keeps its place, in the text that only the title and role checks read. Its numbers, terms and citations are checked as on any line.
 - **Exact means as printed.** `confirmed.key()` compares with notes, citations, bold, the bullet and extra spacing aside, and otherwise character for character, not the folded reading, so a line that prints differently is a different line.

@@ -14,7 +14,7 @@ from . import nearby, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 6
+VERSION = 7
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -482,6 +482,13 @@ def title_patterns(track: dict[str, Any]) -> list[str]:
     return list(track.get("title", [])) + [plain_pattern(words) for words in _plain(track.get("titles"))]
 
 
+# Where one place ends and the next begins inside a place a posting lists between "|" or ";": " or ", or a slash with
+# spaces round it, as in "Chicago, IL or Hamburg, DE" and "Austin, TX / Hamburg, DE". Not "and", which is in names such
+# as "Trinidad and Tobago", nor a slash with no spaces, as in "Toronto/ON".
+_PLACE_SPLIT = re.compile(r"\s+or\s+|\s+/\s+", re.I)
+_US_STATE = re.compile(rf"(?<![A-Za-z]){_STATE}")
+
+
 def _foreign(text: str) -> bool:
     """Whether a place is outside the US. A foreign name with a US state after it is an American town of that name. A
     city abroad that the deadline knows by a code a US state or territory shares with its country is abroad too, as
@@ -495,6 +502,15 @@ def _foreign(text: str) -> bool:
         if abbr and found.group(0).lower().split(",")[0] in COUNTRY_CODES.get(abbr, ()):
             return True
     return deadline.town_abroad(text)
+
+
+def _all_foreign(text: str) -> bool:
+    """Whether a place a posting lists is outside the US (_foreign). One that lists more, joined by "or" or a slash
+    (_PLACE_SPLIT), is open from the US when one of them names a US state and isn't abroad, as "Chicago, IL" in "Hamburg,
+    Germany or Chicago, IL". One the lists don't know, as Vancouver in "Toronto or Vancouver", leaves it abroad."""
+    if not _foreign(text):
+        return False
+    return not any(_US_STATE.search(part) and not _foreign(part) for part in _PLACE_SPLIT.split(text))
 
 
 def _open_from_home(place: str, home_state: str | None) -> bool:
@@ -621,13 +637,15 @@ def classify_location(location: str, workplace: str, cfg: dict[str, Any], descri
             return "out" if any(_any(elsewhere or [], each) for each in seen) else "remote"
         if US_MARKER.search(text):
             return "remote"
-        # Out only when every place it names is: "San Francisco | Toronto" is open from San Francisco. A bare "Remote"
+        # Out only when every place it names is: "San Francisco | Toronto" or "Chicago, IL or Hamburg, DE" is open from
+        # the US city. A bare "Remote"
         # names no place, so "Remote | Toronto" is still Toronto's.
         places = [place for place in re.split(r"[|;]", text) if REMOTE.sub("", place).strip(" -–,:()/")]
-        # One open only to the state you live in is open to you, once home under [location] says which that is.
+        # One open only to the state you live in is open to you, once home under [location] says which that is. "Remote -
+        # CA or NY" is open only to those states, so the limit is read on the whole of a place, and abroad on each part.
         state = nearby.home_state(loc_cfg)
         return "out" if places and all(
-            _foreign(place) or (STATE_LIMITED.search(place) and not _open_from_home(place, state)) for place in places) else "remote"
+            _all_foreign(place) or (STATE_LIMITED.search(place) and not _open_from_home(place, state)) for place in places) else "remote"
 
     if not text.strip() or MULTI_LOCATION.match(text):
         return "unknown"
@@ -664,7 +682,7 @@ def _abroad(location: str, loc_cfg: dict[str, Any]) -> bool:
     if home is not None or elsewhere is not None:
         return not _any(home or [], location) and _any(elsewhere or [], location)
     places = [place for place in re.split(r"[|;]", location) if place.strip()]
-    return bool(places) and all(_foreign(place) for place in places)
+    return bool(places) and all(_all_foreign(place) for place in places)
 
 
 def kept_anywhere(company: str, title: str, location: str, cfg: dict[str, Any], description: str = "",

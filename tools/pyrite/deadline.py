@@ -283,12 +283,14 @@ _CUE_STOP = re.compile(
 
 # Words in a closing date's sentence that make it a date for priority rather than the last day: "Applications received
 # by January 15 will receive priority consideration", "For full consideration, apply by…", "Priority will be given to
-# candidates who apply by…", "CVs should be submitted by… and will receive priority", "considered in the first round".
+# candidates who apply by…", "CVs should be submitted by… and will receive priority", "considered in the first round",
+# "Priority application deadline:", "to ensure priority", "to be considered with priority".
 # The posting stays open after it. Not priority for a kind of candidate, as in "(priority given to internal candidates)"
 # or "internal candidates will be given priority", or "first round interviews begin February 1", which say nothing of
 # the date.
 _SOFT = re.compile(
-    r"\bpriority (?:consideration|review|screening|deadline|date)\b|\b(?:for|to (?:be given|receive|get|have)) priority\b"
+    r"\bpriority\s+(?:(?:application|applicant|filing|submission)\s+)?(?:consideration|review|screening|deadline|date)\b"
+    r"|\b(?:for|to (?:be given|receive|get|have)) priority\b|\bto (?:ensure|guarantee|secure|be considered with|be reviewed with) priority\b"
     r"|\(\s*priority\s*\)"
     r"|(?<!candidates )(?<!applicants )(?<!employees )(?<!veterans )(?<!staff )\b(?:will|shall) (?:receive|be given|get) priority\b"
     r"|\bpriority\b[^.\n]{0,30}?\b(?:to|for) (?:all )?(?:applications?|applicants?|candidates?|CVs?|r[eé]sum[eé]s?|those)\b"
@@ -324,6 +326,13 @@ _FLOOR = re.compile(
     r"|rolling", re.I)
 # Those of them that say so from the next sentence too, as "Applications close January 15. We review on a rolling basis."
 _AT_LEAST = re.compile(r"at least|rolling", re.I)
+# A cue that says nothing of what closes: "will close", "closes on", "scheduled to close". After a floor it beats the
+# floor only in a sentence about applying or the posting, so "The office closes on December 24 for the holidays" or
+# "Benefits enrollment will close on March 3" doesn't (#460).
+_BARE_CLOSE = re.compile(r"(?:(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on)", re.I)
+_ABOUT_POSTING = re.compile(
+    r"\b(?:applications?|applicants?|apply|applying|candidates?|CVs?|r[eé]sum[eé]s?|candidac(?:y|ies)|submissions?|posting"
+    r"|vacanc(?:y|ies)|roles?|positions?|jobs?|adverts?|openings?|postings|requisitions?|search|recruitment|portal)\b", re.I)
 # How long after a floor date a posting still counts as closing any day. After that it's simply old.
 FLOOR_GRACE_DAYS = 14
 DECIDE_DAYS = 5  # A deadline this close puts the tailor-or-pass decision on the to-do list.
@@ -886,6 +895,9 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
         # "Or until the position is filled" sits past the stop, so the floor test reads the whole sentence.
         floor = (unsure or soft or bool(_FLOOR.search(_CLOSES_EARLY.sub(" ", cue.group(0) + own)))
                  or bool(_AT_LEAST.search(after)) or _stays_open(following) or (guessed and today is not None and when < today))
+        if earlier is not None and _BARE_CLOSE.fullmatch(cue.group(0)) \
+                and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {own}"):
+            continue  # "The office closes on December 24" says nothing of the posting, so the floor stands.
         if not floor and (earlier is None or when > earlier):
             return when.isoformat(), True
         # A floor keeps the scan going: a later firm date, as "Applications close March 1" after a priority date of

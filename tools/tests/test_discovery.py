@@ -383,6 +383,25 @@ class Filtering(unittest.TestCase):
             with self.subTest(place):
                 self.assertEqual(score.classify_location(place, "remote", cfg), "remote")
 
+    def test_a_remote_role_listing_a_us_city_or_one_abroad_is_open_from_the_us(self):
+        # #466: places were split only on "|" and ";", so with DE read as Germany the whole of "Chicago, IL or Hamburg, DE"
+        # was abroad.
+        cfg = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": True, "places": []}}
+        for place in ("Remote (Hamburg, DE or Chicago, IL)", "Chicago, IL or Hamburg, DE", "Remote - Austin, TX / Hamburg, DE",
+                      "Chicago, IL | Hamburg, DE"):
+            with self.subTest(place):
+                self.assertEqual(score.classify_location(place, "remote", cfg), "remote")
+        # Every place abroad is still out, however they're joined, and a slash inside one place splits nothing.
+        for place in ("Remote (Hamburg, DE or Berlin, DE)", "Remote - Hamburg, DE / Kochi, IN", "Remote in Germany or Austria",
+                      "Remote - Toronto/ON", "Remote - CA or NY", "Remote - CA / NY",
+                      # A place the lists don't know is no US place, so it doesn't keep the job.
+                      "Remote - Toronto or Vancouver", "Remote in EU or UK", "Remote - Mexico City or Bogota"):
+            with self.subTest(place):
+                self.assertEqual(score.classify_location(place, "remote", cfg), "out")
+        # A job abroad stays dropped for an industry kept anywhere, and one that lists a US city too doesn't.
+        self.assertTrue(score._abroad("Hamburg, Germany or Berlin, Germany", cfg["location"]))
+        self.assertFalse(score._abroad("Chicago, IL or Hamburg, Germany", cfg["location"]))
+
     def test_exclusions_match_word_starts_only(self):
         # "hr" must not exclude "Three" or "Shrink"; "intern" must not exclude "Internal".
         self.assertIsNotNone(score.match_track("Principal Engineer, Internal AI Tools", CFG))

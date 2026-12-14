@@ -97,10 +97,12 @@ def closing(conn, cfg: dict[str, Any], today: date | None = None) -> None:
     soon = 0
     for row in rows:
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
-        # A closing date set on the job's panel wins, as it does on the dashboard.
-        days = deadline.for_job(row["description"] or "", folder, today, row["closes_on"], row["location"] or "",
-                                deadline.your_places(cfg), row["url"] or "")["days_to_deadline"]
-        soon += days is not None and 0 <= days <= CLOSING_DAYS
+        # A closing date set on the job's panel wins, as it does on the dashboard. A floor, "at least until", isn't when
+        # the job closes, so it isn't counted (#460).
+        info = deadline.for_job(row["description"] or "", folder, today, row["closes_on"], row["location"] or "",
+                                deadline.your_places(cfg), row["url"] or "")
+        days = info["days_to_deadline"]
+        soon += days is not None and 0 <= days <= CLOSING_DAYS and bool(info["deadline_firm"])
     if not soon:
         return
     store.set_meta(conn, CLOSING_META, today.isoformat())

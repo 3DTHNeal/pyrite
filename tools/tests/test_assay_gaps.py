@@ -1,5 +1,6 @@
 """Two gaps the probe found, closed by decision (#78): a job title put together from words the sources use, and the
 company being applied to approving its own name as a skill. docs/assay.md records the decisions."""
+import re
 import time
 import tomllib
 import unittest
@@ -1914,6 +1915,42 @@ class SignOff(unittest.TestCase):
                        "Thank you for your consideration.\n\nAlex Rivera\n\nEnclosure", "I shipped three robots.\n\nEnclosures"):
             with self.subTest(ending):
                 self.assertEqual(letter_check(self.signed(ending))[0], [])
+
+    def test_an_old_name_after_a_dash_on_the_closing_line_is_blocked(self):
+        # #468: only a comma after the sign-off was read on its line, so "Warm regards — Dana Lee" passed with an old name.
+        letter_end = self.signed("").rstrip()
+        for letter in (self.signed("Warm regards — Dana Lee"), self.signed("Kind regards - Dana Lee"),
+                       self.signed("Thank you — Dana Lee"), self.signed("Best–Dana Lee"), self.signed("Thanks -- Dana Lee"),
+                       self.signed("Warm regards — Dana Lee\ndana@example.com"), self.signed("Cheers — D. Lee"),
+                       self.signed("Thank you — Dana Lee — Staff Engineer"), self.signed("Best — Dana Lee, Staff Engineer"),
+                       f"{letter_end} Thank you — Dana Lee\n"):
+            with self.subTest(letter[-60:]):
+                self.assertTrue(re.match(r"D(?:ana|\.) Lee", checks.signature(letter) or ""), checks.signature(letter))
+                errors, _ = letter_check(letter)
+                self.assertTrue(any("signs off as 'D" in error for error in errors), errors)
+        # Your own name passes, and words after a dash that aren't a name are no signature.
+        for letter in (self.signed("Warm regards — Alex Rivera"), self.signed("Kind regards - Alex Rivera"),
+                       f"{letter_end} Thank you — Alex Rivera\n", self.signed("Thank you — I look forward to hearing from you"),
+                       f"{letter_end} I built it in Python — and it shipped\n",
+                       f"{letter_end} Thank you — it was a pleasure to write\n"):
+            with self.subTest(letter[-60:]):
+                self.assertEqual(letter_check(letter)[0], [])
+
+    def test_your_name_with_your_title_after_a_comma_is_no_employer(self):
+        # #468: "Alex Rivera, Principal Firmware Engineer" under a sign-off read your name as the employer of the title.
+        for ending in ("Kind regards,\nAlex Rivera, Principal Firmware Engineer", "Kind regards,\n\n**Alex Rivera**, Principal Firmware Engineer",
+                       "Thank you for your consideration.\n\nAlex Rivera, Principal Firmware Engineer",
+                       "Kind regards,\nAlex Rivera, Principal Firmware Engineer, Northbridge Robotics",
+                       "Kind regards,\nAlex Rivera\nPrincipal Firmware Engineer",
+                       "Sincerely,\n\nAlex Rivera — Principal Firmware Engineer", "Warm regards — Alex Rivera, Principal Firmware Engineer"):
+            with self.subTest(ending):
+                found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
+                self.assertEqual(found["cover-letter.md"][0], [])
+        # A title your record doesn't hold, or one at an employer it doesn't, is still blocked beside your name.
+        for ending in ("Kind regards,\nAlex Rivera, Staff Data Engineer", "Kind regards,\nAlex Rivera, Principal Firmware Engineer, Globex"):
+            with self.subTest(ending):
+                found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
+                self.assertNotEqual(found["cover-letter.md"][0], [])
 
     def test_an_old_name_is_pointed_at_on_its_own_line(self):
         # The finding quoted your name too, so the draft editor marked the "# Alex Rivera" line as well (#423).
