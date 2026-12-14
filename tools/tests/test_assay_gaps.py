@@ -1746,6 +1746,65 @@ class Denials(unittest.TestCase):
                 self.assertEqual(checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE)[0], [])
                 self.assertFalse(checks.explain(line, CFG["guard"])["blocked"], line)
 
+    # A plain lack in the first person, opening its clause, denies as "I have not" does, and so does a claim said to be
+    # something you don't have, and "Neither I nor ..." (#463).
+    LACKS = (
+        "I lack ISO 26262 certification.",
+        "I still lack ISO 26262 certification.",
+        "I am missing ISO 26262 certification.",
+        "I lack experience with ISO 26262.",
+        "ISO 26262 certification is something I don't have.",
+        "Neither I nor my team held ISO 26262 certification.",
+        "I'm missing a safety certification.",
+        "I currently lack formal experience with ISO 26262.",
+        "Honestly, I lack ISO 26262 certification.",
+        "I know CAN well, but I lack ISO 26262 experience.",
+        "We lack ISO 26262 experience on my current team.",
+        "Neither my team nor I have held ISO 26262 certification.",
+        "Neither I nor my team has ever held ISO 26262 certification.",
+        "Safety certification is something I don't have yet.",
+    )
+    # A lack that isn't plainly yours, isn't plain or is negated again still claims, and the message says how to deny.
+    LACKS_THAT_CLAIM = (
+        "Teams that lack ISO 26262 certification hire me to lead their audits.",
+        "Clients who lack ISO 26262 certification hire me to run their audits.",
+        "Few would say I lack ISO 26262 experience.",
+        "Nobody would say I lack ISO 26262 experience.",
+        "Who says I lack ISO 26262 certification?",
+        "Do I lack ISO 26262 experience? No.",
+        "I am missing ISO 26262 certification? Hardly.",
+        "I never lack ISO 26262 support.",
+        "I lack nothing in ISO 26262 experience.",
+        "I lack ISO 26262 certification but have led ISO 26262 audits.",
+        "ISO 26262 certification is something I don't lack.",
+        "ISO 26262 certification is something I don't have to prove.",
+        "Neither I nor my team ever failed an ISO 26262 audit.",
+        "Neither I nor my team lacked ISO 26262 certification.",
+        "I lack ISO 26262 certification like I lack a pulse.",
+        "I lack ISO 26262 certification as much as I lack firmware skills.",
+        "I'm missing ISO 26262 certification like I'm missing a pulse.",
+    )
+
+    def test_a_plain_lack_of_your_own_denies(self):
+        for line in self.LACKS:
+            with self.subTest(line):
+                self.assertEqual(letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))[0], [])
+                self.assertEqual(checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE)[0], [])
+                self.assertEqual(resume_check("- " + line)[0], [])
+                self.assertFalse(checks.explain(line, CFG["guard"])["blocked"], line)
+        for line in self.LACKS_THAT_CLAIM:
+            with self.subTest(line):
+                for errors in (letter_check(LETTER.replace(CLOSING, line + " " + CLOSING))[0],
+                               checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE)[0]):
+                    claimed = [error for error in errors if "unsupported claim" in error]
+                    self.assertEqual(len(claimed), 1, errors)
+                    self.assertTrue("\"I don't have ...\"" in claimed[0] or "one plain negative" in claimed[0], claimed)
+                self.assertTrue(checks.explain(line, CFG["guard"])["blocked"], line)
+        # A claim with no negative in it isn't told how to deny one.
+        errors, _ = letter_check(LETTER.replace(CLOSING, "I led ISO 26262 audits. " + CLOSING))
+        self.assertEqual([error for error in errors if "unsupported claim" in error],
+                         ["Cover letter makes an unsupported claim: 'I led ISO 26262 audits.'"])
+
     def test_a_claim_is_reported_once(self):
         # The plain finding and the one saying why the denial makes the claim were both given for one line (#423).
         for line in ("Never had an issue with ISO 26262 audits.", "Never had an issue reproducing field failures.",
@@ -1757,11 +1816,12 @@ class Denials(unittest.TestCase):
                 errors, _ = resume_check("- " + line)
                 claimed = [error for error in errors if "unsupported claim" in error]
                 self.assertEqual(len(claimed), 1, claimed)
-        # A denial elsewhere in the letter of what that line claims still denies, and isn't reported for the claim.
+        # A denial elsewhere in the letter of what that line claims still denies, and isn't reported for the claim. The
+        # line's negative doesn't deny it, so the message says how to (#463).
         letter = LETTER.replace(CLOSING, "I have not worked under ISO 26262. Never had an issue with ISO 26262 audits. " + CLOSING)
         errors, _ = letter_check(letter)
         self.assertEqual([error for error in errors if "unsupported claim" in error],
-                         ["Cover letter makes an unsupported claim: 'Never had an issue with ISO 26262 audits.'"])
+                         ["Cover letter makes an unsupported claim: 'Never had an issue with ISO 26262 audits.'" + checks.PLAINLY])
 
     def test_the_test_box_reads_a_double_negative_as_the_draft_does(self):
         # "Never had trouble" was a denial in the box and a claim in every draft (#398).

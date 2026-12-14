@@ -28,7 +28,7 @@ The package is a mirror, kept and changed upstream and copied here whole by a sc
 2. **Disguises.** `text.disguises()`, then a `___` blank, looked for before emphasis markers (also underscores) are folded away.
 3. **Fold.** `text.matchable()` folds the draft and everything it's compared with, so every check below sees the same characters.
 4. **Confidential names**, from `forbidden` and the fact bank's "Do not use".
-5. **Unsupported claims**, then the double-negative checks in `checks.denials()`.
+5. **Unsupported claims**, read by `checks._unsupported()` as `claims.unsupported` reads them but with a plain lack of your own as a denial too (`_lacked()`), then the double-negative checks in `checks.denials()`.
 6. **The name and contact lines**, and a letter's signature.
 7. **Set aside what may change**: the approved contact line, the job's title where a draft may name it, the company, a letter's date line and requisition number, and the words of names and denied claims already judged. A resume that names the company where your sources don't is blocked here, and a letter that names it outside its greeting and closing is warned.
 8. **Links and placeholders**, line by line.

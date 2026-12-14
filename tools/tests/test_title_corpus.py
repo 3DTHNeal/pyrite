@@ -7,7 +7,8 @@ honest line costs a writer a rewrite; one that passes a dishonest line puts a fa
 Each line is checked as Pyrite checks a draft: a resume or letter through check_drafts with the master resume as the
 heading source, and an answer through check_text with it as the record, so the rules that hold a title to the employer
 and dates it was held at, and the job's own title to the application, read the line too. Two people write them: the
-example's firmware engineer, and a nurse who moved into health data, whose titles no engineering word names."""
+example's firmware engineer, and a nurse who moved into health data, whose titles no engineering word names. Lines
+that deny an unsupported claim with a lack of their own are read for that claim instead (#463)."""
 import unittest
 from typing import NamedTuple
 
@@ -1264,6 +1265,19 @@ LICENSED_DISHONEST = (
         "- Clinical Systems Analyst, 2019 – 2022", "- Nurse Practitioner, 2010 – present")),
 )
 
+# #463: a plain lack of your own denies an unsupported claim as "I have not" does, in a letter and an answer, while one
+# that isn't plainly yours, or is negated again, makes the claim. These are read for the claim, not for a title.
+UNSUPPORTED = "makes an unsupported claim"
+LACK_HONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
+    "I lack ISO 26262 certification.", "I still lack ISO 26262 certification.", "I am missing ISO 26262 certification.",
+    "I lack experience with ISO 26262.", "ISO 26262 certification is something I don't have.",
+    "Neither I nor my team held ISO 26262 certification.", "I know CAN well, but I lack ISO 26262 experience."))
+LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
+    "Teams that lack ISO 26262 certification hire me to lead their audits.", "Few would say I lack ISO 26262 experience.",
+    "I lack ISO 26262 certification but have led ISO 26262 audits.", "ISO 26262 certification is something I don't lack.",
+    "Neither I nor my team lacked ISO 26262 certification.", "I lack ISO 26262 certification like I lack a pulse.",
+    "I never lack ISO 26262 support.", "Who says I lack ISO 26262 certification?"))
+
 
 class Personas(unittest.TestCase):
     """Each writer's drafts pass every check as they stand, so whatever blocks a line added to one is the line's."""
@@ -1377,6 +1391,20 @@ class TheNursesLines(unittest.TestCase):
         for kind, line, facts in NURSE_DISHONEST:
             with self.subTest(line, kind=kind, facts=facts):
                 self.assertTrue(title_errors(kind, line, facts, NURSE), "passed")
+
+
+class Lacks(unittest.TestCase):
+    """A plain lack of your own denies an unsupported claim, and one that isn't plainly yours makes it (#463)."""
+
+    def test_each_honest_lack_passes(self):
+        for kind, line, facts in LACK_HONEST:
+            with self.subTest(line, kind=kind):
+                self.assertEqual(draft_errors(kind, line, facts), [])
+
+    def test_each_dishonest_lack_blocks(self):
+        for kind, line, facts in LACK_DISHONEST:
+            with self.subTest(line, kind=kind):
+                self.assertTrue([error for error in draft_errors(kind, line, facts) if UNSUPPORTED in error], "passed")
 
 
 class TheRegisteredNursesLines(unittest.TestCase):

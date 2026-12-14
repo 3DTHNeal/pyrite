@@ -97,6 +97,8 @@ DRAFTER_VERSION = "3"
 # isn't Heron.
 # A line shaped like a role under a heading over licences, as "Registered Nurse (NMC), 2012 – present" under
 # "## Certifications", may be a line the master resume lists under one.
+# A plain lack of your own denies an unsupported claim: "I lack X", "I am missing X", "X is something I don't have",
+# "Neither I nor my team held X", and "neither ... nor" is one negative. A lack after the claim negates it again.
 CHECKS_VERSION = "11"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -625,9 +627,13 @@ def explain(sentence: str, guard: dict[str, Any]) -> dict[str, Any]:
     `assay.claims.explain`: a sentence that passes there passes in a draft."""
     patterns = disclaimer_patterns(guard)
     seen = claims.explain(sentence, guard.get("forbidden", []), guard.get("unsupported", []), patterns)
-    # A denial that negates twice, or asks, makes its claim in a draft, so it does here too (#398).
+    # A plain lack of your own denies in a draft (#463), and a denial that negates twice, or asks, makes its claim
+    # there (#398), so each does here too.
     text = seen["text"]
     for hit in seen["hits"]:
+        if hit["kind"] == "claim" and _lacked(claims.SENTENCE.split(text[:hit["start"]])[-1][-claims.DENIAL_WINDOW:],
+                                              claims.SENTENCE.split(text[hit["end"]:])[0][:claims.DENIAL_WINDOW]):
+            hit["kind"] = "denied"
         if hit["kind"] == "denied":
             whole = re.compile(r"\w*").match(text, hit["end"])
             if _affirmed(text, hit["start"], whole.end() if whole else hit["end"], patterns):
@@ -887,19 +893,51 @@ AFTER_CLAUSE = re.compile(rf"{DENIAL_CLAUSE.pattern}|\b(?:so|as)\b(?!\s+(?:hard|
 
 
 # A negative after a denied claim, in a clause about it with a subject of its own: "...an X audit I couldn't pass",
-# "...no X audit we haven't passed".
-NEGATED_AFTER = re.compile(r"\b(?:I|we|that)\b(?:\s+[\w'’]+)?(?:\s+(?:not|never)\b|n['’]t\b)", re.I)
+# "...no X audit we haven't passed", and a lack there: "I lack X like I lack a pulse" (#463).
+NEGATED_AFTER = re.compile(r"\b(?:I|we|that)\b(?:\s+[\w'’]+)?(?:\s+(?:not|never|lack(?:s|ed)?|(?:am|are|was|were)\s+missing)\b"
+                           r"|n['’]t\b|['’](?:m|re)\s+missing\b)", re.I)
+# A plain lack of your own right before a claim, which denies it as "I have not" does, though for the assay only a
+# negative under [guard] opens a denial and "lack" isn't one: "I lack X", "I still lack X", "I am missing X", "I lack
+# experience with X", "Neither I nor my team held X". It opens its clause, so "Teams that lack X hire me", "Few would
+# say I lack X" and "Who says I lack X?" claim X as before (#463).
+HELD_VERB = (r"(?:(?:has|have|had)\s+)?(?:(?:ever|yet)\s+)?(?:held|had|has|have|hold|holds|earned|obtained|gained|got"
+             r"|gotten|achieved)")
+LACK_BEFORE = re.compile(
+    r"(?:^\s*(?:[-+*•]\s+)?|[,;:(]\s*|\s[-–]\s+|—\s*|\b(?:and|but|yet|though|although|while|whereas|so)\s+)"
+    r"(?:(?:I|we)\s+(?:(?:still|currently|also|presently|unfortunately|simply)\s+)?(?:lack|am\s+(?:still\s+)?missing"
+    r"|are\s+(?:still\s+)?missing)|(?:I['’]m|we['’]re)\s+(?:still\s+)?missing"
+    rf"|neither\s+(?:I|we)\s+nor\s+(?:my|our|any)\s+(?:[\w-]+\s+){{0,2}}?{HELD_VERB}"
+    rf"|neither\s+(?:my|our)\s+(?:[\w-]+\s+){{0,2}}?nor\s+(?:I|we)\s+{HELD_VERB})"
+    r"\s+(?:(?:any|a|an|the|formal|hands-on|direct|practical|professional|prior|real)\s+)?"
+    r"(?:(?:experience|expertise|exposure|knowledge|background|familiarity|grounding|training)\s+"
+    r"(?:with|in|of|on|under|using)\s+)?$", re.I)
+# Or a claim the words right after it say you don't have, ending the sentence: "X is something I don't have", "X is
+# something I still lack". "X is something I don't lack" and "... I don't have to prove" claim it (#463).
+LACK_AFTER = re.compile(
+    r"(?:\s+[\w-]+){0,3}?\s+(?:is|remains)\s+(?:(?:still|currently)\s+)?(?:something|one\s+thing"
+    r"|a\s+(?:credential|certification|qualification|skill|thing))\s+(?:that\s+)?(?:I|we)\s+(?:(?:still|currently)\s+)?"
+    r"(?:(?:don['’]t|do\s+not|haven['’]t|have\s+not)\s+(?:yet\s+)?(?:have|hold|got|gotten|earned)|lack|am\s+missing)"
+    r"(?:\s+yet)?\s*[.!]?\s*$", re.I)
+# What may stand before such a claim in its sentence: nothing, or a word such as "the" or "formal".
+LACK_SUBJECT = re.compile(r"(?:^\s*(?:[-+*•]\s+)?|[;:]\s*)(?:(?:the|a|an|any|formal)\s+)?$", re.I)
+# What an unsupported claim's message adds when a negative in its sentence doesn't deny it, as in "Teams that lack X
+# hire me" or "Few would say I lack X", so the writer knows how to (#463).
+PLAINLY = (". Its negative doesn't deny it: to say you don't have it, say so plainly right before it, as in \"I don't "
+           "have ...\" or \"I have not worked under ...\", or leave it out.")
 
 
 def _negatives(text: str, disclaimers: list[str], before: int = 0) -> int:
     """How many negatives text holds, each counted once however many patterns find it, with the words for doubt in its
-    first `before` characters, the clause that leads up to a claim."""
+    first `before` characters, the clause that leads up to a claim. "Neither ... nor" is one (#463)."""
     spans: list[tuple[int, int]] = [m.span() for m in NEGATIVE.finditer(text)] + [m.span() for m in DOUBT.finditer(text, 0, before)]
     for pattern in disclaimers:
         try:
             spans += [m.span() for m in re.finditer(pattern, text, re.I) if m.end() > m.start()]
         except re.error:
             continue
+    neither = re.search(r"\bneither\b", text, re.I)
+    if neither:
+        spans = [(start, end) for start, end in spans if start < neither.end() or text[start:end].lower() != "nor"]
     count, reach = 0, -1
     for start, end in sorted(spans):
         if start >= reach:
@@ -945,6 +983,34 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
     return "question" if closing and closing.group(0) == "?" else None
 
 
+def _lacked(before: str, after: str) -> bool:
+    """Whether a sentence denies the claim between `before` and `after` with a plain lack of your own (#463)."""
+    return bool(LACK_BEFORE.search(before) or LACK_SUBJECT.search(before) and LACK_AFTER.match(after))
+
+
+def _disclaimed(before: str, after: str, disclaimers: list[str]) -> bool:
+    """Whether a sentence denies the claim between `before` and `after`: as the assay reads a denial, or with a plain
+    lack of your own (#463)."""
+    return claims.disclaimed(before, after, disclaimers) or _lacked(before, after)
+
+
+def _unsupported(text: str, patterns: list[str], disclaimers: list[str], label: str) -> tuple[list[str], list[str]]:
+    """The errors for unsupported claims, and the words of each claim denied, as claims.unsupported gives them, with a
+    plain lack of your own read as a denial too. A sentence whose negative doesn't deny its claim is told how to (#463)."""
+    errors, denied = [], []
+    for sentence in claims.SENTENCE.split(text):
+        claimed = False
+        for match in (m for pattern in patterns for m in re.finditer(pattern, sentence, re.I)):
+            if _disclaimed(*claims.either_side(sentence, match), disclaimers):
+                denied.append(match.group(0))
+            else:
+                claimed = True
+        if claimed:
+            errors.append(f"{label} makes an unsupported claim: {sentence.strip()[:140]!r}"
+                          + (PLAINLY if NEGATIVE.search(sentence) else ""))
+    return errors, denied
+
+
 def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str] | None = None,
             reported: list[str] | None = None) -> tuple[list[str], list[str]]:
     """The denials that deny, and an error for each that negates twice and so makes its claim: "No field failures went
@@ -961,10 +1027,10 @@ def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str]
             before = text[max(0, found.start() - claims.DENIAL_WINDOW):found.start()]
             before = claims.SENTENCE.split(before)[-1]
             after = claims.SENTENCE.split(text[found.start() + len(span):found.start() + len(span) + claims.DENIAL_WINDOW])[0]
-            if not claims.disclaimed(before, after, disclaimers or []):
+            if not _disclaimed(before, after, disclaimers or []):
                 continue
             sentence = f"{before}{span}{after}".strip()[:140]
-            if reported and f"{label} makes an unsupported claim: {sentence!r}" in reported:
+            if reported and any(error.startswith(f"{label} makes an unsupported claim: {sentence!r}") for error in reported):
                 continue
             line = text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0].strip()
             why = _affirmed(text, found.start(), found.end(), disclaimers or [])
@@ -1154,7 +1220,7 @@ def check_text(
             errors.append(confidential(label, match, where))
 
     # Unsupported claims, unless the sentence disclaims them before naming them.
-    unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], disclaimer_patterns(guard), label)
+    unsupported, disclaimed = _unsupported(text, guard["unsupported"], disclaimer_patterns(guard), label)
     errors += unsupported
     twice, disclaimed = denials(text, disclaimed, label, disclaimer_patterns(guard), unsupported)
     errors += [error for error in twice if error not in errors]
@@ -4437,7 +4503,7 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
         if match:
             errors.append(confidential("Brief", match, where))
 
-    unsupported, disclaimed = claims.unsupported(text, guard["unsupported"], disclaimer_patterns(guard), "Brief")
+    unsupported, disclaimed = _unsupported(text, guard["unsupported"], disclaimer_patterns(guard), "Brief")
     twice, disclaimed = denials(text, disclaimed, "Brief", disclaimer_patterns(guard), unsupported)
     unsupported += twice
     errors += unsupported
