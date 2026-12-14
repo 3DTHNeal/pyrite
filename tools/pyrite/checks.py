@@ -4219,14 +4219,38 @@ def _closing(lines: list[str]) -> int | None:
     return None
 
 
+# A dash between a sign-off and the name on its line, as in "Warm regards — Dana Lee" or "Kind regards - Dana Lee" (#468).
+# A hyphen needs a space before it, so "Okafor-Reyes" splits nothing.
+SIGN_OFF_DASH = re.compile(r"\s*[—–]\s*|\s+-{1,2}\s*")
+
+
+def _dashed_signature(sentence: str) -> str | None:
+    """The name after a sign-off and a dash in one sentence, as in "Thank you — Dana Lee", or None (#468)."""
+    parts = SIGN_OFF_DASH.split(sentence.strip("*_ "), maxsplit=1)
+    if len(parts) < 2:
+        return None
+    head, name = parts[0].strip("*_ "), " ".join(parts[1].split()).strip("*_ ")
+    if (not SIGN_OFF.match(head) or len(head.split()) > SIGN_OFF_WORDS or not name or len(name.split()) > SIGN_OFF_WORDS
+            or re.search(r"[@|·]", name)):
+        return None
+    return name if _signs_like_name(name.rstrip("."), True) else None
+
+
 def signature(text: str) -> str | None:
     """The name a letter signs with: what follows its last sign-off, on that line after a comma ("Best, Alex Rivera")
-    or on the next line with words, or None when it has no sign-off or nothing after it reads as a name. A closing
-    SIGN_OFF doesn't know counts when a name follows it (see _closing)."""
+    or a dash ("Warm regards — Alex Rivera", also as the letter's last sentence), or on the next line with words, or
+    None when it has no sign-off or nothing after it reads as a name. A closing SIGN_OFF doesn't know counts when a name
+    follows it (see _closing)."""
     lines = [row.strip() for row in text.splitlines()]
     at = next((i for i in range(len(lines) - 1, -1, -1) if SIGN_OFF.match(lines[i].strip("*_ "))
                and len(lines[i].split()) <= SIGN_OFF_WORDS), None)
     known = at is not None
+    # A dash after the sign-off on its own line, or in the last sentence of the letter's last line (#468).
+    last = next((row for row in reversed(lines) if row), "")
+    for sentence in (re.split(r"(?<=[.!?])\s+", last)[-1], lines[at] if known else ""):
+        dashed = _dashed_signature(sentence) if sentence else None
+        if dashed:
+            return dashed
     if not known:
         at = _closing(lines)
     if at is None:
@@ -5811,7 +5835,21 @@ def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None
     whole, and with no heading source a resume is blocked for it already. `sources` are the approved sources' text,
     whose names after "with" or "for" are tools or customers more often than employers."""
     reference = heading_source if heading_source is not None else _source_text(cfg["guard"]["heading_source"]) or None
-    return role_errors(text, reference, company, title, sources) if reference is not None else []
+    return role_errors(_own_name_aside(text, cfg), reference, company, title, sources) if reference is not None else []
+
+
+def _own_name_aside(text: str, cfg: dict[str, Any]) -> str:
+    """The text with your own name blanked where it starts a line before a comma, as under a sign-off in "Alex Rivera,
+    Principal Firmware Engineer", so it isn't read as the employer of the title after it (#468). The title, and an
+    employer after it, are read as before."""
+    name = str((cfg.get("candidate") or {}).get("name") or "")
+    if not name.strip():
+        return text
+
+    def aside(found: re.Match[str]) -> str:
+        return found[1] + " " * len(found[2]) if signs_as(found[2].strip("*_ "), name) else found[0]
+
+    return re.sub(r"^([ \t>*_]*)([^,\n]{1,80}?)(?=,)", aside, text, flags=re.M)
 
 
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
