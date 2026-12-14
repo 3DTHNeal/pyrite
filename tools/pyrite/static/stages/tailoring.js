@@ -141,13 +141,17 @@ function tailoringAtRisk(job, at, next, never) {
   return (next && next.at ? next.offset + at.run - 1 : at.run) > Math.max(days, 0);
 }
 
-// When a posting closes, in words for a list: Mon, Dec 8 (in 3 days), or may close any day.
-const tailoringCloses = (job) => (tailoringFloorPassed(job) ? "may close any day" : `${dayName(job.deadline)} (${dueText(job.deadline)})`);
+// When a posting closes, in words for a list: Mon, Dec 8 (in 3 days), open until at least Mon, Dec 8 (in 3 days) for a
+// floor to come, or may close any day.
+const tailoringCloses = (job) => (tailoringFloorPassed(job) ? "may close any day"
+  : `${job.deadline_firm === false ? "open until at least " : ""}${dayName(job.deadline)} (${dueText(job.deadline)})`);
 
 function tailoringRiskWhy(job, at, next) {
   const closes = tailoringFloorPassed(job)
     ? `The posting took applications at least until ${dayName(job.deadline)}, so it may close any day`
-    : `The posting closes ${dayName(job.deadline)}, ${dueText(job.deadline)}`;
+    : job.deadline_firm === false
+      ? `The posting takes applications at least until ${dayName(job.deadline)}, ${dueText(job.deadline)}, and may close after that`
+      : `The posting closes ${dayName(job.deadline)}, ${dueText(job.deadline)}`;
   if (!at || !at.run) return `${closes}, and the daily run won't write it by itself. Tailor this one first puts it at the front of the line.`;
   const when = tailoringRunWhen(at.run, next);
   return `${closes}, and its turn may not come until ${tailoringRunPhrase(at.run)}${when ? `, ${when}` : ""}. Tailor this one first puts it at the front of the line.`;

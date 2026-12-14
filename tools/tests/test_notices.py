@@ -97,6 +97,16 @@ class ClosingSoon(Sent):
         notices.closing(self.conn, ON)
         self.assertEqual(self.sent, [])
 
+    def test_a_floor_isnt_counted_as_closing(self):
+        # #460: "at least until" or a priority date isn't when the job closes.
+        when = date.today() + timedelta(days=1)
+        spelled = f"{when:%B} {when.day}, {when.year}"
+        self.add(status="shortlisted", source_id="floor", description=f"Applications accepted at least until {spelled}.")
+        self.add(status="ready", source_id="priority", description=f"Applications received by {spelled} will receive priority "
+                 "consideration.")
+        notices.closing(self.conn, ON)
+        self.assertEqual(self.sent, [])
+
     def test_a_closing_date_set_on_the_panel_counts(self):
         # #339: no deadline in the posting or notes, only the date you set on the job's panel.
         self.add(status="shortlisted", source_id="panel", description="No date here.",

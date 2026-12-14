@@ -1291,6 +1291,31 @@ class StagePages(Base):
                 self.assertIn(titles[slug], found["marked"][0])
                 self.assertLessEqual(found["wider"], 0)
 
+    def test_a_floor_to_come_isnt_called_a_closing_date_on_the_ready_desk_or_the_line(self):
+        # #460: Send next said "it closes Thu, Dec 17" and the risk pill "The posting closes" for a date that was only
+        # a floor, which the pill beside them called "Open until at least".
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#pipeline/ready")
+            page.wait_for_selector(".ready-pick.on")
+            when = (date.today() + timedelta(days=3)).isoformat()
+            return page.evaluate("""(when) => {
+              const floor = { days_to_deadline: 3, deadline: when, deadline_firm: false };
+              const firm = { days_to_deadline: 3, deadline: when, deadline_firm: true };
+              return [readyDue(floor), readyDue(firm), tailoringRiskWhy(floor, null, null), tailoringRiskWhy(firm, null, null),
+                      tailoringCloses(floor)];
+            }""", when)
+
+        floor_due, firm_due, floor_risk, firm_risk, floor_list = self.browse(look)
+        self.assertTrue(floor_list.startswith("open until at least "))
+        self.assertNotIn("closes", floor_due)
+        self.assertIn("at least until", floor_due)
+        self.assertIn("in 3 days", floor_due)
+        self.assertIn("it closes", firm_due)
+        self.assertNotIn("closes", floor_risk.split(",")[0])
+        self.assertIn("at least until", floor_risk)
+        self.assertIn("The posting closes", firm_risk)
+
     def test_a_pass_from_the_pipeline_stays_on_that_job_and_from_prospects_moves_on(self):
         def look(browser, base):
             page = browser.new_page(viewport={"width": 1440, "height": 900})
