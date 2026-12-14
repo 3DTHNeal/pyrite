@@ -135,7 +135,7 @@ MAX_LINK = 2000
 MAX_DESCRIPTION = 200_000
 MAX_PAY = 200
 # Fields whose change can move the score, so the job is scored again.
-SCORED = ("company", "title", "location", "description")
+SCORED = ("company", "title", "location", "description", "url")
 
 
 def added_by_you(job) -> bool:
@@ -200,7 +200,8 @@ def edit(conn, job_id: int, fields: dict[str, Any], cfg: dict[str, Any]) -> list
         return []
     if any(field in changes for field in SCORED) and added_by_you(job):
         merged = {key: changes.get(key, job[key]) or "" for key in SCORED}
-        verdict = scoring.evaluate(merged["title"], merged["location"], "", merged["description"], cfg, merged["company"], added=True)
+        verdict = scoring.evaluate(merged["title"], merged["location"], "", merged["description"], cfg, merged["company"], added=True,
+                                   link=merged["url"])
         changes.update(score=verdict.score, score_reasons=json.dumps(verdict.reasons), track=verdict.track or scoring.ADDED_TRACK,
                        flags=json.dumps(verdict.flags), location_kind=verdict.location_kind)
     conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?", (*changes.values(), job_id))

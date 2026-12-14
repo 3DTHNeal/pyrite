@@ -112,12 +112,19 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
     found = rules(cfg)
     hits: list[dict[str, str]] = []
     title, company = job.get("title") or "", job.get("company") or ""
-    text = f"{title}\n{description if description is not None else job.get('description') or ''}"
+    body = description if description is not None else job.get("description") or ""
+    text = f"{title}\n{body}"
 
     if found["places"]:
-        places = [place for place in re.split(r"[|;]", job.get("location") or "") if place.strip()]
-        named = [next((name for name, pattern in _compiled(found["places"], True) if pattern.search(place)), None) for place in places]
-        if places and all(named):
+        # Read as Where you'll work reads a place (score.your_place), with these places as yours too, so "Kassel, DE"
+        # paying in euros is in Germany, and in Germany for your "Kassel, Germany" whatever it pays.
+        location, link = job.get("location") or "", job.get("url") or ""
+        yours = (*found["places"], *score._plain((cfg.get("location") or {}).get("places")))
+        raw, plain, written = ([place for place in re.split(r"[|;]", each) if place.strip()]
+                               for each in (location, *score._readings(location, body, link, cfg, yours)))
+        matchers = score.place_matchers(found["places"])
+        named = [score.matched_place(matchers, raw[at], place, written[at]) for at, place in enumerate(plain)]
+        if plain and all(named):
             hits.append({"rule": "places", "label": f"Place you avoid: {', '.join(dict.fromkeys(n for n in named if n))}"})
     if found["companies"]:
         name = next((name for name, pattern in _compiled(found["companies"], False) if pattern.search(company)), None)
@@ -327,7 +334,8 @@ def _as_shown(row, cfg: dict[str, Any], today: date) -> dict[str, Any]:
 
 def preview(conn, cfg: dict[str, Any], raw) -> dict[str, Any]:
     """What the dealbreakers the page has now, saved or not, would hold back among the jobs a run could judge or write:
-    how many in all and by rule, and the first PREVIEW_NAMED of them, Being tailored first, each with why."""
+    how many in all and by rule, and the first PREVIEW_NAMED of them, Being tailored first, each with why. With notes on
+    how a place is read where its code could be a US state's or a country's, as Where you'll work gives them."""
     trial = {**cfg, TABLE: {key: value for key, value in validate(raw, cfg).items() if value is not None}}
     today = date.today()
     marks = ", ".join("?" * len(STATUSES))
@@ -347,7 +355,8 @@ def preview(conn, cfg: dict[str, Any], raw) -> dict[str, Any]:
     held.sort(key=lambda job: (job["status"] == "new", -job["score"]))
     return {"total": len(held), "prospects": sum(job["status"] == "new" for job in held),
             "tailoring": sum(job["status"] != "new" for job in held), "picked": sum(job["picked"] for job in held),
-            "by_rule": by_rule, "jobs": held[:PREVIEW_NAMED], "of": counts}
+            "by_rule": by_rule, "jobs": held[:PREVIEW_NAMED], "of": counts,
+            "notes": score.code_notes(list(trial[TABLE].get("places") or []))}
 
 
 def summary(cfg: dict[str, Any]) -> tuple[bool, str]:

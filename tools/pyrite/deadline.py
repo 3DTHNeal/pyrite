@@ -13,12 +13,14 @@ posting stays up that long, not that it comes down then, so once that date passe
 close any day but hasn't closed. Only a firm deadline that has passed makes a job a pass.
 """
 import re
+import urllib.parse
+from collections.abc import Iterator
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import nearby, score
+from . import nearby, pay, score
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -52,9 +54,9 @@ _MONTH_FIRST_CODES = frozenset({"US", "CA", "PH", "PR", "GU", "VI", "AS", "MP", 
 # Brazil as well as Puerto Rico's. Each with the money that says it's the place abroad.
 _SHARED_MONTH_FIRST = {
     "SK": re.compile(r"€|\bEUR\b"),
-    "MH": re.compile(r"₹|\bINR\b|\bRs\.?\s?\d|\blakhs?\b|\bLPA\b", re.I),
-    "MP": re.compile(r"₹|\bINR\b|\bRs\.?\s?\d|\blakhs?\b|\bLPA\b", re.I),
-    "AS": re.compile(r"₹|\bINR\b|\bRs\.?\s?\d|\blakhs?\b|\bLPA\b", re.I),
+    "MH": re.compile(r"₹|\bINR\b|(?-i:\bRs\.?\s?\d)|\blakhs?\b|\bLPA\b", re.I),
+    "MP": re.compile(r"₹|\bINR\b|(?-i:\bRs\.?\s?\d)|\blakhs?\b|\bLPA\b", re.I),
+    "AS": re.compile(r"₹|\bINR\b|(?-i:\bRs\.?\s?\d)|\blakhs?\b|\bLPA\b", re.I),
     "PR": re.compile(r"\bR\$|\bBRL\b"),
 }
 # Cities abroad after a code that is a US state's or territory's too, by that code, as `nearby.normalize` writes them.
@@ -80,6 +82,80 @@ _TOWNS_ABROAD = {
 }
 _TOWNS_ABROAD_BY_CODE = {code: frozenset(name.replace("_", " ") for name in names.split())
                          for code, names in _TOWNS_ABROAD.items()}
+# Towns in the US after a code that is a country's too, by that code, as `nearby.normalize` writes them: the bigger
+# cities and the towns best known for their employers. Each names the state without the Census list, and whatever the
+# pay says, so "Chicago, IL" paying in shekels is still Chicago, Illinois. None is a town of the same name in that country.
+# The states whose codes are a region's abroad too (score.REGIONS), as OR is Odisha's and WA Western Australia's, have
+# theirs as well, with the towns that share a name with one there, so "Salem, OR" isn't your "Salem, India" and
+# "Newcastle, WA" isn't your "Newcastle, Australia" (score._town_abroad).
+_TOWNS_US = {
+    "DE": "wilmington dover newark middletown smyrna milford seaford georgetown new_castle bear glasgow hockessin "
+          "pike_creek claymont lewes rehoboth_beach millsboro laurel harrington camden elsmere delaware_city christiana",
+    "IN": "indianapolis fort_wayne evansville south_bend carmel fishers bloomington hammond gary lafayette west_lafayette "
+          "muncie terre_haute kokomo noblesville anderson greenwood elkhart mishawaka jeffersonville westfield "
+          "zionsville new_albany valparaiso goshen michigan_city merrillville crown_point brownsburg avon warsaw",
+    "IL": "chicago aurora naperville joliet rockford springfield elgin peoria champaign urbana waukegan cicero evanston "
+          "schaumburg bolingbrook palatine skokie des_plaines orland_park tinley_park oak_lawn berwyn mount_prospect "
+          "normal wheaton hoffman_estates oak_park downers_grove elmhurst glenview dekalb lombard belleville moline "
+          "arlington_heights buffalo_grove northbrook deerfield lake_forest oak_brook rosemont itasca lisle carbondale "
+          "edwardsville rock_island bloomington decatur quincy crystal_lake",
+    "CO": "denver colorado_springs aurora fort_collins lakewood thornton arvada westminster pueblo centennial boulder "
+          "greeley longmont loveland broomfield castle_rock commerce_city parker littleton northglenn brighton englewood "
+          "wheat_ridge golden louisville lafayette superior erie highlands_ranch lone_tree greenwood_village "
+          "grand_junction steamboat_springs vail aspen breckenridge windsor",
+    "AR": "little_rock north_little_rock fort_smith fayetteville springdale rogers bentonville jonesboro conway pine_bluff "
+          "hot_springs texarkana bella_vista russellville searcy benton sherwood paragould cabot van_buren maumelle "
+          "siloam_springs",
+    "ID": "boise meridian nampa idaho_falls pocatello caldwell coeur_dalene twin_falls post_falls lewiston rexburg eagle "
+          "kuna ammon chubbuck hayden mountain_home blackfoot moscow sandpoint ketchum sun_valley",
+    "WA": "seattle spokane tacoma vancouver bellevue kent everett renton spokane_valley federal_way yakima kirkland auburn "
+          "bellingham kennewick pasco marysville redmond sammamish lakewood richland shoreline olympia lacey burien "
+          "bothell edmonds puyallup issaquah newcastle mercer_island woodinville walla_walla wenatchee pullman "
+          "port_angeles lynnwood tukwila mukilteo",
+    "OR": "portland salem eugene gresham hillsboro beaverton bend medford springfield corvallis albany tigard lake_oswego "
+          "keizer grants_pass oregon_city mcminnville redmond tualatin west_linn woodburn forest_grove newberg "
+          "wilsonville roseburg klamath_falls ashland milwaukie hood_river astoria",
+    "TN": "nashville memphis knoxville chattanooga clarksville murfreesboro franklin jackson johnson_city bartlett "
+          "hendersonville kingsport collierville cleveland smyrna germantown brentwood columbia spring_hill la_vergne "
+          "gallatin cookeville oak_ridge maryville bristol mount_juliet lebanon",
+    "LA": "new_orleans baton_rouge shreveport lafayette lake_charles kenner bossier_city monroe alexandria houma metairie "
+          "slidell hammond delhi ruston natchitoches thibodaux covington mandeville",
+    "GA": "atlanta augusta columbus macon savannah athens sandy_springs roswell johns_creek albany warner_robins alpharetta "
+          "marietta valdosta smyrna dunwoody rome peachtree_corners brookhaven gainesville peachtree_city kennesaw "
+          "duluth lawrenceville decatur norcross",
+    "CT": "hartford new_haven stamford bridgeport waterbury norwalk danbury new_britain west_hartford greenwich bristol "
+          "meriden milford manchester stratford east_hartford middletown shelton norwich torrington new_london groton",
+    "MN": "minneapolis st_paul rochester duluth bloomington brooklyn_park plymouth maple_grove woodbury st_cloud eagan "
+          "eden_prairie coon_rapids burnsville blaine lakeville minnetonka apple_valley edina mankato moorhead",
+    "UT": "salt_lake_city west_valley_city provo west_jordan orem sandy ogden st_george layton south_jordan lehi "
+          "millcreek taylorsville logan murray draper bountiful riverton herriman spanish_fork american_fork "
+          "pleasant_grove cedar_city park_city",
+    "MA": "boston worcester springfield cambridge lowell brockton quincy lynn new_bedford fall_river newton somerville "
+          "lawrence framingham haverhill waltham malden brookline plymouth medford taunton chicopee weymouth revere "
+          "peabody methuen barnstable pittsfield attleboro arlington salem woburn burlington lexington natick needham "
+          "beverly andover wellesley",
+    "MS": "jackson gulfport southaven biloxi hattiesburg olive_branch tupelo meridian greenville madison clinton pearl "
+          "horn_lake oxford starkville columbus vicksburg",
+    "MT": "billings missoula great_falls bozeman butte helena kalispell havre anaconda miles_city belgrade whitefish",
+    "PA": "philadelphia pittsburgh allentown erie reading scranton bethlehem lancaster harrisburg altoona york "
+          "state_college wilkes_barre king_of_prussia malvern conshohocken norristown chester easton lebanon hazleton "
+          "johnstown williamsport west_chester media canonsburg",
+    "SC": "columbia charleston north_charleston mount_pleasant rock_hill greenville summerville goose_creek sumter "
+          "hilton_head_island florence spartanburg myrtle_beach aiken anderson greer mauldin conway easley simpsonville "
+          "lexington clemson fort_mill",
+    "AL": "birmingham montgomery huntsville mobile tuscaloosa hoover dothan auburn decatur madison florence "
+          "vestavia_hills phenix_city prattville gadsden alabaster opelika enterprise homewood athens",
+    "NE": "omaha lincoln bellevue grand_island kearney fremont hastings norfolk north_platte columbus papillion la_vista "
+          "scottsbluff south_sioux_city beatrice geneva york",
+    "NH": "manchester nashua concord derry dover rochester salem merrimack hudson londonderry keene portsmouth laconia "
+          "hampton lebanon exeter durham hanover claremont",
+    "FL": "jacksonville miami tampa orlando st_petersburg hialeah port_st_lucie tallahassee cape_coral fort_lauderdale "
+          "pembroke_pines hollywood gainesville miramar coral_springs palm_bay west_palm_beach clearwater lakeland "
+          "pompano_beach davie miami_gardens boca_raton sunrise plantation deltona palm_coast fort_myers melbourne "
+          "daytona_beach sarasota naples boynton_beach delray_beach jupiter kissimmee sanford ocala pensacola titusville "
+          "cocoa_beach",
+}
+_TOWNS_US_BY_CODE = {code: frozenset(name.replace("_", " ") for name in names.split()) for code, names in _TOWNS_US.items()}
 # A place written code first, as Workday and other boards do: "NL-Utrecht", or with its region, "DE-HH-Hamburg".
 _CODE_FIRST = re.compile(r"^\s*([A-Z]{2})-(?:([A-Z0-9]{1,3})-)?(\S.*?)\s*$")
 # A place's country written as its name, in English or its own language. Georgia is left to the state, and a country's
@@ -102,16 +178,57 @@ _COUNTRY_NAME = re.compile(
 # The parts of a place, as "Berlin", "DE" and "Hybrid" in "Berlin, DE (Hybrid)".
 _PLACE_PARTS = re.compile(r"\s*(?:[,/()\[\]]|\s[-–—]\s|^[-–—]\s|\s[-–—]$)\s*")
 # What says a code that is a US state's too names the country, as DE does Germany: pay in that country's money.
-_COUNTRY_MONEY = {
-    "DE": re.compile(r"€|\bEUR\b"),
-    "IN": re.compile(r"₹|\bINR\b|\bRs\.?\s?\d|\blakhs?\b|\bLPA\b", re.I),
-    "IL": re.compile(r"₪|\b(?:ILS|NIS)\b"),
-    "CO": re.compile(r"\bCOP\b"),
-    "AR": re.compile(r"\bARS\b"),
-    "ID": re.compile(r"\bIDR\b|\bRp\.?\s?\d"),
-}
-# Pay in US dollars: a dollar sign with no other country's letters before it, US$, or USD.
-_US_DOLLARS = re.compile(r"(?:(?<![A-Za-z$])|(?<=\bUS))\$\s?\d|\bUSD\b")
+_CURRENCY = {"DE": "EUR", "IN": "INR", "IL": "ILS", "CO": "COP", "AR": "ARS", "ID": "IDR"}
+_SAYS = {*_CURRENCY.values(), "USD"}
+_STATE_NAMES = frozenset(name.lower() for name in score.US_STATES.values())
+# A figure as pay is written: "120,000", "60.000", "18,00,000" as India writes lakhs, "120'000", or plain digits.
+_FIGURE = r"\d{1,3}(?:[,.'’ \xa0]\d{2,3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d+)?"
+# One beside a currency's code, which is a word or a name too: grouped in thousands, with a k or lakhs after it, or
+# five digits or more. "NIS2" is an EU law, "COP 28" a climate summit and "ILS 2" an aircraft's landing system.
+_CODE_FIGURE = (r"\d{1,3}(?:[,.'’ \xa0]\d{2,3})+(?:[.,]\d{1,2})?"
+                r"|\d+(?:[.,]\d+)?\s?(?:[kK]|lakhs?|LPA|L|crores?|cr)(?![A-Za-z])|\d{5,}")
+
+
+def _scale(name: str) -> str:
+    """A sum's millions or more after its figure, as in "raised $40M", which make it a funding round or revenue."""
+    return rf"(?P<{name}>\s?(?:[mMB]|bn|mn|million|billion|trillion)(?![A-Za-z]))?"
+
+
+_CODES = "|".join((*pay.CODES, "NIS"))
+# Pay as a figure with its currency written with it, the way pay.parse reads a range: a sign before it, with a country's
+# letters before that as in A$ or COL$; a sign after it, as Europe writes "60.000 €"; a currency's code either side of
+# it; Rs. or Rp before it; or lakhs or LPA after it. A sign or code with no figure says nothing.
+_PAY = re.compile(
+    rf"(?<![A-Za-z])(?P<pre>[A-Z]{{1,3}})?(?P<sign>[$€£₹₪])\s?(?P<f1>{_FIGURE}){_scale('s1')}"
+    rf"|(?<![\w.,])(?P<f2>{_FIGURE}){_scale('s2')}\s?(?P<after>[€£₹₪])"
+    rf"|(?<![A-Za-z])(?P<code>{_CODES})\s?\$?\s?(?P<f3>{_CODE_FIGURE}){_scale('s3')}(?!\d)"
+    rf"|(?<![\w.,])(?P<f4>{_CODE_FIGURE}){_scale('s4')}\s?(?P<trail>{_CODES})(?![A-Za-z])"
+    rf"|(?<![A-Za-z])(?P<rupees>Rs|Rp)\.?\s?\d"
+    rf"|(?<![\w.,])\d+(?:\.\d+)?\s?(?:-\s?\d+(?:\.\d+)?\s?)?(?P<lakhs>lakhs?|LPA)(?![A-Za-z])")
+_DIGITS = re.compile(r"\d[\d,.'’\u202f\xa0]*")
+# The currency of a sign by the letters written before it: US$ is the US's dollars, A$ Australia's and COL$ Colombia's.
+_SIGNS = {"€": "EUR", "£": "GBP", "₹": "INR", "₪": "ILS", "$": "USD"}
+_DOLLARS_OF = {"US": "USD", "USD": "USD", "C": "CAD", "CA": "CAD", "CAD": "CAD", "A": "AUD", "AU": "AUD", "AUD": "AUD",
+               "NZ": "NZD", "S": "SGD", "SG": "SGD", "HK": "HKD", "MX": "MXN", "R": "BRL", "COL": "COP", "COP": "COP",
+               "AR": "ARS", "ARS": "ARS"}
+# The currencies about a dollar or more are worth, in which a sum in millions is no one's pay.
+_DOLLAR_SIZED = {"USD", "CAD", "AUD", "NZD", "SGD", "EUR", "GBP", "CHF"}
+# The codes a US state shares with a country, as `written_out` looks for them before reading a place.
+_SHARED_CODE = re.compile(r"(?<![A-Za-z])(?:DE|IN|IL|CO|AR|ID)(?![A-Za-z])")
+# Where one place a posting lists ends and the next begins: "Austin, TX | Berlin, DE" or "Berlin or Munich, DE".
+_PLACE_LIST = re.compile(r"[|;]|\s+or\s+")
+_PLACE_LIST_PIECES = re.compile(rf"({_PLACE_LIST.pattern})")
+# The domain endings of the countries whose codes a US state shares, which say an employer's careers site or a job board
+# is that country's own: Germany's .de, India's .in, Israel's .il, Argentina's .ar and Indonesia's .id, and Colombia's
+# .com.co and the like, since a bare .co is any company's. The US's own are .gov, .mil, .edu and .us.
+_LINK_ENDINGS = (("DE", re.compile(r"\.de$")), ("IN", re.compile(r"\.in$")), ("IL", re.compile(r"\.il$")),
+                 ("AR", re.compile(r"\.ar$")), ("ID", re.compile(r"\.id$")),
+                 ("CO", re.compile(r"\.(?:com|org|net|gov|edu|mil|nom)\.co$")), ("US", re.compile(r"\.(?:gov|mil|edu|us)$")))
+# Indeed's sites for one country each, as de.indeed.com, list only that country's jobs.
+_INDEED = re.compile(r"^(de|in|il|co|ar|id)\.indeed\.com$")
+# Hosts on a country's domain that say nothing of where the job or its employer is: Personio serves every employer's
+# careers site on jobs.personio.de, and a search engine, LinkedIn or Glassdoor answers on the domain of whoever is looking.
+_LINK_ANYWHERE = re.compile(r"(?:^|\.)(?:personio|google|bing|yahoo|linkedin|glassdoor|facebook|xing)\.[a-z.]+$")
 # "December 1" and "1 December" with no year after them, as a posting near its closing date often writes them.
 _NO_YEAR = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!,?\s*20\d\d)"
                       rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}(?!,?\s*20\d\d)", re.I)
@@ -212,24 +329,27 @@ def your_places(cfg: dict[str, Any]) -> tuple[str, ...]:
     return tuple(score._plain((cfg.get("location") or {}).get("places")))
 
 
-def day_first(text: str, place: str = "", places: tuple[str, ...] = ()) -> bool:
+def day_first(text: str, place: str = "", places: tuple[str, ...] = (), link: str = "") -> bool:
     """Whether a posting writes 02/04/2027 for 2 April rather than 4 February. Its place decides first: in the US, or in
     Canada, where both are written, it's the month first, and elsewhere abroad the day. A code the US shares with a
-    country needs more to say which it is (`_country_way`). A town written alone, as boards such as Personio give an
-    office, takes the country of the place of yours it matches (`places`, as `your_places` gives them): "Hamburg" is
-    in Germany for someone whose place is "Hamburg, Germany". Without a place that says, as for a remote role, pay in
-    euros or pounds means the day first. Otherwise it's the US way."""
+    country needs more to say which it is (`_country_way`), which the posting's pay and `link`, where it's posted, can
+    give. A town written alone, as boards such as Personio give an office, takes the country of the place of yours it
+    matches (`places`, as `your_places` gives them): "Hamburg" is in Germany for someone whose place is "Hamburg,
+    Germany". Without a place that says, as for a remote role, pay in euros or pounds means the day first. Otherwise
+    it's the US way."""
     # The Census list's time is part of the answer, as a list downloaded since can place a town it couldn't.
-    return _day_first(text or "", place or "", nearby._stamp("place"), tuple(places))
+    return _day_first(text or "", place or "", nearby._stamp("place"), tuple(places), link or "")
 
 
 @lru_cache(maxsize=5000)
-def _day_first(text: str, place: str, _places: tuple[str, float], yours: tuple[str, ...] = ()) -> bool:
+def _day_first(text: str, place: str, _places: tuple[str, float], yours: tuple[str, ...] = (), link: str = "") -> bool:
     if place:
         # Each place a posting lists on its own, so a country code that is also a state's, as in "Berlin, DE", names
         # the country it follows, and a US place anywhere in the list still makes it the US way.
-        parts = [part for part in re.split(r"[|;]|\s+or\s+", place) if part.strip()]
-        ways = [_country_way(part, text) for part in parts]
+        listed = _listed(place, _places)
+        parts = [part for part, _dollars, _sibling in listed]
+        ways = [_country_way(part, text, link, yours, dollars, sibling=sibling, stamp=_places)
+                for part, dollars, sibling in listed]
         ways = [_your_way(part, yours) if way is None else way for part, way in zip(parts, ways, strict=True)]
         if False in ways:
             return False
@@ -243,6 +363,36 @@ def _day_first(text: str, place: str, _places: tuple[str, float], yours: tuple[s
     return _DAY_FIRST_MONEY.search(text) is not None
 
 
+def _listed(place: str, stamp: tuple[str, float] | None = None) -> list[tuple[str, bool, bool | None]]:
+    """Each place a posting lists, with whether pay in dollars can say where it is, and what the others written with
+    the same code that a US state shares with a country say it means. Dollars can't say where one is when another is
+    plainly in the US or Canada, whose dollars they'd be, as in "Austin, TX | Kassel, DE". The others say the code is
+    the country when each of them that's known is known abroad, as Munich is in "Munich, DE | Kassel, DE", and the
+    state when each is known there, as Wilmington is in "Wilmington, DE | Felton, DE". A town written with no code
+    before "or" shares the code after it, as Munich does in "Munich or Kassel, DE"."""
+    pieces = _PLACE_LIST_PIECES.split(place)
+    parts, joined = [], []
+    for at in range(0, len(pieces), 2):
+        if pieces[at].strip():
+            parts.append(pieces[at])
+            joined.append(at + 2 < len(pieces) and pieces[at + 2].strip() != "" and pieces[at + 1].strip().lower() == "or")
+    if len(parts) < 2:
+        return [(part, True, None) for part in parts]
+    us = [_country_way(part, "", settle=False, stamp=stamp) is False for part in parts]
+    codes = [_deciding(part) for part in parts]
+    for at in range(len(parts) - 2, -1, -1):
+        if not codes[at][1] and joined[at] and codes[at + 1][1]:
+            codes[at] = (f"{codes[at][0].strip()}, {codes[at + 1][1]}", codes[at + 1][1])
+    known = [_known_where(code, where, stamp) if code in score.COUNTRY_CODES and code not in _MONTH_FIRST_CODES else None
+             for where, code in codes]
+    listed: list[tuple[str, bool, bool | None]] = []
+    for at, part in enumerate(parts):
+        said = {known[other] for other in range(len(parts))
+                if other != at and codes[other][1] == codes[at][1] and known[other] is not None}
+        listed.append((part, not any(us[:at] + us[at + 1:]), said.pop() if len(said) == 1 else None))
+    return listed
+
+
 def _your_way(part: str, yours: tuple[str, ...]) -> bool | None:
     """How the country of the first place of yours that a posting's place matches writes its dates, as `_country_way`
     reads your place, or None when none of yours that names a country matches it."""
@@ -253,7 +403,26 @@ def _your_way(part: str, yours: tuple[str, ...]) -> bool | None:
     return None
 
 
-def _country_way(place: str, text: str) -> bool | None:
+def _deciding(place: str) -> tuple[str, str]:
+    """The place as it's read, with one written code first, as "NL-Utrecht" or "DE-HH-Hamburg", turned to "Utrecht, NL"
+    or "Hamburg, HH, DE", and its last part that names a country: a code, a US state's name or a country's name. "" for
+    that part when none does."""
+    coded = _CODE_FIRST.match(place)
+    if coded:
+        place = ", ".join(part for part in (coded[3], coded[2], coded[1]) if part)
+    for part in reversed([part for part in _PLACE_PARTS.split(place) if part]):
+        part = part.strip(" .-–—")
+        if re.fullmatch(r"[A-Z]{2}", part):
+            if part in _COUNTRY_CODES or part in score.US_STATES or part in _MONTH_FIRST_CODES:
+                return place, part
+            continue
+        if part.lower() in _STATE_NAMES or _COUNTRY_NAME.search(part):
+            return place, part
+    return place, ""
+
+
+def _country_way(place: str, text: str, link: str = "", yours: tuple[str, ...] = (), dollars: bool = True,
+                 settle: bool = True, sibling: bool | None = None, stamp: tuple[str, float] | None = None) -> bool | None:
     """How the country one place names writes its dates: True for day first, False for month first, None when it names
     no country. The last part that names one decides, so "Lebanon, PA" is in Pennsylvania and "Hamburg, DE, Germany" in
     Germany. A part may be a US state, a country's code or a country's name. A place written code first, as
@@ -261,67 +430,253 @@ def _country_way(place: str, text: str) -> bool | None:
 
     A code means one place unless it's shared. One that is only a US state's, as TX, is the state, and one that is only
     a country's, as NL, the country. Where a code is shared, the reading the code would give needs something else to
-    back it, by `_state_or_country` for a US state's (DE, IN, IL, CO, AR, ID) and `_shared_way` for a US territory's or
-    Canadian province's (SK, MH, MP, AS, PR)."""
+    back it, by `state_or_country` for a US state's (DE, IN, IL, CO, AR, ID) and `_shared_way` for a US territory's or
+    Canadian province's (SK, MH, MP, AS, PR). Where nothing backs a US state's, it's the state, or None with `settle`
+    false."""
     if score.US_MARKER.search(place):
         return False
-    coded = _CODE_FIRST.match(place)
-    if coded:
-        place = ", ".join(part for part in (coded[3], coded[2], coded[1]) if part)
-    for part in reversed([part for part in _PLACE_PARTS.split(place) if part]):
-        part = part.strip(" .-–—")
-        if re.fullmatch(r"[A-Z]{2}", part):
-            if part in _SHARED_MONTH_FIRST:
-                return _shared_way(part, place, text)
-            if part in _MONTH_FIRST_CODES:
-                return False
-            if part in score.COUNTRY_CODES:
-                return _state_or_country(part, place, text)
-            if part in score.US_STATES:
-                return False
-            if part in _COUNTRY_CODES:
-                return True
-            continue
-        if any(part.lower() == name.lower() for name in score.US_STATES.values()):
+    place, part = _deciding(place)
+    if not part:
+        return None
+    if re.fullmatch(r"[A-Z]{2}", part):
+        if part in _SHARED_MONTH_FIRST:
+            return _shared_way(part, place, text)
+        if part in _MONTH_FIRST_CODES:
             return False
-        named = _COUNTRY_NAME.search(part)
-        if named:
-            return not named["month"]
-    return None
+        if part in score.COUNTRY_CODES:
+            found = state_or_country(part, place, text, link, yours, dollars, sibling, stamp=stamp)
+            return bool(found) if settle else found
+        return part not in score.US_STATES
+    if any(part.lower() == name.lower() for name in score.US_STATES.values()):
+        return False
+    named = _COUNTRY_NAME.search(part)
+    return not named["month"] if named else None
 
 
-def _state_or_country(code: str, place: str, text: str) -> bool:
-    """`state_or_country`, with the state where nothing says which."""
-    return bool(state_or_country(code, place, text))
-
-
-def state_or_country(code: str, place: str, text: str = "") -> bool | None:
+def state_or_country(code: str, place: str, text: str = "", link: str = "", yours: tuple[str, ...] = (),
+                     dollars: bool = True, sibling: bool | None = None, pays: tuple[str, ...] | None = None,
+                     stamp: tuple[str, float] | None = None) -> bool | None:
     """Whether a code that is both a US state's and a country's, such as DE, names the country, which writes the day
     first. In this order:
 
     1. A town Pyrite knows abroad (`_TOWNS_ABROAD`, and the cities `score` knows), as Hamburg, names the country.
-    2. A town the Census list has in that state names the state, and so does one that starts or ends with such a town,
-       as "Chicago Loop" or "West Loop Chicago", since the list has incorporated places but not their neighbourhoods.
+    2. A town Pyrite knows in that state (`_TOWNS_US`), as Chicago, or one the Census list has there, names the state,
+       and so does one that starts or ends with such a town, as "Chicago Loop" or "West Loop Chicago", since the list
+       has incorporated places but not their neighbourhoods.
     3. A region's code between the town and the country, as HH in "Hamburg, HH, DE" or "DE-HH-Hamburg", names the
-       country, and so does pay in the country's money. Pay in dollars names the state.
-    4. Once the list is here, a town that has nothing of it in that state is abroad.
-    5. Otherwise nothing says, and it's None: a code with no town, as "Remote - DE", or a town Pyrite doesn't know
-       before the list is downloaded, which is only once home and miles are set. `_state_or_country` reads it as the
+       country.
+    4. A place of yours (`yours`) that matches it and names the country or the state in words, as "Kassel, Germany"
+       or "Kassel, Delaware", says which, and then what the other places the posting lists with the same code say it
+       means (`sibling`, from `_listed`), as Munich does in "Munich, DE | Kassel, DE".
+    5. Pay in the country's money names the country, and pay in US dollars the state, unless `dollars` is false, as
+       when another place the posting lists is in the US and the dollars could be its. Pay is a figure with its
+       currency written beside it (`_pay_currencies`, or `pays` as it gives them), and the first of the two decides.
+    6. The posting's `link`, where its host is the country's own (`link_country`), as an employer's careers site on
+       .de, names the country, and a US government or university site the state.
+    7. Once the list is here, a town that has nothing of it in that state is abroad.
+    8. Otherwise nothing says, and it's None: a code with no town, as "Remote - DE", or a town Pyrite doesn't know
+       before the list is downloaded, which is only once home and miles are set. `_country_way` reads it as the
        state, as it always was.
 
-    `score.place_code` reads the places you list the same way, with no posting's text."""
+    `score.place_code` reads the places you list the same way, with no posting's text, link or places of yours."""
+    stamp = stamp or nearby._stamp("place")
+    known = _known_where(code, place, stamp)
+    if known is not None:
+        return known
+    for mine in yours:
+        said, pattern = _yours_say(code, mine, stamp)
+        if said is not None and pattern.search(place):
+            return said
+    if sibling is not None:
+        return sibling
+    paid = [currency for currency in (_pay_currencies(text) if pays is None else pays)
+            if currency == _CURRENCY.get(code) or (dollars and currency == "USD")]
+    if paid:
+        return paid[0] != "USD"
+    country = link_country(link)
+    if country in (code, "US"):
+        return country == code
+    towns = [town for town, state in nearby.towns_and_states(place) if state == code and not score.REMOTE.search(town)]
+    return True if towns and nearby.have("place") else None
+
+
+def _known_where(code: str, place: str, stamp: tuple[str, float] | None = None) -> bool | None:
+    """Whether what Pyrite knows of a place's town says a code a US state shares with a country is the country (True)
+    or the state (False), by `state_or_country`'s first three steps, or None when it says neither. `stamp` is the
+    Census list's (`nearby._stamp`), when the caller has it."""
+    return _known_at(code, place, stamp or nearby._stamp("place"))
+
+
+@lru_cache(maxsize=5000)
+def _known_at(code: str, place: str, _places: tuple[str, float]) -> bool | None:
     if _known_abroad(code, place):
         return True
     towns = [(town, state) for town, state in nearby.towns_and_states(place)
              if state == code and not score.REMOTE.search(town)]
-    if any(_on_census_list(town, state) for town, state in towns):
+    if any(_known_us(town, state) or _on_census_list(town, state) for town, state in towns):
         return False
-    money = _COUNTRY_MONEY.get(code)
-    if _region_between(place, code) or (money and money.search(text)):
+    return True if _region_between(place, code) else None
+
+
+@lru_cache(maxsize=256)
+def _yours_say(code: str, place: str, _places: tuple[str, float]) -> tuple[bool | None, re.Pattern[str]]:
+    """Whether a place of yours names the country that shares a code with a US state (True), as "Kassel, Germany" or
+    "Hamburg, DE", or that state (False), as "Kassel, Delaware" or "Wilmington, DE", in words or by a town Pyrite or the
+    Census list knows, or None when it names neither, as "Kassel, DE" before the list is downloaded. With the pattern
+    a posting's place is matched against."""
+    return _yours_said(code, place), re.compile(score.plain_pattern(place, place=True), re.I)
+
+
+def _yours_said(code: str, place: str) -> bool | None:
+    words = score._place_words(place)
+    if len(words) < 2:
+        return None
+    if words[-1] == code:
+        reading = score.place_code(place)[0]
+        return True if reading == "country" else False if reading == "state" else None
+    country = score._country_at_end(words)
+    if country and country[1] == score._BY_CODE.get(code):
         return True
-    if _US_DOLLARS.search(text):
-        return False
-    return True if towns and nearby.have("place") else None
+    state = score._state_at_end(words)
+    return False if state and state[1] == code else None
+
+
+def link_country(link: str) -> str | None:
+    """The country a posting's link says it's in, as a code, where its host is that country's own and the country
+    shares its code with a US state, or "US" for a host only the US has: an employer's careers site or a job board on
+    Germany's .de, say, or one of Indeed's sites for one country. None for any other host, as the boards Pyrite reads
+    are on .com or .io for every employer, Lever's on .co, and Personio's on .de for employers anywhere."""
+    try:
+        host = (urllib.parse.urlsplit(link.strip()).hostname or "") if link else ""
+    except ValueError:  # Not a web address, as "http://[::1" isn't.
+        return None
+    if not host or _LINK_ANYWHERE.search(host):
+        return None
+    indeed = _INDEED.match(host)
+    if indeed:
+        return indeed[1].upper()
+    return next((code for code, ending in _LINK_ENDINGS if ending.search(host)), None)
+
+
+def _pay_hits(text: str) -> Iterator[re.Match[str]]:
+    """`_PAY` in the text, read only around its figures, as a long posting has few and every pay has one. Each stretch
+    read runs from just before a figure, with room for the letters and sign before it, as "ARS $ ", to well past the
+    last figure near it, past any word or sign after it, as " million", so no match is cut short."""
+    start = stop = -1
+    for run in _DIGITS.finditer(text):
+        if start >= 0 and run.start() - 8 > stop:
+            yield from _PAY.finditer(text, start, stop)
+            start = -1
+        if start < 0:
+            start = max(0, run.start() - 8)
+        stop = run.end() + 24
+    if start >= 0:
+        yield from _PAY.finditer(text, start, stop)
+
+
+@lru_cache(maxsize=64)
+def _pay_currencies(text: str) -> tuple[str, ...]:
+    """The currencies of the pay a posting's text gives (`_PAY`), in the order it first names each: "USD", "EUR", "INR"
+    and so on, or the letters and sign of dollars Pyrite doesn't know, such as "ABC$". A sum in millions or more in a
+    currency worth about a dollar or more is left out, as a funding round or revenue. Cached for the few calls that
+    judging one posting makes."""
+    found: dict[str, None] = {}
+    for hit in _pay_hits(text):
+        sign, pre = hit["sign"] or hit["after"], hit["pre"]
+        if sign == "$" and pre:
+            currency = _DOLLARS_OF.get(pre, f"{pre}$")
+        elif sign:
+            currency = _SIGNS[sign]
+        elif hit["code"] or hit["trail"]:
+            currency = (hit["code"] or hit["trail"]).replace("NIS", "ILS")
+        else:
+            currency = "IDR" if hit["rupees"] == "Rp" else "INR"
+        figure = hit["f1"] or hit["f2"] or hit["f3"] or hit["f4"] or ""
+        whole = re.sub(r"\D", "", re.sub(r"[.,]\d{1,2}$", "", figure)) or "0"
+        if currency in _DOLLAR_SIZED and (hit["s1"] or hit["s2"] or hit["s3"] or hit["s4"] or int(whole) >= pay.MOST_PAY):
+            continue
+        found.setdefault(currency, None)
+    return tuple(found)
+
+
+def readings(place: str, text: str = "", link: str = "", places: tuple[str, ...] = (),
+             stamp: tuple[str, float] | None = None) -> tuple[str, str]:
+    """`written_out`'s place, without and with `states`, worked out together. `stamp` is the Census list's
+    (`nearby._stamp`), when the caller has it."""
+    if not place or not _SHARED_CODE.search(place):
+        return place or "", place or ""
+    stamp = stamp or nearby._stamp("place")
+    # Most such places are towns Pyrite knows, as "Chicago, IL", whose pay needn't be read. Only the currencies that can
+    # say which are kept, so postings that pay alike share what's cached.
+    pays = tuple(currency for currency in _pay_currencies(text or "") if currency in _SAYS) if _unsettled(place, stamp) else ()
+    return _written_out(place, pays, link or "", tuple(places), stamp)
+
+
+def written_out(place: str, text: str = "", link: str = "", places: tuple[str, ...] = (), states: bool = False) -> str:
+    """A posting's place with each code that a US state shares with a country, where it's read as the country by
+    `state_or_country` with the posting's pay and link and the places you list, written as the country's name:
+    "Kassel, DE" paying in euros is "Kassel, Germany". With `states`, a code read as the state, as it is where nothing
+    says, is written as the state's name too: "Kassel, Delaware". The filters judge this, so a posting's place is in
+    the same country for its score as for its deadline."""
+    return readings(place, text, link, places)[states]
+
+
+def as_country(place: str) -> str:
+    """A posting's place with each code a US state shares with a country that nothing but pay or a link could settle
+    written as the country, as `written_out` writes it for a posting that pays in that country's money: "Kassel, DE" is
+    "Kassel, Germany", where "Wilmington, DE" stays as it is. For a board's listing, which has no pay to read until its
+    description is fetched."""
+    if not place or not _SHARED_CODE.search(place):
+        return place or ""
+    stamp = nearby._stamp("place")
+    if not _unsettled(place, stamp):
+        return place
+    return _written_out(place, tuple(_CURRENCY.values()), "", (), stamp)[0]
+
+
+@lru_cache(maxsize=5000)
+def _unsettled(place: str, _places: tuple[str, float]) -> bool:
+    """Whether a place lists one with a code a US state shares with a country that what Pyrite knows of its town
+    doesn't settle (`_known_where`)."""
+    for part in _PLACE_LIST.split(place):
+        where, code = _deciding(part)
+        if (code in score.COUNTRY_CODES and code not in _MONTH_FIRST_CODES and not score.US_MARKER.search(part)
+                and _known_where(code, where, _places) is None):
+            return True
+    return False
+
+
+@lru_cache(maxsize=5000)
+def _written_out(place: str, pays: tuple[str, ...], link: str, yours: tuple[str, ...],
+                 _places: tuple[str, float]) -> tuple[str, str]:
+    """`written_out`'s place, without and with `states`."""
+    listed = iter(_listed(place, _places))
+    pieces = _PLACE_LIST_PIECES.split(place)
+    states = pieces[:]
+    for at in range(0, len(pieces), 2):
+        if pieces[at].strip():
+            part, dollars, sibling = next(listed)
+            pieces[at], states[at] = _written(part, pays, link, yours, dollars, sibling, _places)
+    return "".join(pieces), "".join(states)
+
+
+def _written(part: str, pays: tuple[str, ...], link: str, yours: tuple[str, ...], dollars: bool,
+             sibling: bool | None, stamp: tuple[str, float]) -> tuple[str, str]:
+    """One place a posting lists, with its code written as the country where it's read as the country, and with it
+    written as the state as well where it's read as the state."""
+    if score.US_MARKER.search(part):
+        return part, part
+    place, code = _deciding(part)
+    if code not in score.COUNTRY_CODES or code in _MONTH_FIRST_CODES:
+        return part, part
+    abroad = state_or_country(code, place, "", link, yours, dollars, sibling, pays, stamp)
+    name = score._BY_CODE[code] if abroad else score.US_STATES[code]
+    if _CODE_FIRST.match(part):
+        written = f"{place[:-len(code)]}{name}"
+    else:
+        at = [found.start() for found in re.finditer(rf"(?<![A-Za-z]){code}(?![A-Za-z])", part)][-1]
+        written = f"{part[:at]}{name}{part[at + len(code):]}"
+    return (written if abroad else part), written
 
 
 def _shared_way(code: str, place: str, text: str) -> bool | None:
@@ -334,22 +689,36 @@ def _shared_way(code: str, place: str, text: str) -> bool | None:
         return True
     words = [part.strip(" .-–—") for part in _PLACE_PARTS.split(place) if part.strip(" .-–—")]
     town = words[-2] if len(words) > 1 and words[-1] == code else ""
-    if (town and _on_census_list(town, code)) or _US_DOLLARS.search(text) or re.search(r"\bC\$|\bCAD\b", text):
+    if (town and _on_census_list(town, code)) or "USD" in _pay_currencies(text) or re.search(r"\bC\$|\bCAD\b", text):
         return False
     return None
 
 
+@lru_cache(maxsize=5000)
 def _known_abroad(code: str, place: str) -> bool:
     """Whether a place names a city abroad that Pyrite knows, after a code that is a US state's or territory's too."""
     if score._foreign(place):
         return True
     known = _TOWNS_ABROAD_BY_CODE.get(code, frozenset())
     for part in _PLACE_PARTS.split(place):
-        name = nearby.normalize(part)
+        words = nearby.normalize(part).split()
         # "Frankfurt am Main" is Frankfurt.
-        if name in known or any(name.startswith(f"{town} ") for town in known):
+        if any(" ".join(words[:size]) in known for size in range(len(words), 0, -1)):
             return True
     return False
+
+
+def in_us(town: str, state: str) -> bool:
+    """Whether a town is one Pyrite (`_TOWNS_US`) or the Census list knows in a US state."""
+    return _known_us(town, state) or _on_census_list(town, state)
+
+
+def _known_us(town: str, state: str) -> bool:
+    """Whether a town is one Pyrite knows in a US state whose code a country shares (`_TOWNS_US`), or starts or ends with
+    one, word for word, as "Downtown Denver" does."""
+    known = _TOWNS_US_BY_CODE.get(state, frozenset())
+    words = nearby.normalize(town).split()
+    return any(" ".join(run) in known for size in range(len(words), 0, -1) for run in (words[:size], words[-size:]))
 
 
 def _region_between(place: str, code: str) -> bool:
@@ -419,26 +788,27 @@ def _without_year(text: str, today: date) -> date | None:
 
 
 def in_posting(description: str, today: date | None = None, place: str = "",
-               places: tuple[str, ...] = ()) -> tuple[str | None, bool]:
+               places: tuple[str, ...] = (), link: str = "") -> tuple[str | None, bool]:
     """The closing date a posting states, as an ISO date or None, and whether it's firm rather than a floor. Given
     `today`, a date written without a year is read as the one nearest today. That year is a guess, so once the date
     has gone by it counts as a floor: it never passes on a job by itself. `place`, where the job is, and `places`, the
-    places you list, say whether 02/04/2027 is 2 April or 4 February, as `day_first` reads them."""
-    return _in_posting(description, today, place, nearby._stamp("place"), tuple(places))
+    places you list, say whether 02/04/2027 is 2 April or 4 February, as `day_first` reads them with the posting's
+    `link`."""
+    return _in_posting(description, today, place, nearby._stamp("place"), tuple(places), link or "")
 
 
 # The dashboard reads every job's deadline on each refresh, from text that rarely changes. The Census list's time is
 # part of the key, as `day_first` reads it.
 @lru_cache(maxsize=5000)
 def _in_posting(description: str, today: date | None, place: str, _places: tuple[str, float],
-                yours: tuple[str, ...] = ()) -> tuple[str | None, bool]:
+                yours: tuple[str, ...] = (), link: str = "") -> tuple[str | None, bool]:
     by_day: bool | None = None
     for cue in _CUE.finditer(description or ""):
         after = description[cue.end():cue.end() + _CUE_REACH]
         stop = _CUE_STOP.search(after)
         near = after[:stop.start()] if stop else after
         if by_day is None:
-            by_day = day_first(description, place, yours)
+            by_day = day_first(description, place, yours, link)
         when, guessed = first_date(near, by_day), False
         if not when and today:
             when, guessed = _without_year(near, today), True
@@ -578,7 +948,7 @@ def read_notes(folder: Path) -> tuple[str | None, list[str]]:
 
 
 def for_job(description: str, folder: Path | None, today: date, closes_on: str | None = None, place: str = "",
-            places: tuple[str, ...] = ()) -> dict[str, Any]:
+            places: tuple[str, ...] = (), link: str = "") -> dict[str, Any]:
     """A job's deadline and the things to settle before applying. Returns deadline (ISO or None), deadline_firm,
     days_to_deadline, blockers as whole sentences, and blocker_labels, the short label of each, keyed by its sentence,
     which a list shows in its place.
@@ -588,10 +958,10 @@ def for_job(description: str, folder: Path | None, today: date, closes_on: str |
     posting's floor date without its "at least" don't make it firm, since the posting's own words say it isn't.
     A closing date you set on the job's panel, `closes_on`, wins over both, and is firm. `place` is where the job is,
     which says how the posting, and the notes read from it, write a date in numbers, with the places you list
-    (`places`) for a town written alone.
+    (`places`) for a town written alone, and the posting's `link` for a code a US state shares with a country.
     """
-    when, firm, blockers = _notes(folder, day_first(description, place or "", places)) if folder else (None, True, [])
-    posted, posted_firm = in_posting(description, today, place or "", places)
+    when, firm, blockers = _notes(folder, day_first(description, place or "", places, link)) if folder else (None, True, [])
+    posted, posted_firm = in_posting(description, today, place or "", places, link)
     if closes_on:
         when, firm = closes_on, True
     elif not when:

@@ -82,11 +82,12 @@ def _nearby_view(loc: dict[str, Any]) -> dict[str, Any] | None:
     return {"found": True, "label": found["label"], "state": found["state"], "near": nearby.towns_near(loc)}
 
 
-def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "") -> str:
+def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str = "", title: str = "",
+                description: str = "", link: str = "") -> str:
     """local, remote, unknown or out, as the filters judge a posting's place, or elsewhere for one kept outside your
     area because it's in an industry kept anywhere."""
-    kind = score.classify_location(location, workplace, cfg)
-    if kind == "out" and company and score.kept_anywhere(company, title, location, cfg):
+    kind = score.classify_location(location, workplace, cfg, description, link)
+    if kind == "out" and company and score.kept_anywhere(company, title, location, cfg, description, link):
         return score.ELSEWHERE
     return kind
 
@@ -94,9 +95,9 @@ def _place_kind(location: str, workplace: str, cfg: dict[str, Any], company: str
 def _why_place(location: str, cfg: dict[str, Any]) -> str:
     """Why a place is judged as it is, in words."""
     loc = cfg["location"]
-    for place in score._plain(loc.get("places")):
-        if re.search(score.plain_pattern(place, place=True), location, re.I):
-            return f"It matches “{place}”, one of your places."
+    place = score.your_place(location, cfg)
+    if place:
+        return f"It matches “{place}”, one of your places."
     for key, flags in (("local", re.I), ("local_exact", 0)):
         for pattern in loc.get(key) or []:
             try:
@@ -172,27 +173,6 @@ def _where_remote_notes(where: dict[str, Any]) -> list[str]:
             "you. Add the places that are open to you under remote_home."]
 
 
-def _where_code_notes(places: list[str]) -> list[str]:
-    """What a place ending in a code that is a US state's and a country's too, as "Kassel, DE", is read as, when nothing
-    says which: the state, as it always was. A city Pyrite knows abroad, or a town the Census list has in the state,
-    says which, and needs no note. CA after a town is left alone, since Canada's towns are written with their province."""
-    notes = []
-    for place in places:
-        reading, state = score.place_code(place)
-        words = score._place_words(place)
-        if reading not in ("unsure", "either") or words[-1] == "CA":
-            continue
-        town = " ".join(words[:-1])
-        country = score._BY_CODE[words[-1]]
-        if reading == "unsure":
-            notes.append(f"“{place}” is read as {town} in {state}, since nothing says it's in {country}. If you mean "
-                         f"{country}, write “{town}, {country}”, and write “{town}, {state}” to stop this note.")
-        else:
-            notes.append(f"“{place}” counts as {town} in {country} and in {state}, since the Census Bureau's list has no "
-                         f"{town} in {state}. Write “{town}, {country}” or “{town}, {state}” to say which.")
-    return notes
-
-
 def _where_promoted_out(cfg: dict[str, Any]) -> list[str]:
     """The cities under [promote] that [location] drops an onsite posting from, judged by each one's name as the
     filters judge a posting's place."""
@@ -216,7 +196,7 @@ def _place_prospects(before: dict[str, Any], after: dict[str, Any]) -> dict[str,
         return None
     try:
         with closing(sqlite3.connect(f"{store.DB_PATH.as_uri()}?mode=ro", uri=True)) as conn:
-            rows = conn.execute("SELECT company, title, location, workplace FROM jobs "
+            rows = conn.execute("SELECT company, title, location, workplace, description, url FROM jobs "
                                 "WHERE status = 'new' AND source_key NOT IN ('seed', 'manual')").fetchall()
     except sqlite3.Error:
         return None
@@ -224,10 +204,10 @@ def _place_prospects(before: dict[str, Any], after: dict[str, Any]) -> dict[str,
     now = dict.fromkeys(kinds, 0)
     then = dict.fromkeys(kinds, 0)
     moves = []
-    for company, title, location, workplace in rows:
+    for company, title, location, workplace, description, url in rows:
         args = (location or "", workplace or "")
-        was = _place_kind(*args, before, company or "", title or "")
-        will = _place_kind(*args, after, company or "", title or "")
+        was = _place_kind(*args, before, company or "", title or "", description or "", url or "")
+        will = _place_kind(*args, after, company or "", title or "", description or "", url or "")
         now[was] += 1
         then[will] += 1
         if was != will:
@@ -384,7 +364,7 @@ def _where(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) ->
                      "let in.")
     notes += _where_remote_notes(after)
     if "places" in edits:
-        notes += _where_code_notes(after["places"])
+        notes += score.code_notes(after["places"])
     # Named when the edit changes which onsite places count, so a change to remote roles or the area doesn't repeat it.
     onsite_changed = any(after[key] != shown[key] for key in ("places", "local", "local_exact", "accept_relocation", "home",
                                                               "radius_miles"))

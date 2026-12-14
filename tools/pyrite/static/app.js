@@ -2120,6 +2120,7 @@ function dealbreakersSection() {
     const picked = found.picked ? ` ${found.picked === 1 ? "One is your pick, which goes" : `${found.picked} are your picks, which go`} ahead anyway.` : "";
     const ids = found.jobs.map((job) => job.id);
     fill(shown, h("p", {}, lead + picked),
+      (found.notes || []).map((note) => h("p", { class: "muted hint settings-note" }, note)),
       found.jobs.length ? h("ul", { class: "local-list dealbreaker-jobs" }, found.jobs.map((job) => h("li", {},
         h("button", { class: "linkish", type: "button", onclick: () => openJob(job.id, ids) }, `${job.company}: ${job.title}`),
         h("span", { class: "muted" }, ` · ${job.status === "new" ? "Prospect" : "Being tailored"}${job.picked ? ", your pick" : ""} · ${job.labels.join(" · ")}`)))) : null,
