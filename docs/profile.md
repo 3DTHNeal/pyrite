@@ -104,7 +104,7 @@ From the transcripts it counts the sessions you typed a prompt in, the prompts, 
 
 **The review is the AI's, not yours.** Pyrite writes `review.md` itself, from the lines that passed, and seals it in `seal.json` with the evidence and the rules its lines were checked against. The section shows it read-only, with **Run again**, **Gather evidence** and a **Hide** on each line. There's no way to edit it, on the dashboard or the command line. Hiding a line keeps it off every document, and **Show** puts it back; which lines are hidden is kept in `hidden.json`, apart from the sealed text, so hiding never breaks the seal, and a line hidden stays hidden when a later review writes it again. If `review.md` is changed by hand, its seal is broken: it stops counting as a source until it's run again, and the section, `pyrite doctor` and the fact check each say why. Evidence gathered again, or new rules under `[guard]`, put it out of date the same way until it's run again. `pyrite ai-usage` shows the review with each line's id, and `pyrite ai-usage hide <id>` and `show <id>` do what the buttons do.
 
-The review's fact lines aren't yet offered to drafts as a source.
+While the review is sealed, its fact lines that aren't hidden count as facts where they're called for, and only there: a job whose title or posting asks for AI skills, or a generic resume that leans towards AI. Tailoring, Refresh resume, application answers and generic resumes give them to Claude then, and the fact check accepts them, with no change to `approved_sources`. Anywhere else they aren't a source, and a draft that states one is warned.
 
 ## Your search
 

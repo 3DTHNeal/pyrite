@@ -1,6 +1,7 @@
 """The AI usage review (epic #497): evidence of how the candidate uses AI, counted by code from what they name (#492),
-reviewed by Claude with every line held to that evidence (#493), and kept as the AI's own file, sealed, which the
-candidate can hide lines of but never edit (#494)."""
+reviewed by Claude with every line held to that evidence (#493), kept as the AI's own file, sealed, which the
+candidate can hide lines of but never edit (#494), and its fact lines used where a posting asks for AI skills, and only
+there (#495)."""
 import contextlib
 import io
 import json
@@ -18,7 +19,7 @@ from pathlib import Path
 import support
 from support import CFG, CONFIDENTIAL
 
-from pyrite import aiusage, aiusage_review, checks, claude_code, cli, profile, server, steps, store, tasks
+from pyrite import aiusage, aiusage_review, answers, checks, claude_code, cli, daily, generic, profile, refresh, server, steps, store, tasks
 
 # What the candidate typed in each session. None of it may reach the evidence, the prompt or the review.
 TYPED = "SECRET-PROMPT-TEXT"
@@ -677,6 +678,254 @@ class CommandLine494(Reviewed):
     def test_hide_needs_a_line(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.command("ai-usage", "hide")
+
+
+# ---------- #495: its fact lines, where a posting asks for AI skills ----------
+
+AI_POSTING = "Our developer tools team is bringing AI coding agents to its engineers. Python required."
+PLAIN_POSTING = "Own the motor-control firmware for a fleet of warehouse robots. C++ required."
+STATED = GOOD["Fact lines"][0]
+
+
+class Terms495(unittest.TestCase):
+    """What says a posting asks for AI skills: one list of terms, matched as whole words, and nothing else."""
+
+    def test_a_posting_that_asks_names_the_terms_from_the_list(self):
+        for text, names in (
+                (AI_POSTING, ["AI", "AI agents"]),
+                ("Experience with LLMs, RAG and prompt engineering.", ["LLM", "prompt engineering", "RAG"]),
+                ("Familiar with machine-learning pipelines and ML/AI tooling.", ["AI", "machine learning", "ML"]),
+                ("Uses GitHub Copilot, ChatGPT or Claude Code daily.", ["Copilot", "Claude", "ChatGPT"]),
+                ("Build agentic workflows on large language models with GenAI.", ["GenAI", "large language model", "agentic"]),
+                ("The A.I. team works on artificial intelligence.", ["AI", "artificial intelligence"]),
+        ):
+            self.assertEqual(aiusage.asked_for(text), names, text)
+            self.assertTrue(aiusage.called_for(text))
+
+    def test_words_that_only_look_like_its_terms_dont_count(self):
+        for text in ("HTML, XML and YAML", "Ai Chen said the mail is maintained", "Dose of 5 ml", "rag and drag",
+                     "a prompt reply", "the copilot seat", "a GPT partition table", "AIM and MAIN", "trail detail", ""):
+            self.assertEqual(aiusage.asked_for(text), [], text)
+            self.assertFalse(aiusage.called_for(text))
+
+    def test_the_examples_ai_postings_ask_and_the_others_dont(self):
+        asked = {folder.name: aiusage.called_for(checks.saved_posting(folder))
+                 for folder in sorted((store.EXAMPLE_ROOT / "applications").iterdir()) if folder.is_dir()}
+        self.assertEqual({name for name, yes in asked.items() if yes},
+                         {"2026-11-acme-robotics-principal-robotics-software-engineer",
+                          "2026-11-stark-dynamics-principal-engineer-ai-developer-tools"})
+        self.assertTrue(checks.review_called_for("Principal Engineer, AI Developer Tools", ""))
+        self.assertFalse(checks.review_called_for("Staff Firmware Engineer", PLAIN_POSTING))
+
+
+class Sealed495(Reviewed):
+    """A sealed review, and a draft in a folder of its own that states one of its fact lines."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake(review())
+        self.run_review()
+        for target in (checks, daily, refresh, answers):
+            patcher = mock.patch.object(target, "ROOT", self.root)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.folder = self.root / "applications" / "2026-12-acme-robotics"
+        self.folder.mkdir(parents=True)
+        shutil.copy(support.MODEL / "notes.md", self.folder / "notes.md")
+        self.plain = support.RESUME
+        self.stating = support.RESUME.replace("- Wrote an LLM evaluation harness", f"- {STATED}\n- Wrote an LLM evaluation harness", 1)
+        self.write(self.stating)
+
+    def write(self, resume):
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+
+    def check(self, posting, **kw):
+        return checks.check_application(self.folder, self.settings, *support.LETTER_ROLE, posting, names=False, **kw)
+
+    def line(self, text):
+        return next(line for line in aiusage.state(self.settings)["lines"] if line["text"] == text)
+
+
+class Source495(Sealed495):
+    def test_a_posting_that_asks_has_the_lines_as_a_source_by_themselves(self):
+        self.assertFalse(any("ai-usage" in rel for rel in self.settings["guard"]["approved_sources"]))
+        report = self.check(AI_POSTING)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertIn(checks.AI_REVIEW_KEY, report["checked_sources"])
+        self.assertFalse(any("AI usage review" in warning for warning in report["warnings"]), report["warnings"])
+
+    def test_a_posting_that_doesnt_ask_has_none_and_the_draft_is_warned(self):
+        report = self.check(PLAIN_POSTING)
+        self.assertFalse(report["ok"])  # Not a source here, so the line is held to the fact bank alone, which lacks it.
+        self.assertTrue(any("2026-10-01" in error or "not in the fact bank" in error for error in report["errors"]), report["errors"])
+        warned = [warning for warning in report["warnings"] if "states a fact line of your AI usage review" in warning]
+        self.assertEqual(len(warned), 1, report["warnings"])
+        self.assertIn("only where a posting asks for AI skills", warned[0])
+        self.assertNotIn("AI usage review", " ".join(checks.polish_requests(report)))
+        self.assertNotIn("AI usage review", " ".join(checks.title_warnings(report)))
+
+    def test_a_draft_that_doesnt_state_a_line_isnt_warned(self):
+        self.write(self.plain)
+        report = self.check(PLAIN_POSTING)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertFalse(any("AI usage review" in warning for warning in report["warnings"]))
+        self.assertNotIn(checks.AI_REVIEW_KEY, report["checked_sources"])
+
+    def test_a_generic_resume_says_by_its_lean_whatever_the_posting(self):
+        self.assertTrue(self.check("", ai=True)["ok"])
+        self.assertFalse(self.check(AI_POSTING, ai=False)["ok"])
+
+    def test_a_hidden_line_adds_nothing(self):
+        aiusage.hide(self.line(STATED)["id"])
+        report = self.check(AI_POSTING)
+        self.assertFalse(report["ok"])
+        self.assertFalse(any("states a fact line" in warning for warning in report["warnings"]))  # Hidden, so not a line to use.
+
+    def test_a_broken_or_stale_review_adds_nothing(self):
+        path = self.root / aiusage.FOLDER / aiusage.REVIEW
+        kept = path.read_bytes()
+        path.write_bytes(kept + b"- Led every AI effort.\n")
+        report = self.check(AI_POSTING)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("seal is broken" in warning for warning in report["warnings"]))
+        path.write_bytes(kept)
+        self.assertTrue(self.check(AI_POSTING)["ok"])
+        aiusage.gather(self.settings, self.conn)  # New evidence, so the review is out of date.
+        self.assertFalse(self.check(AI_POSTING)["ok"])
+
+    def test_a_pass_that_used_the_lines_stops_vouching_when_one_is_hidden(self):
+        report = self.check(AI_POSTING)
+        self.assertEqual(checks.not_covered(self.folder, self.settings, report), "")
+        target = self.line(STATED)["id"]
+        aiusage.hide(target)
+        self.assertIn(checks.AI_REVIEW_KEY, checks.not_covered(self.folder, self.settings, report))
+        aiusage.show(target)
+        self.assertEqual(checks.not_covered(self.folder, self.settings, report), "")
+
+    def test_a_pass_that_didnt_use_them_isnt_touched_by_them(self):
+        self.write(self.plain)
+        report = self.check(PLAIN_POSTING)
+        aiusage.hide(self.line(STATED)["id"])
+        self.assertEqual(checks.not_covered(self.folder, self.settings, report), "")
+        self.assertEqual(checks.sources_changed(self.settings, report["checked_sources"]), [])
+
+    def test_once_the_fact_bank_cites_by_id_a_line_is_cited_by_its_own(self):
+        item = aiusage.fact_items(self.settings)[0]
+        bank = "## Leadership\n- Software lead on 3 robot launches {#launches}\n"
+        sources, _record, _prints = checks._sealed_sources(self.settings, ai=True)
+        cited, _ = checks.check_text(f"{STATED} [#ai-{item['id']}]", "answer", self.settings, sources, *support.LETTER_ROLE,
+                                     facts=bank, confirmed=frozenset())
+        self.assertEqual([error for error in cited if "cite" in error], [])
+        bare, _ = checks.check_text(STATED, "answer", self.settings, sources, *support.LETTER_ROLE, facts=bank, confirmed=frozenset())
+        self.assertTrue(any("with no fact cited" in error for error in bare), bare)
+        plain, _ = checks._sealed_sources(self.settings)[:2]
+        unknown, _ = checks.check_text(f"{STATED} [#ai-{item['id']}]", "answer", self.settings, plain, *support.LETTER_ROLE,
+                                       facts=bank, confirmed=frozenset())
+        self.assertTrue(any("no fact in" in error for error in unknown), unknown)
+
+    def test_editing_a_draft_on_the_dashboard_is_judged_the_same_way(self):
+        from pyrite import drafts
+        for posting, ok in ((AI_POSTING, True), (PLAIN_POSTING, False)):
+            job = {"app_folder": self.folder.relative_to(self.root).as_posix(), "description": posting,
+                   "company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1], "source_key": "", "source_id": ""}
+            with mock.patch.object(drafts, "ROOT", self.root), mock.patch.object(drafts, "get_job", return_value=job):
+                found = drafts.preview(self.conn, self.settings, 1, {"resume": self.stating})
+            self.assertEqual(not found["resume"]["errors"], ok, found["resume"]["errors"])
+            warned = any("states a fact line" in warning for warning in found["resume"]["warnings"])
+            self.assertEqual(warned, not ok)
+
+    def test_an_answer_is_judged_the_same_way(self):
+        job = {"company": support.LETTER_ROLE[0], "title": support.LETTER_ROLE[1]}
+        for called, ok in ((True, True), (False, False)):
+            sources, record, _ = checks._sealed_sources(self.settings, ai=called)
+            errors, warnings = answers._check(STATED, {}, job, self.settings, sources, record, "", called)
+            self.assertEqual(not errors, ok, errors)
+            self.assertEqual(any("states a fact line" in warning for warning in warnings), not ok)
+
+
+class Prompts495(Sealed495):
+    """Tailoring, Refresh resume, application answers and generic resumes get the lines only when they're called for."""
+
+    def job(self, posting, title="Principal Robotics Software Engineer"):
+        return {"company": "Acme Robotics", "title": title, "description": posting, "id": 1}
+
+    def given(self, job):
+        rel = "applications/2026-12-another"  # A folder with no draft, so a line found in a prompt came from the review.
+        return {"tailor": daily.tailor_prompt(job, rel, self.settings),
+                "refresh": refresh.prompt(job, rel, cfg=self.settings),
+                "answers": answers.prompt(job, rel, [(1, {"question": "Why this role?"})], {}, self.settings)}
+
+    def test_a_posting_that_asks_gets_the_lines_and_the_one_rule(self):
+        for kind, text in self.given(self.job(AI_POSTING)).items():
+            self.assertIn("## Lines from the candidate's AI usage review", text, kind)
+            for line in GOOD["Fact lines"]:
+                self.assertIn(f"- {line}", text, kind)
+            self.assertIn("only because the posting asks for AI skills", text, kind)
+            self.assertIn("it mentions AI, AI agents", text, kind)  # The list's own names, never the posting's words.
+
+    def test_a_posting_that_doesnt_ask_gets_none(self):
+        for kind, text in self.given(self.job(PLAIN_POSTING)).items():
+            self.assertNotIn("AI usage review", text, kind)
+            for line in GOOD["Fact lines"]:
+                self.assertNotIn(line, text, kind)
+
+    def test_the_title_alone_can_ask(self):
+        text = daily.tailor_prompt(self.job(PLAIN_POSTING, "Staff Engineer, Machine Learning Tools"), "applications/x", self.settings)
+        self.assertIn("it mentions machine learning", text)
+
+    def test_a_hidden_line_or_a_review_that_isnt_sealed_gets_none(self):
+        aiusage.hide(self.line(GOOD["Fact lines"][1])["id"])
+        text = self.given(self.job(AI_POSTING))["tailor"]
+        self.assertIn(GOOD["Fact lines"][0], text)
+        self.assertNotIn(GOOD["Fact lines"][1], text)
+        aiusage.gather(self.settings, self.conn)
+        self.assertNotIn("AI usage review", self.given(self.job(AI_POSTING))["tailor"])
+
+    def test_ids_are_given_only_when_the_fact_bank_cites_by_id(self):
+        item = aiusage.fact_items(self.settings)[0]
+        self.assertNotIn(f"{{#ai-{item['id']}}}", self.given(self.job(AI_POSTING))["tailor"])
+        facts = self.root / "profile" / "facts.md"
+        facts.write_text(facts.read_text(encoding="utf-8").replace("Software lead on 3 robot launches",
+                                                                   "Software lead on 3 robot launches {#launches}"), encoding="utf-8")
+        text = self.given(self.job(AI_POSTING))["tailor"]
+        self.assertIn(f"- {item['text']} {{#ai-{item['id']}}}", text)
+        self.assertIn("cite it as `[#id]`", text)
+
+
+class Generic495(Sealed495):
+    """A generic resume has no posting, so its lean says: the review itself, or a lean named for AI."""
+
+    def test_a_sealed_review_is_a_lean_of_its_own(self):
+        lean = generic.leaning(generic.AI_LEAN)
+        self.assertEqual(lean["source"], "ai-usage")
+        self.assertEqual(lean["lines"], GOOD["Fact lines"])
+        for line in GOOD["Fact lines"]:
+            aiusage.hide(self.line(line)["id"])
+        self.assertNotIn(generic.AI_LEAN, [lean["key"] for lean in generic.leanings()])
+
+    def test_a_lean_is_towards_ai_by_its_name_alone(self):
+        keys = {lean["label"]: lean["key"] for lean in generic.leanings()}
+        self.assertTrue(generic.leans_to_ai(keys["AI-assisted development"], "AI-assisted development"))
+        self.assertTrue(generic.leans_to_ai(generic.AI_LEAN, "AI usage review"))
+        self.assertFalse(generic.leans_to_ai(keys["Leadership"], "Leadership"))
+        self.assertFalse(generic.leans_to_ai(None, None))
+
+    def test_only_a_lean_towards_ai_gets_the_lines(self):
+        for key, given in ((generic.AI_LEAN, True), ("facts:ai-assisted-development", True), ("facts:leadership", False), ("", False)):
+            rel = generic.new_folder(key)
+            text = generic.prompt(rel, generic.leaning(key), cfg=self.settings)
+            self.assertEqual(GOOD["Fact lines"][0] in text, given, key)
+            if given:
+                self.assertIn("only because this resume leans towards AI", text)
+
+    def test_its_check_takes_the_lean_the_folder_was_made_with(self):
+        failed = {"ok": False, "errors": ["Blocked."], "warnings": []}
+        for key, called in ((generic.AI_LEAN, True), ("facts:leadership", False)):
+            rel = generic.new_folder(key)
+            (self.root / rel / "resume.md").write_text(self.stating, encoding="utf-8")
+            with mock.patch.object(checks, "check_application", return_value=failed) as check:
+                generic.finish(self.settings, rel)
+            self.assertIs(check.call_args.kwargs["ai"], called, key)
 
 
 if __name__ == "__main__":

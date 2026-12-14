@@ -100,7 +100,9 @@ profileStep("ai_usage", {
         sections.map((group) => h("div", { class: "stack" },
           h("b", {}, group.name),
           group.name === "Fact lines"
-            ? h("p", { class: "muted" }, "Short statements fit for a resume. A hidden one is kept off every document.")
+            ? h("p", { class: "muted" }, "Short statements fit for a resume. While the review is sealed, they count as facts "
+              + "where a posting asks for AI skills, or a generic resume leans towards AI, and nowhere else. A hidden one is "
+              + "kept off every document.")
             : null,
           h("ul", { class: "ai-usage-lines" }, group.lines.map(item)))));
     };
