@@ -7,3 +7,4 @@
 - A remote role that lists a US city and one abroad joined by "or" or a spaced slash, as "Remote (Hamburg, DE or Chicago, IL)" or "Remote - Austin, TX / Hamburg, DE", is open to you from the US, as the same places joined by "|" already were. Prospects scored before are scored again by the next pan.
 - A cover letter signed with your old name after a dash on the closing's line, as "Warm regards — Dana Lee", "Kind regards - Dana Lee" or a last paragraph ending "Thank you — Dana Lee", is blocked like any other old-name signature.
 - A letter signed "Alex Rivera, Principal Firmware Engineer" with a title on your record no longer reads your name as the employer of the title and blocks the letter.
+- The fact-check guide's worked example links to the Globex draft under its new folder name, and How it works says that **I made this change** asks for a code when the change added a confirmed line, and how priority wordings and later closing dates are read.

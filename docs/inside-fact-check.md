@@ -123,7 +123,7 @@ A resume or letter must hold `# <your name>` and, after folding, the exact `@ ` 
 
 ## Worked example: one line of the Globex draft
 
-The example has a deliberately bad draft, [`2026-11-globex-staff-firmware-engineer/resume.md`](../example/applications/2026-11-globex-staff-firmware-engineer/resume.md), for Alex Rivera's application to Globex Automation. The check finds 11 errors. Follow this line:
+The example has a deliberately bad draft, [`2026-11-globex-automation-staff-firmware-engineer/resume.md`](../example/applications/2026-11-globex-automation-staff-firmware-engineer/resume.md), for Alex Rivera's application to Globex Automation. The check finds 11 errors. Follow this line:
 
 ```text
 - Reduced field defect rates by 83%.
