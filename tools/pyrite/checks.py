@@ -5057,14 +5057,14 @@ def _apart(text: str, begins: int, named: int, start: int, end: int) -> bool:
     if REJOINING.search(text, opening, min(named + AFTER_CHARS, start)):
         return False
     own = text[breaks[-1].end():start] + " " + re.split(r"[.!?;]", text[end:end + AFTER_CHARS], maxsplit=1)[0]
-    return not POINTS_BACK.search(own)
+    return not POINTS_TO_COMPANY.search(own)
 
 
 # What sets a title apart from the company applied to, named before it: a new sentence, a semicolon, ", and I" (#418).
 APART = re.compile(r"[.!?][\"”’)]*\s+(?=[A-Z0-9\"“])|;|,\s+(?:and|but|so)\s+(?=I\b)")
 # Words that point a title back to the company applied to: "I was a nurse there", "I worked for them as ...", "on your
 # team", "at the company" (#418).
-POINTS_BACK = re.compile(
+POINTS_TO_COMPANY = re.compile(
     r"\b(?:there|here|(?:for|with)\s+(?:you|them)\b|(?:on|in|within|at)\s+(?:(?:one|some|each|all|two|three|several|many)"
     r"\s+of\s+)?your\b|(?:for|with)\s+your\s+(?:company|firm|team|business|organi[sz]ation|group|department|lab|trust|"
     r"hospital|practice)\b|(?:at|with|for|in)\s+(?:the|that|this)\s+(?:same\s+)?(?:company|firm|business|organi[sz]ation|"
