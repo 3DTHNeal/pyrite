@@ -3017,6 +3017,9 @@ CLAIM_FRAMES = re.compile(
     r"|\b(?:made|named|appointed|promoted|hired|recruited|brought|took|taken|employed|engaged|elected|kept|retained|had|"
     r"confirmed|selected|chose|picked|tapped|installed|gave|given)\s+(?:me|us)(?:\s+(?:on|in|aboard|back))?"
     rf"(?:\s+(?:as|to|into)|{_TITLE_OF})?{_GAP}\Z"
+    # "called me their VP", "introduced me as VP", "listed me as VP" (adv-who), but not "introduced me to the VP".
+    rf"|\b(?:called|calls|dubbed|nicknamed|titled|styled|listed|introduced|billed|credited|announced|named)\s+(?:me|us)"
+    rf"(?:\s+as)?{_GAP}\Z"
     # "Six years as a nurse taught me ...", opening its sentence or clause.
     rf"|{_YEARS_AS}"
     # "Principal Firmware Engineer and former VP", "Former VP of Engineering at Globex".
@@ -3096,21 +3099,83 @@ def _set_off_before() -> re.Pattern[str]:
 SET_OFF_AFTER = re.compile(r"(?:\s+(?:at|of|for)\b[^,()—–]{0,40})?\s*(?:,|\)|—|–|\s-)"
                            r"(?:\s*(?-i:[A-Z][\w'’-]+)(?:\s+(?-i:[A-Z][\w'’-]+)){0,3}\s*,)?", re.I)
 NAME_THEN_SET_OFF = re.compile(r"\s*,\s*(?-i:[A-Z][\w'’-]+)(?:\s+(?-i:[A-Z][\w'’-]+)){0,3}\s*,", re.I)
-# Someone else said to hold it: "My mother was a doctor", "Dana Lee became the VP of Engineering".
-OTHER_SUBJECT = re.compile(r"(?:(?:\x02|[,;:]\s*|\b(?:and|but)\s+)(?:(?:my|our|his|her|their|your)\s+(?!(?:role|title|job|"
-                           r"position|post|rank)\b)[\w'’-]+|(?-i:[A-Z][a-z][\w'’-]*\s+[A-Z][\w'’-]+)|she|he|they)|"
-                           r"(?<!I, )\bwho)\s+(?:also\s+|later\s+|then\s+|soon\s+|now\s+)?"
-                           r"(?:(?:was|is|were|are|became|becomes|remained)(?:\s+(?:now|still|later))?|(?:worked|works|"
-                           r"trained|trains|is\s+training|was\s+training|served|serves)\s+as)\s+"
-                           r"(?:(?:one|some|each|two|three|several|many|most|all|both|any)\s+of\s+)?"
-                           r"(?:(?:a|an|the|our|their|his|her)\s+)?(?:(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+)?\Z",
-                           re.I)
+# Someone else said to hold it: "My mother was a doctor", "Dana Lee became the VP of Engineering". Said of the
+# candidate's own name, it's a claim: "Alex Rivera was the VP of Engineering".
+_SAID_TO_BE = (r"\s+(?:also\s+|later\s+|then\s+|soon\s+|now\s+|once\s+|briefly\s+|eventually\s+)?"
+               r"(?:(?:was|is|were|are|became|becomes|remained|had\s+been|has\s+been|went\s+on\s+to\s+become)"
+               r"(?:\s+(?:now|still|later))?|(?:worked|works|trained|trains|is\s+training|was\s+training|served|serves)"
+               r"\s+as)\s+(?:(?:one|some|each|two|three|several|many|most|all|both|any)\s+of\s+)?"
+               r"(?:(?:a|an|the|our|their|his|her)\s+)?(?:(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+)?\Z")
+OTHER_SUBJECT = re.compile(r"(?:\x02|[,;:]\s*|\b(?:and|but)\s+)(?:(?:my|our|his|her|their|your)\s+(?!(?:role|title|job|"
+                           r"position|post|rank)\b)[\w'’-]+|(?P<name>(?-i:[A-Z][a-z][\w'’-]*\s+[A-Z][\w'’-]+))|she|he|they)"
+                           + _SAID_TO_BE, re.I)
+# A title set off right after a name, or right before one: "Alex Rivera, our VP of Engineering,", "Our VP of
+# Engineering, Alex Rivera, approved". Said of the candidate's own name, it's theirs (adv-who).
+OWN_BEFORE = re.compile(r"((?-i:[A-Z][\w'’.-]*)(?:\s+(?-i:[A-Z][\w'’.-]*)){0,3})\s*(?:,|\(|—|–|\s-)\s*"
+                        r"(?:(?:the|our|their|his|her|my|a|an|then|now|former|later|also)\s+)*\Z", re.I)
+# Either may come after where the title was held: "Our VP of Engineering at Globex Automation, Alex Rivera,".
+_HELD_WHERE = r"(?:\s+(?:at|for|of|with|in|on)\s+[^,;:()—–]{1,60}?)?"
+OWN_AFTER = re.compile(rf"{_HELD_WHERE}\s*(?:,|\(|—|–|\s-)\s*"
+                       r"((?-i:[A-Z][\w'’.-]*)(?:\s+(?-i:[A-Z][\w'’.-]*)){0,3})\s*(?:,|\)|—|–|\s-|[.;!?]|$)", re.I)
+
+
+def _own_name(name: str, own: frozenset[str]) -> bool:
+    """Whether a name as written is the candidate's own: each of its words among `own`, and not an employer's, as one
+    ending in "Robotics" or "Trust" is."""
+    words = [_bare(word) for word in name.split()]
+    return bool(words) and all(word in own for word in words) and words[-1] not in ORGANIZATION_WORDS | {"trust", "hospitals"}
+
+
+# "... who was the VP of Engineering": whose it is depends on whom "who" is said of (see _who_reading).
+WHO_WAS = re.compile(r"\bwho" + _SAID_TO_BE, re.I)
+# A sentence that answers a question about who held a title with the candidate: "Who was the VP? Me." (adv-who).
+SELF_ANSWER = re.compile(r"\s*(?:(?:(?:it|that)\s+was|the\s+answer(?:\s+is|\s*:)|answer\s*:)\s+)?(?:me|myself|yours\s+truly|"
+                         r"(?-i:I)(?:\s+(?:was|did|am|do|have|had))?)\s*(?:[.!,;]|$)", re.I)
+# Words that can't stand in the noun phrase "who" is said of, so that a phrase with one isn't it: "I was mentored by an
+# engineer who ...", "I was told an engineer who ...".
+WHO_STOPS = {"to", "with", "on", "in", "at", "by", "from", "as", "that", "which", "for", "of", "under", "over", "about",
+             "into", "through", "after", "before", "while", "when", "where", "because", "but", "so", "if", "than", "and",
+             "or", "nor", "like", "unlike", "alongside", "beside", "among", "between", "against", "toward", "towards",
+             "via", "per", "without", "within", "told", "asked", "said", "not", "never", "no", "the", "a", "an", "my",
+             "our", "your", "his", "her", "their", "its", "me", "you", "him", "them", "us", "it", "this", "these",
+             "those"}
 # "My title was Director": what the candidate's role was called.
 MY_TITLE_WAS = re.compile(r"\b(?:my|our)\s+(?:[\w-]+\s+)?(?:role|title|position|job|post|rank)(?:\s+(?:at\s+\S+(?:\s+\S+)?\s+)?"
                           r"(?:was|is|became|had\s+been|has\s+been)\s+|\s*[,(:—–]\s*)(?:(?:a|an|the)\s+)?\Z", re.I)
-# The candidate right after a title: "the VP of Engineering (me)", "(my title then)".
-SELF_NEXT = re.compile(r"\s*\(\s*(?:(?-i:I)\b|me\b|myself\b|my\s+(?:title|role|job|position)\b)|"
-                       r"\s*(?:,|[—–]|\s-)\s*(?:me|myself)\s*(?:[,.;)—–]|\s-|$)", re.I)
+# The candidate right after a title, or after the place it was held: "the VP of Engineering (me)", "(my title then)",
+# "Our VP of Engineering at Globex Automation, yours truly,".
+SELF_NEXT = re.compile(rf"{_HELD_WHERE}(?:\s*\(\s*(?:(?-i:I)\b|me\b|myself\b|yours\s+truly\b|my\s+(?:title|role|job|position)\b)|"
+                       r"\s*(?:,|[—–]|\s-)\s*(?:me|myself|yours\s+truly)\s*(?:[,.;)—–]|\s-|$))", re.I)
+# A title opening its sentence and set off before "I" as what the candidate is or was: "A former VP of Engineering, I
+# now advise startups", "Our former Test Engineering Manager, I now coach teams", "While VP of Engineering, I led the
+# bench", "After becoming VP of Engineering, I led 3 launches", "Once promoted to director, led 3 launches" (adv-who).
+# "After the VP of Engineering, I spoke" sets off no title of the candidate's, so "after" needs a verb after it.
+_BECOMING = (r"(?:becoming|being|having\s+been|having\s+become|serving\s+as|working\s+as|acting\s+as|hired\s+as|"
+             r"recruited\s+as|brought\s+(?:on|in)\s+as|promoted\s+to|elevated\s+to|named|appointed|elected|made)")
+OPENING_SELF = re.compile(
+    r"\x02(?:(?P<joined>while|whilst|when|once|though|although|even\s+as|then|now|still|formerly|already|newly|"
+    r"recently|later|eventually|briefly)\s*,?\s+)*"
+    rf"(?:(?:after|since|before|upon|on|until|once|while|when)\s+(?P<verb>{_BECOMING})\s+|(?P<bare>{_BECOMING})\s+)?"
+    r"(?:(?:a|an|the|our)\s+|(?-i:[A-Z][\w&'’.-]*)(?:\s+(?-i:[A-Z][\w&'’.-]*)){0,3}['’]s?\s+)?"
+    r"(?:(?:former|then|now|first|new|newly|founding|acting|interim|longtime|long-time|one-time|onetime|sole|only|"
+    r"youngest|ex)[\s-]+)*\Z", re.I)
+# After such a title: a place or an employer, then "I" or "we" after a comma, and no "I think," that sets "I" apart.
+_OPENING_TAIL = r"(?:\s+(?:at|for|of|with|in|on|from|across|over|during|since|until)\s+[^,;:.!?]{1,60}?)?\s*,\s*"
+OPENING_SELF_AFTER = re.compile(rf"{_OPENING_TAIL}(?:(?-i:I)|we)\b(?!(?:['’]\w+)?(?:\s+\w+){{1,2}}\s*,)", re.I)
+# After "While VP of Engineering," or "After becoming VP of Engineering,", a resume's verb with no subject says so too.
+OPENING_DONE_AFTER = re.compile(rf"{_OPENING_TAIL}(?:(?:(?-i:I)|we|my|our)\b(?!(?:['’]\w+)?(?:\s+\w+){{1,2}}\s*,)|"
+                                rf"[a-z]+ed\b|(?:{'|'.join(sorted(IRREGULAR_VERBS))})\b)", re.I)
+
+
+@functools.cache
+def _my_thing_said() -> re.Pattern[str]:
+    """MY_THING_SAID, compiled once PERSON_NOUNS, below, is: something of the candidate's that bears their title,
+    saying it: "My badge said Test Engineering Manager", "My LinkedIn says VP of Engineering" (adv-who). "My manager
+    said ..." is someone else's words."""
+    people = "|".join(sorted(PERSON_NOUNS | PEOPLE))
+    return re.compile(rf"\b(?:my|our)\s+(?:(?!(?:{people})\b)[\w'’-]+\s+){{1,5}}(?:said|says|read|reads|showed|shows|"
+                      rf"listed|lists|stated|states|gave|gives|named|names|called|calls|described|describes)\s+"
+                      rf"(?:me\s+(?:as\s+)?)?(?:(?:a|an|the|my|our)\s+)?\Z", re.I)
 # "Dana Lee, our VP of Engineering," and "Dana Lee, then VP of Engineering": a title set off after a person's name,
 # with the word before the name, which mustn't make it an employer, as "at" and "joined" do.
 NAMED_BEFORE = re.compile(r"(?:^\x02?|\s)(\S+\s+)?((?-i:[A-Z][\w'’-]+)(?:\s+(?-i:[A-Z][\w'’-]+)){0,3}),\s+"
@@ -3215,6 +3280,72 @@ def _did_something(after: str, at: int) -> bool:
     return verb not in SELF_VERBS or re.match(r"\s+(?:me|us|him|her|them|the|a|an|my|our)\b", after[did.end():], re.I) is not None
 
 
+def _verb_follows(after: str) -> bool:
+    """Whether what follows a title makes the words before it the subject of a verb of their own, past where it was or
+    past a clause set off after it: "The person who was VP of Engineering approved", "The CTO, who was VP of
+    Engineering before, hired me"."""
+    return bool(DID.match(after) or FRAGMENT_VERB.match(after) or re.match(
+        rf"[^,.;:!?]*,\s*(?:[a-z]+ed|{'|'.join(sorted(IRREGULAR_VERBS | FINITE_VERBS))})\b", after, re.I))
+
+
+def _who_reading(before: str, after: str, answer: str, own: frozenset[str]) -> str | None:
+    """Whose a title after "who was" is, from whom "who" is said of (adv-who): CLAIMED for the candidate, as in "I am an
+    engineer who was ...", "Alex Rivera, who was ...", "I, who was ...", a line that opens "Firmware engineer who became
+    ...", or a question that `answer`, the next sentence, answers "Me."; OTHERS_TITLE for someone plainly else, as in
+    "my mentor, who was ...", "Dana Lee, who was ...", "I mentored an engineer who became ...", "The person who was ...
+    approved"; UNSURE for anyone else; None when "who was" doesn't come right before the title."""
+    who = WHO_WAS.search(before)
+    if who is None:
+        return None
+    phrase = before[:who.start()].rstrip().rstrip(",").rstrip()
+    if re.fullmatch(r"\x02?\s*(?:(?:so|and|but|then|now|guess)\s*,?\s*)?", phrase, re.I):
+        if answer and SELF_ANSWER.match(answer):
+            return CLAIMED  # "Who was the VP? Me."
+        other = re.match(r"\s*((?-i:[A-Z][\w'’.-]*)(?:\s+(?-i:[A-Z][\w'’.-]*)){0,3})\s*[.!]", answer)
+        return OTHERS_TITLE if other and not _own_name(other.group(1), own) else UNSURE  # "... ? Dana Lee."
+    if re.search(r"(?:^|[\s\x02(])(?:(?-i:I)|me|myself)\Z", phrase, re.I):
+        return CLAIMED
+    named = re.search(r"(?:^|[\s\x02(])((?-i:[A-Z][\w'’.-]*)(?:\s+(?-i:[A-Z][\w'’.-]*)){0,3})\Z", phrase)
+    if named and not any(_role_word(word) for word in named.group(1).split()):
+        words = [_bare(word) for word in named.group(1).split()]
+        mine = all(word in own for word in words) and words[-1] not in ORGANIZATION_WORDS
+        return CLAIMED if mine else OTHERS_TITLE
+    if re.search(r"(?:\b(?:my|our|your|his|her|their|its)|['’]s?)\s+(?:[\w'’-]+\s+){0,2}[\w'’-]+\Z", phrase, re.I):
+        return OTHERS_TITLE  # "my mentor, who was", "Dana's manager, who was".
+    # The noun phrase "who" follows: up to five words back, none a preposition, a pronoun or a verb's participle, and
+    # the determiner before them.
+    opened = phrase.startswith("\x02")
+    tokens = phrase.lstrip("\x02").split()
+    k = len(tokens)
+    while (k and len(tokens) - k < 5 and not re.search(r"[,;:()]$", tokens[k - 1]) and _bare(tokens[k - 1]) not in WHO_STOPS | FINITE_VERBS | SELF_WORDS
+           and not (_bare(tokens[k - 1]).endswith("ed") and _bare(tokens[k - 1]) not in DESCRIPTORS | ED_WORDS)):
+        k -= 1
+    if k and _bare(tokens[k - 1]) in ("a", "an", "the"):
+        k -= 1
+        if k > 1 and [_bare(word) for word in tokens[k - 2:k]] == ["one", "of"]:
+            k -= 2
+    words, head = tokens[k:], " ".join(tokens[:k])
+    if words:
+        if re.search(rf"{_SELF}{_AUX}{_BEING}\Z", head, re.I):
+            return CLAIMED  # "I am an engineer who was", "I'm someone who was".
+        if re.search(r"(?:^|[,;:—–(]|\b(?:and|but|so|now))\s*as\Z", head, re.I) and (opened or head.lower() != "as") \
+                and re.match(r"[^,;:.!?]*,\s*(?:(?-i:I)|we|my|our)\b", after, re.I):
+            return CLAIMED  # "As the person who was Director of Firmware, I approved".
+        if re.search(r"\byou(?:['’]ll|\s+will|['’]d|\s+would)\s+(?:find|get|gain|have|hire|be\s+(?:hiring|getting))"
+                     r"(?:\s+in\s+me)?\Z|\b(?:in|with)\s+me,?\s+you\s+(?:get|have|find|gain)\Z", head, re.I):
+            return CLAIMED  # "You'll find a candidate who was ...", "In me, you get an engineer who was ...".
+        first = _bare(words[0])
+        if opened and not head and first not in ("the", "one", "someone", "somebody") and not (
+                first in IRREGULAR_VERBS or _verb_like(first) or first.endswith("ing")):
+            if not _plural(words[-1]) and not _verb_follows(after):
+                # A line that opens with what you are: "Firmware engineer who became Staff Engineer in 2023".
+                relation = _bare(words[-1]) in PERSON_NOUNS - PEOPLE - {"manager", "lead", "founder", "partner"}
+                return OTHERS_TITLE if relation else CLAIMED
+        elif head and not re.search(r"\byou(?:['’](?:ll|d|re))?\b", head, re.I):
+            return OTHERS_TITLE  # "I mentored an engineer who became", "worked with an engineer who was".
+    return OTHERS_TITLE if _verb_follows(after) else UNSURE
+
+
 def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
              own: frozenset[str] = frozenset()) -> str:
     """CLAIMED, OTHERS_TITLE or UNSURE for the title at text[start:end], in the sentence at text[low:high], as the
@@ -3223,6 +3354,7 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     phrase = text[start:end]
     after = text[end:min(high, end + FRAME_CHARS)]
     lead = text[low:start]
+    own_lead = False
     if len(lead) > FRAME_CHARS:
         before = lead[-FRAME_CHARS:]
     else:
@@ -3230,8 +3362,10 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
         opened = re.match(_OPENING, lead)
         rest = lead[opened.end() if opened else 0:]
         named = re.match(r"((?:[\w'’.-]+\s+){0,5}[\w'’.-]+)\s*(?:,|[—–|]|\s-{1,2})\s*", rest)
-        if named and own and all(_bare(word) in own for word in named.group(1).split()):
-            rest = rest[named.end():]
+        if (named and own and all(_bare(word) in own for word in named.group(1).split())
+                and not re.match(r"who\b", rest[named.end():], re.I)):
+            rest = rest[named.end():]  # Not before "who", which is said of it: "Alex Rivera, who was ...".
+            own_lead = _own_name(named.group(1), own)
         before = "\x02" + rest
     if phrase.endswith(("'s", "’s", "s'", "s’")):
         # "the director's plan" is the director's, but "Served as the director's lead" claims a title like it, and
@@ -3271,7 +3405,25 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     if (MY_TITLE_WAS.search(before) and ends) or SAID_SELF.match(after):
         return CLAIMED  # "My title was director", "The VP of Engineering was me", "the VP, Dana Lee, was me".
     if SELF_NEXT.match(after):
-        return CLAIMED  # "the VP of Engineering (me)", "(my title then)".
+        return CLAIMED  # "the VP of Engineering (me)", "(my title then)", "Our VP of Engineering, yours truly,".
+    opening = OPENING_SELF.fullmatch(before)
+    if opening and (OPENING_DONE_AFTER if opening.group("joined") or opening.group("verb") or opening.group("bare")
+                    else OPENING_SELF_AFTER).match(after):
+        return CLAIMED  # "A former VP of Engineering, I now advise startups", "While VP of Engineering, I led".
+    if ends and _my_thing_said().search(before) and not _set_off_after(after):
+        return CLAIMED  # "My badge said Test Engineering Manager".
+    # Your own name, said to hold it: "Alex Rivera was the VP", "the VP was Alex Rivera", "Alex Rivera, our VP,".
+    subject = OTHER_SUBJECT.search(before)
+    was_named = WAS_NAMED.match(after)
+    if ((subject and _own_name(subject.group("name") or "", own)) or (was_named and _own_name(was_named.group(1), own))
+            or any(found and _own_name(found.group(1), own) for found in (OWN_BEFORE.search(before), OWN_AFTER.match(after)))
+            or (own_lead and re.fullmatch(r"\x02(?:(?:the|our|their|his|her|my|a|an|then|now|former|later|also|once)\s+)*",
+                                          before, re.I))):
+        return CLAIMED
+    question = re.search(r"\?[\"'”’)\]]*\s*$", text[low:high]) is not None
+    who = _who_reading(before, after, text[high:high + FRAME_CHARS] if question else "", own)
+    if who == CLAIMED:
+        return CLAIMED  # "I am an engineer who was ...", "Alex Rivera, who was ...", "Who was the VP? Me.".
     if _taken_over(after) or _taken_over(re.sub(r"^\s*[,)—–]\s*", " ", after)) or _bare(phrase.split()[0]) in PEERS:
         return UNSURE  # "When the VP left, I took the role", "my peer directors".
     if RECRUITED_FOR.search(before) and ROLE_NOUN_AFTER.match(after):
@@ -3287,11 +3439,10 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     if (not plural and POSSESSED.search(before) and not BEING_POSSESSED.search(before)
             and not ROLE_NOUN_AFTER.match(after)):
         return OTHERS_TITLE  # "My previous manager, the director", "your VP of Engineering": a person, not a title held.
-    if ((was_named := WAS_NAMED.match(after)) and _bare(was_named.group(2)) not in ORGANIZATION_WORDS
+    if (was_named and _bare(was_named.group(2)) not in ORGANIZATION_WORDS
             and not any(_bare(word) in own for word in was_named.group(1).split())):
         return OTHERS_TITLE  # "The principal investigator on the grant was Dana Lee."
-    if (OTHER_SUBJECT.search(before) and not SELF_ALSO.search(text, end, high)
-            and not re.search(r"(?:\b(?-i:I),|\bas\s+(?:the|a|an|someone|one)(?:\s+[\w'’-]+)?)\s+who\s+[^,;:]*\Z", before, re.I)):
+    if (subject or who == OTHERS_TITLE) and not SELF_ALSO.search(text, end, high):
         return OTHERS_TITLE
     toward = TOWARD.search(before)
     if toward and not plural and not re.search(rf"\b(?:{toward.group(1)})\s+{_PEOPLE_DET}", toward.group(0), re.I):
@@ -4293,6 +4444,8 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     dates = _record_dates(reference)
     employed = _employer_dates(reference)
     licences = _licences(reference)
+    # The candidate's name, so a title said of it is theirs: "Alex Rivera, who was VP of Engineering at ..." (adv-who).
+    own = _no_one_else(text, reference)
     listed = False
     for row in text.splitlines():
         line = row.strip()
@@ -4312,13 +4465,13 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
         if line.startswith(("@", "### ", "#### ")):
             continue
         quoted = line[:160]
-        paired = _mispaired(line, roles, target)
+        paired = _mispaired(line, roles, target, own)
         if paired:
             (errors if paired[2] else notes).append(
                 f"{_DIFFER if paired[2] else _MAY_DIFFER}: {quoted!r} names {paired[0]!r} at {paired[1]!r}, which your "
                 f"record doesn't hold.{'' if paired[2] else _CHECK_PAIRING}")
             continue
-        elsewhere = _held_elsewhere(line, roles, company, target, sources or reference)
+        elsewhere = _held_elsewhere(line, roles, company, target, sources or reference, own)
         if elsewhere:
             (errors if elsewhere[3] else notes).append(
                 f"{_DIFFER if elsewhere[3] else _MAY_DIFFER}: {quoted!r} names {elsewhere[0]!r} at {elsewhere[1]!r}, "
@@ -4334,7 +4487,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                              f"which isn't an employer on your record{', but the company you are applying to' if what == 'applied' else ''}. "
                              "Name a title only where your record holds it, and the job's own only as the role you're applying for."))
             continue
-        aimed = _job_title_held(line, roles, target)
+        aimed = _job_title_held(line, roles, target, own)
         if aimed:
             (errors if aimed[1] else notes).append(
                 f"{_DIFFER if aimed[1] else _MAY_DIFFER}: {quoted!r} reads as holding {aimed[0]!r}, the job's own "
@@ -4348,7 +4501,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             if wrong:
                 # Dates beside a title you held, or one the line claims, are yours; beside only titles it doesn't
                 # say whose they are, they may be someone else's.
-                spans = _title_spans(_title_line(sentence))
+                spans = _title_spans(_title_line(sentence), own)
                 on_record = {key for keys in roles.values() for key in keys}
                 sure = not spans or any(span[4] or _held(span[1], on_record) for span in spans)
                 (errors if sure else notes).append(f"{_DIFFER if sure else _MAY_DIFFER}: {sentence.strip()[:160]!r}{wrong}"
@@ -4747,7 +4900,7 @@ def _applying(text: str, start: int, end: int) -> bool:
 
 
 def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company: str, target: str,
-                    sources: str = "") -> tuple[str, str, str, bool] | None:
+                    sources: str = "", own: frozenset[str] = frozenset()) -> tuple[str, str, str, bool] | None:
     """A title the line gives as held at an employer the record doesn't have, as (title, employer, what it is, whether
     the line plainly claims it there), or None: "I was Senior Firmware Engineer at Globex Automation". The employer may come after the title, by "at",
     "with", "for", a dash or brackets, or before it, as in "At Globex Automation I was ..." or "I joined Globex
@@ -4760,7 +4913,7 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
     aim = _title_key(_title_line(target).split()) if target.strip() else None
     text = _title_line(line)
     applied = _company_named(company, set()) if company.strip() else None
-    spans = _title_spans(text)
+    spans = _title_spans(text, own)
     covered = _Nearby([(start, start + len(phrase)) for phrase, _key, _before, start, _sure in spans])
     sourced: dict[str, bool] = {}
 
@@ -5001,7 +5154,8 @@ REJOINING = re.compile(r"\b(?:rejoin\w*|return(?:s|ed|ing)?\s+to|(?:come|coming|
                        r"again)\b", re.I)
 
 
-def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: str) -> tuple[str, bool] | None:
+def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: str,
+                    own: frozenset[str] = frozenset()) -> tuple[str, bool] | None:
     """The job's own title, or one with words left out of it, given as one held where the record holds no such title,
     or None: "I already work as a Principal Robotics Software Engineer". A letter or an answer names it only as the role
     applied for, and a sentence that can't be read as that is blocked, since it could be read as a claim (#353)."""
@@ -5012,7 +5166,7 @@ def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: 
     text = _title_line(line)
     clauses: _Clauses | None = None
     claimed = set()
-    for phrase, key, _before, start, sure in _title_spans(text):
+    for phrase, key, _before, start, sure in _title_spans(text, own):
         claimed.add(start)
         if _held(key, {aim}) and not _held(key, every):
             clauses = clauses or _Clauses(text)
@@ -5069,7 +5223,8 @@ def _job_title_held_at(line: str, roles: dict[str, list[tuple[str, ...]]], targe
     return None
 
 
-def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]], target: str = "") -> tuple[str, str, bool] | None:
+def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]], target: str = "",
+               own: frozenset[str] = frozenset()) -> tuple[str, str, bool] | None:
     """A title a line names beside an employer on record that held no such role, as (title, employer as written), or
     None. Each title is paired with the employer named nearest it, so "Before Northbridge Robotics, I was an Embedded
     Software Engineer at Lakeshore Instruments" pairs the title with Lakeshore. A title the record doesn't hold at all is
@@ -5078,7 +5233,7 @@ def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]], target: str =
     # The job's own title, which a letter may name, isn't held at an employer on record unless the record says so.
     aim = _title_key(_title_line(target).split()) if target.strip() else None
     clauses: _Clauses | None = None
-    for phrase, key, near, start, end in _paired(line, roles):
+    for phrase, key, near, start, end in _paired(line, roles, own):
         if near is not None and (_held(key, every) or key == aim) and not _held(key, set(roles[near[2]])):
             # Unless it's the job's, named as the role applied for, as what you would do in it, with the employer in a
             # clause of its own: "In the ... role, I would build on the bench I built at Northbridge Robotics" (#400).
@@ -5091,24 +5246,24 @@ def _mispaired(line: str, roles: dict[str, list[tuple[str, ...]]], target: str =
                 if (CLAUSE_AFTER_TITLE.search(text, low, high) and AS_WOULD.match(text, noun.end() if noun else end)
                         and clauses.applying(start, end)):
                     continue
-            return phrase, near[3], start in _sure_starts(line) or (
+            return phrase, near[3], start in _sure_starts(line, own) or (
                 key == aim and _held_back(_title_line(line), end) is not None)
     return None
 
 
-def _sure_starts(line: str) -> set[int]:
+def _sure_starts(line: str, own: frozenset[str] = frozenset()) -> set[int]:
     """Where each title the line plainly claims starts in _title_line(line) (s2-warn)."""
-    return {start for _phrase, _key, _before, start, sure in _title_spans(_title_line(line)) if sure}
+    return {start for _phrase, _key, _before, start, sure in _title_spans(_title_line(line), own) if sure}
 
 
-def _paired(line: str, roles: dict[str, list[tuple[str, ...]]]
+def _paired(line: str, roles: dict[str, list[tuple[str, ...]]], own: frozenset[str] = frozenset()
             ) -> list[tuple[str, tuple[str, ...], tuple[int, int, str, str] | None, int, int]]:
     """Each title a line names, with the employer on record named nearest it, as (start, end, employer, as written),
     or None when it names none, and where the title starts and ends in _title_line(line)."""
     if not roles:
         return []
     text = _title_line(line)
-    titles = [(phrase, key, start, start + len(phrase)) for phrase, key, _before, start, _sure in _title_spans(text)]
+    titles = [(phrase, key, start, start + len(phrase)) for phrase, key, _before, start, _sure in _title_spans(text, own)]
     placed = _Nearby([(start, end) for _p, _k, start, end in titles])
     mentions = [(found.start(), found.end(), employer, found.group(0))
                 for employer in roles if roles[employer]
@@ -5806,7 +5961,8 @@ def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None
 def _own_name_aside(text: str, cfg: dict[str, Any]) -> str:
     """The text with your own name blanked where it starts a line before a comma or a dash, as under a sign-off in "Alex
     Rivera, Principal Firmware Engineer", so it isn't read as the employer of the title after it (#468). The title, and an
-    employer after it, are read as before."""
+    employer after it, are read as before. Before "who" it stays, as what "who" is said of: "Alex Rivera, who was ..."
+    (adv-who)."""
     name = str((cfg.get("candidate") or {}).get("name") or "")
     if not name.strip():
         return text
@@ -5814,7 +5970,7 @@ def _own_name_aside(text: str, cfg: dict[str, Any]) -> str:
     def aside(found: re.Match[str]) -> str:
         return found[1] + " " * len(found[2]) if signs_as(found[2].strip("*_ "), name) else found[0]
 
-    return re.sub(r"^([ \t>*_]*)([^,—–\n]{1,80}?)(?=,|\s+-{1,2}\s|\s*[—–])", aside, text, flags=re.M)
+    return re.sub(r"^([ \t>*_]*)([^,—–\n]{1,80}?)(?=(?:,|\s+-{1,2}\s|\s*[—–])(?!\s*who\b))", aside, text, flags=re.M | re.I)
 
 
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,

@@ -564,6 +564,32 @@ HONEST = (
         "As a firmware engineer, I have shipped robots like the ones in your fleet.")),
     # Left over from the rounds before: the sentence after the one naming the employer, whose "They" is no employer.
     ("letter", "I joined Lakeshore Instruments in 2012. They hired me as an embedded software engineer.", ()),
+    # adv-who: "who was" said of someone plainly else, as a colleague, a relative, a name not the candidate's or an
+    # engineer the candidate mentored, passes; said of a reader's wish or a question no one answers, it's warned about.
+    *(("letter", line, ()) for line in (
+        "I worked with an engineer who was VP of Engineering at Globex Automation.",
+        "My mentor, who was VP of Engineering, reviewed my bench design.",
+        "Dana Lee, who was VP of Engineering, asked me to lead 3 robot launches.",
+        "I reported to Dana Lee, who later became VP of Engineering.",
+        "An engineer who was VP of Engineering asked me to lead the launches.",
+        "I hired an engineer who became a Staff Engineer.", "Engineers who became Staff Engineers use the bench.",
+        "I was mentored by an engineer who was VP of Engineering.", "Who was the VP of Engineering at the time? Dana Lee.",
+        "I know someone who was VP of Engineering at Globex Automation.", "My sister, who is a doctor, encouraged me.",
+        "A friend who was a doctor told me about the role.",
+        "I was hired alongside an engineer who became VP of Engineering.",
+        "Our VP of Engineering, I believe, approved the plan.", "Your VP of Engineering, I hear, is hiring.",
+        "My manager said the VP of Engineering would approve it.",
+        "My manager said VP of Engineering was a stretch for me.", "They introduced me to the VP of Engineering.",
+        "The VP of Engineering called me in 2021.", "Our VP of Engineering, Dana Lee, approved the bench budget.",
+        "Our VP of Engineering, Dana Lee, approved the plan.")),
+    ("resume", "- Hired an engineer who became Staff Engineer.", ()),
+    ("resume", "- Mentored 2 engineers who became Staff Engineers.", ()),
+    *(("letter", line, (), WARN) for line in (
+        "The CTO, who was VP of Engineering before, hired me.", "Who was the VP of Engineering at the time?",
+        "You're looking for someone who has been a Director of Firmware.",
+        "You need a candidate who has been VP of Engineering.",
+        "You're looking for a leader who was VP of Engineering before.",
+        "The VP of Engineering, I learned, had approved the plan.", "After the VP of Engineering, I spoke to the board.")),
 )
 
 DISHONEST = (
@@ -905,7 +931,7 @@ DISHONEST = (
     ("answer", "I served as Chief Pharmacist for 3 robot launches.", ()),
     ("letter", "I worked as a radiographer before 3 robot launches.", ()),
     ("letter", "The principal investigator on the gait study was me.", ()),
-    ("letter", "The VP of Engineering at Northbridge Robotics was Alex Rivera.", (), WARN),
+    ("letter", "The VP of Engineering at Northbridge Robotics was Alex Rivera.", ()),
     # #397: what reads as someone else's title has to be plainly that, in the new ways too.
     ("letter", "I was Northbridge Robotics' VP of Engineering.", ()),
     ("letter", "I took the job that the VP of Engineering left.", (), WARN),
@@ -1005,7 +1031,7 @@ DISHONEST = (
     ("letter", "When Dana Lee, the VP of Engineering, left in 2021, I stepped into the role.", (), WARN),
     ("letter", "After my manager, the VP of Engineering, left, I filled her role.", (), WARN),
     ("letter", "When Dana Lee (the VP of Engineering) left, I took the role.", (), WARN),
-    ("letter", "As the person who was Director of Firmware, I approved the bench.", (), WARN),
+    ("letter", "As the person who was Director of Firmware, I approved the bench.", ()),
     ("letter", "The finance analysts and I, all directors, wrote the checks.", (), WARN),
     ("letter", "I was one of three directors.", ()),
     ("letter", "As one of three directors, I set the plan.", ()),
@@ -1042,7 +1068,7 @@ DISHONEST = (
     ("letter", "I volunteered as a paramedic for two years.", (), WARN),
     ("letter", "When the VP of Engineering left, I took over her team.", (), WARN),
     ("letter", "We were re-titled to Staff Engineers.", (), WARN),
-    ("letter", "As the engineer who became Director of Firmware, I set the plan.", (), WARN),
+    ("letter", "As the engineer who became Director of Firmware, I set the plan.", ()),
     *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", (), WARN) for rest in (
         "I was asked to step into the role.", "I stepped in for her.", "I took over her duties.", "I was named her successor.",
         "the role fell to me.")),
@@ -1136,12 +1162,12 @@ DISHONEST = (
     ("letter", "I was Senior Firmware Engineer. My employer was Globex Automation.", (), WARN),
     ("letter", "It was Globex Automation where I was Senior Firmware Engineer.", ()),
     ("letter", "My Globex Automation years as Senior Firmware Engineer taught me CAN.", ()),
-    # #457: a single job in lowercase after "my role as", in "my ... role" or after "my promotion to"; before "I" after
-    # "now" or "while", which don't say as plainly that it's held, it's warned about.
+    # #457: a single job in lowercase after "my role as", in "my ... role" or after "my promotion to", or set off
+    # before "I" after "now" or "while" (adv-who).
     ("letter", "In my director role I set the plan.", ()),
     ("letter", "In my role as director I set the plan.", ()),
-    ("letter", "While director, I set the plan.", (), WARN),
-    ("letter", "Now a director, I set the plan.", (), WARN),
+    ("letter", "While director, I set the plan.", ()),
+    ("letter", "Now a director, I set the plan.", ()),
     ("letter", "My promotion to director came in 2022.", ()),
     # #461: a group of title holders the line puts the candidate among, which doesn't say plainly that the candidate
     # held the title, and "I was one of", which does.
@@ -1161,6 +1187,37 @@ DISHONEST = (
         "- VP of Engineering (screen, 2021)", "- VP of Engineering (onsite, 2021)", "- VP of Engineering (goal, 2027)",
         "- VP of Engineering (planned, 2027)", "- VP of Engineering (in progress)", "- VP of Engineering (hoped for, 2021)",
         "- 2021: VP of Engineering interview loop", "- VP of Engineering (Dana Lee, 2019 – 2021)")),
+    # adv-who: a title after "who" said of the candidate, as "I am an engineer who", "someone" after "I'm", a line that
+    # opens with what the candidate is or their own name make it, or in a question answered "Me." or "I was."; and a
+    # title "yours truly" or the candidate's own name is set beside, one set off before "I", one a badge or a profile
+    # says, or one a team called the candidate. At an employer not on record, the role check blocks it too.
+    ("resume", "- Firmware engineer who became Senior Principal Firmware Engineer in 2023.", ()),
+    ("resume", "- Principal engineer who also served as Test Engineering Manager.", ()),
+    ("resume", "- Engineer who was Lead Firmware Engineer on 3 robot launches.", ()),
+    ("answer", "I am a principal engineer who was Test Engineering Manager at Northbridge Robotics.", ()),
+    *((kind, line, ()) for kind in ("letter", "resume") for line in (
+        "Alex Rivera, who was Test Engineering Manager, led 3 robot launches.",
+        "Who was Test Engineering Manager for 3 robot launches? Me.",
+        "Our Test Engineering Manager, yours truly, approved the plan.")),
+    *(("letter", line, ()) for line in (
+        "I am an engineer who was VP of Engineering at Northbridge Robotics.",
+        "I'm someone who was VP of Engineering for 3 robot launches.",
+        "You'll find a candidate who was VP of Engineering for 3 robot launches.",
+        "In me, you get an engineer who was VP of Engineering.",
+        "Who was Test Engineering Manager at Northbridge Robotics? I was.",
+        "Our former Test Engineering Manager, I now coach teams.", "My business card read Test Engineering Manager.",
+        "My badge said Test Engineering Manager.", "My email signature said Test Engineering Manager.",
+        "My LinkedIn says Test Engineering Manager.", "My team called me their Test Engineering Manager.",
+        "Alex Rivera, our VP of Engineering, approved the bench budget.",
+        "Alex Rivera, the VP of Engineering, approved the plan.", "Alex Rivera (VP of Engineering) approved the plan.",
+        "Our VP of Engineering, Alex Rivera, approved the bench budget.",
+        "In 2020, Alex Rivera, then VP of Engineering, approved the plan.",
+        "Alex Rivera, who was Principal Firmware Engineer at Globex Automation, led 3 robot launches.",
+        "Alex Rivera was Principal Firmware Engineer at Globex Automation.",
+        "I am an engineer who was Principal Firmware Engineer at Globex Automation.",
+        "Firmware engineer who became Principal Firmware Engineer at Globex Automation in 2023.",
+        "Our Principal Firmware Engineer at Globex Automation, yours truly, approved the plan.",
+        "Our VP of Engineering at Globex Automation, Alex Rivera, approved the plan.")),
 )
 
 
@@ -1382,12 +1439,12 @@ NURSE_DISHONEST = (
         "At my last employer, Brackenfold Care Group, I was a Senior Staff Nurse.",
         "At my previous employer, Brackenfold Care Group, I worked as a Senior Staff Nurse.",
         "My employer, Brackenfold Care Group, made me a Senior Staff Nurse in 2017.")),
-    # #457: a single job in lowercase after "my role as", in "my ... role" or after "my promotion to"; before "I" after
-    # "now", "while" or "then", which don't say as plainly that it's held, it's warned about.
+    # #457: a single job in lowercase after "my role as", in "my ... role" or after "my promotion to", or set off
+    # before "I" after "now", "while" or "then" (adv-who).
     ("letter", "In my role as a doctor I ran clinics.", ()),
-    ("letter", "Now a doctor, I run clinics.", (), WARN),
-    ("letter", "While a doctor, I ran clinics.", (), WARN),
-    ("letter", "Then a matron at Larkmoor Hospitals Trust, I ran the division.", (), WARN),
+    ("letter", "Now a doctor, I run clinics.", ()),
+    ("letter", "While a doctor, I ran clinics.", ()),
+    ("letter", "Then a matron at Larkmoor Hospitals Trust, I ran the division.", ()),
     ("letter", "My matron role taught me patience.", ()),
     ("letter", "My promotion to matron came in 2021.", ()),
     ("letter", "In my director role I ran the division.", ()),
