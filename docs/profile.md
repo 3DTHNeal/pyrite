@@ -85,6 +85,21 @@ This section edits `profile/resume.md` and `profile/cover-letter.md`: the headli
 
 A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts or a track from your run notes, or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
 
+### AI usage review
+
+An evidence-based review of how you use AI, for the jobs that ask about it. It comes in two steps, each a file under `profile/ai-usage/`.
+
+**The evidence** is counted by code, with no model involved. **Gather evidence**, or `pyrite ai-usage gather`, reads only what you name under `[ai_usage]` in `search.toml`, and Pyrite's own record of its Claude runs:
+
+```toml
+[ai_usage]
+transcripts = ['~/.claude/projects']   # Claude Code's transcripts, a folder for each project, or one project's folder
+repos = ['~/code/test-rig']            # git repositories
+# authors = ['you@example.com']        # whose commits count; by default each repository's own user.email
+```
+
+From the transcripts it counts the sessions you typed a prompt in, the prompts, the projects and the first and last day, read with Drillcore's `sessions`. From each repository it counts your commits, the ones whose `Co-Authored-By:` trailer names an AI (Claude, GitHub Copilot, Cursor, OpenAI Codex, Google Gemini, Aider, Devin, Amazon Q or Windsurf, and no other), and the first and last day, with `git log`, which only reads. From Pyrite's record it counts its Claude runs by kind, with their tokens and estimated cost. `evidence.md` gives one figure to a line, each with the folder or repository it came from as you wrote it. No prompt text, commit message, file or project name is copied, and a folder that's missing, isn't a repository or holds nothing gets a line saying what wasn't read. The file is sealed: changed by hand, it can't be reviewed until it's gathered again.
+
 ## Your search
 
 The sections under **Your search** decide which postings Pyrite keeps. Lists in `search.toml` are changed an item at a time, so the other items, their lines and any comments among them stay as they were.

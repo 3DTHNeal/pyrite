@@ -25,7 +25,7 @@ from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_
 from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT_SKIP, INIT_YOURS  # noqa: F401
 
 # With no workspace set, these would write into the fictional example inside this repository.
-NEEDS_WORKSPACE = {"answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
+NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
                    "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
@@ -720,6 +720,25 @@ def cmd_usage(args, conn):
         _print_json(used)
     else:
         print(words.usage(used))
+
+
+def cmd_ai_usage(args):
+    """The AI usage review: gather the evidence, and show what's there."""
+    from . import aiusage
+
+    if args.action == "gather":
+        with closing(_open_db()) as conn:
+            found = aiusage.gather(load_config(), conn)
+        if _as_json(args):
+            _print_json(found)
+        else:
+            print(aiusage.gathered_said(found))
+        return
+    problem = aiusage.evidence_problem()
+    if _as_json(args):
+        _print_json({"evidence": f"{aiusage.FOLDER}/{aiusage.EVIDENCE}", "problem": problem})
+    else:
+        print(problem or f"The evidence is in {aiusage.FOLDER}/{aiusage.EVIDENCE}.")
 
 
 def _no_folder(message: str) -> NoReturn:
@@ -1625,6 +1644,17 @@ def build_parser() -> argparse.ArgumentParser:
                    "passes, as applications/generic/2026-12-14-leadership")
     _json_flag(p)
     p.set_defaults(func=cmd_generic)
+
+    p = command("ai-usage", "gather evidence of how you use AI, counted from what you name under [ai_usage]",
+                description="Count how you use AI from what [ai_usage] in profile/search.toml names: Claude Code's "
+                            "transcripts, git repositories, and Pyrite's own record of its Claude runs. Nothing else is "
+                            "read, and no prompt text, commit message or file is copied. gather writes "
+                            "profile/ai-usage/evidence.md, one figure to a line with where it came from.",
+                epilog="See docs/profile.md under AI usage review.")
+    p.add_argument("action", nargs="?", choices=("gather",),
+                   help="gather the evidence. Left out, says what's there")
+    _json_flag(p)
+    p.set_defaults(func=cmd_ai_usage)
 
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
     p = sub.add_parser("task", allow_abbrev=False)

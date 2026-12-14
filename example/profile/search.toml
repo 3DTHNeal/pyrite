@@ -283,6 +283,15 @@ ordinary_words = ['wisconsin', 'madison']
 # Warns, without blocking, when something you always want on a resume is missing.
 expected_on_resume = [{ text = "University of Wisconsin", label = "Degree" }]
 
+# The AI usage review on the Profile tab, or `pyrite ai-usage`, counts how you use AI from what you name here, and
+# nothing else: no folder or repository is read unless it's listed. It copies no prompt text, commit message or file.
+# Claude Code keeps its transcripts in a folder for each project under ~/.claude/projects. A relative path is read
+# from this workspace. A repository's commits are yours by the author email in its git config, unless authors says.
+[ai_usage]
+# transcripts = ['~/.claude/projects']
+# repos = ['~/code/my-project']
+# authors = ['you@example.com']
+
 [documents]
 paper = "letter"  # or "a4"
 
