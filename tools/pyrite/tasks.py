@@ -1,8 +1,9 @@
-"""Runs you start yourself, from the dashboard or the command line: a sweep, the Claude run, or a tailoring batch.
+"""Runs you start yourself, from the dashboard or the command line: a sweep, the Claude run, a tailoring batch or a
+generic resume.
 
 Each runs in its own process, one of each kind at a time, and reports its progress through the
-`tasks` table so the dashboard can show it. The Claude run and the tailoring batch both write
-drafts, so only one of those two goes at a time.
+`tasks` table so the dashboard can show it. The Claude run, the tailoring batch and a generic resume
+all have Claude write, so only one of those goes at a time.
 """
 import hashlib
 import json
@@ -18,16 +19,16 @@ from . import backup, claude_code, confirm, confirmed, discover, doctor, launch,
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
-SWEEP, CLAUDE, TAILOR = "sweep", "claude", "tailor"
-LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch"}
-WRITERS = (CLAUDE, TAILOR)  # both write drafts, so they take turns
+SWEEP, CLAUDE, TAILOR, GENERIC = "sweep", "claude", "tailor", "generic"
+LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume"}
+WRITERS = (CLAUDE, TAILOR, GENERIC)  # all have Claude write, so they take turns
 # With no word from a run for this long, when its worker's process can't be told apart from another, it must have
 # died, for instance when the PC restarted.
 # The Claude run and the tailoring batch say what they're doing before every step, and the longest step is one Claude
 # run or one build of the documents (five minutes at most), so their limit is that step with room to spare. A limit
 # for a whole job would let a long tailoring job look dead while it still writes, and a second writer start beside it.
 STEP_MINUTES = claude_code.ASK_MINUTES + 10
-STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES}
+STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES, GENERIC: STEP_MINUTES}
 # How long `pyrite run`, as the daily run's timer starts it, waits for a pan or a tailoring batch before it gives up for
 # the day, and how often it looks. A pan takes minutes; a long tailoring batch can take an hour or more.
 WAIT_MINUTES = 120
@@ -206,6 +207,8 @@ def not_ready(kind: str) -> str | None:
             return "The demo doesn't read real job boards. In your own workspace, this pans them and checks your mail."
         if kind == TAILOR:
             return "The demo doesn't run Claude. In your own workspace, this writes every draft waiting under Being tailored."
+        if kind == GENERIC:
+            return "The demo doesn't run Claude. In your own workspace, this writes a generic resume."
         return "The demo doesn't run Claude. In your own workspace, this judges new postings and tailors resumes."
     if kind in WRITERS and _facts_still_example():
         return ("profile/facts.md is still the fictional example's, so Claude would judge and write for someone else. "
@@ -390,8 +393,9 @@ def record_refusal(conn, kind: str, why: str) -> None:
     notices.after_task(conn, _config(), kind, ok=False)  # As for a run that failed, if you've asked to be told.
 
 
-def begin(conn, kind: str) -> int:
-    """Claim the run, so a double click can't start two."""
+def begin(conn, kind: str, args: str | None = None) -> int:
+    """Claim the run, so a double click can't start two. `args` is what it was asked for, such as a generic resume's
+    lean, which the worker reads back."""
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     problem = refusal(conn, kind)
@@ -400,7 +404,7 @@ def begin(conn, kind: str) -> int:
         raise ValueError(problem)
     ts = now()
     task_id = conn.execute(
-        "INSERT INTO tasks (kind, started_at, updated_at, detail) VALUES (?, ?, ?, 'Starting')", (kind, ts, ts)
+        "INSERT INTO tasks (kind, started_at, updated_at, detail, args) VALUES (?, ?, ?, 'Starting', ?)", (kind, ts, ts, args)
     ).lastrowid
     conn.commit()
     return task_id
@@ -418,8 +422,16 @@ def _finish(conn, task_id: int, ok: bool, detail: str, problem: dict[str, Any] |
     conn.commit()
 
 
-def start(conn, kind: str) -> None:
-    """The dashboard buttons: check it can work, then run in the background so the page doesn't wait."""
+def start(conn, kind: str, args: str | None = None) -> None:
+    """The dashboard buttons: check it can work, then run in the background so the page doesn't wait. `args` is a
+    generic resume's lean, checked against your record before anything starts."""
+    if kind == GENERIC:
+        from . import generic
+
+        generic.leaning(args)  # Raises ValueError for a lean that isn't there.
+        args = args or ""
+    else:
+        args = None
     problem = refusal(conn, kind)
     if problem:
         raise ValueError(problem)
@@ -429,7 +441,7 @@ def start(conn, kind: str) -> None:
             raise ValueError("Claude Code wasn't found on this PC, so the run can't start.")
         if not claude_code.signed_in(claude):
             raise ValueError(sign_in_help(claude))
-    task_id = begin(conn, kind)
+    task_id = begin(conn, kind, args)
     try:
         claude_code.spawn_worker("task", task_id, cwd=ROOT)
     except OSError as err:
@@ -484,7 +496,8 @@ def _why(err: Exception) -> str:
 def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
     """Do the work of a claimed run, in this process. Returns whether it worked. Raises Unrecorded for one that failed
     and couldn't say so in its row."""
-    kind = conn.execute("SELECT kind FROM tasks WHERE id = ?", (task_id,)).fetchone()["kind"]
+    row = conn.execute("SELECT kind, args FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    kind = row["kind"]
     try:
         # So it's told from one that died, and from a process that took its id after.
         conn.execute("UPDATE tasks SET pid = ?, pid_started = ? WHERE id = ?",
@@ -492,6 +505,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         conn.commit()
         if kind == SWEEP:
             said = _sweep(conn, cfg, task_id)
+        elif kind == GENERIC:
+            from . import generic
+
+            said = generic.run(conn, cfg, lambda text: progress(conn, task_id, text), lean=row["args"] or "")
         else:
             from . import daily  # Here, because daily needs pipeline, and through it much of the package.
 

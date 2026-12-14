@@ -135,6 +135,12 @@ def _emphasis(text: str) -> dict[str, Any]:
     return {"line": None, "end": len(doc.lines), "lead": "  - ", "tracks": {}}
 
 
+def emphasis_tracks(text: str) -> list[tuple[str, str]]:
+    """Each track under Emphasis by track in run-notes.md, as its name and what it says to lead with, in order."""
+    found = _emphasis(text)["tracks"]
+    return [(name, said) for name, (_, said) in sorted(found.items(), key=lambda item: item[1][0])]
+
+
 def _set_emphasis(text: str, kept: list[tuple[str | None, str, str | None]], removed: list[str]) -> tuple[str, int]:
     """run-notes.md with each track's line under Emphasis by track renamed, changed, added or taken out to match.
     `kept` is each track's old name (None for a new one), its name now, and its emphasis, or None to leave it as is."""

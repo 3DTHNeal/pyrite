@@ -456,7 +456,7 @@ def stop_on_signals() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def _run_task(kind: str, wait: bool = False) -> None:
+def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
     """Claim a run and do it here, so it shows on the dashboard and can't overlap one started there. With `wait`, as
     the daily run has, it first waits its turn behind a pan or the other writing run, and a run that can't start is
     shown on the dashboard as failed, with why, rather than lost without a word (#289)."""
@@ -487,7 +487,7 @@ def _run_task(kind: str, wait: bool = False) -> None:
                         raise
                 sys.exit(why)
         try:
-            task_id = tasks.begin(conn, kind)
+            task_id = tasks.begin(conn, kind, args)
         except ValueError as err:
             if wait:
                 tasks.record_refusal(conn, kind, str(err))
@@ -650,6 +650,24 @@ def cmd_run(args):
     """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
     if not _held(args):
         _run_task("claude", wait=True)
+
+
+def cmd_generic(args):
+    """Write a generic resume, for no posting, or list what one can lean towards and the ones made so far."""
+    from . import generic
+
+    if args.list:
+        found = {"leanings": generic.leanings(), "made": generic.listing()}
+        if _as_json(args):
+            _print_json(found)
+        else:
+            print(words.generic(found))
+        return
+    try:
+        generic.leaning(args.lean)
+    except ValueError as err:
+        sys.exit(str(err))
+    _run_task("generic", args=args.lean or "")
 
 
 @_with_db
@@ -1571,6 +1589,17 @@ def build_parser() -> argparse.ArgumentParser:
             epilog="See docs/schedule.md for the daily run and its settings.")
     p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
     p.set_defaults(func=cmd_run)
+
+    p = command("generic", "write a generic resume for no particular posting, optionally leaning towards a strength",
+                description="Write a one-off resume with no posting behind it, as when a recruiter asks for one without "
+                            "a requisition. It can lean towards a strength from your own record: a section of your fact "
+                            "bank or a track under Emphasis by track in your run notes. It passes the same assay as a "
+                            "tailored draft before it's built. Pyrite doesn't send it anywhere.",
+                epilog="See docs/documents.md under A generic resume.")
+    p.add_argument("--lean", metavar="KEY", default="", help="what to lean towards, by its key from --list. Left out, the resume is balanced")
+    p.add_argument("--list", action="store_true", help="list what it can lean towards, and the generic resumes made so far")
+    _json_flag(p)
+    p.set_defaults(func=cmd_generic)
 
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
     p = sub.add_parser("task", allow_abbrev=False)

@@ -285,7 +285,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     problem TEXT,
     cleared_at TEXT,
     pid TEXT,
-    pid_started TEXT
+    pid_started TEXT,
+    args TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -681,10 +682,11 @@ def _migrate(conn) -> None:
     # as you wrote them down (offers.py). Then a closing date you set, and what Undo puts back (tracking.py). Then what a
     # posting left out was, so Profile can say what a change lets in. Then the process doing a run, and when it started (tasks.py).
     # Then the board's text of a job you added with your own, which tells the board's other listings of it (discover._link).
+    # Then what a run was asked for, such as the lean a generic resume takes (tasks.py).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("jobs", "closes_on", columns), ("jobs", "undo", columns), ("jobs", "board_text", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
-                                ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns),
+                                ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns), ("tasks", "args", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:
