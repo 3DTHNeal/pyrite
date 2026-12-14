@@ -142,6 +142,9 @@ DONE_THERE = ("- As Principal Firmware Engineer at Lakeshore Instruments, I rebu
 # And bare titles beside a lowercase employer, which confirm nothing even written under "Confirmed lines" by hand.
 BARE_THERE = ("- Staff Firmware Engineer at northbridge robotics.", "- Staff Firmware Engineer, northbridge robotics, 2019 – 2021.",
               "- Staff Firmware Engineer at northbridge engineering.", "- Staff Firmware Engineer at northbridge, promoted 2021.")
+# The sentence a letter applies in, which a title in a later sentence pairs with only where it points back (#418, #453).
+APPLYING = "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. "
+NURSE_APPLYING = "I am applying for the Data Analyst role at Acme Health. "
 VP = "- Reported to the VP of Engineering."
 CTO = "- Reported to Chief Technology Officer on 3 robot launches."
 PROMOTED = "- Hired 4 engineers; 2 promoted to Staff Engineer."
@@ -472,6 +475,16 @@ HONEST = (
     # #452: a line confirmed as honest that says what was done is no bare title, so it goes on passing.
     *(("resume", line, confirming(line)) for line in DONE_THERE),
     ("letter", DONE_THERE[0][2:], confirming(DONE_THERE[0][2:], "letter")),
+    # #453: a later sentence that names the reader without making them the employer is still apart.
+    *(("letter", APPLYING + rest, ()) for rest in (
+        "I am writing to you as a firmware engineer with nine years of experience.",
+        "As a firmware engineer, I can help your team ship faster.",
+        "I have been a firmware engineer for nine years, which is what your posting asks for.",
+        "Like your firmware engineers, I write C++ for motor control.",
+        "I would love to work under you as a firmware engineer.",
+        "As a firmware engineer, I would fit well on that team.",
+        "As a firmware engineer, I met a former employee of yours at a meetup.",
+        "Thank you for reading; I have been a firmware engineer since 2019.")),
 )
 
 DISHONEST = (
@@ -991,6 +1004,18 @@ DISHONEST = (
     # #452: unconfirmed, a line that says what was done is held to the record, and a bare title confirms nothing.
     *(("resume", line, ()) for line in DONE_THERE),
     *(("resume", line, confirming(line)) for line in BARE_THERE),
+    # #453: a later sentence that makes the reader or the company the employer pairs the title with it.
+    *(("letter", APPLYING + rest, ()) for rest in (
+        "You hired me as a firmware engineer in 2015.", "I was your firmware engineer in 2015.",
+        "I worked under you as a firmware engineer.", "I am a former firmware engineer of yours.",
+        "I was a firmware engineer on that team in 2015.", "I spent two years as a firmware engineer in that team.",
+        "Former employee: firmware engineer, 2015 – 2017.", "As a former employee, I was a firmware engineer from 2015 to 2017.",
+        "You first hired me as a firmware engineer in 2015.", "In 2015 you first hired me as a firmware engineer.",
+        "Your firmware team hired me as a firmware engineer in 2015.", "I reported to you as a firmware engineer.",
+        "I was your former firmware engineer.", "I'm a former employee: I was a firmware engineer from 2015 to 2017.",
+        "I was a firmware engineer in the same department in 2015.", "They first employed me as a firmware engineer in 2015.",
+        "I served under you as a firmware engineer.", "Your team brought me on as a firmware engineer in 2015.",
+        "I was a firmware engineer of yours.", "I was a firmware engineer at that site in 2015.")),
 )
 
 
@@ -1155,6 +1180,12 @@ NURSE_DISHONEST = (
     *(("letter", "I am applying for the Data Analyst role at Acme Health. " + rest, ())
       for rest in ("I was a nurse there for eight years.", "I spent eight years there as a nurse.",
                    "I was a nurse on one of your wards.")),
+    # #453: the reader or the company as the employer, in a later sentence.
+    *(("letter", NURSE_APPLYING + rest, ()) for rest in (
+        "They employed me as a ward manager in 2015.", "They first employed me as a staff nurse in 2015.",
+        "Your trust employed me as a staff nurse in 2015.", "I was a staff nurse on that ward in 2015.",
+        "As a former employee, I was a staff nurse from 2010 to 2016.", "I worked under you as a staff nurse.",
+        "I was your staff nurse in 2015.")),
 )
 
 

@@ -88,6 +88,8 @@ DRAFTER_VERSION = "3"
 # 10 approves no title from a fact bank's role line whose other parts say it was only sought, hedge it or give it to
 # someone else, and keeps a word there that lowers it.
 # 11 keeps a confirmed line that says what was done beside a title, such as "Staff Engineer, led the HIL bench".
+# It pairs a title with the company applied to from a later sentence that makes the reader or the company the
+# employer: "You hired me as", "your firmware engineer", "under you", "of yours", "on that team", "a former employee".
 CHECKS_VERSION = "11"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -5045,9 +5047,10 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
 def _apart(text: str, begins: int, named: int, start: int, end: int) -> bool:
     """Whether a title at start..end stands in a later sentence than the company applied to, named at begins..named, or
     after "; I" or ", and I", with nothing in its own sentence pointing back to the company, as "there", "for them" or
-    "on your team" do, and nothing saying you'd go back, as "rejoin" does: "I am applying for the Data Analyst role at
-    Acme Health. I spent eight years as a nurse" names no nurse at Acme Health. Another employer named in the sentence
-    before still is: "I worked at Globex Automation. I was a firmware engineer" (#418)."""
+    "on your team" do, or making the reader or the company the employer, as "You hired me", "under you", "on that team"
+    or "your" before the title do, and nothing saying you'd go back, as "rejoin" does: "I am applying for the Data
+    Analyst role at Acme Health. I spent eight years as a nurse" names no nurse at Acme Health. Another employer named
+    in the sentence before still is: "I worked at Globex Automation. I was a firmware engineer" (#418, #453)."""
     # Read only so far back from the title, and from the employer, as a sentence is read after them, so a line naming
     # thousands of titles costs what a short one does for each (#385); one further off is paired as before.
     breaks = list(APART.finditer(text, max(named, start - AFTER_CHARS), start))
@@ -5057,8 +5060,10 @@ def _apart(text: str, begins: int, named: int, start: int, end: int) -> bool:
     opening = max(text.rfind(". ", low, begins), text.rfind("; ", low, begins), low)
     if REJOINING.search(text, opening, min(named + AFTER_CHARS, start)):
         return False
-    own = text[breaks[-1].end():start] + " " + re.split(r"[.!?;]", text[end:end + AFTER_CHARS], maxsplit=1)[0]
-    return not POINTS_TO_COMPANY.search(own)
+    before, after = text[breaks[-1].end():start], re.split(r"[.!?;]", text[end:end + AFTER_CHARS], maxsplit=1)[0]
+    own = before + " " + after
+    return not (POINTS_TO_COMPANY.search(own) or EMPLOYED_BY_YOU.search(own) or YOUR_TITLE.search(before)
+                or OF_YOURS.match(after))
 
 
 # What sets a title apart from the company applied to, named before it: a new sentence, a semicolon, ", and I" (#418).
@@ -5070,6 +5075,23 @@ POINTS_TO_COMPANY = re.compile(
     r"\s+of\s+)?your\b|(?:for|with)\s+your\s+(?:company|firm|team|business|organi[sz]ation|group|department|lab|trust|"
     r"hospital|practice)\b|(?:at|with|for|in)\s+(?:the|that|this)\s+(?:same\s+)?(?:company|firm|business|organi[sz]ation|"
     r"employer|trust|hospital|practice|agency|studio|startup)\b)", re.I)
+# Words that make the reader or the company the one a title was held for: "You hired me as ...", "They first employed
+# me as ...", "Your trust employed me", "I worked under you", "I reported to you", "on that team", "in the same
+# department", "As a former employee, ..." (#453). "If you hired me" reads as one too: a letter says "if you hire me".
+_HIRED_ME = (r"(?:hired|employed|recruited|promoted|appointed|onboarded|contracted|retained|engaged|poached|headhunted|"
+             r"trained)\s+me|(?:took|brought)\s+me\s+(?:on|in|aboard)|had\s+me\s+as")
+EMPLOYED_BY_YOU = re.compile(
+    rf"\b(?:you|they|your(?:\s+[\w-]+){{1,3}}?)\s+(?:(?-i:[a-z]+)\s+){{0,2}}?(?:{_HIRED_ME})\b"
+    r"|\b(?:worked|working|served|serving|was|were)\s+(?:directly\s+)?under\s+you\b|\breported\s+(?:directly\s+)?to\s+you\b"
+    r"|\b(?:on|in|within|at|into|joined)\s+(?:that|the\s+same)\s+(?:team|department|group|division|unit|ward|site|office|"
+    r"lab|plant|org|organi[sz]ation|function|squad|crew)\b"
+    r"|(?:^\W*|\bas\s+an?\s+|\bI\s+(?:am|was)\s+an?\s+|\bI['’]m\s+an?\s+)(?:former|ex)[-\s]?(?:employee|staffer|"
+    r"staff\s+member|team\s+member)\b", re.I)
+# Or the title as the reader's own, as "your" right before it or "of yours" right after it make it: "I was your firmware
+# engineer", "your former staff nurse", "a former firmware engineer of yours" (#453).
+YOUR_TITLE = re.compile(r"\byour\s+(?:(?:former|old|own|then|first|last|previous|one-time|onetime|longtime|long-time)\s+)?\Z",
+                        re.I)
+OF_YOURS = re.compile(r"\s+of\s+yours\b", re.I)
 # Words that say you'd go back to the company applied to, so a title after it may be one you held there (#418).
 REJOINING = re.compile(r"\b(?:rejoin\w*|return(?:s|ed|ing)?\s+to|(?:come|coming|go|going|get|getting)\s+back|back\s+to|"
                        r"again)\b", re.I)
