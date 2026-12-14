@@ -5457,8 +5457,8 @@ def _held_roles(reference: str) -> list[set[str]]:
 
 # A section heading over licences, as "## Certifications" or "## Licences & Registrations". A line under it such as
 # "Registered Nurse (NMC), 2012 – present" gives a licence and the year it was granted, not a role held then (#459).
-LICENCE_HEADING = re.compile(r"##\s+(?=.*\b(?:certifications?|certificates?|licen[cs]es?|licensure|credentials?"
-                             r"|registrations?)\b)", re.I)
+LICENCE_HEADING = re.compile(r"##\s+(?=.*\b(?:certifications?|certificates?|licen[cs]es?|licensure|licensing|credentials?"
+                             r"|registrations?|accreditations?)\b)", re.I)
 
 
 def _licences(reference: str) -> list[set[str]]:

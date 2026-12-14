@@ -1449,7 +1449,8 @@ class RoleLines(unittest.TestCase):
         for licence in ("- Registered Nurse (NMC), 2012 – present", "- Certified Public Accountant (CPA), 2015",
                         "- Professional Engineer (PE), Ohio, 2019", "- Licensed Clinical Social Worker, 2018",
                         "- Registered Dietitian, 2014"):
-            for heading in ("## Certifications", "## Licenses and Certifications", "## Licences & Registrations"):
+            for heading in ("## Certifications", "## Licenses and Certifications", "## Licences & Registrations",
+                            "## Professional Accreditations"):
                 master = MASTER.replace("## Education", f"{heading}\n{licence}\n\n## Education")
                 with self.subTest(licence, heading=heading):
                     self.assertEqual(checks.check_resume_structure(master, CFG, master)[0], [])
