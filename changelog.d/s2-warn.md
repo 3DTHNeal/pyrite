@@ -1,0 +1,15 @@
+### Changed
+
+- A title or employer the fact check can't place no longer blocks a draft: it's a warning, shown in `pyrite check` and under "Worth a look" in the job's panel, that quotes the title and its sentence and says what to check. A line such as "When the VP of Engineering left, I took the role", "Not a manager, a director" or "I worked at Globex Automation. I was Senior Firmware Engineer there." is yours to read and decide on, and a warned line needs no confirming. The daily run's polish pass leaves these warnings to you.
+- What still blocks is what a line claims in so many words: role headings, role lines and the `=` headline; a title you say you held ("I was", "I became", "served as", "joined ... as", "hired me as", "promoted to", "held the ... role", "my role as", "former", "years as", "VP of Engineering experience", "the VP of Engineering was me"); a title held at an employer your record doesn't have or at the company you're applying to, named in the clause that claims it; dates given to a role or an employer; numbers; and anything under "Do not use" or "Unsupported".
+- Ready drafts show as changed until they're checked again, because the assay's rules version moved to 12.
+
+### Fixed
+
+- Honest lines pass that were blocked: a job held before the one on record ("I spent five years as an embedded software engineer before I joined Northbridge Robotics", "Before joining Northbridge Robotics, I was an embedded software engineer"), the sentence after the one naming an employer ("I joined Lakeshore Instruments in 2012. They hired me as an embedded software engineer"), people a forecast goes to ("I send the forecast to the store managers"), and the reader's colleagues and your own ("My previous manager, the director of firmware, can speak to my work", "I trained junior doctors on the bed-state dashboard").
+
+### Security
+
+- A title is checked in more of the ways a line claims it: with no subject, as a resume's bullets write it ("Became their CTO", "Was, in 2020, the VP of Engineering", "Within 2 years promoted to Staff Engineer"), "I, the VP of Engineering, approved ...", "The principal investigator on the gait study was me", "I was Northbridge Robotics' VP of Engineering", "I held leadership roles, including VP of Engineering", "In my role as director", "My promotion to director" and "I was one of the company's directors".
+- A title claimed at an employer your record doesn't have is blocked however the employer is joined to it in the clause: "I was Senior Firmware Engineer (at Globex Automation)", "..., working for Globex Automation", "employed by", "through", "via", "on contract to", "It was Globex Automation where I was ..." and "My Globex Automation years as ...". A date beside your only employer, as in "I worked at Larkmoor from 2008", has to be that employer's.
+- A fact-bank line with a note in brackets that gives a year but no place, employer or word that lowers the title approves nothing: "VP of Engineering (turned down, 2021)", "(promotion denied, 2025)", "(goal, 2027)", "(in progress)".
