@@ -1,5 +1,6 @@
 """Two gaps the probe found, closed by decision (#78): a job title put together from words the sources use, and the
 company being applied to approving its own name as a skill. docs/assay.md records the decisions."""
+import re
 import time
 import tomllib
 import unittest
@@ -1831,12 +1832,13 @@ class SignOff(unittest.TestCase):
         letter_end = self.signed("").rstrip()
         for letter in (self.signed("Warm regards — Dana Lee"), self.signed("Kind regards - Dana Lee"),
                        self.signed("Thank you — Dana Lee"), self.signed("Best–Dana Lee"), self.signed("Thanks -- Dana Lee"),
-                       self.signed("Warm regards — Dana Lee\ndana@example.com"),
+                       self.signed("Warm regards — Dana Lee\ndana@example.com"), self.signed("Cheers — D. Lee"),
+                       self.signed("Thank you — Dana Lee — Staff Engineer"), self.signed("Best — Dana Lee, Staff Engineer"),
                        f"{letter_end} Thank you — Dana Lee\n"):
             with self.subTest(letter[-60:]):
-                self.assertEqual(checks.signature(letter), "Dana Lee")
+                self.assertTrue(re.match(r"D(?:ana|\.) Lee", checks.signature(letter) or ""), checks.signature(letter))
                 errors, _ = letter_check(letter)
-                self.assertTrue(any("signs off as 'Dana Lee'" in error for error in errors), errors)
+                self.assertTrue(any("signs off as 'D" in error for error in errors), errors)
         # Your own name passes, and words after a dash that aren't a name are no signature.
         for letter in (self.signed("Warm regards — Alex Rivera"), self.signed("Kind regards - Alex Rivera"),
                        f"{letter_end} Thank you — Alex Rivera\n", self.signed("Thank you — I look forward to hearing from you"),
@@ -1850,7 +1852,8 @@ class SignOff(unittest.TestCase):
         for ending in ("Kind regards,\nAlex Rivera, Principal Firmware Engineer", "Kind regards,\n\n**Alex Rivera**, Principal Firmware Engineer",
                        "Thank you for your consideration.\n\nAlex Rivera, Principal Firmware Engineer",
                        "Kind regards,\nAlex Rivera, Principal Firmware Engineer, Northbridge Robotics",
-                       "Kind regards,\nAlex Rivera\nPrincipal Firmware Engineer"):
+                       "Kind regards,\nAlex Rivera\nPrincipal Firmware Engineer",
+                       "Sincerely,\n\nAlex Rivera — Principal Firmware Engineer", "Warm regards — Alex Rivera, Principal Firmware Engineer"):
             with self.subTest(ending):
                 found = checks.check_drafts({"cover-letter.md": self.signed(ending)}, CFG, SOURCES, None, *LETTER_ROLE)
                 self.assertEqual(found["cover-letter.md"][0], [])

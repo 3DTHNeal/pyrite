@@ -4233,7 +4233,7 @@ def _dashed_signature(sentence: str) -> str | None:
     if (not SIGN_OFF.match(head) or len(head.split()) > SIGN_OFF_WORDS or not name or len(name.split()) > SIGN_OFF_WORDS
             or re.search(r"[@|·]", name)):
         return None
-    return name if _signs_like_name(name.rstrip("."), True) else None
+    return name if _signs_like_name(NAME_END.split(name)[0].strip().rstrip("."), True) else None
 
 
 def signature(text: str) -> str | None:
@@ -4247,7 +4247,7 @@ def signature(text: str) -> str | None:
     known = at is not None
     # A dash after the sign-off on its own line, or in the last sentence of the letter's last line (#468).
     last = next((row for row in reversed(lines) if row), "")
-    for sentence in (re.split(r"(?<=[.!?])\s+", last)[-1], lines[at] if known else ""):
+    for sentence in (last, re.split(r"(?<=[.!?])\s+", last)[-1], lines[at] if known else ""):
         dashed = _dashed_signature(sentence) if sentence else None
         if dashed:
             return dashed
@@ -4265,8 +4265,14 @@ def signature(text: str) -> str | None:
     return signed
 
 
+# Where a name ends and what follows it begins: a comma, or a dash with a space before it or no hyphen, so the hyphen of
+# "Okafor-Reyes" is part of the name.
+NAME_END = re.compile(r",|\s+-{1,2}\s|\s*[—–]")
+
+
 def _name_words(text: str) -> list[str]:
-    words = [word.strip(".") for word in " ".join(matchable(text).split()).casefold().split(",")[0].split()]
+    # A title after the name, set off by a comma or a dash, as in "Alex Rivera — Principal Firmware Engineer" (#468).
+    words = [word.strip(".") for word in NAME_END.split(" ".join(matchable(text).split()).casefold())[0].split()]
     words = [word for word in words if word]
     while len(words) > 1 and words[-1] in NAME_SUFFIXES:
         words.pop()
@@ -5839,8 +5845,8 @@ def prose_role_errors(text: str, cfg: dict[str, Any], heading_source: str | None
 
 
 def _own_name_aside(text: str, cfg: dict[str, Any]) -> str:
-    """The text with your own name blanked where it starts a line before a comma, as under a sign-off in "Alex Rivera,
-    Principal Firmware Engineer", so it isn't read as the employer of the title after it (#468). The title, and an
+    """The text with your own name blanked where it starts a line before a comma or a dash, as under a sign-off in "Alex
+    Rivera, Principal Firmware Engineer", so it isn't read as the employer of the title after it (#468). The title, and an
     employer after it, are read as before."""
     name = str((cfg.get("candidate") or {}).get("name") or "")
     if not name.strip():
@@ -5849,7 +5855,7 @@ def _own_name_aside(text: str, cfg: dict[str, Any]) -> str:
     def aside(found: re.Match[str]) -> str:
         return found[1] + " " * len(found[2]) if signs_as(found[2].strip("*_ "), name) else found[0]
 
-    return re.sub(r"^([ \t>*_]*)([^,\n]{1,80}?)(?=,)", aside, text, flags=re.M)
+    return re.sub(r"^([ \t>*_]*)([^,—–\n]{1,80}?)(?=,|\s+-{1,2}\s|\s*[—–])", aside, text, flags=re.M)
 
 
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
