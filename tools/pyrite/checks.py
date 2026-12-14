@@ -1589,6 +1589,20 @@ def _verb_like(word: str) -> bool:
     return len(word) > 4 and word.endswith("ed") and word not in ED_WORDS
 
 
+def _thing_follows(following: list[str]) -> bool:
+    """Whether the words after a role noun make it name a kind of thing, as COMPOUND_FOLLOWERS do: "developer tools",
+    "the Battery Manager module". "Job" does only before another noun, so "the Test Engineering Manager job went to me"
+    and "took the Test Engineering Manager job." name the title, while "a Data Engineer job posting" doesn't (adv-next)."""
+    if not following or _bare(following[0]) not in COMPOUND_FOLLOWERS:
+        return False
+    if _bare(following[0]) != "job":
+        return True
+    if _ends_phrase(following[0]) or len(following) == 1:
+        return False
+    word = _bare(following[1])
+    return not (word in TITLE_STOPS or _verb_like(word) or word in IRREGULAR_VERBS)
+
+
 # Verbs that make a clause of their own, said of whoever comes before them.
 FINITE_VERBS = {
     "was", "were", "is", "are", "am", "be", "been", "has", "have", "had", "did", "does", "do", "will", "would", "can",
@@ -1910,7 +1924,7 @@ def _word_titles(words: _Words, covered: set[int]) -> Iterator[tuple[list[str], 
             continue  # "senior nurse" of "the senior nurse practitioner": the title the next word heads (#403).
         if end - begin == 1 and not _single_title(raw, i):
             continue
-        if (not _ends_phrase(raw[end - 1]) and end < count and _bare(raw[end]) in COMPOUND_FOLLOWERS
+        if (not _ends_phrase(raw[end - 1]) and end < count and _thing_follows(raw[end:end + 2])
                 and not _bare(raw[end - 1]).endswith("'s")):
             continue  # "developer tools", "Battery Manager module"
         if (not _ends_phrase(raw[end - 1]) and end + 1 < count and not _ends_phrase(raw[end])
@@ -2032,8 +2046,7 @@ def _spans(words: _Words) -> list[Span]:
             continue
         title = parts[:size]
         end = title[-1][1] + len(title[-1][0])
-        if (_bare(text[end:end + 40].split()[0] if text[end:end + 40].split() else "") in COMPOUND_FOLLOWERS
-                and not _bare(title[-1][0]).endswith("'s")):
+        if _thing_follows(text[end:end + 40].split()[:2]) and not _bare(title[-1][0]).endswith("'s"):
             continue  # "the Battery Manager module"
         keys = [_title_word(word) for word, _ in title]
         written = [word for word, _ in title]  # once, not once a word: a run of thousands of capitals (#432)
@@ -2065,7 +2078,7 @@ def _spans(words: _Words) -> list[Span]:
         title = pieces[:noun + 1 + _level_after([word for word, _ in pieces], noun)]
         end = title[-1][1] + len(re.sub(r"[^\w'’+]+$", "", title[-1][0]))
         following = text[end:end + 40].split()
-        if (following and not _ends_phrase(title[-1][0]) and _bare(following[0]) in COMPOUND_FOLLOWERS
+        if (following and not _ends_phrase(title[-1][0]) and _thing_follows(following[:2])
                 and not _bare(title[-1][0]).endswith("'s")):
             continue
         add([word for word, _ in title], title[0][1], end, noun)
@@ -2197,7 +2210,7 @@ def _taken_over(after: str) -> bool:
     while words and (words[0] in PLURAL_ADVERBS or _adverb(words[0])):
         words.pop(0)
     return bool(words) and words[0] in LEFT_VERBS and (_took_over(after, _left(words)) or bool(TOOK_TEAM.search(
-        re.split(r"[.!?;]", after, maxsplit=1)[0])))
+        re.split(r"[.!?]", after, maxsplit=1)[0])))
 
 
 # A name set off by commas right after a title: "the ward manager, Ana Price, left" (#454).
@@ -2230,13 +2243,15 @@ def _took_over(rest: str, left: bool = False) -> bool:
     was named her successor", "I was given the role", "I won the job", "the role became mine", "the board gave me the
     job", not "I led 3 robot launches", "I took over the hiring plan" or "I was promoted to Principal Firmware Engineer"
     (#424, #454). `left` says its holder left it for good, and then "I was promoted", "I was promoted into it", "I held it
-    until 2023" and "I was it" take it over too."""
-    sentence = re.split(r"[.!?;]", rest, maxsplit=1)[0]
+    until 2023", "I was it", "I became the new one" and "the board picked me" take it over too. A semicolon doesn't end
+    what's read: "left; I was her successor" (adv-next)."""
+    sentence = re.split(r"[.!?]", rest, maxsplit=1)[0]
     if ROLE_TO_ME.search(sentence) or re.search(r"\bI(?:'m|\s+am|\s+was|\s+became|\s+had\s+become)\s+(?:\w+\s+)?(?:her|his|"
                                                 r"their|the|its)\s+(?:successor|replacement)\b", sentence, re.I):
         return True  # "the role fell to me", "the role became mine", "the board gave me the job", "I was her successor"
-    if left and re.search(r"\bI\s+(?:was|became|had\s+become)\s+it\s*$", sentence, re.I):
-        return True  # "When Dana Lee, the VP of Engineering, left, I was it"
+    if left and (re.search(r"\bI\s+(?:was|became|had\s+become)\s+(?:it|the\s+new\s+one)\s*$", sentence, re.I)
+                 or PICKED_ME.search(sentence)):
+        return True  # "When Dana Lee, the VP of Engineering, left, I was it", "..., the board picked me"
     tokens = sentence.split()
     words = [_bare(token) for token in tokens]
     for k, word in enumerate(words):
@@ -2287,6 +2302,12 @@ ROLE_TO_ME = re.compile(
     rf"|\b(?:gave|give|handed|hand|offered|awarded|granted|passed)\s+me\s+(?:the|her|his|their|that)\s+{_ROLE_NOUN}\b"
     rf"(?!\s+(?:of|as)\b)|\b(?:gave|handed|offered|awarded|passed)\s+(?:the|her|his|their|that)\s+{_ROLE_NOUN}\s+(?:on\s+)?to\s+me\b",
     re.I)
+# Whoever chose the candidate once a title's holder left, with nothing after it but whose place it was: "When the VP
+# left, the board picked me", "..., they chose me to replace her", not "..., the board picked me to lead the review"
+# (adv-next).
+PICKED_ME = re.compile(r"\b(?:picked|chose|named|appointed|selected|tapped|promoted|elected)\s+me\b(?=\s*(?:$|[,;:)\]—–]|"
+                       r"\s+(?:as\s+(?:her|his|their)\s+(?:successor|replacement)|to\s+(?:replace|succeed)\s+(?:her|him|"
+                       r"them)|in\s+(?:her|his|their)\s+(?:place|stead)|instead)\b))", re.I)
 # Words for how long a role was held, after it: "held it until 2023", "promoted in 2021" (#454).
 HELD_WHEN = {"until", "till", "through", "in", "since", "from", "for", "to", "years", "year", "months", "month", "later",
              "soon", "after", "that", "then", "spring", "summer", "autumn", "fall", "winter", "early", "late", "mid"}
@@ -2960,7 +2981,7 @@ _FRAME_WORDS = DESCRIPTORS | {"first", "only", "sole", "new", "founding", "actin
                               "de", "facto", "own", "lead", "senior", "junior", "deputy", "last", "next", "both", "all",
                               "practising", "practicing", "retired", "qualified", "working"}
 _GAP = (r"(?:\s+(?!(?:hardly|barely|scarcely|nearly|almost|supposedly|allegedly|only)\b)(?:\w+ly|always|once|ever|still|"
-        r"again|twice|also))?(?:\s+(?:one\s+of|among|amongst))?(?:\s+(?:a|an|the|this|that|its|their|his|her|our|your|my|\d+|two|three|"
+        r"again|twice|also|already))?(?:\s+(?:one\s+of|among|amongst))?(?:\s+(?:a|an|the|this|that|its|their|his|her|our|your|my|\d+|two|three|"
         r"four|five|six|seven|eight|nine|ten))?(?:(?:\s+[\w&-]+){1,3}?(?:['’]s|s['’]))?"
         rf"(?:\s+(?:\w+ly|{'|'.join(sorted(_FRAME_WORDS))}))*\s+")
 # The candidate as the subject, and the words that may stand between it and the verb: "I have also been", "we were".
@@ -3475,6 +3496,49 @@ def _who_reading(before: str, after: str, answer: str, own: frozenset[str]) -> s
     return OTHERS_TITLE if _verb_follows(after) else UNSURE
 
 
+# Where a later clause of a title's sentence opens: a comma, a semicolon, a colon, a dash, or "and", "but" or "so".
+_LATER_CLAUSE = r"(?:[,;:—–]|\s-{1,2}\s|\s+(?=(?:and|but|so)\s))\s*(?:(?:and|but|so|then|later)\s+)?"
+_ROLE_POINTED = r"(?:that|this|the\s+same)\s+(?:very\s+)?(?:same\s+)?(?:title|role|position|job|post|rank|seat|chair)\b"
+# A later clause of a title's sentence that says plainly the candidate held it: "The VP of Engineering approved the
+# plan; I held that title", "..., and that title was mine", "...; it was me", "..., and that person was me" (adv-next).
+SELF_LATER = re.compile(
+    rf"{_LATER_CLAUSE}(?:(?-i:I|we)(?:\s+(?:also|later|then|once|eventually|soon|briefly|since|still|now|proudly|"
+    r"officially|ultimately|subsequently|too))?(?:\s+(?:have|had)|['’]ve)?(?:\s+(?:also|later|then|once|eventually|soon|"
+    rf"since|still|now))?\s+(?:held|hold|had|have|kept|bore|carried|wore|occupied)\s+{_ROLE_POINTED}(?!\s+(?:of|as|for)\b)"
+    rf"|{_ROLE_POINTED}\s+(?:was|is|became|has\s+been|had\s+been)\s+(?:(?:all|later|also|then|once|briefly)\s+)?"
+    r"(?:mine|my\s+own)\b"
+    r"|(?P<person>it|that|this|(?:that|the)\s+(?:person|one|holder|individual|man|woman))\s+(?:was|is|['’]s|has\s+been|"
+    r"had\s+been)\s+(?:me|myself|yours\s+truly)(?=\s*(?:$|[.,;:!?)\]—–]|\s-|\s+(?:too|then|again|all\s+along)\b)))",
+    re.I)
+# A later clause of its sentence that may say the candidate took it over from its holder, so it isn't plainly theirs
+# but isn't plainly someone else's either: "The VP of Engineering approved the plan; I was her successor", "...; I
+# replaced her" (adv-next).
+TAKEN_LATER = re.compile(
+    rf"{_LATER_CLAUSE}(?-i:I)(?:['’]m|['’]ve\s+been|\s+(?:(?!never\b|not\b)\w+\s+)?(?:am|was|became|had\s+become|"
+    r"have\s+been))\s+(?:(?:named|made|appointed|chosen|picked|tapped|formally|officially)\s+)?(?:her|his|their|its)\s+"
+    r"(?:(?:eventual|direct|immediate|permanent)\s+)?(?:successor|replacement)\b"
+    r"|(?-i:I)\s+(?:(?!never\b|not\b)\w+\s+)?(?:succeeded|replaced|relieved)\s+(?:her|him|them)\b(?!\s+(?:with|as)\b)", re.I)
+# Words after a title that give its job to the candidate: "The VP of Engineering job went to me" (adv-next).
+JOB_TO_ME = re.compile(r"\s+(?:role|job|post|position|title|seat)\s+(?:(?:went|fell|passed|was\s+(?:given|handed|awarded|"
+                       r"passed))\s+(?:on\s+)?to\s+me|(?:became|was|is)\s+(?:all\s+)?mine)\b", re.I)
+# Someone besides a title's holder whom a later "it was me" may point back to: "The VP asked for a volunteer; it was
+# me", "The VP asked who had shipped it; it was me" (adv-next).
+OTHER_ANTECEDENTS = {"someone", "somebody", "anyone", "anybody", "everyone", "whoever", "who", "whom", "one", "volunteer",
+                     "candidate", "winner", "pick", "choice", "nominee", "owner", "author", "her", "him", "them", "you",
+                     "us", "she", "he", "they"}
+
+
+def _someone_between(words: str, person: bool) -> bool:
+    """Whether the words between a title and a later clause that points back to it name another title, which "that
+    title" may as well point to, or, for a `person` pointed to by "it was me", anyone else that may be: "The VP and the
+    CTO approved; I held that title", "The VP asked for a volunteer; it was me" (adv-next)."""
+    for token in words.split():
+        word = _bare(token)
+        if _role_word(token) or (person and (word in OTHER_ANTECEDENTS or word.removesuffix("s") in PERSON_NOUNS)):
+            return True
+    return False
+
+
 def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
              own: frozenset[str] = frozenset()) -> str:
     """CLAIMED, OTHERS_TITLE or UNSURE for the title at text[start:end], in the sentence at text[low:high], as the
@@ -3575,8 +3639,15 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
     who = _who_reading(before, after, text[high:high + FRAME_CHARS] if question else "", own)
     if who == CLAIMED:
         return CLAIMED  # "I am an engineer who was ...", "Alex Rivera, who was ...", "Who was the VP? Me.".
-    if _taken_over(after) or _taken_over(re.sub(r"^\s*[,)—–]\s*", " ", after)) or _bare(phrase.split()[0]) in PEERS:
-        return UNSURE  # "When the VP left, I took the role", "my peer directors".
+    if JOB_TO_ME.match(after):
+        return CLAIMED  # "The VP of Engineering job went to me" (adv-next).
+    later = SELF_LATER.search(after)
+    if later:
+        # "...; I held that title", "...; it was me", unless it may point to someone or something else (adv-next).
+        return UNSURE if _someone_between(after[:later.start()], later.group("person") is not None) else CLAIMED
+    if (_taken_over(after) or _taken_over(re.sub(r"^\s*[,)—–]\s*", " ", after)) or TAKEN_LATER.search(after)
+            or _bare(phrase.split()[0]) in PEERS):
+        return UNSURE  # "When the VP left, I took the role", "...; I was her successor", "my peer directors".
     if RECRUITED_FOR.search(before) and ROLE_NOUN_AFTER.match(after):
         return OTHERS_TITLE
     person = _set_off_before().search(before)
@@ -4802,6 +4873,21 @@ EMPLOYER_WAS = re.compile(rf"\b(?i:my)\s+(?:[\w-]+\s+)?(?i:employer|company)\s+(
 TITLE_VIA = re.compile(rf"\s*(?:\(\s*(?i:at|with|for)\s+|,\s*(?i:working|employed|contracted|which\s+was|that\s+was)\s+"
                        rf"(?i:at|for|by|with)\s+|\s+(?i:through|via|on\s+contract\s+to|contracted\s+to)\s+)(?:the\s+)?"
                        rf"({_EMPLOYER_NAME}){_NAME_END}")
+# Or in the clause after the title as the years spent there: "... in my Globex Automation days" (adv-next).
+MY_DAYS_AT = re.compile(rf"\b(?i:in|during|from|over|through|throughout)\s+(?i:my|our)\s+({_EMPLOYER_NAME})\s+"
+                        r"(?i:years|days|time|stint|tenure|era)\b")
+# Or in the clause or sentence right after the title's, pointing back to it: "I was Principal Firmware Engineer. That
+# was at Globex Automation.", "...; this was at Globex Automation" (adv-next).
+THAT_WAS_AT = re.compile(rf"[^.;!?]{{0,{AFTER_CHARS}}}?[.;!?][\"'”’)]*\s+(?i:that|this|it)\s+(?i:was|is)\s+"
+                         rf"(?:(?i:all|also|still)\s+)?(?i:at|with|for)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
+# Or the company applied to, unnamed, as the reader's in the title's clause: "I work for you as ...", "... on your
+# team", "you hired me as" (adv-next).
+YOURS = re.compile(
+    r"\b(?:for|under)\s+you\b(?!\s+(?:to|and)\b)|\breported\s+(?:directly\s+)?to\s+you\b"
+    r"|\b(?:on|in|within|at|for|with|into|joined)\s+(?:(?:one|some|each|all|two|three|several|many)\s+of\s+)?your\s+"
+    r"(?:[\w-]+\s+)?(?:team|teams|company|firm|organi[sz]ation|group|department|lab|trust|hospital|practice|wards?|sites?|"
+    r"offices?|plants?|clinics?|business|divisions?|units?|staff|ranks|payroll|crew|squad)\b"
+    r"|\byou\s+(?:(?-i:[a-z]+)\s+){0,2}?(?:hired|employed|recruited|promoted|appointed|onboarded|retained)\s+me\b", re.I)
 # Or after "in", which may as well name a place, so only warned about (#456).
 TITLE_IN = re.compile(rf"\s+(?i:in)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
 # Or in lowercase opening a sentence before a clause of yours: "At globex automation, I was ..." (#425). "At first, I
@@ -5168,6 +5254,22 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
         later = LATER_AT.search(clause)
         add(later if not (cut and later and later.end(1) == len(clause)) else None, start, "at", end)
         add(EMPLOYER_TEAM.search(clause), start, ",", end)
+        add(MY_DAYS_AT.search(clause), start, "by", end)
+        pointed = THAT_WAS_AT.match(text, end)
+        if pointed:
+            add(pointed, start, pointed.group(0)[:pointed.start(1) - pointed.start()].split()[-1].lower())
+        # The reader's company as the employer, unnamed: "I'm one of your firmware engineers" (adv-next). Only a title
+        # the line plainly claims, since a letter says what it would do as one: "As one of your engineers, I would".
+        if _sure and applied is not None and not recorded(company.strip()):
+            opening = max(text.rfind(". ", reach, start), text.rfind("; ", reach, start), reach)
+            yours = (YOUR_TITLE.search(text, max(opening, start - 40), start) or YOURS.search(text, opening, start)
+                     or OF_YOURS.match(text, end))
+            yours_after = YOURS.search(clause) if yours is None else None
+            closing = re.search(r"[.!?;](?:\s|$)", text[end:end + AFTER_CHARS])
+            wished = WISHED_CLAUSE.search(text, opening, end + (closing.start() if closing else AFTER_CHARS))
+            if (yours or yours_after) and not wished:
+                at = yours.start() if yours else end + yours_after.start() if yours_after else end
+                mentions.append((at, at + 1, company.strip(), "applied", start))
     for at, written, introducer, follows in loose:
         # A name doesn't run across sentences: "at Acme Robotics. In 2015" names Acme Robotics, and "in 2012. They hired
         # me" names no one.

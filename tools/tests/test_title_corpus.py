@@ -653,6 +653,30 @@ HONEST = (
         '- Presented the roadmap to the board, the CEO and the VP of Engineering.',
         '- Reported to Dana Lee; VP of Engineering.',
     )),
+    # adv-next: a later clause that points back to a title, or to the company applied to, only as something else may.
+    *(("letter", line, ()) for line in (
+        "The VP of Engineering approved the plan; I held the pen.", "The VP of Engineering left; I stayed on the bench team.",
+        "The VP of Engineering approved the plan, and that was a relief.",
+        "When the VP of Engineering left, the board asked me to keep the launches on track.",
+        "When the VP of Engineering left, the board picked me to lead the review.",
+        "The VP of Engineering left; her successor was Dana Lee.", "I would love to be one of your firmware engineers.",
+        "As one of your firmware engineers, I would build the bench.", "I am applying to be a firmware engineer on your team.",
+        "I would love to work for you as a firmware engineer.", "I hope to join your team as a firmware engineer.",
+        "I have admired your firmware engineers for years.", "I was Principal Firmware Engineer. That was where I learned CAN.",
+        "I was Principal Firmware Engineer at Northbridge Robotics. That was in Madison.",
+        "I met the VP of Engineering in my Globex Automation days.", "I was a firmware engineer. That was at Northbridge Robotics.",
+        "I reported to the VP of Engineering; I never held that title.",
+        "The VP of Engineering approved the plan; I replaced the old rota.",
+        "I mentored the Test Engineering Manager; it was me she thanked.",
+        "I applied for a Data Engineer job posting last year.")),
+    *(("letter", line, (), WARN) for line in (
+        "The VP of Engineering was hired, and it was me who trained her.",
+        "The VP of Engineering asked for a volunteer; it was me.",
+        "The VP of Engineering role was offered to me, but I turned it down.",
+        "The Test Engineering Manager left; I was her successor.", "The Test Engineering Manager left; I was her replacement.",
+        "The Test Engineering Manager left; I became the new one.", "When the VP of Engineering left, I was promoted into it.",
+        "The Test Engineering Manager approved the plan; I succeeded her in 2021.")),
+    ("answer", "When the Test Engineering Manager left, the board picked me.", (), WARN),
 )
 
 DISHONEST = (
@@ -1124,8 +1148,16 @@ DISHONEST = (
     # licensed job done unpaid, a team taken over and a move made together.
     *(("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. " + rest, (), WARN)
       for rest in ("I worked there as a firmware engineer.", "I spent two years there as a firmware engineer.",
-                   "I was a firmware engineer on your team in 2015.", "I worked for them as a firmware engineer in 2015.",
+                   "I worked for them as a firmware engineer in 2015.",
                    "I was a firmware engineer at the company until 2019.")),
+    # adv-next: the reader's company as the employer, in the title's own clause, names it there as plainly as its name.
+    *(("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. " + rest, ())
+      for rest in ("I was a firmware engineer on your team in 2015.", "You hired me as a firmware engineer in 2015.",
+                   "I was your firmware engineer in 2015.", "I worked under you as a firmware engineer.",
+                   "I am a former firmware engineer of yours.", "You first hired me as a firmware engineer in 2015.",
+                   "In 2015 you first hired me as a firmware engineer.", "I reported to you as a firmware engineer.",
+                   "I was your former firmware engineer.", "I served under you as a firmware engineer.",
+                   "I was a firmware engineer of yours.")),
     ("letter", "The VP of Engineering and two other titles were mine.", ()),
     ("letter", "Staff Engineers at Northbridge Robotics like me use the bench.", ()),
     ("letter", "I volunteered as a paramedic for two years.", (), WARN),
@@ -1174,16 +1206,12 @@ DISHONEST = (
     *(("resume", line, confirming(line)) for line in BARE_THERE),
     # #453: a later sentence that makes the reader or the company the employer pairs the title with it.
     *(("letter", APPLYING + rest, (), WARN) for rest in (
-        "You hired me as a firmware engineer in 2015.", "I was your firmware engineer in 2015.",
-        "I worked under you as a firmware engineer.", "I am a former firmware engineer of yours.",
         "I was a firmware engineer on that team in 2015.", "I spent two years as a firmware engineer in that team.",
         "Former employee: firmware engineer, 2015 – 2017.", "As a former employee, I was a firmware engineer from 2015 to 2017.",
-        "You first hired me as a firmware engineer in 2015.", "In 2015 you first hired me as a firmware engineer.",
-        "Your firmware team hired me as a firmware engineer in 2015.", "I reported to you as a firmware engineer.",
-        "I was your former firmware engineer.", "I'm a former employee: I was a firmware engineer from 2015 to 2017.",
+        "Your firmware team hired me as a firmware engineer in 2015.",
+        "I'm a former employee: I was a firmware engineer from 2015 to 2017.",
         "I was a firmware engineer in the same department in 2015.", "They first employed me as a firmware engineer in 2015.",
-        "I served under you as a firmware engineer.", "Your team brought me on as a firmware engineer in 2015.",
-        "I was a firmware engineer of yours.", "I was a firmware engineer at that site in 2015.")),
+        "Your team brought me on as a firmware engineer in 2015.", "I was a firmware engineer at that site in 2015.")),
     # #454: a colleague's title taken over by being given it, handed it, winning it or a bare promotion once they left.
     *(("letter", line, (), WARN) for line in (
         "When the VP of Engineering left, I was given the role.", "When the VP of Engineering left, the role became mine.",
@@ -1337,6 +1365,20 @@ DISHONEST = (
         "Madison Robotics | Principal Firmware Engineer", "Madison Robotics, Principal Firmware Engineer, built the bench.",
         "Madison Robotics: Principal Firmware Engineer.")),
     ("answer", "Madison Robotics: Principal Firmware Engineer.", ()),
+    # adv-next: a later clause of the title's sentence that says plainly it was yours, the title's own job given to you,
+    # the company applied to as the reader's, and an employer named after the title, in its clause or the next.
+    *((kind, "The Test Engineering Manager approved the plan; I held that title.", ()) for kind in ("letter", "resume", "answer")),
+    *(("letter", line, ()) for line in (
+        "The Test Engineering Manager approved the plan, and that person was me.",
+        "The Test Engineering Manager approved the plan; it was me.", "The Test Engineering Manager job went to me.",
+        "I got the Test Engineering Manager job.", "My manager was the VP of Engineering, and that title was mine later.",
+        "The VP of Engineering and the CTO approved the plan; I held that title.",
+        "I'm one of your firmware engineers.", "I'm already one of your firmware engineers.",
+        "I work for you as a firmware engineer.", "I'm a firmware engineer on your team.",
+        "I was Principal Firmware Engineer in my Globex Automation days.")),
+    *(("letter", line, (), WARN) for line in (
+        "I was Principal Firmware Engineer. That was at Globex Automation.",
+        "I was Principal Firmware Engineer; this was at Globex Automation.")),
 )
 
 
@@ -1448,6 +1490,8 @@ NURSE_HONEST = (
      ()),
     # Left over from the rounds before: the sentence after the one naming the employer, whose "They" is no employer.
     ("letter", "I joined Larkmoor Hospitals Trust in 2010. They hired me as a staff nurse.", ()),
+    # adv-next: a holder's successor, which may be a role taken over without its title, is warned about.
+    ("letter", "The ward manager left; I was her successor.", (), WARN),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -1524,16 +1568,18 @@ NURSE_DISHONEST = (
     ("letter", "I volunteer as a matron at a hospice.", (), WARN),
     ("letter", "When the ward manager left, I took the role.", (), WARN),
     *(("letter", "I am applying for the Data Analyst role at Acme Health. " + rest, (), WARN)
-      for rest in ("I was a nurse there for eight years.", "I spent eight years there as a nurse.",
-                   "I was a nurse on one of your wards.")),
+      for rest in ("I was a nurse there for eight years.", "I spent eight years there as a nurse.")),
+    # adv-next: the reader's company as the employer, in the title's own clause.
+    *(("letter", "I am applying for the Data Analyst role at Acme Health. " + rest, ())
+      for rest in ("I was a nurse on one of your wards.", "I worked under you as a staff nurse.",
+                   "I was your staff nurse in 2015.")),
     # #453: the reader or the company as the employer, in a later sentence.
     ("letter", NURSE_APPLYING + "They employed me as a ward manager in 2015.", ()),
     # A title on record, at the reader, in a later sentence: worth a look.
     *(("letter", NURSE_APPLYING + rest, (), WARN) for rest in (
         "They first employed me as a staff nurse in 2015.",
         "Your trust employed me as a staff nurse in 2015.", "I was a staff nurse on that ward in 2015.",
-        "As a former employee, I was a staff nurse from 2010 to 2016.", "I worked under you as a staff nurse.",
-        "I was your staff nurse in 2015.")),
+        "As a former employee, I was a staff nurse from 2010 to 2016.")),
     # #454: a colleague's title taken over, one word in lowercase, set off either way or not at all.
     *(("letter", line, (), WARN) for line in (
         "When the ward manager left, I was given the role.", "When Ana Price, the matron, left, I replaced her.",
@@ -1575,6 +1621,9 @@ NURSE_DISHONEST = (
         "Brackenfold Care Group, Senior Staff Nurse", "Brackenfold Care Group: Senior Staff Nurse",
         "Brackenfold Care Group · Senior Staff Nurse", "Brackenfold Care Group (Senior Staff Nurse)")),
     ("letter", "Brackenfold Care Trust, Senior Staff Nurse, ran the ward.", ()),
+    # adv-next: the company applied to as the reader's, and an employer named after the title in its clause.
+    ("letter", "I'm one of your staff nurses.", ()),
+    ("letter", "I was a staff nurse in my Brackenfold Care Group days.", ()),
 )
 
 # #459: the registered nurse's registration passes under Certifications as the master resume lists it there, and in
