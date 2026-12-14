@@ -1344,7 +1344,10 @@ TITLE_PARTICIPLES = {"acting", "managing", "founding", "consulting", "visiting",
                      "distinguished", "embedded", "certified", "licensed", "registered", "chartered", "qualified",
                      "accredited", "engineering", "marketing", "accounting", "training", "testing", "staffing",
                      "programming", "computing", "networking", "manufacturing", "planning", "sourcing", "advanced",
-                     "applied", "integrated", "automated", "distributed", "assisted", "employed"}
+                     "applied", "integrated", "automated", "distributed", "assisted", "employed",
+                     # "the billing operations manager" (#418).
+                     "billing", "purchasing", "invoicing", "pricing", "publishing", "advertising", "banking", "lending",
+                     "underwriting", "fundraising", "ticketing", "catering", "housekeeping", "nursing"}
 # Words that describe whoever holds a title without being part of it: "Seasoned firmware director" is a firmware
 # director.
 DESCRIPTORS = {"experienced", "seasoned", "accomplished", "versatile", "veteran", "skilled", "dedicated", "proven",
@@ -2016,21 +2019,32 @@ def _others(before: list[str], after: str = "", plural: bool = False, possessive
     rest = words[:-1] if determiner else list(words)
     # In a list, a title is read as the list's first item is: "hired a lead, a designer and a director", "worked with
     # the firmware and test engineers".
-    k, listed = len(rest), False
+    k, listed, clause = len(rest), False, False
     while k and (rest[k - 1] in DETERMINERS or rest[k - 1] in ("and", "or", "&") or _describes(rest[k - 1])
                  or _counts(rest[k - 1])):
         listed = listed or rest[k - 1] in ("and", "or", "&") or tokens[k - 1].endswith(",")
+        clause = clause or (rest[k - 1] == "and" and k > 1 and tokens[k - 2].endswith(","))
         k -= 1
+    if clause and determiner and not role:
+        # "..., and the billing operations manager and I wrote the checks": "and" after a comma opening a clause of its
+        # own, which the title opens. "..., and the VP of Engineering was me" says it's the candidate's (#418).
+        if _does_something(after, own, plural) and not _taken_over(after):
+            return True
+        if _said_to_be_self(after):
+            return False
     if listed:
         rest = rest[:k]
     opening = list(rest)
-    while opening and (opening[0] in LEAD_ADVERBS or _date_word(opening[0])):
+    while opening and (opening[0] in LEAD_ADVERBS or opening[0] in SUBORDINATORS or _date_word(opening[0])):
         opening.pop(0)
     if not opening:
         # Opening its clause: "The VP of Engineering approved the plan", "Later, the VP of Engineering asked me to lead
-        # ...", "Test engineers ran the bench". Without "the", or with nothing said of it, it's the candidate's: "The VP
-        # of Engineering for 3 robot launches", "Then the VP of Engineering, led ...".
-        return not role and bool(determiner or plural) and _does_something(after, own, plural)
+        # ...", "Test engineers ran the bench", "After the Director of Data Platform left, ...", "The finance analysts and
+        # the billing operations manager use my mart" (#418). Without "the", or with nothing said of it, it's the
+        # candidate's: "The VP of Engineering for 3 robot launches", "Then the VP of Engineering, led ...", and so is one
+        # its holder left that the candidate took: "When the Director of Data Platform left, I took the role" (#418).
+        return (not role and bool(determiner or plural) and _does_something(after, own, plural or listed)
+                and not _taken_over(after))
     prev, earlier = rest[-1], rest[:-1]
     if prev in ("both", "all") and earlier and earlier[-1] in SUBJECT_CUES:
         prev, earlier = earlier[-1], earlier[:-1]  # "Dana Lee and Sam Ortiz were both directors" (#397)
@@ -2063,7 +2077,12 @@ def _others(before: list[str], after: str = "", plural: bool = False, possessive
                 earlier[k - 1] in DETERMINERS | {"to", "and", "or", "&", "then", "later", "of"} | MOVE_PARTICLES
                 or _describes(earlier[k - 1]) or _counts(earlier[k - 1])):
             k -= 1
-        return bool(k) and earlier[k - 1] in TOWARD_OTHERS
+        if bool(k) and earlier[k - 1] in TOWARD_OTHERS:
+            return True
+        # "The robots deliver supplies to nurses and pharmacists": people something goes to, with no move or "from"
+        # before that could make them what the candidate became (#418).
+        return plural and (_others_counted(words) or (not determiner and not any(
+            word in MOVES or word in ("from", "become", "became", "becoming") for word in earlier)))
     if prev == "for":
         # "Built the bench for the VP", but not "stepped in for", "covered for" or "hired for the VP" (#368).
         return not earlier or earlier[-1] not in STAND_IN | MOVES
@@ -2080,6 +2099,26 @@ def _others(before: list[str], after: str = "", plural: bool = False, possessive
                                 and earlier[-1] in ATTRIBUTIONS):
         return bool(determiner) or plural or _named_after(after)
     return plural and _others_counted(words)
+
+
+def _volunteered(before: list[str], phrase: str) -> bool:
+    """Whether a title is what the candidate does unpaid, which no job of theirs is named by: "I volunteer as a tutor",
+    "volunteered as a firefighter". One in capitals or one that leads, "volunteered as Director of Engineering" or "as a
+    treasurer", is a claim all the same (#418)."""
+    words = [_bare(word) for word in before[-3:]]
+    while words and words[-1] in ("a", "an"):
+        words.pop()
+    return (len(words) > 1 and words[-1] == "as" and words[-2] in VOLUNTEERED and phrase.islower()
+            and not any(_title_word(word) in LEADING_ROLES or word in RANKS for word in phrase.split()))
+
+
+VOLUNTEERED = {"volunteer", "volunteers", "volunteered", "volunteering"}
+# Role nouns for a post that leads others, which unpaid work claims as a title does: "volunteered as a director".
+LEADING_ROLES = {"manager", "director", "lead", "head", "officer", "president", "vp", "chief", "founder", "svp", "evp",
+                 "avp", "cto", "ceo", "coo", "cfo", "cio", "ciso", "cpo", "cmo", "cso", "cdo", "cro", "chairman",
+                 "chairwoman", "chairperson", "chair", "dean", "principal", "treasurer", "secretary", "superintendent",
+                 "supervisor", "captain", "sergeant", "lieutenant", "colonel", "admiral", "corporal", "partner",
+                 "proprietor", "trustee", "governor", "matron", "foreman", "registrar", "coordinator", "owner"}
 
 
 def _counts(word: str) -> bool:
@@ -2352,6 +2391,26 @@ def _set_off(tokens: list[str], after: str, own: frozenset[str]) -> bool | None:
     if named:
         return _others(tokens[:start], f" {person}", own=own)
     return _others(tokens[:start + 1], f" {' '.join(tokens[start + 1:k])}", own=own)
+
+
+def _said_to_be_self(after: str) -> bool:
+    """Whether what follows a title says it's the candidate's: "was me", "became my title", "is mine" (#418)."""
+    words = [_bare(word) for word in re.split(r"[.;:!?]", after, maxsplit=1)[0].split()[:4]]
+    return bool(words) and words[0] in COPULAS | SAID_OF_SELF and any(
+        word in SELF_WORDS | {"my", "mine", "our", "ours"} for word in words[1:])
+
+
+def _taken_over(after: str) -> bool:
+    """Whether what follows a title says its holder left it and the candidate took it over: "left, I took the role",
+    "retired in 2021, and I replaced her" (#418)."""
+    words = [_bare(word) for word in after.split()[:3]]
+    while words and (words[0] in PLURAL_ADVERBS or _adverb(words[0])):
+        words.pop(0)
+    return bool(words) and words[0] in LEFT_VERBS and _took_over(after)
+
+
+# Verbs for leaving a role: "When the Director of Data Platform left", "the VP retired" (#418).
+LEFT_VERBS = {"left", "departed", "retired", "resigned", "quit", "stepped", "moved", "went", "exited", "transferred", "was"}
 
 
 def _took_over(rest: str) -> bool:
@@ -2666,12 +2725,20 @@ def _does_something(after: str, own: frozenset[str] = frozenset(), plural: bool 
         # "The VP of Engineering and the Director of Product signed off": what the list did.
         plural = True
         k = 1
-        while k < len(tokens) and k <= 6 and (_bare(tokens[k]) in DETERMINERS | {"of"} or _describes(_bare(tokens[k])))\
-                and _bare(tokens[k]) not in OTHER_VERBS:
+        while k < len(tokens) and k <= 6 and (_bare(tokens[k]) in DETERMINERS | QUANTITIES | {"of"} or _counts(
+                _bare(tokens[k])) or _describes(_bare(tokens[k]))) and _bare(tokens[k]) not in OTHER_VERBS:
             k += 1
             if _role_word(tokens[k - 1]) and not (k < len(tokens) and _role_word(tokens[k])):
                 break  # "Ward managers and matrons check my dashboards": to what the list did (#397).
         tokens = tokens[k:] if k > 1 else tokens
+    if plural and len(tokens) > 2 and _bare(tokens[0]) in PHRASE_OPENERS:
+        # "Clinicians across the trust check my dashboards", "Pharmacists in every hospital check them": past where, to
+        # what they did (#418).
+        k = 1
+        while k < len(tokens) - 1 and (_bare(tokens[k]) in DETERMINERS | QUANTITIES or _counts(_bare(tokens[k]))):
+            k += 1
+        if k + 1 < len(tokens) and not tokens[k].endswith(",") and _plural_verb(tokens[k + 1:]):
+            return True
     if tokens and _bare(tokens[0]) in PHRASE_OPENERS:
         # "The VP of Engineering at the time asked me", "The principal investigator on the grant was Dana Lee": past
         # where and when, to what it did (#397, #403).
@@ -2725,14 +2792,20 @@ def _does_something(after: str, own: frozenset[str] = frozenset(), plural: bool 
         return True
     if plural:
         # "Finance analysts use my dashboards", "ward managers check them every shift", "rely on the mart" (#397).
-        k = 0
-        while k < len(tokens) - 1 and (_bare(tokens[k]) in PLURAL_ADVERBS or _adverb(_bare(tokens[k]))):
-            k += 1
-        verb = _bare(tokens[k])
-        following = _bare(tokens[k + 1]) if k + 1 < len(tokens) else ""
-        return (bool(re.fullmatch(r"[a-z]+(?:n't)?", verb)) and verb not in NOT_PLURAL_VERBS and not _date_word(verb)
-                and not (verb == "like" and following in SELF_WORDS) and not _adverb(verb))
+        return _plural_verb(tokens)
     return False
+
+
+def _plural_verb(tokens: list[str]) -> bool:
+    """Whether these words, after a title that names several people, open with a verb they're the subject of, past a word
+    for how often: "use my dashboards", "also check them", not "across 3 teams" or "like me" (#397)."""
+    k = 0
+    while k < len(tokens) - 1 and (_bare(tokens[k]) in PLURAL_ADVERBS or _adverb(_bare(tokens[k]))):
+        k += 1
+    verb = _bare(tokens[k])
+    following = _bare(tokens[k + 1]) if k + 1 < len(tokens) else ""
+    return (bool(re.fullmatch(r"[a-z]+(?:n't)?", verb)) and verb not in NOT_PLURAL_VERBS and not _date_word(verb)
+            and not (verb == "like" and following in SELF_WORDS) and not _adverb(verb))
 
 
 def _adverb(word: str) -> bool:
@@ -3344,13 +3417,14 @@ def _claims(words: _Words, own: frozenset[str] = frozenset()) -> list[tuple[str,
         after = words.after(end)
         denied = _denied(before, after, phrase)
         among = _among(phrase, before)
-        given = denied or (not among and _others(before, after, plural, phrase.endswith(("'s", "’s", "s'", "s’")), own))
+        given = denied or (not among and (_others(before, after, plural, phrase.endswith(("'s", "’s", "s'", "s’")), own)
+                                          or _volunteered(before, phrase)))
         if (not given and not among and last is not None and last[1] and last[0] <= start
                 and (_joined(words.text[last[0]:start], denied=last[2]) or (
                     # "never a manager, a director or a VP": a list the denial ends with "or" (#419).
                     last[2] and _joined(words.text[last[0]:start]) and re.match(r",?\s+(?:or|nor)\s", after)))
                 and not (after.split()[:1] and _bare(after.split()[0]) in ROLE_WORDS)
-                and not (last[2] and _held_after_all(after))):
+                and not (last[2] and _held_after_all(after)) and not _said_to_be_self(after)):
             given, denied = True, last[2]
         last = (end, given, denied)
         if not given:
@@ -4701,6 +4775,7 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
                                              *(earlier[k] for k in near_earlier.around(start, end, inside=False,
                                                                                        after=False)),
                                              *following.get(start, [])])]
+        near = [m for m in near if not (m[4] == -2 and m[3] == "applied" and _apart(text, m[1], start, end))]
         if not near or not (_held(key, every) or (aim is not None and _held(key, {aim}))):
             continue
         nearest = min(near, key=lambda m: (max(m[0] - end, start - m[1], 0), m[3] != "record"))
@@ -4713,6 +4788,18 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
             return phrase, nearest[2], ", but the company you're applying to"
         return phrase, nearest[2], ""
     return None
+
+
+def _apart(text: str, named: int, start: int, end: int) -> bool:
+    """Whether a title at start..end stands in a later sentence than the company applied to, named before it ending at
+    `named`, or after "; I" or ", and I", with nothing after the title pointing back to it, as "there" does: "I am
+    applying for the Data Analyst role at Acme Health. I spent eight years as a nurse" names no nurse at Acme Health.
+    Another employer named in the sentence before still is: "I worked at Globex Automation. I was a firmware engineer"
+    (#418)."""
+    between = text[named:start]
+    if not re.search(r"[.!?][\"”’)]*\s+(?=[A-Z0-9\"“])|;|,\s+(?:and|but|so)\s+I\b", between):
+        return False
+    return not re.match(r"[^.!?;]*\bthere\b", text[end:end + AFTER_CHARS], re.I)
 
 
 def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: str) -> str | None:

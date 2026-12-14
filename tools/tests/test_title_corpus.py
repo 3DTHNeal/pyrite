@@ -415,6 +415,34 @@ HONEST = (
         "I took the role of Software lead.", "I covered the launches.")),
     ("letter", "I was the engineer who supported the Director of Firmware.", ()),
     ("letter", "The analysts and I, all engineers, wrote the checks.", ()),
+    # #418: a held job after the sentence naming the company applied to; a colleague's title in a clause after ", and",
+    # in a list of people who did something, or after "After", "When" or "Since"; and a volunteer's role.
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I have worked as a firmware "
+               "engineer for nine years.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. Before that I was an "
+               "embedded software engineer.", ()),
+    ("letter", "I'd like to join Acme Robotics. I have worked as a firmware engineer for nine years.", ()),
+    ("letter", "Finance analysts query the billing mart I built every morning, and the billing operations manager and I "
+               "wrote the checks.", ()),
+    ("letter", "The finance analysts and the billing operations manager use my mart every morning.", ()),
+    ("letter", "After the Director of Data Platform left, I kept the migration on schedule.", ()),
+    ("letter", "When the Director of Data Platform left in 2023, I kept the migration on schedule.", ()),
+    ("letter", "Since the billing operations manager signs off each month's invoices, I built the checks.", ()),
+    ("letter", "The CTO and other leaders approved the bench plan.", ()),
+    ("letter", "I worked with the CTO, and the VP of Engineering approved the bench plan.", ()),
+    ("letter", "I volunteer as a tutor for high-school robotics.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics, and I have worked as a "
+               "firmware engineer for nine years.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I have worked as a firmware "
+               "engineer since 2019.", ()),
+    ("letter", "When the VP of Engineering left, I kept the bench running.", ()),
+    ("letter", "The VP of Engineering left in 2021, and I kept the launches on schedule.", ()),
+    ("letter", "I worked with the CTO, and the VP of Engineering was supportive.", ()),
+    ("letter", "I worked with the CTO, the CFO, and the VP of Engineering.", ()),
+    ("letter", "The VP of Engineering and two directors approved the bench plan.", ()),
+    ("letter", "I showed the bench to engineers and managers.", ()),
+    ("letter", "Test engineers across the company use the bench.", ()),
+    ("letter", "I volunteered as a firefighter for two years.", ()),
 )
 
 DISHONEST = (
@@ -865,6 +893,22 @@ DISHONEST = (
     ("letter", "Other directors and I set the plan.", ()),
     ("letter", "Like the other directors, I set the plan.", ()),
     ("letter", "Unlike other directors, I came from firmware.", ()),
+    # #418: an employer named in an earlier sentence still pairs with a title the next one says was held there, and a
+    # colleague's title taken over after they left is the candidate's.
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I was a firmware engineer "
+               "there.", ()),
+    ("letter", "I worked at Globex Automation. I was Senior Firmware Engineer there.", ()),
+    ("letter", "When the Director of Data Platform left, I took the role.", ()),
+    ("letter", "The VP of Engineering left in 2021, and I took the role.", ()),
+    ("letter", "I was the billing operations manager.", ()),
+    ("letter", "I worked at Globex Automation. I was a firmware engineer.", ()),
+    ("letter", "I worked with the CTO, and the VP of Engineering was me.", ()),
+    ("letter", "When the VP of Engineering retired, I replaced her.", ()),
+    ("letter", "The VP of Engineering resigned and I took over.", ()),
+    ("letter", "We went from interns to Staff Engineers in two years.", ()),
+    ("letter", "I volunteered as VP of Engineering at a robotics startup.", ()),
+    ("letter", "I volunteer as a director of a robotics charity.", ()),
+    ("letter", "I volunteer as treasurer of a robotics club.", ()),
     ("letter", "As the engineer who became Director of Firmware, I set the plan.", ()),
     *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", ()) for rest in (
         "I was asked to step into the role.", "I stepped in for her.", "I took over her duties.", "I was named her successor.",
@@ -973,6 +1017,20 @@ NURSE_HONEST = (
     ("letter", "My manager's experience with audits helped me.", ()),
     ("letter", "My daughter is training as a radiographer.", ()),
     ("letter", "I'm a scientist at heart.", ()),
+    # #418: a held job after the sentence naming the company applied to, other people in a list or before a phrase of
+    # where, and a volunteer's role.
+    ("letter", "I am applying for the Data Analyst role at Acme Health. I spent eight years as a nurse on a surgical ward.", ()),
+    ("letter", "I am applying for the Data Analyst role at Acme Health, and I was a nurse on a surgical ward.", ()),
+    ("letter", "I'd like to join Acme Health. I spent eight years as a nurse on a surgical ward.", ()),
+    ("answer", "I'd like to join Acme Health. Before that I was a staff nurse on a surgical ward.", ()),
+    ("letter", "The robots deliver supplies to nurses and pharmacists.", ()),
+    ("letter", "Clinicians across the trust check my dashboards.", ()),
+    ("letter", "Pharmacists in every hospital check my dashboards.", ()),
+    ("letter", "I volunteer as a tutor for a reading charity.", ()),
+    ("letter", "Nurses on every ward use my dashboards.", ()),
+    ("letter", "Doctors across the trust read my reports.", ()),
+    ("letter", "The ward managers and the matron use my dashboards.", ()),
+    ("letter", "When the ward manager left, I kept the rota going.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -1043,6 +1101,9 @@ NURSE_DISHONEST = (
     ("letter", "I spent 2015 as a radiographer.", ()),
     ("letter", "I bring six years' matron experience.", ()),
     ("resume", "- 10 years matron experience on surgical wards.", ()),
+    # #418: a role that leads others, or a job taken over from someone who left, is a claim.
+    ("letter", "I volunteer as a matron at a hospice.", ()),
+    ("letter", "When the ward manager left, I took the role.", ()),
 )
 
 
@@ -1090,6 +1151,10 @@ class Messages(unittest.TestCase):
         self.assertIn("'Senior Principal Firmware Engineer'.", message)
         self.assertIn("'V.P. of Engineering'", self.message("letter", "I was V.P. of Engineering."))
         self.assertIn("'Dir. of Engineering'", self.message("letter", "I was Dir. of Engineering."))
+
+    def test_a_title_after_the_is_quoted_whole(self):
+        # #418: "billing" is part of the title, not a verb.
+        self.assertIn("'billing operations manager'", self.message("letter", "I was the billing operations manager."))
 
     def test_a_title_with_a_rank_left_out_names_the_record_title(self):
         message = self.message("resume", "- Served as VP of Engineering for 3 robot launches.", (DEPUTY,))
