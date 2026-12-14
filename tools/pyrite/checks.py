@@ -869,8 +869,24 @@ ECHOED = re.compile(r"[^.!?\n]{0,80}?(?:[,;:—–]\s*|[.!?]\s+|\s)(?:(?:but|and
                     r"(?:\s+(?:now|too|also|today|already|as\s+well|in\s+(?:practice|fact|effect|all\s+but\s+name)|informally"
                     # Or once: "I'm not X certified, but I was in 2019", "..., but I did before" (#476).
                     r"|unofficially|effectively|once|before|previously|back\s+then|at\s+one\s+point|until\s+recently"
-                    r"|(?:in|until|till|through)\s+(?:19|20)\d\d))?\s*(?:[.!;)]|,(?!\s*(?:however|though|but|on\s+the\s+other|in\s+fact))|$)",
+                    r"|(?:in|until|till|through)\s+(?:19|20)\d\d"
+                    # Or where: "..., but I was at Lakeshore Instruments", "..., but I did in my last role" (adv-takeback).
+                    r"|(?:at|with)\s+(?-i:[A-Z])[\w&'’-]*(?:\s+(?-i:[A-Z])[\w&'’-]*){0,4}"
+                    r"|in\s+(?:my|our|a|the)\s+(?:last|previous|prior|old|former|first|earlier)\s+(?:role|job|position|post"
+                    r"|company|team|employer)"
+                    # Or the first to have it, after a negative on others: "No other engineer held X; I was the first".
+                    r"|(?P<first>the\s+(?:first|only)(?:\s+one)?)))?\s*(?:[.!;)]|,(?!\s*(?:however|though|but|on\s+the\s+other|in\s+fact))|$)",
                     re.I)
+# The words a claim's pattern may stop short of, which say what it is: "certification" after "ISO 26262".
+_CLAIM_HEAD = re.compile(r"(?:[\s-]+[A-Za-z][\w-]*){0,2}")
+
+
+def _claim_phrase(text: str, start: int, end: int) -> str:
+    """The claim at text[start:end] with the words after it that say what it is: "ISO 26262 certification"."""
+    head = _CLAIM_HEAD.match(text, end)
+    return text[start:end] + (head.group(0) if head else "")
+
+
 # A negative that's a lack, which "I don't" takes back: "Others lack X; I don't."
 LACKS = re.compile(r"\b(?:lack(?:s|ed|ing)?|miss(?:es|ed|ing)?|without)\b", re.I)
 # "As", "like" or "than" right before such a first person, which compares: with a lack of your own, "I lack X, as I did
@@ -903,6 +919,11 @@ _KEPT_IT = (r"\s+(?:it|them|one(?!\s+(?:in|for|from|of|on|under|with|at)\s+(?!pr
             r"(?!\s+(?:on\s+(?:my|our|the)\s+(?:list|roadmap|radar|agenda|plan)|in\s+(?:mind|my\s+sights)|planned|scheduled"
             r"|booked|lined\s+up|covered|handled)\b)")
 _TAKING_BACK = r"(?:(?:,\s*|\s+|\(\s*)(?:but|and|yet|while|whereas|though|although)\s+|[;:—–(]\s*|[.!?]\s+)"
+# What leaves one of a denied claim out of the denial: "except", "apart from", "besides" (adv-takeback).
+_EXCEPT = r"(?:,\s*|\s+|\(\s*)(?:except|apart\s+from|besides|other\s+than|aside\s+from|save|but)(?:\s+for)?\s+"
+# Words for a credential, which "the" before points back to a denied one: "..., except the certificate I earned".
+_CREDENTIAL = (r"(?:credentials?|certificates?|certifications?|certs?|exams?|examinations?|qualifications?|licen[cs]es?"
+               r"|accreditations?|standards?)")
 TAKEN_BACK = re.compile(
     # "... certification that I earned", "..., which I have held since 2019", "... that I hold".
     r"(?:\s+(?!(?:in|at|on|from|with|for|of|under|during|across|to|by|about|like)\b)[\w-]+){0,3}?\s*,?\s+(?:that|which)\s+"
@@ -914,8 +935,65 @@ TAKEN_BACK = re.compile(
     # "..., but I do have it in practice", "...; I have used it daily", ". I do hold it informally".
     rf"|[^.!?\n]{{0,80}}?{_TAKING_BACK}(?:(?:now|today|already|still|actually|in\s+practice|in\s+fact|effectively|really)"
     rf"\s*,?\s+)?(?:I|we)(?:\s+|(?=['’])){_KEPT}{_KEPT_IT}"
-    rf"|[^.!?\n]{{0,80}}?\b(?:I|we)\s+(?:do|did|does)\s+{_KEPT_ADVERBS}{_KEPT_NOW}{_KEPT_IT}",
+    rf"|[^.!?\n]{{0,80}}?\b(?:I|we)\s+(?:do|did|does)\s+{_KEPT_ADVERBS}{_KEPT_NOW}{_KEPT_IT}"
+    # "..., except the one I earned in 2019", "..., apart from the one I hold" (adv-takeback).
+    rf"|[^.!?\n]{{0,80}}?{_EXCEPT}(?:the|my|our|that|this)\s+(?:(?:same|very|only|actual)\s+)?(?:ones?|{_CREDENTIAL})\s+"
+    rf"(?:(?:that|which)\s+)?(?:I|we)(?:\s+|(?=['’])){_KEPT}(?!\s+(?:to|no|not|never)\b)",
     re.I)
+# The same without "it", in words of its own: a word for a credential after "the", as in "..., but I passed the exam"
+# or "..., but I hold the credential", or alone, as in "..., but I earned certification in 2019"; a word for having
+# one, as in "..., but I got certified in 2019", "..., but I qualified in 2019" or "...; in practice I am certified";
+# or a word that shares its stem with the claim's, as "certified" does with "certification" (adv-takeback). Only where
+# nothing follows but when or where, or a word that points back at it, as in "..., but I am certified in it", so
+# "..., but I am qualified for the role", "..., but I passed the CAN exam" and "..., but I'm a certified scrum master"
+# say something else, and what you'd like or are working toward, as in "..., but I hope to get certified", never takes
+# it back. And knowing it or being skilled in it: "..., but I know it well", "..., but I'm trained in it".
+_CREDENTIALED = r"(?:certified|qualified|accredited|licensed|licenced|chartered)"
+_WHEN_OR_WHERE = (r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:since|until|till|from|at|now|today|already|still|again|before|previously|once"
+                  r"|too|also|as\s+well|myself|informally|unofficially|effectively|anyway|though|early|recently|later|first"
+                  r"|then|years?\s+ago|last\s+(?:year|month|week|spring|summer|autumn|fall|winter)|back\s+(?:then|in)"
+                  r"|in\s+(?:(?:19|20)\d\d|practice|fact|effect|all\s+but\s+name|the\s+end|my\s+(?:last|previous|old)\s+(?:role|job))"
+                  r"|for\s+(?:\d+|a\s+(?:while|year|decade)|years|months|over|several|many|two|three|four|five|six|seven|eight"
+                  r"|nine|ten)|on\s+the\s+(?:job|side)|through\s+work|with\s+distinction"
+                  r"|(?:in|to|under|against)\s+(?:it|them|that|this|the\s+(?:same\s+)?(?:standard|norm|scheme|one|level)))\b)")
+_VERSED = (r"(?:(?:well|deeply|highly|very|thoroughly|fully)[\s-]+)?(?:trained|versed|experienced|skilled|proficient|fluent"
+           r"|expert|practi[sc]ed|seasoned|familiar|competent|knowledgeable|grounded|steeped)\s+(?:in|with|on|under)\s+(?:it|them)\b")
+_KNOWN = (r"(?:know|knew|understand|understood)\s+(?:it|them)\s+(?:well|thoroughly|deeply|inside\s+out|in\s+depth|intimately)\b"
+          r"|(?:mastered|learned|learnt)\s+(?:it|them)(?=\s*(?:[.,;:!?)]|$)|\s+(?:on|at|in|through|from|during|while|when|years?"
+          r"|early|already|long)\b)")
+_BEEN = rf"(?:['’]m|am|are|was|were|(?:['’]ve|have|has|had)\s+{_KEPT_ADVERBS}been)"
+_BECAME = (rf"(?:{_BEEN}|(?:['’]ve|have|has|had)\s+{_KEPT_ADVERBS}(?:become|got|gotten)|became|become|got|gotten|get"
+           r"|went\s+on\s+to\s+(?:get|become))")
+TAKEN_BACK_WORDED = re.compile(
+    rf"(?:{_TAKING_BACK}|{_EXCEPT}(?:that\s+)?)(?:(?:now|today|already|still|actually|in\s+practice|in\s+fact|effectively"
+    rf"|really|since\s+then|later|eventually)\s*,?\s+)?(?:I|we)(?:\s+|(?=['’])){_KEPT_ADVERBS}"
+    rf"(?:{_BEEN}\s+{_KEPT_ADVERBS}(?P<versed>{_VERSED})"
+    rf"|(?:(?:have|had|['’]ve)\s+)?(?P<known>{_KNOWN})"
+    rf"|(?:{_BECAME}\s+{_KEPT_ADVERBS}(?:(?:fully|officially|formally)\s+)?(?P<state>[a-z]+(?:ed|en))"
+    rf"|{_KEPT}\s+(?P<thing>(?:the|my|our|that|this)\s+(?:(?:same|very|actual|full)\s+)?{_CREDENTIAL}"
+    rf"|certification|accreditation|qualification|licensure)"
+    rf"|(?P<done>{_CREDENTIALED})){_WHEN_OR_WHERE})",
+    re.I)
+# How far into what follows a claim a take-back may begin: within its sentence, or where the next one does.
+_TAKE_BACK_REACH = re.compile(r"[^.!?\n]{0,80}")
+
+
+def _taken_back_worded(line_after: str, claim: str) -> bool:
+    """Whether what follows a denied claim takes it back in words of its own, as TAKEN_BACK_WORDED reads them: a
+    credential, a word for having one, knowing it or being skilled in it, or a word that shares six letters or more of
+    its start with a word of the claim's, as "certified" does with "certification" (adv-takeback)."""
+    reach = _TAKE_BACK_REACH.match(line_after)
+    for found in TAKEN_BACK_WORDED.finditer(line_after):
+        if reach is None or found.start() > reach.end():
+            break
+        state = (found.group("state") or "").lower()
+        if (found.group("thing") or found.group("done") or found.group("versed") or found.group("known")
+                or re.fullmatch(_CREDENTIALED, state)
+                or len(state) >= 6 and any(word[:6] == state[:6] for word in re.findall(r"[a-z]{6,}", claim.lower()))):
+            return True
+    return False
+
+
 # The same after "but" or the like with the "I" left out, which only a denial of your own takes back: "I lack X but
 # have it in practice". In "Most teams don't have X but use it" the teams do.
 KEPT_TOO = re.compile(rf"[^.!?\n]{{0,80}}?(?:,\s*|\s+)(?:but|and|yet|though|although)\s+{_KEPT}{_KEPT_IT}", re.I)
@@ -928,7 +1006,10 @@ NEGATIVE_RIGHT_BEFORE = re.compile(r"(?:\b(?:no|not|never|without)|n['’]t)\s+(
                                    r"|really|so)\s+){0,3}$", re.I)
 TROUBLE_AFTER = re.compile(r"\s*(?:[\w-]+\s+)?(?:problems?|issues?|challenges?|troubles?|difficult(?:y|ies)|worries"
                            r"|struggles?|hiccups?|headaches?|setbacks?|failures?|findings?|non-?conformit(?:y|ies)"
-                           r"|incidents?|defects?|errors?|bugs?|mistakes?|violations?)\b(?!-)", re.I)
+                           r"|incidents?|defects?|errors?|bugs?|mistakes?|violations?"
+                           # And words for a shortcoming: "I have no X gaps", "... no X blind spots" (adv-takeback).
+                           r"|gaps?|weakness(?:es)?|weak\s+spots?|blind\s+spots?|doubts?|recalls?|shortcomings?"
+                           r"|deficienc(?:y|ies)|holes)\b(?!-)", re.I)
 # Where the clause after a denied claim ends: a question, as "Who hasn't X?" or "Isn't X what I did every week?", asks
 # the reader to agree (#398).
 QUESTION_END = re.compile(r"[.!?](?=\s|$)")
@@ -1034,11 +1115,24 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
         return "twice"
     if negated and re.search(r"\b(?:my|our)\s+(?:[\w-]+\s+)?$", clause[-40:]) and TAKEN_LIGHTLY.search(rest):
         return "mine"
+    # "I lack X, not Y" or "..., but not Y": the "not" undoes the lack or negative before it, so Y is claimed, unless
+    # "either" says both are denied (adv-takeback). "Not even Y" or "not one Y" goes on denying.
+    sentence = before[opening[-1].end() if opening else 0:]
+    clauses = DENIAL_CLAUSE.split(sentence)
+    if (len(clauses) > 1 and re.search(r"(?:,|\bbut)\s*not\s+(?:(?:the|a|an|my|our)\s+)?$", sentence, re.I)
+            and re.fullmatch(r"\s*not\s+(?:(?:the|a|an|my|our)\s+)?", clause, re.I)
+            and (LACKS.search(clauses[-2]) or _negatives(clauses[-2], disclaimers))
+            and not re.search(r"\b(?:either|neither|nor)\b", rest, re.I)):
+        return "twice"
     echo = ECHOED.match(line_after) if negated else None
-    if echo and COMPARED.search(line_after, 0, echo.start("who")) and OWN_SUBJECT.match(clause) and LACKS.search(clause):
-        echo = None  # "I lack X, as I did at Lakeshore Instruments" compares your own past lack, and still denies.
+    if echo and OWN_SUBJECT.match(clause) and (
+            (COMPARED.search(line_after, 0, echo.start("who")) and LACKS.search(clause)) or echo.group("first")):
+        # "I lack X, as I did at Lakeshore Instruments" compares your own past lack, and "I lack X; I was the only one"
+        # says who else lacked it: both still deny.
+        echo = None
     if (echo and (echo.group("has") or LACKS.search(clause))) or (negated and (
-            TAKEN_BACK.match(line_after) or (FIRST_PERSON_CLAUSE.search(clause) and KEPT_TOO.match(line_after)))):
+            TAKEN_BACK.match(line_after) or (FIRST_PERSON_CLAUSE.search(clause) and KEPT_TOO.match(line_after))
+            or _taken_back_worded(line_after, _claim_phrase(text, start, end)))):
         return "echo"
     closing = QUESTION_END.search(DENIAL_CLAUSE.split(line_after)[0])
     return "question" if closing and closing.group(0) == "?" else None

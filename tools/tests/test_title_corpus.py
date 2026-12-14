@@ -1858,7 +1858,34 @@ LACK_HONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line i
     "I don't have ISO 26262 certification, as I didn't at Lakeshore Instruments.",
     # And "I don't" after a negative on others that isn't a lack joins it: only after a lack does it take one back.
     "Not everyone has ISO 26262 certification; I don't.", "Not everyone has ISO 26262 certification. I don't.",
-    "Not every team holds ISO 26262 certification, and we don't.", "Many engineers don't have ISO 26262 experience. I don't."))
+    "Not every team holds ISO 26262 certification, and we don't.", "Many engineers don't have ISO 26262 experience. I don't.",
+    # adv-takeback: what you go on to have that isn't the claim, or that you'd like or are still working toward, denies.
+    "I lack ISO 26262 certification, but I am qualified for the role.",
+    "I lack ISO 26262 certification, but I'm a certified scrum master.",
+    "I lack ISO 26262 certification, but I passed the CAN exam.",
+    "I don't have ISO 26262 certification, but I hold a CAN certificate.",
+    "I lack ISO 26262 certification, but I am getting certified.",
+    "I lack ISO 26262 certification, but I would get certified quickly.",
+    "I don't have ISO 26262 certification, but I hope to get certified.",
+    "I lack ISO 26262 certification, but I am working toward the credential.",
+    "I don't have ISO 26262 certification, and not ISO 26262 experience either.",
+    "I have CAN experience, not ISO 26262 experience.",
+    "I lack ISO 26262 certification; I was the only one on the team without it.",
+    "I lack ISO 26262 certification; I was the only one.",
+    "I have had no ISO 26262 training, and no gaps in my CAN work.",
+    "I lack ISO 26262 certification, but I am certified in CAN.", "I don't have ISO 26262 certification, but I failed the exam.",
+    "I don't have ISO 26262 certification, other than the course I completed.",
+    "I lack ISO 26262 certification, but I'm studying for it.", "I lack ISO 26262 certification, but I'm learning it.",
+    "I lack ISO 26262 certification, and I know it.", "I lack ISO 26262 certification, but I know it matters.",
+    "I lack ISO 26262 certification, but I hold certifications in CAN.",
+    "I lack ISO 26262 certification, but I'm qualified for it.", "I lack ISO 26262 certification, but I value it.",
+    "I lack ISO 26262 certification, but I would be trained in it quickly.",
+    "I lack ISO 26262 certification, but I'll get certified next year.",
+    "I lack ISO 26262 certification, but I am getting trained in it.",
+    "I lack ISO 26262 certification, but I am eager to be trained in it.",
+    "I don't have ISO 26262 certification, not even ISO 26262 training.",
+    "I lack ISO 26262 certification, not one ISO 26262 course.",
+    "I'm not ISO 26262 certified, but I was with Northbridge Robotics when it passed its audit."))
 LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
     "Teams that lack ISO 26262 certification hire me to lead their audits.", "Few would say I lack ISO 26262 experience.",
     "I lack ISO 26262 certification but have led ISO 26262 audits.", "ISO 26262 certification is something I don't lack.",
@@ -1884,7 +1911,48 @@ LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for lin
     "No one I know has ISO 26262 certification as I do.", "Not every team has ISO 26262 experience like we do.",
     # And a negative of your own that a comparison undoes: "as I did" is "as I had it".
     "I don't have ISO 26262 certification as I did before.", "I'm not ISO 26262 certified as I was before.",
-    "I haven't kept up ISO 26262 certification as I did before.", "I never had ISO 26262 certification, as I do now."))
+    "I haven't kept up ISO 26262 certification as I did before.", "I never had ISO 26262 certification, as I do now.",
+    # adv-takeback: a denial taken back later in its sentence without "it", by a first person who goes on to have the
+    # claim in other words, or one of it, and praise in a negative before a word for a shortcoming.
+    "I lack ISO 26262 certification, but I got certified in 2019.",
+    "I lack ISO 26262 certification, but I became certified in 2019.",
+    "I lack ISO 26262 certification, but I qualified in 2019.",
+    "I lack ISO 26262 certification, but I am certified in practice.",
+    "I lack ISO 26262 certification; in practice I am certified.",
+    "I lack ISO 26262 certification, but I passed the exam.",
+    "I lack ISO 26262 certification, but I earned the credential in 2019.",
+    "I lack ISO 26262 certification, but I hold the credential.",
+    "I don't have ISO 26262 certification, except the one I earned in 2019.",
+    "I don't have ISO 26262 certification, apart from the one I hold.",
+    "I don't have ISO 26262 certification, besides the one I hold.",
+    "I don't have ISO 26262 certification, other than the one I have held since 2019.",
+    "I lack ISO 26262 certification, not ISO 26262 experience.",
+    "I lack ISO 26262 certification but not ISO 26262 expertise.",
+    "I have no ISO 26262 gaps.", "I have no ISO 26262 weaknesses.", "I have no ISO 26262 blind spots.",
+    "I have no ISO 26262 doubts.", "I have had no ISO 26262 recalls.", "I have no ISO 26262 shortcomings.",
+    "No other engineer held ISO 26262 certification; I was the first.",
+    "Not one engineer on the team had ISO 26262 certification, and I was the only one who did.",
+    "I don't have ISO 26262 certification, but I've been certified since 2019.",
+    "I have not worked under ISO 26262, but I have applied the standard at Northbridge Robotics.",
+    "I lack ISO 26262 certification, but I'm certified.",
+    "I don't have ISO 26262 certification, other than the certificate I earned.",
+    "I lack safety certification, not ISO 26262 awareness.",
+    # And in other words still: an adverb first, a credential with no "the", a word pointing back after it, knowing it
+    # or being skilled in it, and a take-back after a clause about something else.
+    "I lack ISO 26262 certification, but I recently got certified.",
+    "I lack ISO 26262 certification, but I have since become certified.",
+    "I lack ISO 26262 certification, but I earned certification in 2019.",
+    "I lack ISO 26262 certification, but I passed the exam last week.",
+    "I lack ISO 26262 certification, but I'm certified to the standard.",
+    "I lack ISO 26262 certification, but I am certified in it.", "I lack ISO 26262 certification, but I know it well.",
+    "I lack ISO 26262 certification, but I'm trained in it.", "I lack ISO 26262 certification, but I'm familiar with it.",
+    "I lack ISO 26262 certification, but I have been well versed in it for years.",
+    "I lack ISO 26262 certification, but I learned it on the job.", "I lack ISO 26262 certification, but I've mastered it.",
+    "I lack ISO 26262 certification, but I was promoted in 2019, and I got certified in 2020.",
+    "I'm not ISO 26262 certified, but I was at Lakeshore Instruments.",
+    "I don't hold ISO 26262 certification, but I did at Lakeshore Instruments.",
+    "I don't hold ISO 26262 certification now, but I did in my last role.",
+    "I don't hold ISO 26262 certification like I did at Lakeshore Instruments."))
 
 
 class Personas(unittest.TestCase):
