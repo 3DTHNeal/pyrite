@@ -27,7 +27,8 @@ from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NOT_MEASURED, NUMBER, number_errors
+from assay.numbers import NOT_MEASURED, NUMBER, number_errors, number_findings
+from assay.numbers import evidence as number_evidence
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
@@ -104,8 +105,10 @@ DRAFTER_VERSION = "3"
 # (s2-warn). What still blocks: a title claimed in so many words ("I was", "as", "became", "promoted to", "held", "my
 # role as", "former", "years as"), role headings, role lines and the headline, a title held at an employer the record
 # doesn't have or at the company applied to, in the clause that claims it, and dates given to a role.
-# 13: the AI usage review's own fact lines are held to the figures of the evidence they cite, so a review checked before
-# is out of date until it's run again.
+# 13: with the AI usage review's lines among the sources, a number or term that only they give counts only in a
+# sentence that states the line or cites it, so "168" from a line about commits can't back "cut build times by 168
+# minutes". The review's own fact lines are held to the figures of the evidence they cite, so a review checked before is
+# out of date until it's run again.
 CHECKS_VERSION = "13"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
@@ -1543,6 +1546,8 @@ def check_text(
             errors.append(message + fix)
         else:
             warnings.append(message)
+    if review_ids:
+        errors += review_only_errors(cited_text, label, sources, allowed, contact_line, set_aside_text)
     warnings += wording_warnings(body, kind, label)
     if kind == "answer":
         # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
@@ -1551,6 +1556,45 @@ def check_text(
         if claims_out is not None:
             claims_out += roles_found
     return errors, warnings
+
+
+def review_only_errors(text: str, label: str, sources: str, allowed: set[str], contact_line: str | None,
+                       set_aside_text: Callable[[str], str]) -> list[str]:
+    """Each sentence that uses a number or term only the AI usage review's fact lines give, without stating one of
+    those lines or citing it as [#ai-...]. The lines are a source for a document that calls for them, but only for what
+    they say: their 168 commits don't back "cut build times by 168 minutes", nor their Claude Code "firmware written
+    with Claude Code". `text` keeps its citations, `sources` holds the lines, as check_text has them."""
+    base, lines = aiusage.split_source(sources)
+    if not lines:
+        return []
+    held_base = number_evidence(without_contact(FISCAL_YEAR.sub(_fiscal, base)))
+    held_all = number_evidence(without_contact(FISCAL_YEAR.sub(_fiscal, sources)))
+    vocab_base, vocab_all = vocabulary(base), vocabulary(sources)
+    by_id = {aiusage.cite_id(line["id"]): line["text"] for line in lines}
+    errors: list[str] = []
+    for row in text.splitlines():
+        line = row.strip()
+        if not line or (contact_line and without_citations(line).strip() == contact_line):
+            continue
+        for sentence in _sentences(line):
+            plain = FISCAL_YEAR.sub(_fiscal, set_aside_text(without_citations(sentence)))
+            numbers = ({found.text.strip() for found in number_findings(plain, held_base)}
+                       - {found.text.strip() for found in number_findings(plain, held_all)})
+            words = _clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", plain)))
+            terms = set(_novel_terms(words, vocab_base, allowed)) - set(_novel_terms(words, vocab_all, allowed))
+            if not numbers and not terms:
+                continue
+            said = [by_id[name] for name in CITATION.findall(sentence) if name in by_id]
+            said += [found["text"] for found in lines if states_line(sentence, found["text"])]
+            stated = matchable(" ".join(said)).lower()
+            used = [item for item in [*sorted(numbers), *sorted(terms)] if item.lower() not in stated]
+            if used:
+                quoted = without_citations(sentence).strip()[:120]
+                errors.append(f"{label} uses {', '.join(used[:8])} from your AI usage review in a sentence that doesn't state "
+                              f"its line: {quoted!r}. A number or term only the review gives counts only where the line "
+                              "that gives it is stated, or cited as [#ai-...], since it measures your use of AI and "
+                              "nothing else.")
+    return errors
 
 
 def _title_term_note(rows: list[str], terms: list[str]) -> str:

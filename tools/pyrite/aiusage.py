@@ -366,8 +366,17 @@ def _write_seal(found: dict[str, Any]) -> None:
     (folder / SEAL).write_text(json.dumps(found, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
+def text_digest(data: bytes) -> str:
+    """The seal's hash of a file Pyrite writes here, its line endings read as \\n, so a checkout or a sync that writes
+    \\r\\n, as git does on Windows with autocrlf, changes nothing anyone wrote and breaks no seal."""
+    return seal.digest(data.replace(b"\r\n", b"\n"))
+
+
 def _digest(path: Path) -> str | None:
-    return seal.file_digest(path)
+    try:
+        return text_digest(path.read_bytes())
+    except OSError:
+        return None
 
 
 def gather(cfg: dict[str, Any], conn) -> dict[str, Any]:
@@ -381,7 +390,7 @@ def gather(cfg: dict[str, Any], conn) -> dict[str, Any]:
     data = text.encode("utf-8")
     (folder / EVIDENCE).write_bytes(data)
     found = read_seal()
-    found["evidence"] = {EVIDENCE: seal.digest(data), "gathered": store.now(), "figures": figures}
+    found["evidence"] = {EVIDENCE: text_digest(data), "gathered": store.now(), "figures": figures}
     _write_seal(found)
     return {"path": f"{FOLDER}/{EVIDENCE}", "figures": figures, "not_read": not_read}
 
@@ -391,6 +400,8 @@ def evidence_problem(root: Path | None = None) -> str | None:
     path = _folder(root) / EVIDENCE
     if not path.is_file():
         return "No evidence has been gathered yet. Gather it first: Gather evidence on the Profile tab, or `pyrite ai-usage gather`."
+    if is_examples_evidence(root):
+        return EXAMPLES_EVIDENCE
     recorded = read_seal(root).get("evidence") or {}
     if recorded.get(EVIDENCE) != _digest(path):
         return (f"{FOLDER}/{EVIDENCE} was changed by hand after Pyrite gathered it, so it can't be reviewed: the evidence "
@@ -493,7 +504,7 @@ def write_review(items: list[tuple[str, str]], cfg: dict[str, Any], evidence_dig
     folder.mkdir(parents=True, exist_ok=True)
     (folder / REVIEW).write_bytes(data)
     found = read_seal()
-    found["review"] = {REVIEW: seal.digest(data), EVIDENCE: evidence_digest, "rules": rules_digest(cfg),
+    found["review"] = {REVIEW: text_digest(data), EVIDENCE: evidence_digest, "rules": rules_digest(cfg),
                        "checker": CHECKER_VERSION, "written": store.now(), "dropped": dropped}
     _write_seal(found)
     return f"{FOLDER}/{REVIEW}"
@@ -557,17 +568,46 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
     return found
 
 
-EXAMPLES = (f"This is the fictional example's review, copied with its profile, so it isn't used as a source: its figures "
-            f"aren't yours. Delete {FOLDER}, then gather your own evidence and run the review.")
+EXAMPLES_FIX = f"Delete {FOLDER}, then gather your own evidence and run the review."
+EXAMPLES_SAID = ("This is the fictional example's review, copied with its profile, so it isn't used as a source: its "
+                 "figures aren't yours.")
+EXAMPLES = f"{EXAMPLES_SAID} {EXAMPLES_FIX}"
+EXAMPLES_EVIDENCE = ("This is the fictional example's evidence, copied with its profile, so it can't be reviewed: its "
+                     f"figures are invented. {EXAMPLES_FIX}")
+# What the example's evidence says of itself, which no evidence Pyrite gathers says.
+EXAMPLE_MARK = "every figure here is invented"
+
+
+def _in_example(root: Path) -> bool:
+    return root.resolve() == store.EXAMPLE_ROOT.resolve()
+
+
+def is_examples_evidence(root: Path | None = None) -> bool:
+    """Whether a workspace's evidence is the fictional example's, as a profile copied by hand brings it: the same text,
+    or text that says it's the example's. Never in the example itself."""
+    root = root or store.ROOT
+    if _in_example(root):
+        return False
+    path = _folder(root) / EVIDENCE
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False
+    return text_digest(data) == _digest(store.EXAMPLE_ROOT / FOLDER / EVIDENCE) or EXAMPLE_MARK.encode() in data
 
 
 def is_examples(root: Path | None = None) -> bool:
-    """Whether a workspace's review is the fictional example's, word for word, as a profile copied by hand brings it."""
+    """Whether a workspace's review is the fictional example's, as a profile copied by hand brings it: its words, or a
+    review written from the example's evidence, or with that evidence beside it."""
     root = root or store.ROOT
-    if root.resolve() == store.EXAMPLE_ROOT:
+    if _in_example(root):
         return False
     mine = _digest(_folder(root) / REVIEW)
-    return mine is not None and mine == _digest(store.EXAMPLE_ROOT / FOLDER / REVIEW)
+    if mine is None:
+        return False
+    examples_evidence = _digest(store.EXAMPLE_ROOT / FOLDER / EVIDENCE)
+    return (mine == _digest(store.EXAMPLE_ROOT / FOLDER / REVIEW) or is_examples_evidence(root)
+            or (read_seal(root).get("review") or {}).get(EVIDENCE) == examples_evidence)
 
 
 def fact_items(cfg: dict[str, Any] | None = None, root: Path | None = None) -> list[dict[str, str]]:
@@ -664,6 +704,26 @@ def cited_text(sources: str) -> str:
             out.append(f"- {bullet.group(1)} {{#{cite_id(line_id(FACTS, bullet.group(1)))}}}")
     # Under a heading of their own, so a fact bank's last section, such as "Unsupported", doesn't take them in.
     return "\n".join([SOURCE_HEADING, "", *out]) if out else ""
+
+
+def split_source(sources: str) -> tuple[str, list[dict[str, str]]]:
+    """A text of approved sources without the review's fact lines, and those lines, each with its id: the sources as
+    they'd be without the review, and what it adds when it's called for."""
+    kept: list[str] = []
+    lines: list[dict[str, str]] = []
+    inside = False
+    for row in sources.splitlines():
+        if HEADING.match(row) or row.startswith("# "):
+            inside = row.strip() == SOURCE_HEADING
+            if inside:
+                continue
+        bullet = BULLET.match(row)
+        if inside:
+            if bullet:
+                lines.append({"id": line_id(FACTS, bullet.group(1)), "text": bullet.group(1)})
+            continue
+        kept.append(row)
+    return "\n".join(kept), lines
 
 
 def lines_digest(items: list[dict[str, str]]) -> str:
@@ -773,7 +833,7 @@ def doctor_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                       "detail": "The review is the AI's judgment of your evidence, so it isn't edited by hand. Run it again "
                                 "on the Profile tab to replace it, and hide any line you'd rather not use."})
     elif now["status"] == "stale" and now["why"] == EXAMPLES:
-        found.append({"what": now["why"], "fix": f"Delete {FOLDER}, then gather your own evidence and run the review.",
+        found.append({"what": EXAMPLES_SAID, "fix": EXAMPLES_FIX,
                       "title": "Your AI usage review is the fictional example's, so it isn't used.",
                       "detail": "It came with the example's profile, and its figures aren't yours. Gather your own evidence "
                                 "and run the review on the Profile tab."})

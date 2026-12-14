@@ -371,7 +371,7 @@ def run(conn, cfg: dict[str, Any], say=lambda text: None, claude: str | None = N
     if not claude:
         raise ClaudeFailed("Claude Code wasn't found on this PC.")
     data = (store.ROOT / aiusage.FOLDER / aiusage.EVIDENCE).read_bytes()
-    evidence, evidence_digest = data.decode("utf-8"), aiusage.seal.digest(data)
+    evidence, evidence_digest = data.decode("utf-8"), aiusage.text_digest(data)
     with checks.judged_in(store.ROOT):
         blocked_patterns = checks.blocked_patterns(cfg)
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60

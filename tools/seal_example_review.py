@@ -21,7 +21,6 @@ CODE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CODE / "tools"))
 os.environ["PYRITE_HOME"] = str(CODE / "example")  # Before Pyrite loads, so it reads only the example.
 
-from assay import seal  # noqa: E402
 from pyrite import aiusage, aiusage_review, checks, store  # noqa: E402
 
 WRITTEN = re.compile(r"Written by Claude on (\d{4}-\d{2}-\d{2})")
@@ -52,9 +51,9 @@ def main() -> int:
     data = aiusage.review_markdown(items, 0, date.fromisoformat(written)).encode("utf-8")
     (folder / aiusage.REVIEW).write_bytes(data)
     found = aiusage.read_seal(store.EXAMPLE_ROOT)
-    found["evidence"] = {aiusage.EVIDENCE: seal.digest(evidence), "gathered": f"{gathered}T09:00:00+00:00",
+    found["evidence"] = {aiusage.EVIDENCE: aiusage.text_digest(evidence), "gathered": f"{gathered}T09:00:00+00:00",
                          "figures": aiusage.figure_count(text)}
-    found["review"] = {aiusage.REVIEW: seal.digest(data), aiusage.EVIDENCE: seal.digest(evidence),
+    found["review"] = {aiusage.REVIEW: aiusage.text_digest(data), aiusage.EVIDENCE: aiusage.text_digest(evidence),
                        "rules": aiusage.rules_digest(cfg, store.EXAMPLE_ROOT), "checker": checks.CHECKER_VERSION,
                        "written": f"{written}T09:30:00+00:00", "dropped": 0}
     aiusage._write_seal(found)

@@ -764,6 +764,8 @@ class Section494(support.ProfileSection):
         self.assertEqual(aiusage.fact_lines(root=self.root), [])
         todos = [todo for todo in support.WORKSPACE_TODOS(self.root, store.load_config()) if todo.get("step") == "ai_usage"]
         self.assertEqual([todo["fix"] for todo in todos], [f"Delete {aiusage.FOLDER}, then gather your own evidence and run the review."])
+        # Said once: the note says what it is, and the fix says what to do.
+        self.assertNotIn("Delete", todos[0]["what"])
 
     def test_the_page_has_no_text_box_to_edit_it(self):
         script = (server.STATIC / "profile" / "ai_usage.js").read_text(encoding="utf-8")
@@ -1166,6 +1168,23 @@ class Example496(unittest.TestCase):
                 report = checks.check_application(folder, self.cfg, "", "", posting, names=False)
             self.assertFalse(any("AI usage review" in warning for warning in report["warnings"]), folder.name)
 
+    def test_a_number_or_term_only_the_review_gives_counts_only_where_its_line_is_stated(self):
+        with checks.judged_in(store.EXAMPLE_ROOT):
+            items = aiusage.fact_items(self.cfg, store.EXAMPLE_ROOT)
+            base = checks._read_sources(self.cfg)
+            sources = base + "\n" + aiusage.source_text(items)
+            for claim in ("Cut build times by 168 minutes across 9 product lines.", "Mentored 17 engineers on GitHub Copilot.",
+                          "Shipped 412 firmware releases with Claude Code.", "Made 151 commits to the firmware."):
+                with self.subTest(claim):
+                    errors, _warnings = checks.check_text(claim, "answer", self.cfg, sources)
+                    self.assertIn("AI usage review", " ".join(errors), errors)
+            # A sentence that states the line, or cites it, may use its figures.
+            stated = items[1]["text"]
+            self.assertEqual(checks.check_text(stated, "answer", self.cfg, sources)[0], [])
+            self.assertEqual(checks.check_text(f"As my history shows, I {stated[0].lower()}{stated[1:]}", "answer", self.cfg, sources)[0], [])
+            cited = f"Committed with AI help: 168 commits. [#{aiusage.cite_id(items[1]['id'])}]"
+            self.assertEqual(checks.check_text(cited, "answer", self.cfg, sources)[0], [])
+
     def test_the_guide_lists_every_term_and_links_both_pages(self):
         page = (support.CODE_ROOT / "docs" / "ai-usage.md").read_text(encoding="utf-8")
         for name, _pattern, _any_case in aiusage.AI_TERMS:
@@ -1181,6 +1200,67 @@ class Example496(unittest.TestCase):
             workspace._copy_example(Path(made) / "profile", "Sam Lee")
             self.assertTrue((Path(made) / "profile" / "facts.md").is_file())
             self.assertFalse((Path(made) / aiusage.FOLDER).exists())
+
+
+class Examples497(Reviewed):
+    """The fictional example's evidence, copied into a workspace of one's own with its profile, is never reviewed, and a
+    review written from it is the example's, whatever its words."""
+
+    def copy_examples(self, *names):
+        for name in names:
+            shutil.copy(store.EXAMPLE_ROOT / aiusage.FOLDER / name, self.root / aiusage.FOLDER / name)
+
+    def test_the_examples_evidence_isnt_reviewed_in_a_workspace_of_ones_own(self):
+        self.copy_examples(aiusage.EVIDENCE, aiusage.SEAL)
+        self.assertIn("fictional example", aiusage.evidence_problem())
+        self.assertIn("fictional example", tasks.not_ready(tasks.AI_USAGE))
+        self.fake(review())
+        with self.assertRaisesRegex(claude_code.ClaudeFailed, "fictional example"):
+            self.run_review()
+        self.assertEqual(self.prompts, [])
+
+    def test_the_examples_evidence_with_its_marker_isnt_reviewed_even_resealed(self):
+        path = self.root / aiusage.FOLDER / aiusage.EVIDENCE
+        text = (store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE).read_text(encoding="utf-8").replace("3,180", "3,181")
+        path.write_bytes(text.encode("utf-8"))
+        found = aiusage.read_seal()
+        found["evidence"] = {aiusage.EVIDENCE: aiusage.seal.digest(text.encode("utf-8")), "figures": 13}
+        aiusage._write_seal(found)
+        self.assertIn("fictional example", aiusage.evidence_problem())
+
+    def test_a_review_written_from_the_examples_evidence_is_the_examples(self):
+        self.fake(review())
+        self.run_review()
+        self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+        example = (store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE).read_bytes()
+        found = aiusage.read_seal()
+        found["review"][aiusage.EVIDENCE] = aiusage.seal.digest(example)
+        aiusage._write_seal(found)
+        self.copy_examples(aiusage.EVIDENCE)
+        found["evidence"][aiusage.EVIDENCE] = aiusage.seal.digest(example)
+        aiusage._write_seal(found)
+        now = aiusage.state(self.settings)
+        self.assertEqual((now["status"], now["why"]), ("stale", aiusage.EXAMPLES))
+        self.assertEqual(aiusage.fact_lines(self.settings), [])
+
+
+class LineEndings497(Reviewed):
+    """A checkout or a sync that writes \\r\\n, as git does on Windows with autocrlf, edits nothing, so it breaks no seal."""
+
+    def test_crlf_line_endings_dont_break_either_seal(self):
+        self.fake(review())
+        self.run_review()
+        for name in (aiusage.EVIDENCE, aiusage.REVIEW):
+            path = self.root / aiusage.FOLDER / name
+            path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertIsNone(aiusage.evidence_problem())
+        self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+        self.assertIsNone(aiusage.seal_warning())
+        self.assertEqual(aiusage.fact_lines(self.settings), USED)
+
+    def test_the_examples_files_are_checked_out_as_written(self):
+        rules = (support.CODE_ROOT / ".gitattributes").read_text(encoding="utf-8")
+        self.assertIn("example/profile/ai-usage/** -text", rules)
 
 
 if __name__ == "__main__":

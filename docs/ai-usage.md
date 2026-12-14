@@ -73,6 +73,8 @@ A sealed review's fact lines, less the ones you've hidden, count as facts by the
 
 Then Tailoring (the daily run and **Tailor this one first**), **Refresh resume**, **Refresh cover letter**, **Draft again**, **Application questions** and generic resumes give Claude the lines, under the rule to use them only because the posting asks for AI skills (or the resume leans towards AI), numbers exactly as written, adding nothing. The fact check accepts them for that job's drafts and answers, and for the dashboard's draft editor. When the job doesn't call for them, Claude doesn't get them, and they aren't a source.
 
+Even where they're called for, the lines back only what they say. A number or term that only the review's lines give, such as the 168 of "Made 168 commits with an AI co-author", counts only in a sentence that states that line, or cites it, so it can't back "Cut build times by 168 minutes".
+
 If a draft states one of the lines where they aren't called for, as when you add it by hand, the fact check warns: the line then counts only as far as your fact bank supports it, and is blocked like any other claim the fact bank doesn't hold. The warning doesn't block anything by itself.
 
 A pass that used the lines vouches for the draft only while they're the same: hiding one, running the review again, or a review that's changed by hand or out of date shows the draft as changed since it was checked, as a change to your fact bank does. A pass that didn't use them isn't touched. Once your fact bank cites its facts by id, each line is cited as `[#ai-` and its id `]`, which the prompt gives.
@@ -108,4 +110,6 @@ The list is `AI_TERMS` in [`aiusage.py`](../tools/pyrite/aiusage.py). Each term 
 
 ## In a new workspace
 
-A workspace made from the example doesn't take the example's review: the fictional candidate's figures would otherwise count as yours. A profile copied from the example by hand does bring it, so a review that's word for word the example's is never used outside the example: the section shows it as out of date, and `pyrite doctor` says to delete `profile/ai-usage`. Name your own records under `[ai_usage]`, gather, and run the review.
+A workspace made from the example doesn't take the example's review: the fictional candidate's figures would otherwise count as yours. A profile copied from the example by hand does bring it, so outside the example its evidence can't be reviewed (it's the example's when it's the same text, or says its figures are invented), and a review that's word for word the example's, or was written from or sits beside the example's evidence, is never used: the section shows it as out of date, and `pyrite doctor` says to delete `profile/ai-usage`. Name your own records under `[ai_usage]`, gather, and run the review.
+
+A seal reads line endings as one, so a copy of your workspace that a sync or git on Windows saves with Windows line endings isn't taken for a change by hand.
