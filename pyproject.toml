@@ -104,7 +104,8 @@ test-support = ["support"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["tools/pyrite", "tools/assay", "tools/drillcore", "tools/check_public.py", "tools/build_resume.py", "tools/changelog.py"]
+files = ["tools/pyrite", "tools/assay", "tools/drillcore", "tools/check_public.py", "tools/build_resume.py", "tools/changelog.py",
+         "tools/seal_example_review.py"]
 mypy_path = "tools"
 ignore_missing_imports = true
 # Without this, mypy skips the body of every function that has no annotations, which is most of the commands.

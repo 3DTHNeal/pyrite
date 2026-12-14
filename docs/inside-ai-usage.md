@@ -1,0 +1,90 @@
+# How the AI usage review is checked
+
+[All of the guide](README.md) · [How it works](how-it-works.md)
+
+The [AI usage review](ai-usage.md) turns records of how someone uses AI into lines fit for a resume, and keeps a model's judgment from becoming anything it can't back. Three rules hold it together. The evidence is counted by code, never written by a model. The review is the AI's judgment, checked line by line against that evidence with the same assay that checks drafts, and the user can hide a line but never edit one. And its lines are a source only where a job asks for AI skills. This page follows a review from the records to a draft, naming the module and function behind each step. The code is in [`aiusage.py`](../tools/pyrite/aiusage.py) and [`aiusage_review.py`](../tools/pyrite/aiusage_review.py).
+
+## Counting the evidence
+
+[`gather()`](../tools/pyrite/aiusage.py) writes `profile/ai-usage/evidence.md` from what `settings()` reads under `[ai_usage]` in `search.toml`, and nothing else; `problems()` names a setting that isn't a list of text, or lists more than `MAX_PATHS` (50). It refuses in the example workspace.
+
+- **Transcripts.** `_transcripts()` finds the project folders of Claude Code's `.jsonl` transcripts (`_projects()`: the folder itself when it holds some, and each folder in it that does) and reads them with Drillcore's `sessions.read()`, which yields each prompt typed with its session and time, leaving out what the app wrote and a sub-agent's prompts. Only counts are kept: sessions, prompts, projects, and the first and last day.
+- **Repositories.** `_repo()` runs `git -C <path>` with `rev-parse`, `config user.email` and `log` only (`_git()`, with a time limit and no window), all of which read and none of which reach the network. A commit counts when its author email is one under `authors`, or the repository's own `user.email`. `ai_named()` reads each `Co-Authored-By:` trailer against `AI_COAUTHORS`, an explicit list of nine AIs, each with the name or address its tool signs with. The message is read for its trailers and then dropped.
+- **Pyrite's own runs.** `_runs()` counts the `claude_runs` table by kind, with tokens and estimated cost.
+
+`evidence_text()` writes one figure to a line, `- label: figure (where it came from)`, where the source is the path as the user wrote it. `figure_count()` counts those lines, and a review can't be written from evidence with none. No prompt text, commit message, file content or project name is ever put in the file, so none can reach the review run or a draft: the tests write a secret into every prompt and commit of their fixtures and check that it appears nowhere.
+
+`gather()` then records the file's SHA-256 digest in `seal.json` under `evidence`. `evidence_problem()` refuses to review evidence whose bytes no longer match, since counted evidence is never written by hand.
+
+## The review run
+
+`aiusage_review.run()` is a Claude run of its own kind, `ai_usage`, that takes turns with the other runs that write (`tasks.WRITERS`). It gets the narrowest lane Pyrite has: `claude_code.command()` with nothing editable, which gives Claude no tools at all, started in an empty temporary folder so it reads no `CLAUDE.md`, settings or file of the workspace's. Its prompt is the instructions in `aiusage_review.md` and the evidence, fenced as `<untrusted_evidence>` with a note that it's data: the paths in it were typed by a person, and only Pyrite's counts surround them. It's given no fact bank, resume or transcript.
+
+Claude hands `review.md` back in its closing message. `parse()` keeps the bullets under the five headings in `SECTIONS`, at most `MOST_LINES` (6) a section and `MOST_FACTS` (10) fact lines, and asks again for an answer missing a section.
+
+### Each line against the evidence
+
+`line_errors()` checks every line on its own:
+
+1. **Length:** under `FACT_CHARS` (200) for a fact line, `LINE_CHARS` (500) for the rest.
+2. **The assay**, as for an answer to an application's question: `checks.check_text(text, "answer", cfg, evidence, facts="", confirmed=frozenset())`. The evidence takes the place of the approved sources, so every number must be one it gives and every specialist term one it uses. The `[guard]` rules and the fact bank's "Do not use" and "Unsupported" still apply, so a confidential name or an unsupported claim is blocked here as in a draft. There's no fact bank to cite and no confirmed line to lean on. `_said()` rewords each finding to point at the evidence rather than the fact bank.
+3. **Comparisons with other people**, by `comparison_errors()`. Nothing in the evidence measures anyone else. A line that compares (`OTHERS`) and gives a number or share (`QUANTITY`) is blocked, a comparison, or any line under "How it differs from typical use", must say it's judgment (`JUDGMENT`, as in "In my judgment"), and a fact line may not compare at all.
+
+A line that fails goes back numbered with its findings, fenced as quotes, while the lines that passed are shown so the fixes fit them (`fix_prompt()`). Up to `ATTEMPTS` (3) tries in all; a line that never passes is dropped, never kept or softened, and counted. If nothing passes, nothing is written and any earlier review stays.
+
+### Writing and sealing it
+
+`write_review()` is the only writer of `review.md`, and only the run calls it, with lines that passed. `review_markdown()` lays it out with Pyrite's own headings and a note saying whose it is. Then `seal.json` gets, under `review`: the digest of `review.md`, the digest of the evidence it was checked against, `rules_digest()` (a hash of the `[guard]` rules and every pattern `checks.blocked_patterns()` builds from them and from the "Do not use" names), the checker's version, when it was written and how many lines were dropped.
+
+## Where it stands
+
+`state()` reads the review and the seal and gives one of four answers:
+
+| Status | When | Its lines count |
+|---|---|---|
+| `none` | There's no `review.md` | No |
+| `broken` | `review.md`'s digest isn't the one recorded | No |
+| `stale` | The evidence's digest, `rules_digest()` or `CHECKER_VERSION` differs from what was recorded, or it's the example's review outside the example | No |
+| `sealed` | All of them match | Yes |
+
+A broken seal is named by `seal_warning()` in every fact check, as a warning that never goes to a polish pass, and by `doctor_todos()` as a note in `pyrite doctor`; a stale review says why on its own section. There's no path that edits the review: the Profile section ([`sections/ai_usage.py`](../tools/pyrite/sections/ai_usage.py)) has a view and no drafter, and no `profile.write` file names it. The way back from broken or stale is a new run. A deterministic check of a stale review against the new evidence, with no model, is [issue #498](https://github.com/3DTHNeal/pyrite/issues/498).
+
+### Hiding without touching the seal
+
+`line_id()` gives each line an id from its section and its words, so the same line written by a later run has the same id. `set_hidden()` keeps hidden ids in `hidden.json`, beside the review rather than in it, so the sealed bytes never change, and it accepts only an id the review holds. Showing a line asks for no confirmation code: codes guard changes to the user's own fact bank that let drafts say more (`confirm.loosening()`), and a shown line was checked against the evidence when it was written; showing it only undoes a hide.
+
+`fact_items()` is the one way the lines leave this module: a sealed review's fact lines, less the hidden ones, each with its id, and nothing at all otherwise. `fact_lines()` is their text.
+
+## Using its lines where they're called for
+
+### Called for
+
+`AI_TERMS` is the one list that decides whether a job asks for AI skills: each term's name, a pattern, and whether it matches in any case. `asked_for()` returns the names of the terms a text uses, in the list's order, matched with `(?<!\w)` and `(?!\w)` around each pattern so only whole words count, and short forms that are also ordinary words, names or units (`AI`, `ML`, `NLP`, `RAG`, `Claude`, `Copilot`) only in capitals. `checks.review_called_for()` asks it of the job's title and posting (the job's description, or its saved `posting.md`). The posting is only searched: no word of it is followed, and the prompt names the list's own terms, never the posting's.
+
+A generic resume has no posting, so its lean decides (`generic.leans_to_ai()`): the `AI_LEAN` lean, which `leanings()` offers while the review is sealed with a fact line to show, or a lean whose name `called_for()` matches. Only the name is read, so a section of facts that mentions a model in one line isn't a lean towards AI. `generic.finish()` reads the lean from the folder's `generic.json`, as it was when the folder was made.
+
+### In the prompt
+
+`aiusage.prompt_section()` adds a section, "Lines from the candidate's AI usage review", to the prompts of `daily.tailor_prompt()`, `refresh.prompt()` (Refresh resume, Refresh cover letter and Draft again), `answers.prompt()` and `generic.prompt()`. It says why the lines are there (the terms the posting uses, or the lean), gives the rule to use them only for that reason, with numbers exactly as written and nothing added, and lists them. It's empty when the job doesn't call for them or there are no lines, so Claude never sees them then. A writing run can't read them either way: `own_folder_only()` denies it every read outside its own folder, `profile/` included.
+
+### In the fact check
+
+[`_sealed_sources(cfg, ai=True)`](../tools/pyrite/checks.py) adds `source_text()`, the lines under a heading of their own, to the approved sources' text, with no entry in `approved_sources`, and records `lines_digest()` of them under `AI_REVIEW_KEY` (`profile/ai-usage/review.md`) in the hashes a pass keeps. `check_application()` passes `ai` from `review_called_for()`, or from the generic resume's lean, and so do the dashboard's draft editor (`drafts.preview()`, `drafts.confirmable()`) and the answers check (`answers.run()`).
+
+`sources_changed()` compares that hash again only for a pass that recorded it, so hiding a used line, a new review, or a review gone broken or stale shows such a pass as changed since it was checked, while a pass that never used the lines is untouched.
+
+Once the fact bank gives its facts ids, every number in a draft must be cited, so `check_text()` gives the review's lines ids too: `cited_text()` finds them among the sources and writes each with `{#ai-<its id>}`, and they're added to the fact bank the binding check reads, under their own heading so the fact bank's last section doesn't take them in. With no ids in the fact bank, nothing changes. A draft that cites `[#ai-...]` where the lines aren't called for is told no fact has that id.
+
+### Where they aren't called for
+
+There, the lines aren't a source, so a draft that states one is judged like any other claim: it passes only as far as the fact bank supports it. Blocking it outright would block a line the fact bank holds in the same words, and passing it would make the review a source everywhere. So `review_use_warnings()` adds a warning that says why, for each fact line a document states (`states_line()`: a line of the draft gives every number the fact line gives and most of its longer words), and the verdict stays the fact check's. The warning isn't among `POLISH_MARKERS`, so no polish pass rewrites a draft over it: since Claude isn't given the lines there, a draft that states one was most likely written by hand.
+
+None of this changes how the assay judges a draft, so `CHECKS_VERSION` didn't change: a new source is recorded by its own hash rather than by the checker's version.
+
+## While a run writes
+
+Every file under `profile/` is in the snapshot a writing run takes (`claude_code.profile_snapshot()`), `profile/ai-usage/` included. Hiding or showing a line while the daily run tailors stops that run, as any change to the profile does, since the drafts would be checked against sources the run didn't start with ([How Claude runs work](inside-claude-runs.md#when-the-profile-changes-mid-run)).
+
+## The example's review
+
+The example workspace has a review for its fictional candidate, written by hand since there are no records behind it. [`tools/seal_example_review.py`](../tools/seal_example_review.py) checks every line against the example's evidence with `line_errors()`, refuses if any fails, writes `review.md` as a run would and seals both files. `test_ai_usage.py` fails if the example's review isn't sealed, as it will be after a change to the checker's version or the example's rules, and says to run the script. `workspace._copy_example()` leaves `profile/ai-usage/` out of a new workspace, and in any other workspace `state()` calls a review that's word for word the example's (`is_examples()`) out of date, with `pyrite doctor` saying to delete the folder, so the fictional figures never count as anyone's.

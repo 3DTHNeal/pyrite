@@ -33,8 +33,9 @@ INIT_EXAMPLE_HEADER = (
 )
 # The master resume and letter carry the name too, as the `# Name` line the assay reads and the letter's signature.
 INIT_NAMED_FILES = ("resume.md", "cover-letter.md")
-# Its applications are the fictional candidate's, so a new workspace starts with none.
-INIT_SKIP = ("seed.toml",)
+# Its applications are the fictional candidate's, so a new workspace starts with none. Its AI usage review is the
+# fictional candidate's too, and sealed, so it would count as a source: a new workspace gathers and reviews its own.
+INIT_SKIP = ("seed.toml", "ai-usage")
 # Made with a new workspace and deleted once its required Profile sections are all set. While it's there, changes
 # need no code, since there's nothing of the person's yet to loosen. See setting_up().
 SETTING_UP = "data/setting-up.json"

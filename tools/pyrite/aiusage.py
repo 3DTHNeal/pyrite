@@ -246,6 +246,11 @@ EVIDENCE_NOTE = ("<!-- Gathered by Pyrite from what [ai_usage] in profile/search
                  "until it's gathered again with `pyrite ai-usage gather`. -->")
 
 
+def figure_count(text: str) -> int:
+    """How many figures an evidence.md gives: its lines of a label, a figure and where it came from."""
+    return sum(1 for line in text.splitlines() if re.match(r"- [^:]+: .+ \(", line) and not line.startswith("- Not read:"))
+
+
 def evidence_text(cfg: dict[str, Any], conn, today: date | None = None) -> tuple[str, int, list[str]]:
     """The evidence as Markdown, how many figures it gives, and the lines saying what wasn't read."""
     named = settings(cfg)
@@ -279,7 +284,7 @@ def evidence_text(cfg: dict[str, Any], conn, today: date | None = None) -> tuple
                  "days": sorted(d for c in repos for d in c["days"]), "ai_days": sorted(d for c in repos for d in c["ai_days"])}
         lines += ["## Git repositories: all named", "", *_commit_figures(whole, ALL_REPOS), ""]
     lines += ["## Pyrite's Claude runs", "", *_runs(conn), ""]
-    figures = sum(1 for line in lines if re.match(r"- [^:]+: .+ \(", line) and not line.startswith("- Not read:"))
+    figures = figure_count("\n".join(lines))
     not_read = [line[len("- Not read: "):] for line in lines if line.startswith("- Not read: ")]
     return "\n".join(lines).rstrip() + "\n", figures, not_read
 
@@ -465,6 +470,9 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
                         "source. The review is the AI's judgment of your evidence, so it isn't edited by hand: run it again "
                         "to replace it, and hide any line you'd rather not use.")
         return found
+    if is_examples(root):
+        found["status"], found["why"] = "stale", EXAMPLES
+        return found
     changed = []
     if recorded.get(EVIDENCE) != _digest(folder / EVIDENCE) or (evidence and "changed by hand" in evidence):
         changed.append("the evidence was gathered again or changed")
@@ -479,6 +487,19 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
         return found
     found["status"] = "sealed"
     return found
+
+
+EXAMPLES = (f"This is the fictional example's review, copied with its profile, so it isn't used as a source: its figures "
+            f"aren't yours. Delete {FOLDER}, then gather your own evidence and run the review.")
+
+
+def is_examples(root: Path | None = None) -> bool:
+    """Whether a workspace's review is the fictional example's, word for word, as a profile copied by hand brings it."""
+    root = root or store.ROOT
+    if root.resolve() == store.EXAMPLE_ROOT:
+        return False
+    mine = _digest(_folder(root) / REVIEW)
+    return mine is not None and mine == _digest(store.EXAMPLE_ROOT / FOLDER / REVIEW)
 
 
 def fact_items(cfg: dict[str, Any] | None = None, root: Path | None = None) -> list[dict[str, str]]:
@@ -662,6 +683,10 @@ def seal_warning(root: Path | None = None) -> str | None:
             "source. Run the AI usage review again on the Profile tab, or `pyrite ai-usage review`, to replace it.")
 
 
+RUN_AGAIN = ("Run `pyrite ai-usage review`, or Run again on the Profile tab. To keep a line off your documents, hide it "
+             "rather than editing the file.")
+
+
 def doctor_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Notes for `pyrite doctor` when the evidence or the review was changed by hand, or the review is out of date. Only
     notes: the review is optional, and nothing else waits on it."""
@@ -672,14 +697,22 @@ def doctor_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                       "title": "Your AI usage evidence was changed by hand, so it can't be reviewed.",
                       "detail": "The evidence is counted by code, never written. Gather it again."})
     now = state(cfg, root)
-    if now["status"] in ("broken", "stale"):
-        what = (f"{FOLDER}/{REVIEW} was changed after Pyrite wrote it, so its seal is broken and it isn't used as a source."
-                if now["status"] == "broken" else now["why"])
-        found.append({"what": what, "fix": "Run `pyrite ai-usage review`, or Run again on the Profile tab. To keep a line "
-                                           "off your documents, hide it rather than editing the file.",
-                      "title": ("Your AI usage review was changed by hand, so it isn't used." if now["status"] == "broken"
-                                else "Your AI usage review is out of date, so it isn't used."),
-                      "detail": now["why"]})
+    if now["status"] == "broken":
+        found.append({"what": f"{FOLDER}/{REVIEW} was changed after Pyrite wrote it, so its seal is broken and it isn't used "
+                              "as a source.", "fix": RUN_AGAIN,
+                      "title": "Your AI usage review was changed by hand, so it isn't used.",
+                      "detail": "The review is the AI's judgment of your evidence, so it isn't edited by hand. Run it again "
+                                "on the Profile tab to replace it, and hide any line you'd rather not use."})
+    elif now["status"] == "stale" and now["why"] == EXAMPLES:
+        found.append({"what": now["why"], "fix": f"Delete {FOLDER}, then gather your own evidence and run the review.",
+                      "title": "Your AI usage review is the fictional example's, so it isn't used.",
+                      "detail": "It came with the example's profile, and its figures aren't yours. Gather your own evidence "
+                                "and run the review on the Profile tab."})
+    elif now["status"] == "stale":
+        found.append({"what": now["why"], "fix": RUN_AGAIN,
+                      "title": "Your AI usage review is out of date, so it isn't used.",
+                      "detail": "Something it was checked against has changed since: the evidence, your rules for what drafts "
+                                "may say, or Pyrite's fact checker. Run it again on the Profile tab."})
     return [{**todo, "severity": "info", "step": "ai_usage"} for todo in found]
 
 

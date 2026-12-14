@@ -1,0 +1,15 @@
+{
+ "evidence": {
+  "evidence.md": "9dc0da30381ac0c9ec59cfb10feeccd7b897960f550fc1bf061c6c7d8b796e6f",
+  "gathered": "2026-11-30T09:00:00+00:00",
+  "figures": 13
+ },
+ "review": {
+  "review.md": "1ef50c28f37a6bb539d2a010e0b0a50dd66aac5ba897f0fb74ac89f95f4b14cd",
+  "evidence.md": "9dc0da30381ac0c9ec59cfb10feeccd7b897960f550fc1bf061c6c7d8b796e6f",
+  "rules": "99f7cd24d87446a90ddeab4a3c6ba82e026b621f04f223a16fc63be05380b4df",
+  "checker": "1.9.0 + pyrite 12",
+  "written": "2026-11-30T09:30:00+00:00",
+  "dropped": 0
+ }
+}

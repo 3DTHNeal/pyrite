@@ -67,7 +67,7 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 | `add`, `skills`, `outlook` | [Finding and ranking postings](prospects.md) |
 | `culture`, `fill`, `autofill`, `sent`, `outreach`, `prep` | [Applying and after](applying.md) |
 | `code` | [Confirming with a code](profile.md#confirming-with-a-code) |
-| `ai-usage` | [AI usage review](profile.md#ai-usage-review) |
+| `ai-usage` | [The AI usage review](ai-usage.md) |
 | `triage`, `brief`, `usage` | [Scheduling and Claude runs](schedule.md) |
 | `inbox` | [Reply detection](mail.md) |
 | `worksearch` | [Work search for unemployment benefits](work-search.md) |

@@ -18,6 +18,8 @@ The package is a mirror, kept and changed upstream and copied here whole by a sc
 
 [`check_application()`](../tools/pyrite/checks.py) runs every gate over one application folder. It reads the drafts (`resume.md`, and `cover-letter.md` if present, which must be UTF-8); the approved sources under `[guard] approved_sources`; the heading source, your master resume, whose employers, titles and dates every draft must match; the `[guard]` rules; the built documents; and the company and title from the job record. The posting is never evidence: it's read only for the job's requisition number, which a letter may cite, to catch terms a draft borrowed from it, and to measure how many of its skill terms a resume repeats.
 
+When the job's title or posting asks for AI skills (`review_called_for()`), or a generic resume leans towards AI, the fact lines of a sealed [AI usage review](inside-ai-usage.md#in-the-fact-check), less any you've hidden, join the approved sources by themselves, with no entry in `approved_sources`. Where they aren't called for they aren't a source, and a draft that states one is warned (`review_use_warnings()`) and held to the fact bank like any other claim.
+
 `_sealed_sources()` reads each source once, as bytes, and takes both its text and its hash from that read, so a fact bank saved mid-check can't be recorded as the version the draft was judged against. The drafts are read the same way.
 
 ### The order the checks run in
@@ -33,7 +35,7 @@ The package is a mirror, kept and changed upstream and copied here whole by a sc
 7. **Set aside what may change**: the approved contact line, the job's title where a draft may name it, the company, a letter's date line and requisition number, and the words of names and denied claims already judged. A resume that names the company where your sources don't is blocked here, and a letter that names it outside its greeting and closing is warned.
 8. **Links and placeholders**, line by line.
 9. **Titles**, with any confirmed lines blanked.
-10. **Binding**, each number to the fact its sentence cites, once the fact bank gives ids.
+10. **Binding**, each number to the fact its sentence cites, once the fact bank gives ids. The AI usage review's fact lines, when they're among the sources, are cited by ids of their own, `[#ai-...]`.
 11. **Numbers**, against the sources without their contact details, then the numbers inside denials.
 12. **Specialist terms**, and terms borrowed from the posting.
 13. **Wording warnings**, and for an answer to an employer's question, its roles against the record.
@@ -53,7 +55,7 @@ An error blocks: the report's `ok` is `not errors`. A warning never blocks. Styl
 | `overlap` | What share of the posting's skill terms the resume uses |
 | `blocked_terms` | Terms a resume was blocked for as not in your sources |
 | `checked` | On a pass only: a hash of each draft and built document |
-| `checked_sources` | On a pass only: a hash of each source and of the `[guard]` rules, and the checker's version |
+| `checked_sources` | On a pass only: a hash of each source and of the `[guard]` rules, and the checker's version, and of the AI usage review's fact lines when the pass used them |
 
 A job keeps only its latest result, so [`blocked.record()`](../tools/pyrite/blocked.py) logs `blocked_terms` as an event, which feeds **Blocked words** on the Profile tab.
 
@@ -169,7 +171,7 @@ Tightening is free. A change saved on the dashboard that lets drafts say more ne
 
 ## The seal and the checker's version
 
-On a pass, `check_application()` stores `checked`, a SHA-256 hash of each draft and built document, and `checked_sources`, hashes of each source, of the `[guard]` rules (`seal.value_digest()`, key order aside) and the checker's version under `CHECKER_KEY`, "the assay". [`not_covered()`](../tools/pyrite/checks.py) hashes again and names what changed. The fill sheet says so at its top, Workday autofill refuses to type role text that didn't pass, and a reopened job goes back to ready only if the pass still holds. Confirming a line edits `facts.md`, so earlier passes show as changed too.
+On a pass, `check_application()` stores `checked`, a SHA-256 hash of each draft and built document, and `checked_sources`, hashes of each source, of the `[guard]` rules (`seal.value_digest()`, key order aside) and the checker's version under `CHECKER_KEY`, "the assay". A pass judged with the AI usage review's fact lines also records a hash of them under `AI_REVIEW_KEY`, so hiding one, a new review, or a review gone broken or out of date shows that pass as changed; a pass made without them doesn't record it. [`not_covered()`](../tools/pyrite/checks.py) hashes again and names what changed. The fill sheet says so at its top, Workday autofill refuses to type role text that didn't pass, and a reopened job goes back to ready only if the pass still holds. Confirming a line edits `facts.md`, so earlier passes show as changed too.
 
 `CHECKER_VERSION` is `"1.9.0 + pyrite 12"`: the package's `__version__`, whose minor number rises whenever a verdict could change, and `CHECKS_VERSION`, which `checks.py` bumps whenever a change could turn a pass into a block or back, with a comment recording what each version changed. A draft passed by an older checker is flagged "The assay was updated after it passed the draft, and may judge it differently now".
 

@@ -418,6 +418,7 @@ class NewWorkspace(unittest.TestCase):
         # The example watches no company, as its own are made up (#447), so one of yours is added.
         self.edit_config("[watch.greenhouse]\n", '[watch.greenhouse]\nsunnydale = "Sunnydale Labs"\n')
         (self.root / "profile" / "seed.toml").unlink()
+        shutil.rmtree(self.root / "profile" / "ai-usage")  # The example's AI usage review, which isn't anyone's.
         self.root.chmod(0o700)  # Copied by hand, it's as open as the umask left it, until made private as doctor says.
         cfg = self.own_settings()
         cfg["candidate"]["name"] = "Sam Doe"

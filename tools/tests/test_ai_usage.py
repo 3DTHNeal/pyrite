@@ -1,13 +1,14 @@
 """The AI usage review (epic #497): evidence of how the candidate uses AI, counted by code from what they name (#492),
 reviewed by Claude with every line held to that evidence (#493), kept as the AI's own file, sealed, which the
 candidate can hide lines of but never edit (#494), and its fact lines used where a posting asks for AI skills, and only
-there (#495)."""
+there (#495), with the example's own review sealed so the demo shows one (#496)."""
 import contextlib
 import io
 import json
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import unittest
 import unittest.mock as mock
@@ -83,6 +84,7 @@ class Workspace(support.Base):
         super().setUp()
         self.root = Path(self.tmp.name) / "workspace"
         shutil.copytree(store.EXAMPLE_ROOT / "profile", self.root / "profile")
+        shutil.rmtree(self.root / aiusage.FOLDER)  # The example's own review, which these tests make for themselves.
         self.records = Path(self.tmp.name) / "records"
         for target in (store, cli):
             patcher = mock.patch.object(target, "ROOT", self.root)
@@ -568,14 +570,26 @@ class Section494(support.ProfileSection):
         self.assertTrue((server.STATIC / "profile" / "ai_usage.js").is_file())
 
     def test_the_view_says_theres_nothing_yet(self):
+        shutil.rmtree(self.root / aiusage.FOLDER)
+        self.load()
         found = self.view["ai_usage"]
         self.assertEqual(found["status"], "none")
         self.assertIn("gathered", found["evidence"]["problem"])
         self.assertEqual(found["settings"], {"transcripts": [], "repos": [], "authors": []})
 
     def test_its_summary_says_where_it_stands(self):
-        summary = next(step for step in self.view["steps"] if step["id"] == "ai_usage")["summary"]
-        self.assertEqual(summary, "No evidence gathered yet")
+        summary = lambda: next(step for step in self.view["steps"] if step["id"] == "ai_usage")["summary"]
+        self.assertEqual(summary(), "Out of date, so not used")  # The example's own review, copied with its profile.
+        shutil.rmtree(self.root / aiusage.FOLDER)
+        self.load()
+        self.assertEqual(summary(), "No evidence gathered yet")
+
+    def test_the_examples_review_copied_into_a_workspace_isnt_used(self):
+        found = self.view["ai_usage"]
+        self.assertEqual((found["status"], found["why"]), ("stale", aiusage.EXAMPLES))
+        self.assertEqual(aiusage.fact_lines(root=self.root), [])
+        todos = [todo for todo in support.WORKSPACE_TODOS(self.root, store.load_config()) if todo.get("step") == "ai_usage"]
+        self.assertEqual([todo["fix"] for todo in todos], [f"Delete {aiusage.FOLDER}, then gather your own evidence and run the review."])
 
     def test_the_page_has_no_text_box_to_edit_it(self):
         script = (server.STATIC / "profile" / "ai_usage.js").read_text(encoding="utf-8")
@@ -926,6 +940,73 @@ class Generic495(Sealed495):
             with mock.patch.object(checks, "check_application", return_value=failed) as check:
                 generic.finish(self.settings, rel)
             self.assertIs(check.call_args.kwargs["ai"], called, key)
+
+
+
+# ---------- #496: the example's review, sealed, for the demo ----------
+
+RESEAL = "Run tools/seal_example_review.py, as its docstring says, to check and seal the example's review again."
+
+
+class Example496(unittest.TestCase):
+    """The fictional candidate's review, written by hand since there are no records behind it, held to the same check a
+    review run uses and sealed, so the demo shows a review that counts."""
+
+    def setUp(self):
+        self.cfg = store.read_config(store.EXAMPLE_ROOT / "profile" / "search.toml")
+
+    def test_the_examples_review_is_sealed(self):
+        found = aiusage.state(self.cfg, store.EXAMPLE_ROOT)
+        self.assertEqual(found["status"], "sealed", f"{found['why']} {RESEAL}")
+        self.assertIsNone(aiusage.evidence_problem(store.EXAMPLE_ROOT), RESEAL)
+        self.assertEqual({line["section"] for line in found["lines"]}, set(aiusage.SECTIONS))
+        self.assertFalse(any(line["hidden"] for line in found["lines"]))
+        self.assertEqual(len(aiusage.fact_lines(self.cfg, store.EXAMPLE_ROOT)), 3)
+
+    def test_every_line_passes_against_the_examples_evidence(self):
+        evidence = (store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE).read_text(encoding="utf-8")
+        with mock.patch.object(store, "ROOT", store.EXAMPLE_ROOT):
+            for line in aiusage.state(self.cfg, store.EXAMPLE_ROOT)["lines"]:
+                self.assertEqual(aiusage_review.line_errors(line["section"], line["text"], self.cfg, evidence), [], line["text"])
+
+    def test_the_example_is_fictional_and_names_nothing_to_read(self):
+        evidence = (store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE).read_text(encoding="utf-8")
+        self.assertIn("fictional candidate", evidence)
+        self.assertEqual(aiusage.settings(self.cfg), {"transcripts": [], "repos": [], "authors": []})
+        self.assertFalse((store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.HIDDEN).exists())
+
+    def test_the_demos_ai_posting_gets_its_lines_and_the_others_dont(self):
+        for folder in sorted((store.EXAMPLE_ROOT / "applications").iterdir()):
+            if not folder.is_dir():
+                continue
+            asked = aiusage.asked_for(checks.saved_posting(folder))
+            given = aiusage.prompt_section(self.cfg, asked, root=store.EXAMPLE_ROOT)
+            self.assertEqual(bool(given), bool(asked), folder.name)
+            if asked:
+                self.assertIn("Typed 3,180 prompts across 214 Claude Code sessions", given)
+
+    def test_the_examples_drafts_pass_with_it_there(self):
+        for folder in sorted((store.EXAMPLE_ROOT / "applications").iterdir()):
+            posting = checks.saved_posting(folder)
+            with checks.judged_in(store.EXAMPLE_ROOT):
+                report = checks.check_application(folder, self.cfg, "", "", posting, names=False)
+            self.assertFalse(any("AI usage review" in warning for warning in report["warnings"]), folder.name)
+
+    def test_the_guide_lists_every_term_and_links_both_pages(self):
+        page = (support.CODE_ROOT / "docs" / "ai-usage.md").read_text(encoding="utf-8")
+        for name, _pattern, _any_case in aiusage.AI_TERMS:
+            self.assertIn(f"- `{name}`", page, name)
+        index = (support.CODE_ROOT / "docs" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("(ai-usage.md)", index)
+        self.assertIn("(inside-ai-usage.md)", index)
+        self.assertIn("(inside-ai-usage.md)", (support.CODE_ROOT / "docs" / "how-it-works.md").read_text(encoding="utf-8"))
+
+    def test_a_new_workspace_doesnt_take_the_examples_review(self):
+        from pyrite import workspace
+        with tempfile.TemporaryDirectory() as made:
+            workspace._copy_example(Path(made) / "profile", "Sam Lee")
+            self.assertTrue((Path(made) / "profile" / "facts.md").is_file())
+            self.assertFalse((Path(made) / aiusage.FOLDER).exists())
 
 
 if __name__ == "__main__":
