@@ -1723,6 +1723,10 @@ class Denials(unittest.TestCase):
         "I haven't met an ISO 26262 audit as a lead that I couldn't pass.",
         "I never took my safety certification for granted.",
         "Most teams don't use ISO 26262; we do.",
+        # #476: a denial taken back later in its sentence, and praise in a negative before a word for difficulty.
+        "I don't have ISO 26262 certification that I earned in 2019.",
+        "I lack ISO 26262 certification, but I do have it in practice.",
+        "I have had no ISO 26262 issues.",
     )
     # One plain negative, followed by "so" or "as" and a word for difficulty about something else, denies (#423). So do
     # negatives on others with a denial of your own, and a certification you're still working on.
@@ -1744,6 +1748,11 @@ class Denials(unittest.TestCase):
         "I didn't take the ISO 26262 course lightly.",
         "I have not worked under ISO 26262, but I do know what it asks of firmware.",
         "I have no ISO 26262 experience. I do, however, know what it asks of firmware.",
+        # #476: what you'd like or could do with it, or what others had, after a denial, still denies.
+        "I don't have ISO 26262 certification, but I'd like to earn it.",
+        "I don't have ISO 26262 certification that I could point to.",
+        "I don't have ISO 26262 certification, but I have worked with teams that had it.",
+        "I have not solved ISO 26262 problems.",
     )
 
     def test_a_negative_on_others_or_on_losing_a_claim_makes_it(self):

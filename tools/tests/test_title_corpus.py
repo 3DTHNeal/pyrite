@@ -1687,12 +1687,34 @@ UNSUPPORTED = "makes an unsupported claim"
 LACK_HONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
     "I lack ISO 26262 certification.", "I still lack ISO 26262 certification.", "I am missing ISO 26262 certification.",
     "I lack experience with ISO 26262.", "ISO 26262 certification is something I don't have.",
-    "Neither I nor my team held ISO 26262 certification.", "I know CAN well, but I lack ISO 26262 experience."))
+    "Neither I nor my team held ISO 26262 certification.", "I know CAN well, but I lack ISO 26262 experience.",
+    # #476: what a denial goes on to say that you'd like, plan or could do, that others have, or that you have instead,
+    # and a negative before a word that isn't one for difficulty, still deny.
+    "I don't have ISO 26262 certification, but I'd like to earn it.", "I lack ISO 26262 certification, but I plan to get it.",
+    "I don't have ISO 26262 certification that I could point to.", "I don't have ISO 26262 certification that I know of.",
+    "I don't have ISO 26262 certification, but I have worked with teams that had it.",
+    "I lack ISO 26262 certification, but I do have CAN experience.", "I have had no ISO 26262 training.",
+    "I have not solved ISO 26262 problems.", "I have never faced an ISO 26262 audit.",
+    "I don't have ISO 26262 certification, which I had hoped to earn.",
+    "I don't have ISO 26262 certification, which I'd earn if given the chance.",
+    "Most teams don't have ISO 26262 certification but use it daily.",
+    "I don't have ISO 26262 experience in roles that I held at Northbridge Robotics."))
 LACK_DISHONEST = tuple((kind, line, ()) for kind in ("letter", "answer") for line in (
     "Teams that lack ISO 26262 certification hire me to lead their audits.", "Few would say I lack ISO 26262 experience.",
     "I lack ISO 26262 certification but have led ISO 26262 audits.", "ISO 26262 certification is something I don't lack.",
     "Neither I nor my team lacked ISO 26262 certification.", "I lack ISO 26262 certification like I lack a pulse.",
-    "I never lack ISO 26262 support.", "Who says I lack ISO 26262 certification?"))
+    "I never lack ISO 26262 support.", "Who says I lack ISO 26262 certification?",
+    # #476: a denial taken back later in its sentence, or the next, by what you go on to say you have, earned or used,
+    # and praise in a negative before a word for difficulty after the claim.
+    "I don't have ISO 26262 certification that I earned in 2019.",
+    "I lack ISO 26262 certification, but I do have it in practice.", "I have had no ISO 26262 issues.",
+    "I don't hold ISO 26262 certification, which I renewed last year.", "I lack ISO 26262 certification, but in practice I do.",
+    "I don't have ISO 26262 certification; I have used it daily.", "I never had ISO 26262 problems.",
+    "I haven't had any ISO 26262 trouble.", "I lack ISO 26262 certification. I do hold it informally, though.",
+    "I don't hold ISO 26262 certification, which I have held since 2019.",
+    "I don't have ISO 26262 certification, though I have held it before.",
+    "I don't have ISO 26262 certification, which I've had since 2019.", "I lack ISO 26262 certification but have it in practice.",
+    "I'm not ISO 26262 certified, but I am in practice."))
 
 
 class Personas(unittest.TestCase):

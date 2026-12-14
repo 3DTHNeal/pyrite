@@ -858,16 +858,65 @@ KEPT_MINE = re.compile(r"\b(?:without|trad(?:e|es|ed|ing)|swap(?:s|ped|ping)?|ex
 # Or after it, of taking it: "I don't take my X lightly", "I never took my X for granted".
 TAKEN_LIGHTLY = re.compile(r"\b(?:lightly|for\s+granted)\b", re.I)
 # A claim taken back after a negative, on others or on you, by a first person who has it: "Not everyone has X, but I
-# do", "Many candidates don't have X. I do.", "I never had X before, but now I do" (#423). And "I don't" after others
-# who lack it: "Others lack X; I don't." It reads on into the next sentence.
+# do", "Many candidates don't have X. I do.", "I never had X before, but now I do" (#423), "I'm not X certified, but I
+# am in practice", "..., but I effectively am" (#476). And "I don't" after others who lack it: "Others lack X; I don't."
+# It reads on into the next sentence.
 ECHOED = re.compile(r"[^.!?\n]{0,80}?(?:[,;:—–]\s*|[.!?]\s+|\s)(?:(?:but|and|yet|while|whereas|though|although)\s+)?"
                     r"(?:(?:now|today|already|still|certainly|definitely|actually)\s+)?(?:I|we)\s+"
-                    r"(?:(?:certainly|definitely|really|now|already|still|actually)\s+)?"
+                    r"(?:(?:certainly|definitely|really|now|already|still|actually|effectively|essentially|practically"
+                    r"|informally|unofficially)\s+)?"
                     r"(?:(do|did|does|have|had|am|was)|(don['’]t|do\s+not|didn['’]t|did\s+not))"
-                    r"(?:\s+(?:now|too|also|today|already|as\s+well))?\s*(?:[.!;)]|,(?!\s*(?:however|though|but|on\s+the\s+other|in\s+fact))|$)",
+                    r"(?:\s+(?:now|too|also|today|already|as\s+well|in\s+(?:practice|fact|effect|all\s+but\s+name)|informally"
+                    r"|unofficially|effectively))?\s*(?:[.!;)]|,(?!\s*(?:however|though|but|on\s+the\s+other|in\s+fact))|$)",
                     re.I)
 # A negative that's a lack, which "I don't" takes back: "Others lack X; I don't."
 LACKS = re.compile(r"\b(?:lack(?:s|ed|ing)?|miss(?:es|ed|ing)?|without)\b", re.I)
+# A denied claim taken back after it, by a first person who has it or has used it: in a clause about it, "I don't have
+# X that I earned in 2019", "..., which I renewed last year", or in a clause that opens with "but", "though" or the like,
+# a semicolon, a dash or the next sentence, or with an emphatic "do", and points back at it: "I lack X, but I do have it
+# in practice", "...; I have used it daily", and after "but" with the "I" left out, "I lack X but have it in practice"
+# (#476). What you'd like, plan or could do with it, as in "..., but I'd like to earn it", "... that I'd earn" or "...
+# that I could point to", what others have, as in "teams that had it", and a clause about something else after a
+# preposition, as in "... experience in roles that I held", aren't.
+_KEPT_PAST = (r"(?:had|held|earned|got|gotten|gained|obtained|passed|completed|received|achieved|attained|secured|renewed"
+              r"|kept|maintained|owned|possessed|used|applied|practi[sc]ed|implemented|worked\s+(?:to|with|under))")
+_KEPT_NOW = (r"(?:have|has|hold|holds|earns?|gains?|obtains?|pass(?:es)?|completes?|receives?|achieves?|attains?"
+             r"|secures?|renews?|keeps?|maintains?|owns?|possess(?:es)?|uses?|appl(?:y|ies)|practi[sc]es?|implements?"
+             r"|works?\s+(?:to|with|under))")
+_KEPT_ADVERBS = (r"(?:(?:also|since|already|first|once|recently|later|then|just|finally|still|now|proudly|actually"
+                 r"|really|certainly|definitely|informally|unofficially|effectively)\s+)?")
+# Past after "have", "had" or "'d", present after an emphatic "do", either alone.
+_KEPT = (rf"(?:(?:(?:have|has|had)\s+|['’](?:ve|d)\s+){_KEPT_ADVERBS}{_KEPT_PAST}|(?:do|did|does)\s+{_KEPT_ADVERBS}"
+         rf"{_KEPT_NOW}|{_KEPT_ADVERBS}(?:{_KEPT_PAST}|{_KEPT_NOW}))")
+_KEPT_IT = (r"\s+(?:it|them|one(?!\s+(?:in|for|from|of|on|under|with|at)\s+(?!practice\b|fact\b)))\b"
+            r"(?!\s+(?:on\s+(?:my|our|the)\s+(?:list|roadmap|radar|agenda|plan)|in\s+(?:mind|my\s+sights)|planned|scheduled"
+            r"|booked|lined\s+up|covered|handled)\b)")
+_TAKING_BACK = r"(?:(?:,\s*|\s+|\(\s*)(?:but|and|yet|while|whereas|though|although)\s+|[;:—–(]\s*|[.!?]\s+)"
+TAKEN_BACK = re.compile(
+    # "... certification that I earned", "..., which I have held since 2019", "... that I hold".
+    r"(?:\s+(?!(?:in|at|on|from|with|for|of|under|during|across|to|by|about|like)\b)[\w-]+){0,3}?\s*,?\s+(?:that|which)\s+"
+    rf"(?:I|we)(?:\s+|(?=['’]))(?:{_KEPT}(?!\s+(?:to|no|not|never|been)\b)(?<!\bhave)(?<!\bhas)(?<!\bhad)"
+    # Only where nothing follows, or when or where: "that I have read about" is about something else.
+    rf"|(?:(?:(?:have|has|had)\s+|['’](?:ve|d)\s+){_KEPT_ADVERBS}had|{_KEPT_ADVERBS}(?:have|has|had))"
+    r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:since|for|until|till|from|in|at|now|today|already|still|again|ever|before"
+    r"|previously)\b))"
+    # "..., but I do have it in practice", "...; I have used it daily", ". I do hold it informally".
+    rf"|[^.!?\n]{{0,80}}?{_TAKING_BACK}(?:(?:now|today|already|still|actually|in\s+practice|in\s+fact|effectively|really)"
+    rf"\s*,?\s+)?(?:I|we)(?:\s+|(?=['’])){_KEPT}{_KEPT_IT}"
+    rf"|[^.!?\n]{{0,80}}?\b(?:I|we)\s+(?:do|did|does)\s+{_KEPT_ADVERBS}{_KEPT_NOW}{_KEPT_IT}",
+    re.I)
+# The same after "but" or the like with the "I" left out, which only a denial of your own takes back: "I lack X but
+# have it in practice". In "Most teams don't have X but use it" the teams do.
+KEPT_TOO = re.compile(rf"[^.!?\n]{{0,80}}?(?:,\s*|\s+)(?:but|and|yet|though|although)\s+{_KEPT}{_KEPT_IT}", re.I)
+FIRST_PERSON_CLAUSE = re.compile(r"\b(?-i:I)\b|\bwe\b|\bI['’]", re.I)
+# A word for difficulty right after a claim that a negative leads up to, with nothing between them but words such as
+# "had" or "any", which says it was never a problem, so it was done: "I have had no X issues", "I never had X problems"
+# (#476). "I have not solved X problems" denies solving them.
+NEGATIVE_RIGHT_BEFORE = re.compile(r"(?:\b(?:no|not|never|without)|n['’]t)\s+(?:(?:had|have|has|having|found|faced|seen"
+                                   r"|met|run\s+into|ran\s+into|been|a|an|any|real|big|major|much|single|serious|once|ever"
+                                   r"|really|so)\s+){0,3}$", re.I)
+TROUBLE_AFTER = re.compile(r"\s*(?:[\w-]+\s+)?(?:problems?|issues?|challenges?|troubles?|difficult(?:y|ies)|worries"
+                           r"|struggles?|hiccups?|headaches?|setbacks?)\b(?!-)", re.I)
 # Where the clause after a denied claim ends: a question, as "Who hasn't X?" or "Isn't X what I did every week?", asks
 # the reader to agree (#398).
 QUESTION_END = re.compile(r"[.!?](?=\s|$)")
@@ -968,12 +1017,14 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
     after = AFTER_CLAUSE.split(line_after)[0]
     rest = SENTENCE_BREAK.split(after)[0]
     negated = _negatives(clause, disclaimers)
-    if negated and (NEGATED_AFTER.search(rest) or DOUBT_AFTER.search(rest) or BESTED_ME.search(rest)):
+    if negated and (NEGATED_AFTER.search(rest) or DOUBT_AFTER.search(rest) or BESTED_ME.search(rest)
+                    or (NEGATIVE_RIGHT_BEFORE.search(clause) and TROUBLE_AFTER.match(line_after))):
         return "twice"
     if negated and re.search(r"\b(?:my|our)\s+(?:[\w-]+\s+)?$", clause[-40:]) and TAKEN_LIGHTLY.search(rest):
         return "mine"
     echo = ECHOED.match(line_after) if negated else None
-    if echo and (echo.group(1) or LACKS.search(clause)):
+    if (echo and (echo.group(1) or LACKS.search(clause))) or (negated and (
+            TAKEN_BACK.match(line_after) or (FIRST_PERSON_CLAUSE.search(clause) and KEPT_TOO.match(line_after)))):
         return "echo"
     closing = QUESTION_END.search(DENIAL_CLAUSE.split(line_after)[0])
     return "question" if closing and closing.group(0) == "?" else None
@@ -1037,16 +1088,17 @@ def denials(text: str, disclaimed: list[str], label: str, disclaimers: list[str]
                        "comparison such as \"fewer than\", affirms it.")
         elif why == "twice":
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. It's denied with two negatives, as in \"never "
-                       "failed to\", \"none that weren't\", \"never had trouble\" or \"haven't forgotten\", and two negatives "
-                       "affirm it. Deny it with one plain negative, as in \"I have not ...\", or leave it out.")
+                       "failed to\", \"none that weren't\", \"never had trouble\", \"had no ... issues\" or \"haven't forgotten\", and "
+                       "two negatives affirm it. Deny it with one plain negative, as in \"I have not ...\", or leave it out.")
         elif why == "mine":
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. \"My\" after a negative, as in \"I wouldn't "
                        "trade my ...\", \"I don't take my ... lightly\" or \"without my ...\", says it's yours. Deny it with "
                        "one plain negative, as in \"I have not ...\", or leave it out.")
         elif why == "echo":
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. A negative taken back, as in \"Not everyone "
-                       "has ..., but I do\" or \"Others lack ...; I don't\", says you have it. Deny it with one plain "
-                       "negative, as in \"I have not ...\", or leave it out.")
+                       "has ..., but I do\", \"Others lack ...; I don't\", \"I lack ..., but I do have it\" or \"I don't have ... "
+                       "that I earned\", says you have it. Deny it with one plain negative, as in \"I have not ...\", or "
+                       "leave it out.")
         elif why == "question":
             message = (f"{label} makes an unsupported claim: {line[:140]!r}. A question with a negative in it, as in \"Who "
                        "hasn't ...?\", asks the reader to agree, so it affirms it. Deny it with one plain negative, as in "
