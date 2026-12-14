@@ -10,6 +10,8 @@
 
 - A job of another field written in lowercase is checked where the line says you're what it names: "As an anaesthetist, I ...", "I am an optometrist", "I'm an epidemiologist by training", "I was a phlebotomist", "I spent six years as a radiographer" and "My years as a sonographer taught me patience". Doctor, GP, registrar, veterinarian, firefighter, detective, "army captain" and "physician associate" are titles too, and so is a job alone before "experience", as in "My matron experience" and "years of matron experience".
 
+- A colleague's title set off by commas or brackets is yours when the rest of the sentence says you took it over, as in "When Dana Lee, the VP of Engineering, left, I took the role", "... I replaced her" or "... I succeeded her", and so is a title that names a group the line puts you in: "My fellow directors and I", "Other directors and I", "Like the other directors, I ...", "I was one of three directors", "As one of three directors", "The finance analysts and I, all directors, ..." and "As the person who was Director of Firmware, I ...".
+
 ### Fixed
 
 - "I have never been a people manager, and I have never been a director", "never a manager, a director or a VP" and "No, I wasn't a director" read as denials of each title they name, where they blocked.

@@ -1504,6 +1504,8 @@ def _single_title(raw: list[str], i: int) -> bool:
         return True  # "took over the director's duties", "filled the director's shoes": the role itself (#376).
     if _plural(raw[i]) and SELF_AMONG.match(" ".join(raw[i + 1:i + 4])):
         return True  # "Directors such as myself", "the directors, myself included": the candidate among them (#397).
+    if _self_among(raw, i):
+        return True
     opens = not i or bool(re.search(r"[.!?:;]$|^[-*•–—]$|^\d+[.)]$", raw[i - 1]))
     named = _named_in_capitals(token)
     if token[:1].isupper() and not opens and not named:
@@ -1559,6 +1561,8 @@ def _single_title(raw: list[str], i: int) -> bool:
         moved = k > 0 and ((cue in ("to", "into") and _bare(raw[k - 1]) in MOVES | MOVE_PARTICLES)
                            or (cue == "me" and _bare(raw[k - 1]) in NAMING_VERBS)
                            or (cue in ("both", "all") and _bare(raw[k - 1]) in SINGLE_CUES)  # "we were both directors"
+                           # "The finance analysts and I, all directors, ..." (#424)
+                           or (cue in ("both", "all") and raw[k - 1].endswith(",") and _bare(raw[k - 1]) in SELF_WORDS)
                            or (cue == "of" and _bare(raw[k - 1]) in DEGREES)
                            or (cue == "than" and any(_bare(word) == "less" for word in raw[max(k - 6, 0):k - 1])))
         # One that may be a name is a title after a word claiming it, as a role noun in lowercase is, or after "the", "a" or
@@ -1577,6 +1581,40 @@ def _single_title(raw: list[str], i: int) -> bool:
     if word in ("at", "by") and i + 2 < len(raw) and raw[i + 2][:1].islower() and _bare(raw[i + 2]) in ("heart", "nature"):
         return False  # "a scientist at heart", "a strategist by nature": what someone is like (#421).
     return not word or word in PREPOSITIONS | SINGLE_AFTER | HELD_AFTER_ALL or _dated(word) or (served and _verb_like(word))
+
+
+def _self_among(raw: list[str], i: int) -> bool:
+    """Whether a role noun names people the line puts the candidate among: "my fellow directors", "Other directors and
+    I", "Like the other directors, I ...", "I was one of three directors", "As one of three directors", "I was among the
+    directors" (#424)."""
+    m, peer = i - 1, ""
+    while m >= 0 and i - m <= 4 and not _ends_phrase(raw[m]) and (
+            _bare(raw[m]) in DETERMINERS | QUANTITIES | NUMBER_WORDS | PEERS or _bare(raw[m]).isdigit()):
+        peer = peer or (_bare(raw[m]) if _bare(raw[m]) in PEERS else "")
+        m -= 1
+    if peer in ("fellow", "peer"):
+        return True
+    following = [_bare(word) for word in raw[i + 1:i + 3]]
+    if peer == "other" and not _ends_phrase(raw[i]) and following[:1] in (["and"], ["&"]) and following[1:] in (
+            ["i"], ["me"], ["myself"]):
+        return True  # "Other directors and I"
+    if peer == "other" and m >= 0 and _bare(raw[m]) in ("like", "unlike") and raw[i].endswith(",") and following[:1] and (
+            following[0] in FIRST_PERSON):
+        return True  # "Like the other directors, I ...", "Unlike other directors, I ..."
+    if not _plural(raw[i]) or m < 1:
+        return False
+    if _bare(raw[m]) in ("among", "amongst"):
+        return _self_cued(raw, m - 1)  # "I was among the directors"
+    return _bare(raw[m]) == "of" and _bare(raw[m - 1]) == "one" and m > 1 and _self_cued(raw, m - 2)
+
+
+def _self_cued(raw: list[str], k: int) -> bool:
+    """Whether the word at k makes the candidate what follows it: "As", opening its sentence, "I'm", "being", or "was",
+    "am" or "been" said of the candidate (#424)."""
+    cue = _bare(raw[k])
+    if cue == "as":
+        return k == 0 or bool(re.search(r"[.!?:;]$|^[-*•–—]$|^\d+[.)]$", raw[k - 1]))
+    return cue in ("i'm", "being") or (cue in ("was", "am", "been") and _said_of_self(raw, k))
 
 
 def _named_in_capitals(token: str) -> bool:
@@ -2107,6 +2145,12 @@ def _subject_else(words: list[str], tokens: list[str], own: frozenset[str]) -> b
     if words[j] in ("he", "she", "they"):
         return True
     if words[j] in ("who", "that") and j > 0:
+        # Not "As the person who was ...", "I was the engineer who became ...": the candidate (#424).
+        m = j - 1
+        while m > 0 and j - m < 4 and (words[m - 1] in DETERMINERS or _describes(words[m - 1])):
+            m -= 1
+        if m > 0 and (words[m - 1] in ("as", "i'm") or (words[m - 1] in COPULAS and m > 1 and words[m - 2] in FIRST_PERSON)):
+            return False
         return _person_word(words, tokens, j - 1, own)
     m = j
     while m > 0 and m > j - 2 and words[m] in ("with", "for", "under", "on", "alongside", "beside", "to", "over", "up"):
@@ -2301,7 +2345,7 @@ def _set_off(tokens: list[str], after: str, own: frozenset[str]) -> bool | None:
             return None
         if named and lead is None and not re.match(r"\s*\S+\s+(?:me|us|my|our)\b", rest, re.I):
             return None
-        return True
+        return not _took_over(rest)
     # An object: theirs as the words before give the person someone else's: "reported to Dana Lee, then VP ...", not
     # "succeeded Dana Lee, then VP ...".
     person = " ".join(tokens[start:k])
@@ -2310,6 +2354,60 @@ def _set_off(tokens: list[str], after: str, own: frozenset[str]) -> bool | None:
     return _others(tokens[:start + 1], f" {' '.join(tokens[start + 1:k])}", own=own)
 
 
+def _took_over(rest: str) -> bool:
+    """Whether the rest of a sentence, after a title set off as someone else's, says the candidate took it over: "left, I
+    took the role", "I replaced her", "I succeeded her", "I took over", "I stepped into the role", "I filled her role", "I
+    was named her successor", not "I led 3 robot launches", "I took over the hiring plan" or "I was promoted to Principal
+    Firmware Engineer" (#424)."""
+    sentence = re.split(r"[.!?;]", rest, maxsplit=1)[0]
+    if re.search(r"\b(?:the|her|his|their)\s+(?:role|job|post|position|title|seat)\s+(?:fell|went|passed)\s+to\s+me\b",
+                 sentence, re.I) or re.search(r"\bI(?:'m|\s+am|\s+was|\s+became|\s+had\s+become)\s+(?:\w+\s+)?(?:her|his|"
+                                              r"their|the|its)\s+(?:successor|replacement)\b", sentence, re.I):
+        return True  # "the role fell to me", "I was her successor"
+    tokens = sentence.split()
+    words = [_bare(token) for token in tokens]
+    for k, word in enumerate(words):
+        if word not in FIRST_PERSON:
+            continue
+        m = k + 1
+        while m < len(words) and m - k <= 3 and (words[m] in TOOK_FILLERS or _adverb(words[m])):
+            m += 1
+        if m >= len(words):
+            continue
+        verb, tail = words[m], []
+        for token in tokens[m + 1:m + 7]:
+            tail.append(_bare(token))
+            if _ends_phrase(token):
+                break
+        # What the candidate was named, not whom they named: "I was named her successor", not "I hired her replacement".
+        given = verb in NAMED_TO and "was" in words[k + 1:m]
+        if verb in ("succeeded", "replaced", "relieved") or (given and any(
+                word in ("successor", "replacement", "succeed", "replace") for word in tail[:4])):
+            return True
+        if verb in ROLE_TAKERS or given:
+            j = 0
+            while j < len(tail) and tail[j] in TOOK_PARTICLES | TAKE_VERBS | NAMED_TO:
+                j += 1
+            if j == len(tail) and verb in ROLE_TAKERS and (j or _ends_phrase(tokens[m]) or m + 1 == len(tokens)):
+                return True  # "I took over.", "I stepped in for her.", "I took it on."
+            if j < len(tail) and tail[j] in TAKEN_ROLES | ROLE_WORDS | {"vacancy", "gap"} and tail[j + 1:j + 2] not in (
+                    ["of"], ["as"]):
+                return True  # "took the role", "filled her role", "took her place", "was asked to take the role"
+    return False
+
+
+# Words between the candidate and a verb that takes a role over: "I then took the role", "I was promoted into it".
+TOOK_FILLERS = {"then", "soon", "quickly", "eventually", "later", "also", "formally", "officially", "promptly", "just",
+                "had", "have", "was"}
+# Verbs that take a role, and verbs for being given one: "took the role", "stepped into her shoes", "was named to the role".
+ROLE_TAKERS = {"took", "assumed", "inherited", "filled", "stepped", "moved", "slotted", "got", "covered", "held", "acted"}
+# The same verbs as said after "to": "was asked to take the role".
+TAKE_VERBS = {"take", "fill", "step", "assume", "inherit", "cover", "hold"}
+NAMED_TO = {"named", "appointed", "promoted", "made", "chosen", "picked", "tapped", "asked", "hired", "brought", "elected",
+            "selected"}
+# Words between such a verb and the role: "took over the role", "stepped into her shoes".
+TOOK_PARTICLES = {"over", "into", "in", "up", "on", "to", "for", "from", "it", "the", "her", "his", "their", "that", "this",
+                  "its"}
 # Words that open a clause about someone named after them: "When Dana Lee, the VP of Engineering, left".
 SUBORDINATORS = {"when", "after", "before", "while", "once", "since", "until", "because", "as", "if", "though",
                  "although", "whereas", "whenever"}

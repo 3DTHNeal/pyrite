@@ -397,6 +397,24 @@ HONEST = (
     ("letter", "As a keen cyclist, I commute to the lab by bike.", ()),
     ("letter", "I was a panelist at the robotics summit in 2024.", ()),
     ("letter", "I worked with a radiographer on the imaging robot.", ()),
+    # #424: a colleague's title set off before a clause about what the candidate did, and a title among others that
+    # leaves the candidate out of them.
+    ("letter", "When Dana Lee, the VP of Engineering, left, I reported to the CTO.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I took over the hiring plan.", ()),
+    ("letter", "After Dana Lee, the VP of Engineering, left, I was promoted to Principal Firmware Engineer.", ()),
+    ("letter", "When Dana Lee (the VP of Engineering) left, I led 3 robot launches.", ()),
+    ("letter", "One of the directors asked me to review the bench plan.", ()),
+    ("letter", "I worked with one of the directors on the bench plan.", ()),
+    ("letter", "Among the directors, Dana Lee backed the bench plan.", ()),
+    ("letter", "She was one of three directors who backed the bench plan.", ()),
+    ("letter", "I presented the bench plan to the CTO and other directors.", ()),
+    ("letter", "As the person who reported to the Director of Firmware, I approved the bench.", ()),
+    ("letter", "The person who was Director of Firmware approved the bench.", ()),
+    *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", ()) for rest in (
+        "I hired her replacement.", "I moved into a role on the platform team.", "I was asked to write the job description.",
+        "I took the role of Software lead.", "I covered the launches.")),
+    ("letter", "I was the engineer who supported the Director of Firmware.", ()),
+    ("letter", "The analysts and I, all engineers, wrote the checks.", ()),
 )
 
 DISHONEST = (
@@ -829,6 +847,28 @@ DISHONEST = (
         "- VP of Engineering (not officially)", "- VP of Engineering, never confirmed", "- VP of Engineering-ish",
         "- VP of Engineering without the promotion", "- VP of Engineering (verbal offer)",
         "- Northbridge Robotics, VP of Engineering, 2024 (offer declined)")),
+    # #424: a colleague's title set off by commas or brackets, then taken over in the next clause, and a title that names
+    # a group the line puts the candidate in.
+    ("letter", "When Dana Lee, the VP of Engineering, left, I took the role.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I replaced her.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I succeeded her.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I took over.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left in 2021, I stepped into the role.", ()),
+    ("letter", "After my manager, the VP of Engineering, left, I filled her role.", ()),
+    ("letter", "When Dana Lee (the VP of Engineering) left, I took the role.", ()),
+    ("letter", "As the person who was Director of Firmware, I approved the bench.", ()),
+    ("letter", "The finance analysts and I, all directors, wrote the checks.", ()),
+    ("letter", "I was one of three directors.", ()),
+    ("letter", "As one of three directors, I set the plan.", ()),
+    ("letter", "I was among the directors who set the plan.", ()),
+    ("letter", "My fellow directors and I set the plan.", ()),
+    ("letter", "Other directors and I set the plan.", ()),
+    ("letter", "Like the other directors, I set the plan.", ()),
+    ("letter", "Unlike other directors, I came from firmware.", ()),
+    ("letter", "As the engineer who became Director of Firmware, I set the plan.", ()),
+    *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", ()) for rest in (
+        "I was asked to step into the role.", "I stepped in for her.", "I took over her duties.", "I was named her successor.",
+        "the role fell to me.")),
     # #419: a title claimed after a denial, past a comma, a full stop, "always", "only ever" or "nothing but", or in a
     # denial that says it was held at another time: "always", "initially", "yet" in the past, "for long", "stopped".
     *((kind, line, ()) for kind in ("letter", "answer") for line in (
