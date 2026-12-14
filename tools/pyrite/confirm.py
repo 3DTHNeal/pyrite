@@ -96,11 +96,7 @@ def loosening(key: str, old: str, new: str) -> list[str]:
             if gone:
                 found.append(f"take {_quoted(gone)} off “{title}” in facts.md")
         # A line you confirm as honest passes as written (#417), so adding one is yours to do, never a run's.
-        held, counted = set(confirmed.keys(old)), confirmed.keys(new)
-        for line in confirmed.listed(new):
-            if confirmed.key(line) in counted and confirmed.key(line) not in held:
-                found.append(f"let drafts use the line “{line}” exactly as written, past the title and role checks, as a confirmed line")
-                held.add(confirmed.key(line))
+        found += [confirmed_line(line) for line in added_lines(old, new)]
     elif key == "config":
         before, after = _toml(old), _toml(new)
         guard_before, guard_after = before.get("guard", {}), after.get("guard", {})
@@ -130,6 +126,21 @@ def loosening(key: str, old: str, new: str) -> list[str]:
         if not _get(before, ("workday", "autofill")) and _get(after, ("workday", "autofill")):
             found.append("turn on Workday autofill")
     return found
+
+
+def added_lines(old: str, new: str) -> list[str]:
+    """The lines a fact bank's new text confirms that its old text didn't, as written there."""
+    held, counted, found = set(confirmed.keys(old)), confirmed.keys(new), []
+    for line in confirmed.listed(new):
+        if confirmed.key(line) in counted and confirmed.key(line) not in held:
+            found.append(line)
+            held.add(confirmed.key(line))
+    return found
+
+
+def confirmed_line(line: str) -> str:
+    """What confirming a line lets drafts do, as a phrase that finishes "This code will ..."."""
+    return f"let drafts use the line “{line}” exactly as written, past the title and role checks, as a confirmed line"
 
 
 def summary(changes: dict[str, str], current: dict[str, str]) -> list[str]:
@@ -295,10 +306,19 @@ def require(changes: dict[str, str], current: dict[str, str], based_on: dict[str
         refusal = file_only(key, current.get(key, ""), text)
         if refusal:
             raise ValueError(refusal)
-    found = summary(changes, current)
+    _require(summary(changes, current), _fingerprint(changes, based_on), request_id, code)
+
+
+def require_for(found: list[str], what: str, request_id=None, code=None) -> None:
+    """As require, for something that loosens a check without a file being written here: `found` says what, as
+    summary() would, and `what` names exactly what the code is for, so it works for that and nothing else, such as
+    saying a change that stopped a run was yours (#434)."""
+    _require(found, hashlib.sha256(what.encode()).hexdigest(), request_id, code)
+
+
+def _require(found: list[str], fingerprint: str, request_id, code) -> None:
     if not found or workspace.setting_up():
         return
-    fingerprint = _fingerprint(changes, based_on)
     with _lock:
         if not request_id and not code:
             raise CodeNeeded(_issue(found, fingerprint))

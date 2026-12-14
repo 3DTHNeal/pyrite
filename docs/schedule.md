@@ -60,7 +60,7 @@ Both limits count on points for skills. A title that matches a role type is wort
 
 Your own picks come first, then postings whose deadline is within `decide_days`, then the rest in Priority order. A posting whose firm deadline has gone by, that's **Too low to bother** on pay, or that has one of your [dealbreakers](prospects.md#dealbreakers), isn't judged unless you picked it.
 
-**Tailoring.** The run then writes up to `tailor_per_day` drafts from Being tailored: your picks first, then the ones closing within `decide_days`, then strong before good, then by Priority. A stretch fit you haven't picked isn't in that line, so it never takes one of the day's drafts. A draft that has failed the assay `fix_attempts` times is left alone until you ask for it again, and one with a dealbreaker until you pick it. So is a draft whose documents couldn't be built, such as a PDF that didn't read back whole, since Claude rewriting it can't fix that: fix what the message says and **Check again**, or pick it.
+**Tailoring.** The run then writes up to `tailor_per_day` drafts from Being tailored: your picks first, then the ones closing within `decide_days`, then strong before good, then by Priority. A stretch fit you haven't picked isn't in that line, so it never takes one of the day's drafts. A draft that has failed the assay `fix_attempts` times is left alone until you ask for it again, and one with a dealbreaker until you pick it. So is a draft whose documents couldn't be built, such as a PDF that didn't read back whole, even one you picked, since Claude rewriting it can't fix that: fix what the message says and **Check again**, or use **Tailor this one first** after the failure to have it rewritten anyway.
 
 **Your pick.** **Tailor this one first** on a job, or **T** in its panel, marks it as yours. It shows **Your pick** on its card. The next run judges and writes it ahead of everything else, whatever its score, pay, verdict, dealbreakers or failed tries. `pyrite queue` lists what the next run will work on, in this order.
 
@@ -83,7 +83,7 @@ An edit of your own on the Profile tab is the usual cause, so the status line of
 - **I made this change** clears the warning. The job's timeline keeps that you said so.
 - **I made it, run Claude again** (or **I made it, tailor again** after a tailoring batch) clears it and starts the same run again. It waits while the other writing run is going.
 
-Neither changes a file: what drafts may say is decided by the files under `profile/`, and a change that loosened them asked for its code when it was saved. If you didn't make the change, look at the Profile tab's History before starting another run. To avoid it, don't edit `profile/` while a run or tailoring batch is going.
+Neither changes a file: what drafts may say is decided by the files under `profile/`, and a change that loosened them asked for its code when it was saved. A line that appeared under **Confirmed lines** in `facts.md` is the exception, since only the dashboard writes one, after its code: unless the dashboard wrote it during the run, or it's been taken off since, either answer first asks for the same code ([Confirming with a code](profile.md#confirming-with-a-code)), which is what shows you confirmed it rather than an agent. If you didn't make the change, look at the Profile tab's History before starting another run. To avoid it, don't edit `profile/` while a run or tailoring batch is going.
 
 ## The older way
 

@@ -99,7 +99,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.call("/static/app.js")[0], 200)
 
     def test_data_and_documents_need_the_key(self):
-        for path in ("/api/state", "/api/alive", "/files/applications/2026-11-acme-principal-robotics-software-engineer/notes.md"):
+        for path in ("/api/state", "/api/alive", "/files/applications/2026-11-acme-robotics-principal-robotics-software-engineer/notes.md"):
             with self.subTest(path):
                 status, body, _ = self.call(path)
                 self.assertEqual(status, 401)

@@ -98,7 +98,8 @@ function tailoringLeftWhy(job, settings) {
   }
   if (job.queue_skip === "stretch") return "A stretch fit: the daily run writes one only once you pick it. Tailor these now writes it too.";
   if (job.queue_skip === "build") {
-    return "Its documents couldn't be built, and Claude rewriting the draft can't fix that, so the daily run leaves it to you. Fix what the message says, then Check again.";
+    return "Its documents couldn't be built, and Claude rewriting the draft can't fix that, so the daily run leaves it to you, even if you picked it. "
+      + "Fix what the message says, then Check again. To have Claude rewrite it anyway, use Tailor this one first.";
   }
   return "";
 }
@@ -294,8 +295,12 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   const letter = [...errors, ...warnings].some((text) => /^Cover letter/.test(text));
   const files = job.app_folder ? ["resume.md", letter ? "cover-letter.md" : null].filter(Boolean)
     .map((name) => h("a", { href: fileHref(`${job.app_folder}/${name}`), target: "_blank", rel: "noopener" }, name)) : [];
-  const byHand = files.length ? h("p", { class: "tailoring-hand" }, "To fix it yourself, edit ",
-    files.flatMap((link, index) => (index ? [" and ", link] : [link])), ` in ${job.app_folder}, then Check again.`) : null;
+  // A converter that failed or hung is no fault of the draft, so editing it is no fix.
+  const byHand = job.build_trouble === "converter"
+    ? h("p", { class: "tailoring-hand" }, "The PDF converter, LibreOffice or Word, failed rather than the draft, so editing the draft won't fix it. "
+      + "Close any LibreOffice or Word window that's open, make sure it starts on its own, then Check again.")
+    : files.length ? h("p", { class: "tailoring-hand" }, "To fix it yourself, edit ",
+      files.flatMap((link, index) => (index ? [" and ", link] : [link])), ` in ${job.app_folder}, then Check again.`) : null;
 
   return h("article", { class: `panel tailoring-fix${stuck ? " stuck" : ""}` },
     h("h4", {}, stageOpen(job, { class: "tailoring-open" }, h("span", { class: "tailoring-co" }, job.company), h("span", { class: "tailoring-ti" }, job.title))),
@@ -314,7 +319,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     overlap,
     byHand,
     h("div", { class: "row" }, tailoringRefresh(job, detail), tailoringRecheck(job, detail),
-      !job.priority || stuck ? tailoringFirst(job) : null, tailoringPass(job)));
+      !job.priority || stuck || job.queue_skip === "build" ? tailoringFirst(job) : null, tailoringPass(job)));
 }
 
 // Refresh resume, sent from here rather than the panel's button, which opens the panel and reports into it.

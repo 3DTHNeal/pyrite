@@ -16,8 +16,8 @@ import support  # Points Pyrite at a throwaway workspace before it loads.
 
 from pyrite import cli, confirm, factsdoc, gaps, profile, server, steps, store
 
-ACME = "applications/2026-11-acme-principal-robotics-software-engineer"
-GLOBEX = "applications/2026-11-globex-staff-firmware-engineer"
+ACME = "applications/2026-11-acme-robotics-principal-robotics-software-engineer"
+GLOBEX = "applications/2026-11-globex-automation-staff-firmware-engineer"
 
 NOTES = """# Initech Controls: Firmware Engineering Manager
 

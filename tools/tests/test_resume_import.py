@@ -496,7 +496,7 @@ class Pdfs(Tmp):
 
     @unittest.skipUnless(shutil.which("pdftotext"), "needs poppler's pdftotext")
     def test_the_example_pdf_reads_back_as_its_master(self):
-        folder = CODE_ROOT / "example" / "applications" / "2026-11-acme-principal-robotics-software-engineer"
+        folder = CODE_ROOT / "example" / "applications" / "2026-11-acme-robotics-principal-robotics-software-engineer"
         found = resumeimport.draft(folder / "Alex_Rivera_Resume_Acme_Robotics.pdf", "Alex Rivera")
         self.assertEqual(headings(found.text), headings((folder / "resume.md").read_text(encoding="utf-8")))
         self.assertEqual((found.notes, found.problems), ([], []))

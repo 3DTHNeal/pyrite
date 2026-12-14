@@ -843,6 +843,11 @@ function deadlinePill(job) {
     return pill(job.decide_soon ? "warn" : "muted", "May close any day", `It took applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date, so it's still open, but not for long.`);
   }
   if (days < 0) return pill("muted", `Deadline ${on} passed`, "The posting's stated deadline has passed, so the next pan passes on it. Undo the pass if it's still up.");
+  // A floor to come, such as a priority date, isn't when it closes, so it isn't "Apply by" and never turns red.
+  if (job.deadline_firm === false) {
+    return pill(job.decide_soon ? "warn" : "muted", `Open until at least ${on}`,
+      `It takes applications at least until ${dayName(job.deadline)}. That's a floor, not a closing date: it may stay open after it, so applying by then is safest.`);
+  }
   const label = days === 0 ? "Apply today" : days === 1 ? "Apply by tomorrow" : `Apply by ${on}`;
   // Red when it's urgent, amber while there's still time to tailor before it closes, which is when to decide.
   return pill(days <= 2 ? "bad" : job.decide_soon ? "warn" : "muted", label,
@@ -2345,24 +2350,40 @@ const RUN_QUESTIONS = {
 
 // A writing run stops when something under profile/ changes while Claude writes. When the change was yours, these say
 // so: that one warning clears and the job's timeline keeps that you said it. Again also starts the same kind of run.
+// A line under Confirmed lines the dashboard didn't write needs the code first (#434): its prompt is kept here, by the
+// run it's for, so the status line drawing itself again doesn't lose what you typed.
+let acceptPrompt = null;
 function profileChangeAnswers(kind, task, tasks) {
   const writing = ["claude", "tailor"].find((other) => tasks[other] && tasks[other].state === "running");
   const why = state.demo ? DEMO_NO_RUNS : notReady(kind)
     || (writing ? `${RUNS[writing].name} is going, and both write drafts, so this waits for it.` : "");
-  return h("span", { class: "row run-answers" },
-    h("button", { class: "btn small", type: "button", title: "Clear this warning. The job's timeline keeps that you said so.",
+  const asking = acceptPrompt && acceptPrompt.id === task.id;
+  const answers = h("span", { class: "row run-answers" },
+    h("button", { class: "btn small", type: "button", disabled: asking, title: "Clear this warning. The job's timeline keeps that you said so.",
       onclick: () => acceptProfileChange(kind, task, false) }, "I made this change"),
-    h("button", { class: "btn small", type: "button", disabled: Boolean(why),
+    h("button", { class: "btn small", type: "button", disabled: asking || Boolean(why),
       title: why || "Clear this warning and start the run again. Uses your Claude plan.",
       onclick: () => acceptProfileChange(kind, task, true) }, kind === "tailor" ? "I made it, tailor again" : "I made it, run Claude again"));
+  return asking ? h("span", { class: "stack" }, answers, acceptPrompt.el) : answers;
 }
 
 async function acceptProfileChange(kind, task, retry) {
   if (retry && !window.confirm(RUN_QUESTIONS[kind])) return;
   runError = "";
+  const send = async (requestId, code) => {
+    await api("/api/run/accept", { id: task.id, retry, request_id: requestId, code });
+    acceptPrompt = null;
+  };
   try {
-    await api("/api/run/accept", { id: task.id, retry });
+    await send(null, null);
   } catch (err) {
+    if (err.status === 428) {
+      const prompt = codePrompt(err.data, async (requestId, code) => { await send(requestId, code); await refresh(); },
+        () => { acceptPrompt = null; renderRuns(); });
+      acceptPrompt = { id: task.id, el: prompt };
+      renderRuns();
+      return;
+    }
     runError = err.message;
   }
   await refresh();
@@ -2933,6 +2954,7 @@ function beforeApplyBlock(job) {
     const on = dayName(job.deadline);
     lines.push(days < 0 && job.deadline_firm === false ? `It took applications at least until ${on}, so it may close any day.`
       : days < 0 ? `The posting's stated deadline, ${on}, has passed. Check it's still up before you spend time on it.`
+        : job.deadline_firm === false ? `It takes applications at least until ${on}${days === 0 ? ", today" : days === 1 ? ", tomorrow" : `, in ${days} days`}. That's a floor, not a closing date, so applying by then is safest.`
         : days === 0 ? `Apply today. The posting gives ${on} as its deadline.`
           : `Apply by ${on}${days === 1 ? ", tomorrow" : `, in ${days} days`}.`);
   }
@@ -2941,7 +2963,7 @@ function beforeApplyBlock(job) {
   if (job.applied_here >= job.company_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
   if (!lines.length && !blockers.length) return null;
-  const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2) || blockers.length || same;
+  const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2 && job.deadline_firm !== false) || blockers.length || same;
   return h("div", { class: `callout${urgent ? " bad" : ""}` },
     h("strong", {}, "Before you apply"),
     h("ul", {}, lines.map((line) => h("li", {}, line)), blockers.map((line) => {

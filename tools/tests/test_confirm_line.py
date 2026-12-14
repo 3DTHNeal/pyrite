@@ -194,6 +194,20 @@ class TheCheck(unittest.TestCase):
         resume = BLOCKED_RESUME.replace("- Cut motion-controller boot time from 42 s to 9 s.", second, 1)
         self.assertEqual({entry["text"] for entry in offered(resume)}, {HONEST, second})
 
+    def test_past_ten_lines_each_is_still_checked_for_what_blocks_it(self):
+        # Past the first ten, a line was listed with only the count as its reason, whether or not the check blocked it,
+        # and whatever else kept it from being confirmed (#434).
+        bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
+        resume = RESUME
+        for number, bullet in enumerate(bullets[:12]):
+            resume = resume.replace(bullet, f"- Firmware lead for the bench rebuild, part {'abcdefghijkl'[number]}.", 1)
+        resume = resume.replace(bullets[12], "- Firmware lead at northbridge robotics.", 1)
+        found = listed(resume)
+        self.assertEqual(len([entry for entry in found if not entry.get("refused")]), checks.CONFIRMABLE_LINES)
+        late = {entry["text"]: entry["refused"] for entry in found if entry.get("refused")}
+        self.assertIn("only a title", late["- Firmware lead at northbridge robotics."])
+        self.assertEqual(sum(f"first {checks.CONFIRMABLE_LINES} such lines" in why for why in late.values()), 2, late)
+
     def test_past_ten_lines_the_first_ten_are_offered_and_the_rest_say_why_not(self):
         bullets = [row for row in RESUME.split("\n") if row.startswith("- ")]
         self.assertGreaterEqual(len(bullets), 12)
@@ -248,6 +262,24 @@ class TheCheck(unittest.TestCase):
         self.assertTrue(check(RESUME.replace(FALSE_TITLE_LINE, "Firmware lead", 1), facts))
         # A line that says what you did there is no bare title.
         for line in (HONEST, "- Firmware lead for the bench rebuild.", "- Interim Firmware lead, rebuilding the test bench."):
+            with self.subTest(line):
+                self.assertFalse(confirmed.title_only(line))
+
+    def test_an_employer_in_lowercase_doesnt_make_a_title_more_than_a_title(self):
+        # Its words read as content, since a name is capitalized, so a bare title with one could be confirmed (#434).
+        for line in ("Firmware lead at northbridge", "Firmware lead at northbridge robotics", "Firmware lead @ northbridge",
+                     "Firmware lead, northbridge robotics", "Firmware lead | northbridge robotics | 2019 – 2021",
+                     "Firmware lead (northbridge)", "Firmware lead – northbridge labs", "northbridge robotics: Firmware lead",
+                     "Director of Firmware at northbridge since 2019", "- Firmware lead at northbridge robotics corp.",
+                     "Firmware lead at boeing", "Firmware lead @ booking"):
+            with self.subTest(line):
+                self.assertTrue(confirmed.title_only(line))
+                with self.assertRaisesRegex(ValueError, "only a title"):
+                    confirmed.add(FACTS, line)
+        # Something done there, after the employer or in place of one, is still more than a title.
+        for line in ("Firmware lead at northbridge, rebuilding the test bench", "Firmware lead at northbridge, shipped 3 robot launches",
+                     "Firmware lead at northbridge on 3 robot launches and the bench rebuild",
+                     "- Firmware lead, rebuilt the bench and shipped the motor tests."):
             with self.subTest(line):
                 self.assertFalse(confirmed.title_only(line))
 
@@ -336,6 +368,8 @@ class InADailyRun(support.ClaudeRun):
         self.assertIn(f"let drafts use the line “{HONEST[2:]}” exactly as written", str(caught.exception))
         # Claude added it, not you, so the message doesn't say you confirmed it.
         self.assertNotIn("you confirmed", str(caught.exception))
+        # The run's record keeps the line, so saying the change was yours can ask for the code (#434).
+        self.assertEqual(caught.exception.problem["confirmed"], [HONEST[2:]])
 
 
 class Dashboard(Base):
@@ -399,6 +433,56 @@ class Dashboard(Base):
 
     def body(self, line=HONEST):
         return {"job": self.job, "kind": "resume", "line": line, "based_on": {"facts": profile.version(profile.read("facts"))}}
+
+
+class SayingTheChangeWasYours(Dashboard):
+    """A run that stopped because a line appeared under Confirmed lines: saying the change was yours asks for the code
+    the dashboard asks when it writes one, since that's what shows a person confirmed it, not an agent (#434)."""
+
+    def stopped(self, lines=(HONEST[2:],)) -> int:
+        ts = store.now()
+        problem = {"kind": claude_code.PROFILE_CHANGED, "job_id": self.job, "files": ["profile/facts.md"],
+                   "confirmed": list(lines)}
+        task = self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail, problem) "
+                                 "VALUES ('claude', ?, ?, ?, 0, 'Stopped.', ?)", (ts, ts, ts, json.dumps(problem))).lastrowid
+        self.conn.commit()
+        return task
+
+    def added(self, line=HONEST):
+        facts = WORKSPACE / "profile" / "facts.md"
+        facts.write_bytes(confirmed.add(self.facts, line).encode())
+
+    def test_a_line_the_dashboard_didnt_write_needs_the_code(self):
+        self.added()
+        task = self.stopped()
+        status, data = self.call("/api/run/accept", {"id": task})
+        self.assertEqual(status, 428)
+        self.assertTrue(any(HONEST[2:] in change for change in data["changes"]), data)
+        self.assertIsNone(self.conn.execute("SELECT cleared_at FROM tasks WHERE id = ?", (task,)).fetchone()[0])
+        status, data = self.call("/api/run/accept", {"id": task, "request_id": data["request_id"], "code": "000000"})
+        self.assertEqual((status, data.get("code_failed")), (403, True))
+        status, data = self.call("/api/run/accept", {"id": task, "request_id": data.get("request_id") or confirm._pending["id"],
+                                                     "code": self.code()})
+        self.assertEqual(status, 200, data)
+        self.assertTrue(self.conn.execute("SELECT cleared_at FROM tasks WHERE id = ?", (task,)).fetchone()[0])
+
+    def test_a_line_the_dashboard_wrote_or_since_taken_off_needs_none(self):
+        task = self.stopped()  # Taken off again: facts.md no longer has it.
+        self.assertEqual(self.call("/api/run/accept", {"id": task})[0], 200)
+        self.added()
+        task = self.stopped()
+        store.log_event(self.conn, self.job, drafts.CONFIRMED, "You confirmed this line of resume.md as honest, and it "
+                        f"went into facts.md under “{confirmed.TITLE}”: {HONEST[2:]}")
+        self.conn.commit()
+        self.assertEqual(self.call("/api/run/accept", {"id": task})[0], 200)
+
+    def test_one_logged_before_the_run_began_doesnt_count(self):
+        self.added()
+        store.log_event(self.conn, self.job, drafts.CONFIRMED, "You confirmed this line of resume.md as honest, and it "
+                        f"went into facts.md under “{confirmed.TITLE}”: {HONEST[2:]}")
+        self.conn.execute("UPDATE events SET ts = '2020-01-01T00:00:00+00:00' WHERE kind = ?", (drafts.CONFIRMED,))
+        self.conn.commit()
+        self.assertEqual(self.call("/api/run/accept", {"id": self.stopped()})[0], 428)
 
 
 class Action(Dashboard):

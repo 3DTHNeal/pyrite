@@ -88,8 +88,9 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
     best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
     which waits for the sweep to pass on it; "build", a draft whose documents couldn't be built, which no rewrite fixes
-    (#406); "dealbreaker", one of yours under [dealbreakers]; "score", under `tailor_min_score`; or "stretch", a stretch
-    fit, which the daily run writes only once you pick it. A job you picked is never left out for any of the last five.
+    (#406), until you ask for it again after that failure (#428); "dealbreaker", one of yours under [dealbreakers];
+    "score", under `tailor_min_score`; or "stretch", a stretch fit, which the daily run writes only once you pick it. A
+    job you picked is never left out for any of the last four.
     The daily run takes the first `tailor_per_day`, so every place it counts is one it writes. Tailor these now takes
     them all, and asks for the stretch fits too with `stretch`, in their place by the same order, but never one your
     dealbreakers hold back."""
@@ -99,7 +100,8 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
     for job in jobs:
         if job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
             left[job["id"]] = "stuck"
-        elif not job["priority"] and build_failed(job):
+        elif build_failed(job) and not (job["priority"] and not tries.get(job["id"], 0)):
+            # Picking a job doesn't exempt it: asking for it again after the failure does, which leaves no try since.
             left[job["id"]] = "build"
         elif not job["priority"] and job["deadline_expired"]:
             left[job["id"]] = "expired"
@@ -115,16 +117,48 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
     return line, left
 
 
-# A build that failed on a line of the draft itself, as the builder names one: a rewrite can fix that.
-DRAFT_LINE = re.compile(r"Build failed: (?:resume|cover-letter)\.md: ")
+# A build that failed on a line of the draft itself, as the builder names one: a rewrite can fix that. Also one recorded
+# before the file's name was kept, cut somewhere in it, such as "...md: " (#428).
+DRAFT_LINE = re.compile(r"Build failed: (?:(?:resume|cover-letter)\.md|\.\.\.(?:[\w-]*\.)?md): ")
+# A build the PDF converter failed, LibreOffice or Word, as the builder and finish_job say it: not the draft's doing.
+CONVERTER = re.compile(r"Build failed: (?:Making the PDF|making the documents took)")
+# Where the builder's own message starts in what it printed: a line of a draft, the converter, or a PDF that won't read.
+BUILDER_SAYS = re.compile(r"(?m)^(?:(?:resume|cover-letter)\.md: |Making the PDF |[^\n]*?\.pdf would not parse)")
+BUILD_SAID = 300
+
+
+def build_said(said: str) -> str:
+    """What a failed build said, short enough to show. The builder's own message is kept from its start, which names the
+    file or the converter, and its end, cutting the middle; anything else, such as a traceback, keeps only its end."""
+    own = list(BUILDER_SAYS.finditer(said))
+    if not own:
+        return said if len(said) <= BUILD_SAID else "..." + said[-BUILD_SAID:]
+    said = said[own[-1].start():]
+    half = BUILD_SAID // 2
+    return said if len(said) <= BUILD_SAID else f"{said[:half].rstrip()} ... {said[-half:].lstrip()}"
+
+
+def _build_errors(job) -> list[str]:
+    result = job["check_result"] or {}
+    if job["status"] != "needs_fix":
+        return []
+    return [str(error) for error in result.get("errors") or []
+            if str(error).startswith("Build failed") and not DRAFT_LINE.match(str(error))]
 
 
 def build_failed(job) -> bool:
     """Whether a draft failed because its documents couldn't be built, such as a PDF that wouldn't read back or a converter
     that hung. Claude rewriting it again can't fix that, so the daily run leaves it until you check it again."""
-    result = job["check_result"] or {}
-    return job["status"] == "needs_fix" and any(str(error).startswith("Build failed") and not DRAFT_LINE.match(str(error))
-                                                for error in result.get("errors") or [])
+    return bool(_build_errors(job))
+
+
+def build_trouble(job) -> str | None:
+    """Why a draft's documents couldn't be built, when they couldn't: "converter", LibreOffice or Word failed or hung,
+    which nothing in the draft fixes; or "document", the PDF was made but didn't read back as it should."""
+    errors = _build_errors(job)
+    if not errors:
+        return None
+    return "converter" if any(CONVERTER.match(error) for error in errors) else "document"
 
 
 # What a job board supplied, as opposed to what you or the filters added.
@@ -264,9 +298,9 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
         except subprocess.CalledProcessError as err:
             report["ok"] = False
             report.pop("superseded", None)  # Nothing was built, so nothing was put aside.
-            # The end, where the builder says what went wrong: a traceback's first lines say only where it started.
+            # The builder's own message, or a traceback's end: its first lines say only where it started.
             said = BUILD_NOISE.sub("", err.stderr or err.stdout or "").strip()
-            report["errors"].append(f"Build failed: {said if len(said) <= 300 else '...' + said[-300:]}")
+            report["errors"].append(f"Build failed: {build_said(said)}")
         except subprocess.TimeoutExpired:
             report["ok"] = False
             report.pop("superseded", None)

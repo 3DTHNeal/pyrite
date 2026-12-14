@@ -4,7 +4,7 @@ Personal guidance for the daily run, kept in the workspace because it's about th
 
 - **Who:** Alex Rivera, in Madison, WI. Not willing to relocate.
 - **Roles so far:** principal firmware, robotics software, engineering manager and AI tooling roles.
-- **Model documents:** `applications/2026-11-acme-principal-robotics-software-engineer/`. Start from its `resume.md`, `cover-letter.md` and `notes.md`.
+- **Model documents:** `applications/2026-11-acme-robotics-principal-robotics-software-engineer/`. Start from its `resume.md`, `cover-letter.md` and `notes.md`.
 - **Emphasis by track:**
   - *AI systems:* the coding-agent workflow, the pilot measurement and the evaluation harness lead.
   - *Embedded, controls and simulation:* motor control, the hardware-in-the-loop bench and the simulation lead.

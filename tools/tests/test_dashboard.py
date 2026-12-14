@@ -24,6 +24,9 @@ from support import CFG, MODEL, Base
 from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store
 from pyrite import score as scoring
 
+# The example watches no company, since its own are made up (#447), so tests of a board's line watch a fictional one.
+WATCHING = {**CFG, "watch": {**CFG["watch"], "greenhouse": {"sunnydale": "Sunnydale Labs"}}}
+
 
 class Lifecycle(Base):
     def test_applied_sets_follow_up_and_reply_clears_it(self):
@@ -127,27 +130,27 @@ class Dashboard(Base):
 
     def test_a_board_no_longer_watched_leaves_the_sources_list(self):
         ts = store.now()
-        for key in ("greenhouse:anthropic", "workday:dropped", "inbox:gmail"):
+        for key in ("greenhouse:sunnydale", "workday:dropped", "inbox:gmail"):
             self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count) VALUES (?, ?, ?, ?, '', 1)",
                               (key, key, ts, ts))
-        listed = [row["source_key"] for row in server.build_state(self.conn, CFG)["sources"]]
-        self.assertEqual(sorted(listed), ["greenhouse:anthropic", "inbox:gmail"])
+        listed = [row["source_key"] for row in server.build_state(self.conn, WATCHING)["sources"]]
+        self.assertEqual(sorted(listed), ["greenhouse:sunnydale", "inbox:gmail"])
         # The demo's boards are made up, so the example's search.toml doesn't watch them, and the demo lists them all.
         with mock.patch.object(server, "IS_EXAMPLE", True):
-            listed = [row["source_key"] for row in server.build_state(self.conn, CFG)["sources"]]
-        self.assertEqual(sorted(listed), ["greenhouse:anthropic", "inbox:gmail", "workday:dropped"])
+            listed = [row["source_key"] for row in server.build_state(self.conn, WATCHING)["sources"]]
+        self.assertEqual(sorted(listed), ["greenhouse:sunnydale", "inbox:gmail", "workday:dropped"])
 
     def checked(self, left_out, postings=240):
         """A board and the check that last read it, with what the filters left out of its postings."""
         ts = store.now()
         self.conn.execute("DELETE FROM source_status")
         self.conn.execute("INSERT INTO source_status (source_key, company, last_run, last_ok, last_error, last_count, left_out) "
-                          "VALUES ('greenhouse:anthropic', 'Anthropic', ?, ?, '', ?, ?)",
+                          "VALUES ('greenhouse:sunnydale', 'Sunnydale Labs', ?, ?, '', ?, ?)",
                           (ts, ts, postings, None if left_out is None else json.dumps(left_out)))
         stats = {"partial": False, "sources": 1, "failed": 0, "postings": postings, "new": 0}
         self.conn.execute("INSERT INTO runs (started_at, finished_at, stats) VALUES (?, ?, ?)",
                           (ts, ts, json.dumps(stats if left_out is None else {**stats, "left_out": left_out})))
-        return server.build_state(self.conn, CFG)
+        return server.build_state(self.conn, WATCHING)
 
     def test_the_last_check_and_each_board_say_what_the_filters_leave_out(self):
         state = self.checked({"location": 15, "title": 220})
@@ -549,7 +552,7 @@ class Security(unittest.TestCase):
     def test_files_are_served_however_the_workspace_path_was_spelled(self):
         # Windows can name the same folder by a short name such as RUNNER~1, and resolving a path expands it.
         # A ".." does the same on any system: the workspace is the same folder, written differently.
-        notes = "applications/2026-11-acme-principal-robotics-software-engineer/notes.md"
+        notes = "applications/2026-11-acme-robotics-principal-robotics-software-engineer/notes.md"
         spelled_differently = store.ROOT / "applications" / ".."
         with mock.patch.object(server, "ROOT", spelled_differently):
             self.assertEqual(server.resolve_file(notes), (store.ROOT / notes).resolve())
@@ -557,7 +560,7 @@ class Security(unittest.TestCase):
             self.assertIsNone(server.resolve_file("applications/../profile/facts.md"))
 
     def test_document_served_with_protective_headers(self):
-        status, _, headers = self.call("/files/applications/2026-11-acme-principal-robotics-software-engineer/notes.md")
+        status, _, headers = self.call("/files/applications/2026-11-acme-robotics-principal-robotics-software-engineer/notes.md")
         self.assertEqual(status, 200)
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
 
@@ -576,7 +579,7 @@ class Security(unittest.TestCase):
         # An <img> or a link on any website reaches 127.0.0.1 with this server's own Host. The browser says where it
         # came from in Sec-Fetch-Site, and anything but this page, a typed address or no header at all is refused.
         for path in ("/api/state", "/api/update", "/api/settings/status?fresh=1",
-                     "/files/applications/2026-11-acme-principal-robotics-software-engineer/notes.md"):
+                     "/files/applications/2026-11-acme-robotics-principal-robotics-software-engineer/notes.md"):
             for site, expected in (("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200)):
                 with self.subTest(path=path, site=site), mock.patch.object(server, "update_state", return_value={}), \
                         mock.patch.object(server.options, "status", return_value={}):
@@ -1032,6 +1035,15 @@ class Demo(Base):
         job = self.conn.execute("SELECT * FROM jobs WHERE company = 'Globex Automation'").fetchone()
         self.assertEqual(job["status"], "needs_fix")
         self.assertTrue(any("confidential term" in e for e in json.loads(job["check_result"])["errors"]))
+
+    def test_each_example_folder_is_named_as_pyrite_names_one(self):
+        # #447: the example's folders didn't match what pipeline.ensure_folder names a new one, up to three words of the
+        # company, so they read oddly beside the docs.
+        titles = {company: title for company, title, *_ in demo.JOBS}
+        for company, folder in demo.FOLDERS.items():
+            with self.subTest(company):
+                self.assertEqual(folder, f"applications/2026-11-{pipeline.slug(company, 3)}-{pipeline.slug(titles[company])}")
+                self.assertTrue((store.EXAMPLE_ROOT / folder).is_dir())
 
     def test_loading_twice_replaces_rather_than_adds(self):
         demo.load(self.conn, CFG)

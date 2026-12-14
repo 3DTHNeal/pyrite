@@ -61,7 +61,7 @@ If every listed message fails step 3, the check fails rather than keeping none. 
 
 ## How a message is matched to a job
 
-The jobs checked are those you applied to that are still active (`tracked_jobs()`). `employer_domains()` gathers each one's known domains: those under `[inbox.domains]`; the posting link's domain, unless it's a tracking system or job board, since a posting on `boards.greenhouse.io` doesn't make Greenhouse the employer; and over IMAP, the exact addresses of people you put on the application, from [`interviews.py`](../tools/pyrite/interviews.py) `addresses()`, each matching only itself. The Gmail path's `ingest()` doesn't pass those addresses to `record_matches()`, so through Gmail mail from a person on the job matches only if their domain would anyway.
+The jobs checked are those you applied to that are still active (`tracked_jobs()`). `employer_domains()` gathers each one's known domains: those under `[inbox.domains]`; the posting link's domain, unless it's a tracking system or job board, since a posting on `boards.greenhouse.io` doesn't make Greenhouse the employer; and the exact addresses of people you put on the application, from [`interviews.py`](../tools/pyrite/interviews.py) `addresses()`, each matching only itself. Both the IMAP path and the Gmail path's `ingest()` pass those addresses to `record_matches()`.
 
 `is_match()` decides in this order:
 

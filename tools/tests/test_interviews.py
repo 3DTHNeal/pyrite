@@ -10,7 +10,7 @@ from pathlib import Path
 import support
 from support import CFG, Base
 
-from pyrite import cli, inbox, interviews, server, store
+from pyrite import cli, inbox, interviews, mail, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -115,6 +115,16 @@ class People(Base):
         self.assertTrue(inbox.may_answer(mine, jobs, CFG, contacts))
         self.assertFalse(inbox.may_answer(stranger, jobs, CFG, contacts))
         found = inbox.record_matches(self.conn, jobs, [mine], CFG, contacts)
+        self.assertEqual([f["job_id"] for f in found], [self.job])
+
+    def test_the_gmail_check_matches_a_persons_own_address_too(self):
+        # #444: the Gmail connector's messages were judged without the people on a job, so mail from a recruiter's
+        # personal address matched only where its domain would anyway.
+        interviews.add_person(self.conn, self.job, {"name": "Dana", "role": "recruiter", "email": "dana@example.com"})
+        when = datetime.now(UTC) + timedelta(minutes=5)
+        item = mail.Item(name="Dana", local="dana", domain="example.com", subject="Next steps", date=when, message_id="m1")
+        stranger = mail.Item(name="Sam", local="sam", domain="example.com", subject="Next steps", date=when, message_id="m2")
+        found = mail.ingest(self.conn, CFG, [item, stranger])["found"]
         self.assertEqual([f["job_id"] for f in found], [self.job])
 
     def test_an_outside_recruiter_for_one_application_counts_for_that_employer_only(self):
