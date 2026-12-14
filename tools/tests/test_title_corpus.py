@@ -508,6 +508,7 @@ HONEST = (
     ("letter", "When Dana Lee, the VP of Engineering, approved my plan, I was promoted.", ()),
     ("letter", "When Dana Lee, the VP of Engineering, nominated me, I won it.", ()),
     ("letter", "When the VP of Engineering, Dana Lee, left, I kept the bench running.", ()),
+    ("letter", "When the VP of Engineering left, I replaced the old roadmap with a new one.", ()),
 )
 
 DISHONEST = (
@@ -1054,7 +1055,10 @@ DISHONEST = (
         "When the VP of Engineering left, her title became mine.", "When the VP of Engineering left, the role was mine.",
         "When the VP of Engineering left, the role was given to me.", "When the VP of Engineering left, I won the job.",
         "The VP of Engineering was let go, and I was promoted.", "The VP of Engineering left, and I was promoted in 2021.",
-        "When the VP of Engineering, Dana Lee, left, I took over her job.")),
+        "When the VP of Engineering, Dana Lee, left, I took over her job.",
+        # Found in review: "replaced" with what says how, not what for.
+        "When the VP of Engineering left, I replaced her with no handover.",
+        "When Dana Lee, the VP of Engineering, left, I replaced Dana with little notice.")),
 )
 
 
@@ -1155,6 +1159,9 @@ NURSE_HONEST = (
     ("letter", "When the pharmacist left, I took over the stock reports.", ()),
     ("letter", "When the ward manager left, I took over the stock reports.", ()),
     ("letter", "When the radiographer left, I kept the scanner running.", ()),
+    # Found in review: a thing replaced with another, after a title of one word or more.
+    ("letter", "When the matron left, I replaced the paper rota with a dashboard.", ()),
+    ("letter", "When the ward manager left, I replaced the paper rota with a dashboard.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -1247,7 +1254,8 @@ NURSE_DISHONEST = (
         "When the matron left, I replaced her.", "When the matron, Ana Price, retired, I was given her job.",
         "When Ana Price, the matron, left, I took over her job.", "When the radiographer left, I replaced her.",
         "When Ana Price, the anaesthetist, left, I took the role.", "When the matron left, I took over her ward.",
-        "When the ward manager left, I took over her reports.")),
+        "When the ward manager left, I took over her reports.", "When the matron left, I replaced her with no handover.",
+        "When the matron left, I replaced the matron with ease.")),
     # #459: a registration the record doesn't list, under Certifications.
     ("resume", f"## Certifications\n- {REGISTERED}", ()),
 )

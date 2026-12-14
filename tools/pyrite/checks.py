@@ -2683,7 +2683,12 @@ def _took_over(rest: str, left: bool = False) -> bool:
                 break
         # What the candidate was named, not whom they named: "I was named her successor", not "I hired her replacement".
         given = verb in NAMED_TO and "was" in words[k + 1:m]
-        if verb in ("succeeded", "replaced", "relieved") or (given and any(
+        # A thing replaced with another isn't the person: "I replaced the paper rota with a dashboard", though "I replaced
+        # her with no handover" and "I replaced the matron with ease" are (#454).
+        swapped = verb == "replaced" and "with" in tail and not any(
+            word in FIRST_PERSON | {"her", "him", "them", "she", "he", "they"} or _title_word(word) in ROLE_NOUNS
+            or token[:1].isupper() for word, token in zip(tail[:tail.index("with")], tokens[m + 1:], strict=False))
+        if verb in ("succeeded", "replaced", "relieved") and not swapped or (given and any(
                 word in ("successor", "replacement", "succeed", "replace") for word in tail[:4])):
             return True
         if verb in ROLE_TAKERS or given or verb in ROLE_WINS:
