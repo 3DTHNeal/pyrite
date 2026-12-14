@@ -275,6 +275,12 @@ class TitleOwnership(unittest.TestCase):
         errors, _ = resume_check(line, sources=sources)
         self.assertEqual(title_errors_of(errors), [])
 
+    def assertFlagged(self, line, sources=SOURCES):
+        """Blocked, or warned about: a line that doesn't say plainly that a title is yours is shown for you to judge
+        (s2-warn)."""
+        errors, warnings = resume_check(line, sources=sources)
+        self.assertTrue(title_errors_of(errors) or title_errors_of(warnings), (errors, warnings))
+
     def test_a_possessive_after_a_claim_is_a_claim(self):
         # #318: "its", "their" after "as", "became", "named" or "me" claims the title.
         sources = SOURCES + "\n- Reported to Chief Technology Officer on 3 robot launches.\n"
@@ -326,8 +332,9 @@ class TitleOwnership(unittest.TestCase):
                      "- Promoted to Staff Engineer with 2 others.",
                      "- Firmware engineer promoted to Staff Engineer."):
             with self.subTest(line):
-                self.assertBlocked(line, sources)
-        self.assertTrue(letter_titles("I was one of two engineers promoted to Staff Engineer.", sources))
+                self.assertFlagged(line, sources)
+        letter = LETTER.replace(CLOSING, f"I was one of two engineers promoted to Staff Engineer. {CLOSING}")
+        self.assertTrue(title_errors_of(sum(checks.check_text(letter, "letter", CFG, sources, *LETTER_ROLE), [])))
 
     def test_someone_elses_promotion_may_be_reworded(self):
         # #319: a promotion the draft plainly gives to others, of a title the sources name, isn't a claim.
@@ -340,7 +347,7 @@ class TitleOwnership(unittest.TestCase):
                 self.assertPasses(line, sources)
         self.assertEqual(letter_titles("Two engineers I hired were promoted to Staff Engineer.", sources), [])
         # The title still has to be one the sources name.
-        self.assertBlocked("- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", sources)
+        self.assertFlagged("- Hired 4 engineers, and 2 were promoted to Distinguished Engineer.", sources)
 
     def test_a_fact_that_names_someone_elses_title_approves_nothing(self):
         # #322: a label, a name, an aside or a noun after the title gives it to someone else.
@@ -417,10 +424,10 @@ class TitleOwnership(unittest.TestCase):
         # Found by an adversarial pass over the fixes for #318, #319, #322, #323 and #338.
         vp = SOURCES + "\n- Reported to the VP of Engineering.\n"
         for line in ("- Assumed the VP of Engineering role in 2020.", "- Earned the VP of Engineering title in 2020.",
-                     "- Served under the VP of Engineering title for 3 robot launches.",
                      "- Accepted the VP of Engineering role in 2020."):
             with self.subTest(line):
                 self.assertBlocked(line, vp)
+        self.assertFlagged("- Served under the VP of Engineering title for 3 robot launches.", vp)
         self.assertPasses("- Interviewed candidates for the VP of Engineering role.", vp)
         self.assertEqual(letter_titles("Their VP of Engineering, Dana Lee, hired me.", vp), [])
         promoted = SOURCES + "\n- Hired 4 engineers; 2 promoted to Staff Engineer.\n"
@@ -431,7 +438,7 @@ class TitleOwnership(unittest.TestCase):
                      "- 3 of 4 promoted to Staff Engineer, my own promotion first.",
                      "- Was promoted, as 2 others were promoted to Staff Engineer."):
             with self.subTest(line):
-                self.assertBlocked(line, promoted)
+                self.assertFlagged(line, promoted)
         for line in ("- Hired 4 engineers, 2 of whom were promoted to Staff Engineer.", "- Grew 2 engineers to Staff Engineer."):
             with self.subTest(line):
                 self.assertPasses(line, promoted)
@@ -559,7 +566,7 @@ class TitleOwnership(unittest.TestCase):
                      "- Covered for the VP of Engineering for 3 robot launches."):
             for sources in (SOURCES, vp):
                 with self.subTest(line, vp=sources is vp):
-                    self.assertBlocked(line, sources)
+                    self.assertFlagged(line, sources)
 
     def test_someone_elses_title_doing_something_to_the_candidate_is_theirs(self):
         # #368: a title followed by what it did, "asked me", "made me", is the subject, so it's someone else's.
@@ -577,11 +584,13 @@ class TitleOwnership(unittest.TestCase):
                      "- VP Engineering at Northbridge Robotics.", "- We were Staff Engineers on the fleet.",
                      "- Ran firmware as its director.", "- Software lead and director for 3 robot launches.",
                      "- Software lead and former director.", "- Served as the firmware team's director.",
-                     "- Took responsibility for the VP of Engineering duties.", "- Self-employed consultant since 2026.",
-                     "- Wrote firmware, which led me to CTO.", "- One of two VPs of Engineering.",
-                     "- The VP of Engineering was me."):
+                     "- Self-employed consultant since 2026.", "- The VP of Engineering was me."):
             with self.subTest(line):
                 self.assertBlocked(line, vp)
+        for line in ("- Took responsibility for the VP of Engineering duties.", "- Wrote firmware, which led me to CTO.",
+                     "- One of two VPs of Engineering."):
+            with self.subTest(line):
+                self.assertFlagged(line, vp)
         # "The VP of Engineering and I" names someone beside the candidate, as #397 asks of "The billing operations
         # manager and I wrote the checks".
         for line in ("- The VP of Engineering and I built the bench.",
@@ -1064,11 +1073,14 @@ class RoleLines(unittest.TestCase):
         for line in self.APPLYING:
             with self.subTest(line):
                 self.assertEqual(self.answer_errors(lead + line), [])
+        # A clause too long to read with confidence isn't read as the application: its title is warned about (s2-warn).
         filler = "with care for every detail of the work and the people " * 20
         for line in (f"I am applying for {filler}the Principal Robotics Software Engineer role at Acme Robotics.",
                      f"As Principal Robotics Software Engineer, I would lead the simulation work {filler}."):
             with self.subTest(line):
-                self.assertTrue(any("the role you're applying for" in error for error in self.answer_errors(line)))
+                errors, warnings = checks.check_text(line, "answer", CFG, SOURCES, *LETTER_ROLE, record=MASTER)
+                self.assertTrue(any("'Principal Robotics Software Engineer'" in note for note in errors + warnings),
+                                (errors, warnings))
         self.assertEqual(self.answer_errors(f"I worked {filler}. As Principal Robotics Software Engineer, I would lead "
                                             "the simulation work."), [])
 

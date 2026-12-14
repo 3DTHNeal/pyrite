@@ -125,7 +125,7 @@ def title_only(line: str) -> bool:
         return False
     rest = list(text)
     own = set()
-    for phrase, _key, _before, start in spans:
+    for phrase, _key, _before, start, _sure in spans:
         rest[start:start + len(phrase)] = " " * len(phrase)
         own |= {word.lower() for word in _WORD.findall(phrase)}
     blanked = "".join(rest)
@@ -141,7 +141,7 @@ def title_only(line: str) -> bool:
         parts.append((at, blanked[at:mark.start()], after_at))
         at, after_at = mark.end(), mark.group(0).lower() in ("at", "@")
     parts.append((at, blanked[at:], after_at))
-    starts = [start for *_, start in spans]
+    starts = [start for _phrase, _key, _before, start, _sure in spans]
     titled = {index for index, (begin, part, _at) in enumerate(parts)
               if any(begin <= start < begin + max(len(part), 1) for start in starts)}
     if any(content(parts[index][1]) for index in titled):
