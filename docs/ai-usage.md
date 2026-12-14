@@ -81,9 +81,9 @@ A pass that used the lines vouches for the draft only while they're the same: hi
 
 ### The terms that ask for AI skills
 
-The list is `AI_TERMS` in [`aiusage.py`](../tools/pyrite/aiusage.py). Each term matches as a whole word, so "ml" in "html" and "ai" in "said" never count. A short form that's also an ordinary word, a name or a unit matches only in the capitals shown, so "Ai" as a name, "5 ml", "rag" and a cockpit's "copilot" don't.
+The list is `AI_TERMS` in [`aiusage.py`](../tools/pyrite/aiusage.py). Each term matches as a whole word, so "ml" in "html" and "ai" in "said" never count. A short form that's also an ordinary word, a name or a unit matches only in the capitals shown, so "Ai" as a name, "5 ml", "rag" and a cockpit's "copilot" don't. A word that's also something else counts only beside a sign in the same sentence that it means the AI one, so "weekly RAG status reports", a sales coach's "NLP Practitioner", "Report to Claude Martin" and "Copilot / First Officer" don't. A sentence about using AI in the hiring itself, as an equal-opportunity notice or an interview's rules have it ("We do not use AI to make hiring decisions"), is passed over.
 
-- `AI`, in capitals, or A.I.
+- `AI`, in capitals, or A.I., or "ai" in any case before a word such as tools, assistant, agents, models, coding or powered
 - `artificial intelligence`
 - `generative AI`, or generative models
 - `GenAI`
@@ -93,13 +93,15 @@ The list is `AI_TERMS` in [`aiusage.py`](../tools/pyrite/aiusage.py). Each term 
 - `ML`, in capitals, or MLOps
 - `deep learning`
 - `neural network`
-- `NLP`, in capitals, or natural language processing
+- `NLP`: natural language processing in any case, or NLP in capitals beside a sign of language data, such as machine learning, models, transformers, text classification or Python
+- `computer vision`
 - `agentic`
 - `AI agents`, LLM agents or coding agents
 - `prompt engineering`
-- `RAG`, in capitals, or retrieval-augmented
-- `Copilot`, with its capital
-- `Claude`, with its capital
+- `RAG`: retrieval-augmented in any case, or RAG in capitals beside a sign of language models, such as LLM, retrieval, vector, embeddings, prompts or generative AI
+- `Copilot`: GitHub Copilot or Microsoft Copilot in any case, or Copilot with its capital beside a sign of an AI assistant, such as AI, LLM, prompts, an IDE, an editor or coding assistant
+- `Claude`: Claude Code, Claude AI, Claude's API or a Claude model, or Claude with its capital beside a sign of an AI assistant
+- `Cursor`, with its capital, beside a sign of an AI assistant
 - `Anthropic`, with its capital
 - `ChatGPT`
 - `OpenAI`
@@ -107,6 +109,8 @@ The list is `AI_TERMS` in [`aiusage.py`](../tools/pyrite/aiusage.py). Each term 
 - `Gemini` after Google
 - `PyTorch`
 - `TensorFlow`
+- `LangChain`
+- `Hugging Face`
 
 ## In a new workspace
 

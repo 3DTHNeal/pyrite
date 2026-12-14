@@ -627,47 +627,99 @@ def fact_lines(cfg: dict[str, Any] | None = None, root: Path | None = None) -> l
 
 # ---------- When its lines are called for ----------
 
-# What says a posting asks for AI skills: each term's name, its pattern, and whether it matches in any case. This list
-# is the only thing that decides it. The review's fact lines are offered to a draft, and count as a source for it, only
-# when the job's title or posting matches one of these, or a generic resume leans towards one. Only terms are matched:
+# What says a posting asks for AI skills: each term's name, its pattern, whether it matches in any case, and, for a
+# word that's also something else, the sign beside it, in the same sentence, that it means the AI one. This list is the
+# only thing that decides it. The review's fact lines are offered to a draft, and count as a source for it, only when
+# the job's title or posting matches one of these, or a generic resume leans towards one. Only terms are matched:
 # nothing in a posting is followed, and a prompt names the terms from this list, never the posting's own words.
 #
 # Each matches as a whole word, so "ml" in "html" and "ai" in "said" never count. A short form that is also an ordinary
-# word, a name or another unit (AI, ML, NLP, RAG, Claude, Copilot) matches only as written here, in capitals, so "Ai" as
-# a name, "5 ml", "rag" and "copilot" in a cockpit don't count. Bare "GPT", which is also a disk's partition table, needs
-# a version, as in GPT-4, and Gemini needs Google before it.
-AI_TERMS: tuple[tuple[str, str, bool], ...] = (
-    ("AI", r"AIs?|A\.I\.", False),
-    ("artificial intelligence", r"artificial\s+intelligence", True),
-    ("generative AI", r"generative[\s-]+(?:ai|models?)", True),
-    ("GenAI", r"gen[\s-]?ai", True),
-    ("LLM", r"llms?|llmops", True),
-    ("large language model", r"large[\s-]+language[\s-]+models?", True),
-    ("machine learning", r"machine[\s-]+learning", True),
-    ("ML", r"ML|MLOps", False),
-    ("deep learning", r"deep[\s-]+learning", True),
-    ("neural network", r"neural[\s-]+net(?:work)?s?", True),
-    ("NLP", r"NLP|natural[\s-]+language[\s-]+processing", False),
-    ("agentic", r"agentic", True),
-    ("AI agents", r"(?:ai|llm|coding)[\s-]+agents?", True),
-    ("prompt engineering", r"prompt[\s-]+engineering", True),
-    ("RAG", r"RAG|[Rr]etrieval[\s-]+[Aa]ugmented", False),
-    ("Copilot", r"Copilots?", False),
-    ("Claude", r"Claude", False),
-    ("Anthropic", r"Anthropic", False),
-    ("ChatGPT", r"chatgpt", True),
-    ("OpenAI", r"openai", True),
-    ("GPT", r"GPT-?\d+(?:\.\d+)?o?", False),
-    ("Gemini", r"Google\s+Gemini", False),
-    ("PyTorch", r"pytorch", True),
-    ("TensorFlow", r"tensorflow", True),
+# word, a name or another unit (AI, ML, NLP, RAG, Claude, Copilot, Cursor) matches only as written here, in capitals,
+# so "Ai" as a name, "5 ml", "rag" and "copilot" in a cockpit don't count, and NLP, RAG, a bare Claude, Copilot or
+# Cursor counts only beside a sign it's the AI one, so "weekly RAG status reports", an "NLP Practitioner" in sales
+# coaching, "Report to Claude Martin" and "Copilot / First Officer" don't. Bare "GPT", which is also a disk's partition
+# table, needs a version, as in GPT-4, and Gemini needs Google before it. A sentence about using AI in hiring, as an
+# equal-opportunity notice has ("We do not use AI to make hiring decisions"), asks for nothing, and is passed over.
+_ASSISTANT_SIGN = (r"(?-i:AI)|LLMs?|ChatGPT|OpenAI|Anthropic|GPT|Gemini|prompts?|agents?|agentic|generative|chatbots?|"
+                   r"(?:large\s+)?language\s+models?|coding\s+assistants?|code\s+(?:assistants?|completion)|IDEs?|editors?|"
+                   r"autocomplete|pair\s+programming|vibe\s+coding")
+_RAG_SIGN = (r"LLMs?|(?:large\s+)?language\s+models?|retrieval|vector|embeddings?|generative|GenAI|(?-i:AI)|chatbots?|"
+             r"knowledge\s+bases?|prompts?|semantic\s+search|agents?")
+_NLP_SIGN = (r"machine\s+learning|(?-i:ML)|(?-i:AI)|LLMs?|(?:large\s+)?language\s+models?|deep\s+learning|neural|"
+             r"transformers?|text\s+(?:classification|mining|analytics|data)|spaCy|NLTK|BERT|speech|sentiment|"
+             r"named\s+entity|tokeni[sz]\w*|embeddings?|python|data\s+scien\w*|computational\s+linguistics")
+_AI_NOUNS = (r"tools?|tooling|assistants?|agents?|models?|systems?|platforms?|products?|features?|applications?|apps?|"
+             r"solutions?|workflows?|skills?|literacy|coding|pair[\s-]+programming|engineering|engineers?|research|"
+             r"safety|ethics|governance|adoption|powered|driven|native|first|enabled|based|assisted|augmented|generated")
+AI_TERMS: tuple[tuple[str, str, bool, str | None], ...] = (
+    ("AI", r"AIs?|A\.I\.", False, None),
+    ("AI", rf"ai[\s-]+(?:{_AI_NOUNS})", True, None),
+    ("artificial intelligence", r"artificial\s+intelligence", True, None),
+    ("generative AI", r"generative[\s-]+(?:ai|models?)", True, None),
+    ("GenAI", r"gen[\s-]?ai", True, None),
+    ("LLM", r"llms?|llmops", True, None),
+    ("large language model", r"large[\s-]+language[\s-]+models?", True, None),
+    ("machine learning", r"machine[\s-]+learning", True, None),
+    ("ML", r"ML|MLOps", False, None),
+    ("deep learning", r"deep[\s-]+learning", True, None),
+    ("neural network", r"neural[\s-]+net(?:work)?s?", True, None),
+    ("NLP", r"natural[\s-]+language[\s-]+processing", True, None),
+    ("NLP", r"NLP", False, _NLP_SIGN),
+    ("computer vision", r"computer[\s-]+vision", True, None),
+    ("agentic", r"agentic", True, None),
+    ("AI agents", r"(?:ai|llm|coding)[\s-]+agents?", True, None),
+    ("prompt engineering", r"prompt[\s-]+engineering", True, None),
+    ("RAG", r"retrieval[\s-]+augmented", True, None),
+    ("RAG", r"RAG", False, _RAG_SIGN),
+    ("Copilot", r"(?:github|microsoft|m365|office\s+365)\s+copilot", True, None),
+    ("Copilot", r"Copilots?", False, rf"{_ASSISTANT_SIGN}|Claude|Cursor"),
+    ("Claude", r"Claude(?=\s+(?:Code|AI|API|Opus|Sonnet|Haiku|Desktop|\d))|Anthropic['’]s\s+Claude", False, None),
+    ("Claude", r"Claude", False, rf"{_ASSISTANT_SIGN}|Copilot|Cursor"),
+    ("Cursor", r"Cursor", False, rf"{_ASSISTANT_SIGN}|Copilot|Claude"),
+    ("Anthropic", r"Anthropic", False, None),
+    ("ChatGPT", r"chatgpt", True, None),
+    ("OpenAI", r"openai", True, None),
+    ("GPT", r"GPT-?\d+(?:\.\d+)?o?", False, None),
+    ("Gemini", r"Google\s+Gemini", False, None),
+    ("PyTorch", r"pytorch", True, None),
+    ("TensorFlow", r"tensorflow", True, None),
+    ("LangChain", r"langchain", True, None),
+    ("Hugging Face", r"hugging[\s-]?face", True, None),
 )
-_AI_PATTERNS = [(name, re.compile(rf"(?<!\w)(?:{pattern})(?!\w)", re.I if any_case else 0)) for name, pattern, any_case in AI_TERMS]
+
+
+def _whole(pattern: str, flags: int = 0) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\w)(?:{pattern})(?!\w)", flags)
+
+
+_AI_PATTERNS = [(name, _whole(pattern, 0 if not any_case else re.I), _whole(sign, re.I) if sign else None)
+                for name, pattern, any_case, sign in AI_TERMS]
+# A sentence that speaks of AI in the hiring itself, as an equal-opportunity notice or an interview's rules do.
+_HIRING = re.compile(
+    r"\b(?:hiring|recruit\w*|interview\w*|applicants?|application\s+(?:process|review|materials)|employment\s+decisions?|"
+    r"selection\s+(?:process|decisions?)|(?:screen|evaluat|assess)\w*\s+(?:applicants|candidates|resumes|résumés|applications))\b",
+    re.I)
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
 
 
 def asked_for(text: str) -> list[str]:
-    """The names of the AI terms a text uses, from AI_TERMS and in its order: never the text's own words."""
-    return [name for name, pattern in _AI_PATTERNS if pattern.search(text or "")]
+    """The names of the AI terms a text uses, from AI_TERMS and in its order: never the text's own words. Read one
+    sentence at a time, passing over any about AI in the hiring itself, and a term that needs a sign needs it in the
+    same sentence, apart from the term's own words."""
+    found: list[str] = []
+    for sentence in _SENTENCE.split(text or ""):
+        if not sentence.strip() or _HIRING.search(sentence):
+            continue
+        for name, pattern, sign in _AI_PATTERNS:
+            if name in found:
+                continue
+            for match in pattern.finditer(sentence):
+                rest = sentence[:match.start()] + " " + sentence[match.end():]
+                if sign is None or sign.search(rest):
+                    found.append(name)
+                    break
+    order = list(dict.fromkeys(term[0] for term in AI_TERMS))
+    return sorted(found, key=order.index)
 
 
 def called_for(text: str) -> bool:

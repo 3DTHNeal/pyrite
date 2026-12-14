@@ -898,6 +898,27 @@ class Terms495(unittest.TestCase):
             self.assertEqual(aiusage.asked_for(text), [], text)
             self.assertFalse(aiusage.called_for(text))
 
+    def test_an_ambiguous_term_counts_only_with_a_sign_its_about_ai(self):
+        for text in ("Provide weekly RAG status reports to stakeholders.", "Certified NLP Practitioner preferred (sales coaching).",
+                     "Report to Claude Martin, VP Finance.", "Copilot / First Officer, Part 121 carrier.",
+                     "Move the Cursor over the chart.", "We do not use AI to make hiring decisions.",
+                     "Candidates must not use AI tools during the interview.",
+                     "Our recruiters may use AI to screen applications. Python and SQL required."):
+            with self.subTest(text):
+                self.assertEqual(aiusage.asked_for(text), [], text)
+
+    def test_ai_skills_in_other_words_count(self):
+        for text, name in (("Experience with ai tools and llm apis.", "AI"), ("Comfortable with AI-assisted coding.", "AI"),
+                           ("Uses Cursor, GitHub copilot and the like.", "Copilot"), ("Uses Cursor, GitHub copilot and the like.", "Cursor"),
+                           ("Familiar with LangChain.", "LangChain"), ("Models from Hugging Face.", "Hugging Face"),
+                           ("Computer vision and image models.", "computer vision"),
+                           ("Natural Language Processing experience.", "NLP"), ("RETRIEVAL-AUGMENTED generation.", "RAG"),
+                           ("NLP with transformers and Python.", "NLP"), ("RAG pipelines on LLMs.", "RAG"),
+                           ("Claude Code or a similar coding agent.", "Claude"), ("Writing prompts for Claude.", "Claude"),
+                           ("Copilot in the IDE.", "Copilot")):
+            with self.subTest(text):
+                self.assertIn(name, aiusage.asked_for(text))
+
     def test_the_examples_ai_postings_ask_and_the_others_dont(self):
         asked = {folder.name: aiusage.called_for(checks.saved_posting(folder))
                  for folder in sorted((store.EXAMPLE_ROOT / "applications").iterdir()) if folder.is_dir()}
@@ -1187,8 +1208,9 @@ class Example496(unittest.TestCase):
 
     def test_the_guide_lists_every_term_and_links_both_pages(self):
         page = (support.CODE_ROOT / "docs" / "ai-usage.md").read_text(encoding="utf-8")
-        for name, _pattern, _any_case in aiusage.AI_TERMS:
-            self.assertIn(f"- `{name}`", page, name)
+        listed = page.split("### The terms that ask for AI skills", 1)[1].split("\n## ", 1)[0]
+        bullets = re.findall(r"^- `([^`]+)`", listed, re.M)
+        self.assertEqual(bullets, list(dict.fromkeys(term[0] for term in aiusage.AI_TERMS)))
         index = (support.CODE_ROOT / "docs" / "README.md").read_text(encoding="utf-8")
         self.assertIn("(ai-usage.md)", index)
         self.assertIn("(inside-ai-usage.md)", index)
