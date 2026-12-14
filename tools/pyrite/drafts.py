@@ -50,7 +50,7 @@ def refusal(conn, job) -> str | None:
         return "There's no draft to edit yet. Use Tailor this one first."
     if (refresh.states(conn).get(job["id"]) or {}).get("state") == "running":
         return "Claude is rewriting this draft (a refresh is running), so it can't be edited until that's done."
-    running = [kind for kind, run in tasks.latest(conn).items() if kind in tasks.WRITERS and run["state"] == "running"]
+    running = [kind for kind, run in tasks.latest(conn).items() if kind in tasks.FROM_FACTS and run["state"] == "running"]
     if running and job["status"] in TAILORING:
         return "The daily run may be rewriting this draft now. Edit it once that run is done."
     return None

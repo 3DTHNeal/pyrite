@@ -309,6 +309,8 @@ def _digest(path: Path) -> str | None:
 def gather(cfg: dict[str, Any], conn) -> dict[str, Any]:
     """Count the evidence and write it, sealed, to profile/ai-usage/evidence.md. Returns where it went, how many figures
     it gives and what wasn't read."""
+    if store.IS_EXAMPLE:
+        raise ValueError(DEMO)
     text, figures, not_read = evidence_text(cfg, conn)
     folder = _folder()
     folder.mkdir(parents=True, exist_ok=True)
@@ -486,3 +488,100 @@ def fact_lines(cfg: dict[str, Any] | None = None, root: Path | None = None) -> l
     if found["status"] != "sealed":
         return []
     return [line["text"] for line in found["lines"] if line["section"] == FACTS and not line["hidden"]]
+
+
+# ---------- Hiding a line, which never touches the sealed text ----------
+
+DEMO = "This is the demo, so nothing is read or changed. In your own workspace, this is your own AI usage review."
+
+
+def set_hidden(line: Any, hidden: bool) -> None:
+    """Hide a line of the review, which keeps it off every document, or show it again. Only a line the review holds
+    can be named, by its id. The ids go in hidden.json, beside the review, so its seal stays whole."""
+    if store.IS_EXAMPLE:
+        raise ValueError(DEMO)
+    if not isinstance(line, str):
+        raise ValueError("Name the line by its id, as the review lists it.")
+    path = _folder() / REVIEW
+    try:
+        lines = parse_review(path.read_text(encoding="utf-8")) if path.is_file() else []
+    except (OSError, UnicodeError):
+        lines = []
+    if line not in {item["id"] for item in lines}:
+        raise ValueError(f"“{line[:40]}” isn't a line of the review. `pyrite ai-usage` lists each line with its id.")
+    ids = hidden_ids()
+    ids = ids | {line} if hidden else ids - {line}
+    _folder().mkdir(parents=True, exist_ok=True)
+    (_folder() / HIDDEN).write_text(json.dumps({"hidden": sorted(ids)}, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+
+def hide(line: Any) -> None:
+    set_hidden(line, True)
+
+
+def show(line: Any) -> None:
+    set_hidden(line, False)
+
+
+# ---------- Saying why it isn't used ----------
+
+def seal_warning(root: Path | None = None) -> str | None:
+    """What the fact check says when the review was changed by hand, so isn't a source: None otherwise, including when
+    there's no review, or one that's only out of date, which says so on its own section."""
+    folder = _folder(root)
+    path = folder / REVIEW
+    if not path.is_file() or (read_seal(root).get("review") or {}).get(REVIEW) == _digest(path):
+        return None
+    return (f"{FOLDER}/{REVIEW} was changed after Pyrite wrote it, so its seal is broken and none of its lines count as a "
+            "source. Run the AI usage review again on the Profile tab, or `pyrite ai-usage review`, to replace it.")
+
+
+def doctor_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Notes for `pyrite doctor` when the evidence or the review was changed by hand, or the review is out of date. Only
+    notes: the review is optional, and nothing else waits on it."""
+    found = []
+    evidence = evidence_problem(root)
+    if evidence and "changed by hand" in evidence:
+        found.append({"what": evidence, "fix": "Run `pyrite ai-usage gather`, or Gather evidence on the Profile tab.",
+                      "title": "Your AI usage evidence was changed by hand, so it can't be reviewed.",
+                      "detail": "The evidence is counted by code, never written. Gather it again."})
+    now = state(cfg, root)
+    if now["status"] in ("broken", "stale"):
+        what = (f"{FOLDER}/{REVIEW} was changed after Pyrite wrote it, so its seal is broken and it isn't used as a source."
+                if now["status"] == "broken" else now["why"])
+        found.append({"what": what, "fix": "Run `pyrite ai-usage review`, or Run again on the Profile tab. To keep a line "
+                                           "off your documents, hide it rather than editing the file.",
+                      "title": ("Your AI usage review was changed by hand, so it isn't used." if now["status"] == "broken"
+                                else "Your AI usage review is out of date, so it isn't used."),
+                      "detail": now["why"]})
+    return [{**todo, "severity": "info", "step": "ai_usage"} for todo in found]
+
+
+def summary(cfg: dict[str, Any]) -> str:
+    """The Profile tab's one line on where the review stands."""
+    now = state(cfg)
+    if now["status"] == "none":
+        return "No evidence gathered yet" if "gathered yet" in (now["evidence"]["problem"] or "") else "Evidence gathered, no review yet"
+    if now["status"] == "broken":
+        return "Changed by hand, so not used"
+    if now["status"] == "stale":
+        return "Out of date, so not used"
+    facts = [line for line in now["lines"] if line["section"] == FACTS]
+    hidden = sum(line["hidden"] for line in facts)
+    return f"Sealed, {util.plural(len(facts) - hidden, 'fact line')}" + (f", {hidden} hidden" if hidden else "")
+
+
+def described(now: dict[str, Any]) -> str:
+    """The review as words for the command line: where it stands, then each line with its id."""
+    if now["status"] == "none":
+        return now["evidence"]["problem"] or "Evidence gathered, no review yet. `pyrite ai-usage review` writes one."
+    said = {"sealed": "The review is sealed and used as a source.", "broken": now["why"], "stale": now["why"]}[now["status"]]
+    out = [said, f"Written {now['written'][:10]}." if now["written"] else ""]
+    section = None
+    for line in now["lines"]:
+        if line["section"] != section:
+            section = line["section"]
+            out += ["", section]
+        out.append(f"  {line['id']}  {'(hidden) ' if line['hidden'] else ''}{line['text']}")
+    out += ["", "`pyrite ai-usage hide <id>` keeps a line off every document, and show puts it back."]
+    return "\n".join(part for part in out if part is not None)

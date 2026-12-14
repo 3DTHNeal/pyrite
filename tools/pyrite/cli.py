@@ -723,7 +723,8 @@ def cmd_usage(args, conn):
 
 
 def cmd_ai_usage(args):
-    """The AI usage review: gather the evidence, and show what's there."""
+    """The AI usage review: gather the evidence, run the review, hide or show a line, or show where it stands. There's no
+    way to edit it: it's the AI's judgment of the evidence."""
     from . import aiusage
 
     if args.action == "review":
@@ -748,11 +749,21 @@ def cmd_ai_usage(args):
         else:
             print(aiusage.gathered_said(found))
         return
-    problem = aiusage.evidence_problem()
+    if args.action in ("hide", "show"):
+        if not args.line:
+            sys.exit(f"Say which line to {args.action}, by the id `pyrite ai-usage` lists it with.")
+        try:
+            aiusage.set_hidden(args.line, args.action == "hide")
+        except ValueError as err:
+            sys.exit(str(err))
+        print(f"{'Hid' if args.action == 'hide' else 'Showed'} line {args.line}. "
+              + ("It's kept off every document." if args.action == "hide" else "It counts again while the review is sealed."))
+        return
+    now = aiusage.state(load_config())
     if _as_json(args):
-        _print_json({"evidence": f"{aiusage.FOLDER}/{aiusage.EVIDENCE}", "problem": problem})
+        _print_json(now)
     else:
-        print(problem or f"The evidence is in {aiusage.FOLDER}/{aiusage.EVIDENCE}.")
+        print(aiusage.described(now))
 
 
 def _no_folder(message: str) -> NoReturn:
@@ -1667,8 +1678,10 @@ def build_parser() -> argparse.ArgumentParser:
                             "with no tools, write its judgment of that evidence, and keeps only the lines the assay finds "
                             "the evidence supports, in profile/ai-usage/review.md.",
                 epilog="See docs/profile.md under AI usage review.")
-    p.add_argument("action", nargs="?", choices=("gather", "review"),
-                   help="gather the evidence, or run the review. Left out, says what's there")
+    p.add_argument("action", nargs="?", choices=("gather", "review", "hide", "show"),
+                   help="gather the evidence, run the review, or hide or show one of its lines. Left out, shows the "
+                        "review, each line with its id, and whether it's sealed")
+    p.add_argument("line", nargs="?", help="hide and show: the line's id, as `pyrite ai-usage` lists it")
     _json_flag(p)
     p.set_defaults(func=cmd_ai_usage)
 

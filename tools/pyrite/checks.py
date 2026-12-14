@@ -7046,6 +7046,11 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     sources, heading_source, checked_sources = _sealed_sources(cfg, confirmed)
     warnings += [f"approved_sources under [guard] in profile/search.toml names {rel!r}, which isn't in your workspace, "
                  "so nothing in it counts as a source." for rel in missing_sources(cfg)]
+    from . import aiusage  # Here, since it needs this module's rules.
+
+    broken = aiusage.seal_warning(ROOT)  # Only a note: the review isn't a source for drafts yet, and when broken isn't one.
+    if broken:
+        warnings.append(broken)
     posting = description or saved_posting(folder)
 
     resume_path = folder / "resume.md"

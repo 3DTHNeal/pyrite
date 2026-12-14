@@ -635,12 +635,13 @@ class SetupGuard(Base):
         # The suite's workspace is a copy of the example, so the original check finds it unedited.
         self.assertTrue(FACTS_STILL_EXAMPLE())
         with mock.patch.object(tasks, "_facts_still_example", FACTS_STILL_EXAMPLE):
-            for kind in tasks.WRITERS:
+            # The AI usage review writes from the evidence alone, so the fact bank doesn't hold it back.
+            for kind in tasks.FROM_FACTS:
                 self.assertIn("profile/facts.md", tasks.refusal(self.conn, kind))
             self.assertIsNone(tasks.refusal(self.conn, tasks.SWEEP))  # Reading the boards costs nothing, so it isn't held back.
             # The dashboard gets the same reasons up front, to disable those buttons rather than refuse after a click.
             not_ready = server.build_state(self.conn, CFG)["not_ready"]
-            self.assertEqual(set(not_ready), set(tasks.WRITERS))
+            self.assertEqual(set(not_ready), set(tasks.FROM_FACTS))
             self.assertIn("profile/facts.md", not_ready[tasks.CLAUDE])
         self.assertEqual(server.build_state(self.conn, CFG)["not_ready"], {})
 

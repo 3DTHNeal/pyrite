@@ -7,14 +7,18 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import unittest
 import unittest.mock as mock
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support
 from support import CFG, CONFIDENTIAL
 
-from pyrite import aiusage, aiusage_review, claude_code, cli, store, tasks
+from pyrite import aiusage, aiusage_review, checks, claude_code, cli, profile, server, steps, store, tasks
 
 # What the candidate typed in each session. None of it may reach the evidence, the prompt or the review.
 TYPED = "SECRET-PROMPT-TEXT"
@@ -459,6 +463,220 @@ class Runs493(Reviewed):
                 mock.patch.object(claude_code, "signed_in", return_value=True):
             cli.main(["ai-usage", "review"])
         ran.assert_called_once_with(tasks.AI_USAGE)
+
+
+class Owned494(Reviewed):
+    """The review is the AI's: sealed, never edited, and its lines hidden or shown apart from its text."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake(review())
+        self.run_review()
+        self.path = self.root / aiusage.FOLDER / aiusage.REVIEW
+
+    def line(self, text):
+        return next(line for line in aiusage.state(self.settings)["lines"] if line["text"] == text)
+
+    def test_its_sealed_when_written(self):
+        found = aiusage.state(self.settings)
+        self.assertEqual(found["status"], "sealed")
+        self.assertEqual(found["why"], "")
+        self.assertEqual(len(found["lines"]), 6)
+
+    def test_hiding_a_line_keeps_it_off_and_leaves_the_seal_whole(self):
+        before = self.path.read_bytes()
+        target = self.line(GOOD["Fact lines"][1])
+        aiusage.hide(target["id"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+        self.assertTrue(self.line(GOOD["Fact lines"][1])["hidden"])
+        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"][:1])
+        self.assertTrue((self.root / aiusage.FOLDER / aiusage.HIDDEN).is_file())
+        aiusage.show(target["id"])
+        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"])
+
+    def test_a_hidden_line_stays_hidden_when_the_review_writes_it_again(self):
+        aiusage.hide(self.line(GOOD["Fact lines"][1])["id"])
+        self.fake(review())
+        self.run_review()
+        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"][:1])
+
+    def test_only_a_line_of_the_review_can_be_hidden(self):
+        with self.assertRaisesRegex(ValueError, "isn't a line"):
+            aiusage.hide("0123456789ab")
+        with self.assertRaises(ValueError):
+            aiusage.hide(["not", "an", "id"])
+
+    def test_hidden_lines_never_reach_a_draft(self):
+        aiusage.hide(self.line(GOOD["Fact lines"][1])["id"])
+        self.assertNotIn(GOOD["Fact lines"][1], aiusage.fact_lines(self.settings))
+        # Nothing else hands the review to a run that writes a draft: only fact_lines() reads it as a source.
+        self.assertNotIn("ai-usage", claude_code.files_section(self.root, "applications/acme", ("resume.md",)))
+        self.assertFalse(any("ai-usage" in rel for rel in CFG["guard"]["approved_sources"]))
+
+    def test_an_edit_by_hand_breaks_the_seal_and_the_review_stops_counting(self):
+        self.path.write_text(self.path.read_text(encoding="utf-8").replace("Made 2 commits", "Made 200 commits"), encoding="utf-8")
+        found = aiusage.state(self.settings)
+        self.assertEqual(found["status"], "broken")
+        self.assertIn("changed after Pyrite wrote it", found["why"])
+        self.assertEqual(aiusage.fact_lines(self.settings), [])
+
+    def test_doctor_and_the_fact_check_say_why_a_broken_review_isnt_used(self):
+        self.path.write_text(self.path.read_text(encoding="utf-8") + "- Led every AI effort.\n", encoding="utf-8")
+        todos = [todo for todo in support.WORKSPACE_TODOS(self.root, self.settings) if todo.get("step") == "ai_usage"]
+        self.assertEqual(len(todos), 1)
+        self.assertIn("seal is broken", todos[0]["what"])
+        self.assertEqual(todos[0]["severity"], "info")
+        folder = support.MODEL
+        with mock.patch.object(checks, "ROOT", self.root):
+            report = checks.check_application(folder, CFG, *support.LETTER_ROLE)
+        self.assertTrue(any("seal is broken" in warning for warning in report["warnings"]), report["warnings"])
+        self.assertNotIn("seal is broken", " ".join(checks.polish_requests(report)))
+
+    def test_a_sealed_review_gives_doctor_and_the_fact_check_nothing_to_say(self):
+        self.assertEqual([todo for todo in support.WORKSPACE_TODOS(self.root, self.settings) if todo.get("step") == "ai_usage"], [])
+        self.assertIsNone(aiusage.seal_warning(self.root))
+
+    def test_new_evidence_or_rules_make_it_stale_until_its_run_again(self):
+        aiusage.gather(self.settings, self.conn)  # Pyrite's record now has the review's own run.
+        found = aiusage.state(self.settings)
+        self.assertEqual(found["status"], "stale")
+        self.assertIn("evidence", found["why"])
+        self.assertEqual(aiusage.fact_lines(self.settings), [])
+        self.fake(review())
+        self.run_review()  # Against the new evidence.
+        self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+        stricter = {**self.settings, "guard": {**CFG["guard"], "forbidden": [*CFG["guard"]["forbidden"], "Copilot"]}}
+        self.assertEqual(aiusage.state(stricter)["status"], "stale")
+        self.assertIn("[guard]", aiusage.state(stricter)["why"])
+
+    def test_there_is_no_way_to_edit_it(self):
+        self.assertNotIn("ai_usage", steps.DRAFTERS)
+        with self.assertRaises(ValueError):
+            steps.draft("ai_usage", {"text": "My own review."}, {})
+        self.assertFalse(any("ai-usage" in rel for rel in profile.FILES.values()))
+        self.assertFalse(hasattr(aiusage, "save_review"))
+
+
+class Section494(support.ProfileSection):
+    def test_its_a_read_only_profile_section_after_the_generic_resume(self):
+        ids = [step["id"] for step in profile.STEPS]
+        self.assertEqual(ids[ids.index("generic") + 1], "ai_usage")
+        step = next(step for step in profile.STEPS if step["id"] == "ai_usage")
+        self.assertEqual(step["files"], ())
+        self.assertTrue((server.STATIC / "profile" / "ai_usage.js").is_file())
+
+    def test_the_view_says_theres_nothing_yet(self):
+        found = self.view["ai_usage"]
+        self.assertEqual(found["status"], "none")
+        self.assertIn("gathered", found["evidence"]["problem"])
+        self.assertEqual(found["settings"], {"transcripts": [], "repos": [], "authors": []})
+
+    def test_its_summary_says_where_it_stands(self):
+        summary = next(step for step in self.view["steps"] if step["id"] == "ai_usage")["summary"]
+        self.assertEqual(summary, "No evidence gathered yet")
+
+    def test_the_page_has_no_text_box_to_edit_it(self):
+        script = (server.STATIC / "profile" / "ai_usage.js").read_text(encoding="utf-8")
+        self.assertIn("readOnly: true", script)
+        self.assertNotIn("textarea", script)
+        self.assertNotIn("ctx.change", script)
+
+
+class Dashboard494(Reviewed):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def setUp(self):
+        super().setUp()
+        for target, name in ((server, "ROOT"), (server, "load_config"), (server, "connect")):
+            value = {"ROOT": self.root, "load_config": lambda: self.settings,
+                     "connect": lambda *a, **k: store.connect(Path(self.tmp.name) / "t.db")}[name]
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.fake(review())
+        self.run_review()
+
+    def call(self, path, body=None):
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers,
+                                         method="POST" if body is not None else "GET")
+        try:
+            with urllib.request.urlopen(request, timeout=10) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, json.loads(err.read())
+
+    def test_the_page_gets_the_review_and_the_run(self):
+        status, body = self.call("/api/ai-usage")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "sealed")
+        self.assertIn("run", body)
+        self.assertIsNone(body["not_ready"])
+
+    def test_hide_and_show_a_line(self):
+        line = next(line for line in aiusage.state(self.settings)["lines"] if line["section"] == "Fact lines")
+        status, body = self.call("/api/ai-usage/line", {"id": line["id"], "hidden": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(next(item for item in body["lines"] if item["id"] == line["id"])["hidden"])
+        self.assertEqual(body["status"], "sealed")
+        status, body = self.call("/api/ai-usage/line", {"id": line["id"], "hidden": False, "text": "My own words."})
+        self.assertEqual(status, 200)
+        self.assertNotIn("My own words.", self.written())
+        self.assertFalse(next(item for item in body["lines"] if item["id"] == line["id"])["hidden"])
+
+    def test_gather_again_from_the_page(self):
+        status, body = self.call("/api/ai-usage/gather", {})
+        self.assertEqual(status, 200)
+        self.assertIn("evidence.md", body["said"])
+
+    def test_the_demo_hides_and_gathers_nothing(self):
+        with mock.patch.object(aiusage.store, "IS_EXAMPLE", True):
+            status, body = self.call("/api/ai-usage/gather", {})
+            self.assertEqual(status, 400)
+            self.assertIn("demo", body["error"])
+
+
+class CommandLine494(Reviewed):
+    def command(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(cli, "load_config", return_value=self.settings):
+            cli.main(list(argv))
+        return out.getvalue()
+
+    def setUp(self):
+        super().setUp()
+        self.fake(review())
+        self.run_review()
+
+    def test_it_lists_the_review_with_each_lines_id(self):
+        said = self.command("ai-usage")
+        self.assertIn("sealed", said)
+        line = aiusage.state(self.settings)["lines"][-1]
+        self.assertIn(line["id"], said)
+        self.assertIn(line["text"], said)
+
+    def test_hide_and_show_by_id(self):
+        line = aiusage.state(self.settings)["lines"][-1]
+        self.assertIn("Hid", self.command("ai-usage", "hide", line["id"]))
+        self.assertNotIn(line["text"], aiusage.fact_lines(self.settings))
+        self.command("ai-usage", "show", line["id"])
+        self.assertIn(line["text"], aiusage.fact_lines(self.settings))
+
+    def test_hide_needs_a_line(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.command("ai-usage", "hide")
 
 
 if __name__ == "__main__":

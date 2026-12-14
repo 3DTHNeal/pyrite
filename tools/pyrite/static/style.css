@@ -933,3 +933,9 @@ textarea { width: 100%; resize: vertical; }
 .generic-made > li { padding: 0.6rem 0; }
 .generic-made > li + li { border-top: 1px solid var(--line); }
 .generic-lines { margin: 0; }
+.ai-usage-lines { list-style: none; margin: 0; padding: 0; }
+.ai-usage-lines > li { padding: 0.4rem 0; align-items: flex-start; }
+.ai-usage-lines > li + li { border-top: 1px solid var(--line); }
+.ai-usage-text { flex: 1; }
+.ai-usage-hidden .ai-usage-text { color: var(--ink-3); text-decoration: line-through; }
+.ai-usage-sources { margin: 0; }

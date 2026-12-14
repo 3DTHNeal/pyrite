@@ -117,6 +117,14 @@ STEPS: tuple[dict[str, Any], ...] = (
      "why": "A resume for no particular posting, as when a recruiter asks for one without a req. It can lean towards a "
             "strength from your own facts, and it passes the same fact check as any draft. Pyrite doesn't send it anywhere.",
      "writes": ("applications/generic/ › a folder for each one",)},
+    {"id": "ai_usage", "group": "About you", "label": "AI usage review", "required": False, "fallback": None,
+     "files": (),
+     "meanwhile": "In a terminal: `pyrite ai-usage gather` counts the evidence from what [ai_usage] in profile/search.toml "
+                  "names, `pyrite ai-usage review` has Claude review it, and `pyrite ai-usage` shows the review.",
+     "why": "An evidence-based review of how you use AI, for jobs that ask about it. The evidence is counted by code, and "
+            "the review is Claude's judgment of it, every line checked against it. It's the AI's, so you can hide a line "
+            "but not edit one.",
+     "writes": ("profile/ai-usage/ › evidence.md, review.md, seal.json and hidden.json",)},
     {"id": "roles", "group": "Your search", "label": "Roles you want", "required": True, "fallback": None,
      "files": ("config", "run_notes"),
      "meanwhile": "By hand: [[track]] and [scoring] in profile/search.toml hold the same settings.",
@@ -373,6 +381,7 @@ def _summaries(texts: dict[str, str], cfg: dict[str, Any], employers, sections: 
         "coverage": _coverage_summary(cfg, texts["facts"]),
         "masters": (has_master, master),
         "generic": _generic_summary(),
+        "ai_usage": _ai_usage_summary(cfg),
         "roles": (bool(tracks), roles_summary(tracks)),
         "where": (bool(places or within or location.get("accept_remote", True)), _first_up(", ".join(where))),
         "companies": (bool(watched or by_hand), f"{watched} watched, {by_hand} by hand"),
@@ -391,6 +400,16 @@ def _generic_summary() -> tuple[bool, str]:
     made = generic.listing()
     passed = sum(item["verdict"] == "passed" for item in made)
     return True, f"{len(made)} made, {passed} passed" if made else "None made yet"
+
+
+def _ai_usage_summary(cfg: dict[str, Any]) -> tuple[bool, str]:
+    """Where the AI usage review stands. It's optional, so it always counts as set."""
+    from . import aiusage
+
+    try:
+        return True, aiusage.summary(cfg)
+    except (OSError, ValueError):
+        return True, "Can't read profile/ai-usage"
 
 
 def _reviewed(cfg: dict[str, Any]) -> str:
