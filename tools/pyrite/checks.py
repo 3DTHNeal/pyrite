@@ -4247,7 +4247,7 @@ def signature(text: str) -> str | None:
     known = at is not None
     # A dash after the sign-off on its own line, or in the last sentence of the letter's last line (#468).
     last = next((row for row in reversed(lines) if row), "")
-    for sentence in (last, re.split(r"(?<=[.!?])\s+", last)[-1], lines[at] if known else ""):
+    for sentence in (last, re.split(r"(?<=[.!?])\s+", last)[-1], lines[at] if at is not None else ""):
         dashed = _dashed_signature(sentence) if sentence else None
         if dashed:
             return dashed
