@@ -340,8 +340,8 @@ why = "Its terms forbid automated collection, so this stays manual"
 #   Personio <company>.jobs.personio.de      Teamtailor <company>.teamtailor.com
 #   Workable apply.workable.com/<company>
 # Each kind but Workday goes under its own table, as [watch.recruitee], with the company's name: acme = "Acme".
+# The fictional candidate's companies are made up and have no boards, so none is watched here. Add your own.
 [watch.greenhouse]
-anthropic = "Anthropic"
 
 [watch.lever]
 

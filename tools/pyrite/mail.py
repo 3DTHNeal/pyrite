@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import claude_code, inbox, mailtext
+from . import claude_code, inbox, interviews, mailtext
 from .claude_code import ClaudeFailed, find_claude, sign_in_help
 from .inbox import ATS_DOMAINS, DOMAIN_SHAPE, HIRING_SUBJECT, JOB_BOARDS, Message, registrable
 from .store import ROOT, now
@@ -928,7 +928,8 @@ def ingest(conn, cfg: dict[str, Any], items: list[Item], left_out: int = 0, unpr
     the messages Claude listed that Gmail's search didn't vouch for, and `unproven` those kept without text Claude
     copied that Gmail hadn't returned for them."""
     jobs = inbox.tracked_jobs(conn)
-    found = inbox.record_matches(conn, jobs, items, cfg)
+    # The people on each job, as the IMAP check reads them, so a recruiter's own address counts whatever its domain.
+    found = inbox.record_matches(conn, jobs, items, cfg, interviews.addresses(conn))
     alerts = record_alerts(conn, items, jobs, known_companies(conn, cfg))
     inbox._record_status(conn, count=len(items), source_key=SOURCE_KEY, company="Email replies (Gmail)")
     conn.commit()

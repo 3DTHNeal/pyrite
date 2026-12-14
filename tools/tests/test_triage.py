@@ -153,6 +153,73 @@ class PostingDeadline(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", True))
 
+    def test_a_firm_closing_date_after_a_priority_date_wins(self):
+        # #426: the first cue returned even when it was only a floor, so the real closing date after it was lost, and
+        # the job was never passed once that had gone by.
+        today = date(2026, 12, 13)
+        for text, want in (
+                ("Applications received by January 15, 2027 will receive priority consideration. Applications close "
+                 "March 1, 2027.", "2027-03-01"),
+                ("For full consideration, apply by January 15, 2027. Closing date: March 1, 2027.", "2027-03-01"),
+                ("Applications received by January 15, 2027 will receive priority consideration. The final closing date is "
+                 "February 1, 2027.", "2027-02-01"),
+                ("For full consideration, apply by January 15, 2027. Applications close February 1, 2027.", "2027-02-01"),
+                ("Priority deadline: January 15, 2027. Final deadline: February 1, 2027.", "2027-02-01"),
+                ("Applications will be accepted at least until January 15, 2027. Closing date: February 1, 2027.", "2027-02-01")):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), (want, True))
+                gone = date.fromisoformat(want) + timedelta(days=9)
+                self.assertTrue(deadline.expired(deadline.for_job(f"About us. {text} Benefits.", None, gone, place="Austin, TX")))
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", gone, place="Austin, TX"), "expired")
+        # A priority date alone, or one with no firm date after it, stays a floor, and a firm date no later than the
+        # floor's doesn't make it firm.
+        self.assertEqual(deadline.in_posting("Priority deadline: January 15, 2027. Benefits.", today, "Austin, TX"),
+                         ("2027-01-15", False))
+        self.assertEqual(deadline.in_posting("Applications accepted at least until January 15, 2027. Closing date: January 15, "
+                                             "2027.", today, "Austin, TX"), ("2027-01-15", False))
+        self.assertEqual(deadline.in_posting("For full consideration, apply by January 15, 2027. Applications will be accepted "
+                                             "until the position is filled.", today, "Austin, TX"), ("2027-01-15", False))
+
+    def test_firm_closing_lines_that_mention_priority_or_a_first_round_stay_firm(self):
+        # #426: "should" wasn't a must, and "first round" or "priority" anywhere in the sentence made the date a floor.
+        today = date(2026, 12, 13)
+        for text in ("Completed applications should be received by 15 January 2027.",
+                     "Applications should be submitted before 15 January 2027 at 12 noon.",
+                     "Applications must be received by January 15, 2027, and first round interviews begin February 1.",
+                     "Closing date: 15 January 2027 (first round interviews w/c 25 January).",
+                     "Applications close January 15, 2027 (priority given to internal candidates).",
+                     "Applications close January 15, 2027; internal candidates will be given priority."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", True))
+        # Priority for those who apply by then is still a floor.
+        for text in ("Priority will be given to candidates who apply by January 15, 2027.",
+                     "Apply by January 15, 2027 for priority consideration.",
+                     "Apply by January 15, 2027 to be given priority.",
+                     "CVs should be submitted by January 15, 2027 and will receive priority.",
+                     "Deadline: January 15, 2027 (priority).",
+                     "Applications received by January 15, 2027 will be considered in the first round of interviews."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))
+
+    def test_a_closing_date_that_may_come_early_once_filled_stays_firm(self):
+        # #426: closing early once filled leaves the date the last day, and interviews until it's filled say nothing of
+        # applications.
+        today = date(2026, 12, 13)
+        for text in ("Closing date: 15 January 2027. This vacancy may close early once filled.",
+                     "Applications close January 15, 2027. Interviews will be held until the role is filled.",
+                     "Applications close January 15, 2027. Candidates will be interviewed until the role is filled.",
+                     "Closing date: 15 January 2027. We reserve the right to close the vacancy early once it is filled.",
+                     "Applications close January 15, 2027, and the posting may close sooner when filled."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", True))
+        for text in ("Closing date: 15 January 2027. Applications will be accepted until the position is filled.",
+                     "Closing date: 15 January 2027. Open until filled.",
+                     "Closing date: 15 January 2027. The vacancy will remain open until filled.",
+                     "Apply by January 15, 2027 or until the position is filled.",
+                     "Applications close at 5 p.m. Pacific Time on January 15, 2027 or until filled."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-01-15", False))
+
     def test_closing_dates_the_candidate_submits_by_are_read(self):
         # #405: tying the cues to applying in #388 lost these, so the job had no Apply by and no Closing soon.
         today = date(2026, 12, 13)
@@ -314,6 +381,21 @@ class PostingDeadline(unittest.TestCase):
         self.assertEqual(discover.gate(closing, date(2027, 1, 20), place="Hamburg", places=deadline.your_places(cfg)), "expired")
         self.assertEqual(discover.gate(closing, date(2027, 1, 10), place="Hamburg", places=deadline.your_places(cfg)), "")
 
+
+    def test_a_region_code_that_is_a_states_too_takes_the_country_of_the_place_of_yours_it_matched(self):
+        # "Perth, WA" counts as your "Perth, Australia" for the score, since WA is Western Australia's code and Perth no
+        # town Pyrite knows in Washington, but its dates were read the US way, as WA is Washington's too.
+        closing = "Deadline for submissions: 12/01/2027"
+        for place, yours in (("Perth, WA", ("Perth, Australia",)), ("Chennai, TN", ("Chennai, India",)),
+                             ("Perth, WA (Hybrid)", ("Perth, Australia",)), ("Utrecht, UT", ("Utrecht, Netherlands",))):
+            with self.subTest(place):
+                self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-01-12")
+                self.assertEqual(deadline.in_posting(closing, place=place)[0], "2027-12-01")
+        # A town Pyrite knows in the state stays the state's, and so does one that matches no place of yours.
+        for place, yours in (("Salem, OR", ("Salem, India",)), ("Newcastle, WA", ("Newcastle, Australia",)),
+                             ("Seattle, WA", ("Perth, Australia",)), ("Perth, WA", ("Perth, Scotland",))):
+            with self.subTest(place, yours=yours):
+                self.assertEqual(deadline.in_posting(closing, place=place, places=yours)[0], "2027-12-01")
     def test_pay_then_the_link_break_the_tie_before_the_state(self):
         # A town Pyrite doesn't know after a code a US state shares with a country, before the Census list: the pay's
         # currency decides, then the posting's link where its host is the country's own, and only then the state.
@@ -559,10 +641,22 @@ class Sluice(Base):
         tomorrow = date.today() + timedelta(days=1)
         self.add(source_id="a", title="Calm", status="ready", score=90)
         self.add(source_id="b", title="Urgent", status="ready", score=50,
-                 description=f"Applications accepted at least until {spelled(tomorrow)}.")
+                 description=f"Applications accepted until {spelled(tomorrow)}.")
         sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
         self.assertEqual([o["text"] for o in sends], ["Acme: Urgent", "Acme: Calm"])
         self.assertIn("Apply by tomorrow", sends[0]["detail"])
+
+    def test_a_floor_to_come_isnt_called_a_deadline(self):
+        # #426: a date that is only a floor said "Apply by", as though the posting closed then.
+        soon = date.today() + timedelta(days=2)
+        self.add(source_id="a", title="Floor", status="ready", description=f"Applications accepted at least until {spelled(soon)}.")
+        self.add(source_id="b", title="Priority", description=f"Applications received by {spelled(soon)} will be given full consideration.")
+        orders = {o["text"]: o for o in server.build_state(self.conn, CFG)["orders"]}
+        for title in ("Acme: Floor", "Acme: Priority"):
+            with self.subTest(title):
+                self.assertNotIn("Apply by", orders[title]["detail"])
+                self.assertIn(f"at least until {deadline.label(soon.isoformat())}, in 2 days", orders[title]["detail"])
+                self.assertIn("not a closing date", orders[title]["detail"])
 
     def test_the_to_do_list_says_what_to_check_first_by_its_label(self):
         folder, result = self.folder("2026-11-acme-labelled")

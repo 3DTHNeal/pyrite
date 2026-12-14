@@ -339,6 +339,10 @@ def _deadline_text(job: dict[str, Any]) -> str:
         return f"It took applications at least until {label}, so it may close any day."
     if days < 0:
         return f"Its stated deadline, {label}, has passed: check the posting is still open."
+    if not job.get("deadline_firm", True):
+        # A floor, such as a priority date, isn't when it closes: it may stay open after it.
+        when = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
+        return f"It takes applications at least until {label}, {when}: a floor, not a closing date."
     if days == 0:
         return f"Apply today: the posting gives {label}."
     if days == 1:

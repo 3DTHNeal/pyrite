@@ -363,7 +363,7 @@ class Watching(ProfileSection):
         for kind in NEW_KINDS:
             self.assertEqual(watch[kind], {"acme": "Acme"})
         self.save(result)
-        self.assertEqual({b["was"] for b in self.view["companies"]["boards"]} - {"greenhouse:anthropic"},
+        self.assertEqual({b["was"] for b in self.view["companies"]["boards"]},
                          {f"{kind}:acme" for kind in NEW_KINDS})
         result = self.draft("companies", self.form(mine))
         after = result["changes"]["config"].replace("\r\n", "\n")

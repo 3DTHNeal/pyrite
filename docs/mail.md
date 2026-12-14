@@ -79,10 +79,11 @@ An app password opens the whole mailbox as far as Google is concerned. The read-
 
 - Mail from the company's own domain, including subdomains. If an employer uses a domain that doesn't match its name, add it under `[inbox.domains]` in `search.toml`.
 - Mail from an applicant tracking system such as Greenhouse or Workday, if the company is named as a whole word in the sender name or subject.
+- Mail from an address under **People** on one of your applications there, such as an outside recruiter's or a personal address, whatever its domain ([Interviews and the people on a job](applying.md#interviews-and-the-people-on-a-job)). This holds for both IMAP and the Gmail connector.
 
 **What it can miss or get wrong:**
 
-- It misses outside recruiters and personal addresses unless you add them to the job's people, which for now works over IMAP only. It also misses LinkedIn messages and anything in Spam. Keep reading your email.
+- It misses outside recruiters and personal addresses that aren't under a job's **People**, LinkedIn messages and anything in Spam. Keep reading your email.
 - The scam rules work from patterns, so they miss a scam that uses none of the usual tells and can flag a blunt recruiter. They're a prompt to look closer, not a verdict.
 - Automatic mail isn't a reply, so it's left out: "thanks for applying" receipts, password resets and sign-in codes, and mail from an employer's shop, such as an order, a delivery or a return. Mailing-list mail is skipped unless its subject is about hiring. "Thank you for your interest" is a receipt as often as a rejection, so it's left out only when its text says neither. When the text couldn't be read, it's flagged.
 - If you've applied to two roles at one company, a match appears on both, unless its subject names one of their titles. A subject that names another job there, such as one already closed, goes on none of them.

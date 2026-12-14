@@ -366,6 +366,23 @@ class Filtering(unittest.TestCase):
                     abroad = score._foreign(score.read_place(place, text, link, delaware))
                     self.assertEqual(abroad, deadline.day_first(text, place, link=link))
 
+    def test_a_remote_role_in_a_city_abroad_known_by_its_code_isnt_open_from_the_us(self):
+        # #445: "Remote - Hamburg, DE" read as a remote role open to a US candidate, while its date was read as Germany's.
+        # FOREIGN listed Berlin but not Hamburg, and the score didn't ask the towns the deadline knows abroad.
+        cfg = {**CFG, "location": {"local": [], "local_exact": [], "accept_remote": True, "places": []}}
+        no_list = mock.patch.object(score.nearby, "folder", lambda: Path("/nonexistent-places"))
+        for place in ("Remote - Hamburg, DE", "Remote - Berlin, DE", "Remote - Kochi, IN", "Remote - Haifa, IL",
+                      "Remote - Medellin, CO", "Remote - Bratislava, SK", "Remote - Guwahati, AS", "Remote - Curitiba, PR",
+                      "Hamburg, DE (Remote)"):
+            for listed in (False, True):
+                with self.subTest(place, listed=listed), (no_list if not listed else contextlib.nullcontext()):
+                    self.assertEqual(score.classify_location(place, "remote", cfg), "out")
+                    self.assertTrue(deadline.day_first("", place))
+        # A US town after the same code is still open from the US.
+        for place in ("Remote - Wilmington, DE", "Remote - Chicago, IL", "Remote - Denver, CO", "Remote - San Juan, PR"):
+            with self.subTest(place):
+                self.assertEqual(score.classify_location(place, "remote", cfg), "remote")
+
     def test_exclusions_match_word_starts_only(self):
         # "hr" must not exclude "Three" or "Shrink"; "intern" must not exclude "Internal".
         self.assertIsNotNone(score.match_track("Principal Engineer, Internal AI Tools", CFG))

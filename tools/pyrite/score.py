@@ -483,7 +483,10 @@ def title_patterns(track: dict[str, Any]) -> list[str]:
 
 
 def _foreign(text: str) -> bool:
-    """Whether a place is outside the US. A foreign name with a US state after it is an American town of that name."""
+    """Whether a place is outside the US. A foreign name with a US state after it is an American town of that name. A
+    city abroad that the deadline knows by a code a US state or territory shares with its country is abroad too, as
+    "Hamburg, DE" and "Bratislava, SK" are (`deadline.town_abroad`)."""
+    from . import deadline  # Imported here, as it imports this module.
     for found in FOREIGN.finditer(text):
         state = STATE_AFTER.match(text, found.end())
         if not state:
@@ -491,7 +494,7 @@ def _foreign(text: str) -> bool:
         abbr = state.group(1) if state.group(1) in US_STATES else ""
         if abbr and found.group(0).lower().split(",")[0] in COUNTRY_CODES.get(abbr, ()):
             return True
-    return False
+    return deadline.town_abroad(text)
 
 
 def _open_from_home(place: str, home_state: str | None) -> bool:

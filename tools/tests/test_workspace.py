@@ -415,6 +415,8 @@ class NewWorkspace(unittest.TestCase):
             path.write_text(path.read_text(encoding="utf-8") + "\nMine now.\n", encoding="utf-8")
         self.edit_config('name = "Alex Rivera"', 'name = "Sam Doe"')
         self.edit_config("allowed_hosts = ['workstation', 'workstation.example-tailnet.ts.net']", "allowed_hosts = []")
+        # The example watches no company, as its own are made up (#447), so one of yours is added.
+        self.edit_config("[watch.greenhouse]\n", '[watch.greenhouse]\nsunnydale = "Sunnydale Labs"\n')
         (self.root / "profile" / "seed.toml").unlink()
         self.root.chmod(0o700)  # Copied by hand, it's as open as the umask left it, until made private as doctor says.
         cfg = self.own_settings()

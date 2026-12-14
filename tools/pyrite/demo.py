@@ -12,8 +12,8 @@ from . import checks, mailtext
 from . import score as scoring
 from .store import REPLY_DETECTED, ROOT, SCORING_SETTINGS, SCORING_VERSION, log_event, set_meta, set_status
 
-ACME = "applications/2026-11-acme-principal-robotics-software-engineer"
-GLOBEX = "applications/2026-11-globex-staff-firmware-engineer"
+ACME = "applications/2026-11-acme-robotics-principal-robotics-software-engineer"
+GLOBEX = "applications/2026-11-globex-automation-staff-firmware-engineer"
 GHOST = "Massive Dynamic"
 
 # company, title, location, fit, why, status, days ago found. The score, track and kind of place are the scorer's.
@@ -66,8 +66,8 @@ OFFER_TERMS: dict[str, dict[str, Any]] = {
 FOLDERS = {
     "Acme Robotics": ACME,
     "Globex Automation": GLOBEX,
-    "Initech Controls": "applications/2026-11-initech-firmware-engineering-manager",
-    "Stark Dynamics": "applications/2026-11-stark-principal-engineer-ai-developer-tools",
+    "Initech Controls": "applications/2026-11-initech-controls-firmware-engineering-manager",
+    "Stark Dynamics": "applications/2026-11-stark-dynamics-principal-engineer-ai-developer-tools",
 }
 # The steps a job passes through on its way to its final status.
 PATH = {

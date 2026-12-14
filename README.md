@@ -30,10 +30,10 @@ Then open <http://127.0.0.1:8788>, and leave the window you ran it in open: clos
 
 ## See the assay stop a bad draft
 
-[This resume](example/applications/2026-11-globex-staff-firmware-engineer/resume.md) contains the kinds of thing an AI drafting tool could plausibly write: an inflated title, invented numbers, a skill the candidate doesn't have, a confidential project name. Check it against the candidate's [fact bank](example/profile/facts.md):
+[This resume](example/applications/2026-11-globex-automation-staff-firmware-engineer/resume.md) contains the kinds of thing an AI drafting tool could plausibly write: an inflated title, invented numbers, a skill the candidate doesn't have, a confidential project name. Check it against the candidate's [fact bank](example/profile/facts.md):
 
 ```bash
-python tools/pyrite.py check example/applications/2026-11-globex-staff-firmware-engineer --company "Globex Automation" --title "Staff Firmware Engineer"
+python tools/pyrite.py check example/applications/2026-11-globex-automation-staff-firmware-engineer --company "Globex Automation" --title "Staff Firmware Engineer"
 ```
 
 It prints its verdict, starting with these errors, then five warnings about roles the draft left out:
