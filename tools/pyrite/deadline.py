@@ -328,7 +328,8 @@ _FLOOR = re.compile(
 _AT_LEAST = re.compile(r"at least|rolling", re.I)
 # A cue that says nothing of what closes: "will close", "closes on", "scheduled to close". After a floor it beats the
 # floor only in a sentence about applying or the posting, so "The office closes on December 24 for the holidays" or
-# "Benefits enrollment will close on March 3" doesn't (#460).
+# "Benefits enrollment will close on March 3" doesn't (#460). Without one, the same goes for one with words before it
+# in its sentence, as those, so only one standing alone, as "Closing on 3 February", is a closing date by itself (#474).
 _BARE_CLOSE = re.compile(r"(?:(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on)", re.I)
 _ABOUT_POSTING = re.compile(
     r"\b(?:applications?|applicants?|apply|applying|candidates?|CVs?|r[eé]sum[eé]s?|candidac(?:y|ies)|submissions?|posting"
@@ -895,9 +896,11 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
         # "Or until the position is filled" sits past the stop, so the floor test reads the whole sentence.
         floor = (unsure or soft or bool(_FLOOR.search(_CLOSES_EARLY.sub(" ", cue.group(0) + own)))
                  or bool(_AT_LEAST.search(after)) or _stays_open(following) or (guessed and today is not None and when < today))
-        if earlier is not None and _BARE_CLOSE.fullmatch(cue.group(0)) \
+        # "The office closes on December 24" says nothing of the posting, so the floor stands, and with no floor it's no
+        # closing date either (#474). With nothing before it in its sentence, as "Closing on 3 February", it's a label.
+        if (earlier is not None or re.search(r"\w", sentences[-1])) and _BARE_CLOSE.fullmatch(cue.group(0)) \
                 and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {own}"):
-            continue  # "The office closes on December 24" says nothing of the posting, so the floor stands.
+            continue
         if not floor and (earlier is None or when > earlier):
             return when.isoformat(), True
         # A floor keeps the scan going: a later firm date, as "Applications close March 1" after a priority date of

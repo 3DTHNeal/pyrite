@@ -1316,6 +1316,33 @@ class StagePages(Base):
         self.assertIn("at least until", floor_risk)
         self.assertIn("The posting closes", firm_risk)
 
+    def test_being_tailored_doesnt_say_a_floor_to_come_closes(self):
+        # #474: the pill beside "Open until at least Dec 17" read "Closes before its turn", red, and the callout above
+        # said the posting may close.
+        def look(browser, base):
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"{base}/#pipeline/tailoring")
+            page.wait_for_selector("#view-stage:not([hidden]) .stage-head")
+            when = (date.today() + timedelta(days=3)).isoformat()
+            gone = (date.today() - timedelta(days=2)).isoformat()
+            return page.evaluate("""([when, gone]) => {
+              const job = (id, deadline, days, firm) => ({ id, company: `Co ${id}`, deadline, days_to_deadline: days, deadline_firm: firm });
+              const floor = job(1, when, 3, false), firm = job(2, when, 3, true), passed = job(3, gone, -2, false);
+              const shown = (p) => [p.textContent, p.className];
+              const heading = (jobs) => tailoringNotices({ jobs }, { perDay: 1 }, {}, null, new Set(jobs.map((j) => j.id)))
+                .map((n) => n.querySelector("strong").textContent).find((t) => t.includes("written"));
+              return [shown(tailoringRiskPill(floor, { run: 2 }, null, "its turn")), shown(tailoringRiskPill(firm, { run: 2 }, null, "its turn")),
+                      shown(tailoringRiskPill(passed, null, null, "it's written")), heading([floor]), heading([floor, firm])];
+            }""", [when, gone])
+
+        floor, firm, passed, alone, mixed = self.browse(look)
+        self.assertEqual(floor, ["Date passes before its turn", "pill warn"])
+        self.assertEqual(firm, ["Closes before its turn", "pill bad"])
+        self.assertEqual(passed, ["May close before it's written", "pill warn"])
+        self.assertNotIn("close", alone)
+        self.assertIn("date to apply by may pass", alone)
+        self.assertIn("may close", mixed)
+
     def test_a_pass_from_the_pipeline_stays_on_that_job_and_from_prospects_moves_on(self):
         def look(browser, base):
             page = browser.new_page(viewport={"width": 1440, "height": 900})

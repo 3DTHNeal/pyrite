@@ -234,6 +234,23 @@ class PostingDeadline(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-03-03", True))
 
+    def test_a_bare_close_about_something_else_isnt_a_deadline_without_a_floor_either(self):
+        # #474: the #460 test ran only after a floor, so with none, an office closure was the job's firm Apply by.
+        today = date(2026, 12, 13)
+        for text in ("The office closes on December 24, 2026 for the holidays.",
+                     "Benefits enrollment will close on March 3, 2027.",
+                     "Our campus is scheduled to close on March 3, 2027 for renovation.",
+                     "Our Leeds site will close on March 3, 2027, and the team moves to York."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), (None, True))
+                self.assertEqual(discover.gate(f"About us. {text} Benefits.", date(2027, 4, 1), place="Austin, TX"), "")
+        # One about the posting, or one that is a closing date's label, still is.
+        for text in ("This posting will close on March 3, 2027.", "The application window will close on March 3, 2027.",
+                     "Closing on March 3, 2027.", "- Closes on March 3, 2027", "Both positions will close on March 3, 2027.",
+                     "We will close the search on March 3, 2027; apply soon.", "Location: Austin. Closing on March 3, 2027."):
+            with self.subTest(text):
+                self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-03-03", True))
+
     def test_a_closing_date_that_may_come_early_once_filled_stays_firm(self):
         # #426: closing early once filled leaves the date the last day, and interviews until it's filled say nothing of
         # applications.
