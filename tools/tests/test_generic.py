@@ -374,7 +374,7 @@ class Listing486(Workspace):
     def test_a_change_to_the_fact_bank_since_the_pass_says_changed(self):
         rel = generic.new_folder("")
         folder = self.root / rel
-        (folder / "resume.md").write_text("# Alex\n", encoding="utf-8")
+        (folder / "resume.md").write_bytes(b"# Alex\n")  # Bytes, so Windows writes the very bytes hashed below.
         cfg = store.read_config(self.root / "profile" / "search.toml")
         patcher = mock.patch.object(support.checks, "ROOT", self.root)  # Where the assay reads its sources.
         patcher.start()
