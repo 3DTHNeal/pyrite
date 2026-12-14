@@ -4868,10 +4868,12 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
 
 
 def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None = None,
-                           confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None) -> tuple[list[str], list[str]]:
+                           confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
+                           facts: str | None = None) -> tuple[list[str], list[str]]:
     """The draft's employers, titles and dates against the heading source. `reference` is that source's text when the
     caller has read it already, as check_application does so that what it hashes is what was compared. A line you
-    confirmed as honest isn't held to it, as in check_text, and claims_out gains each role finding."""
+    confirmed as honest isn't held to it, as in check_text, and claims_out gains each role finding. `facts` is the fact
+    bank's text, by default read from the workspace, which only says where a licence it lists has to be (#475)."""
     errors: list[str] = []
     warnings: list[str] = []
     source = ROOT / cfg["guard"]["heading_source"]
@@ -4882,7 +4884,7 @@ def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None
         return [f"heading_source under [guard] in profile/search.toml is {cfg['guard']['heading_source']!r}, which isn't in "
                 "your workspace. Point it at your own master resume."], warnings
     roles_found = role_errors(_unconfirmed(text, confirmed_lines(cfg) if confirmed is None else confirmed), reference,
-                              warnings=warnings)
+                              warnings=warnings, facts=fact_bank(cfg) if facts is None else facts)
     errors += roles_found
     if claims_out is not None:
         claims_out += roles_found
@@ -4951,13 +4953,14 @@ def experience_title_errors(body: str, sources: str, label: str) -> list[str]:
 
 
 def role_errors(text: str, reference: str, company: str = "", target: str = "", sources: str = "",
-                warnings: list[str] | None = None) -> list[str]:
+                warnings: list[str] | None = None, facts: str = "") -> list[str]:
     """The employers, titles and dates a resume or letter prints that the heading source doesn't hold as written. The
     builder prints a letter's role headings as it prints a resume's, so both are held to the record (#282). `company`
     and `target` are the employer and title applied for: a letter may name that title at that company, as what it's
     applying for, but at no employer on record, and gives no other title at an employer the record doesn't have (#324).
     A title the line doesn't plainly claim, or an employer it doesn't name in the title's clause, gives
-    a warning in `warnings` instead, for the writer to check (s2-warn)."""
+    a warning in `warnings` instead, for the writer to check (s2-warn). `facts`, the fact bank's text, vouches for
+    nothing here: a licence it lists that the record doesn't is blocked as before, saying to add it there (#475)."""
     errors: list[str] = []
     notes: list[str] = []
     text, reference = printed(text), printed(reference)
@@ -4979,6 +4982,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     dates = _record_dates(reference)
     employed = _employer_dates(reference)
     licences = _licences(reference)
+    banked = _licences(facts, labelled=True) if facts else []
     # The candidate's name, so a title said of it is theirs: "Alex Rivera, who was VP of Engineering at ..." (adv-who).
     own = _no_one_else(text, reference)
     listed = False
@@ -4993,6 +4997,8 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                 errors.append(f"Employer, title or dates differ from your record: {line!r}" + (
                     ". Your master resume lists it as a licence, so put it under a heading for them, such as "
                     "## Certifications, where it doesn't read as a role." if licensed
+                    else FACT_BANK_LICENCE + ("it passes here." if listed else "put it under one here too.")
+                    if any(_comparable(fields) <= licence for licence in banked)
                     else _dates_wrong(line, roles, dates, employed) or ""))
             continue
         # In a sentence too, a title named with an employer has to be one held there: "As Principal Firmware Engineer
@@ -6014,20 +6020,36 @@ def _held_roles(reference: str) -> list[set[str]]:
 
 # A section heading over licences, as "## Certifications" or "## Licences & Registrations". A line under it such as
 # "Registered Nurse (NMC), 2012 – present" gives a licence and the year it was granted, not a role held then (#459).
-LICENCE_HEADING = re.compile(r"##\s+(?=.*\b(?:certifications?|certificates?|licen[cs]es?|licensure|licensing|credentials?"
-                             r"|registrations?|accreditations?)\b)", re.I)
+LICENCE_WORDS = (r"\b(?:certifications?|certificates?|licen[cs]es?|licensure|licensing|credentials?|registrations?"
+                 r"|accreditations?)\b")
+LICENCE_HEADING = re.compile(rf"##\s+(?=.*{LICENCE_WORDS})", re.I)
+# A fact bank's label over licences, as "- **Certifications:** Registered Nurse (NMC), 2012 – present; CPR" (#475).
+LICENCE_LABEL = re.compile(rf"^(\s*)(?:[-*+]\s+)?\*\*(?=[^*]*{LICENCE_WORDS})[^*]*\*\*:?(.*)$", re.I)
+# What a licence the fact bank lists but the master resume doesn't is told, as only the record vouches for a line
+# shaped like a role (#475).
+FACT_BANK_LICENCE = (". Your fact bank lists it as a licence, but a line like this, with its dates, is held to your master "
+                     "resume: add it there under a heading for licences, such as ## Certifications, and ")
 
 
-def _licences(reference: str) -> list[set[str]]:
+def _licences(reference: str, labelled: bool = False) -> list[set[str]]:
     """The parts of each line the record lists under a heading over licences, as a line shaped like a role there may
-    give them (#459)."""
+    give them (#459). `labelled` reads a fact bank's way too: each of the licences after a bold label over them, split
+    at semicolons, and each line indented under it (#475)."""
     found: list[set[str]] = []
     listed = False
+    under: int | None = None  # How far in a label over licences stands, while the lines under it are read.
     for row in reference.splitlines():
         line = row.strip()
+        label = LICENCE_LABEL.match(row) if labelled else None
+        if under is not None and line and len(row) - len(row.lstrip()) <= under:
+            under = None
         if line.startswith(("# ", "## ")):
             listed = bool(LICENCE_HEADING.match(line))
-        elif listed and not line.startswith("#"):
+        elif label:
+            under = len(label[1])
+            found += [_comparable({part.lower() for part in _role_parts(item)}, years=True)
+                      for item in label[2].split(";") if item.strip()]
+        elif (listed or under is not None) and line and not line.startswith("#"):
             found.append(_comparable({part.lower() for part in _role_parts(line)}, years=True))
     return found
 
@@ -6662,6 +6684,9 @@ NOT_A_SOURCE = (f"{FACTS_FILE} isn't one of the approved_sources under [guard] i
                 "confirmed there would count for nothing. Add it back to approved_sources to confirm a line.")
 ABSOLUTE = ("This line also names something under “Do not use” or “Unsupported”, or holds a link or a placeholder, "
             "which no confirmation covers. Take that out first.")
+# Why a licence with its dates can't be, when the check says where it passes instead of a bare title's reason (#475).
+LICENCE_REFUSAL = ("That line gives a licence and its dates, which is held to your master resume rather than confirmed. "
+                   "What it's blocked for says where it passes.")
 
 
 def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
@@ -6670,12 +6695,14 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     """The lines of each draft blocked for a title or a role, by file name (#417), as [{"line": n, "text": the line as
     the file has it, "stored": as the fact bank would hold it, "errors": the title and role findings confirming it
     would cover, "still": the findings that point at it and that confirming leaves, "refused": why it can't be
-    confirmed, when it can't}], counting from 1. A line with no "refused" can be confirmed. Confirming covers "errors"
-    only: its numbers, terms and citations are checked as before, so "still" goes on blocking it.
+    confirmed, when it can't, and "later": true on a line refused only for coming past the first CONFIRMABLE_LINES,
+    which the panel lists once for them all}], counting from 1. A line with no "refused" can be confirmed. Confirming
+    covers "errors" only: its numbers, terms and citations are checked as before, so "still" goes on blocking it.
 
     A line offered counts only if the check itself says so: with every other such line confirmed, a finding is left that
     isn't there with this one confirmed too. Pointing by what a finding quotes would offer every line that names the
-    title. A line never offered is only listed, so it is read that cheaper way, from what confirming every line clears.
+    title. A line never offered is only listed, so it is read a cheaper way: from what its group, those refused or those
+    past the first CONFIRMABLE_LINES, is blocked for with every other line confirmed, it takes what quotes it (#472).
     A line that names anything under "Do not use" or "Unsupported", holds what a confirmation never covers, such as a
     link, a placeholder or hidden characters, or is only a title, is listed with the reason and never offered, and so
     is every line while facts.md isn't an approved source, and every line that could be offered past the first
@@ -6727,33 +6754,60 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         every = frozenset(candidates)
         rest_claims, left = judged(name, text, every)
         rest = set(rest_claims)
-        listed = []
+        refusals = {line_key: confirmations.refusal(rows[number - 1]) or (ABSOLUTE if absolute(rows[number - 1]) else None)
+                    or (None if readable else NOT_A_SOURCE) for line_key, number in candidates.items()}
+        # A line that could be offered is checked on its own, so one the check doesn't block isn't offered, up to the
+        # first CONFIRMABLE_LINES the check does block.
+        checked: dict[str, list[str]] = {}
         offered = 0
+        for line_key in candidates:
+            if refusals[line_key] or offered >= CONFIRMABLE_LINES:
+                continue
+            checked[line_key] = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
+            offered += bool(checked[line_key])
+        # The rest, those that can't be confirmed and those past the first CONFIRMABLE_LINES, are only listed, as a check
+        # each would cost the square of the draft's length (#434, #465, #472). Each group is read with only its own
+        # lines left unconfirmed, so what it's blocked for is its lines' between them and no other line's, however many
+        # there are, and each line takes from that what quotes it.
+        unread = [line_key for line_key in candidates if line_key not in checked]
+        refused_keys = frozenset(line_key for line_key in unread if refusals[line_key])
+        later_keys = frozenset(unread) - refused_keys
+        theirs = {keys: set(judged(name, text, every - keys)[0]) - rest if keys else set()
+                  for keys in (refused_keys, later_keys)}
+        # What goes on blocking a refused line besides, such as a "Do not use" term, a number or a citation: what's left
+        # with every line confirmed that isn't there without the refused lines at all, and quotes it.
+        blanked = {candidates[line_key] - 1 for line_key in refused_keys}
+        besides = [error for error in left if error not in judged(
+            name, "\n".join("" if at in blanked else other for at, other in enumerate(rows)), every)[1]] if refused_keys else []
+        besides_at = {mark["line"]: mark["errors"] for mark in locate(text, besides)}
+        listed = []
         for line_key, number in candidates.items():
             row = rows[number - 1]
-            refused = confirmations.refusal(row) or (ABSOLUTE if absolute(row) else None) or (
-                None if readable else NOT_A_SOURCE)
-            # A line that could be offered is checked on its own, so one the check doesn't block isn't offered. One that
-            # can't be, or comes past the first CONFIRMABLE_LINES offered, is read from what its findings quote that
-            # confirming every line clears, as a check each would cost the square of the draft's length (#434, #465).
-            if refused or offered >= CONFIRMABLE_LINES:
-                own_findings = list(dict.fromkeys(error for error in pointed.get(number, []) if error not in rest))
-            else:
-                own_findings = [error for error in judged(name, text, every - {line_key})[0] if error not in rest]
-            if not own_findings:
+            refused = refusals[line_key]
+            if line_key not in checked:
+                quoted = list(dict.fromkeys(pointed.get(number, [])))
+                own_findings = [error for error in quoted if error in theirs[refused_keys if refused else later_keys]]
+                if not own_findings:
+                    continue
+                if not refused:
+                    # Listed once for them all by the panel, not line by line.
+                    listed.append({**entry(number, row, own_findings, [], (
+                        f"It's blocked for a title or a role, and only the first {CONFIRMABLE_LINES} such lines are "
+                        "offered at once. Confirm the ones above that are true, then Check again, or rewrite the draft: "
+                        "this many usually means it needs it.")), "later": True})
+                    continue
+                if confirmations.title_only(confirmations.stored(row)) and any(
+                        "lists it as a licence" in error for error in own_findings):
+                    refused = LICENCE_REFUSAL
+                listed.append(entry(number, row, own_findings, besides_at.get(number, []), refused))
                 continue
-            if not refused and offered >= CONFIRMABLE_LINES:
-                listed.append(entry(number, row, own_findings, [], (
-                    f"It's blocked for a title or a role, and only the first {CONFIRMABLE_LINES} such lines are offered "
-                    "at once. Confirm the ones above that are true, then Check again, or rewrite the draft: this many "
-                    "usually means it needs it.")))
+            own_findings = checked[line_key]
+            if not own_findings:
                 continue
             # What goes on blocking it once confirmed, such as a number, a term or a citation: what's left with it
             # confirmed that isn't there without the line at all.
             gone = set(judged(name, "\n".join("" if at == number - 1 else other for at, other in enumerate(rows)), every)[1])
-            still = [error for error in left if error not in gone]
-            offered += not refused
-            listed.append(entry(number, row, own_findings, still, refused))
+            listed.append(entry(number, row, own_findings, [error for error in left if error not in gone], None))
         if listed:
             found[name] = listed
     return found
