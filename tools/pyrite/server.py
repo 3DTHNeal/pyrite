@@ -1427,8 +1427,9 @@ class Handler(BaseHTTPRequestHandler):
 
                 with closing(connect()) as conn:
                     run = tasks.latest(conn).get(tasks.GENERIC)
+                    why = tasks.refusal(conn, tasks.GENERIC)
                 return self._json({"leanings": generic.leanings(), "made": generic.listing(), "run": run,
-                                   "not_ready": tasks.not_ready(tasks.GENERIC)})
+                                   "not_ready": tasks.not_ready(tasks.GENERIC), "refusal": why})
             if path == "/api/settings/pause":
                 with closing(connect()) as conn:
                     return self._json({"paused": interviews.paused(conn)})
@@ -1557,7 +1558,7 @@ class Handler(BaseHTTPRequestHandler):
                 except confirm.CodeError as err:
                     return self._json({"error": str(err), "code_failed": True}, 403)
                 if body.get("retry") is True:
-                    tasks.start(conn, kind)
+                    tasks.start(conn, kind, tasks.args_of(conn, task_id) if kind == tasks.GENERIC else None)
                     return self._json({"ok": True, "started": kind}, 202)
                 return self._json({"ok": True})
             if path == "/api/update":

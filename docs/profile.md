@@ -83,7 +83,7 @@ This section edits `profile/resume.md` and `profile/cover-letter.md`: the headli
 
 ### Generic resume
 
-A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts or a track from your run notes, or no lean for a balanced one, and **Write one**. It runs in the background, takes turns with the other Claude runs, and is built only if it passes the assay. Each one made is listed with its lean, the assay's verdict and links to its documents. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
+A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts or a track from your run notes, or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
 
 ## Your search
 

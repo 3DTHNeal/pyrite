@@ -236,8 +236,17 @@ def refusal(conn, kind: str) -> str | None:
     if kind in WRITERS:
         for other in WRITERS:
             if other != kind and other in running:
+                if GENERIC in (kind, other):
+                    return (f"A {LABELS[other]} is already going, and only one run that has Claude write goes at a time. "
+                            "Start this once it's done.")
                 return f"A {LABELS[other]} is already going, and both write drafts, so this waits for it."
     return None
+
+
+def args_of(conn, task_id: int) -> str | None:
+    """What a run was asked for, such as a generic resume's lean, so starting it again asks for the same."""
+    row = conn.execute("SELECT args FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    return row["args"] if row else None
 
 
 def in_the_way(conn, kind: str) -> str | None:

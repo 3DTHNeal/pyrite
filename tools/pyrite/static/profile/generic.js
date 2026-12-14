@@ -27,14 +27,15 @@ profileStep("generic", {
         h("option", { value: "" }, "No lean: a balanced resume"),
         data.leanings.map((lean) => h("option", { value: lean.key },
           `${lean.label} (${lean.source === "facts" ? "facts" : "run notes"})`)));
-      const shown = h("ul", { class: "muted generic-lines" });
+      const shown = h("ul", { class: "muted generic-lines", hidden: true });
       const showLines = () => {
         const lean = data.leanings.find((l) => l.key === choose.value);
         fill(shown, lean ? lean.lines.slice(0, 6).map((line) => h("li", {}, line)) : []);
+        shown.hidden = !lean || !lean.lines.length;
       };
       choose.addEventListener("change", showLines);
       const running = data.run && data.run.state === "running";
-      const why = data.not_ready || (running ? "A generic resume is being written now." : "");
+      const why = data.not_ready || (running ? "A generic resume is being written now." : data.refusal || "");
       const go = h("button", { class: "btn primary", type: "button", disabled: !ctx.editable || Boolean(why), title: why || "" },
         "Write one");
       go.addEventListener("click", async () => {
@@ -58,7 +59,36 @@ profileStep("generic", {
         shown,
         h("div", { class: "part-actions" }, go, why ? h("span", { class: "muted" }, why) : null),
         data.run ? h("p", { class: data.run.state === "failed" ? "error" : "muted" }, data.run.detail || "") : null,
+        changeAnswers(data, error),
         error);
+    };
+
+    // A run stopped by a change under profile/ asks whether the change was yours, as the status line does for the daily
+    // run. Write again starts it with the same lean. A line under Confirmed lines needs the code first.
+    const changeAnswers = (data, error) => {
+      const run = data.run;
+      if (!run || run.state !== "failed" || !run.problem || run.problem.kind !== "profile_changed") return null;
+      const box = h("div", { class: "stack" });
+      const answer = async (retry) => {
+        error.textContent = "";
+        const send = (requestId, code) => api("/api/run/accept", { id: run.id, retry, request_id: requestId, code });
+        try {
+          await send(null, null);
+          load();
+        } catch (err) {
+          if (err.status === 428) {
+            fill(box, codePrompt(err.data, async (requestId, code) => { await send(requestId, code); load(); }, () => load()));
+            return;
+          }
+          error.textContent = err.message;
+        }
+      };
+      fill(box, h("div", { class: "row" },
+        h("button", { class: "btn small", type: "button", disabled: !ctx.editable, onclick: () => answer(false) }, "I made this change"),
+        h("button", { class: "btn small", type: "button", disabled: !ctx.editable || Boolean(data.not_ready || data.refusal),
+          title: data.not_ready || data.refusal || "Clear this warning and write it again, with the same lean.",
+          onclick: () => answer(true) }, "I made it, write again")));
+      return box;
     };
 
     const madePanel = (data) => h("section", { class: "panel stack", "aria-label": "Made so far" },
@@ -71,7 +101,9 @@ profileStep("generic", {
               h("span", { class: "spacer" }), h("small", { class: "muted" }, item.folder)),
             item.pitch ? h("p", {}, item.pitch) : null,
             item.verdict === "blocked" && item.errors.length ? h("ul", { class: "error" }, item.errors.slice(0, 3).map((e) => h("li", {}, e))) : null,
-            item.documents.length
+            item.why ? h("p", { class: "muted" }, `${item.why} pyrite generic --finish ${item.folder} checks it again and builds it if it passes.`) : null,
+            // Only documents a pass vouches for are offered. One that changed since is named, not linked.
+            item.documents.length && item.verdict === "passed"
               ? h("div", { class: "row" }, item.documents.map((file) => h("a", { href: genericHref(file), target: "_blank", rel: "noopener" },
                 file.split("/").pop())))
               : null);

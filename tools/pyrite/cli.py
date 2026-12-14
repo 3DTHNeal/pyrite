@@ -654,7 +654,7 @@ def cmd_run(args):
 
 def cmd_generic(args):
     """Write a generic resume, for no posting, or list what one can lean towards and the ones made so far."""
-    from . import generic
+    from . import generic, tasks
 
     if args.list:
         found = {"leanings": generic.leanings(), "made": generic.listing()}
@@ -663,11 +663,34 @@ def cmd_generic(args):
         else:
             print(words.generic(found))
         return
+    if args.finish:
+        _generic_finish(args, generic)
+        return
     try:
         generic.leaning(args.lean)
     except ValueError as err:
         sys.exit(str(err))
+    # Said before anything is opened or made, as the dashboard's button says it, so a run that can't work starts nothing.
+    why = tasks.not_ready(tasks.GENERIC)
+    if why:
+        sys.exit(why)
+    claude = claude_code.find_claude()
+    if not claude:
+        sys.exit("Claude Code wasn't found on this PC, so the run can't start.")
+    if not claude_code.signed_in(claude):
+        sys.exit(claude_code.sign_in_help(claude))
     _run_task("generic", args=args.lean or "")
+
+
+def _generic_finish(args, generic) -> None:
+    """Check a generic resume again, after an edit by hand, and build it if it passes: `finish` for a folder no job has."""
+    folder = _application_folder(args.finish)
+    parent = (ROOT / generic.FOLDER).resolve()
+    if folder.parent != parent:
+        _no_folder(f"{args.finish} isn't a generic resume's folder. Those are in {generic.FOLDER}/; "
+                   "`pyrite generic --list` names them.")
+    report = generic.finish(load_config(), folder.relative_to(ROOT.resolve()).as_posix())
+    _check_said(args, report)
 
 
 @_with_db
@@ -1598,6 +1621,8 @@ def build_parser() -> argparse.ArgumentParser:
                 epilog="See docs/documents.md under A generic resume.")
     p.add_argument("--lean", metavar="KEY", default="", help="what to lean towards, by its key from --list. Left out, the resume is balanced")
     p.add_argument("--list", action="store_true", help="list what it can lean towards, and the generic resumes made so far")
+    p.add_argument("--finish", metavar="FOLDER", help="check a generic resume again after you edited it, and build it if it "
+                   "passes, as applications/generic/2026-12-14-leadership")
     _json_flag(p)
     p.set_defaults(func=cmd_generic)
 

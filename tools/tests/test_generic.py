@@ -110,6 +110,22 @@ class Leanings485(Workspace):
         keys = [lean["key"] for lean in generic.leanings()]
         self.assertEqual(len(keys), len(set(keys)))
 
+    def test_a_deeper_heading_that_approves_nothing_keeps_its_items_out_of_the_lean(self):
+        (self.root / "profile" / "facts.md").write_text(
+            "# Fact bank\n\n## Leadership\n- Managed 7\n\n### Do not use\n- Bluebird\n\n#### Unsupported\n- ISO 26262\n"
+            "\n### Hiring\n- Hired 4\n", encoding="utf-8")
+        self.assertEqual(generic.leanings()[0]["lines"], ["Managed 7", "Hired 4"])
+
+    def test_a_heading_with_no_letters_or_a_very_long_one_still_makes_a_tidy_key_and_folder(self):
+        long = "x" * 300
+        (self.root / "profile" / "facts.md").write_text(f"# Fact bank\n\n## ★★★\n- One\n\n## {long}\n- Two\n", encoding="utf-8")
+        stars, longest = [lean for lean in generic.leanings() if lean["source"] == "facts"]
+        self.assertEqual(stars["key"], "facts:section")
+        self.assertLessEqual(len(longest["key"]), len("facts:") + generic.SLUG_CHARS)
+        rel = generic.new_folder(stars["key"])
+        self.assertFalse(rel.endswith("-"))
+        self.assertLess(len(generic.new_folder(longest["key"])), 80)
+
     def test_a_lean_is_looked_up_by_key_and_an_unknown_one_is_refused(self):
         self.assertEqual(generic.leaning("facts:leadership")["label"], "Leadership")
         self.assertIsNone(generic.leaning(""))
@@ -276,10 +292,34 @@ class Writing486(ClaudeRun):
             self.write()
         self.assertEqual(caught.exception.problem["files"], ["profile/facts.md"])
         self.assertIsNone(caught.exception.problem["job_id"])
-        made = list((self.root / "applications" / "generic").iterdir())
-        self.assertEqual(len(made), 1)
-        self.assertFalse((made[0] / "resume.md").exists())
+        # Nothing was kept, so nothing is left to list.
+        self.assertEqual(list((self.root / "applications" / "generic").iterdir()), [])
         self.build.assert_not_called()
+
+    def test_a_run_claude_fails_before_any_draft_leaves_no_folder(self):
+        def fails(cmd, input=None, **kw):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Something broke")
+        with mock.patch.object(claude_code, "run_process", side_effect=fails), self.assertRaises(claude_code.ClaudeFailed):
+            self.write()
+        self.assertEqual(list((self.root / "applications" / "generic").iterdir()), [])
+
+    def test_documents_from_a_draft_that_failed_after_building_dont_block_the_next(self):
+        bad = self.draft.replace("## Summary", f"## Summary\n\nBuilt the {CONFIDENTIAL} platform.", 1)
+        made = []
+
+        def build(source, name, *rest, **kw):
+            pdf = source.with_name(f"{name}.pdf")
+            made.append(pdf)
+            pdf.write_bytes(b"%PDF")
+            return ""
+        self.build.side_effect = build
+        pages = iter([3, 1])  # The first build runs long, the second fits.
+        with mock.patch.object(generic.checks, "_pages", side_effect=lambda pdf: next(pages)):
+            self.claude_writes(self.draft, self.draft, bad)
+            done = self.write()
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(len(self.asked), 2)
+        self.assertTrue((self.root / done["folder"] / "superseded" / "Alex_Rivera_Resume.pdf").exists())
 
     def test_an_unknown_lean_is_refused_before_claude_is_asked(self):
         self.claude_writes(self.draft)
@@ -331,6 +371,29 @@ class Listing486(Workspace):
         (self.root / rel / "resume.md").write_text("# Alex\n\nSomething added by hand.\n", encoding="utf-8")
         self.assertEqual(generic.listing()[0]["verdict"], "changed")
 
+    def test_a_change_to_the_fact_bank_since_the_pass_says_changed(self):
+        rel = generic.new_folder("")
+        folder = self.root / rel
+        (folder / "resume.md").write_text("# Alex\n", encoding="utf-8")
+        cfg = store.read_config(self.root / "profile" / "search.toml")
+        patcher = mock.patch.object(support.checks, "ROOT", self.root)  # Where the assay reads its sources.
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        sources = support.checks.source_fingerprints(cfg)
+        generic.record_check(rel, {"ok": True, "errors": [], "warnings": [], "checked_sources": sources,
+                                   "checked": {"resume.md": seal.digest(b"# Alex\n")}})
+        self.assertEqual(generic.listing(cfg)[0]["verdict"], "passed")
+        with (self.root / "profile" / "facts.md").open("a", encoding="utf-8") as facts:
+            facts.write("\n## More\n- Led 40 people\n")
+        item = generic.listing(cfg)[0]
+        self.assertEqual(item["verdict"], "changed")
+        self.assertIn("facts.md", item["why"])
+
+    def test_the_paste_box_copy_built_with_a_pass_is_covered_too(self):
+        rel = self.made("")
+        (self.root / rel / "Alex_Rivera_Resume.txt").write_text("built later by hand", encoding="utf-8")
+        self.assertEqual(generic.listing()[0]["verdict"], "changed")
+
     def test_a_document_built_after_the_check_isnt_vouched_for(self):
         rel = self.made("")
         (self.root / rel / "Alex_Rivera_Resume_old.pdf").write_bytes(b"%PDF-later")
@@ -369,6 +432,10 @@ class Runs486(support.Base):
         spawned.assert_not_called()
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
 
+    def test_starting_again_after_a_profile_change_keeps_the_lean(self):
+        task_id = tasks.begin(self.conn, tasks.GENERIC, args="facts:leadership")
+        self.assertEqual(tasks.args_of(self.conn, task_id), "facts:leadership")
+
     def test_the_demo_writes_none(self):
         with mock.patch.object(tasks, "IS_EXAMPLE", True):
             self.assertIn("demo", tasks.not_ready(tasks.GENERIC))
@@ -401,9 +468,31 @@ class CommandLine486(Workspace):
         self.assertIn("pyrite generic --list", str(stopped.exception.code))
 
     def test_a_lean_is_run_as_a_generic_task(self):
-        with mock.patch.object(cli, "_run_task") as ran:
+        with mock.patch.object(cli, "_run_task") as ran, mock.patch.object(claude_code, "find_claude", return_value="claude"), \
+                mock.patch.object(claude_code, "signed_in", return_value=True):
             self.command("generic", "--lean", "facts:leadership")
         ran.assert_called_once_with("generic", args="facts:leadership")
+
+    def test_claude_not_signed_in_stops_it_before_anything_is_made(self):
+        with mock.patch.object(cli, "_run_task") as ran, mock.patch.object(claude_code, "find_claude", return_value="claude"), \
+                mock.patch.object(claude_code, "signed_in", return_value=False), self.assertRaises(SystemExit):
+            self.command("generic")
+        ran.assert_not_called()
+        self.assertFalse((self.root / "applications").exists())
+
+    def test_finish_checks_a_hand_edited_one_again_and_records_the_verdict(self):
+        rel = generic.new_folder("")
+        shutil.copy(store.EXAMPLE_ROOT / CFG["guard"]["heading_source"], self.root / rel / "resume.md")
+        with mock.patch.object(generic.pipeline, "_build", return_value=""), mock.patch.object(cli, "load_config", return_value=CFG):
+            said = json.loads(self.command("generic", "--finish", rel, "--json"))
+        self.assertTrue(said["ok"])
+        self.assertEqual(generic.listing(CFG)[0]["verdict"], "passed")
+
+    def test_finish_refuses_a_folder_that_isnt_a_generic_resumes(self):
+        (self.root / "applications" / "acme").mkdir(parents=True)
+        with self.assertRaises(SystemExit) as stopped, contextlib.redirect_stderr(io.StringIO()):
+            self.command("generic", "--finish", "applications/acme")
+        self.assertEqual(stopped.exception.code, 2)
 
 
 class Dashboard487(Workspace):

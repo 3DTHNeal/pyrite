@@ -10,6 +10,7 @@ the lean it took and the assay's last verdict on it.
 """
 import json
 import re
+import shutil
 import subprocess
 import time
 from datetime import UTC, date, datetime
@@ -17,8 +18,9 @@ from pathlib import Path
 from typing import Any
 
 from assay import seal
+from assay.factbank import EXCLUDED_SECTION
 
-from . import checks, claude_code, confirm, factsdoc, pipeline, store
+from . import checks, claude_code, confirm, confirmed, factsdoc, pipeline, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
 from .sections.roles import emphasis_tracks
@@ -31,8 +33,16 @@ INSTRUCTIONS = Path(__file__).parent / "generic.md"
 # Three tries at most, each one Claude run, with room for the builds between them.
 TIME_LIMIT_MINUTES = 60
 COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
-UNKNOWN = "`pyrite generic --list` names the ones there are."
-BUILT = (".pdf", ".docx")
+SUBHEADING = re.compile(r"#{3,}[ \t]+(?P<title>.+?)\s*$")
+UNKNOWN = "Profile › Generic resume lists the ones there are, as `pyrite generic --list` does."
+# What the build makes from resume.md: the documents and the .txt for paste boxes.
+BUILT = (".pdf", ".docx", ".txt")
+# Long enough to say what the lean is, short enough that the path stays well inside Windows' 260 characters.
+SLUG_CHARS = 40
+
+
+def _slug(label: str, empty: str) -> str:
+    return pipeline.slug(label)[:SLUG_CHARS].strip("-") or empty
 
 
 def _read(rel: str) -> str:
@@ -44,12 +54,34 @@ def _read(rel: str) -> str:
 
 
 def _key(prefix: str, label: str, taken: set[str]) -> str:
-    base = f"{prefix}:{pipeline.slug(label) or 'section'}"
+    base = f"{prefix}:{_slug(label, 'section')}"
     key, n = base, 2
     while key in taken:
         key, n = f"{base}-{n}", n + 1
     taken.add(key)
     return key
+
+
+def _approves_nothing(title: str) -> bool:
+    return bool(EXCLUDED_SECTION.match(title) or confirmed.SECTION.match(title.lower()))
+
+
+def _facts_in(doc: factsdoc.Doc, section: factsdoc.Section) -> list[str]:
+    """The facts under a section, without their ids, leaving out any under a deeper heading that approves nothing,
+    such as a "### Do not use" inside it, which the assay excludes at any level too."""
+    found, skipping = [], False
+    for index in range(section.start + 1, section.end):
+        line = doc.bare(index)
+        heading = SUBHEADING.fullmatch(line)
+        if heading:
+            skipping = _approves_nothing(heading["title"])
+            continue
+        bullet = factsdoc.BULLET.fullmatch(line)
+        if bullet and not skipping:
+            text = factsdoc.split_id(bullet["text"])[0].strip()
+            if text:
+                found.append(text)
+    return found
 
 
 def leanings() -> list[dict[str, Any]]:
@@ -63,8 +95,7 @@ def leanings() -> list[dict[str, Any]]:
     for section in doc.sections():
         if section.kind != "facts":
             continue  # Contact, Timeline, Confirmed lines and the sections that approve nothing are never a strength.
-        lines = [factsdoc.split_id(item.text)[0].strip() for item in doc.items(section)]
-        lines = [line for line in lines if line]
+        lines = _facts_in(doc, section)
         if lines:
             found.append({"key": _key("facts", section.title, taken), "label": section.title.strip(), "source": "facts",
                           "lines": lines})
@@ -89,7 +120,7 @@ def new_folder(key: str | None) -> str:
     """A new folder for one generic resume, with its record, as a path in the workspace. Raises ValueError for a lean
     that isn't there, before anything is made."""
     lean = leaning(key)
-    base = f"{date.today().isoformat()}-{pipeline.slug(lean['label']) if lean else 'general'}"
+    base = f"{date.today().isoformat()}-{_slug(lean['label'], 'lean') if lean else 'general'}"
     parent = store.ROOT / FOLDER
     folder, n = parent / base, 2
     while folder.exists():
@@ -113,12 +144,19 @@ def _record(folder: Path) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
+def _built_files(folder: Path) -> list[Path]:
+    return sorted(path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in BUILT)
+
+
 def record_check(rel: str, report: dict[str, Any], pitch: str = "") -> None:
-    """Keep the assay's verdict in the folder's record, with the hashes of what it read, so a later change shows."""
+    """Keep the assay's verdict in the folder's record, with the hashes of what it read and the sources and rules it
+    judged against, so a later change to either shows. A pass also keeps the hash of each document built with it,
+    such as the paste-box .txt, which the check itself doesn't read."""
     folder = store.ROOT / rel
     record = _record(folder) or {}
-    record["check"] = {key: report.get(key) for key in ("ok", "errors", "warnings", "checked")}
+    record["check"] = {key: report.get(key) for key in ("ok", "errors", "warnings", "checked", "checked_sources")}
     record["check"]["at"] = store.now()
+    record["check"]["built"] = {path.name: seal.digest(path.read_bytes()) for path in _built_files(folder)} if report.get("ok") else {}
     if pitch:
         record["pitch"] = pitch[:600]
     _write_record(folder, record)
@@ -201,10 +239,23 @@ def _profile_unchanged(before: dict[str, bytes], paths: list[Path], kept: dict[P
     raise ProfileChanged(said, None, changed, added)
 
 
+def _set_aside(folder: Path) -> None:
+    """Move documents built from an earlier draft into superseded/, before this one is checked: the check counts the
+    pages of any PDF there, and an old one too long would block every draft after it. Kept, never deleted."""
+    built = _built_files(folder)
+    if not built:
+        return
+    aside = folder / checks.SUPERSEDED_FOLDER
+    aside.mkdir(exist_ok=True)
+    for path in built:
+        path.replace(aside / path.name)
+
+
 def finish(cfg: dict[str, Any], rel: str, pitch: str = "") -> dict[str, Any]:
     """Check the drafts and, if they pass, build the resume under the candidate's name alone, then check again with the
     page count. The verdict goes into the folder's record either way."""
     folder = store.ROOT / rel
+    _set_aside(folder)
     report = checks.check_application(folder, cfg, "", "", names=False)
     if report["ok"]:
         paper = cfg.get("documents", {}).get("paper", "letter")
@@ -228,6 +279,15 @@ def write(conn, cfg: dict[str, Any], key: str | None, claude: str, deadline: flo
     lean that isn't there, before Claude is asked. Returns the folder, the verdict and what the assay said."""
     lean = leaning(key)
     rel = new_folder(key)
+    try:
+        return _write(conn, cfg, lean, rel, claude, deadline, say)
+    finally:
+        # A run that stopped before any draft was kept leaves nothing to list.
+        if not (store.ROOT / rel / "resume.md").exists():
+            shutil.rmtree(store.ROOT / rel, ignore_errors=True)
+
+
+def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, claude: str, deadline: float, say) -> dict[str, Any]:
     paths = [store.ROOT / path for path in files(rel)]
     profile = claude_code.profile_snapshot(store.ROOT)
     report: dict[str, Any] = {"ok": False, "errors": [], "warnings": []}
@@ -268,38 +328,54 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     if done["ok"]:
         return f"A generic resume {named} passed the assay and was built, in {done['folder']}."
     if done["errors"]:
-        return (f"The generic resume {named} was blocked by the assay, so nothing was built: {done['errors'][0]} "
+        first = done["errors"][0].rstrip()
+        first += "" if first.endswith((".", "!", "?")) else "."
+        return (f"The generic resume {named} was blocked by the assay, so nothing was built: {first} "
                 f"Its draft is in {done['folder']}.")
     return f"Time ran out before Claude could write the generic resume {named}."
 
 
-def _verdict(folder: Path, record: dict[str, Any] | None) -> str:
-    """passed or blocked as the assay last said, or changed when a file it read has changed since, unwritten when
-    there's no resume, and unchecked when there's no verdict to go by."""
+def _verdict(folder: Path, record: dict[str, Any] | None, cfg: dict[str, Any] | None) -> tuple[str, str]:
+    """The verdict and why: passed or blocked as the assay last said, changed when a file it read or a document built
+    with it has changed since, or the fact bank, rules or assay it was judged by have, unwritten when there's no
+    resume, and unchecked when there's no verdict to go by."""
     if not (folder / "resume.md").is_file():
-        return "unwritten"
+        return "unwritten", ""
     check = (record or {}).get("check")
     if not isinstance(check, dict) or not isinstance(check.get("checked"), dict):
-        return "unchecked" if not isinstance(check, dict) or check.get("ok") else "blocked"
+        return ("unchecked", "") if not isinstance(check, dict) or check.get("ok") else ("blocked", "")
     if not check.get("ok"):
-        return "blocked"
-    for name, digest in check["checked"].items():
-        path = folder / str(name)
-        try:
-            if seal.digest(path.read_bytes()) != digest:
-                return "changed"
-        except OSError:
-            return "changed"
-    # A document built since is one no check read.
-    built = {path.name for path in folder.iterdir() if path.is_file() and path.suffix.lower() in BUILT}
-    return "changed" if built - set(check["checked"]) else "passed"
+        return "blocked", ""
+    built = check.get("built")
+    covered = {**(built if isinstance(built, dict) else {}), **check["checked"]}
+    # A document built since, under any name, is one no check vouched for.
+    names = set(covered) | {path.name for path in _built_files(folder)}
+    changed = sorted(name for name in names if seal.file_digest(folder / str(name)) != covered.get(name))
+    if changed:
+        return "changed", f"{', '.join(changed)} changed after the assay passed it."
+    if cfg is not None:
+        sources = checks.sources_changed(cfg, check.get("checked_sources"))
+        if checks.CHECKER_KEY in sources:
+            return "changed", "The assay was updated after it passed this, and may judge it differently now."
+        if sources:
+            return "changed", f"{', '.join(sources)} changed after the assay passed this."
+    return "passed", ""
 
 
-def listing() -> list[dict[str, Any]]:
-    """Every generic resume made, newest first: its folder, its lean, the assay's verdict and the documents built."""
+def _config() -> dict[str, Any] | None:
+    try:
+        return store.read_config(store.ROOT / "profile" / "search.toml")
+    except (OSError, ValueError):  # ConfigError is a ValueError. Then the listing can't say whether the rules changed.
+        return None
+
+
+def listing(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Every generic resume made, newest first: its folder, its lean, the assay's verdict and why, and the documents
+    built. `cfg` is search.toml, read here when not given, which says whether the fact bank or rules changed since."""
     parent = store.ROOT / FOLDER
     if not parent.is_dir():
         return []
+    cfg = cfg if cfg is not None else _config()
     found = []
     for folder in parent.iterdir():
         if not folder.is_dir():
@@ -307,17 +383,18 @@ def listing() -> list[dict[str, Any]]:
         record = _record(folder)
         check = (record or {}).get("check") if isinstance((record or {}).get("check"), dict) else {}
         rel = folder.relative_to(store.ROOT).as_posix()
+        verdict, why = _verdict(folder, record, cfg)
         found.append({
             "folder": rel,
             "lean": (record or {}).get("lean"),
             "label": (record or {}).get("label"),
             "created": str((record or {}).get("created") or ""),
-            "verdict": _verdict(folder, record),
+            "verdict": verdict,
+            "why": why,
             "errors": list(check.get("errors") or []) if isinstance(check, dict) else [],
             "warnings": list(check.get("warnings") or []) if isinstance(check, dict) else [],
             "pitch": str((record or {}).get("pitch") or ""),
-            "documents": sorted(f"{rel}/{path.name}" for path in folder.iterdir()
-                                if path.is_file() and path.suffix.lower() in BUILT),
+            "documents": [f"{rel}/{path.name}" for path in _built_files(folder) if path.suffix.lower() != ".txt"],
         })
     found.sort(key=lambda item: (item["created"], item["folder"]), reverse=True)
     return found

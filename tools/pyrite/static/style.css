@@ -927,3 +927,9 @@ textarea { width: 100%; resize: vertical; }
 .confirm-list { margin: 8px 0 0; padding-left: 0; list-style: none; display: grid; gap: 12px; }
 .confirm-line-text { margin: 4px 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Profile › Generic resume: each one made is set apart from the next. */
+.generic-made { list-style: none; margin: 0; padding: 0; }
+.generic-made > li { padding: 0.6rem 0; }
+.generic-made > li + li { border-top: 1px solid var(--line); }
+.generic-lines { margin: 0; }
