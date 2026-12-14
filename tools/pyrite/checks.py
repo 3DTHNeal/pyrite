@@ -5231,13 +5231,16 @@ POINTS_TO_COMPANY = re.compile(
 # Words that make the reader or the company the one a title was held for: "You hired me as ...", "They first employed
 # me as ...", "Your trust employed me", "I worked under you", "I reported to you", "on that team", "in the same
 # department", "As a former employee, ..." (#453). "If you hired me" reads as one too: a letter says "if you hire me".
+# A unit of an employer that "that" or "the same" points back to: "on that team", "in the same department", though "on
+# the same ward for six years" and "on the same team as Dana Lee" don't.
+_UNIT = r"(?:team|department|group|division|unit|ward|site|office|lab|plant|org|organi[sz]ation|function|squad|crew)"
 _HIRED_ME = (r"(?:hired|employed|recruited|promoted|appointed|onboarded|contracted|retained|engaged|poached|headhunted|"
              r"trained)\s+me|(?:took|brought)\s+me\s+(?:on|in|aboard)|had\s+me\s+as")
 EMPLOYED_BY_YOU = re.compile(
     rf"\b(?:you|they|your(?:\s+[\w-]+){{1,3}}?)\s+(?:(?-i:[a-z]+)\s+){{0,2}}?(?:{_HIRED_ME})\b"
     r"|\b(?:worked|working|served|serving|was|were)\s+(?:directly\s+)?under\s+you\b|\breported\s+(?:directly\s+)?to\s+you\b"
-    r"|\b(?:on|in|within|at|into|joined)\s+(?:that|the\s+same)\s+(?:team|department|group|division|unit|ward|site|office|"
-    r"lab|plant|org|organi[sz]ation|function|squad|crew)\b"
+    rf"|\b(?:on|in|within|at|into|joined)\s+(?:that\s+{_UNIT}\b|the\s+same\s+{_UNIT}\b(?!\s+(?:as|for|throughout|through|over"
+    r"|across|all|every|since|until|till)\b))"
     r"|(?:^\W*|\bas\s+an?\s+|\bI\s+(?:am|was)\s+an?\s+|\bI['’]m\s+an?\s+)(?:former|ex)[-\s]?(?:employee|staffer|"
     r"staff\s+member|team\s+member)\b", re.I)
 # Or the title as the reader's own, as "your" right before it or "of yours" right after it make it: "I was your firmware

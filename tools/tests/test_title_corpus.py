@@ -491,7 +491,10 @@ HONEST = (
         "I would love to work under you as a firmware engineer.",
         "As a firmware engineer, I would fit well on that team.",
         "As a firmware engineer, I met a former employee of yours at a meetup.",
-        "Thank you for reading; I have been a firmware engineer since 2019.")),
+        "Thank you for reading; I have been a firmware engineer since 2019.",
+        # Found in review: "the same" team that stays the same, or is another's, and "they" for an employer on record.
+        "I was a firmware engineer on the same team as two of your engineers.",
+        "I worked at Lakeshore Instruments, and they hired me as an embedded software engineer.")),
     # #454: what a colleague who left handed on, other than the role, and a promotion to a title on record.
     ("letter", "When the VP of Engineering left, I was given her team's backlog.", ()),
     ("letter", "When the VP of Engineering left, I was handed the hiring plan.", ()),
@@ -1138,6 +1141,10 @@ NURSE_HONEST = (
     ("letter", "When the ward manager left, I kept the rota going.", ()),
     ("letter", "I am applying for the Data Analyst role at Acme Health. I spent eight years as a nurse, and I'd bring that "
                "care to your team.", ()),
+    # #453, found in review: a ward that stayed the same, and "they" for an employer on record.
+    ("letter", NURSE_APPLYING + "I was a staff nurse on the same ward for six years.", ()),
+    ("letter", NURSE_APPLYING + "I was a staff nurse on the same ward until 2016.", ()),
+    ("letter", NURSE_APPLYING + "At Larkmoor Hospitals Trust they employed me as a staff nurse in 2010.", ()),
     # #454: a colleague who left, set off or not, with nothing of theirs taken over.
     ("letter", "When Ana Price, the matron, left, I kept the rota running.", ()),
     ("letter", "When the matron, Ana Price, left, I kept the rota running.", ()),
