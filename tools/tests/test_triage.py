@@ -240,7 +240,14 @@ class PostingDeadline(unittest.TestCase):
         for text in ("The office closes on December 24, 2026 for the holidays.",
                      "Benefits enrollment will close on March 3, 2027.",
                      "Our campus is scheduled to close on March 3, 2027 for renovation.",
-                     "Our Leeds site will close on March 3, 2027, and the team moves to York."):
+                     "Our Leeds site will close on March 3, 2027, and the team moves to York.",
+                     # func-closes-on: what closes is plainly something else: a place, a holiday, a deal.
+                     "Our offices will close on December 24, 2026 for the holidays.",
+                     "The building closes on December 24, 2026.", "Holiday hours: the site closes on December 24, 2026.",
+                     "The acquisition is expected to close on March 3, 2027.",
+                     "The benefits enrollment window closes on March 3, 2027.",
+                     "We're based in a historic building, which closes on December 24, 2026 for the holidays.",
+                     "Our offices, which will close on December 24, 2026, reopen in January."):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), (None, True))
                 self.assertEqual(discover.gate(f"About us. {text} Benefits.", date(2027, 4, 1), place="Austin, TX"), "")
@@ -251,7 +258,13 @@ class PostingDeadline(unittest.TestCase):
                      # A label after a board's separator stands alone too.
                      "Location: Austin | Closes on March 3, 2027", "Full time · Closing on March 3, 2027",
                      "Salary: 40k (Closes on March 3, 2027)", "Status: Closes on March 3, 2027", "Austin - Closing on March 3, 2027",
-                     "Hiring closes on March 3, 2027."):
+                     "Hiring closes on March 3, 2027.",
+                     # func-closes-on: a posting calls itself many things, so a "closes on" counts unless what closes is
+                     # plainly something else.
+                     "This opportunity closes on March 3, 2027.", "The listing closes on March 3, 2027.",
+                     "This competition closes on March 3, 2027.", "The req closes on March 3, 2027.",
+                     "The window closes on March 3, 2027.", "This advertisement will close on March 3, 2027.",
+                     "Based in our Austin office, this listing closes on March 3, 2027."):
             with self.subTest(text):
                 self.assertEqual(deadline.in_posting(f"About us. {text} Benefits.", today, "Austin, TX"), ("2027-03-03", True))
 

@@ -328,9 +328,21 @@ _FLOOR = re.compile(
 _AT_LEAST = re.compile(r"at least|rolling", re.I)
 # A cue that says nothing of what closes: "will close", "closes on", "scheduled to close". After a floor it beats the
 # floor only in a sentence about applying or the posting, so "The office closes on December 24 for the holidays" or
-# "Benefits enrollment will close on March 3" doesn't (#460). Without one, the same goes for one with words before it
-# in its sentence, as those, so only one standing alone, as "Closing on 3 February", is a closing date by itself (#474).
+# "Benefits enrollment will close on March 3" doesn't (#460). Without one, it's a closing date unless what closes is
+# plainly something else (`_NOT_THE_POSTING`), as those are, since a posting calls itself many things: "This opportunity
+# closes on", "The listing closes on", "This competition closes on", "The window closes on" (#474, func-closes-on).
 _BARE_CLOSE = re.compile(r"(?:(?:expected|anticipated|scheduled|planned) to close|will close|clos(?:es?|ing) on)", re.I)
+# What closes, right before such a cue, when it's plainly not the posting or applying: a place, a holiday, benefits
+# enrollment, a deal or a financial year, with the words that may stand between it and the cue, as in "Our offices,
+# which will close on".
+_NOT_THE_POSTING = re.compile(
+    r"\b(?:offices?|buildings?|sites?|campus(?:es)?|facilit(?:y|ies)|premises|stores?|shops?|branch(?:es)?|warehouses?"
+    r"|plants?|factor(?:y|ies)|depots?|labs?|laborator(?:y|ies)|clinics?|schools?|librar(?:y|ies)|cafeterias?|canteens?"
+    r"|gyms?|car\s+parks?|parking(?:\s+lots?)?|holidays?|enrol(?:l)?ments?|benefits|deals?|acquisitions?|mergers?"
+    r"|transactions?|sales?|books|(?:fiscal|financial|tax|school|academic)\s+year|quarter)"
+    r"(?:\s+(?:period|season|window|break|shutdown|hours))?(?:\s*,?\s+(?:which|that))?"
+    r"(?:\s+(?:is|are|was|will|would|usually|normally|typically|generally|currently|also|then|itself|themselves))*\s*$",
+    re.I)
 # Where a board's label starts, as after "Location: Austin |", "Full time ·" or "(", so "Closes on" after one stands alone.
 _LABEL_BREAK = re.compile(r"[|•·:(\[]|\s[-–—]\s")
 _ABOUT_POSTING = re.compile(
@@ -899,9 +911,10 @@ def _in_posting(description: str, today: date | None, place: str, _places: tuple
         floor = (unsure or soft or bool(_FLOOR.search(_CLOSES_EARLY.sub(" ", cue.group(0) + own)))
                  or bool(_AT_LEAST.search(after)) or _stays_open(following) or (guessed and today is not None and when < today))
         # "The office closes on December 24" says nothing of the posting, so the floor stands, and with no floor it's no
-        # closing date either (#474). With nothing before it in its sentence, as "Closing on 3 February", it's a label.
-        if (earlier is not None or re.search(r"\w", _LABEL_BREAK.split(sentences[-1])[-1])) and _BARE_CLOSE.fullmatch(cue.group(0)) \
-                and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {own}"):
+        # closing date either (#474). Anything else that closes, as "This opportunity closes on 3 February", or nothing
+        # at all, as the label "Closing on 3 February", is the posting (func-closes-on).
+        if (_BARE_CLOSE.fullmatch(cue.group(0)) and not _ABOUT_POSTING.search(f"{sentences[-1]} {cue.group(0)} {own}")
+                and (earlier is not None or _NOT_THE_POSTING.search(_LABEL_BREAK.split(sentences[-1])[-1]))):
             continue
         if not floor and (earlier is None or when > earlier):
             return when.isoformat(), True
