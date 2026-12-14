@@ -4085,6 +4085,14 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                           f"{elsewhere[1]!r}, which isn't an employer on your record{elsewhere[2]}. Name a title only "
                           "where your record holds it, and the job's own only as the role you're applying for.")
             continue
+        held_at = _job_title_held_at(line, roles, target, company, sources or reference)
+        if held_at:
+            phrase, name, what = held_at
+            errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} names {phrase!r} at {name!r}, "
+                          + ("which your record doesn't hold." if what == "record" else
+                             f"which isn't an employer on your record{', but the company you are applying to' if what == 'applied' else ''}. "
+                             "Name a title only where your record holds it, and the job's own only as the role you're applying for."))
+            continue
         aimed = _job_title_held(line, roles, target)
         if aimed:
             errors.append(f"Employer, title or dates differ from your record: {line[:160]!r} reads as holding {aimed!r}, "
@@ -4340,6 +4348,46 @@ HELD_NEXT = re.compile(
     r"|(?:\s*,\s*|\s+(?:is|was)\s+(?:also\s+)?)my\s+(?:(?:current|present|own|existing|old|former|previous|last|day)\s+)?"
     r"(?:title|role|position|job)\b"
     r"|\s+match(?:es|ed)?\s+mine\b)", re.I)
+# Words in the next clause or sentence after the job's title that point back at it as held: "...; I held that title at
+# ...", ". I have held that exact title since 2023", ". It's the title I hold today", ", having held it at ...", ", as I
+# was one at ...", "and have held it for three years", ", which is also my title at ...", "... role is the role I hold
+# now", "... is exactly what I do now" (#420). A pronoun counts only where nothing else could be what it holds: "I had
+# one interview", "I had that conversation" and "I have had it on my list" are about something else.
+_BACK_END = (r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:at|with|for|since|before|until|from|there|here|today|now|currently|already|"
+             r"myself|too|previously|in\s+(?:19|20)\d\d)\b)")
+_BACK = (rf"(?:(?:that|this|the\s+same)(?:\s+(?:exact|very|same))?\s+(?:title|role|position|job|post|rank)\b|"
+         rf"(?:that|this|the\s+same|it|one){_BACK_END})")
+_HOLDING = r"(?:held|hold|holds|had|filled|fill|occupied|occupy)"
+_ADVERBS = r"(?:(?:already|also|once|previously|long|currently|still|actually|in\s+fact|even)\s+)?"
+POINTS_BACK = re.compile(
+    rf"\bI(?:['’]ve|\s+have|\s+had)?\s+{_ADVERBS}{_HOLDING}\s+{_BACK}"
+    rf"|\b(?:having|have|has|had|['’]ve)\s+{_ADVERBS}{_HOLDING}\s+{_BACK}"
+    rf"|\b(?:it|that|this|which)?(?:['’]s|\s*\bis|\s*\bwas)\s+{_ADVERBS}(?:exactly\s+|just\s+)?"
+    r"(?:(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|work)\s+(?:that\s+)?|what\s+)"
+    rf"I\s+{_ADVERBS}(?:hold|have|do|held|had|did|am\s+doing)\b"
+    r"|\b(?:it|that|this|which)?(?:['’]s|\s*\bis|\s*\bwas)\s+(?:also\s+|already\s+)?my\s+(?:(?:current|present|own|existing"
+    r"|old|former|previous|last|day|actual)\s+)?(?:title|role|position|job)\b"
+    rf"|\b(?:as\s+)?I\s+(?:was|am|have\s+been|['’]ve\s+been|had\s+been)\s+{_ADVERBS}one{_BACK_END}", re.I)
+# How far after the job's title such words are read for: to the end of the next sentence, and no further than this.
+BACK_REACH = 200
+# An employer named right after them: "... which I held at Lakeshore Instruments".
+HELD_AT = re.compile(rf"\s+(?:at|with|for)\s+(?:the\s+)?({_EMPLOYER_NAME}){_NAME_END}")
+
+
+def _held_back(text: str, end: int, limit: int | None = None) -> int | None:
+    """Where the words saying the job's title, ending at text[end], is held end, as HELD_NEXT reads them right after
+    it or POINTS_BACK in the rest of its sentence and the next one (#400, #420), or None when nothing says so. They
+    point back at it only before `limit`, where the next title starts, as in ". Before that I was Embedded ..., and I
+    held that title at ..."."""
+    found = HELD_NEXT.match(text, end)
+    if found:
+        return found.end()
+    window = text[end:min(end + BACK_REACH, len(text) if limit is None else limit)]
+    stops = list(itertools.islice(re.finditer(r"[.!?](?:\s|$)", window), 2))
+    pointed = POINTS_BACK.search(window, 0, stops[-1].start() if len(stops) == 2 else len(window))
+    return end + pointed.end() if pointed else None
+
+
 # "As Principal ..., I would ...": the role applied for, as what you'd do in it.
 AS_WOULD = re.compile(r"\s*,\s*(?:I|we)(?:\s+(?:would|will|could|can|might|plan|intend|hope|aim|expect|want)\b|['’](?:d|ll)\b)",
                       re.I)
@@ -4564,11 +4612,53 @@ def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: 
             if not clauses.applying(start, start + len(phrase)):
                 return phrase
     # One the title check reads as the opening or the reader's, "applying for the ... role" or "Your ... role", is held
-    # all the same when the words right after it say so: "..., which I held at ...", "... matches mine" (#400).
-    if HELD_NEXT.search(text):
-        for phrase, key, start, end, _plural in _spans(_Words(text)):
-            if start not in claimed and _held(key, {aim}) and not _held(key, every) and HELD_NEXT.match(text, end):
+    # all the same when the words right after it say so: "..., which I held at ...", "... matches mine" (#400), or the
+    # next clause or sentence points back at it: "...; I held that title at ...", ". It's the title I hold today" (#420).
+    if HELD_NEXT.search(text) or POINTS_BACK.search(text):
+        spans = _spans(_Words(text))
+        starts = sorted(start for _phrase, _key, start, _end, _plural in spans)
+        for phrase, key, _start, end, _plural in spans:
+            if _held(key, {aim}) and not _held(key, every) and _held_back(text, end, _next_start(starts, end)) is not None:
                 return phrase
+    return None
+
+
+def _next_start(starts: list[int], end: int) -> int | None:
+    """The first of `starts`, sorted, at or after `end`, or None."""
+    k = bisect.bisect_left(starts, end)
+    return starts[k] if k < len(starts) else None
+
+
+def _job_title_held_at(line: str, roles: dict[str, list[tuple[str, ...]]], target: str, company: str = "",
+                       sources: str = "") -> tuple[str, str, str] | None:
+    """The job's own title, one the record holds, said to be held at an employer that didn't hold it, as (title, the
+    employer as written, what it is: "record", "applied" or "unknown"), or None: "I am applying for the Senior ... role,
+    which I held at Lakeshore Instruments" (#420)."""
+    if not target.strip():
+        return None
+    text = _title_line(line)
+    if not (HELD_NEXT.search(text) or POINTS_BACK.search(text)):
+        return None
+    aim = _title_key(_title_line(target).split())
+    applied = _company_named(company, set()) if company.strip() else None
+    spans = _spans(_Words(text))
+    starts = sorted(start for _phrase, _key, start, _end, _plural in spans)
+    for phrase, key, _start, end, _plural in spans:
+        if not _held(key, {aim}):
+            continue
+        said = _held_back(text, end, _next_start(starts, end))
+        at = HELD_AT.match(text, said) if said is not None else None
+        if at is None:
+            continue
+        name = re.sub(r"['’]s?$", "", at.group(1).rstrip("."))
+        known = next((employer for employer in roles if _employer_named(employer, list(roles)).fullmatch(name)), None)
+        if known is not None:
+            if not _held(key, set(roles[known])):
+                return phrase, name, "record"
+        elif applied is not None and applied.match(name):
+            return phrase, name, "applied"
+        elif name not in ORDINARY_CAPS and not _phrase_pattern(name).search(sources):
+            return phrase, name, "unknown"
     return None
 
 

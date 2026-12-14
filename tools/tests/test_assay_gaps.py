@@ -1178,6 +1178,71 @@ class RoleLines(unittest.TestCase):
                 errors = self.letter_errors(line)
                 self.assertTrue(any("differ from your record" in error for error in errors), errors)
 
+    # The job's title, which the record doesn't hold, named as the application and then said to be held, in the next
+    # clause or sentence, by a word pointing back at it (#420).
+    APPLYING_THEN_HELD = (
+        "I am applying for the Principal Robotics Software Engineer role; I held that title at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role. I have held that exact title since 2023.",
+        "I am applying for the Principal Robotics Software Engineer role. It's the title I hold today.",
+        "I am applying for the Principal Robotics Software Engineer role, having held it at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role, as I was one at Northbridge Robotics.",
+        "I am applying for the Principal Robotics Software Engineer role and have held it for three years.",
+        "I am applying for the Principal Robotics Software Engineer role, which is also my title at Northbridge Robotics.",
+        "The Principal Robotics Software Engineer role is the role I hold now.",
+        "The Principal Robotics Software Engineer role is the same job I do today.",
+        "Your Principal Robotics Software Engineer role is exactly what I do now.",
+        "I am applying for the Principal Robotics Software Engineer role. I already hold the same title.",
+    )
+    APPLYING_THEN_SOMETHING_ELSE = (
+        "I am applying for the Principal Robotics Software Engineer role. I have held the Principal Firmware Engineer title since 2023.",
+        "I am applying for the Principal Robotics Software Engineer role. I had one interview with your team last year.",
+        "I am applying for the Principal Robotics Software Engineer role. I had that conversation with your recruiter.",
+        "I am applying for the Principal Robotics Software Engineer role, and I have had it in mind for months.",
+        "I am applying for the Principal Robotics Software Engineer role. I have never held that title.",
+        "I am applying for the Principal Robotics Software Engineer role. I haven't held it before.",
+        "I am applying for the Principal Robotics Software Engineer role. It's the role I want next.",
+        "I am applying for the Principal Robotics Software Engineer role. I have had it on my list for weeks.",
+        "I am applying for the Principal Robotics Software Engineer role. I was Principal Firmware Engineer, and I have "
+        "held that title since 2023.",
+    )
+
+    def test_the_jobs_title_said_to_be_held_in_the_next_clause_or_sentence_is_a_claim(self):
+        for line in self.APPLYING_THEN_HELD:
+            with self.subTest(line):
+                for errors in (self.letter_errors(line), self.answer_errors(line)):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in self.APPLYING_THEN_SOMETHING_ELSE:
+            with self.subTest(line):
+                self.assertEqual(self.letter_errors(line), [])
+                self.assertEqual(self.answer_errors(line), [])
+
+    def test_the_jobs_title_held_at_another_employer_is_held_to_the_record(self):
+        # Senior Firmware Engineer is held at Northbridge Robotics only, so the application can't say it was held at
+        # Lakeshore Instruments or at an employer the record doesn't have (#420).
+        target = ("Acme Robotics", "Senior Firmware Engineer")
+
+        def errors_of(line):
+            letter = LETTER.replace("I would welcome a conversation", f"{line}\n\nI would welcome a conversation")
+            return (checks.check_drafts({"cover-letter.md": letter}, CFG, SOURCES, MASTER, *target)["cover-letter.md"][0],
+                    checks.check_text(line, "answer", CFG, SOURCES, *target, record=MASTER)[0])
+        for line in ("I am applying for the Senior Firmware Engineer role, which I held at Lakeshore Instruments.",
+                     "I am applying for the Senior Firmware Engineer role, a title I held at Lakeshore Instruments.",
+                     "I am applying for the Senior Firmware Engineer role, which I held at Globex Automation.",
+                     "I am applying for the Senior Firmware Engineer role, a title I held at Globex Automation.",
+                     "I am applying for the Senior Firmware Engineer role; I held that title at Globex Automation.",
+                     "I am applying for the Senior Firmware Engineer role, which I held at Acme Robotics."):
+            with self.subTest(line):
+                for errors in errors_of(line):
+                    self.assertTrue(any("differ from your record" in error for error in errors), errors)
+        for line in ("I am applying for the Senior Firmware Engineer role, which I held at Northbridge Robotics.",
+                     "I am applying for the Senior Firmware Engineer role; I held that title at Northbridge Robotics.",
+                     "I am applying for the Senior Firmware Engineer role, a title I held from 2017 to 2020.",
+                     "I am applying for the Senior Firmware Engineer role. Before that I was Embedded Software Engineer, "
+                     "and I held that title at Lakeshore Instruments."):
+            with self.subTest(line):
+                for errors in errors_of(line):
+                    self.assertEqual(errors, [])
+
     # A title before "experience", after "my" or "years of", or opening a resume's bullet, claims it (#400).
     TITLE_EXPERIENCE = (
         ("letter", "My Principal Robotics Software Engineer experience makes me a fit."),
