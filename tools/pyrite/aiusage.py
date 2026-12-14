@@ -42,25 +42,47 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PYRITE_SOURCE = "Pyrite's record of its Claude runs"
 ALL_FOLDERS = "Claude Code transcripts, all folders named"
 ALL_REPOS = "git log, all repositories named"
-# The AIs a commit can name as its co-author, in a Co-Authored-By trailer, each with what names it there: its name or
-# the address its tool signs with. Only these count, so a person called Devin or Claudette isn't counted as an AI.
-AI_COAUTHORS = {
-    "Claude": r"\bclaude\b|@anthropic\.com\b",
-    "GitHub Copilot": r"\bcopilot\b",
-    "Cursor": r"\bcursor\s*agent\b|@cursor\.(?:com|sh)\b",
-    "OpenAI Codex": r"\bcodex\b|@openai\.com\b",
-    "Google Gemini": r"\bgemini\b",
-    "Aider": r"\baider\b",
-    "Devin": r"\bdevin-ai-integration\b|@cognition\.ai\b",
-    "Amazon Q": r"\bamazon\s+q\b",
-    "Windsurf": r"\bwindsurf\b|\bcodeium\b",
+# The AIs a commit can name as its co-author, in a Co-Authored-By trailer, each with the exact address its tool signs
+# with and its exact names and bot accounts. The tool's own address alone decides, never a domain, so a person who works
+# at the company behind a tool isn't counted. A name counts only whole and with an address that's
+# no one's own, a no-reply or bot address, or none, so a person called Claude Dubois, Devin or Gemini isn't counted as
+# an AI whatever their address, and nor is "Claude" with a personal one. The more specific tools come first, since
+# Aider's own trailer names the model it drove, as in "aider (anthropic/claude-3.5-sonnet) <noreply@aider.chat>".
+AI_COAUTHORS: dict[str, tuple[str, str]] = {
+    "Aider": (r"noreply@aider\.chat", r"aider(?:\s*\([^()<>]*\))?"),
+    "Devin": (r"\d+\+devin-ai-integration\[bot\]@users\.noreply\.github\.com|devin@cognition(?:-labs)?\.(?:ai|com)",
+              r"devin-ai-integration\[bot\]|devin\s+ai"),
+    "Cursor": (r"(?:cursoragent|noreply)@cursor\.(?:com|sh)", r"cursor\s*agent|cursor\[bot\]"),
+    "GitHub Copilot": (r"\d+\+copilot@users\.noreply\.github\.com|copilot@github\.com",
+                       r"(?:github\s+)?copilot|copilot-swe-agent\[bot\]"),
+    "OpenAI Codex": (r"(?:codex|noreply)@openai\.com|\d+\+chatgpt-codex-connector\[bot\]@users\.noreply\.github\.com",
+                     r"(?:openai\s+)?codex|chatgpt-codex-connector\[bot\]"),
+    "Google Gemini": (r"\d+\+gemini-code-assist\[bot\]@users\.noreply\.github\.com",
+                      r"(?:google\s+)?gemini(?:\s+(?:cli|code\s+assist))?|gemini-code-assist\[bot\]"),
+    "Amazon Q": (r"\d+\+amazon-q-developer\[bot\]@users\.noreply\.github\.com",
+                 r"amazon\s+q(?:\s+developer)?|amazon-q-developer\[bot\]"),
+    "Windsurf": (r"noreply@(?:codeium|windsurf)\.com", r"windsurf|codeium|windsurf\[bot\]"),
+    "Claude": (r"noreply@anthropic\.com|\d+\+claude\[bot\]@users\.noreply\.github\.com",
+               r"claude(?:\s+(?:code|opus|sonnet|haiku|instant|\d[\w.]*))*|claude\[bot\]"),
 }
 CO_AUTHOR = re.compile(r"^[ \t]*co-authored-by:[ \t]*(.+?)[ \t]*$", re.I | re.M)
+TRAILER = re.compile(r"^(.*?)\s*(?:<([^<>]*)>)?$")
+# An address that's no one's own: a no-reply address, or a bot account's.
+AUTOMATED = re.compile(r"no-?reply|\[bot\]", re.I)
 
 
 def ai_named(value: str) -> str | None:
-    """Which AI a Co-Authored-By trailer's value names, as "Claude Opus 5.5 <noreply@anthropic.com>" names Claude."""
-    return next((name for name, pattern in AI_COAUTHORS.items() if re.search(pattern, value, re.I)), None)
+    """Which AI a Co-Authored-By trailer's value names, as "Claude Opus 5.5 <noreply@anthropic.com>" names Claude: by
+    the address its tool signs with, or by its exact name or bot account with an address that's no one's own."""
+    found = TRAILER.match(value.strip())
+    name, address = (found.group(1).strip(), (found.group(2) or "").strip()) if found else (value.strip(), "")
+    for ai, (addresses, _names) in AI_COAUTHORS.items():
+        if address and re.fullmatch(addresses, address, re.I):
+            return ai
+    for ai, (_addresses, names) in AI_COAUTHORS.items():
+        if re.fullmatch(names, name, re.I) and (not address or AUTOMATED.search(address)):
+            return ai
+    return None
 
 
 # ---------- Settings ----------
@@ -105,8 +127,13 @@ def _place(written: str) -> Path:
 
 # ---------- The evidence ----------
 
-def _figure(label: str, value: Any, source: str) -> str:
-    shown = f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
+def _figure(label: str, value: Any, source: str, unit: str = "") -> str:
+    """One figure's line: its label, the figure with what it counts, and where it came from. evidence_text() gives it
+    its id."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        shown = f"{value:,}" + (f" {unit if value == 1 else unit + 's'}" if unit else "")
+    else:
+        shown = str(value)
     return f"- {label}: {shown} ({source})"
 
 
@@ -116,13 +143,16 @@ def _not_read(why: str) -> str:
 
 def _projects(folder: Path) -> list[Path]:
     """The project folders of Claude Code's transcripts in a folder: the folder itself when it holds transcripts, as one
-    project's folder does, and each folder in it that does, as ~/.claude/projects holds one for each project."""
+    project's folder does, and each folder in it that does, as ~/.claude/projects holds one for each project. Each is
+    resolved, so a folder named twice, or by two spellings, is one project."""
     found = [folder] if any(folder.glob("*.jsonl")) else []
-    return found + sorted(child for child in folder.iterdir() if child.is_dir() and any(child.glob("*.jsonl")))
+    found += sorted(child for child in folder.iterdir() if child.is_dir() and any(child.glob("*.jsonl")))
+    return list(dict.fromkeys(project.resolve() for project in found))
 
 
 def _transcripts(written: str) -> tuple[list[str], dict[str, Any] | None]:
-    """The figures of one folder of transcripts, or what wasn't read, and its counts for a total."""
+    """The figures of one folder of transcripts, or what wasn't read, and its counts for a total. Every reason is one
+    of Pyrite's own sentences: nothing an error said is copied, since it can name a path the person didn't write."""
     folder = _place(written)
     if not folder.exists():
         return [_not_read(f"{written} doesn't exist.")], None
@@ -130,49 +160,65 @@ def _transcripts(written: str) -> tuple[list[str], dict[str, Any] | None]:
         return [_not_read(f"{written} isn't a folder.")], None
     try:
         projects = _projects(folder)
-    except OSError as err:
-        return [_not_read(f"{written} couldn't be read ({err.strerror or err}).")], None
+        prompts = [(project, prompt) for project in projects for prompt in sessions.read(project)]
+    except OSError:
+        return [_not_read(f"{written} couldn't be read.")], None
     if not projects:
         return [_not_read(f"{written} has no Claude Code transcripts (.jsonl files).")], None
-    prompts = [(project, prompt) for project in projects for prompt in sessions.read(project)]
     if not prompts:
         return [_not_read(f"{written} has transcripts, but no prompt typed in any of them.")], None
-    counts = {"sessions": {(str(project), prompt.session) for project, prompt in prompts}, "prompts": len(prompts),
-              "projects": {str(project) for project, _ in prompts},
-              "days": sorted(prompt.at[:10] for _, prompt in prompts if prompt.at[:10])}
+    # Each prompt by its project, session, moment and words, kept here and never written, so a folder named twice or
+    # inside another counts each prompt once in a total.
+    counts = {"prompts": {(str(project), prompt.session, prompt.at, prompt.text) for project, prompt in prompts}}
     return _session_figures(counts, f"Claude Code transcripts in {written}"), counts
 
 
 def _session_figures(counts: dict[str, Any], source: str) -> list[str]:
-    lines = [_figure("Sessions with a prompt typed", len(counts["sessions"]), source),
-             _figure("Prompts typed", counts["prompts"], source),
-             _figure("Projects", len(counts["projects"]), source)]
-    if counts["days"]:
-        lines += [_figure("First prompt", counts["days"][0], source), _figure("Last prompt", counts["days"][-1], source)]
+    keys = counts["prompts"]
+    days = sorted(at[:10] for _project, _session, at, _text in keys if at[:10])
+    lines = [_figure("Sessions with a prompt typed", len({key[:2] for key in keys}), source, "session"),
+             _figure("Prompts typed", len(keys), source, "prompt"),
+             _figure("Projects", len({key[0] for key in keys}), source, "project")]
+    if days:
+        lines += [_figure("First prompt", days[0], source), _figure("Last prompt", days[-1], source)]
     return lines
 
 
+# Git is run with nothing a repository's own config could make it start: no signature shown, so no gpg.program, and no
+# file system monitor, whatever the config says, and no pager.
+GIT_SAFE = ("--no-pager", "-c", "log.showSignature=false", "-c", "core.fsmonitor=false", "-c", "core.pager=cat")
+GIT_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat"}
+
+
 def _git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """`git -C <path> <args>`: only commands that read, never one that writes or reaches the network."""
-    return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=GIT_SECONDS, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+    """`git -C <path> <args>`: only commands that read, never one that writes or reaches the network, and none that
+    runs a program the repository's config names. The path is always absolute, so it can never read as an option."""
+    where = str(path)
+    if not path.is_absolute() or where.startswith("-"):
+        raise ValueError("A repository's path must be absolute.")
+    return subprocess.run(["git", *GIT_SAFE, "-C", where, *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=GIT_SECONDS, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL,
+                          env={**os.environ, **GIT_ENV})
 
 
-def _commits(path: Path) -> list[tuple[str, str, str]]:
-    """Every commit on any branch or tag, stashes left out, as its author date, author email and message."""
-    out = _git(path, "log", "--exclude=refs/stash", "--all", "--no-color", "--format=%x1e%aI%x1f%ae%x1f%B")
+def _commits(path: Path) -> list[tuple[str, str, str, str]]:
+    """Every commit on a branch or tag, or at HEAD, as its hash, author date, author email and message. Only branches
+    and tags: a stash, notes and the copies a history rewrite keeps under refs/original aren't commits of the work."""
+    out = _git(path, "log", "--branches", "--tags", "HEAD", "--no-show-signature", "--no-color",
+               "--format=%x1e%H%x1f%aI%x1f%ae%x1f%B", "--")
     if out.returncode:
         return []  # A repository with no commits yet has nothing to log.
     found = []
     for record in out.stdout.split("\x1e"):
-        parts = record.split("\x1f", 2)
-        if len(parts) == 3:
-            found.append((parts[0].strip(), parts[1].strip(), parts[2]))
+        parts = record.split("\x1f", 3)
+        if len(parts) == 4:
+            found.append((parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3]))
     return found
 
 
 def _repo(written: str, authors: list[str]) -> tuple[list[str], dict[str, Any] | None, str]:
-    """The figures of one repository, or what wasn't read, its counts for a total, and whose commits were counted."""
+    """The figures of one repository, or what wasn't read, its counts for a total, and whose commits were counted.
+    Every reason is one of Pyrite's own sentences: nothing git said is copied."""
     path = _place(written)
     if not path.exists():
         return [_not_read(f"{written} doesn't exist.")], None, ""
@@ -180,79 +226,94 @@ def _repo(written: str, authors: list[str]) -> tuple[list[str], dict[str, Any] |
         inside = _git(path, "rev-parse", "--git-dir")
     except FileNotFoundError:
         return [_not_read(f"{written}, since git wasn't found on this computer.")], None, ""
-    except (OSError, subprocess.SubprocessError) as err:
-        return [_not_read(f"{written}, since git couldn't be run ({err}).")], None, ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return [_not_read(f"{written}, since git couldn't be run.")], None, ""
     if inside.returncode:
-        said = (inside.stderr.strip().splitlines() or [""])[0]
-        extra = "" if not said or "not a git repository" in said.lower() else f" Git said: {said[:200]}"
-        return [_not_read(f"{written} isn't a git repository.{extra}")], None, ""
+        return [_not_read(f"{written} isn't a git repository.")], None, ""
     if authors:
         mine, whose = {author.strip().lower() for author in authors}, "by the authors under [ai_usage]"
     else:
         own = _git(path, "config", "user.email").stdout.strip().lower()
         mine, whose = ({own}, "by the author email in its git config") if own else (set(), "by every author, since its git config names none")
     try:
-        commits = [commit for commit in _commits(path) if not mine or commit[1].lower() in mine]
-    except (OSError, subprocess.SubprocessError) as err:
-        return [_not_read(f"{written}, since git couldn't be run ({err}).")], None, whose
+        commits = [commit for commit in _commits(path) if not mine or commit[2].lower() in mine]
+    except (OSError, subprocess.SubprocessError):
+        return [_not_read(f"{written}, since git couldn't be run.")], None, whose
     if not commits:
         return [_not_read(f"{written} has no commits {'by you' if mine else 'yet'}.")], None, whose
-    days = sorted(commit[0][:10] for commit in commits)
-    with_ai: list[str] = []
-    named: Counter[str] = Counter()
-    for when, _email, message in commits:
-        ais = {ai for value in CO_AUTHOR.findall(message) if (ai := ai_named(value))}
-        if ais:
-            with_ai.append(when[:10])
-            named.update(ais)
-    counts = {"commits": len(commits), "with_ai": len(with_ai), "named": named, "days": days, "ai_days": sorted(with_ai)}
+    # Each commit by its hash, so a repository named twice, a worktree or a clone of another counts it once in a total.
+    counts = {"commits": {sha: (when[:10], frozenset(ai for value in CO_AUTHOR.findall(message) if (ai := ai_named(value))))
+                          for sha, when, _email, message in commits}}
     return _commit_figures(counts, f"git log of {written}"), counts, whose
 
 
 def _commit_figures(counts: dict[str, Any], source: str) -> list[str]:
-    lines = [_figure("Commits", counts["commits"], source), _figure("Commits with an AI co-author", counts["with_ai"], source)]
-    lines += [_figure(f"Commits co-authored with {name}", count, source) for name, count in sorted(counts["named"].items())]
-    lines += [_figure("First commit", counts["days"][0], source), _figure("Last commit", counts["days"][-1], source)]
-    if counts["ai_days"]:
-        lines += [_figure("First commit with an AI co-author", counts["ai_days"][0], source),
-                  _figure("Last commit with an AI co-author", counts["ai_days"][-1], source)]
+    commits = counts["commits"].values()
+    days = sorted(day for day, _ais in commits)
+    ai_days = sorted(day for day, ais in commits if ais)
+    named: Counter[str] = Counter(ai for _day, ais in commits for ai in ais)
+    lines = [_figure("Commits", len(days), source, "commit"),
+             _figure("Commits with an AI co-author", len(ai_days), source, "commit")]
+    lines += [_figure(f"Commits co-authored with {name}", count, source, "commit") for name, count in sorted(named.items())]
+    lines += [_figure("First commit", days[0], source), _figure("Last commit", days[-1], source)]
+    if ai_days:
+        lines += [_figure("First commit with an AI co-author", ai_days[0], source),
+                  _figure("Last commit with an AI co-author", ai_days[-1], source)]
     return lines
 
 
 def _runs(conn) -> list[str]:
-    """Pyrite's own Claude runs, all of them and by kind, with what each kind used."""
+    """Pyrite's own Claude runs, all of them and by kind, with what each kind used, one figure to a line."""
     from .claude_code import KIND_LABELS  # Here, since claude_code reaches launch and the rest at import.
 
     try:
         total = conn.execute("SELECT COUNT(*), MIN(ts), MAX(ts) FROM claude_runs").fetchone()
         kinds = conn.execute("""SELECT kind, COUNT(*) AS runs, SUM(input_tokens) AS tokens_in, SUM(output_tokens) AS tokens_out,
                                        SUM(cost_usd) AS cost FROM claude_runs GROUP BY kind ORDER BY COUNT(*) DESC, kind""").fetchall()
-    except sqlite3.Error as err:
-        return [_not_read(f"Pyrite's database couldn't be read ({err}).")]
+    except sqlite3.Error:
+        return [_not_read("Pyrite's database couldn't be read.")]
     if not total[0]:
         return ["- None recorded yet."]
-    lines = [_figure("Claude runs Pyrite started", total[0], PYRITE_SOURCE)]
+    lines = [_figure("Claude runs Pyrite started", total[0], PYRITE_SOURCE, "run")]
     for row in kinds:
-        cost = f"${row['cost']:,.2f} estimated cost" if row["cost"] is not None else "no cost recorded"
-        lines.append(f"- {KIND_LABELS.get(row['kind'], row['kind'])} runs: {row['runs']:,}, with {row['tokens_in'] or 0:,} "
-                     f"tokens in, {row['tokens_out'] or 0:,} out and {cost} ({PYRITE_SOURCE})")
+        kind = KIND_LABELS.get(row["kind"], row["kind"])
+        lines += [_figure(f"{kind} runs", row["runs"], PYRITE_SOURCE, "run"),
+                  _figure(f"{kind} run tokens in", row["tokens_in"] or 0, PYRITE_SOURCE, "token"),
+                  _figure(f"{kind} run tokens out", row["tokens_out"] or 0, PYRITE_SOURCE, "token")]
+        if row["cost"] is not None:
+            lines.append(_figure(f"{kind} run estimated cost", f"${row['cost']:,.2f}", PYRITE_SOURCE))
     return lines + [_figure("First Claude run", str(total[1])[:10], PYRITE_SOURCE),
                     _figure("Last Claude run", str(total[2])[:10], PYRITE_SOURCE)]
 
 
 EVIDENCE_NOTE = ("<!-- Gathered by Pyrite from what [ai_usage] in profile/search.toml names and from Pyrite's own record "
                  "of its Claude runs. Every figure is counted by code, with no model involved, and no prompt text, commit "
-                 "message or file content is copied here. Pyrite seals this file: changed by hand, it can't be reviewed "
-                 "until it's gathered again with `pyrite ai-usage gather`. -->")
+                 "message or file content is copied here. Each figure ends with its id, which a fact line cites. Pyrite "
+                 "seals this file: changed by hand, it can't be reviewed until it's gathered again with `pyrite ai-usage "
+                 "gather`. -->")
+# A figure's line, as evidence_text() writes it: "- Commits: 412 commits (git log of ~/code/rig) {#f6}".
+FIGURE_LINE = re.compile(r"^- (?P<label>[^:\n]+): (?P<value>[^(\n]+?) \((?P<source>.*)\) \{#(?P<id>f\d+)\}$", re.M)
+
+
+def _numbered(lines: list[str]) -> list[str]:
+    """The lines with an id on each figure, f1 to the last in the order they stand, for a fact line to cite."""
+    out, n = [], 0
+    for line in lines:
+        if re.match(r"- [^:]+: .+ \(.*\)$", line) and not line.startswith("- Not read:"):
+            n += 1
+            line = f"{line} {{#f{n}}}"
+        out.append(line)
+    return out
 
 
 def figure_count(text: str) -> int:
-    """How many figures an evidence.md gives: its lines of a label, a figure and where it came from."""
-    return sum(1 for line in text.splitlines() if re.match(r"- [^:]+: .+ \(", line) and not line.startswith("- Not read:"))
+    """How many figures an evidence.md gives: its lines of a label, a figure, where it came from and an id."""
+    return len(FIGURE_LINE.findall(text))
 
 
 def evidence_text(cfg: dict[str, Any], conn, today: date | None = None) -> tuple[str, int, list[str]]:
-    """The evidence as Markdown, how many figures it gives, and the lines saying what wasn't read."""
+    """The evidence as Markdown, how many figures it gives, and the lines saying what wasn't read. A total counts each
+    prompt and each commit once, however many of the folders or repositories named hold it."""
     named = settings(cfg)
     today = today or date.today()
     lines = ["# AI usage evidence", "", EVIDENCE_NOTE, "", f"Gathered on {today.isoformat()}.", ""]
@@ -265,8 +326,7 @@ def evidence_text(cfg: dict[str, Any], conn, today: date | None = None) -> tuple
         if counts:
             totals.append(counts)
     if len(totals) > 1:
-        whole = {"sessions": set().union(*(c["sessions"] for c in totals)), "prompts": sum(c["prompts"] for c in totals),
-                 "projects": set().union(*(c["projects"] for c in totals)), "days": sorted(d for c in totals for d in c["days"])}
+        whole = {"prompts": set().union(*(counts["prompts"] for counts in totals))}
         lines += ["## Claude Code transcripts: all folders named", "", *_session_figures(whole, ALL_FOLDERS), ""]
     if not named["repos"]:
         lines += ["## Git repositories", "", "- No repositories are named under [ai_usage] repos, so none were read.", ""]
@@ -277,13 +337,12 @@ def evidence_text(cfg: dict[str, Any], conn, today: date | None = None) -> tuple
         if counts:
             repos.append(counts)
     if len(repos) > 1:
-        named_ais: Counter[str] = Counter()
+        merged: dict[str, Any] = {}
         for counts in repos:
-            named_ais.update(counts["named"])
-        whole = {"commits": sum(c["commits"] for c in repos), "with_ai": sum(c["with_ai"] for c in repos), "named": named_ais,
-                 "days": sorted(d for c in repos for d in c["days"]), "ai_days": sorted(d for c in repos for d in c["ai_days"])}
-        lines += ["## Git repositories: all named", "", *_commit_figures(whole, ALL_REPOS), ""]
+            merged.update(counts["commits"])
+        lines += ["## Git repositories: all named", "", *_commit_figures({"commits": merged}, ALL_REPOS), ""]
     lines += ["## Pyrite's Claude runs", "", *_runs(conn), ""]
+    lines = _numbered(lines)
     figures = figure_count("\n".join(lines))
     not_read = [line[len("- Not read: "):] for line in lines if line.startswith("- Not read: ")]
     return "\n".join(lines).rstrip() + "\n", figures, not_read
@@ -362,10 +421,19 @@ BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
 HEADING = re.compile(r"^\s*#{2,4}\s+(.*?)\s*#*\s*$")
 
 
+# How a fact line cites the figures of the evidence it states, as "[#f3]".
+FIGURE_CITE = re.compile(r"[ \t]*\[#(f\d+)\]")
+
+
+def plain_line(text: str) -> str:
+    """A line without its citations of the evidence's figures, as it's used: their ids mean nothing outside the review."""
+    return " ".join(FIGURE_CITE.sub("", text).split())
+
+
 def line_id(section: str, text: str) -> str:
     """A line's id, the same for the same words in the same section, so a line hidden stays hidden when a later review
-    writes it again."""
-    return seal.digest(f"{section}\n{' '.join(text.split())}".encode())[:12]
+    writes it again. Its citations of the evidence don't count, since they number the figures of one gathering."""
+    return seal.digest(f"{section}\n{plain_line(text)}".encode())[:12]
 
 
 def section_named(heading: str) -> str | None:
@@ -508,7 +576,8 @@ def fact_items(cfg: dict[str, Any] | None = None, root: Path | None = None) -> l
     found = state(cfg, root)
     if found["status"] != "sealed":
         return []
-    return [{"id": line["id"], "text": line["text"]} for line in found["lines"] if line["section"] == FACTS and not line["hidden"]]
+    return [{"id": line["id"], "text": plain_line(line["text"])} for line in found["lines"]
+            if line["section"] == FACTS and not line["hidden"]]
 
 
 def fact_lines(cfg: dict[str, Any] | None = None, root: Path | None = None) -> list[str]:

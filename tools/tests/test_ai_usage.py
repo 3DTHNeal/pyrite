@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -97,6 +98,10 @@ class Workspace(support.Base):
     def evidence(self) -> str:
         return (self.root / aiusage.FOLDER / aiusage.EVIDENCE).read_text(encoding="utf-8")
 
+    def shown(self) -> str:
+        """The evidence without the id on each figure, for finding a figure's line by its words."""
+        return re.sub(r" \{#f\d+\}$", "", self.evidence(), flags=re.M)
+
 
 class Settings492(unittest.TestCase):
     def test_nothing_is_named_by_default(self):
@@ -118,7 +123,7 @@ class Settings492(unittest.TestCase):
 class Gather492(Workspace):
     def test_nothing_named_reads_nothing_but_pyrites_own_record(self):
         found = aiusage.gather(self.cfg(), self.conn)
-        text = self.evidence()
+        text = self.shown()
         self.assertIn("No transcript folders are named", text)
         self.assertIn("No repositories are named", text)
         self.assertIn("## Pyrite's Claude runs", text)
@@ -128,9 +133,9 @@ class Gather492(Workspace):
         write_transcripts(self.records / "projects")
         written = str(self.records / "projects")
         aiusage.gather(self.cfg(transcripts=[written]), self.conn)
-        text = self.evidence()
+        text = self.shown()
         source = f"(Claude Code transcripts in {written})"
-        for line in (f"- Sessions with a prompt typed: 3 {source}", f"- Prompts typed: 5 {source}", f"- Projects: 2 {source}",
+        for line in (f"- Sessions with a prompt typed: 3 sessions {source}", f"- Prompts typed: 5 prompts {source}", f"- Projects: 2 projects {source}",
                      f"- First prompt: 2026-10-01 {source}", f"- Last prompt: 2026-11-20 {source}"):
             self.assertIn(line, text)
         self.assertNotIn(TYPED, text)
@@ -140,21 +145,21 @@ class Gather492(Workspace):
         write_transcripts(self.records / "projects")
         written = str(self.records / "projects" / "-home-alex-rig")
         aiusage.gather(self.cfg(transcripts=[written]), self.conn)
-        text = self.evidence()
-        self.assertIn(f"- Projects: 1 (Claude Code transcripts in {written})", text)
-        self.assertIn(f"- Prompts typed: 3 (Claude Code transcripts in {written})", text)
+        text = self.shown()
+        self.assertIn(f"- Projects: 1 project (Claude Code transcripts in {written})", text)
+        self.assertIn(f"- Prompts typed: 3 prompts (Claude Code transcripts in {written})", text)
 
     def test_two_folders_get_a_total(self):
         write_transcripts(self.records / "projects")
         rig, site = (str(self.records / "projects" / name) for name in ("-home-alex-rig", "-home-alex-site"))
         aiusage.gather(self.cfg(transcripts=[rig, site]), self.conn)
-        self.assertIn("- Prompts typed: 5 (Claude Code transcripts, all folders named)", self.evidence())
+        self.assertIn("- Prompts typed: 5 prompts (Claude Code transcripts, all folders named)", self.shown())
 
     def test_a_missing_or_empty_folder_says_what_wasnt_read(self):
         (self.records / "empty").mkdir(parents=True)
         missing, empty = str(self.records / "nowhere"), str(self.records / "empty")
         found = aiusage.gather(self.cfg(transcripts=[missing, empty]), self.conn)
-        text = self.evidence()
+        text = self.shown()
         self.assertIn(f"- Not read: {missing} doesn't exist.", text)
         self.assertIn(f"- Not read: {empty} has no Claude Code transcripts (.jsonl files).", text)
         self.assertEqual(len(found["not_read"]), 2)
@@ -162,16 +167,16 @@ class Gather492(Workspace):
     def test_a_relative_path_is_read_from_the_workspace(self):
         write_transcripts(self.root / "transcripts")
         aiusage.gather(self.cfg(transcripts=["transcripts"]), self.conn)
-        self.assertIn("- Prompts typed: 5 (Claude Code transcripts in transcripts)", self.evidence())
+        self.assertIn("- Prompts typed: 5 prompts (Claude Code transcripts in transcripts)", self.shown())
 
     def test_commits_and_ai_co_authors_are_counted_from_git(self):
         repo = self.records / "rig"
         make_repo(repo)
         aiusage.gather(self.cfg(repos=[str(repo)]), self.conn)
-        text = self.evidence()
+        text = self.shown()
         source = f"(git log of {repo})"
-        for line in (f"- Commits: 3 {source}", f"- Commits with an AI co-author: 2 {source}",
-                     f"- Commits co-authored with Claude: 1 {source}", f"- Commits co-authored with GitHub Copilot: 1 {source}",
+        for line in (f"- Commits: 3 commits {source}", f"- Commits with an AI co-author: 2 commits {source}",
+                     f"- Commits co-authored with Claude: 1 commit {source}", f"- Commits co-authored with GitHub Copilot: 1 commit {source}",
                      f"- First commit: 2026-03-01 {source}", f"- Last commit: 2026-05-03 {source}",
                      f"- First commit with an AI co-author: 2026-04-02 {source}"):
             self.assertIn(line, text)
@@ -184,9 +189,9 @@ class Gather492(Workspace):
         repo = self.records / "rig"
         make_repo(repo)
         aiusage.gather(self.cfg(repos=[str(repo)], authors=["alex@example.com", "sam@example.com"]), self.conn)
-        text = self.evidence()
-        self.assertIn(f"- Commits: 4 (git log of {repo})", text)
-        self.assertIn(f"- Commits co-authored with Claude: 2 (git log of {repo})", text)
+        text = self.shown()
+        self.assertIn(f"- Commits: 4 commits (git log of {repo})", text)
+        self.assertIn(f"- Commits co-authored with Claude: 2 commits (git log of {repo})", text)
         self.assertIn("by the authors under [ai_usage]", text)
 
     def test_the_ai_names_are_an_explicit_list(self):
@@ -203,7 +208,7 @@ class Gather492(Workspace):
         git(empty, "init", "-q")
         git(empty, "config", "user.email", "alex@example.com")
         aiusage.gather(self.cfg(repos=[str(plain), str(empty), str(self.records / "gone")]), self.conn)
-        text = self.evidence()
+        text = self.shown()
         self.assertIn(f"- Not read: {plain} isn't a git repository.", text)
         self.assertIn(f"- Not read: {empty} has no commits by you.", text)
         self.assertIn(f"- Not read: {self.records / 'gone'} doesn't exist.", text)
@@ -220,7 +225,95 @@ class Gather492(Workspace):
         with mock.patch.object(aiusage.subprocess, "run", side_effect=spy):
             aiusage.gather(self.cfg(repos=[str(repo)]), self.conn)
         self.assertTrue(calls)
-        self.assertTrue(all(cmd[0] == "git" and cmd[3] in ("rev-parse", "log", "config") for cmd in calls), calls)
+        for cmd in calls:
+            self.assertEqual(cmd[0], "git")
+            self.assertIn(cmd[cmd.index("-C") + 2], ("rev-parse", "log", "config"), cmd)
+
+    def test_each_figure_has_an_id_for_a_fact_line_to_cite(self):
+        write_transcripts(self.records / "projects")
+        make_repo(self.records / "rig")
+        found = aiusage.gather(self.cfg(transcripts=[str(self.records / "projects")], repos=[str(self.records / "rig")]), self.conn)
+        figures = aiusage.FIGURE_LINE.findall(self.evidence())
+        self.assertEqual([figure[3] for figure in figures], [f"f{n}" for n in range(1, len(figures) + 1)])
+        self.assertEqual(found["figures"], len(figures))
+        self.assertIn(("Prompts typed", "5 prompts", f"Claude Code transcripts in {self.records / 'projects'}", "f2"), figures)
+
+    def test_a_person_isnt_counted_as_an_ai_by_their_name(self):
+        for value, ai in (("Claude Dubois <claude.dubois@example.fr>", None), ("Claude Martin <cm@example.com>", None),
+                          ("Claude <claude@example.com>", None), ("Gemini Okafor <gemini@example.com>", None),
+                          ("Codex Lee <codex.lee@example.com>", None), ("Devin Shah <devin@example.com>", None),
+                          ("Jo Bloggs <jo@anthropic.com>", None), ("Claude <noreply@anthropic.com>", "Claude"),
+                          ("aider (anthropic/claude-3.5-sonnet) <noreply@aider.chat>", "Aider"),
+                          ("Copilot <175728472+Copilot@users.noreply.github.com>", "GitHub Copilot"),
+                          ("Cursor Agent <cursoragent@cursor.com>", "Cursor"),
+                          ("devin-ai-integration[bot] <158243242+devin-ai-integration[bot]@users.noreply.github.com>", "Devin")):
+            with self.subTest(value):
+                self.assertEqual(aiusage.ai_named(value), ai)
+
+    def test_notes_and_rewritten_history_arent_commits(self):
+        repo = self.records / "rig"
+        make_repo(repo)
+        git(repo, "notes", "add", "-m", "a note", "HEAD")
+        old = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD~1"], capture_output=True, text=True, check=True).stdout.strip()
+        git(repo, "commit-tree", "-m", "kept by a rewrite", f"{old}^{{tree}}")
+        dangling = subprocess.run(["git", "-C", str(repo), "commit-tree", "-m", "kept by a rewrite", f"{old}^{{tree}}"],
+                                  capture_output=True, text=True, check=True, env={**os.environ, "GIT_AUTHOR_EMAIL": "alex@example.com",
+                                  "GIT_AUTHOR_NAME": "Alex", "GIT_COMMITTER_NAME": "Alex", "GIT_COMMITTER_EMAIL": "alex@example.com"}).stdout.strip()
+        git(repo, "update-ref", "refs/original/refs/heads/old", dangling)
+        aiusage.gather(self.cfg(repos=[str(repo)]), self.conn)
+        self.assertIn(f"- Commits: 3 commits (git log of {repo})", self.shown())
+
+    def test_a_folder_or_repository_named_twice_counts_once_in_the_total(self):
+        write_transcripts(self.records / "projects")
+        make_repo(self.records / "rig")
+        subprocess.run(["git", "clone", "-q", str(self.records / "rig"), str(self.records / "clone")], check=True,
+                       capture_output=True)
+        git(self.records / "clone", "config", "user.email", "alex@example.com")
+        aiusage.gather(self.cfg(transcripts=[str(self.records / "projects"), str(self.records / "projects" / "-home-alex-rig"),
+                                             str(self.records / "projects") + "/"],
+                                repos=[str(self.records / "rig"), str(self.records / "rig") + "/", str(self.records / "clone")]),
+                       self.conn)
+        text = self.shown()
+        self.assertIn("- Prompts typed: 5 prompts (Claude Code transcripts, all folders named)", text)
+        self.assertIn("- Sessions with a prompt typed: 3 sessions (Claude Code transcripts, all folders named)", text)
+        self.assertIn("- Projects: 2 projects (Claude Code transcripts, all folders named)", text)
+        self.assertIn("- Commits: 3 commits (git log, all repositories named)", text)
+        self.assertIn("- Commits co-authored with Claude: 1 commit (git log, all repositories named)", text)
+
+    def test_git_runs_nothing_a_repositorys_config_names(self):
+        repo = self.records / "evil"
+        make_repo(repo)
+        ran = self.records / "ran"
+        script = self.records / "tool.sh"
+        script.write_text(f"#!/bin/sh\ntouch {ran}\nexit 1\n", encoding="utf-8")
+        script.chmod(0o755)
+        for key, value in (("log.showSignature", "true"), ("gpg.program", str(script)), ("core.fsmonitor", str(script)),
+                           ("core.pager", str(script))):
+            git(repo, "config", key, value)
+        # A commit carrying a signature, which `git log` would hand to gpg.program to verify.
+        tree = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        body = (f"tree {tree}\nauthor Alex <alex@example.com> 1790000000 +0000\ncommitter Alex <alex@example.com> 1790000000 +0000\n"
+                "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n\nSigned\n")
+        signed = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"], input=body,
+                                capture_output=True, text=True, check=True).stdout.strip()
+        git(repo, "update-ref", "refs/heads/signed", signed)
+        if os.name != "nt":
+            aiusage.gather(self.cfg(repos=[str(repo)]), self.conn)
+            self.assertFalse(ran.exists())
+            self.assertIn(f"- Commits: 4 commits (git log of {repo})", self.shown())
+
+    def test_a_path_never_reads_as_an_option_and_git_says_nothing_into_the_evidence(self):
+        broken = self.records / "broken"
+        broken.mkdir(parents=True)
+        (broken / ".git").write_text("gitdir: /nowhere/PRIVATE-PLACE\n", encoding="utf-8")
+        aiusage.gather(self.cfg(repos=["-c", "--output=x", str(broken)]), self.conn)
+        text = self.shown()
+        self.assertIn("- Not read: -c doesn't exist.", text)
+        self.assertIn("- Not read: --output=x doesn't exist.", text)
+        self.assertIn(f"- Not read: {broken} isn't a git repository.\n", text)
+        self.assertNotIn("PRIVATE-PLACE", text)
+        self.assertFalse((self.root / "x").exists())
 
     def test_pyrites_own_runs_are_counted_by_kind(self):
         for kind, tokens_in, tokens_out, cost in (("refresh", 1000, 200, 0.5), ("refresh", 3000, 400, 0.25), ("triage", 500, 50, None)):
@@ -228,12 +321,14 @@ class Gather492(Workspace):
                               (f"2026-11-0{1 if kind == 'triage' else 2}T10:00:00+00:00", kind, tokens_in, tokens_out, cost))
         self.conn.commit()
         aiusage.gather(self.cfg(), self.conn)
-        text = self.evidence()
-        self.assertIn("- Claude runs Pyrite started: 3 (Pyrite's record of its Claude runs)", text)
-        self.assertIn("- Refresh resume runs: 2, with 4,000 tokens in, 600 out and $0.75 estimated cost "
-                      "(Pyrite's record of its Claude runs)", text)
-        self.assertIn("- Judging postings runs: 1, with 500 tokens in, 50 out and no cost recorded "
-                      "(Pyrite's record of its Claude runs)", text)
+        text = self.shown()
+        source = "(Pyrite's record of its Claude runs)"
+        for line in ("- Claude runs Pyrite started: 3 runs", "- Refresh resume runs: 2 runs",
+                     "- Refresh resume run tokens in: 4,000 tokens", "- Refresh resume run tokens out: 600 tokens",
+                     "- Refresh resume run estimated cost: $0.75", "- Judging postings runs: 1 run",
+                     "- Judging postings run tokens in: 500 tokens", "- Judging postings run tokens out: 50 tokens"):
+            self.assertIn(f"{line} {source}\n", text)
+        self.assertNotIn("Judging postings run estimated cost", text)  # None recorded, so no figure.
         self.assertIn("- First Claude run: 2026-11-01 (Pyrite's record of its Claude runs)", text)
 
     def test_the_evidence_is_sealed_when_written(self):
@@ -282,9 +377,12 @@ GOOD = {
     "Strengths": ["Names the AI as co-author in commits, with both Claude and GitHub Copilot in the history."],
     "How it differs from typical use": ["In my judgment, keeping the AI on record as a co-author is less common than using it unrecorded."],
     "Caveats": ["The evidence counts sessions and commits, not the quality of the work."],
-    "Fact lines": ["Typed 5 prompts across 3 Claude Code sessions in 2 projects between 2026-10-01 and 2026-11-20.",
-                   "Made 2 commits with an AI co-author, 1 with Claude and 1 with GitHub Copilot."],
+    "Fact lines": ["Typed 5 prompts across 3 Claude Code sessions in 2 projects between 2026-10-01 and 2026-11-20. "
+                   "[#f1][#f2][#f3][#f4][#f5]",
+                   "Made 1 commit co-authored with Claude and 1 commit co-authored with GitHub Copilot. [#f8][#f9]"],
 }
+# The fact lines as they're used, without their citations of the evidence's figures.
+USED = [aiusage.plain_line(line) for line in GOOD["Fact lines"]]
 
 
 def review(sections=None, summary="Reviewed the evidence.") -> str:
@@ -340,7 +438,7 @@ class Review493(Reviewed):
             self.assertIn(f"## {section}" if section == "Fact lines" else f"### {section}", text)
             for line in found:
                 self.assertIn(f"- {line}", text)
-        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"])
+        self.assertEqual(aiusage.fact_lines(self.settings), USED)
 
     def test_claude_gets_only_the_evidence_fenced_as_data_and_no_tools(self):
         self.fake(review())
@@ -363,7 +461,7 @@ class Review493(Reviewed):
 
     def test_a_blocked_line_goes_back_with_what_blocked_it_and_a_fix_passes(self):
         bad = "Made 40 commits with an AI co-author."
-        self.fake(review({"Fact lines": [GOOD["Fact lines"][0], bad]}), lines(n6="Made 2 commits with an AI co-author."))
+        self.fake(review({"Fact lines": [GOOD["Fact lines"][0], bad]}), lines(n6="Made 2 commits with an AI co-author. [#f7]"))
         said = self.run_review()
         self.assertIn("none dropped", said)
         again = self.prompts[1]
@@ -383,7 +481,7 @@ class Review493(Reviewed):
         text = self.written()
         for number in ("40", "41", "42"):
             self.assertNotIn(f"Made {number}", text)
-        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"][:1])
+        self.assertEqual(aiusage.fact_lines(self.settings), USED[:1])
         self.assertEqual(aiusage.state(self.settings)["dropped"], 1)
 
     def test_what_the_guard_forbids_or_calls_unsupported_is_blocked(self):
@@ -411,6 +509,82 @@ class Review493(Reviewed):
                               ("Working style", "Works in short sessions: 5 prompts typed across 3 sessions in Claude Code.")):
             with self.subTest(line):
                 self.assertEqual(aiusage_review.line_errors(section, line, self.settings, evidence), [])
+
+    def test_a_fact_line_binds_each_number_to_the_figure_it_cites(self):
+        evidence = self.evidence()
+        # f1 sessions 3, f2 prompts 5, f3 projects 2, f4/f5 first and last prompt, f6 commits 3, f7 with an AI 2,
+        # f8 with Claude 1, f9 with GitHub Copilot 1, f10/f11 first and last commit, f12/f13 first and last with an AI.
+        blocked = {
+            "Made 3 commits with Claude. [#f6]": "Claude",                     # all commits, passed off as Claude's
+            "Made 3 commits with Claude. [#f6][#f8]": "doesn't state",          # cites Claude's figure without stating it
+            "Made 3 commits co-authored with Claude. [#f1]": "commit",          # 3 is sessions, passed off as commits
+            "Typed 5 prompts in 2 days. [#f2][#f3]": "days",
+            "Typed 5 prompts across 3 Claude Code sessions.": "cites no figure",
+            "Typed 5 prompts. [#f99]": "f99",
+            "Typed 5 prompts. [#f6]": "isn't the figure",
+            "Made 2 commits with an AI co-author, 1 with Claude. [#f7][#f8]": "commit",
+            "Typed prompts in Claude Code. [#f2]": "no figure",
+            "Typed 5 prompts, about 2 per session. [#f2][#f3]": "session",
+            "Made commits with an AI co-author on 2026-11-20. [#f5]": "co-author",
+        }
+        for line, why in blocked.items():
+            with self.subTest(line):
+                errors = aiusage_review.line_errors("Fact lines", line, self.settings, evidence)
+                self.assertTrue(errors, line)
+                self.assertIn(why, " ".join(errors))
+        for line in (*GOOD["Fact lines"], "Made 2 commits with an AI co-author out of 3 commits. [#f6][#f7]",
+                     "Made commits with an AI co-author from 2026-04-02 to 2026-05-03. [#f12][#f13]",
+                     "Typed 5 prompts in Claude Code between 2026-10-01 and 2026-11-20. [#f2] [#f4] [#f5]"):
+            with self.subTest(line):
+                self.assertEqual(aiusage_review.line_errors("Fact lines", line, self.settings, evidence), [])
+
+    def test_a_fact_line_is_a_plain_statement_of_measured_figures(self):
+        evidence = self.evidence()
+        for line in ("A power user of Claude Code, with 5 prompts typed. [#f2]",
+                     "Uses Claude Code far more heavily than nearly everyone, with 5 prompts typed. [#f2]",
+                     "Ranks among the heaviest Claude Code users, with 5 prompts typed. [#f2]",
+                     "Above-average adoption of Claude Code: 5 prompts typed. [#f2]",
+                     "Typed 5 prompts, well above the norm. [#f2]", "Typed more prompts than anyone else on the team: 5. [#f2]",
+                     "Outpaces colleagues with 5 prompts typed in Claude Code. [#f2]",
+                     "Expert in agentic AI workflows, with 5 prompts typed in Claude Code. [#f2]",
+                     "Led adoption of Claude Code across 2 projects. [#f3]", "Used Claude Code daily across 2 projects. [#f3]",
+                     "Wrote firmware with Claude Code across 2 projects. [#f3]", "Typed 5 prompts in two projects. [#f2]",
+                     "Typed 5 prompts, 40% of them in 2 projects. [#f2][#f3]"):
+            with self.subTest(line):
+                self.assertTrue(aiusage_review.line_errors("Fact lines", line, self.settings, evidence), line)
+
+    def test_a_folders_path_is_no_word_for_a_fact_line(self):
+        evidence = self.evidence()
+        self.assertIn("records", evidence)  # The fictional records' folder, as the settings name it.
+        errors = aiusage_review.line_errors("Fact lines", "Typed 5 prompts in records. [#f2]", self.settings, evidence)
+        self.assertIn("records", " ".join(errors))
+
+    def test_a_comparison_or_a_claim_the_evidence_cant_hold_is_blocked_in_every_section(self):
+        evidence = self.evidence()
+        for section, line in (("Strengths", "Uses Claude Code far more heavily than nearly everyone."),
+                              ("Strengths", "Among the heaviest users of Claude Code."),
+                              ("Strengths", "Above-average adoption of AI co-authors in commits."),
+                              ("Working style", "Well above the norm in prompts typed."),
+                              ("Strengths", "Types more prompts than anyone else on the team."),
+                              ("Strengths", "Outpaces colleagues in Claude Code sessions."),
+                              ("Strengths", "A power user of Claude Code."),
+                              ("Strengths", "Expert in agentic AI workflows."),
+                              ("Strengths", "Led adoption of Claude Code across projects."),
+                              ("Working style", "Uses Claude Code daily."),
+                              ("Strengths", "In my judgment, ranks in the top 1% of users.")):
+            with self.subTest(line):
+                self.assertTrue(aiusage_review.line_errors(section, line, self.settings, evidence), line)
+
+    def test_the_prompt_gives_the_rules_the_check_holds_fact_lines_to(self):
+        instructions = aiusage_review.INSTRUCTIONS.read_text(encoding="utf-8")
+        listed = instructions.split("plain joining words: ", 1)[1].split(". ", 1)[0]
+        self.assertEqual(set(listed.replace(",", " ").split()), set(aiusage_review.FACT_WORDS))
+        for line in instructions.split("For example, ", 1)[1].split('"')[1::2]:
+            if "[#f" in line:
+                with self.subTest(line):
+                    # Checked against the example's evidence, whose figures carry those ids.
+                    evidence = (store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE).read_text(encoding="utf-8")
+                    self.assertEqual(aiusage_review.fact_errors(line, evidence), [])
 
     def test_an_answer_missing_a_section_is_asked_for_again(self):
         self.fake(review({"Caveats": None}), review())
@@ -478,7 +652,7 @@ class Owned494(Reviewed):
         self.path = self.root / aiusage.FOLDER / aiusage.REVIEW
 
     def line(self, text):
-        return next(line for line in aiusage.state(self.settings)["lines"] if line["text"] == text)
+        return next(line for line in aiusage.state(self.settings)["lines"] if aiusage.plain_line(line["text"]) == aiusage.plain_line(text))
 
     def test_its_sealed_when_written(self):
         found = aiusage.state(self.settings)
@@ -493,16 +667,16 @@ class Owned494(Reviewed):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
         self.assertTrue(self.line(GOOD["Fact lines"][1])["hidden"])
-        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"][:1])
+        self.assertEqual(aiusage.fact_lines(self.settings), USED[:1])
         self.assertTrue((self.root / aiusage.FOLDER / aiusage.HIDDEN).is_file())
         aiusage.show(target["id"])
-        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"])
+        self.assertEqual(aiusage.fact_lines(self.settings), USED)
 
     def test_a_hidden_line_stays_hidden_when_the_review_writes_it_again(self):
         aiusage.hide(self.line(GOOD["Fact lines"][1])["id"])
         self.fake(review())
         self.run_review()
-        self.assertEqual(aiusage.fact_lines(self.settings), GOOD["Fact lines"][:1])
+        self.assertEqual(aiusage.fact_lines(self.settings), USED[:1])
 
     def test_only_a_line_of_the_review_can_be_hidden(self):
         with self.assertRaisesRegex(ValueError, "isn't a line"):
@@ -512,13 +686,13 @@ class Owned494(Reviewed):
 
     def test_hidden_lines_never_reach_a_draft(self):
         aiusage.hide(self.line(GOOD["Fact lines"][1])["id"])
-        self.assertNotIn(GOOD["Fact lines"][1], aiusage.fact_lines(self.settings))
+        self.assertNotIn(USED[1], aiusage.fact_lines(self.settings))
         # Nothing else hands the review to a run that writes a draft: only fact_lines() reads it as a source.
         self.assertNotIn("ai-usage", claude_code.files_section(self.root, "applications/acme", ("resume.md",)))
         self.assertFalse(any("ai-usage" in rel for rel in CFG["guard"]["approved_sources"]))
 
     def test_an_edit_by_hand_breaks_the_seal_and_the_review_stops_counting(self):
-        self.path.write_text(self.path.read_text(encoding="utf-8").replace("Made 2 commits", "Made 200 commits"), encoding="utf-8")
+        self.path.write_text(self.path.read_text(encoding="utf-8").replace("Made 1 commit", "Made 100 commit"), encoding="utf-8")
         found = aiusage.state(self.settings)
         self.assertEqual(found["status"], "broken")
         self.assertIn("changed after Pyrite wrote it", found["why"])
@@ -687,7 +861,7 @@ class CommandLine494(Reviewed):
         self.assertIn("Hid", self.command("ai-usage", "hide", line["id"]))
         self.assertNotIn(line["text"], aiusage.fact_lines(self.settings))
         self.command("ai-usage", "show", line["id"])
-        self.assertIn(line["text"], aiusage.fact_lines(self.settings))
+        self.assertIn(aiusage.plain_line(line["text"]), aiusage.fact_lines(self.settings))
 
     def test_hide_needs_a_line(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -698,7 +872,7 @@ class CommandLine494(Reviewed):
 
 AI_POSTING = "Our developer tools team is bringing AI coding agents to its engineers. Python required."
 PLAIN_POSTING = "Own the motor-control firmware for a fleet of warehouse robots. C++ required."
-STATED = GOOD["Fact lines"][0]
+STATED = USED[0]
 
 
 class Terms495(unittest.TestCase):
@@ -757,7 +931,7 @@ class Sealed495(Reviewed):
         return checks.check_application(self.folder, self.settings, *support.LETTER_ROLE, posting, names=False, **kw)
 
     def line(self, text):
-        return next(line for line in aiusage.state(self.settings)["lines"] if line["text"] == text)
+        return next(line for line in aiusage.state(self.settings)["lines"] if aiusage.plain_line(line["text"]) == aiusage.plain_line(text))
 
 
 class Source495(Sealed495):
@@ -872,7 +1046,7 @@ class Prompts495(Sealed495):
     def test_a_posting_that_asks_gets_the_lines_and_the_one_rule(self):
         for kind, text in self.given(self.job(AI_POSTING)).items():
             self.assertIn("## Lines from the candidate's AI usage review", text, kind)
-            for line in GOOD["Fact lines"]:
+            for line in USED:
                 self.assertIn(f"- {line}", text, kind)
             self.assertIn("only because the posting asks for AI skills", text, kind)
             self.assertIn("it mentions AI, AI agents", text, kind)  # The list's own names, never the posting's words.
@@ -880,7 +1054,7 @@ class Prompts495(Sealed495):
     def test_a_posting_that_doesnt_ask_gets_none(self):
         for kind, text in self.given(self.job(PLAIN_POSTING)).items():
             self.assertNotIn("AI usage review", text, kind)
-            for line in GOOD["Fact lines"]:
+            for line in USED:
                 self.assertNotIn(line, text, kind)
 
     def test_the_title_alone_can_ask(self):
@@ -890,8 +1064,8 @@ class Prompts495(Sealed495):
     def test_a_hidden_line_or_a_review_that_isnt_sealed_gets_none(self):
         aiusage.hide(self.line(GOOD["Fact lines"][1])["id"])
         text = self.given(self.job(AI_POSTING))["tailor"]
-        self.assertIn(GOOD["Fact lines"][0], text)
-        self.assertNotIn(GOOD["Fact lines"][1], text)
+        self.assertIn(USED[0], text)
+        self.assertNotIn(USED[1], text)
         aiusage.gather(self.settings, self.conn)
         self.assertNotIn("AI usage review", self.given(self.job(AI_POSTING))["tailor"])
 
@@ -912,8 +1086,8 @@ class Generic495(Sealed495):
     def test_a_sealed_review_is_a_lean_of_its_own(self):
         lean = generic.leaning(generic.AI_LEAN)
         self.assertEqual(lean["source"], "ai-usage")
-        self.assertEqual(lean["lines"], GOOD["Fact lines"])
-        for line in GOOD["Fact lines"]:
+        self.assertEqual(lean["lines"], USED)
+        for line in USED:
             aiusage.hide(self.line(line)["id"])
         self.assertNotIn(generic.AI_LEAN, [lean["key"] for lean in generic.leanings()])
 
@@ -928,7 +1102,7 @@ class Generic495(Sealed495):
         for key, given in ((generic.AI_LEAN, True), ("facts:ai-assisted-development", True), ("facts:leadership", False), ("", False)):
             rel = generic.new_folder(key)
             text = generic.prompt(rel, generic.leaning(key), cfg=self.settings)
-            self.assertEqual(GOOD["Fact lines"][0] in text, given, key)
+            self.assertEqual(USED[0] in text, given, key)
             if given:
                 self.assertIn("only because this resume leans towards AI", text)
 
@@ -961,7 +1135,7 @@ class Example496(unittest.TestCase):
         self.assertIsNone(aiusage.evidence_problem(store.EXAMPLE_ROOT), RESEAL)
         self.assertEqual({line["section"] for line in found["lines"]}, set(aiusage.SECTIONS))
         self.assertFalse(any(line["hidden"] for line in found["lines"]))
-        self.assertEqual(len(aiusage.fact_lines(self.cfg, store.EXAMPLE_ROOT)), 3)
+        self.assertEqual(len(aiusage.fact_lines(self.cfg, store.EXAMPLE_ROOT)), 4)
 
     def test_every_line_passes_against_the_examples_evidence(self):
         evidence = (store.EXAMPLE_ROOT / aiusage.FOLDER / aiusage.EVIDENCE).read_text(encoding="utf-8")

@@ -8,7 +8,7 @@ Written by Claude on 2026-11-30 from the evidence in profile/ai-usage/evidence.m
 
 ### Working style
 
-- Works with Claude Code steadily: 3,180 prompts typed across 214 sessions in 9 projects.
+- Works with Claude Code across many projects: 3,180 prompts typed across 214 sessions in 9 projects.
 - Credits the AI in the history: 168 of 412 commits name an AI as co-author.
 
 ### Strengths
@@ -27,6 +27,7 @@ Written by Claude on 2026-11-30 from the evidence in profile/ai-usage/evidence.m
 
 ## Fact lines
 
-- Typed 3,180 prompts across 214 Claude Code sessions in 9 projects between 2025-03-04 and 2026-10-28.
-- Made 168 commits with an AI co-author, 151 with Claude and 17 with GitHub Copilot, out of 412 commits.
-- Made commits with an AI co-author from 2025-03-05 to 2026-10-27.
+- Typed 3,180 prompts across 214 Claude Code sessions in 9 projects between 2025-03-04 and 2026-10-28. [#f1][#f2][#f3][#f4][#f5]
+- Made 168 commits with an AI co-author out of 412 commits. [#f6][#f7]
+- Made 151 commits co-authored with Claude and 17 commits co-authored with GitHub Copilot. [#f8][#f9]
+- Made commits with an AI co-author from 2025-03-05 to 2026-10-27. [#f12][#f13]

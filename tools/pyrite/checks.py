@@ -104,7 +104,9 @@ DRAFTER_VERSION = "3"
 # (s2-warn). What still blocks: a title claimed in so many words ("I was", "as", "became", "promoted to", "held", "my
 # role as", "former", "years as"), role headings, role lines and the headline, a title held at an employer the record
 # doesn't have or at the company applied to, in the clause that claims it, and dates given to a role.
-CHECKS_VERSION = "12"
+# 13: the AI usage review's own fact lines are held to the figures of the evidence they cite, so a review checked before
+# is out of date until it's run again.
+CHECKS_VERSION = "13"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
