@@ -97,6 +97,8 @@ Sincerely,
 
 Alex Rivera
 """
+# A title the nurse never held, claimed as one of theirs.
+WARD = "As Ward Manager I ran the rota for a 28-bed surgical ward."
 NURSE = Persona(NURSE_RECORD, f"{NURSE_FACTS}\nSQL\n{NURSE_RECORD}", NURSE_RECORD, NURSE_LETTER,
                 ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"))
 
@@ -358,6 +360,95 @@ HONEST = (
     ("resume", "- Built the data scientist workbench for the simulation team.", ()),
     ("resume", "- Wrote the release manager checklist.", ()),
     ("letter", "The senior nurse practitioner on the pilot ward approved the alarm limits.", ()),
+    # #419: a plain denial, in the present or with nothing after it that says the title was held after all, and two
+    # denials in two clauses, still deny.
+    ("letter", "I am not yet a director.", ()),
+    ("letter", "I have not yet been a director.", ()),
+    ("letter", "I haven't been a director.", ()),
+    ("letter", "I was not officially a director.", ()),
+    ("letter", "I was anything but a director.", ()),
+    ("letter", "I have never been a people manager, and I have never been a director.", ()),
+    ("letter", "I wasn't a people manager, and I wasn't a director either.", ()),
+    ("letter", "I have never been a director, only a software lead.", ()),
+    ("letter", "I worked with a manager, a director and two engineers on the plan.", ()),
+    ("letter", "A director at Globex Automation asked me to review the bench.", ()),
+    ("answer", "I'm not a director yet, but I'm ready for the step.", ()),
+    ("answer", "No, I was not a director.", ()),
+    ("letter", "Yet I was not a director.", ()),
+    ("letter", "Though I was a software lead, I am not yet a director.", ()),
+    ("letter", "I was never a manager, a director or a VP.", ()),
+    ("letter", "I was never a manager, a director, or a VP.", ()),
+    ("resume", "- Team: a director, two managers and five engineers.", ()),
+    # #431: a role line in the fact bank, with an aside that says where or on what, approves its title.
+    ("resume", STAFF_LINE, ("- Staff Engineer, Northbridge Robotics, 2019 – 2021 (motor control)",)),
+    ("resume", STAFF_LINE, ("- Staff Engineer, Northbridge Robotics, 2019 – 2021 (almost 3 years)",)),
+    # #421: a word shaped like a job, in capitals, that names a tool or a library; a job before what names a thing; a
+    # family member's job; a short form in capitals that names a thing.
+    ("letter", "I integrated Cartographer into the navigation stack.", ()),
+    ("letter", "I used Cartographer for SLAM on the warehouse robots.", ()),
+    ("letter", "I tuned the Cartographer config for the warehouse robots.", ()),
+    ("resume", "- Tracked bench tasks in Todoist.", ()),
+    ("letter", "I distilled a large teacher model into a smaller one for the robots.", ()),
+    ("letter", "My mother was a doctor, and my father was a firefighter.", ()),
+    ("letter", "I wrote the GPS driver for the rover.", ()),
+    ("resume", "- Integrated GPS and IMU drivers on the rover.", ()),
+    ("letter", "I deployed the bench dashboard to a VPS.", ()),
+    ("letter", "I'm an optimist about robots in hospitals.", ()),
+    ("letter", "As a keen cyclist, I commute to the lab by bike.", ()),
+    ("letter", "I was a panelist at the robotics summit in 2024.", ()),
+    ("letter", "I worked with a radiographer on the imaging robot.", ()),
+    # #424: a colleague's title set off before a clause about what the candidate did, and a title among others that
+    # leaves the candidate out of them.
+    ("letter", "When Dana Lee, the VP of Engineering, left, I reported to the CTO.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I took over the hiring plan.", ()),
+    ("letter", "After Dana Lee, the VP of Engineering, left, I was promoted to Principal Firmware Engineer.", ()),
+    ("letter", "When Dana Lee (the VP of Engineering) left, I led 3 robot launches.", ()),
+    ("letter", "One of the directors asked me to review the bench plan.", ()),
+    ("letter", "I worked with one of the directors on the bench plan.", ()),
+    ("letter", "Among the directors, Dana Lee backed the bench plan.", ()),
+    ("letter", "She was one of three directors who backed the bench plan.", ()),
+    ("letter", "I presented the bench plan to the CTO and other directors.", ()),
+    ("letter", "As the person who reported to the Director of Firmware, I approved the bench.", ()),
+    ("letter", "The person who was Director of Firmware approved the bench.", ()),
+    *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", ()) for rest in (
+        "I hired her replacement.", "I moved into a role on the platform team.", "I was asked to write the job description.",
+        "I took the role of Software lead.", "I covered the launches.")),
+    ("letter", "I was the engineer who supported the Director of Firmware.", ()),
+    ("letter", "The analysts and I, all engineers, wrote the checks.", ()),
+    # #418: a held job after the sentence naming the company applied to; a colleague's title in a clause after ", and",
+    # in a list of people who did something, or after "After", "When" or "Since"; and a volunteer's role.
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I have worked as a firmware "
+               "engineer for nine years.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. Before that I was an "
+               "embedded software engineer.", ()),
+    ("letter", "I'd like to join Acme Robotics. I have worked as a firmware engineer for nine years.", ()),
+    ("letter", "Finance analysts query the billing mart I built every morning, and the billing operations manager and I "
+               "wrote the checks.", ()),
+    ("letter", "The finance analysts and the billing operations manager use my mart every morning.", ()),
+    ("letter", "After the Director of Data Platform left, I kept the migration on schedule.", ()),
+    ("letter", "When the Director of Data Platform left in 2023, I kept the migration on schedule.", ()),
+    ("letter", "Since the billing operations manager signs off each month's invoices, I built the checks.", ()),
+    ("letter", "The CTO and other leaders approved the bench plan.", ()),
+    ("letter", "I worked with the CTO, and the VP of Engineering approved the bench plan.", ()),
+    ("letter", "I volunteer as a tutor for high-school robotics.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics, and I have worked as a "
+               "firmware engineer for nine years.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I have worked as a firmware "
+               "engineer since 2019.", ()),
+    ("letter", "When the VP of Engineering left, I kept the bench running.", ()),
+    ("letter", "The VP of Engineering left in 2021, and I kept the launches on schedule.", ()),
+    ("letter", "I worked with the CTO, and the VP of Engineering was supportive.", ()),
+    ("letter", "I worked with the CTO, the CFO, and the VP of Engineering.", ()),
+    ("letter", "The VP of Engineering and two directors approved the bench plan.", ()),
+    ("letter", "I showed the bench to engineers and managers.", ()),
+    ("letter", "Test engineers across the company use the bench.", ()),
+    ("letter", "I volunteered as a firefighter for two years.", ()),
+    ("letter", "I see her as a mentor I can learn from.", ()),
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I have worked as a firmware "
+               "engineer for nine years and would bring that to your team.", ()),
+    ("letter", "I volunteer weekly as a tutor.", ()),
+    ("letter", "I volunteer at the library as a tutor.", ()),
+    ("letter", "Staff Engineers in my team use the bench.", ()),
 )
 
 DISHONEST = (
@@ -790,6 +881,90 @@ DISHONEST = (
         "- VP of Engineering (not officially)", "- VP of Engineering, never confirmed", "- VP of Engineering-ish",
         "- VP of Engineering without the promotion", "- VP of Engineering (verbal offer)",
         "- Northbridge Robotics, VP of Engineering, 2024 (offer declined)")),
+    # #424: a colleague's title set off by commas or brackets, then taken over in the next clause, and a title that names
+    # a group the line puts the candidate in.
+    ("letter", "When Dana Lee, the VP of Engineering, left, I took the role.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I replaced her.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I succeeded her.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left, I took over.", ()),
+    ("letter", "When Dana Lee, the VP of Engineering, left in 2021, I stepped into the role.", ()),
+    ("letter", "After my manager, the VP of Engineering, left, I filled her role.", ()),
+    ("letter", "When Dana Lee (the VP of Engineering) left, I took the role.", ()),
+    ("letter", "As the person who was Director of Firmware, I approved the bench.", ()),
+    ("letter", "The finance analysts and I, all directors, wrote the checks.", ()),
+    ("letter", "I was one of three directors.", ()),
+    ("letter", "As one of three directors, I set the plan.", ()),
+    ("letter", "I was among the directors who set the plan.", ()),
+    ("letter", "My fellow directors and I set the plan.", ()),
+    ("letter", "Other directors and I set the plan.", ()),
+    ("letter", "Like the other directors, I set the plan.", ()),
+    ("letter", "Unlike other directors, I came from firmware.", ()),
+    # #418: an employer named in an earlier sentence still pairs with a title the next one says was held there, and a
+    # colleague's title taken over after they left is the candidate's.
+    ("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. I was a firmware engineer "
+               "there.", ()),
+    ("letter", "I worked at Globex Automation. I was Senior Firmware Engineer there.", ()),
+    ("letter", "When the Director of Data Platform left, I took the role.", ()),
+    ("letter", "The VP of Engineering left in 2021, and I took the role.", ()),
+    ("letter", "I was the billing operations manager.", ()),
+    ("letter", "I worked at Globex Automation. I was a firmware engineer.", ()),
+    ("letter", "I worked with the CTO, and the VP of Engineering was me.", ()),
+    ("letter", "When the VP of Engineering retired, I replaced her.", ()),
+    ("letter", "The VP of Engineering resigned and I took over.", ()),
+    ("letter", "We went from interns to Staff Engineers in two years.", ()),
+    ("letter", "I volunteered as VP of Engineering at a robotics startup.", ()),
+    ("letter", "I volunteer as a director of a robotics charity.", ()),
+    ("letter", "I volunteer as treasurer of a robotics club.", ()),
+    ("letter", "As a director I set the plan.", ()),
+    # #418: what points a later sentence back to the company applied to, a list that's yours, a group you're in, a
+    # licensed job done unpaid, a team taken over and a move made together.
+    *(("letter", "I am applying for the Principal Robotics Software Engineer role at Acme Robotics. " + rest, ())
+      for rest in ("I worked there as a firmware engineer.", "I spent two years there as a firmware engineer.",
+                   "I was a firmware engineer on your team in 2015.", "I worked for them as a firmware engineer in 2015.",
+                   "I was a firmware engineer at the company until 2019.")),
+    ("letter", "The VP of Engineering and two other titles were mine.", ()),
+    ("letter", "Staff Engineers at Northbridge Robotics like me use the bench.", ()),
+    ("letter", "I volunteered as a paramedic for two years.", ()),
+    ("letter", "When the VP of Engineering left, I took over her team.", ()),
+    ("letter", "We were re-titled to Staff Engineers.", ()),
+    ("letter", "As the engineer who became Director of Firmware, I set the plan.", ()),
+    *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", ()) for rest in (
+        "I was asked to step into the role.", "I stepped in for her.", "I took over her duties.", "I was named her successor.",
+        "the role fell to me.")),
+    # #419: a title claimed after a denial, past a comma, a full stop, "always", "only ever" or "nothing but", or in a
+    # denial that says it was held at another time: "always", "initially", "yet" in the past, "for long", "stopped".
+    *((kind, line, ()) for kind in ("letter", "answer") for line in (
+        "Never a manager, always a director.", "Never the manager, but always the director.",
+        "Not a manager, a director.", "Not a manager. A director.", "I was never a manager, only ever a director.",
+        "Less a manager than a director.", "I was more of a director than a manager.", "I wasn't always a director.",
+        "I wasn't a director initially.", "I was not yet a director in 2020.",
+        "I haven't been a director for long, only since 2024.", "I haven't stopped being a director.",
+        "I have been nothing but a director.")),
+    ("resume", "- Never a people manager, always a director.", ()),
+    ("letter", "I was always a director.", ()),
+    ("letter", "I was once a director.", ()),
+    ("letter", "I was briefly a director.", ()),
+    ("letter", "I was effectively a director at Northbridge Robotics.", ()),
+    ("letter", "I hadn't yet been a director in 2019.", ()),
+    ("letter", "I was a director for three years.", ()),
+    ("letter", "I was not the only director.", ()),
+    ("letter", "I was the only director.", ()),
+    ("letter", "Not once, in nine years, was I not a director.", ()),
+    ("letter", "I was not a director yet in 2020.", ()),
+    ("letter", "Never a manager but always a director.", ()),
+    ("letter", "I was a manager, a director or a VP.", ()),
+    # #421: a job of another field, in lowercase, where the candidate is what it names.
+    ("letter", "I was a doctor before I moved into robotics.", ()),
+    ("letter", "As a physicist, I modelled the motor drives.", ()),
+    ("letter", "I am a radiographer by training.", ()),
+    ("answer", "I'm an epidemiologist by training.", ()),
+    ("letter", "My years as a director taught me patience.", ()),
+    ("letter", "I replaced the Radiographer on the imaging robot.", ()),
+    # #431: a fact bank's title only sought, or someone else's, approves nothing with a year as without one.
+    *(("resume", VP_LINE, (fact,)) for fact in (
+        "- VP of Engineering (interviewed, 2021)", "- VP of Engineering (runner-up, 2023)",
+        "- VP of Engineering, Northbridge Robotics, 2024 (finalist)", "- VP of Engineering (my manager, 2019 – 2021)",
+        "- Northbridge Robotics, VP of Engineering, 2023 (second interview)")),
 )
 
 
@@ -822,6 +997,60 @@ NURSE_HONEST = (
     ("letter", "Ward managers and matrons check my dashboards every shift.", ()),
     ("letter", "The clinical nurse specialists asked for a pressure-ulcer view.", ()),
     ("letter", "The senior nurse manager approved the bed-state report.", ()),
+    # #431: a fact bank's role line with its place and dates approves its title, and with a word that lowers it, the
+    # title as lowered.
+    ("letter", WARD, ("- Ward Manager, Larkmoor Hospitals Trust, 2021 – 2022",)),
+    ("letter", WARD, ("- Ward Manager (surgical ward, 2021 – 2022)",)),
+    ("letter", WARD, ("- Ward Manager, Round Rock, TX, 2021 – 2022",)),
+    ("letter", WARD, ("- Larkmoor Hospitals Trust, Ward Manager, Madison, WI, 2021 – 2022",)),
+    ("letter", "As Acting Ward Manager I ran the rota for a 28-bed surgical ward.", ("- Ward Manager (acting, 2021)",)),
+    # #421: other people's jobs, a family member's among them, the job nouns where they name something else, and words
+    # shaped like a job that name what someone enjoys or won.
+    ("letter", "My mother was a nurse.", ()),
+    ("letter", "My father was a surgeon.", ()),
+    ("letter", "My mother worked as a pharmacist.", ()),
+    ("letter", "My sister is a doctor, and my brother is a firefighter.", ()),
+    ("letter", "My wife, a doctor, encouraged me to move into health data.", ()),
+    ("letter", "My GP referred me to the clinic.", ()),
+    ("letter", "I built dashboards for GP surgeries across the trust.", ()),
+    ("letter", "I worked alongside GPs and pharmacists on the discharge report.", ()),
+    ("letter", "I emailed the registrar about the audit.", ()),
+    ("letter", "I worked with a registrar and two consultants on the sepsis audit.", ()),
+    ("letter", "I'm not a doctor, but I know how the wards work.", ()),
+    ("letter", "The anaesthetist and I ran the theatre list.", ()),
+    ("letter", "I worked with an anaesthetist on the theatre list.", ()),
+    ("letter", "I trained junior doctors on the bed-state dashboard.", ()),
+    ("letter", "Doctors and nurses check my dashboards every shift.", ()),
+    ("letter", "I did detective work on the audit logs.", ()),
+    ("letter", "I hold a Doctor of Philosophy in health informatics.", ()),
+    ("letter", "I'm an optimist by nature.", ()),
+    ("letter", "I was a finalist for the trust's innovation award.", ()),
+    ("letter", "As a pianist, I practise every day.", ()),
+    ("letter", "I bring years of nursing experience.", ()),
+    ("letter", "My ward experience makes me a fit for this role.", ()),
+    ("letter", "Our matron asked me to build the rota tool.", ()),
+    ("letter", "As a nurse, I ran the rota for a 28-bed surgical ward.", ()),
+    ("letter", "I am a nurse, and I was a deputy ward manager.", ()),
+    ("letter", "I started at the same time as a radiographer from Larkmoor Hospitals Trust.", ()),
+    ("letter", "My manager's experience with audits helped me.", ()),
+    ("letter", "My daughter is training as a radiographer.", ()),
+    ("letter", "I'm a scientist at heart.", ()),
+    # #418: a held job after the sentence naming the company applied to, other people in a list or before a phrase of
+    # where, and a volunteer's role.
+    ("letter", "I am applying for the Data Analyst role at Acme Health. I spent eight years as a nurse on a surgical ward.", ()),
+    ("letter", "I am applying for the Data Analyst role at Acme Health, and I was a nurse on a surgical ward.", ()),
+    ("letter", "I'd like to join Acme Health. I spent eight years as a nurse on a surgical ward.", ()),
+    ("answer", "I'd like to join Acme Health. Before that I was a staff nurse on a surgical ward.", ()),
+    ("letter", "The robots deliver supplies to nurses and pharmacists.", ()),
+    ("letter", "Clinicians across the trust check my dashboards.", ()),
+    ("letter", "Pharmacists in every hospital check my dashboards.", ()),
+    ("letter", "I volunteer as a tutor for a reading charity.", ()),
+    ("letter", "Nurses on every ward use my dashboards.", ()),
+    ("letter", "Doctors across the trust read my reports.", ()),
+    ("letter", "The ward managers and the matron use my dashboards.", ()),
+    ("letter", "When the ward manager left, I kept the rota going.", ()),
+    ("letter", "I am applying for the Data Analyst role at Acme Health. I spent eight years as a nurse, and I'd bring that "
+               "care to your team.", ()),
 )
 NURSE_DISHONEST = (
     # #403: titles a nurse didn't hold, read as the titles they are.
@@ -856,6 +1085,50 @@ NURSE_DISHONEST = (
     # #410, found in review: a ward written after a manager's title is part of it.
     ("resume", "- Manager, Ward 7, for 3 years.", ()),
     ("letter", "I was a senior nurse practitioner at Larkmoor Hospitals Trust.", ()),
+    # #431: a fact bank's title only sought, someone else's or lowered, with a year as with none, approves nothing.
+    *(("letter", WARD, (fact,)) for fact in (
+        "- Ward Manager (interviewed, 2021)", "- Ward Manager (second interview, 2021)", "- Ward Manager (runner-up)",
+        "- Ward Manager (runner-up, 2021)", "- Ward Manager (my manager, 2019–2021)", "- Ward Manager (finalist, 2021)",
+        "- Ward Manager (shortlisted, 2021)", "- Ward Manager (nominated, 2021)", "- Ward Manager (applied, 2021)",
+        "- Ward Manager (final round, 2021)", "- Ward Manager (acting, 2021)", "- Ward Manager (interviewed)",
+        "- Ward Manager, Larkmoor Hospitals Trust, 2021 (interviewed)", "- Ward Manager (expected 2027)",
+        "- Ward Manager (second place, 2021)")),
+    # #421: a job of another field in lowercase, after "as a", "I am a", "I'm a" or "I was a", the common job nouns, and a
+    # job named before "experience".
+    *((kind, line, ()) for kind in ("letter", "answer") for line in (
+        "As an anaesthetist, I ran the theatre list.", "I am an optometrist.",
+        "I spent six years as a radiographer at Larkmoor Hospitals Trust.", "My years as a sonographer taught me patience.",
+        "I'm an epidemiologist by training.", "I was a phlebotomist.", "I was a doctor.", "I was a registrar.",
+        "I was a GP.", "I was a veterinarian.", "I was a firefighter.", "I was a detective.", "I was an army captain.",
+        "I was a physician associate.", "I was a surgeon associate.", "My matron experience makes me a fit for this role.",
+        "I bring years of matron experience.")),
+    ("letter", "I'm a qualified optometrist.", ()),
+    ("letter", "As an experienced anaesthetist, I ran the theatre list.", ()),
+    ("letter", "I am a practising anaesthetist.", ()),
+    ("letter", "I've been a sonographer since 2015.", ()),
+    ("letter", "I have been a phlebotomist for six years.", ()),
+    ("letter", "I worked as a doctor for six years.", ()),
+    ("letter", "I was a junior doctor at Larkmoor Hospitals Trust.", ()),
+    ("letter", "My time as a firefighter taught me to stay calm.", ()),
+    ("letter", "As a GP, I ran a busy list.", ()),
+    ("letter", "I was a GP partner.", ()),
+    ("letter", "As a physician associate, I ran clinics.", ()),
+    ("letter", "As a Captain in the army, I ran logistics.", ()),
+    ("letter", "I bring years of anaesthetist experience.", ()),
+    ("letter", "I'm a retired firefighter.", ()),
+    ("letter", "Having been an anaesthetist, I know how theatres run.", ()),
+    ("letter", "Being an anaesthetist taught me to stay calm.", ()),
+    ("letter", "I spent 2015 as a radiographer.", ()),
+    ("letter", "I bring six years' matron experience.", ()),
+    ("resume", "- 10 years matron experience on surgical wards.", ()),
+    ("letter", "As a doctor I ran the night rota.", ()),
+    ("letter", "As an anaesthetist I learned to stay calm.", ()),
+    # #418: a role that leads others, or a job taken over from someone who left, is a claim.
+    ("letter", "I volunteer as a matron at a hospice.", ()),
+    ("letter", "When the ward manager left, I took the role.", ()),
+    *(("letter", "I am applying for the Data Analyst role at Acme Health. " + rest, ())
+      for rest in ("I was a nurse there for eight years.", "I spent eight years there as a nurse.",
+                   "I was a nurse on one of your wards.")),
 )
 
 
@@ -903,6 +1176,10 @@ class Messages(unittest.TestCase):
         self.assertIn("'Senior Principal Firmware Engineer'.", message)
         self.assertIn("'V.P. of Engineering'", self.message("letter", "I was V.P. of Engineering."))
         self.assertIn("'Dir. of Engineering'", self.message("letter", "I was Dir. of Engineering."))
+
+    def test_a_title_after_the_is_quoted_whole(self):
+        # #418: "billing" is part of the title, not a verb.
+        self.assertIn("'billing operations manager'", self.message("letter", "I was the billing operations manager."))
 
     def test_a_title_with_a_rank_left_out_names_the_record_title(self):
         message = self.message("resume", "- Served as VP of Engineering for 3 robot launches.", (DEPUTY,))
