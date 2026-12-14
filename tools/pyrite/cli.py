@@ -537,7 +537,7 @@ def _gaps_words(found: dict[str, Any], shown: list[dict[str, Any]], least: int, 
     if not every and len(open_) > len(shown):
         print(f"\n{util.plural(len(open_) - len(shown), 'more gap')} came up in fewer applications: `pyrite gaps --min 1` lists them.")
     if shown:
-        print('\nAnswer one: pyrite gaps answer <name> --yes "what you did" --section "Section", or --no, or --dismiss.')
+        print('\nAnswer one: pyrite gaps answer <name> --yes "what you did" --section "Section", or --no, or --dismiss --reason "why".')
 
 
 @contextmanager
@@ -550,7 +550,7 @@ def cmd_gaps(args):
     from . import confirm, gaps, profile
 
     if args.action is None and args.id:
-        sys.exit('To answer a gap: pyrite gaps answer <name> --yes "what you did" --section "Section", or --no, or --dismiss.')
+        sys.exit('To answer a gap: pyrite gaps answer <name> --yes "what you did" --section "Section", or --no, or --dismiss --reason "why".')
     if args.action is None:
         # Reading needs no database: the jobs in one only say which applications were sent.
         with closing(_open_db()) if store.DB_PATH.exists() else _no_db() as conn:
@@ -575,8 +575,10 @@ def cmd_gaps(args):
                       if gaps.forget(args.id) else f"“{match['label']}” wasn't answered, so it's asked already.")
                 return
             if args.dismiss:
-                gaps.dismiss(found, args.id)
-                print(f"Stopped asking about “{match['label']}”. `pyrite gaps forget {args.id}` asks it again.")
+                if not (args.reason or "").strip():
+                    sys.exit('Say why with --reason "...": it\'s kept with the whitelisted gap for reference.')
+                gaps.dismiss(found, args.id, args.reason)
+                print(f"Whitelisted “{match['label']}”, with your reason. `pyrite gaps forget {args.id}` asks it again.")
                 return
             answer = "yes" if args.yes is not None else "no" if args.no is not None else None
             if answer is None:
@@ -1535,7 +1537,7 @@ def build_parser() -> argparse.ArgumentParser:
                              pyrite gaps
                              pyrite gaps answer vendor-management --yes "Chose and ran 3 test-lab vendors" --section Leadership
                              pyrite gaps answer kubernetes --no
-                             pyrite gaps answer travel --dismiss
+                             pyrite gaps answer travel --dismiss --reason "A choice, not a fact"
                              pyrite gaps forget kubernetes"""))
     p.add_argument("action", nargs="?", choices=("answer", "forget"), help="answer a gap, or ask about one again")
     p.add_argument("id", nargs="?", help="the gap's name, as `pyrite gaps` lists it")
@@ -1544,7 +1546,9 @@ def build_parser() -> argparse.ArgumentParser:
     said = p.add_mutually_exclusive_group()
     said.add_argument("--yes", metavar="FACT", help="you've done it: the fact to add, in words a draft could use")
     said.add_argument("--no", nargs="?", const="", metavar="TEXT", help="you haven't: added under Unsupported, in these words or the gap's")
-    said.add_argument("--dismiss", action="store_true", help="it isn't a fact to settle, such as whether you'd travel")
+    said.add_argument("--dismiss", action="store_true",
+                      help="whitelist it, with --reason: stop asking and keep it, with why, among the reviewed gaps")
+    p.add_argument("--reason", help="with --dismiss: why it's whitelisted, kept with it for reference")
     p.add_argument("--section", help="with --yes: the section of facts.md it goes in, made if it isn't there")
     _json_flag(p)
     p.set_defaults(func=cmd_gaps)

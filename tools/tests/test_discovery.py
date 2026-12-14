@@ -717,6 +717,30 @@ class Discovery(Base):
         self.clock.advance()
         self.assertEqual(self.sweep()["new"], 1)
 
+    def test_a_posting_left_out_before_its_title_was_kept_is_read_again_once(self):
+        # Rows from a version that kept only the reason can't be judged by a new setting, so they'd stay left out for
+        # good, whatever the settings let in later. The next pan reads them again, once, as new postings.
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
+        self.sweep()
+        self.conn.execute("UPDATE rejected SET company = NULL, title = NULL, location = NULL, workplace = NULL")
+        self.conn.commit()
+        self.clock.advance()
+        stats = self.sweep()
+        self.assertEqual((stats["read_untitled"], stats["rejected"]["title"]), (1, 1))
+        self.assertEqual(self.conn.execute("SELECT title FROM rejected WHERE source_id = '2'").fetchone()[0], "Head Gardener")
+        self.clock.advance()
+        self.assertEqual(self.sweep().get("read_untitled", 0), 0)  # Once only: it has its title now.
+
+    def test_a_posting_left_out_before_its_title_was_kept_comes_in_when_the_settings_now_take_it(self):
+        stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
+        self.sweep()
+        self.conn.execute("UPDATE rejected SET company = NULL, title = NULL, location = NULL, workplace = NULL")
+        self.conn.commit()
+        gardens = {"name": "Gardens", "titles": ["gardener"]}
+        self.cfg = {**self.cfg, "track": [*self.cfg["track"], gardens]}
+        self.clock.advance()
+        self.assertEqual(self.sweep()["new"], 1)
+
     def test_a_posting_still_listed_counts_however_long_ago_it_was_first_left_out(self):
         stub_feed(None, [self.posting(), self.posting("2", title="Head Gardener")])
         self.sweep()

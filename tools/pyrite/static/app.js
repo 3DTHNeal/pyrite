@@ -501,6 +501,7 @@ function renderSweep() {
     // A check from before the reason was made a sentence may have kept it without its full stop.
     if (run.stats.unmeasured) parts.push(`${String(run.stats.unmeasured).replace(/([^.!?…])\s*$/, "$1.")} Places were judged by name alone, and the next check tries again.`);
     // A save that widened a filter brings back what it now lets in, which this check read again.
+    if (run.stats.read_untitled) parts.push(`${plural(run.stats.read_untitled, "posting")} left out before Pyrite kept titles ${run.stats.read_untitled === 1 ? "was" : "were"} read again, so today's filters judged ${run.stats.read_untitled === 1 ? "it" : "them"}.`);
     if (run.stats.read_again) parts.push(`${plural(run.stats.read_again, "posting")} left out before ${run.stats.read_again === 1 ? "was" : "were"} read again, as your filters changed.`);
     // A sweep after an update that changed scoring rescores prospects first. What it dropped is named, as nothing else of it is left.
     const r = run.stats.rescored;

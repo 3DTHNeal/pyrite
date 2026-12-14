@@ -78,6 +78,10 @@ def discover(stats: dict[str, Any], new_jobs: list[dict[str, Any]]) -> str:
     if stats.get("read_again"):
         count = stats["read_again"]
         lines.append(f"{plural(count, 'posting')} left out before {'was' if count == 1 else 'were'} read again, as your filters changed.")
+    if stats.get("read_untitled"):
+        count = stats["read_untitled"]
+        lines.append(f"{plural(count, 'posting')} left out before Pyrite kept titles {'was' if count == 1 else 'were'} read again, "
+                     f"so today's filters judged {'it' if count == 1 else 'them'}.")
     if stats.get("unmeasured"):
         lines.append(f"{stats['unmeasured']} Places were judged by name alone, and the next check tries again.")
     best = sorted(new_jobs, key=lambda job: (-(job["score"] or 0), job["id"]))

@@ -70,6 +70,7 @@ from . import (
     store,
     tasks,
     tracking,
+    unenforced,
     update,
     words,
     workday,
@@ -1823,17 +1824,35 @@ def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
-    """Stop asking about a gap that doesn't apply, or ask about one again. Neither changes a file the assay reads."""
+    """Whitelist a gap with a reason, whitelist every open question at once, or ask about one again. None of them
+    changes a file the assay reads."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
     gap_id = str(body.get("id") or "")
     if body.get("action") == "dismiss":
-        gaps.dismiss(gaps.view(), gap_id)
+        gaps.dismiss(gaps.view(), gap_id, body.get("reason"))
+    elif body.get("action") == "dismiss_all":
+        gaps.dismiss_all(gaps.view(), body.get("reason"))
     elif body.get("action") == "forget":
         if not gaps.forget(gap_id):
             raise ValueError("That question wasn't answered, so there's nothing to ask again.")
     else:
-        raise ValueError("Say whether to dismiss the question or ask it again.")
+        raise ValueError("Say whether to dismiss (whitelist) the question or ask it again.")
+    return _profile_page()
+
+
+def _offlimits_review(body: dict[str, Any]) -> dict[str, Any]:
+    """Whitelist lines under Unsupported that no pattern blocks, with a reason, or put one back to be asked about. Neither
+    changes a file the assay reads."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so its lists can't be reviewed.")
+    if body.get("action") == "whitelist":
+        unenforced.whitelist(body.get("lines"), body.get("reason"))
+    elif body.get("action") == "forget":
+        if not unenforced.forget(str(body.get("line") or "")):
+            raise ValueError("That line wasn't whitelisted, so there's nothing to put back.")
+    else:
+        raise ValueError("Say whether to whitelist the lines or put one back.")
     return _profile_page()
 
 
@@ -2105,6 +2124,7 @@ PROFILE_WRITES = {
     "/api/profile/backup": _back_up,
     "/api/profile/rescore": _rescore_now,
     "/api/gaps": _gap_question,
+    "/api/offlimits/review": _offlimits_review,
     "/api/blocked-terms": _blocked_term,
     "/api/profile/suggest-facts": _suggest_facts,
     "/api/work-search/rule": worksearch.save_rule,

@@ -592,6 +592,7 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             conn.execute("DELETE FROM rejected")
         _places_measured(conn, unmeasured, started)
         read_again = _let_in_again(conn, cfg)
+        untitled = _read_untitled_again(conn)
         _fill_in_existing(conn, cfg)
         # Before reading the boards, so a prospect this drops is already among the rejected ones the boards' listings skip.
         rescored = rescore_if_outdated(conn, cfg)
@@ -631,6 +632,8 @@ def run(conn, only: str | None = None, fresh: bool = False, cfg=None, max_minute
             stats["unmeasured"] = unmeasured
         if read_again:
             stats["read_again"] = read_again
+        if untitled:
+            stats["read_untitled"] = untitled
 
         # Light parallelism on purpose: heavier loads caused DNS failures across whole sources.
         # Results are saved as each source finishes, so an interrupted sweep keeps what it got.
@@ -710,7 +713,7 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     left out for what only the whole posting says, such as its industry, so it stays left out. Where those settings
     aren't known, as in a workspace from before they were kept, or were judged while the Census list was missing, each
     one the settings now let past is read again, once. A posting left out before Pyrite kept its title and place can't
-    be judged, so it stays left out.
+    be judged from what's kept, so _read_untitled_again has the pan read it again instead.
 
     A score comes from the whole posting, which isn't kept, so one left out for its score is read again whenever its
     title and place still pass and the change could raise a score: anything that scores it, or a lower `min_score`.
@@ -741,6 +744,16 @@ def _let_in_again(conn, cfg: dict[str, Any]) -> int:
     conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", gone)
     set_meta(conn, LEFT_OUT_SETTINGS, used)
     return len(gone)
+
+
+def _read_untitled_again(conn) -> int:
+    """Forget each posting left out before Pyrite kept its title and place, so this pan reads it again, once, as a new
+    one, and return how many. Nothing kept says what it was, so no setting could ever let it back in: a filter widened
+    since would pass over it for good. This read keeps its title and place, so from here on it's judged as the rest."""
+    untitled = [tuple(row) for row in conn.execute(
+        "SELECT source_key, source_id FROM rejected WHERE title IS NULL AND reason IN ('title', 'location', 'score')")]
+    conn.executemany("DELETE FROM rejected WHERE source_key = ? AND source_id = ?", untitled)
+    return len(untitled)
 
 
 def _score_may_rise(had: str | None, used: str) -> bool:

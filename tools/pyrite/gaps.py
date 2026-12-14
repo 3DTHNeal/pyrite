@@ -413,7 +413,7 @@ def _phrase(row: dict[str, Any]) -> str:
         return f"you've done it, and added “{row['lines'][0]}” to your facts" if row.get("lines") else "you've done it"
     if row["answer"] == "no":
         return "you haven't done it, so it's under Unsupported now"
-    return "it doesn't apply"
+    return f"you whitelisted it: {row['reason']}" if row.get("reason") else "it doesn't apply"
 
 
 def record(conn, found: dict[str, Any], wanted: object, before: str, after: str) -> list[dict[str, Any]]:
@@ -442,22 +442,53 @@ def record(conn, found: dict[str, Any], wanted: object, before: str, after: str)
     return [{**row, "flagged": flag(conn, find(found, row["id"]), row)} for row in kept]
 
 
-def _remember(rows: list[dict[str, Any]], match: dict[str, Any], answer: str, lines: list[str]) -> dict[str, Any]:
+def _remember(rows: list[dict[str, Any]], match: dict[str, Any], answer: str, lines: list[str],
+              reason: str = "") -> dict[str, Any]:
     keys = [sorted(tokens(m["name"])) for m in match["members"]]
     row = {"id": match["id"], "label": match["label"], "answer": answer, "at": store.now(), "lines": lines,
            "keys": [list(key) for key in dict.fromkeys(tuple(key) for key in keys if key)]}
+    if reason:
+        row["reason"] = reason
     rows[:] = [r for r in rows if r.get("id") != match["id"]] + [row]
     return row
 
 
-def dismiss(found: dict[str, Any], gap_id: str) -> dict[str, Any]:
-    """Stop asking about a gap that isn't a fact to settle, such as whether to travel. No file changes."""
+def _reason(value: object) -> str:
+    """Why a gap is whitelisted, as one line. A whitelisting is kept for reference, so it has to say why."""
+    text = forms.one_line(value if isinstance(value, str) else "", "The reason")
+    if not text:
+        raise ValueError("Say why, in a few words: the reason is kept with the whitelisted gap for reference.")
+    if len(text) > MAX_TEXT:
+        raise ValueError(f"The reason is over {MAX_TEXT} characters. Keep it to a line.")
+    return text
+
+
+def dismiss(found: dict[str, Any], gap_id: str, reason: object = None) -> dict[str, Any]:
+    """Whitelist a gap: stop asking about it, and keep it, with why, among the reviewed ones. It may be a decision
+    rather than a fact, such as whether to travel, or one you've thought about and are leaving as a gap. No file the
+    assay reads changes, and a requirement new to the notes is still asked."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so its questions can't be answered.")
+    why = _reason(reason)
     rows = answers()
-    row = _remember(rows, find(found, gap_id), "dismissed", [])
+    row = _remember(rows, find(found, gap_id), "dismissed", [], why)
     _save_answers(rows)
     return row
+
+
+def dismiss_all(found: dict[str, Any], reason: object) -> list[dict[str, Any]]:
+    """Whitelist every question still open, with one reason, so a round you've been through stops asking until a gap
+    new to the notes comes up. Only the questions: a gap raised by one application isn't asked, so it's left as it is."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so its questions can't be answered.")
+    why = _reason(reason)
+    asked = questions(found)
+    if not asked:
+        raise ValueError("Nothing is waiting for an answer, so there's nothing to whitelist.")
+    rows = answers()
+    kept = [_remember(rows, match, "dismissed", [], why) for match in asked]
+    _save_answers(rows)
+    return kept
 
 
 def forget(gap_id: str) -> bool:

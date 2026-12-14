@@ -262,7 +262,7 @@ class Answering(Workspace):
 
     def test_dismissing_and_asking_again_change_no_file(self):
         before = self.facts()
-        page = server._gap_question({"action": "dismiss", "id": "team-size"})
+        page = server._gap_question({"action": "dismiss", "id": "team-size", "reason": "Not a fact to settle."})
         self.assertEqual(self.facts(), before)
         self.assertEqual([g["id"] for g in gaps.questions(page["gaps"])], ["rust"])
         self.assertEqual(self.events(), [])
@@ -272,6 +272,47 @@ class Answering(Workspace):
             server._gap_question({"action": "forget", "id": "team-size"})
         with self.assertRaisesRegex(ValueError, "dismiss"):
             server._gap_question({"action": "delete", "id": "team-size"})
+
+    def test_whitelisting_needs_a_reason_and_keeps_it(self):
+        for reason in ("", "  ", None):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "reason"):
+                server._gap_question({"action": "dismiss", "id": "rust", "reason": reason})
+        self.assertEqual(gaps.answers(), [])
+        page = server._gap_question({"action": "dismiss", "id": "rust", "reason": "Rust isn't the job; C is."})
+        rust = next(g for g in page["gaps"]["groups"] if g["id"] == "rust")
+        self.assertEqual(rust["state"], "answered")
+        self.assertEqual(rust["answer"]["answer"], "dismissed")
+        self.assertEqual(rust["answer"]["reason"], "Rust isn't the job; C is.")
+
+    def test_whitelisting_the_rest_reviews_the_round_until_a_new_gap_comes(self):
+        before = self.facts()
+        self.assertEqual(next(s for s in profile.view()["steps"] if s["id"] == "gaps")["status"], "attention")
+        with self.assertRaisesRegex(ValueError, "reason"):
+            server._gap_question({"action": "dismiss_all", "reason": ""})
+        page = server._gap_question({"action": "dismiss_all", "reason": "Reviewed the first round."})
+        self.assertEqual(self.facts(), before)
+        self.assertEqual(gaps.questions(page["gaps"]), [])
+        # Only the questions are whitelisted: a gap raised once was never asked, so it isn't.
+        rows = {r["id"]: r for r in gaps.answers()}
+        self.assertEqual(set(rows), {"rust", "team-size"})
+        self.assertEqual({r["reason"] for r in rows.values()}, {"Reviewed the first round."})
+        view = profile.view()
+        section = next(s for s in view["steps"] if s["id"] == "gaps")
+        self.assertEqual(section["status"], "set")
+        self.assertEqual(section["summary"], "Reviewed: 2 whitelisted, nothing new")
+        self.assertFalse(any(n["step"] == "gaps" for n in view["needs"]))
+        # A requirement that's new to the notes is asked, alone, and the section wants you again.
+        fourth = self.root / "applications" / "2026-12-hooli-firmware-lead"
+        fifth = self.root / "applications" / "2026-12-umbrella-firmware-lead"
+        for folder in (fourth, fifth):
+            folder.mkdir()
+            (folder / "notes.md").write_text("# X: Y\n\n## Gaps to prepare for\n\n1. **Hands-on Zephyr RTOS.** Nothing on record.\n",
+                                             encoding="utf-8")
+        found = gaps.view(self.conn)
+        self.assertEqual([g["label"] for g in gaps.questions(found)], ["Hands-on Zephyr RTOS"])
+        self.assertEqual(next(s for s in profile.view()["steps"] if s["id"] == "gaps")["status"], "attention")
+        with self.assertRaisesRegex(ValueError, "Nothing"):
+            gaps.dismiss_all({"groups": []}, "Because.")
 
     def test_a_new_wording_of_an_answered_gap_counts_as_answered(self):
         self.save({"id": "rust", "answer": "no"})
@@ -334,7 +375,9 @@ class Command(Workspace):
         self.assertEqual({r["id"]: r["answer"] for r in gaps.answers()}, {"rust": "yes", "team-size": "no"})
         self.assertIn("Choose the section", self.run_cli("answer", "travel", "--yes", "Travelled a lot"))
         self.assertIn("Answer with --yes", self.run_cli("answer", "travel"))
-        self.assertIn("Stopped asking", self.run_cli("answer", "travel", "--dismiss"))
+        self.assertIn("--reason", self.run_cli("answer", "travel", "--dismiss"))
+        self.assertIn("Whitelisted", self.run_cli("answer", "travel", "--dismiss", "--reason", "A choice, not a fact."))
+        self.assertEqual({r["id"]: r.get("reason") for r in gaps.answers()}["travel"], "A choice, not a fact.")
         self.assertIn("will be asked again", self.run_cli("forget", "travel"))
         self.assertIn("No gap called", self.run_cli("answer", "nope", "--no"))
 
@@ -342,7 +385,7 @@ class Command(Workspace):
         with mock.patch.object(store, "IS_EXAMPLE", True):
             self.assertIn("fictional example", self.run_cli("answer", "rust", "--no"))
             with self.assertRaisesRegex(ValueError, "demo"):
-                server._gap_question({"action": "dismiss", "id": "rust"})
+                server._gap_question({"action": "dismiss", "id": "rust", "reason": "Because."})
 
 
 class Untouched(unittest.TestCase):
