@@ -87,7 +87,8 @@ DRAFTER_VERSION = "3"
 # naming two dated roles, role by role, to the record.
 # 10 approves no title from a fact bank's role line whose other parts say it was only sought, hedge it or give it to
 # someone else, and keeps a word there that lowers it.
-CHECKS_VERSION = "10"
+# 11 keeps a confirmed line that says what was done beside a title, such as "Staff Engineer, led the HIL bench".
+CHECKS_VERSION = "11"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".

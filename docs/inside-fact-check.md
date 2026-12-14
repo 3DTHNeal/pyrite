@@ -157,7 +157,7 @@ The title and claim rules went through four rounds of bug fixing (merged in #349
 - **It waives only those checks, for that exact line.** Each confirmed row is blanked, as a single space (`UNCONFIRMED`) so every other row keeps its place, in the text that only the title and role checks read. Its numbers, terms and citations are checked as on any line.
 - **Exact means as printed.** `confirmed.key()` compares with notes, citations, bold, the bullet and extra spacing aside, and otherwise character for character, not the folded reading, so a line that prints differently is a different line.
 - **It approves nothing else.** The section is cut out of every source.
-- **Some lines never qualify** (`confirmed.refusal()`, `checks.ABSOLUTE`): one naming anything under "Do not use" or "Unsupported", or holding a link, placeholder or hidden characters; a heading, the headline or the contact line; one over `MAX_LINE`, 600 characters; and a bare title (`title_only()`), which would pass wherever a title stands alone.
+- **Some lines never qualify** (`confirmed.refusal()`, `checks.ABSOLUTE`): one naming anything under "Do not use" or "Unsupported", or holding a link, placeholder or hidden characters; a heading, the headline or the contact line; one over `MAX_LINE`, 600 characters; and a bare title (`title_only()`), which would pass wherever a title stands alone. One other part beside the title may name an employer, even in lowercase, but not one that's a clause saying what was done: "I" or "we", a past such as "led" or "wrote" (`DONE`), or a word ending in -ed or -ing anywhere but in the lowercase name that opens a part after "at", as in "at boeing" (#452).
 
 A loosened rule changes every draft, and an approved title would read as a job you held wherever a draft put it. A confirmed line covers only itself, and you've read it. The cost, per [The assay](assay.md#decisions): a confirmed line isn't tied to where it sits, so read where a draft puts it.
 
@@ -171,7 +171,7 @@ Tightening is free. A change saved on the dashboard that lets drafts say more ne
 
 On a pass, `check_application()` stores `checked`, a SHA-256 hash of each draft and built document, and `checked_sources`, hashes of each source, of the `[guard]` rules (`seal.value_digest()`, key order aside) and the checker's version under `CHECKER_KEY`, "the assay". [`not_covered()`](../tools/pyrite/checks.py) hashes again and names what changed. The fill sheet says so at its top, Workday autofill refuses to type role text that didn't pass, and a reopened job goes back to ready only if the pass still holds. Confirming a line edits `facts.md`, so earlier passes show as changed too.
 
-`CHECKER_VERSION` is `"1.7.0 + pyrite 9"`: the package's `__version__`, whose minor number rises whenever a verdict could change, and `CHECKS_VERSION`, which `checks.py` bumps whenever a change could turn a pass into a block or back, with a comment recording what each version changed. A draft passed by an older checker is flagged "The assay was updated after it passed the draft, and may judge it differently now".
+`CHECKER_VERSION` is `"1.7.0 + pyrite 11"`: the package's `__version__`, whose minor number rises whenever a verdict could change, and `CHECKS_VERSION`, which `checks.py` bumps whenever a change could turn a pass into a block or back, with a comment recording what each version changed. A draft passed by an older checker is flagged "The assay was updated after it passed the draft, and may judge it differently now".
 
 ## How the catch rate is measured
 

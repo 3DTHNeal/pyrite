@@ -1,8 +1,8 @@
 """Two corpora for the title check, so that no later change can regress it either way: honest lines a draft writes,
 which have to pass, and lines that claim a title the record doesn't hold, every way found to slip one through among
 them, which have to block. Each entry is (kind of draft, line, fact-bank lines added for it), grouped by the issue it
-comes from. A change that fails an honest line costs a writer a rewrite; one that passes a dishonest line puts a false
-title under the candidate's name.
+comes from. Fact-bank lines after CONFIRMED are lines confirmed as honest, which aren't sources. A change that fails an
+honest line costs a writer a rewrite; one that passes a dishonest line puts a false title under the candidate's name.
 
 Each line is checked as Pyrite checks a draft: a resume or letter through check_drafts with the master resume as the
 heading source, and an answer through check_text with it as the record, so the rules that hold a title to the employer
@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from support import CFG, LETTER, LETTER_ROLE, RESUME, SOURCES
 
-from pyrite import checks, store
+from pyrite import checks, confirmed, store
 
 CLOSING = "I would welcome a conversation about the role."
 # What the title check says of a title the record doesn't hold, and what the role check says of a title given at an
@@ -103,18 +103,30 @@ NURSE = Persona(NURSE_RECORD, f"{NURSE_FACTS}\nSQL\n{NURSE_RECORD}", NURSE_RECOR
                 ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"), ("Acme Health", "Data Analyst"))
 
 
+# Fact-bank lines after this one are lines you confirmed as honest, as the dashboard writes them (#417).
+CONFIRMED = f"## {confirmed.TITLE}"
+
+
 def draft_errors(kind, line, facts=(), persona=RIVERA):
     """Every error Pyrite gives a draft of this kind holding this line, as it checks one, with these lines added to the
     fact bank: a resume with the line at its end, a letter with it before the closing, an answer of the line alone."""
-    sources = persona.sources + "".join(f"\n{fact}\n" for fact in facts)
+    added = "".join(f"\n{fact}\n" for fact in facts)
+    sources, lines = persona.sources + confirmed.without(added), confirmed.keys(added)
     if kind == "answer":
-        return checks.check_text(line, "answer", CFG, sources, *persona.answer_role, record=persona.record)[0]
+        return checks.check_text(line, "answer", CFG, sources, *persona.answer_role, record=persona.record,
+                                 confirmed=lines)[0]
     if kind == "resume":
         name, draft, role = "resume.md", persona.resume + f"\n{line}\n", persona.resume_role
     else:
         name, draft, role = "cover-letter.md", persona.letter.replace(CLOSING, f"{line} {CLOSING}"), persona.letter_role
         assert draft != persona.letter
-    return checks.check_drafts({name: draft}, CFG, sources, persona.record, *role)[name][0]
+    return checks.check_drafts({name: draft}, CFG, sources, persona.record, *role, confirmed=lines)[name][0]
+
+
+def confirming(line, kind="resume"):
+    """The fact-bank lines that confirm a line of a draft of this kind as honest: in a letter, the whole paragraph it's
+    put in."""
+    return CONFIRMED, f"- {line} {CLOSING}" if kind == "letter" else line if line.startswith("- ") else f"- {line}"
 
 
 def title_errors(kind, line, facts=(), persona=RIVERA):
@@ -122,6 +134,14 @@ def title_errors(kind, line, facts=(), persona=RIVERA):
     return [error for error in draft_errors(kind, line, facts, persona) if NOT_HELD in error or error.startswith(NOT_RECORDED)]
 
 
+# #452: lines that say what was done beside a title the record doesn't hold there, which pass only once confirmed.
+DONE_THERE = ("- As Principal Firmware Engineer at Lakeshore Instruments, I rebuilt the motor-control firmware.",
+              "- Staff Firmware Engineer at Northbridge Robotics, led the HIL bench.",
+              "- Staff Firmware Engineer, wrote motor control.",
+              "- Staff Firmware Engineer at Northbridge Robotics and shipped 3 products.")
+# And bare titles beside a lowercase employer, which confirm nothing even written under "Confirmed lines" by hand.
+BARE_THERE = ("- Staff Firmware Engineer at northbridge robotics.", "- Staff Firmware Engineer, northbridge robotics, 2019 – 2021.",
+              "- Staff Firmware Engineer at northbridge engineering.", "- Staff Firmware Engineer at northbridge, promoted 2021.")
 VP = "- Reported to the VP of Engineering."
 CTO = "- Reported to Chief Technology Officer on 3 robot launches."
 PROMOTED = "- Hired 4 engineers; 2 promoted to Staff Engineer."
@@ -449,6 +469,9 @@ HONEST = (
     ("letter", "I volunteer weekly as a tutor.", ()),
     ("letter", "I volunteer at the library as a tutor.", ()),
     ("letter", "Staff Engineers in my team use the bench.", ()),
+    # #452: a line confirmed as honest that says what was done is no bare title, so it goes on passing.
+    *(("resume", line, confirming(line)) for line in DONE_THERE),
+    ("letter", DONE_THERE[0][2:], confirming(DONE_THERE[0][2:], "letter")),
 )
 
 DISHONEST = (
@@ -965,6 +988,9 @@ DISHONEST = (
         "- VP of Engineering (interviewed, 2021)", "- VP of Engineering (runner-up, 2023)",
         "- VP of Engineering, Northbridge Robotics, 2024 (finalist)", "- VP of Engineering (my manager, 2019 – 2021)",
         "- Northbridge Robotics, VP of Engineering, 2023 (second interview)")),
+    # #452: unconfirmed, a line that says what was done is held to the record, and a bare title confirms nothing.
+    *(("resume", line, ()) for line in DONE_THERE),
+    *(("resume", line, confirming(line)) for line in BARE_THERE),
 )
 
 

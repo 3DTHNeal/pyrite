@@ -282,6 +282,40 @@ class TheCheck(unittest.TestCase):
                      "- Firmware lead, rebuilt the bench and shipped the motor tests."):
             with self.subTest(line):
                 self.assertFalse(confirmed.title_only(line))
+        # An employer whose lowercase name ends in -ing or -ed, after "at", is still only an employer.
+        for line in ("Firmware lead at northbridge engineering", "Firmware lead at united airlines",
+                     "Firmware lead at the boeing company", "Firmware lead at university of reading",
+                     "Firmware lead at johnson and johnson", "Firmware lead at northbridge, promoted 2021"):
+            with self.subTest(line):
+                self.assertTrue(confirmed.title_only(line))
+
+    def test_a_line_that_says_what_you_did_after_a_title_is_no_bare_title(self):
+        # #434 read any one other part of up to 3 lowercase words as an employer, even after a comma, so these were
+        # refused, and dropped from the fact bank where they were confirmed already (#452). An employer's name has no
+        # "I" or "we" in it, no "led", "wrote" or "rebuilt", and nothing ending in -ed or -ing after "and" or a name.
+        lines = ("As Principal Firmware Engineer at Lakeshore Instruments, I rebuilt the motor-control firmware",
+                 "Staff Firmware Engineer at Northbridge Robotics, led the HIL bench",
+                 "Staff Firmware Engineer, wrote motor control",
+                 "Staff Firmware Engineer at Northbridge Robotics and shipped 3 products",
+                 "Staff Firmware Engineer at northbridge and shipped 3 products",
+                 "Staff Firmware Engineer at Northbridge Robotics shipping 3 products",
+                 "Staff Firmware Engineer at Northbridge Robotics and led 3 launches",
+                 "Staff Firmware Engineer – ran the HIL bench", "Staff Firmware Engineer; built the HIL bench",
+                 "Firmware lead, we shipped the motor tests", "Staff Firmware Engineer, set up the HIL bench",
+                 "Staff Firmware Engineer (cut boot time)", "Firmware lead at northbridge where I led launches")
+        facts = FACTS
+        for line in lines:
+            with self.subTest(line):
+                self.assertFalse(confirmed.title_only(line))
+                self.assertIsNone(confirmed.refusal(line))
+                facts = confirmed.add(facts, line)
+        self.assertEqual(confirmed.keys(facts), frozenset(confirmed.key(line) for line in lines))
+        # So a draft with one, blocked until it's confirmed, passes once it is, and goes on passing.
+        line = "- As Principal Firmware Engineer at Lakeshore Instruments, I rebuilt the motor-control firmware."
+        resume = RESUME.replace(FALSE_TITLE_LINE, line, 1)
+        self.assertTrue(any("differ from your record" in error for error in check(resume)), check(resume))
+        self.assertEqual([entry["text"] for entry in offered(resume)], [line])
+        self.assertEqual(check(resume, confirmed.add(FACTS, line)), [])
 
     def test_headings_and_the_headline_are_never_offered(self):
         resume = RESUME.replace("#### Firmware Engineering Manager | Madison, WI | Mar 2020 – Jan 2023",
