@@ -2967,7 +2967,9 @@ _GAP = (r"(?:\s+(?!(?:hardly|barely|scarcely|nearly|almost|supposedly|allegedly|
 _SELF = r"(?:\b(?-i:I)(?:['’](?:ve|d|m))?|\bwe(?:['’](?:ve|d|re))?)"
 _AUX = (r"(?:\s+(?:have|has|had|will|would|also|then|later|eventually|soon|once|already|still|always|officially|"
         r"formally|ultimately|finally|previously|recently|first|just|only|now|since|both|all|each|ever|long|in\s+fact|"
-        r"went\s+on\s+to|got\s+to|came\s+to|grew\s+to|\w+ly))*")
+        r"went\s+on\s+to|got\s+to|came\s+to|grew\s+to|"
+        # Not a hedge, which says it wasn't so: "I nearly became VP", "I was supposedly promoted" (adv-plain).
+        r"(?!(?:hardly|barely|scarcely|nearly|almost|supposedly|allegedly|reportedly|apparently|seemingly)\b)\w+ly))*")
 # What a sentence may open with before its verb when it has no subject, as a resume's lines don't: "In 2019, served
 # as ...", "Later promoted to ...".
 _LEADING = (r"(?:(?:in|from|since|by|during|after)\s+(?:\w+\s+)?(?:19|20)\d\d\s*,?\s+|(?:then|later|eventually|"
@@ -2976,17 +2978,27 @@ _LEADING = (r"(?:(?:in|from|since|by|during|after)\s+(?:\w+\s+)?(?:19|20)\d\d\s*
 _BEING = (r"(?:['’]m|\s+(?:am|was|were|been|be|became|become|remained|remain|stayed|stay))"
           r"(?:\s+(?:named|made|appointed|elected|titled|designated|confirmed|promoted|hired|recruited|employed|engaged|"
           r"retained|selected|chosen|picked|tapped|installed|brought\s+on|taken\s+on|kept\s+on)(?:\s+(?:as|to|into))?)?")
-# Verbs that move someone into the title after them: "promoted to", "rose to", "stepped up to".
-_MOVED = (r"(?:promoted|elevated|advanced|moved\s+up|stepped\s+up|stepped|moved|rose|risen|progressed|graduated|"
-          r"bumped\s+up|went\s+on)(?:\s+back|\s+\w+ly)?(?:\s+(?:from|through)\s+[^,;:()]{1,60}?)?\s+(?:to|into)(?:\s+(?:the\s+)?(?:role|position|title|rank|post|level|"
-          r"job)\s+of)?")
+# Verbs that move someone into the title after them: "promoted to", "rose to", "stepped up to", "promoted again to",
+# "promoted in 2020 to", "worked my way up to", "went from engineer to", "earned promotion to", "re-titled to",
+# "hired into" (adv-plain).
+_MOVED = (r"(?:(?:promoted|elevated|advanced|moved\s+up|stepped\s+up|stepped|moved|rose|risen|progressed|graduated|"
+          r"bumped\s+up|went\s+on|climbed|transitioned|grew|worked\s+(?:my|our)\s+way\s+up|re[-\s]?titled|re[-\s]?graded|"
+          r"reclassified|upgraded|(?:earned|won|got|received|secured|gained)\s+(?:(?:a|an|the|my|our|early|quick|rapid)\s+)*"
+          r"promotion|(?:hired|recruited)(?=\s+into))(?:\s+back|\s+\w+ly|\s+again|\s+twice|\s+in\s+(?:\w+\s+)?(?:19|20)\d\d)*"
+          r"(?:\s+(?:from|through)\s+[^,;:()]{1,60}?)?|went\s+from\s+[^,;:()]{1,60}?)\s+(?:to|into)"
+          r"(?:\s+(?:the\s+)?(?:role|position|title|rank|post|level|job)\s+of)?")
 # Verbs a line with no subject opens with that give the title after "as": "Served as", "Joined Globex as".
 _OPENING_VERB = r"(?:\w+ed|began|came|ran|led|spent|took|went|grew|rose|stood|held|made|got|won|kept|left|built)"
 _TITLE_OF = r"(?:\s+(?:the|a|an|my|that|this))?\s+(?:title|role|position|rank|post|job)\s+of"
 # "Six years as a nurse", "Being an anaesthetist", "Having been a director": claims whatever follows the title.
-_YEARS_AS = (r"(?:\x02|[,;:(]\s*|\b(?:and|with|after|over)\s+)(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
+_YEARS_AS = (r"(?:\x02|[,;:(]\s*|\b(?:and|with|after|over)\s+)(?:(?:those|these|the|my|our|all|first|last)\s+)*"
+             r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
              r"eleven|twelve|fifteen|twenty|many|several|a\s+few)\+?\s+(?:years?|months?|decades?)(?:\s+(?:of\s+)?"
-             rf"(?:experience|work|service))?\s+as{_GAP}\Z")
+             rf"(?:experience|work|service))?\s+as{_GAP}\Z"
+             # "The years I spent as a nurse", "the time I served as VP" (adv-plain).
+             r"|(?:\x02|[,;:(]\s*|\b(?:and|with|after|over)\s+)(?:(?:those|these|the|my|our|all|first|last|\d+|one|two|three|"
+             r"four|five|six|seven|eight|nine|ten|many|several|few)\s+)*(?:years?|months?|decades?|time|days|stint|tenure|"
+             rf"spell)\s+(?:(?-i:I)|we)\s+(?:spent|served|worked|was|were|had)\s+as{_GAP}\Z")
 _BEING_OPENING = (rf"\x02{_LEADING}(?:having\s+been|being)(?:\s+(?:named|made|appointed|promoted|elected)(?:\s+(?:as|to))?)?"
                   rf"{_GAP}\Z")
 # Each reads the sentence up to the title, which starts where the last space matched ends.
@@ -3011,7 +3023,7 @@ CLAIM_FRAMES = re.compile(
     # well as" or "the same as".
     rf"|(?:{_SELF}|\x02{_LEADING}{_OPENING_VERB}\b)[^,;:()\x02]{{0,80}}?(?<!\bsuch)(?<!\bwell)(?<!\bsame)\s+as{_GAP}\Z"
     # "I was promoted to VP", "we rose to director", and with no subject, "Promoted to VP".
-    rf"|(?:{_SELF}{_AUX}(?:\s+(?:was|were|been|got|get))?|\x02{_LEADING}(?:(?:within|after|in|over)\s+[^,;:()]{{1,40}}?"
+    rf"|(?:{_SELF}{_AUX}(?:\s+(?:was|were|been|got|get){_AUX})?|\x02{_LEADING}(?:(?:within|after|in|over)\s+[^,;:()]{{1,40}}?"
     rf"\s*,?\s+|[\w-]+\s+(?:years?|months?)\s+later\s*,?\s+)?(?:was\s+|got\s+)?|,\s*then\s+)\s*{_MOVED}{_GAP}\Z"
     # "made me VP", "hired me as VP", "promoted me to VP", "gave me the title of VP".
     r"|\b(?:made|named|appointed|promoted|hired|recruited|brought|took|taken|employed|engaged|elected|kept|retained|had|"
@@ -3020,6 +3032,14 @@ CLAIM_FRAMES = re.compile(
     # "called me their VP", "introduced me as VP", "listed me as VP" (adv-who), but not "introduced me to the VP".
     rf"|\b(?:called|calls|dubbed|nicknamed|titled|styled|listed|introduced|billed|credited|announced|named)\s+(?:me|us)"
     rf"(?:\s+as)?{_GAP}\Z"
+    # "I was one of two engineers promoted to VP", "I'm no longer a director", "I have never been less than a director",
+    # "I was nothing but a director" (adv-plain).
+    rf"|{_SELF}{_AUX}{_BEING}\s+(?:one|each|both|all|among|amongst)(?:\s+of)?\s+[^,;:.!?]{{0,40}}?\s+(?:promoted|elevated|named|"
+    rf"appointed|made|hired|recruited|moved\s+up)\s+(?:to|as|into){_GAP}\Z"
+    rf"|{_SELF}{_AUX}{_BEING}\s+(?:no\s+longer|not\s+any\s+longer|nothing\s+(?:but|less\s+than|short\s+of)|no\s+less\s+than|"
+    rf"none\s+other\s+than){_GAP}\Z"
+    rf"|{_SELF}{_AUX}(?:\s+(?:not|never)|n['’]t)(?:\s+(?:been|be|was|were|am|is|are|ever))*\s+(?:less\s+than|"
+    rf"anything\s+(?:less\s+than|but|other\s+than|short\s+of)|other\s+than|short\s+of){_GAP}\Z"
     # "Six years as a nurse taught me ...", opening its sentence or clause.
     rf"|{_YEARS_AS}"
     # "Principal Firmware Engineer and former VP", "Former VP of Engineering at Globex".
@@ -3027,7 +3047,8 @@ CLAIM_FRAMES = re.compile(
 # "my role as VP", "in my time as director", "my promotion to director", "my years as a nurse": whatever follows.
 MY_AS_FRAME = re.compile(r"\b(?:my|our)\s+(?:[\w&-]+\s+){0,3}?(?:role|title|position|job|post|time|years?|days|stint|tenure|"
                          rf"career|spell|promotion|appointment|elevation|move|step|rise|experience|background|work)(?:\s+up)?"
-                         rf"\s+(?:as|to|into){_GAP}\Z",
+                         # "My time at Globex Automation as VP" (adv-plain).
+                         rf"(?:\s+(?:at|with|in|on|for)\s+[^,;:()]{{1,60}}?)?\s+(?:as|to|into){_GAP}\Z",
                          re.I)
 CLAIMED_WHATEVER_FOLLOWS = re.compile(rf"{_YEARS_AS}|{_BEING_OPENING}", re.I)
 # "As VP, I ...": "as" opening a sentence or clause, where what follows the title bears it out.
@@ -3041,7 +3062,13 @@ AS_BORNE_OUT = re.compile(r"(?:\s+(?:at|for|with|in|on|of|from|during|since|unti
 # role", "took the director job", "held the title of VP".
 HOLDING_FRAME = re.compile(rf"(?:{_SELF}{_AUX}\s+|\x02{_LEADING})(?:held|hold|holds|had|have|assumed|assume|took|take|"
                            rf"accepted|accept|earned|filled|fill|inherited|landed|won|got|secured|kept|retained|"
-                           rf"stepped\s+into|took\s+on|moved\s+into|occupied)({_TITLE_OF})?{_GAP}\Z", re.I)
+                           rf"stepped\s+into|took\s+on|moved\s+into|occupied|"
+                           # "I carry the VP title", "Received the VP title", "I was given the VP title", "I hold the
+                           # title VP of Engineering" (adv-plain).
+                           rf"carry|carries|carried|bear|bears|bore|wear|wears|wore|received|receive|"
+                           rf"(?:(?:was|were|been|got|get)\s+)?(?:given|awarded|granted|handed|assigned))"
+                           rf"(?:({_TITLE_OF})|(?P<bare>(?:\s+(?:the|my|that|this))?\s+(?:title|role|position|rank|job)))?{_GAP}\Z",
+                           re.I)
 # "My VP of Engineering role", "my matron years": "my" before the title and a word for it after.
 MY_FRAME = re.compile(rf"\b(?:my|our)(?:\s+(?:{'|'.join(sorted(MY_TITLE | {'old'}))}))?\s+\Z", re.I)
 # A word for a role after a title: "the VP role", "my director years".
@@ -3054,7 +3081,7 @@ NOT_A_JOB = re.compile(r"\s+(?:at\s+heart|by\s+nature)\b", re.I)
 UNPAID_OR_INSTEAD = re.compile(r"\bvolunteer\w*\b[^,;:.]*\Z|\b(?:rather\s+than|instead\s+of)\s+(?:as\s+)?"
                                r"(?:(?:a|an|the|their|my)\s+)?\Z", re.I)
 # What may follow a title that ends its phrase: the end, punctuation, a preposition or conjunction, a date, or "I".
-TITLE_ENDS = re.compile(r"\s*(?:$|[,.;:!?)\]—–(|·]|\s-\s)|\s+(?:at|for|with|in|on|of|from|during|since|until|till|via|"
+TITLE_ENDS = re.compile(r"\s*(?:$|[,.;:!?)\[\]—–(|·]|\s-\s)|\s+(?:at|for|with|in|on|of|from|during|since|until|till|via|"
                         r"between|over|across|and|or|but|before|after|when|while|where|then|through|to|by|under|"
                         r"within|inside|again|too|now|today|already|myself|ourselves|(?-i:I)|we|who|that|which|"
                         r"(?:19|20)\d\d)\b",
@@ -3151,7 +3178,8 @@ SELF_NEXT = re.compile(rf"{_HELD_WHERE}(?:\s*\(\s*(?:(?-i:I)\b|me\b|myself\b|you
 # bench", "After becoming VP of Engineering, I led 3 launches", "Once promoted to director, led 3 launches" (adv-who).
 # "After the VP of Engineering, I spoke" sets off no title of the candidate's, so "after" needs a verb after it.
 _BECOMING = (r"(?:becoming|being|having\s+been|having\s+become|serving\s+as|working\s+as|acting\s+as|hired\s+as|"
-             r"recruited\s+as|brought\s+(?:on|in)\s+as|promoted\s+to|elevated\s+to|named|appointed|elected|made)")
+             r"recruited\s+as|brought\s+(?:on|in)\s+as|promoted\s+to|elevated\s+to|named|appointed|elected|made|"
+             r"(?:(?:my|a|the|an)\s+)?(?:promotion|elevation|appointment|move|transition)\s+(?:to|as|into))")
 OPENING_SELF = re.compile(
     r"\x02(?:(?P<joined>while|whilst|when|once|though|although|even\s+as|then|now|still|formerly|already|newly|"
     r"recently|later|eventually|briefly)\s*,?\s+)*"
@@ -3244,7 +3272,10 @@ BEING_POSSESSED = re.compile(r"\b(?:was|were|is|are|am|be|been|being|became|beco
 # The candidate said to be the title, after it: "the VP of Engineering, was me", "duties were mine".
 SAID_SELF = re.compile(r"(?:\s+(?:title|role|job|position|post|duties|seat|chair))?(?:\s+(?:at|of|on|for|in)\s+[^,.;:()]{0,40}?)?"
                        r"\s*(?:,[^,.;:]{0,40},)?\s+(?:also\s+|then\s+|later\s+|soon\s+)?(?:was|is|were|became|are|will\s+be|"
-                       r"would\s+be|has\s+been|had\s+been)\s+(?:me|mine|myself)\b|\s+myself\b", re.I)
+                       r"would\s+be|has\s+been|had\s+been)\s+(?:me|mine|myself)\b|\s+myself\b"
+                       # "The VP of Engineering, that was me" (adv-plain).
+                       r"|\s*(?:,|—|–|\s-|:)\s*(?:that|this|it|which)\s+(?:was|is|['’]s|would\s+be|has\s+been|had\s+been)\s+"
+                       r"(?:me|mine|myself|yours\s+truly)\b", re.I)
 # A title said to be a named person's: "was Dana Lee".
 WAS_NAMED = re.compile(r"(?:\s+(?:at|of|on|for|in)\s+[^,.;:()]{0,40}?)?\s+(?:was|is|became|remains)\s+"
                        r"((?-i:[A-Z][a-z][\w'’-]*\s+([A-Z][\w'’-]+)))", re.I)
@@ -3278,6 +3309,96 @@ def _did_something(after: str, at: int) -> bool:
     if verb in COPULAS:
         return False
     return verb not in SELF_VERBS or re.match(r"\s+(?:me|us|him|her|them|the|a|an|my|our)\b", after[did.end():], re.I) is not None
+
+
+# Words a clause sets off inside it that say only when, for how long or how, taken out so that the clause reads as its
+# claim does: "I was, in 2020, the VP" as "I was the VP", "I served (for three years) as VP" as "I served as VP"
+# (adv-plain). A hedge, as "nearly" or "supposedly", isn't taken out, and neither is anything that names someone.
+_HEDGES = r"hardly|barely|scarcely|nearly|almost|supposedly|allegedly|only|reportedly|apparently|seemingly"
+SET_OFF_WHEN = re.compile(
+    r"\s*(?:,|\(|—|–|\s-)\s*(?:(?:in|for|from|after|over|by|during|since|until|till|within|around|about|before|across|"
+    r"throughout|following|as\s+of|at\s+(?:the\s+)?(?:time|age|start|end|outset))\b[^,;:()—–.!?\x02]{0,60}?|"
+    rf"(?:(?!(?:{_HEDGES})\b)\w+ly|then|later|soon|again|eventually|once|twice|also|still|finally|first|next|"
+    r"in\s+turn|in\s+time|in\s+the\s+end|at\s+last|at\s+first|after\s+that|over\s+time|by\s+then)"
+    r")\s*(?:,|\)|—|–|\s-)(?=\s)", re.I)
+# The subject and its verb opening the sentence, set off from the title by anything at all, as long as nothing but "as"
+# or "to" and a determiner stands between the end of what's set off and the title: "I was, after nine years of
+# building motor-control firmware, test benches and tools, the VP" (adv-plain).
+_SET_OFF_SPAN = r"\s*(?:,|\(|—|–|\s-)[^;:.!?\x02]*(?:,|\)|—|–|\s-)\s*"
+SET_OFF_CLAIM = re.compile(
+    rf"\x02{_LEADING}{_SELF}{_AUX}(?:{_BEING}{_SET_OFF_SPAN}|\s+(?:served|worked|acted){_SET_OFF_SPAN}as\s+|"
+    rf"(?:\s+(?:was|were|been|got|get))?\s+(?:promoted|elevated|advanced|moved\s+up|stepped\s+up|rose|risen|progressed)"
+    rf"{_SET_OFF_SPAN}(?:to|into)\s+)(?:(?:the|a|an|our|their|its)\s+)?\Z", re.I)
+# A title after one the same clause claims, joined by "then" or "later": "I was a lead, then VP", "I was software lead
+# and later VP", "I was promoted to lead, then to VP" (adv-plain).
+THEN_TOO = re.compile(
+    rf"(?:{_SELF}{_AUX}(?:{_BEING}|(?:\s+(?:was|were|been|got|get){_AUX})?\s*{_MOVED})|\x02{_LEADING}(?:was|became|{_MOVED}))"
+    # What it first claims names no one the later title could be said of: "I was a lead reporting to Dana Lee and later the
+    # VP" says nothing of the VP.
+    r"\s+(?:(?!\b(?:to|with|for|under|alongside|beside|by|from|towards?|reporting|supporting|assisting|advising|helping)\b)"
+    r"[^,;:.!?()\x02]){1,60}?(?:\s*,\s*|\s+)(?:and\s+|but\s+)?(?:then|later|eventually|subsequently|finally|afterwards|"
+    r"after\s+that|in\s+turn|ultimately)(?:\s*,)?\s+(?:to\s+|into\s+)?(?:(?:a|an|the|our|their)\s+)?\Z", re.I)
+# The title said to be the candidate's after it: "VP of Engineering is my title", "... was my role at Globex" (adv-plain).
+MY_TITLE_AFTER = re.compile(r"(?:\s+(?:at|for|with|in)\s+[^,;:()]{1,60}?)?\s+(?:is|was|became|has\s+been|had\s+been|remains|"
+                            r"remained)\s+(?:(?:also|then|once|now|still|officially|formally|briefly)\s+)?(?:my|our)\s+"
+                            r"(?:(?:official|job|current|former|last|first|old|actual|real|own)\s+)?(?:title|role|job|position|"
+                            r"post|rank|designation)\b", re.I)
+# A sentence that opens with serving or working as the title, and goes on to what it did for the candidate: "Serving
+# as VP taught me budgets", "Becoming VP, I learned ...", or with something done as it, "Reporting to the CEO as VP,
+# I ran the team" (adv-plain). "Working as a VP requires stamina" says nothing of the candidate.
+GERUND_OPENING = re.compile(rf"\x02{_LEADING}(?:serving|working|acting|becoming|having\s+(?:been|become|served|worked|acted))"
+                            rf"(?:\s+as)?{_GAP}\Z", re.I)
+GERUND_AS = re.compile(rf"\x02{_LEADING}[a-z]+ing\b[^,;:()\x02]{{0,80}}?(?<!\bsuch)(?<!\bwell)(?<!\bsame)\s+as{_GAP}\Z", re.I)
+GERUND_BORNE_OUT = re.compile(r"(?:\s+(?:at|for|with|in|on|of|from|during|since|until|over|across)\b[^,;.]{0,80}?)?"
+                              rf"(?:\s*,\s*(?:(?-i:I)\b|we\b|[a-z]+ed\b|(?:{'|'.join(sorted(IRREGULAR_VERBS))})\b)|"
+                              r"\s+(?:[a-z]+ed|taught|gave|showed|made|left|took|brought|got|meant|let|kept|put|built|won|led)\s+"
+                              r"(?:me|us|my|our)\b)", re.I)
+# "I made VP", "I made director", "I reached VP": a rank reached, with no "the" or "a" that would make it a person.
+MADE_RANK = re.compile(rf"{_SELF}{_AUX}\s+(?:made|make|makes|making|reached|reach|reaching|attained|attain|achieved|"
+                       r"made\s+it\s+to|got\s+to)\s+\Z", re.I)
+# A line that labels the title as the candidate's: "- Title: VP of Engineering", "Role: VP", "Experience: VP".
+LABEL_FRAME = re.compile(r"\x02(?:(?:my|current|job|official|last|previous|most\s+recent)\s+)?(?:title|role|position|post|"
+                         r"rank|designation|job\s+title|experience|grade)\s*(?::|—|–|\s-|=)\s*(?:(?:a|an|the)\s+)?\Z", re.I)
+# After a denial, words that say the title was held at some other time or place: "I haven't been VP since 2022", "I
+# wasn't VP until 2021", "I'm not VP anymore", "I wasn't VP at Northbridge, but at Globex", "I wasn't VP in 2019, but I
+# was in 2021" (adv-plain). "I wasn't a director, but I was a lead" says nothing of the director, and neither does "...,
+# but at Lakeshore Instruments I was an engineer".
+DENIAL_HELD = re.compile(r"\b(?:since|until|till|anymore|any\s+more|again|no\s+longer)\b|,?\s*\bbut\s+(?:"
+                         r"(?:at|with)\s+(?-i:[A-Z])[\w&'’.-]*(?:\s+(?-i:[A-Z])[\w&'’.-]*)*\s*(?:[.,;!?)]|$)|"
+                         r"(?:(?-i:I)|we)\s+(?:was|were|am|did|became|have\s+been|had\s+been)(?=\s*(?:[.,;!?)]|$|"
+                         r"(?:in|at|by|from|for|later|then|eventually|afterwards|once|briefly)\b|(?:19|20)\d\d))|"
+                         r"in\s+practice|in\s+effect)", re.I)
+# After a title someone else is said to hold, words that say the candidate held it too: "My manager became VP, and so
+# did I", "Dana Lee became VP after me", "..., as did I" (adv-plain).
+SELF_TOO_AFTER = re.compile(r"[^.;!?]*?(?:,\s*|\s+)(?:and\s+so\s+(?:did|was|were|have|had|am|do)\s+(?:(?-i:I)|we)|as\s+(?:did|was|"
+                            r"were|have|had|do)\s+(?:(?-i:I)|we)|and\s+(?:(?-i:I)|we)\s+(?:did|was|were|am)\s+too|(?:and\s+)?"
+                            r"(?:me|myself)\s+too|(?:after|before|succeeding|replacing|following)\s+(?:me|myself)|"
+                            r"like\s+(?:me|myself)(?=\s*(?:[.,;!?)]|$))|(?:after|before)\s+(?:(?-i:I)|we)\s+did)\b", re.I)
+# After a title naming several people, words that put the candidate among them: "Directors such as myself", "The
+# directors, myself included,", "Staff Engineers like me use the bench" (adv-plain), though not "Directors like me."
+PLURAL_SELF = re.compile(r"(?:\s+(?:at|of|in|for|on|across)\s+[^,;:()]{1,60}?)?\s*,?\s*(?:(?:such\s+as|including|among\s+"
+                         r"(?:them|whom)|amongst\s+them)\s+(?:me|myself)\b|(?:me|myself)\s+included\b|like\s+(?:me|myself)"
+                         r"(?=\s+(?:also\s+|all\s+|often\s+|usually\s+)?(?!(?:to|a|an|the|very|so|too|more|much|because|and|"
+                         r"but|for|at|in|on|as|when|if|or|now|then|well|personally|\w+ly)\b)[a-z]+))", re.I)
+# A title whose own last word says it's the role: "took the VP of Engineering job".
+ROLE_IN_PHRASE = re.compile(r"\s(?:role|title|position|job|post|seat|rank)$", re.I)
+
+
+TRAILING_TITLE = re.compile(rf"\x02(?:[a-z]+ed|{'|'.join(sorted(IRREGULAR_VERBS))})\b[^;()—–\x02]{{0,160}}?(\S+)\s*"
+                            r"(?:,|;|\(|—|–|\s-)\s*(?:as\s+)?(?:the\s+)?\Z", re.I)
+
+
+def _trailing_title(before: str, after: str) -> bool:
+    """Whether a title ends a resume line that opens with what was done, set off after it as the role it was done in:
+    "- Led 3 robot launches, VP of Engineering", "...; VP", "... (VP)" (adv-plain). One set off after a person, a name
+    or another title is theirs: "- Briefed Dana Lee, VP of Engineering", "- Reported to the CTO (VP)"."""
+    found = TRAILING_TITLE.fullmatch(before)
+    if found is None or not re.fullmatch(r"\s*\)?\s*[.;]?\s*", after):
+        return False
+    word = found.group(1)
+    bare = _bare(word)
+    return (word[:1].islower() and not _possessive(word) and not _role_word(word)
+            and bare not in PERSON_NOUNS | PEOPLE and bare.rstrip("s") not in PERSON_NOUNS | PEOPLE)
 
 
 def _verb_follows(after: str) -> bool:
@@ -3367,6 +3488,9 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
             rest = rest[named.end():]  # Not before "who", which is said of it: "Alex Rivera, who was ...".
             own_lead = _own_name(named.group(1), own)
         before = "\x02" + rest
+    # The sentence up to the title from where it opens, however long, for a claim set off by more than a frame's width.
+    opening_mark = re.match(_OPENING, lead)
+    whole = before if len(lead) <= FRAME_CHARS else "\x02" + lead[opening_mark.end() if opening_mark else 0:]
     if phrase.endswith(("'s", "’s", "s'", "s’")):
         # "the director's plan" is the director's, but "Served as the director's lead" claims a title like it, and
         # "the director's duties" and "took over the director's team" are the role.
@@ -3384,13 +3508,27 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
         ends = False  # "I volunteer as a tutor", "as software lead rather than as the director": no title claimed.
     if ends and (CLAIM_FRAMES.search(before) or (AS_OPENING.search(before) and AS_BORNE_OUT.match(after))):
         return CLAIMED
+    # The same with what's set off inside the clause taken out, set off at any length, or joined by "then" (adv-plain).
+    plain = SET_OFF_WHEN.sub("", before) if re.search(r"[,(—–]|\s-", before) else before
+    if ends and ((plain != before and CLAIM_FRAMES.search(plain)) or SET_OFF_CLAIM.search(whole) or THEN_TOO.search(plain)
+                 or MADE_RANK.search(plain) or LABEL_FRAME.fullmatch(before)):
+        return CLAIMED  # "I was, in 2020, the VP", "I was a lead, then VP", "I made VP", "- Title: VP".
     if not UNPAID_OR_INSTEAD.search(before) and CLAIMED_WHATEVER_FOLLOWS.search(before):
         return CLAIMED
-    holding = HOLDING_FRAME.search(before)
-    if holding and (holding.group(1) or ROLE_NOUN_AFTER.match(after)):
+    role_noun = ROLE_NOUN_AFTER.match(after) is not None or ROLE_IN_PHRASE.search(phrase) is not None
+    holding = HOLDING_FRAME.search(plain)
+    if holding and (holding.group(1) or role_noun or (holding.group("bare") and phrase[:1].isupper())):
         return CLAIMED
-    if (MY_FRAME.search(before) and ROLE_NOUN_AFTER.match(after)) or (MY_AS_FRAME.search(before) and not named_next):
+    if (MY_FRAME.search(before) and role_noun) or (MY_AS_FRAME.search(plain) and not named_next):
         return CLAIMED
+    if MY_TITLE_AFTER.match(after) or ((GERUND_OPENING.search(before) or GERUND_AS.search(before))
+                                       and GERUND_BORNE_OUT.match(after)):
+        return CLAIMED  # "VP of Engineering was my title", "Serving as VP taught me budgets" (adv-plain).
+    if _trailing_title(before, after) or (plural and PLURAL_SELF.match(after)):
+        return CLAIMED  # "- Led 3 robot launches, VP of Engineering", "Directors such as myself" (adv-plain).
+    if (DENIED.search(before) and len(NEGATIVES.findall(text, low, start)) == 1
+            and DENIAL_HELD.search(re.split(r"[;:]|,(?!\s*but\b)|\s+and\s+", after, maxsplit=1)[0])):
+        return CLAIMED  # "I haven't been VP since 2022", "I wasn't VP at Northbridge, but at Globex" (adv-plain).
     if ends and not plural and re.fullmatch(rf"\x02{_LEADING}(?:(?:currently|now|formerly)\s+)?", before, re.I):
         return CLAIMED  # A title opening its line or sentence says what it's about: "VP of Engineering for 3 launches".
     if (ends and not plural and re.fullmatch(rf"\x02{_LEADING}(?:(?:also|then|later|now|still)\s+)?the\s+", before, re.I)
@@ -3420,6 +3558,8 @@ def _reading(text: str, start: int, end: int, plural: bool, low: int, high: int,
             or (own_lead and re.fullmatch(r"\x02(?:(?:the|our|their|his|her|my|a|an|then|now|former|later|also|once)\s+)*",
                                           before, re.I))):
         return CLAIMED
+    if subject and SELF_TOO_AFTER.match(after):
+        return CLAIMED  # "My manager became VP, and so did I", "Dana Lee became VP after me" (adv-plain).
     question = re.search(r"\?[\"'”’)\]]*\s*$", text[low:high]) is not None
     who = _who_reading(before, after, text[high:high + FRAME_CHARS] if question else "", own)
     if who == CLAIMED:
