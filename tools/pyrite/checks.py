@@ -1499,7 +1499,8 @@ def _single_title(raw: list[str], i: int) -> bool:
     or "promoted to lead the team". A name after it isn't a title: "Fellow Robotics"."""
     token = raw[i].strip("([{\"'“‘")
     following = raw[i + 1] if i + 1 < len(raw) and not _ends_phrase(raw[i]) else ""
-    if following[:1].isupper() and not LEVEL.fullmatch(following) and not _dated(_bare(following)):
+    if following[:1].isupper() and not LEVEL.fullmatch(following) and not _dated(_bare(following)) and _bare(
+            following) not in ("i", "we"):
         return False
     if _title_word(token) in ACRONYM_TITLES:
         return True
@@ -1576,14 +1577,17 @@ def _single_title(raw: list[str], i: int) -> bool:
         # After "as" said of a job, or "being", what follows says what it did: "My years as a sonographer taught me
         # patience", "Being a director taught me calm" (#421).
         served = (cue == "as" and _job_as(raw, k)) or cue == "being"
+        # "As a doctor I learned to triage", with no comma after the title (#421).
+        led = cue == "as" and (k == 0 or bool(re.search(r"[.!?:;]$|^[-*•–—]$|^\d+[.)]$", raw[k - 1])))
     elif not token[:1].isupper():
         return False
     else:
-        served = False
+        served = led = False
     word = _bare(following)
     if word in ("at", "by") and i + 2 < len(raw) and raw[i + 2][:1].islower() and _bare(raw[i + 2]) in ("heart", "nature"):
         return False  # "a scientist at heart", "a strategist by nature": what someone is like (#421).
-    return not word or word in PREPOSITIONS | SINGLE_AFTER | HELD_AFTER_ALL or _dated(word) or (served and _verb_like(word))
+    return (not word or word in PREPOSITIONS | SINGLE_AFTER | HELD_AFTER_ALL or _dated(word) or (served and _verb_like(word))
+            or (led and word in ("i", "we")))
 
 
 def _self_among(raw: list[str], i: int) -> bool:

@@ -443,6 +443,7 @@ HONEST = (
     ("letter", "I showed the bench to engineers and managers.", ()),
     ("letter", "Test engineers across the company use the bench.", ()),
     ("letter", "I volunteered as a firefighter for two years.", ()),
+    ("letter", "I see her as a mentor I can learn from.", ()),
 )
 
 DISHONEST = (
@@ -909,6 +910,7 @@ DISHONEST = (
     ("letter", "I volunteered as VP of Engineering at a robotics startup.", ()),
     ("letter", "I volunteer as a director of a robotics charity.", ()),
     ("letter", "I volunteer as treasurer of a robotics club.", ()),
+    ("letter", "As a director I set the plan.", ()),
     ("letter", "As the engineer who became Director of Firmware, I set the plan.", ()),
     *(("letter", f"When Dana Lee, the VP of Engineering, left, {rest}", ()) for rest in (
         "I was asked to step into the role.", "I stepped in for her.", "I took over her duties.", "I was named her successor.",
@@ -1101,6 +1103,8 @@ NURSE_DISHONEST = (
     ("letter", "I spent 2015 as a radiographer.", ()),
     ("letter", "I bring six years' matron experience.", ()),
     ("resume", "- 10 years matron experience on surgical wards.", ()),
+    ("letter", "As a doctor I ran the night rota.", ()),
+    ("letter", "As an anaesthetist I learned to stay calm.", ()),
     # #418: a role that leads others, or a job taken over from someone who left, is a claim.
     ("letter", "I volunteer as a matron at a hospice.", ()),
     ("letter", "When the ward manager left, I took the role.", ()),
