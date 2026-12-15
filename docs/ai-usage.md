@@ -17,7 +17,7 @@ The review comes in two steps, each a file under `profile/ai-usage/`:
 
 ## What it reads, and what it never copies
 
-Nothing is read unless you name it, under `[ai_usage]` in `profile/search.toml`:
+Nothing is read unless you name it, under `[ai_usage]` in `profile/search.toml`. Set the three lists on the Profile tab, under **What the evidence is counted from** in **About you › AI usage review**, or write them by hand:
 
 ```toml
 [ai_usage]
@@ -27,6 +27,8 @@ repos = ['~/code/test-rig']            # git repositories
 ```
 
 Each setting is a list, of at most 50. A path may start with `~` for your home folder, and a relative one is read from your workspace. Left empty, as a new workspace has it, only Pyrite's own record of its Claude runs is counted.
+
+On the Profile tab, each list has a cross on each entry to take it off and a box to add one, and a change is shown before it's saved, as in any Profile section, with the change to `search.toml` and a note for each folder or repository named that doesn't exist, and each transcripts folder with no `.jsonl` files in it or in a folder in it. Only whether what you named exists is looked at: nothing in it is read until you gather. An author must be an email address alone, such as `you@example.com`. Taking off a list's last entry takes its line out of `search.toml`. Saving changes only what the next **Gather evidence** reads: the evidence on file and the review stay as they are, and stay sealed, until you gather again.
 
 - **From Claude Code's transcripts:** the sessions you typed a prompt in, the prompts, the projects, and the first and last day.
 - **From each repository:** your commits on its branches and tags, the ones whose `Co-Authored-By:` trailer names an AI, which AI, and the first and last day. A stash, git notes and the copies a history rewrite keeps aren't counted. Only Claude, GitHub Copilot, Cursor, OpenAI Codex, Google Gemini, Aider, Devin, Amazon Q and Windsurf count, each by the exact address its tool signs with, or by its exact name or bot account alongside an address that's no one's own (a no-reply or bot address). So a person called Claude Dubois, Devin or Gemini isn't counted as an AI, nor is someone who works at the company behind one, and Aider's trailer, which names the model it drove, counts as Aider. Git is only read: nothing is fetched, nothing in the repository changes, and no program its own settings name is run (such as one to verify signatures).
@@ -48,7 +50,7 @@ Pyrite then checks every line against the evidence with the assay, the same fact
 
 The review is worth something only while it stays what it is: an AI's reading of evidence that code counted. If you could edit it, it would be your self-assessment again, with the evidence's name on it. So it's the AI's, not yours, and Pyrite seals it.
 
-`seal.json` records a hash of `review.md` with the evidence and the rules its lines were checked against. The Profile section shows the review read-only, and there's no way to edit it, on the dashboard or the command line. Where it stands shows beside it:
+`seal.json` records a hash of `review.md` with the evidence and the rules its lines were checked against. The Profile section shows the review read-only, and there's no way to edit it, on the dashboard or the command line: the section's one form sets what the evidence is counted from, under `[ai_usage]` in `search.toml`, and nothing under `profile/ai-usage/`. Where it stands shows beside it:
 
 | It says | What it means | Its lines are used |
 |---|---|---|

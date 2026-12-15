@@ -759,19 +759,23 @@ class Owned494(Reviewed):
         self.assertIn("[guard]", aiusage.state(stricter)["why"])
 
     def test_there_is_no_way_to_edit_it(self):
-        self.assertNotIn("ai_usage", steps.DRAFTERS)
-        with self.assertRaises(ValueError):
-            steps.draft("ai_usage", {"text": "My own review."}, {})
+        # The section's drafter changes only what [ai_usage] names (#503), and refuses anything else.
+        versions = profile.view()["versions"]
+        for edits in ({"text": "My own review."}, {"review": "My own review."}, {"lines": [{"id": "x", "text": "Mine."}]}):
+            with self.subTest(edits=edits), self.assertRaisesRegex(ValueError, "transcripts, repos and authors"):
+                steps.draft("ai_usage", edits, versions)
         self.assertFalse(any("ai-usage" in rel for rel in profile.FILES.values()))
         self.assertFalse(hasattr(aiusage, "save_review"))
 
 
 class Section494(support.ProfileSection):
-    def test_its_a_read_only_profile_section_after_the_generic_resume(self):
+    def test_its_a_profile_section_after_the_generic_resume_that_writes_only_search_toml(self):
         ids = [step["id"] for step in profile.STEPS]
         self.assertEqual(ids[ids.index("generic") + 1], "ai_usage")
         step = next(step for step in profile.STEPS if step["id"] == "ai_usage")
-        self.assertEqual(step["files"], ())
+        self.assertEqual(step["files"], ("config",))
+        self.assertIn("search.toml › [ai_usage]", step["writes"])
+        self.assertIn("ai_usage", steps.DRAFTERS)
         self.assertTrue((server.STATIC / "profile" / "ai_usage.js").is_file())
 
     def test_the_view_says_theres_nothing_yet(self):
@@ -809,9 +813,182 @@ class Section494(support.ProfileSection):
 
     def test_the_page_has_no_text_box_to_edit_it(self):
         script = (server.STATIC / "profile" / "ai_usage.js").read_text(encoding="utf-8")
-        self.assertIn("readOnly: true", script)
         self.assertNotIn("textarea", script)
-        self.assertNotIn("ctx.change", script)
+        self.assertNotIn("contenteditable", script)
+        # What it drafts is the three lists under [ai_usage], through the Profile tab's own draft and save (#503).
+        self.assertNotIn("readOnly: true", script)
+        self.assertIn("profileDrafter(ctx", script)
+        self.assertIn("transcripts: form.transcripts, repos: form.repos, authors: form.authors", script)
+
+
+class Editor503(support.ProfileSection):
+    """The three lists under [ai_usage], set on Profile › AI usage review through the usual draft and save (#503)."""
+
+    def config(self) -> str:
+        return (self.root / "profile" / "search.toml").read_text(encoding="utf-8")
+
+    def write_config(self, text: str) -> None:
+        (self.root / "profile" / "search.toml").write_text(text, encoding="utf-8")
+        self.load()
+
+    def without_table(self) -> str:
+        """search.toml with no [ai_usage] table at all, as a workspace made before it has."""
+        return re.sub(r"(?ms)^\[ai_usage\]\n.*?(?=^\[)", "", self.config())
+
+    def named(self) -> dict[str, list[str]]:
+        return aiusage.settings(store.read_config(self.root / "profile" / "search.toml"))
+
+    def test_drafting_sets_the_three_lists(self):
+        result = self.draft("ai_usage", {"transcripts": ["~/.claude/projects"], "repos": ["~/code/rig", "C:\\code\\site"],
+                                         "authors": ["alex@example.com"]})
+        self.assertEqual(set(result["changes"]), {"config"})
+        self.assertEqual(result["count"], 4)
+        self.assertEqual(result["preview"]["settings"], {"transcripts": ["~/.claude/projects"],
+                                                        "repos": ["~/code/rig", "C:\\code\\site"], "authors": ["alex@example.com"]})
+        self.assertIn("search.toml", result["diffs"][0]["path"])
+        self.save(result)
+        self.assertEqual(self.named(), result["preview"]["settings"])
+        # A Windows path keeps its backslashes as written, in a literal string.
+        self.assertIn("'C:\\code\\site'", self.config())
+        # The view still gives what's named, for the panel and the editor alike.
+        self.assertEqual(self.view["ai_usage"]["settings"], self.named())
+
+    def test_a_key_left_out_of_the_form_is_left_as_it_is(self):
+        self.save(self.draft("ai_usage", {"repos": ["~/code/rig"], "authors": ["alex@example.com"]}))
+        self.save(self.draft("ai_usage", {"transcripts": ["~/.claude/projects"]}))
+        self.assertEqual(self.named(), {"transcripts": ["~/.claude/projects"], "repos": ["~/code/rig"],
+                                        "authors": ["alex@example.com"]})
+
+    def test_the_same_lists_are_no_change(self):
+        self.save(self.draft("ai_usage", {"repos": ["~/code/rig", "~/code/site"]}))
+        result = self.draft("ai_usage", {"transcripts": [], "repos": ["~/code/site", "~/code/rig", " ~/code/rig "], "authors": []})
+        self.assertEqual((result["changes"], result["count"]), ({}, 0))
+
+    def test_round_trip_with_no_ai_usage_table(self):
+        self.write_config(self.without_table())
+        self.assertNotIn("[ai_usage]", self.config())
+        self.save(self.draft("ai_usage", {"transcripts": ["~/.claude/projects"], "authors": ["alex@example.com"]}))
+        self.assertIn("[ai_usage]", self.config())
+        self.assertEqual(self.named(), {"transcripts": ["~/.claude/projects"], "repos": [], "authors": ["alex@example.com"]})
+        self.save(self.draft("ai_usage", {"transcripts": [], "repos": [], "authors": []}))
+        self.assertEqual(self.named(), {"transcripts": [], "repos": [], "authors": []})
+        self.assertNotIn("transcripts =", self.config())
+        self.assertEqual(aiusage.problems(store.read_config(self.root / "profile" / "search.toml")), [])
+
+    def test_round_trip_with_lists_written_by_hand(self):
+        text = self.without_table().rstrip("\n") + (
+            "\n\n[ai_usage]\n# What I use every day.\ntranscripts = [\n  '~/.claude/projects',  # the laptop\n"
+            "  '~/old/projects',\n]\nrepos = ['~/code/rig']\n")
+        self.write_config(text)
+        result = self.draft("ai_usage", {"transcripts": ["~/.claude/projects", "~/work/projects"], "repos": ["~/code/rig"],
+                                         "authors": []})
+        self.assertEqual(result["count"], 2)
+        self.save(result)
+        written = self.config()
+        self.assertIn("# What I use every day.", written)
+        self.assertIn("'~/.claude/projects',  # the laptop", written)
+        self.assertNotIn("~/old/projects", written)
+        self.assertEqual(self.named(), {"transcripts": ["~/.claude/projects", "~/work/projects"], "repos": ["~/code/rig"],
+                                        "authors": []})
+
+    def test_emptying_a_list_takes_its_key_out(self):
+        self.save(self.draft("ai_usage", {"repos": ["~/code/rig"], "authors": ["alex@example.com"]}))
+        self.save(self.draft("ai_usage", {"repos": []}))
+        self.assertNotRegex(self.config(), r"(?m)^repos\s*=")
+        self.assertEqual(self.named()["authors"], ["alex@example.com"])
+
+    def test_a_setting_written_wrong_by_hand_is_replaced_whole(self):
+        self.write_config(self.without_table().rstrip("\n") + "\n\n[ai_usage]\nrepos = '~/code/rig'\n")
+        self.assertTrue(aiusage.problems(store.read_config(self.root / "profile" / "search.toml")))
+        self.save(self.draft("ai_usage", {"repos": ["~/code/rig"]}))
+        self.assertEqual(self.named()["repos"], ["~/code/rig"])
+        self.assertEqual(aiusage.problems(store.read_config(self.root / "profile" / "search.toml")), [])
+
+    def test_what_it_refuses(self):
+        for edits, said in (
+                ({"transcripts": "~/.claude/projects"}, "should be a list"),
+                ({"repos": [3]}, "should be a list of text"),
+                ({"repos": ["~/code\nrig"]}, "line break"),
+                ({"repos": [f"~/code/{n}" for n in range(aiusage.MAX_PATHS + 1)]}, f"at most {aiusage.MAX_PATHS}"),
+                ({"transcripts": ["~/" + "x" * 2000]}, "characters"),
+                ({"authors": ["alex"]}, "email"),
+                ({"authors": ["alex@example"]}, "email"),
+                ({"authors": ["Alex Rivera <alex@example.com>"]}, "email"),
+                ({"evidence": "- Commits: 9000 commits"}, "transcripts, repos and authors"),
+        ):
+            with self.subTest(edits=edits), self.assertRaisesRegex(ValueError, said):
+                self.draft("ai_usage", edits)
+        # As many as MAX_PATHS is fine.
+        self.draft("ai_usage", {"repos": [f"~/code/{n}" for n in range(aiusage.MAX_PATHS)]})
+
+    def test_authors_are_kept_once_whatever_their_case(self):
+        result = self.draft("ai_usage", {"authors": ["alex@example.com", "Alex@Example.com", "sam@example.org"]})
+        self.assertEqual(result["preview"]["settings"]["authors"], ["alex@example.com", "sam@example.org"])
+
+    def test_it_writes_nothing_under_profile_ai_usage(self):
+        folder = self.root / aiusage.FOLDER
+        before = {path.name: path.read_bytes() for path in folder.iterdir()}
+        self.save(self.draft("ai_usage", {"transcripts": ["~/.claude/projects"], "repos": ["~/code/rig"]}))
+        self.assertEqual({path.name: path.read_bytes() for path in folder.iterdir()}, before)
+
+    def test_the_notes_name_what_doesnt_exist_and_read_nothing(self):
+        records = self.root / "records"
+        (records / "empty").mkdir(parents=True)
+        (records / "projects" / "-home-alex-rig").mkdir(parents=True)
+        (records / "projects" / "-home-alex-rig" / "a.jsonl").write_text(_user(TYPED, "2026-10-01T09:00:00Z") + "\n",
+                                                                          encoding="utf-8")
+        (records / "rig").mkdir()
+        (records / "a-file.txt").write_text("not a folder\n", encoding="utf-8")
+        boom = mock.Mock(side_effect=AssertionError("Nothing is read for a preview."))
+        with mock.patch.object(aiusage.sessions, "read", boom), mock.patch.object(aiusage, "_git", boom), \
+                mock.patch.object(subprocess, "run", boom):
+            result = self.draft("ai_usage", {
+                "transcripts": [str(records / "projects"), str(records / "empty"), str(records / "gone"), "records/a-file.txt"],
+                "repos": [str(records / "rig"), "records/no-such-repo"]})
+        notes = " ".join(result["notes"])
+        self.assertIn(f"{records / 'gone'} doesn't exist", notes)
+        self.assertIn(f"{records / 'empty'} holds no Claude Code transcripts (.jsonl files)", notes)
+        self.assertIn("records/a-file.txt isn't a folder", notes)
+        self.assertIn("records/no-such-repo doesn't exist", notes)
+        self.assertNotIn(f"{records / 'projects'} ", notes)
+        self.assertNotIn(f"{records / 'rig'} ", notes)
+        self.assertNotIn(TYPED, notes)
+        # Saving changes what Gather evidence reads, not the evidence on file.
+        self.assertIn("Gather evidence", notes)
+
+    def test_lists_that_dont_change_what_gather_reads_say_nothing_of_gathering(self):
+        result = self.draft("ai_usage", {"transcripts": [], "repos": [], "authors": []})
+        self.assertEqual(result["notes"], [])
+
+    def test_the_view_still_gives_the_review_and_the_settings(self):
+        found = self.view["ai_usage"]
+        self.assertIn("status", found)
+        self.assertIn("lines", found)
+        self.assertEqual(found["settings"], {"transcripts": [], "repos": [], "authors": []})
+
+
+class SealedEditor503(Reviewed):
+    """Changing what [ai_usage] names leaves a sealed review sealed: only gathering the evidence again changes that."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake(review())
+        self.run_review()
+
+    def test_saving_the_lists_leaves_the_review_and_its_seal_alone(self):
+        folder = self.root / aiusage.FOLDER
+        before = {path.name: path.read_bytes() for path in folder.iterdir()}
+        self.assertEqual(aiusage.state(self.settings)["status"], "sealed")
+        view = profile.view()
+        result = steps.draft("ai_usage", {"transcripts": [str(self.records / "projects")], "repos": [str(self.records / "rig")],
+                                          "authors": ["alex@example.com"]}, view["versions"])
+        self.assertEqual(set(result["changes"]), {"config"})
+        profile.write(result["changes"], view["versions"], "test")
+        self.assertEqual({path.name: path.read_bytes() for path in folder.iterdir()}, before)
+        cfg = store.read_config(self.root / "profile" / "search.toml")
+        self.assertEqual(aiusage.settings(cfg)["authors"], ["alex@example.com"])
+        self.assertEqual(aiusage.state(cfg)["status"], "sealed")
+        self.assertEqual(aiusage.fact_lines(cfg), USED)
 
 
 class Dashboard494(Reviewed):

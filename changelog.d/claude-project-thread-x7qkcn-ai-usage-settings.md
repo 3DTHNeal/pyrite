@@ -1,0 +1,3 @@
+### Added
+
+- Profile › **AI usage review** sets what the evidence is counted from: the Claude Code transcript folders, git repositories and author emails under `[ai_usage]` in `search.toml`, each a list to add to or take from, saved like any other Profile section. The preview shows the change to `search.toml` and says which folders or repositories named don't exist, and which transcript folders hold no `.jsonl` files, looking at nothing but what's named. An author must be an email address alone, and each list names at most 50. The review itself still can't be edited: the form changes those three lists and nothing under `profile/ai-usage/`, and saving leaves the evidence and a sealed review as they are until you gather again.
