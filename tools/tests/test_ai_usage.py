@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -965,6 +966,46 @@ class Editor503(support.ProfileSection):
         self.assertIn("status", found)
         self.assertIn("lines", found)
         self.assertEqual(found["settings"], {"transcripts": [], "repos": [], "authors": []})
+
+    def opened(self) -> dict[str, list[str]]:
+        """The form as the page sends it when the section opens: every list as the view shows it."""
+        return {key: list(value) for key, value in self.view["ai_usage"]["settings"].items()}
+
+    def test_opening_the_section_changes_nothing_it_cant_show(self):
+        # The page drafts its form as it opens. What the view can't show, a blank entry, spaces around a path, the same
+        # email twice in two cases or a path twice, isn't taken out then, or the section would open with unsaved changes
+        # and Gather evidence would wait for a save the person never asked for.
+        base = self.without_table().rstrip("\n")
+        for table in ("transcripts = ['~/.claude/projects', '']\n", "repos = [' ~/code/rig ']\n",
+                      "authors = ['Alex@example.com', 'alex@example.com']\n", "repos = ['~/code/rig', '~/code/rig']\n"):
+            with self.subTest(table=table):
+                self.write_config(base + "\n\n[ai_usage]\n" + table)
+                result = self.draft("ai_usage", self.opened())
+                self.assertEqual((result["changes"], result["count"]), ({}, 0))
+
+    def test_a_setting_written_wrong_is_named_as_the_section_opens_not_taken_out(self):
+        # The view can't show a setting that isn't a list of text, so the form opens with it empty. Drafting that isn't
+        # asking to take it out: the draft says what's wrong with it instead.
+        base = self.without_table().rstrip("\n")
+        for table, said in (("authors = 'alex@example.com'\n", "authors under \\[ai_usage\\] is"),
+                            ("repos = ['~/code/rig', 3]\n", "repos under \\[ai_usage\\] is")):
+            with self.subTest(table=table):
+                self.write_config(base + "\n\n[ai_usage]\n" + table)
+                with self.assertRaisesRegex(ValueError, said):
+                    self.draft("ai_usage", self.opened())
+        # Changing that list replaces it whole, as before.
+        result = self.draft("ai_usage", {**self.opened(), "repos": ["~/code/rig", "~/code/site"]})
+        self.assertIn("repos = ['~/code/rig', '~/code/site']", result["changes"]["config"])
+
+    def test_a_huge_list_is_refused_without_working_through_it(self):
+        # A form is at most MAX_PATHS to a list, so one far longer is refused as soon as it's past that, not after
+        # comparing every entry with every other.
+        for key, item in (("authors", "a{}@example.com"), ("repos", "~/code/{}")):
+            with self.subTest(key=key):
+                started = time.monotonic()
+                with self.assertRaisesRegex(ValueError, f"at most {aiusage.MAX_PATHS}"):
+                    self.draft("ai_usage", {key: [item.format(n) for n in range(20_000)]})
+                self.assertLess(time.monotonic() - started, 2)
 
 
 class SealedEditor503(Reviewed):
