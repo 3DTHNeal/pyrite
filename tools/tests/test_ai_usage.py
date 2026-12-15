@@ -293,8 +293,9 @@ class Gather492(Workspace):
                               check=True).stdout.strip()
         body = (f"tree {tree}\nauthor Alex <alex@example.com> 1790000000 +0000\ncommitter Alex <alex@example.com> 1790000000 +0000\n"
                 "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n\nSigned\n")
-        signed = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"], input=body,
-                                capture_output=True, text=True, check=True).stdout.strip()
+        # Bytes, not text: text mode on Windows would write each \n as \r\n, which git refuses in a commit object.
+        signed = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+                                input=body.encode(), capture_output=True, check=True).stdout.decode().strip()
         git(repo, "update-ref", "refs/heads/signed", signed)
         # Set last, so the setup's own git commands don't run the script (on Windows they'd fail trying).
         for key, value in (("log.showSignature", "true"), ("gpg.program", str(script)), ("core.fsmonitor", str(script)),
