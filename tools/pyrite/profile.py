@@ -118,13 +118,15 @@ STEPS: tuple[dict[str, Any], ...] = (
             "strength from your own facts, and it passes the same fact check as any draft. Pyrite doesn't send it anywhere.",
      "writes": ("applications/generic/ › a folder for each one",)},
     {"id": "ai_usage", "group": "About you", "label": "AI usage review", "required": False, "fallback": None,
-     "files": (),
-     "meanwhile": "In a terminal: `pyrite ai-usage gather` counts the evidence from what [ai_usage] in profile/search.toml "
-                  "names, `pyrite ai-usage review` has Claude review it, and `pyrite ai-usage` shows the review.",
-     "why": "An evidence-based review of how you use AI, for jobs that ask about it. The evidence is counted by code, and "
-            "the review is Claude's judgment of it, every line checked against it. It's the AI's, so you can hide a line "
-            "but not edit one.",
-     "writes": ("profile/ai-usage/ › evidence.md, review.md, seal.json and hidden.json",)},
+     "files": ("config",),
+     "meanwhile": "By hand: transcripts, repos and authors under [ai_usage] in profile/search.toml. In a terminal: "
+                  "`pyrite ai-usage gather` counts the evidence from what they name, `pyrite ai-usage review` has Claude "
+                  "review it, and `pyrite ai-usage` shows the review.",
+     "why": "An evidence-based review of how you use AI, for jobs that ask about it. You choose what the evidence is "
+            "counted from, and code counts it; the review is Claude's judgment of it, every line checked against it. "
+            "It's the AI's, so you can hide a line but not edit one.",
+     "writes": ("search.toml › [ai_usage]",
+                "profile/ai-usage/ › evidence.md, review.md, seal.json and hidden.json, by Gather evidence and the run")},
     {"id": "roles", "group": "Your search", "label": "Roles you want", "required": True, "fallback": None,
      "files": ("config", "run_notes"),
      "meanwhile": "By hand: [[track]] and [scoring] in profile/search.toml hold the same settings.",
