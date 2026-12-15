@@ -48,12 +48,16 @@ profileStep("ai_usage", {
     const evidencePanel = (data) => {
       const named = data.settings || { transcripts: [], repos: [] };
       const gather = h("button", { class: "btn", type: "button", disabled: !ctx.editable }, "Gather evidence");
+      // Said beside the button, since the section's own error line is at the foot of a long page.
+      const waitNote = h("span", { class: "error", role: "alert" });
       gather.addEventListener("click", () => {
-        // Gathering reads search.toml as saved, so lists changed above and not saved yet would be passed over.
-        if (profilePending) {
-          error.textContent = "Save or discard your changes to what's named first: Gather evidence reads what's saved.";
+        // Gathering reads search.toml as saved, so lists changed above and not saved yet would be passed over, and so
+        // would an edit whose preview isn't back yet.
+        if (profilePending || profileTyping()) {
+          waitNote.textContent = "Save or discard your changes to what's named first: Gather evidence reads what's saved.";
           return;
         }
+        waitNote.textContent = "";
         send("/api/ai-usage/gather", {}, gather);
       });
       const sources = [...named.transcripts.map((path) => `Transcripts: ${path}`), ...named.repos.map((path) => `Repository: ${path}`)];
@@ -73,7 +77,7 @@ profileStep("ai_usage", {
         !sources.length && onFile.length ? h("ul", { class: "muted ai-usage-sources" }, onFile.map((line) => h("li", {}, line))) : null,
         evidence.problem ? h("p", { class: "muted" }, evidence.problem)
           : h("p", { class: "muted" }, `Gathered ${(evidence.gathered || "").slice(0, 10)}, in ${evidence.path}.`),
-        h("div", { class: "part-actions" }, gather));
+        h("div", { class: "part-actions" }, gather, waitNote));
     };
 
     const runPanel = (data) => {
@@ -172,26 +176,35 @@ function aiUsageSettings(ctx) {
   const chip = (text, attrs, onRemove, label) => h("span", attrs, h("span", {}, text),
     h("button", { type: "button", "aria-label": label, title: label, disabled: off, onclick: onRemove }, "✕"));
   // What's saved shows with a cross to take it off, struck through until you save; what you've added shows dashed.
-  const chips = (box, before, wanted, empty) => {
+  // The list is drawn again after each cross, so the button pressed is gone: focus goes to the same chip's new button,
+  // or to the list's box for adding one when the chip went with it, rather than back to the top of the page.
+  const refocus = (key, value) => {
+    const same = [...boxes[key].querySelectorAll("button")]
+      .find((b) => [`Keep ${value}`, `Take off ${value}`].includes(b.getAttribute("aria-label")));
+    (same || fields[key]).focus();
+  };
+  const chips = (key, before, wanted, empty) => {
     const kept = before.map((value) => {
       const going = !wanted.includes(value);
       return chip(value, { class: `profile-chip pattern${going ? " going" : ""}` }, () => {
         if (going) wanted.push(value);
         else wanted.splice(wanted.indexOf(value), 1);
         draw();
+        refocus(key, value);
         changed();
       }, going ? `Keep ${value}` : `Take off ${value}`);
     });
     const added = wanted.filter((value) => !before.includes(value)).map((value) => chip(value, { class: "profile-chip pattern new" }, () => {
       wanted.splice(wanted.indexOf(value), 1);
       draw();
+      refocus(key, value);
       changed();
     }, `Don't add ${value}`));
-    fill(box, kept.length || added.length ? [...kept, ...added] : h("span", { class: "muted" }, empty));
+    fill(boxes[key], kept.length || added.length ? [...kept, ...added] : h("span", { class: "muted" }, empty));
   };
   const adder = (key, placeholder, button) => {
     const list = form[key];
-    const field = h("input", { type: key === "authors" ? "email" : "text", placeholder, "aria-label": placeholder, disabled: off,
+    const field = fields[key] = h("input", { type: key === "authors" ? "email" : "text", placeholder, "aria-label": placeholder, disabled: off,
       spellcheck: "false", autocomplete: "off" });
     const go = () => {
       const value = field.value.trim();
@@ -208,7 +221,8 @@ function aiUsageSettings(ctx) {
   };
 
   const boxes = {};
-  const fields = AI_USAGE_LISTS.map(([key, label, placeholder, button, help]) => {
+  const fields = {};
+  const lists = AI_USAGE_LISTS.map(([key, label, placeholder, button, help]) => {
     boxes[key] = h("div", { class: "profile-chips" });
     return h("div", { class: "stack" },
       h("b", {}, `${label}: ${key} under [ai_usage]`),
@@ -217,7 +231,7 @@ function aiUsageSettings(ctx) {
       adder(key, placeholder, button));
   });
   const draw = () => {
-    for (const [key] of AI_USAGE_LISTS) chips(boxes[key], saved[key], form[key], key === "authors" ? "None, so each repository's own user.email decides." : "None named.");
+    for (const [key] of AI_USAGE_LISTS) chips(key, saved[key], form[key], key === "authors" ? "None, so each repository's own user.email decides." : "None named.");
   };
   draw();
   changed();
@@ -225,6 +239,6 @@ function aiUsageSettings(ctx) {
     h("h3", { class: "profile-sub" }, "What the evidence is counted from"),
     h("p", { class: "muted" }, `Nothing is read unless it's named here. A path may start with ~ for your home folder, and a `
       + `relative one is read from your workspace. Each list names at most ${most}. Gather evidence reads what's saved.`),
-    fields,
+    lists,
     review);
 }

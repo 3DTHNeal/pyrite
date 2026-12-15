@@ -821,6 +821,19 @@ class Section494(support.ProfileSection):
         self.assertIn("profileDrafter(ctx", script)
         self.assertIn("transcripts: form.transcripts, repos: form.repos, authors: form.authors", script)
 
+    def test_gather_evidence_waits_for_unsaved_lists_and_says_so_beside_it(self):
+        # Gather evidence reads search.toml as saved: it waits for a save or Discard while there are edits, including
+        # ones whose preview isn't back yet, and says so beside the button rather than at the foot of a long page.
+        script = (server.STATIC / "profile" / "ai_usage.js").read_text(encoding="utf-8")
+        self.assertIn("if (profilePending || profileTyping())", script)
+        self.assertRegex(script, r'h\("div", \{ class: "part-actions" \}, gather, waitNote\)')
+
+    def test_taking_one_off_keeps_the_keyboard_where_it_was(self):
+        # A cross takes its chip away as the list is drawn again, so focus goes to the chip's new button, or to the
+        # list's own box when the chip is gone, never back to the top of the page.
+        script = (server.STATIC / "profile" / "ai_usage.js").read_text(encoding="utf-8")
+        self.assertIn("refocus(", script)
+
 
 class Editor503(support.ProfileSection):
     """The three lists under [ai_usage], set on Profile › AI usage review through the usual draft and save (#503)."""
