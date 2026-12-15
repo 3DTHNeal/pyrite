@@ -19,7 +19,18 @@ SOON = (TODAY + timedelta(days=3)).isoformat()
 LATER = (TODAY + timedelta(days=10)).isoformat()
 
 
-class Rounds(Base):
+class Dated(Base):
+    """Reads today again before each test, so a run that crosses midnight doesn't test against yesterday."""
+
+    def setUp(self):
+        global TODAY, SOON, LATER
+        TODAY = date.today()
+        SOON = (TODAY + timedelta(days=3)).isoformat()
+        LATER = (TODAY + timedelta(days=10)).isoformat()
+        super().setUp()
+
+
+class Rounds(Dated):
     def setUp(self):
         super().setUp()
         self.job = self.add()
@@ -87,7 +98,7 @@ class Rounds(Base):
         self.assertEqual(interviews.earlier_rounds_text(self.conn, store.get_job(self.conn, self.add(source_id="4", company="Initech"))), "")
 
 
-class People(Base):
+class People(Dated):
     def setUp(self):
         super().setUp()
         self.job = self.add(applied_at=store.now(), status="applied")
@@ -133,7 +144,7 @@ class People(Base):
         self.assertEqual(contacts, {"acme": {"ana@talentfirm.example"}})
 
 
-class CalendarFile(Base):
+class CalendarFile(Dated):
     def test_a_round_is_an_event_at_its_local_time(self):
         job = self.add(applied_at=store.now(), status="interviewing", company="Acme, Inc.")
         rid = interviews.add_round(self.conn, job, {"at": "2026-12-14T14:30", "kind": "onsite", "with_whom": "Panel; team"})
@@ -175,7 +186,7 @@ class CalendarFile(Base):
             self.assertEqual(parts[0] + "".join(part[1:] for part in parts[1:]), text)
 
 
-class Pausing(Base):
+class Pausing(Dated):
     def test_a_pause_until_a_day_holds_the_scheduled_runs_till_then(self):
         interviews.pause(self.conn, LATER)
         self.assertEqual(interviews.paused(self.conn), {"until": LATER})
@@ -212,7 +223,7 @@ class Pausing(Base):
             self.assertEqual(server._pause({"resume": True}), {"paused": None})
 
 
-class IntegrationFindings(Base):
+class IntegrationFindings(Dated):
     def run_cli(self, *argv, **patches):
         with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(io.StringIO()) as out:
             cli.main(list(argv))
@@ -262,7 +273,7 @@ class IntegrationFindings(Base):
         self.assertIn("9:00 AM", detail)
 
 
-class SayingItsPaused(Base):
+class SayingItsPaused(Dated):
     """A pause is set in Settings, so the to-do list says on the day it ends that the runs are back on, for someone who
     paused for a holiday and has forgotten."""
 
@@ -291,7 +302,7 @@ class SayingItsPaused(Base):
         self.assertIn("Runs back on", [g["kind"] for g in state["inbox"]])
 
 
-class ReviewFindings(Base):
+class ReviewFindings(Dated):
     def setUp(self):
         super().setUp()
         self.job = self.add(applied_at=store.now(), status="interviewing")

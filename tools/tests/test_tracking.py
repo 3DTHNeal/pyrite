@@ -15,12 +15,22 @@ TODAY = date.today()
 YESTERDAY = (TODAY - timedelta(days=1)).isoformat()
 
 
+class Dated(Base):
+    """Reads today again before each test, so a run that crosses midnight doesn't test against yesterday."""
+
+    def setUp(self):
+        global TODAY, YESTERDAY
+        TODAY = date.today()
+        YESTERDAY = (TODAY - timedelta(days=1)).isoformat()
+        super().setUp()
+
+
 def events(conn, job_id, kind=None):
     rows = conn.execute("SELECT kind, detail FROM events WHERE job_id = ? ORDER BY id", (job_id,)).fetchall()
     return [(r["kind"], r["detail"]) for r in rows if kind is None or r["kind"] == kind]
 
 
-class AppliedWithoutADraft(Base):
+class AppliedWithoutADraft(Dated):
     def test_a_prospect_becomes_an_application_on_the_day_given_with_its_follow_up_from_then(self):
         job = self.add()
         tracking.record_applied(self.conn, job, YESTERDAY, "Through a referral", follow_up_days=7)
@@ -80,7 +90,7 @@ class AppliedWithoutADraft(Base):
         self.assertEqual(store.get_job(self.conn, job)["applied_at"], f"{YESTERDAY}T12:00:00+00:00")
 
 
-class AddingAPostingAlreadyApplied(Base):
+class AddingAPostingAlreadyApplied(Dated):
     def test_a_posting_added_with_a_day_applied_is_an_application(self):
         made = server.add_posting(self.conn, CFG, {"company": "Initech", "title": "Firmware Lead", "applied_on": YESTERDAY})
         row = store.get_job(self.conn, made["id"])
@@ -115,7 +125,7 @@ class AddingAPostingAlreadyApplied(Base):
 
 
 
-class EditingAPosting(Base):
+class EditingAPosting(Dated):
     def test_a_posting_you_added_takes_every_field_and_each_change_is_in_its_timeline(self):
         job = self.add(source_key="manual", company="Acme", title="Firmware Engineer", url="https://x.test/a")
         tracking.edit(self.conn, job, {"company": "Acme Robotics", "title": "Firmware Engineer", "location": "Austin, TX",
@@ -168,7 +178,7 @@ class EditingAPosting(Base):
         self.assertIsNone(store.get_job(self.conn, job)["closes_on"])
 
 
-class RemovingAPosting(Base):
+class RemovingAPosting(Dated):
     def test_a_posting_you_added_and_never_sent_goes_with_everything_about_it(self):
         job = self.add(source_key="manual")
         store.log_event(self.conn, job, "found", "Added by you")
@@ -190,7 +200,7 @@ class RemovingAPosting(Base):
                 tracking.remove(self.conn, job)
 
 
-class UndoingAStatus(Base):
+class UndoingAStatus(Dated):
     def act(self, job, **body):
         server.apply_action(self.conn, job, body, CFG)
 
@@ -253,7 +263,7 @@ class UndoingAStatus(Base):
             shutil.rmtree(folder)
 
 
-class BackAStage(Base):
+class BackAStage(Dated):
     def test_a_job_goes_back_to_the_stage_it_came_from(self):
         job = self.add()
         store.set_status(self.conn, job, "applied")
@@ -276,7 +286,7 @@ class BackAStage(Base):
             server.apply_action(self.conn, job, {"action": "back_a_stage"}, CFG)
 
 
-class UndoingTailorNext(Base):
+class UndoingTailorNext(Dated):
     def test_a_draft_moved_up_the_line_goes_back_to_where_it_was(self):
         job = self.add(status="shortlisted", priority=0)
         server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
@@ -292,7 +302,7 @@ class UndoingTailorNext(Base):
             server.apply_action(self.conn, job, {"action": "undo"}, CFG)
 
 
-class UndoAfterAnotherChange(Base):
+class UndoAfterAnotherChange(Dated):
     def test_a_next_step_set_after_the_move_makes_it_stale(self):
         job = self.add()
         store.set_status(self.conn, job, "applied")
@@ -303,7 +313,7 @@ class UndoAfterAnotherChange(Base):
         self.assertEqual(store.get_job(self.conn, job)["next_action"], "Panel")
 
 
-class ManyProspectsAtOnce(Base):
+class ManyProspectsAtOnce(Dated):
     def setUp(self):
         super().setUp()
         self.jobs = [self.add(source_id=str(n), company="Acme" if n < 3 else "Initech") for n in range(4)]
@@ -340,7 +350,7 @@ class ManyProspectsAtOnce(Base):
                 server.bulk_action(self.conn, body, CFG)
 
 
-class StatusForManyFromTheCommandLine(Base):
+class StatusForManyFromTheCommandLine(Dated):
     def test_pyrite_status_takes_more_than_one_id(self):
         import contextlib
         import io
@@ -355,7 +365,7 @@ class StatusForManyFromTheCommandLine(Base):
         self.assertIn(f"{jobs[1]} Acme - Staff Firmware Engineer: passed.", out.getvalue())
 
 
-class ReviewFindings(Base):
+class ReviewFindings(Dated):
     """What an adversarial read of the first version found."""
 
     def test_an_earlier_applications_outcome_is_dated_the_day_it_was_sent(self):
@@ -374,7 +384,7 @@ class ReviewFindings(Base):
         self.assertEqual(made["status"], "rejected")
 
 
-class ReaddedAsApplied315(Base):
+class ReaddedAsApplied315(Dated):
     """Adding again, as Already applied, a posting that's tracked. It's a new application only once the job was taken
     away entirely, or for the same application to a new posting. Otherwise it's the one application on record, which
     you closed in Pyrite while it was still live, so that one is put back rather than a second recorded."""
@@ -570,7 +580,7 @@ class ReaddedAsApplied315(Base):
             server.apply_action(self.conn, job, {"action": "undo"}, CFG)
 
 
-class IntegrationFindings(Base):
+class IntegrationFindings(Dated):
     """What the review of the combined main found."""
 
     def test_a_removed_jobs_number_is_never_given_to_the_next_one(self):
@@ -642,7 +652,7 @@ class IntegrationFindings(Base):
         self.assertLess(kinds.index("applied"), kinds.index("note"))
 
 
-class StatusFromTheCommandLineAgain(Base):
+class StatusFromTheCommandLineAgain(Dated):
     def status(self, *argv):
         import contextlib
         import io
@@ -689,7 +699,7 @@ class StatusFromTheCommandLineAgain(Base):
         self.assertIn("wasn't saved", said)
 
 
-class JobActionFindings(Base):
+class JobActionFindings(Dated):
     """What the QA pass of 2026-12-11 found in the job actions (#302)."""
 
     def act(self, job, **body):
