@@ -26,6 +26,7 @@ def _wanted(key: str, value: Any) -> list[str]:
     """A list as the form sends it, trimmed, with blanks and repeats left out, and refused if it can't be one."""
     label = LABELS[key]
     found: list[str] = []
+    seen: set[str] = set()
     for raw in _list(value, label, str):
         item = _one_line(raw, f"An entry under {label.lower()}")
         if not item:
@@ -34,17 +35,21 @@ def _wanted(key: str, value: Any) -> list[str]:
             if len(item) > MAX_EMAIL or not AUTHOR.fullmatch(item):
                 raise ValueError(f"“{item}” doesn't look like an email address. Author emails are the addresses your "
                                  "commits are signed with, such as you@example.com, with no name beside them.")
-            if item.casefold() in {have.casefold() for have in found}:
-                continue
-        else:
-            if len(item) > MAX_CHARS:
-                raise ValueError(f"A path under {label.lower()} can be at most {MAX_CHARS} characters.")
-            if item in found:
-                continue
+        elif len(item) > MAX_CHARS:
+            raise ValueError(f"A path under {label.lower()} can be at most {MAX_CHARS} characters.")
+        if _same(key, item) in seen:
+            continue
+        seen.add(_same(key, item))
         found.append(item)
-    if len(found) > aiusage.MAX_PATHS:
-        raise ValueError(f"{label} can name at most {aiusage.MAX_PATHS}, and this names {len(found)}.")
+        # Refused as soon as it's past the most, so a list far longer than any form sends isn't worked through.
+        if len(found) > aiusage.MAX_PATHS:
+            raise ValueError(f"{label} can name at most {aiusage.MAX_PATHS}, and this names more.")
     return found
+
+
+def _same(key: str, item: str) -> str:
+    """An entry as the page tells it from another: trimmed, and an email whatever its case."""
+    return item.strip().casefold() if key == "authors" else item.strip()
 
 
 def _path_notes(key: str, paths: list[str]) -> list[str]:
@@ -84,22 +89,30 @@ def _ai_usage(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any])
         if key not in edits:
             continue
         wanted = _wanted(key, edits[key])
+        keep = {_same(key, item) for item in wanted}
+        # The page opens with each list as the view shows it, and drafts it straight away. A list it sends back as
+        # shown is left as written, so what the view can't show (a blank entry, spaces around a path, an email twice in
+        # two cases, a setting that isn't a list of text) is never changed by opening the section: problems() below
+        # names a setting written wrong instead.
+        if keep == {_same(key, item) for item in named[key]}:
+            continue
         current = section.get(key)
-        well_formed = isinstance(current, list) and all(isinstance(item, str) for item in current)
-        before = [str(item) for item in current] if isinstance(current, list) and well_formed else []
-        if current is not None and not well_formed:
+        if current is not None and not (isinstance(current, list) and all(isinstance(item, str) for item in current)):
             # Written by hand as something other than a list of text, so it's replaced whole, or taken out.
             config = (tomledit.set_value(config, "ai_usage", key, wanted, literal=True) if wanted
                       else tomledit.delete_value(config, "ai_usage", key))
             count += max(len(wanted), 1)
-        elif set(wanted) != set(before) or len(before) != len(set(before)):
-            if not wanted:
-                # Nothing named reads nothing, as no key does, so taking off the last one takes the key.
-                config = tomledit.delete_value(config, "ai_usage", key)
-            else:
-                config = tomledit.edit_list(config, "ai_usage", key, remove=[p for p in before if p not in wanted],
-                                            add=[p for p in wanted if p not in before], literal=True)
-            count += max(len(set(wanted) ^ set(before)), 1)
+            continue
+        before = list(current or [])
+        have = {_same(key, item) for item in before}
+        remove = [item for item in before if _same(key, item) not in keep]
+        add = [item for item in wanted if _same(key, item) not in have]
+        if not wanted:
+            # Nothing named reads nothing, as no key does, so taking off the last one takes the key.
+            config = tomledit.delete_value(config, "ai_usage", key)
+        else:
+            config = tomledit.edit_list(config, "ai_usage", key, remove=remove, add=add, literal=True)
+        count += max(len(remove) + len(add), 1)
     out["config"] = config
     new_cfg = _config(config)
     problems = aiusage.problems(new_cfg)
