@@ -418,6 +418,7 @@ class NewWorkspace(unittest.TestCase):
         # The example watches no company, as its own are made up (#447), so one of yours is added.
         self.edit_config("[watch.greenhouse]\n", '[watch.greenhouse]\nsunnydale = "Sunnydale Labs"\n')
         (self.root / "profile" / "seed.toml").unlink()
+        shutil.rmtree(self.root / "profile" / "ai-usage")  # The example's AI usage review, which isn't anyone's.
         self.root.chmod(0o700)  # Copied by hand, it's as open as the umask left it, until made private as doctor says.
         cfg = self.own_settings()
         cfg["candidate"]["name"] = "Sam Doe"
@@ -635,12 +636,13 @@ class SetupGuard(Base):
         # The suite's workspace is a copy of the example, so the original check finds it unedited.
         self.assertTrue(FACTS_STILL_EXAMPLE())
         with mock.patch.object(tasks, "_facts_still_example", FACTS_STILL_EXAMPLE):
-            for kind in tasks.WRITERS:
+            # The AI usage review writes from the evidence alone, so the fact bank doesn't hold it back.
+            for kind in tasks.FROM_FACTS:
                 self.assertIn("profile/facts.md", tasks.refusal(self.conn, kind))
             self.assertIsNone(tasks.refusal(self.conn, tasks.SWEEP))  # Reading the boards costs nothing, so it isn't held back.
             # The dashboard gets the same reasons up front, to disable those buttons rather than refuse after a click.
             not_ready = server.build_state(self.conn, CFG)["not_ready"]
-            self.assertEqual(set(not_ready), set(tasks.WRITERS))
+            self.assertEqual(set(not_ready), set(tasks.FROM_FACTS))
             self.assertIn("profile/facts.md", not_ready[tasks.CLAUDE])
         self.assertEqual(server.build_state(self.conn, CFG)["not_ready"], {})
 

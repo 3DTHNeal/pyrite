@@ -1,7 +1,9 @@
 """Generic resumes: one written for no posting, as when a recruiter asks for a resume without a requisition.
 
-It can lean towards a strength the candidate's own record holds: a section of facts in profile/facts.md, or a track
-under Emphasis by track in profile/run-notes.md. Never free text, so a lean can't ask for what the record doesn't say.
+It can lean towards a strength the candidate's own record holds: a section of facts in profile/facts.md, a track under
+Emphasis by track in profile/run-notes.md, or the AI usage review while it's sealed. Never free text, so a lean can't
+ask for what the record doesn't say. A lean towards AI, the review itself or one whose name uses a term of
+aiusage.AI_TERMS, is what lets the review's fact lines into a generic resume, as a posting asking for AI skills does.
 Claude writes it the way it writes a tailored draft, able to change only this resume's own files, and the same assay
 decides whether it's fit to build. Pyrite writes and checks it; what's done with it is the candidate's call.
 
@@ -20,7 +22,7 @@ from typing import Any
 from assay import seal
 from assay.factbank import EXCLUDED_SECTION
 
-from . import checks, claude_code, confirm, confirmed, factsdoc, pipeline, store
+from . import aiusage, checks, claude_code, confirm, confirmed, factsdoc, pipeline, store
 from .claude_code import ClaudeFailed, find_claude
 from .daily import ATTEMPTS, LOOSENING, NotSignedIn, ProfileChanged
 from .sections.roles import emphasis_tracks
@@ -39,6 +41,8 @@ UNKNOWN = "Profile › Generic resume lists the ones there are, as `pyrite gener
 BUILT = (".pdf", ".docx", ".txt")
 # Long enough to say what the lean is, short enough that the path stays well inside Windows' 260 characters.
 SLUG_CHARS = 40
+# The lean towards the AI usage review, offered while it's sealed with a fact line to show.
+AI_LEAN = "ai-usage:review"
 
 
 def _slug(label: str, empty: str) -> str:
@@ -101,7 +105,17 @@ def leanings() -> list[dict[str, Any]]:
                           "lines": lines})
     for name, text in emphasis_tracks(COMMENTS.sub("", _read("profile/run-notes.md"))):
         found.append({"key": _key("track", name, taken), "label": name, "source": "run-notes", "lines": [text] if text else []})
+    review = aiusage.fact_lines(root=store.ROOT)
+    if review:
+        found.append({"key": AI_LEAN, "label": "AI usage review", "source": "ai-usage", "lines": review})
     return found
+
+
+def leans_to_ai(key: Any, label: Any) -> bool:
+    """Whether a lean is towards AI, so the AI usage review's fact lines are called for: the review itself, or a lean
+    whose name uses a term of aiusage.AI_TERMS, as a section of facts called "AI-assisted development" does. Only the
+    name counts, never its lines, so a section that mentions a model once isn't a lean towards AI."""
+    return key == AI_LEAN or (isinstance(label, str) and aiusage.called_for(label))
 
 
 def leaning(key: Any) -> dict[str, Any] | None:
@@ -144,6 +158,13 @@ def _record(folder: Path) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
+def folder_leans_to_ai(folder: Path) -> bool | None:
+    """Whether a generic resume's folder leans towards AI, by its lean as it was when the folder was made, as finish()
+    reads it: None for a folder that isn't a generic resume's."""
+    record = _record(folder)
+    return None if record is None else leans_to_ai(record.get("lean"), record.get("label"))
+
+
 def _built_files(folder: Path) -> list[Path]:
     return sorted(path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in BUILT)
 
@@ -171,6 +192,10 @@ def _lean_text(lean: dict[str, Any] | None) -> str:
     if not lean:
         return ("No lean: a balanced resume of the candidate's strongest, most recent work, led by what the record says "
                 "most often and most concretely.")
+    if lean["source"] == "ai-usage":
+        return ("Lean towards: AI usage review\n\nLead the headline, the summary, the skills and the order of bullets "
+                "with how the candidate uses AI tools, from the lines of their AI usage review given below and the facts. "
+                "Keep the rest of the record, shorter, so the resume still reads as the whole candidate.")
     where = ("the section of `profile/facts.md` it comes from" if lean["source"] == "facts"
              else "what `profile/run-notes.md` says to lead with for this track")
     lines = "\n".join(f"- {line}" for line in lean["lines"])
@@ -179,11 +204,14 @@ def _lean_text(lean: dict[str, Any] | None) -> str:
             "shorter, so the resume still reads as the whole candidate.")
 
 
-def prompt(rel: str, lean: dict[str, Any] | None, feedback: str = "") -> str:
+def prompt(rel: str, lean: dict[str, Any] | None, feedback: str = "", cfg: dict[str, Any] | None = None) -> str:
     names = " and ".join(f"`{path}`" for path in files(rel))
     text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{files}", names).replace("{folder}", rel)
     text = text.replace("{lean}", _lean_text(lean))  # Last, so nothing in the candidate's own words is filled in.
     text += claude_code.files_section(store.ROOT, rel, DRAFTS)
+    # The AI usage review's fact lines, only for a lean towards AI: there's no posting to ask for them.
+    towards_ai = lean is not None and leans_to_ai(lean["key"], lean["label"])
+    text += aiusage.prompt_section(cfg, [], lean=towards_ai, root=store.ROOT)
     today = date.today()
     text += f"\nToday is {today:%B} {today.day}, {today.year}.\n"
     if feedback:
@@ -256,7 +284,8 @@ def finish(cfg: dict[str, Any], rel: str, pitch: str = "") -> dict[str, Any]:
     page count. The verdict goes into the folder's record either way."""
     folder = store.ROOT / rel
     _set_aside(folder)
-    report = checks.check_application(folder, cfg, "", "", names=False)
+    ai = bool(folder_leans_to_ai(folder))  # As the lean was when the folder was made.
+    report = checks.check_application(folder, cfg, "", "", names=False, ai=ai)
     if report["ok"]:
         paper = cfg.get("documents", {}).get("paper", "letter")
         try:
@@ -269,7 +298,7 @@ def finish(cfg: dict[str, Any], rel: str, pitch: str = "") -> dict[str, Any]:
             report = {**report, "ok": False, "errors": [*report["errors"], "Build failed: making the documents took over "
                                                         f"{pipeline.BUILD_TIMEOUT_SECONDS // 60} minutes, so it was stopped."]}
         else:
-            report = checks.check_application(folder, cfg, "", "", names=False)
+            report = checks.check_application(folder, cfg, "", "", names=False, ai=ai)
     record_check(rel, report, pitch)
     return report
 
@@ -299,7 +328,7 @@ def _write(conn, cfg: dict[str, Any], lean: dict[str, Any] | None, rel: str, cla
                 break
             kept = _keep(paths)
             say(f"writing draft {attempt}")
-            pitch = _ask(conn, cmd, prompt(rel, lean, feedback), deadline)
+            pitch = _ask(conn, cmd, prompt(rel, lean, feedback, cfg), deadline)
             _profile_unchanged(profile, paths, kept)
             say(f"checking draft {attempt}")
             report = finish(cfg, rel, str(pitch).strip())

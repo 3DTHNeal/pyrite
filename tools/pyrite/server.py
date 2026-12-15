@@ -776,7 +776,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
         "waiting": tasks.waiting(conn),
         # Runs this workspace can't start at all yet, with why, so their buttons say so instead of being pressed.
-        "not_ready": {kind: why for kind in tasks.LABELS if (why := tasks.not_ready(kind))},
+        # The AI usage review says its own on its Profile section, since what it waits for is evidence, not setup.
+        "not_ready": {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))},
         "demo": IS_EXAMPLE,
         # Whether Settings › Daily run has the scheduled runs paused, and till when (interviews.py).
         "paused": interviews.paused(conn),
@@ -1430,6 +1431,10 @@ class Handler(BaseHTTPRequestHandler):
                     why = tasks.refusal(conn, tasks.GENERIC)
                 return self._json({"leanings": generic.leanings(), "made": generic.listing(), "run": run,
                                    "not_ready": tasks.not_ready(tasks.GENERIC), "refusal": why})
+            if path == "/api/ai-usage":
+                # Profile › AI usage review: the review, where it stands, and the latest run of the kind.
+                with closing(connect()) as conn:
+                    return self._json(_ai_usage_page(conn, load_config()))
             if path == "/api/settings/pause":
                 with closing(connect()) as conn:
                     return self._json({"paused": interviews.paused(conn)})
@@ -1545,6 +1550,21 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Say which lean to take by its key, or none for a balanced resume.")
                 tasks.start(conn, kind, lean if kind == tasks.GENERIC else None)
                 return self._json({"ok": True}, 202)
+            if path == "/api/ai-usage/gather":
+                # Count the evidence again. Only code reads it, from what [ai_usage] names.
+                from . import aiusage
+
+                said = aiusage.gathered_said(aiusage.gather(cfg, conn))
+                return self._json({"said": said, **_ai_usage_page(conn, cfg)})
+            if path == "/api/ai-usage/line":
+                # Hide or show one line of the review. Only its id is read: no text from the page reaches the review.
+                from . import aiusage
+
+                hidden = body.get("hidden")
+                if not isinstance(hidden, bool):
+                    raise ValueError("Say whether to hide the line or show it.")
+                aiusage.set_hidden(body.get("id"), hidden)
+                return self._json(_ai_usage_page(conn, cfg))
             if path == "/api/run/accept":
                 # "I made this change": clears one run's profile-changed warning, and with retry starts that run again.
                 task_id = body.get("id")
@@ -2107,6 +2127,15 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
                                                   f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
         conn.commit()
     return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts"))}
+
+
+def _ai_usage_page(conn, cfg: dict[str, Any]) -> dict[str, Any]:
+    """What Profile › AI usage review shows: the review and its lines, the evidence, what [ai_usage] names, and the latest
+    run, with why one can't start now, if it can't."""
+    from . import aiusage
+
+    return {**aiusage.state(cfg), "settings": aiusage.settings(cfg), "run": tasks.latest(conn).get(tasks.AI_USAGE),
+            "not_ready": tasks.not_ready(tasks.AI_USAGE), "refusal": tasks.refusal(conn, tasks.AI_USAGE)}
 
 
 def _profile_code(body: dict[str, Any]) -> dict[str, Any]:

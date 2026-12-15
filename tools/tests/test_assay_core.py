@@ -71,9 +71,13 @@ class IsAMirror(unittest.TestCase):
         return dict(line.split(" ", 1) for line in lines if line and not line.startswith("#"))
 
     def test_the_modules_are_the_ones_mirrored(self):
+        # Every file, in folders too, as the script upstream digests them: a file added beside the modules is an edit.
+        found = [path for path in PACKAGE.rglob("*") if path.is_file() and "__pycache__" not in path.relative_to(PACKAGE).parts
+                 and path.suffix != ".pyc" and path.relative_to(PACKAGE).as_posix() != "mirror.txt"]
         whole = hashlib.sha256()
-        for path in sorted(PACKAGE.glob("*.py"), key=lambda path: path.name):
-            whole.update(path.name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+        for path in sorted(found, key=lambda path: path.relative_to(PACKAGE).as_posix()):
+            name = path.relative_to(PACKAGE).as_posix()
+            whole.update(name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
         self.assertEqual(whole.hexdigest(), self.recorded()["sha256"],
                          "tools/assay was changed here. It's a mirror: make the change upstream and mirror it again.")
 

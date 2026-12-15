@@ -376,6 +376,9 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
     todos += _backspace_todos(root)
     todos += _seed_todos(root)
     todos += _private_todos(root)
+    from . import aiusage  # Here, since it reads the checker's rules, and checks is imported above only in part.
+
+    todos += aiusage.doctor_todos(root, cfg)
     return todos
 
 

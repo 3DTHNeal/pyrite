@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import checks, claude_code
+from . import aiusage, checks, claude_code
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -166,12 +166,16 @@ def start(conn, job_id: int) -> None:
                           cannot="the answers can't be drafted", name="drafting the answers")
 
 
-def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: dict[int, list[str]]) -> str:
-    """The instructions, the files, and the questions still to answer, each with what blocked its last answer."""
+def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: dict[int, list[str]],
+           cfg: dict[str, Any] | None = None) -> str:
+    """The instructions, the files, and the questions still to answer, each with what blocked its last answer. The AI
+    usage review's fact lines come too when the job asks for AI skills, and never otherwise."""
     text = INSTRUCTIONS.read_text(encoding="utf-8").replace("{folder}", folder)
     text += claude_code.files_section(ROOT, folder, ("resume.md", "cover-letter.md", "notes.md"))
     today = date.today()
     text += claude_code.job_line(job) + f"Today is {today:%B} {today.day}, {today.year}.\n"
+    posting = job["description"] or checks.saved_posting(ROOT / folder)
+    text += aiusage.prompt_section(cfg, aiusage.asked_for(f"{job['title']}\n{posting}"), root=ROOT)
     # The questions came from the employer's form, pasted by the candidate, so they're fenced as the posting is.
     lines = []
     for number, item in items:
@@ -192,8 +196,11 @@ def prompt(job, folder: str, items: list[tuple[int, dict[str, Any]]], feedback: 
         "Outside the blocks, write only one sentence for the dashboard.\n")
 
 
-def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str) -> tuple[list[str], list[str]]:
+def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources: str, record: str | None, posting: str,
+           called: bool = False) -> tuple[list[str], list[str]]:
     errors, warnings = checks.check_text(answer, "answer", cfg, sources, job["company"], job["title"], posting=posting, record=record)
+    if not called:
+        warnings += checks.review_use_warnings({"Answer": answer}, cfg)
     # The limit is on the text that's saved to be pasted, without notes or citations.
     return limit_errors(checks.printed(answer).strip(), item.get("limit")) + errors, warnings
 
@@ -212,15 +219,16 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
         claude = claude or find_claude()
         if not claude:
             raise ClaudeFailed("Claude Code wasn't found on this PC.")
-        sources, record, prints = checks._sealed_sources(cfg)
-        data["checked_sources"] = prints
         posting = job["description"] or checks.saved_posting(folder)
+        called = checks.review_called_for(job["title"], posting)
+        sources, record, prints = checks._sealed_sources(cfg, ai=called)
+        data["checked_sources"] = prints
         deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
         for _ in range(ATTEMPTS):
             todo = [(number, item) for number, item in enumerate(items, 1) if not item.get("ok")]
             if not todo:
                 break
-            text = prompt(job, folder_rel, todo, feedback)
+            text = prompt(job, folder_rel, todo, feedback, cfg)
             reply = claude_code.ask(conn, job_id, USAGE, claude_code.command(claude, [], cfg), text, ROOT,
                                     deadline - time.monotonic(), TIME_LIMIT_MINUTES)
             given = {int(n): body.strip() for n, body in ANSWER.findall(reply)}
@@ -235,7 +243,7 @@ def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bo
                 if not answer:
                     feedback[number] = ["There was no block for this answer. Hand it back numbered as asked."]
                     continue
-                errors, warnings = _check(answer, item, job, cfg, sources, record, posting)
+                errors, warnings = _check(answer, item, job, cfg, sources, record, posting, called)
                 feedback[number] = errors
                 # Notes and citations of facts are for the check: the answer is pasted into a form as it's saved (#280).
                 item.update(ok=not errors, errors=errors, warnings=warnings,

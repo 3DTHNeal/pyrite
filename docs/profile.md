@@ -1,6 +1,6 @@
 # Your profile and facts
 
-[All of the guide](README.md) · Inside: [How the fact check works](inside-fact-check.md), [How postings are ranked](inside-ranking.md)
+[All of the guide](README.md) · Inside: [How the fact check works](inside-fact-check.md), [How postings are ranked](inside-ranking.md), [How the AI usage review is checked](inside-ai-usage.md)
 
 ## Your profile
 
@@ -83,7 +83,11 @@ This section edits `profile/resume.md` and `profile/cover-letter.md`: the headli
 
 ### Generic resume
 
-A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts or a track from your run notes, or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
+A resume for no particular posting, as when a recruiter asks for one without a req. Pick what it leans towards, a section of your facts, a track from your run notes or, while it's sealed, your [AI usage review](ai-usage.md), or no lean for a balanced one, and **Write one**. It runs in the background, won't start while another run that has Claude write is going, and is built only if it passes the assay. Each one made is listed with its lean and the assay's verdict, with links to its documents while that verdict is a pass that still holds. [A generic resume](documents.md#a-generic-resume) says how it's written and checked.
+
+### AI usage review
+
+An evidence-based review of how you use AI, for the jobs that ask about it. **Gather evidence**, or `pyrite ai-usage gather`, counts how you use AI tools from the Claude Code transcripts and git repositories you name under `[ai_usage]` in `search.toml`, with no model involved and nothing copied but figures. **Write the review**, or `pyrite ai-usage review`, has Claude judge that evidence, with no tools and nothing else to read, and Pyrite checks every line against it. The review is the AI's, so the section shows it read-only: you can **Hide** a line, and **Show** it again, but not edit one, and a change by hand breaks its seal so it stops counting. While it's sealed, its fact lines count as facts where a job asks for AI skills, or a generic resume leans towards AI, and nowhere else. [The AI usage review](ai-usage.md) covers all of it.
 
 ## Your search
 

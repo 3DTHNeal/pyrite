@@ -27,10 +27,12 @@ from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NOT_MEASURED, NUMBER, number_errors
+from assay.numbers import NOT_MEASURED, NUMBER, number_errors, number_findings
+from assay.numbers import evidence as number_evidence
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
+from . import aiusage
 from . import confirmed as confirmations
 from .store import ROOT, SENT_BUILD, SENT_FOLDER, sent_copies
 
@@ -103,7 +105,11 @@ DRAFTER_VERSION = "3"
 # (s2-warn). What still blocks: a title claimed in so many words ("I was", "as", "became", "promoted to", "held", "my
 # role as", "former", "years as"), role headings, role lines and the headline, a title held at an employer the record
 # doesn't have or at the company applied to, in the clause that claims it, and dates given to a role.
-CHECKS_VERSION = "12"
+# 13: with the AI usage review's lines among the sources, a number or term that only they give counts only in a
+# sentence that states the line or cites it, so "168" from a line about commits can't back "cut build times by 168
+# minutes". The review's own fact lines are held to the figures of the evidence they cite, so a review checked before is
+# out of date until it's run again.
+CHECKS_VERSION = "13"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -479,11 +485,27 @@ def _read_sources(cfg: dict[str, Any]) -> str:
     return _sealed_sources(cfg)[0]
 
 
-def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None) -> tuple[str, str | None, dict[str, str]]:
+# Where the fact lines of a sealed AI usage review are recorded among the sources a pass was judged against, when it
+# was judged with them.
+AI_REVIEW_KEY = f"{aiusage.FOLDER}/{aiusage.REVIEW}"
+
+
+def review_called_for(title: str, posting: str) -> bool:
+    """Whether a job's title or posting asks for AI skills, so the AI usage review's fact lines count as a source for its
+    drafts and are offered to the runs that write them. The terms are aiusage.AI_TERMS, and only they are matched."""
+    return aiusage.called_for(f"{title}\n{posting}")
+
+
+def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None,
+                    ai: bool = False) -> tuple[str, str | None, dict[str, str]]:
     """The approved sources' text, the heading source's text (None when it's missing), and a hash of the very bytes
     each was read from, keyed as source_fingerprints() keys them. One read of each file serves all three, so a source
     saved while a check runs can't be recorded as the version the draft was judged against. `confirmed`, when given,
-    gains the lines the fact bank confirms, from that same read."""
+    gains the lines the fact bank confirms, from that same read.
+
+    `ai` says the document is one that calls for the AI usage review, as review_called_for() decides: then the visible
+    fact lines of a sealed review join the sources by themselves, under AI_REVIEW_KEY in the hashes, with no entry in
+    approved_sources. A review that's broken, out of date or missing, and a line you've hid, add nothing."""
     guard = cfg["guard"]
     raw: dict[str, bytes | None] = {}
     for rel in dict.fromkeys([*guard["approved_sources"], guard["heading_source"]]):
@@ -494,6 +516,11 @@ def _sealed_sources(cfg: dict[str, Any], confirmed: set[str] | None = None) -> t
     prints = {rel: seal.digest(data) if data is not None else "missing" for rel, data in raw.items()}
     prints[GUARD_KEY] = seal.value_digest(guard)
     prints[CHECKER_KEY] = CHECKER_VERSION
+    if ai:
+        items = aiusage.fact_items(cfg, ROOT)
+        if items:
+            parts.append(aiusage.source_text(items))
+            prints[AI_REVIEW_KEY] = aiusage.lines_digest(items)
     if confirmed is not None:
         facts = raw.get(FACTS_FILE)
         confirmed.update(confirmed_lines(cfg, _decode(facts) if facts is not None else ""))
@@ -1346,6 +1373,8 @@ def check_text(
     claims_out, when given, gains each title and role finding, the ones a confirmation can cover."""
     errors, warnings = [], []
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
+    # The AI usage review's fact lines among the sources, when they're called for, each with the id it's cited by.
+    review_ids = aiusage.cited_text(sources)
     cited_text = matchable(text)
     # The rows that hold a line you confirmed, read as written rather than as the checks read it, so a line folded to
     # look like it, such as 3⁷ for 37, isn't it. Notes come out first, so each row is the same row in every text below.
@@ -1473,8 +1502,11 @@ def check_text(
     if drafted_contact:
         # The draft's own contact line, blocked above, isn't held to citations either.
         cited_text = "\n".join(row for row in cited_text.split("\n") if without_citations(row).strip() != drafted_contact)
-    errors += binding_errors(cited_text, label,
-                             fact_bank(cfg) if facts is None else confirmations.without(facts), contact_line, set_aside_text)
+    bank = fact_bank(cfg) if facts is None else confirmations.without(facts)
+    if review_ids and binding.fact_ids(bank):
+        # Once the fact bank cites by id, the review's lines are cited by theirs, so their numbers can be used at all.
+        bank += "\n\n" + review_ids
+    errors += binding_errors(cited_text, label, bank, contact_line, set_aside_text)
 
     # Numbers stay as measured. Your phone number and zip code measure nothing.
     vocab = vocabulary(sources)
@@ -1514,6 +1546,8 @@ def check_text(
             errors.append(message + fix)
         else:
             warnings.append(message)
+    if review_ids:
+        errors += review_only_errors(cited_text, label, sources, allowed, contact_line, set_aside_text)
     warnings += wording_warnings(body, kind, label)
     if kind == "answer":
         # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
@@ -1522,6 +1556,45 @@ def check_text(
         if claims_out is not None:
             claims_out += roles_found
     return errors, warnings
+
+
+def review_only_errors(text: str, label: str, sources: str, allowed: set[str], contact_line: str | None,
+                       set_aside_text: Callable[[str], str]) -> list[str]:
+    """Each sentence that uses a number or term only the AI usage review's fact lines give, without stating one of
+    those lines or citing it as [#ai-...]. The lines are a source for a document that calls for them, but only for what
+    they say: their 168 commits don't back "cut build times by 168 minutes", nor their Claude Code "firmware written
+    with Claude Code". `text` keeps its citations, `sources` holds the lines, as check_text has them."""
+    base, lines = aiusage.split_source(sources)
+    if not lines:
+        return []
+    held_base = number_evidence(without_contact(FISCAL_YEAR.sub(_fiscal, base)))
+    held_all = number_evidence(without_contact(FISCAL_YEAR.sub(_fiscal, sources)))
+    vocab_base, vocab_all = vocabulary(base), vocabulary(sources)
+    by_id = {aiusage.cite_id(line["id"]): line["text"] for line in lines}
+    errors: list[str] = []
+    for row in text.splitlines():
+        line = row.strip()
+        if not line or (contact_line and without_citations(line).strip() == contact_line):
+            continue
+        for sentence in _sentences(line):
+            plain = FISCAL_YEAR.sub(_fiscal, set_aside_text(without_citations(sentence)))
+            numbers = ({found.text.strip() for found in number_findings(plain, held_base)}
+                       - {found.text.strip() for found in number_findings(plain, held_all)})
+            words = _clean_markup(NUMBER.sub(" ", PLACEHOLDER.sub(" ", plain)))
+            terms = set(_novel_terms(words, vocab_base, allowed)) - set(_novel_terms(words, vocab_all, allowed))
+            if not numbers and not terms:
+                continue
+            said = [by_id[name] for name in CITATION.findall(sentence) if name in by_id]
+            said += [found["text"] for found in lines if states_line(sentence, found["text"])]
+            stated = matchable(" ".join(said)).lower()
+            used = [item for item in [*sorted(numbers), *sorted(terms)] if item.lower() not in stated]
+            if used:
+                quoted = without_citations(sentence).strip()[:120]
+                errors.append(f"{label} uses {', '.join(used[:8])} from your AI usage review in a sentence that doesn't state "
+                              f"its line: {quoted!r}. A number or term only the review gives counts only where the line "
+                              "that gives it is stated, or cited as [#ai-...], since it measures your use of AI and "
+                              "nothing else.")
+    return errors
 
 
 def _title_term_note(rows: list[str], terms: list[str]) -> str:
@@ -6657,6 +6730,10 @@ def sources_changed(cfg: dict[str, Any], recorded: dict[str, Any] | None) -> lis
     if not recorded:
         return []
     now = source_fingerprints(cfg)
+    if AI_REVIEW_KEY in recorded:
+        # Judged with the AI usage review's fact lines, so it vouches only while they're the same: none hidden since, the
+        # review not written again, and still sealed. A pass judged without them never needed them.
+        now[AI_REVIEW_KEY] = aiusage.lines_digest(aiusage.fact_items(cfg, ROOT))
     return seal.changed(recorded, now)
 
 
@@ -6694,6 +6771,12 @@ def not_covered(folder: Path, cfg: dict[str, Any], result: dict[str, Any] | str 
     if CHECKER_KEY in sources:
         sources.remove(CHECKER_KEY)
         reasons.append("The assay was updated after it passed the draft, and may judge it differently now.")
+    if AI_REVIEW_KEY in sources:
+        # Its lines are recorded by their hash, not the file's: a hidden line changes them and leaves review.md as it is.
+        sources.remove(AI_REVIEW_KEY)
+        reasons.append("The AI usage review lines it was checked with changed after the assay passed the draft: a line "
+                       "was hidden or shown, the review was run again, or it stopped being sealed. So the pass no longer "
+                       "vouches for it.")
     if sources:
         reasons.append(f"{', '.join(sources)} changed after the assay passed the draft, so the pass no longer vouches for it.")
     return " ".join(reasons)
@@ -7027,9 +7110,56 @@ def unfixable(report: dict[str, Any]) -> bool:
     return bool(report.get("old_names")) or any(error.startswith("Build failed") for error in report.get("errors") or [])
 
 
+# The label each draft's findings use, by file name.
+DRAFT_LABELS = {"resume.md": "Resume", "cover-letter.md": "Cover letter"}
+# What a fact line must share with a draft's line to count as stated there: every number it gives, and this share of its
+# words of four letters or more.
+STATED_WORDS = 0.6
+_FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_LONG_WORD = re.compile(r"[^\W\d_]{4,}")
+
+
+def _figures(text: str) -> set[str]:
+    return {found.replace(",", "") for found in _FIGURE.findall(text)}
+
+
+def states_line(text: str, line: str) -> bool:
+    """Whether a draft states a fact line: one of its lines gives every number the fact line gives, and most of its words.
+    Only for saying so: the verdict on what a draft claims is the fact check's, never this."""
+    numbers, words = _figures(line), {word.lower() for word in _LONG_WORD.findall(line)}
+    if not words:
+        return False
+    for row in printed(text).splitlines():
+        if numbers - _figures(row):
+            continue
+        shared = words & {word.lower() for word in _LONG_WORD.findall(row)}
+        if len(shared) >= STATED_WORDS * len(words):
+            return True
+    return False
+
+
+def review_use_warnings(drafts: dict[str, str], cfg: dict[str, Any]) -> list[str]:
+    """A warning for each fact line of the AI usage review a document states when the review isn't called for: a posting
+    that doesn't ask for AI skills, or a generic resume that doesn't lean towards AI. Then its lines aren't a source, so
+    such a line passes only as far as the fact bank supports it, and is blocked like any claim that it doesn't. The
+    warning says why, without blocking. `drafts` is each document's text by its label, such as "Resume"."""
+    items = aiusage.fact_items(cfg, ROOT)
+    if not items:
+        return []
+    found = []
+    for label, text in drafts.items():
+        for item in items:
+            if states_line(text, item["text"]):
+                shown = item["text"] if len(item["text"]) <= 90 else item["text"][:89].rstrip() + "…"
+                found.append(f"{label} states a fact line of your AI usage review ({shown!r}). Its lines count as a source "
+                             "only where a posting asks for AI skills, or a generic resume leans towards AI, and this one "
+                             "doesn't, so the line passes only as far as your fact bank supports it.")
+    return found
+
+
 def check_application(folder: Path, cfg: dict[str, Any], company: str, title: str, description: str = "",
                       source_key: str = "", source_id: str = "", names: bool = True,
-                      rebuilding: bool = False) -> dict[str, Any]:
+                      rebuilding: bool = False, ai: bool | None = None) -> dict[str, Any]:
     """Run every gate over an application folder. source_key and source_id are the job's, which name its requisition.
 
     `names` says whether `company` is the one the job has on record and its documents can still be rebuilt, so a
@@ -7040,13 +7170,21 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
 
     A pass records, under `checked` and `checked_sources`, a hash of the bytes this check read: each draft and built
     document, and each source it was judged against. Hashing a second read instead would let a file saved in between
-    be recorded as passed without ever being checked."""
+    be recorded as passed without ever being checked.
+
+    `ai` says whether the drafts call for the AI usage review's fact lines. Left out, the job's title and posting decide,
+    as review_called_for() reads them; a generic resume, which has neither, says by its lean. When they're called for, a
+    sealed review's visible fact lines are a source; when they aren't, a draft that states one is warned."""
     errors, warnings = [], []
     confirmed: set[str] = set()
-    sources, heading_source, checked_sources = _sealed_sources(cfg, confirmed)
+    posting = description or saved_posting(folder)
+    called = review_called_for(title, posting) if ai is None else ai
+    sources, heading_source, checked_sources = _sealed_sources(cfg, confirmed, ai=called)
     warnings += [f"approved_sources under [guard] in profile/search.toml names {rel!r}, which isn't in your workspace, "
                  "so nothing in it counts as a source." for rel in missing_sources(cfg)]
-    posting = description or saved_posting(folder)
+    broken = aiusage.seal_warning(ROOT)  # Only a note: a broken review is no source, so nothing else here uses it.
+    if broken:
+        warnings.append(broken)
 
     resume_path = folder / "resume.md"
     if not resume_path.exists():
@@ -7073,6 +7211,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
                                                      confirmed=frozenset(confirmed)).values():
         errors += found_errors
         warnings += found_warnings
+    if not called:
+        warnings += review_use_warnings({DRAFT_LABELS[name]: text for name, text in drafts.items()}, cfg)
 
     if not (folder / "notes.md").exists():
         warnings.append("notes.md is missing.")

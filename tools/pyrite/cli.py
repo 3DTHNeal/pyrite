@@ -25,7 +25,7 @@ from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_
 from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT_SKIP, INIT_YOURS  # noqa: F401
 
 # With no workspace set, these would write into the fictional example inside this repository.
-NEEDS_WORKSPACE = {"answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
+NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
                    "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
@@ -722,6 +722,50 @@ def cmd_usage(args, conn):
         print(words.usage(used))
 
 
+def cmd_ai_usage(args):
+    """The AI usage review: gather the evidence, run the review, hide or show a line, or show where it stands. There's no
+    way to edit it: it's the AI's judgment of the evidence."""
+    from . import aiusage
+
+    if args.action == "review":
+        from . import tasks
+
+        # Said before anything is claimed, as the dashboard's button says it, so a run that can't work starts nothing.
+        why = tasks.not_ready(tasks.AI_USAGE)
+        if why:
+            sys.exit(why)
+        claude = claude_code.find_claude()
+        if not claude:
+            sys.exit("Claude Code wasn't found on this PC, so the review can't run.")
+        if not claude_code.signed_in(claude):
+            sys.exit(claude_code.sign_in_help(claude))
+        _run_task(tasks.AI_USAGE)
+        return
+    if args.action == "gather":
+        with closing(_open_db()) as conn:
+            found = aiusage.gather(load_config(), conn)
+        if _as_json(args):
+            _print_json(found)
+        else:
+            print(aiusage.gathered_said(found))
+        return
+    if args.action in ("hide", "show"):
+        if not args.line:
+            sys.exit(f"Say which line to {args.action}, by the id `pyrite ai-usage` lists it with.")
+        try:
+            aiusage.set_hidden(args.line, args.action == "hide")
+        except ValueError as err:
+            sys.exit(str(err))
+        print(f"{'Hid' if args.action == 'hide' else 'Showed'} line {args.line}. "
+              + ("It's kept off every document." if args.action == "hide" else "It counts again while the review is sealed."))
+        return
+    now = aiusage.state(load_config())
+    if _as_json(args):
+        _print_json(now)
+    else:
+        print(aiusage.described(now))
+
+
 def _no_folder(message: str) -> NoReturn:
     """Stop because there's no application folder to work on. Exits 2, since `check` exits 1 for a draft the assay
     blocked, and a script reading the code can then tell a missing folder from a failed draft."""
@@ -771,7 +815,11 @@ def cmd_check(args):
                 report = checks.check_application(folder, store.read_config(store.EXAMPLE_ROOT / "profile" / "search.toml"),
                                                   company, title, names=False)
             return _check_said(args, report)
-    report = checks.check_application(folder, cfg, company, title, **posting, names=names)
+    # A generic resume has no posting, so its lean says whether the AI usage review's lines are called for, as
+    # `pyrite generic` reads it when it finishes the folder, so both give the same verdict.
+    from . import generic
+    lean = generic.folder_leans_to_ai(folder) if not posting else None
+    report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean)
     _check_said(args, report)
 
 
@@ -1626,6 +1674,21 @@ def build_parser() -> argparse.ArgumentParser:
     _json_flag(p)
     p.set_defaults(func=cmd_generic)
 
+    p = command("ai-usage", "gather evidence of how you use AI, and have Claude review it, checked against that evidence",
+                description="Count how you use AI from what [ai_usage] in profile/search.toml names: Claude Code's "
+                            "transcripts, git repositories, and Pyrite's own record of its Claude runs. Nothing else is "
+                            "read, and no prompt text, commit message or file is copied. gather writes "
+                            "profile/ai-usage/evidence.md, one figure to a line with where it came from. review has Claude, "
+                            "with no tools, write its judgment of that evidence, and keeps only the lines the assay finds "
+                            "the evidence supports, in profile/ai-usage/review.md.",
+                epilog="See docs/profile.md under AI usage review.")
+    p.add_argument("action", nargs="?", choices=("gather", "review", "hide", "show"),
+                   help="gather the evidence, run the review, or hide or show one of its lines. Left out, shows the "
+                        "review, each line with its id, and whether it's sealed")
+    p.add_argument("line", nargs="?", help="hide and show: the line's id, as `pyrite ai-usage` lists it")
+    _json_flag(p)
+    p.set_defaults(func=cmd_ai_usage)
+
     # No help, so it isn't listed: argparse prints help=SUPPRESS on a subcommand as the text "==SUPPRESS==".
     p = sub.add_parser("task", allow_abbrev=False)
     p.add_argument("id", type=int)
@@ -1845,7 +1908,10 @@ def main(argv=None):
     args, extra = parser.parse_known_args(argv)
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}{_quote_hint(argv, extra)}")
-    if store.IS_EXAMPLE and args.command in NEEDS_WORKSPACE and not (store.NEEDS_SETUP and args.command in SETUP_COMMANDS):
+    # Plain `pyrite ai-usage` only shows the review, so the demo's own can be read; what gathers, runs or hides writes.
+    read_only = args.command == "ai-usage" and not getattr(args, "action", None)
+    if (store.IS_EXAMPLE and args.command in NEEDS_WORKSPACE and not read_only
+            and not (store.NEEDS_SETUP and args.command in SETUP_COMMANDS)):
         sys.exit(
             f"No workspace is set, so `pyrite {args.command}` would write into the fictional example inside this repository.\n"
             f"{INIT_YOURS} makes your own workspace outside it and points Pyrite there. `pyrite demo` looks around without one."

@@ -19,6 +19,7 @@ How to set Pyrite up and use it day to day, and how each part of it works inside
 | [The assay](assay.md) | What the fact check blocks and warns about, what it can miss, and refreshing a draft |
 | [Applying and after](applying.md) | Deadlines, researching how an employer works, filling a Workday form, what **I applied** does, reaching out, postings that come down, interview prep, and offers |
 | [Work search for unemployment benefits](work-search.md) | The Work search tab: your state's weekly rule and looking it up with Claude, what counts by itself, logging the rest, short weeks on the to-do list, and saving the record as a spreadsheet |
+| [The AI usage review](ai-usage.md) | An evidence-based review of how you use AI: what it reads and never copies, its settings, how it's checked, why you can't edit it, hiding a line, and the jobs its fact lines are used for |
 | [Your profile and facts](profile.md) | The Profile tab's sections, from your name and work history to the roles, places and companies you search for, **Rescore now**, History and **Put back**, the gaps your drafts keep raising, editing your facts as text, and the code a loosening change asks for |
 
 ## Running by itself
@@ -39,6 +40,7 @@ How to set Pyrite up and use it day to day, and how each part of it works inside
 | [How postings are found](inside-discovery.md) | Reading each kind of board, limits on every fetch, hidden text, reposts, closed postings, and reading places and dates |
 | [How postings are ranked](inside-ranking.md) | The filter score and the priority, what drops a posting and what moves it, ghost jobs, pay, skill age and rescoring |
 | [How the fact check works](inside-fact-check.md) | The life of one check, the fact bank, each family of checks and why, confirming a flagged line, the seal and the catch rate |
+| [How the AI usage review is checked](inside-ai-usage.md) | Counting the evidence, the review run and each line's check, the seal, hiding without touching it, and using the lines only where a job asks for AI skills |
 | [How Claude runs work](inside-claude-runs.md) | What each Claude run may touch, the daily run step by step, fencing a posting, retries, locking and cost |
 | [How applications are tracked](inside-tracking.md) | Stages, what **I applied** freezes, applying to the same job twice, interviews, offers and the work search log |
 | [How reply detection works](inside-mail.md) | IMAP and Gmail, what is read and kept, matching a message to a job, and the scam rules |

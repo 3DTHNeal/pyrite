@@ -1,0 +1,7 @@
+{"type":"user","isSidechain":false,"timestamp":"2026-03-02T09:00:00.000Z","message":{"role":"user","content":"<system-reminder>The date is in the header.</system-reminder>Tailor the resume for the Acme Robotics posting."}}
+{"type":"assistant","isSidechain":false,"timestamp":"2026-03-02T09:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Reading the posting now."}]}}
+{"type":"user","isSidechain":true,"timestamp":"2026-03-02T09:00:06.000Z","message":{"role":"user","content":"A sub-agent's own task, which nobody typed."}}
+{"type":"attachment","timestamp":"2026-03-02T09:00:30.000Z","attachment":{"type":"queued_command","prompt":"Keep it to one page."}}
+{"type":"user","isSidechain":false,"timestamp":"2026-03-02T09:01:00.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+not a record at all
+{"type":"user","isSidechain":false,"timestamp":"2026-03-02T09:02:00.000Z","message":{"role":"user","content":[{"type":"text","text":"Now draft the cover letter."}]}}

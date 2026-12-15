@@ -277,7 +277,7 @@ def generic(found: dict[str, Any]) -> str:
         lines.append("  Nothing yet: add sections of facts to profile/facts.md, or tracks under Emphasis by track in "
                      "profile/run-notes.md.")
     for lean in found["leanings"]:
-        where = "facts.md" if lean["source"] == "facts" else "run-notes.md"
+        where = {"facts": "facts.md", "ai-usage": "ai-usage/review.md"}.get(lean["source"], "run-notes.md")
         lines.append(f"  {plain(lean['key'])}  {plain(lean['label'])} ({where})")
     lines.append("Left out, the resume is balanced.")
     if found["made"]:

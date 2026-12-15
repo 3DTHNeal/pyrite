@@ -6,3 +6,5 @@
 *.sh text eol=lf
 *.command text eol=lf
 *.desktop text eol=lf
+# The fictional example's AI usage files are sealed by their bytes, so a checkout keeps them exactly as written.
+example/profile/ai-usage/** -text

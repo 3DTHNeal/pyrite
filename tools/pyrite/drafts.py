@@ -50,7 +50,7 @@ def refusal(conn, job) -> str | None:
         return "There's no draft to edit yet. Use Tailor this one first."
     if (refresh.states(conn).get(job["id"]) or {}).get("state") == "running":
         return "Claude is rewriting this draft (a refresh is running), so it can't be edited until that's done."
-    running = [kind for kind, run in tasks.latest(conn).items() if kind in tasks.WRITERS and run["state"] == "running"]
+    running = [kind for kind, run in tasks.latest(conn).items() if kind in tasks.FROM_FACTS and run["state"] == "running"]
     if running and job["status"] in TAILORING:
         return "The daily run may be rewriting this draft now. Edit it once that run is done."
     return None
@@ -84,10 +84,14 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
         raise ValueError("There's no draft to check yet.")
     documents = {kind: text for kind, text in texts(job).items() if text is not None}
     documents.update(_given(job, body))
-    sources, heading_source, _ = checks._sealed_sources(cfg)
     posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    called = checks.review_called_for(job["title"], posting)
+    sources, heading_source, _ = checks._sealed_sources(cfg, ai=called)
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                 job["company"], job["title"], posting, job["source_key"], job["source_id"])
+    if not called:
+        for kind, text in documents.items():
+            found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))
     result: dict[str, Any] = {}
 
     def here(said: list[str]) -> list[str]:
@@ -114,8 +118,8 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     if not documents:
         return {}
     confirmed: set[str] = set()
-    sources, heading_source, _ = checks._sealed_sources(cfg, confirmed)
     posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
+    sources, heading_source, _ = checks._sealed_sources(cfg, confirmed, ai=checks.review_called_for(job["title"], posting))
     found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                job["company"], job["title"], posting, job["source_key"], job["source_id"],
                                frozenset(confirmed))
