@@ -288,9 +288,6 @@ class Gather492(Workspace):
         script = self.records / "tool.sh"
         script.write_text(f"#!/bin/sh\ntouch {ran}\nexit 1\n", encoding="utf-8")
         script.chmod(0o755)
-        for key, value in (("log.showSignature", "true"), ("gpg.program", str(script)), ("core.fsmonitor", str(script)),
-                           ("core.pager", str(script))):
-            git(repo, "config", key, value)
         # A commit carrying a signature, which `git log` would hand to gpg.program to verify.
         tree = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"], capture_output=True, text=True,
                               check=True).stdout.strip()
@@ -299,6 +296,10 @@ class Gather492(Workspace):
         signed = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"], input=body,
                                 capture_output=True, text=True, check=True).stdout.strip()
         git(repo, "update-ref", "refs/heads/signed", signed)
+        # Set last, so the setup's own git commands don't run the script (on Windows they'd fail trying).
+        for key, value in (("log.showSignature", "true"), ("gpg.program", str(script)), ("core.fsmonitor", str(script)),
+                           ("core.pager", str(script))):
+            git(repo, "config", key, value)
         if os.name != "nt":
             aiusage.gather(self.cfg(repos=[str(repo)]), self.conn)
             self.assertFalse(ran.exists())
