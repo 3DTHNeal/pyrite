@@ -1,0 +1,6 @@
+Specimen, the shared design system, mirrored from https://claude.ai/artifact/Mwa9b8XUoW8i6TvZo4QpbZ at version 1797446722-35a0.
+Never edit these files here: change Specimen, then copy its project/tokens.json and project/components/bundle.css over
+tokens.json and components.css and write their new hashes and version below. tools/tests/test_specimen_mirror.py fails on any other edit.
+
+b5de17cf716b6d2544efb0be3c376d99d46e6ece6adf177aa6c0c13ec5e8fb89  tokens.json
+a42e407b686ed09f0886ab1b8ff0c29f7e4d9df0a7b916ef4fd2eb0b0369e11d  components.css
