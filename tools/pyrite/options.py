@@ -130,6 +130,10 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "After each mail check that finds one.", default=False),
               _field("dashboard.notify_closing", "switch", "When a job closes within two days",
                      "Jobs you've shortlisted, drafted or are fixing, once a day after the pan.", default=False),
+              _field("dashboard.notify_health", "switch", "When Pyrite itself needs a look",
+                     "When a scheduled run is overdue or failed, Claude calls keep failing, no job board can be read, "
+                     "or the disk is nearly full. Once when it starts and once when it's fixed. It names only the part "
+                     "of Pyrite, so it's on unless you turn it off.", default=True),
           )},
          {"title": "Updates", "hint": "",
           "fields": (
