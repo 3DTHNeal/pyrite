@@ -47,6 +47,7 @@ from . import (
     fill,
     gaps,
     guide,
+    health,
     interviews,
     launch,
     link,
@@ -781,6 +782,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "demo": IS_EXAMPLE,
         # Whether Settings › Daily run has the scheduled runs paused, and till when (interviews.py).
         "paused": interviews.paused(conn),
+        # Pyrite's own health: each check's state, for the status line (health.py).
+        "health": health.view(conn, cfg),
         "setup": setup_info(),
         # How far a new workspace's guided setup has got, for the rail. None when no setup is going.
         "guide": profile.progress(),
@@ -1784,6 +1787,24 @@ def _auto_updates(httpd: Any, stop: threading.Event) -> None:
             traceback.print_exc()
 
 
+# How often the dashboard checks Pyrite's health while it runs, and how long after it starts it first does (#511).
+HEALTH_FIRST, HEALTH_EVERY = 90, 15 * 60
+
+
+def _health_watch(stop: threading.Event) -> None:
+    """Check Pyrite's health now and then while the dashboard runs, until `stop` is set. This is what notices a scheduled
+    run that never started, which nothing in the run itself can. health.watch never raises."""
+    wait = HEALTH_FIRST
+    while not stop.wait(wait):
+        wait = HEALTH_EVERY
+        try:
+            cfg = load_config()
+            with closing(connect()) as conn:
+                health.watch(conn, cfg)
+        except Exception:
+            traceback.print_exc()  # The next look tries again.
+
+
 def _settings_page() -> dict[str, Any]:
     """Everything the Settings tab shows: how Pyrite runs, the cities and industries to see first, and your dealbreakers."""
     return {**settings.view(), "options": options.view(), "dealbreakers": dealbreakers.view()}
@@ -2232,6 +2253,7 @@ def serve(port: int = 8787) -> None:
     stop = threading.Event()
     if not IS_EXAMPLE:
         threading.Thread(target=_auto_updates, args=(server, stop), name="pyrite-auto-update", daemon=True).start()
+        threading.Thread(target=_health_watch, args=(stop,), name="pyrite-health", daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
