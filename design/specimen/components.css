@@ -1,0 +1,17 @@
+/* Specimen components. Values come from tokens.css. */
+.sp-seam{display:block;height:var(--seam);background:linear-gradient(90deg,var(--metal-lo),var(--metal-mid) 18%,var(--metal-hi) 50%,var(--metal-mid) 82%,var(--metal-lo))}
+.sp-label{display:inline-flex;align-items:center;gap:var(--space-2);font:650 12px/1.3 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-2)}
+.sp-label::before{content:"";flex:none;width:var(--pixel-dot);height:var(--pixel-dot);background:var(--metal-mid);box-shadow:1px 1px 0 var(--metal-lo)}
+.sp-label.is-accent{color:var(--accent-ink)}
+.sp-sprite{display:inline-block;flex:none;width:var(--sp-size,32px);height:var(--sp-size,32px);image-rendering:pixelated;image-rendering:crisp-edges;background-image:var(--sp-img);background-repeat:no-repeat;background-size:calc(100% * var(--sp-n)) 100%;background-position:calc(100% * var(--sp-rest,0) / (var(--sp-n) - 1)) 0;animation:sp-play var(--sp-dur,1.76s) steps(var(--sp-n)) infinite}
+.sp-sprite.is-still{animation:none}
+@keyframes sp-play{from{background-position:0 0}to{background-position:calc(100% * var(--sp-n) / (var(--sp-n) - 1)) 0}}
+@media (prefers-reduced-motion:reduce){.sp-sprite{animation:none}}
+.sp-btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 var(--space-3);border:1px solid var(--line-strong);border-radius:var(--radius-md);background:var(--surface);color:var(--ink);font:600 13px/1 var(--font-sans);white-space:nowrap;cursor:pointer}
+.sp-btn:hover{background:var(--surface-2)}
+.sp-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sp-btn.is-primary{border-color:var(--metal-lo);color:var(--on-accent);background:linear-gradient(180deg,var(--metal-hi),var(--metal-mid) 55%);box-shadow:inset 0 1px 0 rgb(255 255 255 / .35)}
+.sp-btn.is-primary:hover{filter:brightness(1.05)}
+.sp-btn.is-ghost{border-color:transparent;background:none;color:var(--ink-2)}
+.sp-btn.is-ghost:hover{background:var(--surface-2);color:var(--ink)}
+.sp-btn[disabled]{opacity:.5;cursor:not-allowed}
