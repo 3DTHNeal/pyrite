@@ -1434,13 +1434,13 @@ def cmd_health(args):
         for check in found["checks"]:
             print(f"{check['state'].upper():<5} {check['label']:<13} {check['detail']}")
             if check["why"] and check["state"] in (health.WARN, health.FAIL):
-                print(f"{'':<19} {check['why']}")
+                print(f"{'':<19} " + check["why"].strip().replace("\n", "\n" + " " * 20))
         if past is not None:
             print("\nIncidents, newest first:" if past else "\nNo incidents yet.")
             for item in past:
                 lasted = f"{item['minutes']} min" if item["minutes"] is not None else "still open"
                 print(f"  {item['opened_at']}  {item['state'].upper():<4}  {item['label']:<13} {lasted}")
-    sys.exit(health.exit_code(found))
+    sys.exit(health.BROKEN if found.get("broken") else health.exit_code(found))
 
 
 def cmd_doctor(args):

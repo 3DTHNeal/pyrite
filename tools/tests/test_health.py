@@ -185,6 +185,14 @@ class ScheduledRuns(Health):
             self.assertEqual(self.check("run")["state"], health.FAIL)
             self.assertEqual(self.check("run", now=NOON - timedelta(days=1, hours=2))["state"], health.OK)
 
+    def test_without_a_scheduler_a_run_stopped_for_a_week_is_still_overdue(self):
+        for days in range(8, 12):
+            self.healthy_runs(NOON - timedelta(days=days))
+        with mock.patch.object(health.schedule, "own_tasks", return_value=None):
+            found = self.check("run")
+        self.assertEqual(found["state"], health.FAIL)
+        self.assertNotIn("since on", found["detail"])
+
     def test_without_a_scheduler_an_occasional_run_is_never_overdue(self):
         self.healthy_runs(NOON - timedelta(days=6))
         with mock.patch.object(health.schedule, "own_tasks", return_value=None):
@@ -352,6 +360,10 @@ class Report(Health):
             found = self.check("disk")
         self.assertEqual(found["state"], health.WARN)
         self.assertIn("boom", found["detail"])
+
+    def test_the_demo_shows_no_checks(self):
+        with mock.patch.object(health.store, "IS_EXAMPLE", True):
+            self.assertEqual(health.view(self.conn, ON, now=NOON, root=self.root)["checks"], [])
 
     def test_the_view_never_raises(self):
         with mock.patch.object(health.interviews, "paused", side_effect=health.sqlite3.OperationalError("locked")):
@@ -651,6 +663,20 @@ class Command(Health):
         with mock.patch.object(cli, "_open_db", side_effect=store.Unusable("damaged")), \
                 mock.patch("sys.stderr"), self.assertRaises(SystemExit) as stopped:
             cli.main(["health"])
+        self.assertEqual(stopped.exception.code, health.BROKEN)
+
+    def test_a_database_that_cant_keep_incidents_exits_three(self):
+        from io import StringIO
+
+        from pyrite import cli
+
+        out = StringIO()
+        damaged = {"state": health.OK, "checks": [], "unrecorded": "database disk image is malformed", "broken": True}
+        with mock.patch("sys.stdout", out), mock.patch("sys.stderr", StringIO()), \
+                closing(store.connect(Path(self.tmp.name) / "t.db")) as conn, \
+                mock.patch.object(cli, "_open_db", return_value=conn), mock.patch.object(health, "watch_now", return_value=damaged), \
+                self.assertRaises(SystemExit) as stopped:
+            cli.main(["health", "--json"])
         self.assertEqual(stopped.exception.code, health.BROKEN)
 
     def test_text_names_each_check(self):

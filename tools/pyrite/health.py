@@ -89,6 +89,11 @@ def _when(moment: datetime | None, now: datetime) -> str:
     return f"on {local.strftime('%a %d %b')} at {clock}"
 
 
+def _since(moment: datetime | None, now: datetime) -> str:
+    """A time after "since" or "from", which takes no "on": "since Mon 14 Dec at 07:05"."""
+    return _when(moment, now).removeprefix("on ")
+
+
 def _found(check_id: str, label: str, state: str, detail: str, cause: str = "", why: str = "") -> dict[str, Any]:
     return {"id": check_id, "label": label, "state": state, "detail": detail, "cause": cause, "why": why}
 
@@ -164,7 +169,7 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     starts = _starts(conn, check_id)
     last = starts[0] if starts else None
     if latest and latest["state"] == "running":
-        return _found(check_id, label, OK, f"Going now, since {_when(_at(latest['started_at']), now)}.")
+        return _found(check_id, label, OK, f"Going now, since {_since(_at(latest['started_at']), now)}.")
     if kind in tasks.waiting(conn):
         return _found(check_id, label, OK, "Waiting its turn to start.")
     # A failed run is judged by itself until something starts after it ended: `pyrite discover` notes its own start a
@@ -189,17 +194,18 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     if planned is not None:
         due = _last_due(str(planned.get("time") or ""), now)
         if due is not None and counted < due - EARLY:
-            return _found(check_id, label, FAIL, f"Hasn't run since {_when(last, now)}, though it's set for "
+            return _found(check_id, label, FAIL, f"Hasn't run since {_since(last, now)}, though it's set for "
                                                  f"{planned['time']} each day.", "overdue")
         return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
     # Not one Pyrite set up, or no scheduler to ask: a run that has been starting most days is taken to be daily, as
     # one set up by hand or with cron would be.
-    week = {at.astimezone().date() for at in starts if now - at <= timedelta(days=7)}
+    # Counted back from the last start, so a run that has stopped stays judged daily however long it stays stopped.
+    week = {at.astimezone().date() for at in starts if last - at <= timedelta(days=7)}
     if len(week) < REGULAR_DAYS:
         return _found(check_id, label, OFF, f"Not on a daily schedule Pyrite can see. Settings › Daily run sets it up. "
                                             f"Last ran {_when(last, now)}.", "unscheduled")
     if now - counted > timedelta(days=1) + GRACE:
-        return _found(check_id, label, FAIL, f"Hasn't run since {_when(last, now)}, though it had been running daily.", "overdue")
+        return _found(check_id, label, FAIL, f"Hasn't run since {_since(last, now)}, though it had been running daily.", "overdue")
     return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
 
 
@@ -255,7 +261,8 @@ def _mail(conn, cfg: dict[str, Any], now: datetime, paused: dict[str, Any] | Non
     trouble = (row["last_error"] or "").strip() if row else ""
     if last_ok is None and not trouble:
         return _found("mail", "Mail", OFF, "Not read yet.", "never")
-    return _found("mail", "Mail", WARN, f"Not read since {_when(last_ok, now)}.", "unread", trouble)
+    said = f"Not read since {_since(last_ok, now)}." if last_ok else "Not read yet: the last check failed."
+    return _found("mail", "Mail", WARN, said, "unread", trouble)
 
 
 def _backup(root: Path, now: datetime, paused: dict[str, Any] | None) -> dict[str, Any]:
@@ -267,8 +274,8 @@ def _backup(root: Path, now: datetime, paused: dict[str, Any] | None) -> dict[st
         return _found("backup", "Backups", WARN, "There's no backup yet. Settings › Workspace › Back up now makes one.", "none")
     days = PAUSED_BACKUP_DAYS if paused is not None else BACKUP_DAYS
     if now - made > timedelta(days=days):
-        return _found("backup", "Backups", WARN, f"The newest backup is from {_when(made, now)}.", "old")
-    return _found("backup", "Backups", OK, f"The newest is from {_when(made, now)}.")
+        return _found("backup", "Backups", WARN, f"The newest backup is from {_since(made, now)}.", "old")
+    return _found("backup", "Backups", OK, f"The newest is from {_since(made, now)}.")
 
 
 def _disk(root: Path) -> dict[str, Any]:
@@ -442,6 +449,8 @@ def watch_now(conn, cfg: dict[str, Any], deep: bool = False) -> dict[str, Any]:
         except sqlite3.Error as err:
             conn.rollback()
             found["unrecorded"] = str(err)
+            # Another run holding the database is nothing wrong. Anything else, such as a damaged file, is.
+            found["broken"] = not store.busy(err)
     return found
 
 
@@ -455,6 +464,9 @@ def _lock(conn) -> None:
 def view(conn, cfg: dict[str, Any], now: datetime | None = None, root: Path | None = None) -> dict[str, Any]:
     """The report for the dashboard, each problem with when its incident opened. Reads only, and never raises: the page
     must load even when this can't say."""
+    if store.IS_EXAMPLE:
+        # The demo can't back up, schedule or save, so a check would only nag about what it can't do.
+        return {"state": OK, "checked_at": _iso(now or datetime.now(UTC)), "checks": [], "demo": True}
     try:
         found = report(conn, cfg, now=now, root=root)
         open_now = _open(conn)
