@@ -32,6 +32,22 @@ Each rule comes from churn in the projects' history. When a new kind of failure 
 - **Measure a filter before keeping it.** A change to a filter or heuristic is run on real data before and after, and the matches it gains and loses are shown. A change that drops real matches is taken back before review, not after.
 - **Generated figures.** A figure on a page comes from a run's output, never typed by hand, and the drillcore check holds the page to it. A rerun regenerates the page.
 
+## Logging a failure
+
+When something fails that a rule could have prevented, log it before moving on: a test or CI run that fails for a reason other than the change being unfinished, a review finding, a check that blocks, a fix taken back, or a correction from Travis. Add it to `failures.d/<branch>.md` in the repository where it happened, created if it isn't there, and commit it with the fix. One entry per failure:
+
+```markdown
+### <date> <short name>
+
+- **Symptom:** what was seen, with the command or check that showed it.
+- **Cause:** why it happened, in one sentence.
+- **Rule:** the term above that would have prevented it, or a proposed new one.
+```
+
+Nothing private goes in an entry: no workspace data, names or paths outside the repository. `tools/check_public.py` holds it like any other file.
+
+A weekly review reads every project's `failures.d/` and the week's fix commits, and proposes changes to the failure rules above as a pull request here. A failure that repeats under an existing rule means the rule is unclear or not enforced; one with no rule gets a new term.
+
 ## Design (Specimen)
 
 Specimen is the shared design system: https://claude.ai/artifact/Mwa9b8XUoW8i6TvZo4QpbZ holds its tokens, components and assets, and wins where this summary differs. `design/specimen/` mirrors its tokens and component CSS: read them from there, and never edit them (**mirror, don't edit**). Follow it for any page, dashboard, icon or design request.

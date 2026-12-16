@@ -17,6 +17,10 @@ class Skill(unittest.TestCase):
         self.assertRegex(front[1], r"(?m)^name: domain$")
         self.assertRegex(front[1], r"(?m)^description: \S")
 
+    def test_it_says_where_failures_are_logged(self):
+        self.assertIn("failures.d/<branch>.md", SKILL.read_text(encoding="utf-8"))
+        self.assertTrue((CODE_ROOT / "failures.d" / "README.md").is_file())
+
     def test_claude_md_points_to_it(self):
         self.assertIn(".claude/skills/domain/SKILL.md", (CODE_ROOT / "CLAUDE.md").read_text(encoding="utf-8"))
 
