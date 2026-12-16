@@ -14,10 +14,10 @@ anything else watch too.
 """
 import shutil
 import sqlite3
-from time import monotonic as time_now
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
+from time import monotonic as time_now
 from typing import Any
 
 from . import backup, doctor, inbox, interviews, notify, schedule, store, tasks
