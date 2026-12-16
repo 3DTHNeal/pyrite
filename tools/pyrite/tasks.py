@@ -408,7 +408,9 @@ def record_refusal(conn, kind: str, why: str) -> None:
     conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES (?, ?, ?, ?, 0, ?)",
                  (kind, ts, ts, ts, why[:1500]))
     conn.commit()
-    notices.after_task(conn, _config(), kind, ok=False)  # As for a run that failed, if you've asked to be told.
+    cfg = _config()
+    notices.after_task(conn, cfg, kind, ok=False)  # As for a run that failed, if you've asked to be told.
+    _watch(conn, cfg)
 
 
 def begin(conn, kind: str, args: str | None = None) -> int:
@@ -543,6 +545,7 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         try:
             _finish(conn, task_id, False, said, problem if isinstance(problem, dict) else None)
             notices.after_task(conn, cfg, kind, ok=False)
+            _watch(conn, cfg)
         except sqlite3.OperationalError as again:
             if not (store.busy(again) or store.disk_full(again)):
                 raise
@@ -562,7 +565,16 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
             backup.daily(store.ROOT)
         except (OSError, ValueError, sqlite3.Error):
             pass  # It never fails a pan. The Workspace section says when the newest copy was made.
+    _watch(conn, cfg)
     return True
+
+
+def _watch(conn, cfg: dict[str, Any]) -> None:
+    """Check Pyrite's own health as a run ends, so the pan and the daily run each notice when the other stops (#511).
+    Here, rather than at the top, because health reads this module."""
+    from . import health
+
+    health.watch(conn, cfg)
 
 
 def result(conn, task_id: int) -> str:

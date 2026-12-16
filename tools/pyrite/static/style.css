@@ -137,6 +137,7 @@ h1 { display: flex; align-items: center; font: 700 18px/1.2 var(--mono); letter-
 .runs { margin: 0; }
 .runs:empty { display: none; }
 .runs .run-answers { margin: 8px 0 2px; }
+.health .caution { color: var(--warn); }
 .btn:disabled { opacity: 0.55; cursor: default; }
 
 main { padding: 20px 24px 64px; width: 100%; max-width: 1640px; margin: 0 auto; display: grid; gap: 20px; min-width: 0; }

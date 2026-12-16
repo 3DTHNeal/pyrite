@@ -58,6 +58,32 @@ Pyrite installs nothing outside its own folder except what you set up. To remove
 
 Keep the workspace folder unless you mean to delete your job search too. It's yours, and nothing in it is needed to remove Pyrite.
 
+## Pyrite's own health
+
+Pyrite watches job boards and Claude, and it watches itself too. Eight checks say whether each part is working:
+
+| Check | Fails or warns when |
+|---|---|
+| Pan, Daily run | The latest one failed, or it's overdue: three hours past the time **Settings › Daily run** set it for, with no start since. A run waiting its turn isn't overdue, and neither is one a pause held back. For a run Pyrite didn't set up, or with no scheduler Pyrite can ask, a run that started on three of the last seven days counts as daily. A pause turns both off. A run you stopped, or a scheduled task turned off, warns. |
+| Claude calls | The last call to Claude failed (a warning), or the last three did (a failure), within three days. |
+| Job boards | A board still tried hasn't been read for three days (a warning), or none has (a failure). |
+| Mail | Reply detection is set up and hasn't read mail for two days. |
+| Backups | There's none, the newest is over three days old (eight while paused), or the pan's daily copy failed. |
+| Disk | Under 1 GB is free where the workspace is (a warning), or under 256 MB (a failure). |
+| Database | SQLite's quick check finds damage. It reads the whole file, so only `pyrite health --deep` runs it. |
+
+A check that warns or fails shows in the status pop-up at the top of the dashboard, and a failure counts as a problem on the status line. Each problem is kept as an incident, from when a check first goes wrong until it's right again, so `pyrite health --history` says how often each part broke and for how long.
+
+**Alerts.** When a check first fails, a notification says which part of Pyrite needs a look, and when it's fixed, one more says so. An overdue run is told only once it has stayed overdue for ten minutes, since a computer that wakes after a run's time starts the run itself. Never again for the same incident, never for a warning, not when a pause or a schedule taken away turns a check off, and never naming an employer or why. A run failure that **When a run finishes or fails** already announced isn't announced twice. **Settings › Notifications › When Pyrite itself needs a look** turns them off; it's on unless you do.
+
+**What checks.** The dashboard checks every 15 minutes while it runs, and each pan and daily run checks as it ends, so each notices when the other stops. Nothing inside Pyrite is running when the dashboard is closed and both scheduled runs have stopped, so then nothing can notice: the dashboard says so as soon as it opens. To watch from outside, have any scheduler run
+
+```bash
+.venv/Scripts/python.exe tools/pyrite.py health
+```
+
+It prints each check and exits 0 when all is well, 1 for a warning, 2 for a failure and 3 when it couldn't check at all. `--json` prints the report as JSON, `--deep` adds the database check and `--history` lists the latest incidents. Like the rest of Pyrite, the checks only record and advise: none retries, repairs or changes anything.
+
 ## When something goes wrong
 
 **This morning's run didn't happen.** The pan and the daily run have no window. Open the dashboard first: a run that failed says why on the To do list, and **Settings › Daily run** says whether each is set up and turned on. If the run never started at all:

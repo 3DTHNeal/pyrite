@@ -510,7 +510,10 @@ function renderSweep() {
     parts.push("The boards haven't been checked yet.");
   }
   const nodes = [parts.join(" ")];
-  if (run && Date.now() - toDate(run.finished_at).getTime() > 30 * 3.6e6) nodes.push(" ", h("span", { class: "alert" }, "This is out of date, so check the Pyrite Sweep task."));
+  // Once the health checks can judge the pan against its schedule they say when it's overdue, so this older warning
+  // only stands in while they can't: before they're sent, while paused, or with no schedule they can see.
+  const panHealth = healthCheck("pan");
+  if (run && (!panHealth || panHealth.state === "off") && Date.now() - toDate(run.finished_at).getTime() > 30 * 3.6e6) nodes.push(" ", h("span", { class: "alert" }, "This is out of date, so check the Pyrite Sweep task."));
   if (failed.length) {
     // Named here, so a failing board doesn't take a trip to the Sources tab to find. The tab has them all.
     const named = failed.slice(0, FAILING_NAMED).map(sourceLabel);
@@ -2403,6 +2406,21 @@ async function startRun(kind) {
   if (runError) toggleStatus(true);
 }
 
+// One of Pyrite's own health checks, by id, or undefined before the server sends them.
+function healthCheck(id) {
+  return ((state && state.health && state.health.checks) || []).find((check) => check.id === id);
+}
+
+// Pyrite's own health, in the status pop-up: a line for each check that warns or fails. A failure counts as a problem
+// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice.
+function renderHealth() {
+  const checks = ((state.health && state.health.checks) || []).filter((check) =>
+    ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed"));
+  const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
+    `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
+  fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
+}
+
 function render() {
   $("demo-tag").hidden = !state.demo;
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
@@ -2411,6 +2429,7 @@ function render() {
   document.title = state.orders.length ? `(${state.orders.length}) Pyrite` : "Pyrite";
   renderSweep();
   renderRuns();
+  renderHealth();
   renderStatus();
   renderKpis();
   renderOrders();
