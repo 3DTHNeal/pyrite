@@ -358,6 +358,19 @@ CREATE TABLE IF NOT EXISTS work_search_off (
     removed_at TEXT NOT NULL,
     PRIMARY KEY (activity, day)
 );
+-- Each problem Pyrite's health checks found with Pyrite itself (health.py): opened when a check first warns or fails,
+-- resolved when it's right again. `notified_at` is when a notification said so, which a recovery is told only after.
+CREATE TABLE IF NOT EXISTS health_incidents (
+    id INTEGER PRIMARY KEY,
+    check_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    opened_at TEXT NOT NULL,
+    resolved_at TEXT,
+    detail TEXT DEFAULT '',
+    notified_at TEXT
+);
+-- One open incident a check at most, even when the dashboard and a run record at once.
+CREATE UNIQUE INDEX IF NOT EXISTS health_incidents_open ON health_incidents (check_id) WHERE resolved_at IS NULL;
 """
 
 

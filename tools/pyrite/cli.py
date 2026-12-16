@@ -1412,6 +1412,37 @@ def _doctor_line(mark: str, what: str, fix: str = "") -> str:
     return "\n".join(lines)
 
 
+def cmd_health(args):
+    """Check Pyrite itself: its scheduled runs, Claude, the job boards, mail, backups, disk and database. Each problem
+    is kept as an incident, as the dashboard keeps them. Exits 0 when all is well, 1 for a warning, 2 for a failure and
+    3 when it couldn't check, so a monitor outside Pyrite can run it."""
+    from . import health
+
+    cfg = load_config()
+    try:
+        with closing(_open_db()) as conn:
+            found = health.watch_now(conn, cfg, deep=args.deep)
+            past = health.history(conn) if args.history else None
+    except (sqlite3.Error, store.Unusable, OSError) as err:
+        print(f"Pyrite's health couldn't be checked: {err}", file=sys.stderr)
+        sys.exit(health.BROKEN)
+    if found.get("unrecorded"):
+        print(f"The checks ran, but couldn't be kept as incidents: {found['unrecorded']}", file=sys.stderr)
+    if _as_json(args):
+        _print_json({**found, **({"history": past} if past is not None else {})})
+    else:
+        for check in found["checks"]:
+            print(f"{check['state'].upper():<5} {check['label']:<13} {check['detail']}")
+            if check["why"] and check["state"] in (health.WARN, health.FAIL):
+                print(f"{'':<19} {check['why']}")
+        if past is not None:
+            print("\nIncidents, newest first:" if past else "\nNo incidents yet.")
+            for item in past:
+                lasted = f"{item['minutes']} min" if item["minutes"] is not None else "still open"
+                print(f"  {item['opened_at']}  {item['state'].upper():<4}  {item['label']:<13} {lasted}")
+    sys.exit(health.exit_code(found))
+
+
 def cmd_doctor(args):
     """What's left to set up: example files still in place, sources that point nowhere, and missing programs."""
     from . import doctor
@@ -1840,6 +1871,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--save", action="store_true", help="write it to profile/resume.md, keeping the old copy in the Profile "
                                                        "tab's History so Put back can restore it")
     p.set_defaults(func=cmd_import_resume)
+    p = command("health", "check that Pyrite's own runs, boards, backups and disk are working",
+                description="Check Pyrite itself: whether the scheduled pan and daily run are running, whether calls to "
+                            "Claude and the job boards work, and whether backups, disk space and the database are sound. "
+                            "Exits 0 when all is well, 1 for a warning, 2 for a failure and 3 when it couldn't check.",
+                epilog="See \"Pyrite's own health\" in docs/upkeep.md.")
+    p.add_argument("--deep", action="store_true", help="also run SQLite's quick check over the whole database")
+    p.add_argument("--history", action="store_true", help="also list the latest incidents and how long each lasted")
+    _json_flag(p)
+    p.set_defaults(func=cmd_health)
+
     command("doctor", "list what's left to set up in your workspace, and which programs are missing",
             description="Check your current workspace for missing or example files and settings that need attention. "
                         "It also checks which programs are available and prints what to fix.",

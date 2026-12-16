@@ -30,6 +30,7 @@ EMAIL = re.compile(r"[^@\s<>\"',;]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 ROUND_MINUTES = 60
 PAUSE_KEY = "paused_until"
 FOREVER = "until-started"
+RESUMED_KEY = "runs_resumed_at"
 
 
 
@@ -288,6 +289,8 @@ def pause(conn, until: str) -> None:
 
 def resume(conn) -> None:
     conn.execute("DELETE FROM meta WHERE key = ?", (PAUSE_KEY,))
+    # When, so the health checks don't call a run overdue that the pause held back (health.py).
+    set_meta(conn, RESUMED_KEY, now())
 
 
 def paused(conn) -> dict[str, Any] | None:
