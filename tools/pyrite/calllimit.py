@@ -59,19 +59,23 @@ def room(conn, cfg: dict[str, Any]) -> tuple[int | None, str]:
 
 
 class Budget:
-    """What one run may still spend under your limits. `since` is when the run started and `kinds` its kinds of call,
-    so its own calls are told from another run's going at the same time, as the field report counts them.
+    """What one run may still spend under your limits. `kinds` are the run's kinds of call, so its own are told from
+    another run's going at the same time. Its calls are those recorded after it started, by the row they were given,
+    since a run that starts in the same second another ended would otherwise count that one's too.
 
     Once a limit stops it, it stays stopped, and `why` says which: "Stopped at 20 Claude calls, your limit for a run"."""
 
-    def __init__(self, conn, cfg: dict[str, Any], since: str, kinds: tuple[str, ...]):
-        self.conn, self.since, self.kinds = conn, since, kinds
+    def __init__(self, conn, cfg: dict[str, Any], kinds: tuple[str, ...]):
+        self.conn, self.kinds = conn, kinds
+        self.after = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM claude_runs").fetchone()[0])
         self.per_run, self.per_week = limits(cfg)
         self.why = ""
         self.cut = 0  # Drafts stopped between tries, which the next run tries again.
 
     def used(self) -> int:
-        return int(claude_code.spent(self.conn, self.since, kinds=self.kinds)["runs"])
+        marks = ", ".join("?" * len(self.kinds))
+        return int(self.conn.execute(f"SELECT COUNT(*) FROM claude_runs WHERE id > ? AND kind IN ({marks})",
+                                     (self.after, *self.kinds)).fetchone()[0])
 
     def skipped(self) -> str:
         """Why the run makes no call at all, before it starts: the week already at its limit. "" otherwise."""

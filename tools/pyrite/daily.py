@@ -335,13 +335,14 @@ def first_failure(errors: list[str]) -> str:
 
 def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str],
              send_first: tuple[str, str, bool] | None, not_judged: int = 0, not_written: list[str] | None = None,
-             errors: list[str] | None = None, unsure: list[str] | None = None) -> str:
+             errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
     run wrote it), so it names the top of To do's Send list, or None when nothing can go (#526). `not_judged` is how
     many of the `unjudged` Claude failed on, and `not_written` the drafts it failed on, with `errors` what it said each
-    time. `unsure` are the ready drafts with a title warning to read before sending."""
+    time. `unsure` are the ready drafts with a title warning to read before sending. `held` is how many drafts your
+    limit on Claude calls left for the next run, which the run's first sentence counts (#562)."""
     parts = []
     total = sum(judged.values())
     if total:
@@ -366,7 +367,7 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
         parts.append(f"Blocked by the assay: {', '.join(blocked)}.")
     if not_written:
         parts.append(f"Couldn't tailor {', '.join(not_written)}, since Claude failed.")
-    if not ready and not blocked and not not_written:
+    if not ready and not blocked and not not_written and not held:
         parts.append("Nothing was waiting to be tailored.")
     if not ready:
         parts.append(send)  # Still the morning's first thing to do, though this run wrote none of them.
@@ -401,7 +402,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         raise ClaudeFailed("Claude Code wasn't found on this PC.")
     began = now()  # The field report ends with what the run's own calls used since (#555).
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
-    budget = calllimit.Budget(conn, cfg, began, RUN_KINDS)
+    budget = calllimit.Budget(conn, cfg, RUN_KINDS)
     judged, unjudged = dict.fromkeys(FITS, 0), 0
     # The Claude runs that failed, by what each said, and how many jobs Claude got through without failing.
     errors: list[str] = []
@@ -487,7 +488,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     can_go = ready_to_send(conn, cfg)
     first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written) if can_go else None
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
-                    not_judged, not_written, errors, unsure)
+                    not_judged, not_written, errors, unsure, not_reached + budget.cut)
     if budget.why:
         # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
         text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut)} {text}"
@@ -515,7 +516,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         raise ClaudeFailed("Claude Code wasn't found on this PC.")
     began = now()
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
-    budget = calllimit.Budget(conn, cfg, began, ("tailor",))
+    budget = calllimit.Budget(conn, cfg, ("tailor",))
     found = queue(conn, cfg, limit=BATCH_LIMIT, stretch=True)
     drafts = found["to_tailor"]
     stuck = len(found["stuck"])

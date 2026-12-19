@@ -94,6 +94,11 @@ class DailyRun(Calls):
         # Not said twice, as a posting Claude couldn't judge.
         self.assertNotIn("couldn't be judged", said)
         self.assertEqual(self.conn.execute("SELECT body FROM briefings ORDER BY id DESC").fetchone()[0], said)
+        # A run started in the same second the last ended counts only its own calls, and says the drafts that wait
+        # rather than that nothing did.
+        again = daily.run(self.conn, limited(per_run=1), claude="claude")
+        self.assertTrue(again.startswith("Stopped at 1 Claude call, your limit for a run;"), again)
+        self.assertNotIn("Nothing was waiting to be tailored", again)
 
     def test_a_draft_is_never_left_half_checked(self):
         # Judged (1), written and blocked by the assay (2): the limit falls between that check and a second try.
@@ -191,6 +196,11 @@ class JudgeItem(Calls):
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
         self.assertTrue(judge["detail"].startswith("The last 7 days reached your limit on Claude calls"), judge["detail"])
         self.assertEqual(state["spend"]["runs"]["claude"]["room"], 0)
+        with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(tasks, "latest", return_value={}), \
+                mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(server, "IS_EXAMPLE", False):
+            state = server.build_state(self.conn, limited(per_run=2))
+        judge = next(o for o in state["orders"] if o["kind"] == "Judge")
+        self.assertIn("Claude calls by Pyrite's estimate, which your limit stops at 2, and can take a while", judge["detail"])
 
 
 class CommandLine(ClaudeRun):

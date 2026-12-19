@@ -722,7 +722,9 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         detail = f"The last run failed, so fix this first: {last['detail'].strip()}"
     else:
         # The cost first: on a narrow window the item shows only two lines of this. An estimate, which stops nothing.
-        size = (f": about {estimate['low']} to {estimate['high']} Claude calls by Pyrite's estimate, and"
+        room = (estimate or {}).get("room")
+        stops = f", which your limit stops at {room}" if room and estimate and estimate["high"] > room else ""
+        size = (f": about {estimate['low']} to {estimate['high']} Claude calls by Pyrite's estimate{stops}, and"
                 if estimate and estimate["high"] else " and")
         detail = (f"Uses your Claude plan{size} can take a while. {does} Each draft still has to pass the assay. "
                   f"{JUDGE_SENDS}")
