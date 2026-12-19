@@ -3382,7 +3382,8 @@ function passedBlock(job) {
       + `and nothing in it was blocked.${warned ? " Read what's under Worth a look before you send it." : ""}`),
     lines.length ? h("p", {}, `It passed when checked again after you confirmed ${lines.map((line) => `“${line}”`).join(" and ")} as honest. `
       + othersChecked(confirmedOthers.get(job.id))) : null,
-    retriedNote(job));
+    // Just confirmed here, the note above says why it passed now, and what blocked it was that line.
+    lines.length ? null : retriedNote(job));
 }
 
 // 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st.
