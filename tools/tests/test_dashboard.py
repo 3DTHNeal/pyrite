@@ -1045,6 +1045,17 @@ class Demo(Base):
         self.assertTrue(state["briefing"])
         self.assertTrue(any(order["kind"] == "Possible reply" for order in state["orders"]))
 
+    def test_its_interviews_count_on_their_rounds_days(self):
+        # The work search record dates an interview by its round (#528), so the demo's are rounds already held.
+        from pyrite import worksearch
+
+        demo.load(self.conn, CFG)
+        demo.load(self.conn, CFG)  # Loaded again, it keeps one set of rounds, not two.
+        found = worksearch.view(self.conn, CFG)
+        interviewed = [item for week in found["weeks"] for item in week["activities"] if item["kind"] == "interview"]
+        self.assertEqual(sorted(item["employer"] for item in interviewed), ["Contoso Machines", "Wonka Industries", "Wonka Industries"])
+        self.assertEqual(found["undated"], [])
+
     def test_blocked_draft_shows_the_real_checker_verdict(self):
         demo.load(self.conn, CFG)
         job = self.conn.execute("SELECT * FROM jobs WHERE company = 'Globex Automation'").fetchone()

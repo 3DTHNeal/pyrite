@@ -721,14 +721,18 @@ function profileSetupPanel() {
       blocked ? h("p", { class: "muted" }, blocked) : null);
   }
   if (!profileGuiding()) return null;
-  const next = profileSection(guide.next) || profileData.steps.find((s) => s.status !== "set");
+  // Usually the next required section. With a resume in and no achievements, Import facts comes first, as it drafts
+  // them from that resume, and Achievements stays a button away for anyone who'd rather write them.
+  const next = profileSection(guide.first || guide.next) || profileData.steps.find((s) => s.status !== "set");
+  const instead = guide.first && guide.next && guide.first !== guide.next ? profileSection(guide.next) : null;
   return h("section", { class: "panel profile-setup", "aria-label": "Setup" },
     h("div", { class: "profile-setup-head" }, h("h2", {}, "Setting up"), h("span", { class: "muted" }, profileProgressLine(guide))),
     profileProgress(guide),
     h("p", {}, "Setup goes through the sections below in order, and the required ones are marked. Each says why it matters "
       + "and what it writes. Leave whenever you like: what's done is read from your files, so setup picks up where they are."),
     next ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => profileGo(next.id) },
-      guide.set ? `Continue setup: ${next.label}` : `Start setup: ${next.label}`)) : null);
+      guide.set ? `Continue setup: ${next.label}` : `Start setup: ${next.label}`),
+      instead ? h("button", { class: "btn", type: "button", onclick: () => profileGo(instead.id) }, `${instead.label} by hand`) : null) : null);
 }
 
 function renderProfileHub(root) {
@@ -739,6 +743,7 @@ function renderProfileHub(root) {
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
     profileSetupPanel(),
+    profileImportedOffer(null),
     profileGuiding() && profileData.editable && profileData.import_offered ? profileImporter() : null,
     profileNeeds(),
     h("div", { class: "profile-groups" }, profileCards()),
@@ -959,6 +964,8 @@ function profileImporter() {
     const saved = (data) => {
       profileTake(data);
       profilePending = null;
+      // The resume's claims aren't facts yet, so the next thing offered is drafting them from it (#529).
+      profileJustImported = { file: found.read.file, text: found.read.text.replace(/^[=@] /gm, "") };
       toast("Saved. The files as they were before are in History.");
       renderProfile();
     };
@@ -988,13 +995,40 @@ function profileImporter() {
       read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
         h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,
       found.count ? h("p", {}, "Saving puts it in Master resume, and fills in Name and contact and Work history where "
-        + "they're empty. Every claim still goes into your facts by hand, on Achievements.")
+        + "they're empty. Its achievements don't go into your facts from here: once it's saved, Import facts can draft "
+        + "fact lines from it for you to keep, edit or drop.")
         : h("p", { class: "muted" }, "Your files already say all of this, so there's nothing to save."),
       profileReview(found, null),
       actions, error);
   };
   start();
   return box;
+}
+
+// After Save these: the resume is in, but its claims aren't facts yet, and drafts may only claim facts. Import facts
+// drafts lines from the same resume, which beats retyping each one on Achievements, and still leaves every line to you.
+let profileJustImported = null; // { file, text } of the resume just saved, until its offer is taken or put off.
+
+function profileImportedOffer(step) {
+  const done = profileJustImported;
+  // On the hub, and the sections the import is offered on or leads to: elsewhere it would follow you round the tab.
+  if (!done || !profileData.editable || (step && !["history", "masters", "achievements"].includes(step.id))) return null;
+  const go = (at, text) => {
+    profileJustImported = null;
+    if (text) (profileFactMemos.import_facts ||= { kept: {}, answers: {} }).pasted = text;
+    if (at) profileGo(at);
+    else renderProfile();
+  };
+  return h("section", { class: "panel profile-import", "aria-label": "Next: your achievements" },
+    h("h3", {}, `${done.file} is saved. Next, your achievements`),
+    h("p", {}, "Drafts may only claim what's in your facts, and the resume's achievements aren't there yet. Draft fact lines "
+      + "from this resume: Claude reads it, with no tools, and suggests lines; you keep, edit or drop each one. "
+      + "Nothing goes into facts.md until you keep it and save."),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary", type: "button", onclick: () => go("import_facts", done.text) }, "Draft fact lines from this resume"),
+      h("button", { class: "btn", type: "button", onclick: () => go("achievements") }, "Write them by hand"),
+      h("button", { class: "btn", type: "button", onclick: () => go("") }, "Not now")),
+    h("p", { class: "muted" }, "Drafting is one Claude run, counted on the Claude usage panel. The resume is put in the box on Import facts for you to start it."));
 }
 
 function renderProfileStep(root, step) {
@@ -1035,7 +1069,7 @@ function renderProfileStep(root, step) {
         profileGuiding() ? h("p", { class: "eyebrow" }, `Setup · ${step.group} · ${step.required ? "required" : "optional"}`) : null,
         heading, h("p", { class: "muted" }, step.why)),
       h("div", { class: `profile-work${drawn.aside ? "" : " wide"}` },
-        h("div", { class: "profile-main" }, profileImportOffered(step) ? profileImporter() : null, drawn.main),
+        h("div", { class: "profile-main" }, profileImportedOffer(step), profileImportOffered(step) ? profileImporter() : null, drawn.main),
         drawn.aside ? h("aside", { class: "profile-aside", "aria-live": "polite" }, drawn.aside) : null),
       step.writes.length || byHand ? h("details", { class: "profile-writes" }, h("summary", {}, "Where this goes"),
         step.writes.length ? h("ul", {}, step.writes.map((line) => h("li", {}, line))) : null, byHand) : null,

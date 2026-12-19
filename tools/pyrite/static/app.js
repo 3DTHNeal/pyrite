@@ -277,12 +277,15 @@ let stateAsked = 0;
 let stateDrawn = 0;
 
 // A browser that hasn't been given Pyrite's key gets nothing from the server, so the page says, once and over
-// everything, how to get it: the launcher or `pyrite open` on this computer, or the link `pyrite key` prints.
-function showKeyNeeded() {
+// everything, how to get it: the launcher or `pyrite open` on this computer, or the link `pyrite key` prints. The demo,
+// which the server says it is, printed its own link when it started, and that's the one to open.
+function showKeyNeeded(demo) {
   if ($("key-needed")) return;
   document.body.append(h("div", { id: "key-needed", class: "key-needed", role: "alertdialog", "aria-labelledby": "key-needed-title" },
     h("div", { class: "panel" },
       h("h2", { id: "key-needed-title" }, "This browser needs Pyrite's key"),
+      demo ? h("p", {}, "Started with ", h("code", {}, "pyrite demo"), "? Open the link it printed in its window, the one with ",
+        h("code", {}, "?key="), " in it. It carries the key, and this page then opens.") : null,
       h("p", {}, "Nothing can be shown or changed until it has it. On this computer, open Pyrite from its launcher or run ",
         h("code", {}, "pyrite open"), ". For a phone or another computer, run ", h("code", {}, "pyrite key"),
         " on this computer and open the link it prints there, once."))));
@@ -298,7 +301,7 @@ async function api(path, body) {
   } catch (err) {
     throw new Error(`The server gave no usable answer (${res.status}).`);
   }
-  if (res.status === 401 && data.key_needed) showKeyNeeded();
+  if (res.status === 401 && data.key_needed) showKeyNeeded(Boolean(data.demo));
   if (!res.ok) {
     // 428 means the change needs a code: data says what for. The caller decides what to do with it.
     const err = new Error(data.error || (res.status === 428 ? "This change needs a code." : `Request failed (${res.status})`));
@@ -4495,6 +4498,19 @@ function workTiles(data) {
       ? `${plural(data.totals.met, "past week")} met, ${data.totals.short} short` : "In the weeks below"));
 }
 
+// Jobs moved to Interviewing with no round on record. An interview counts on its round's day, so these count nothing
+// until the round is added, which beats counting the day the button was pressed, in what may be the wrong week.
+function workUndated(data) {
+  const jobs = data.undated || [];
+  if (!jobs.length) return null;
+  return h("div", { class: "callout", id: "work-undated" },
+    h("p", {}, jobs.length === 1 ? "An interview with no day on record isn't counted yet." : `${jobs.length} interviews with no day on record aren't counted yet.`,
+      " An interview counts on its round's day, once that day has come. Add the round on the job, or log the interview below if you'd rather."),
+    h("ul", {}, jobs.map((job) => h("li", {},
+      h("button", { class: "linkish", type: "button", title: "Open the job to add its round", onclick: () => openJob(job.job_id) }, `Job ${job.job_id}`),
+      ` ${job.employer}${job.position ? `, ${job.position}` : ""}`))));
+}
+
 // The rule the weeks are counted against, as you can set it by hand.
 function workRulePanel(data) {
   const r = data.rule;
@@ -4656,7 +4672,7 @@ function workLogPanel(data) {
   form.addEventListener("submit", save);
   return h("div", { class: "panel", id: "work-log-panel" },
     h("h2", {}, editing ? "Change an activity" : "Log an activity"),
-    h("p", { class: "muted" }, "For what Pyrite can't see: an application made in person or on a site it doesn't watch, a call to an employer, a skills test, a job fair, a workshop at a job center, a post on a professional site. Applications you mark I applied, notes you log with Reached out and jobs moved to Interviewing count by themselves."),
+    h("p", { class: "muted" }, "For what Pyrite can't see: an application made in person or on a site it doesn't watch, a call to an employer, a skills test, a job fair, a workshop at a job center, a post on a professional site. Applications you mark I applied, notes you log with Reached out and interview rounds, once their day has come, count by themselves."),
     form);
 }
 
@@ -4727,6 +4743,7 @@ function renderWorkSearch() {
       h("a", { class: "btn", href: "/api/work-search.csv", download: "" }, "Save as a spreadsheet")),
     undo,
     workTiles(data),
+    workUndated(data),
     workRulePanel(data),
     workLogPanel(data),
     h("h3", { class: "info-heading" }, data.rule.claim_start ? "Each week of your claim" : "The last few weeks"),

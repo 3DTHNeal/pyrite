@@ -277,7 +277,7 @@ class NoCodesWhileSettingUp(unittest.TestCase):
             found = profile.view()["guide"]
             self.assertEqual(profile.progress(), found)
         self.assertEqual(found, {"active": True, "finished": False, "finished_at": None, "required": len(required), "set": len(required) - 2,
-                                 "left": ["history", "roles"], "next": "history"})
+                                 "left": ["history", "roles"], "next": "history", "first": "history"})
         # An optional section not set doesn't hold setup up.
         optional = next(step["id"] for step in profile.STEPS if not step["required"])
         mostly = {step["id"]: (step["id"] != optional, "") for step in profile.STEPS}
@@ -289,6 +289,35 @@ class NoCodesWhileSettingUp(unittest.TestCase):
             self.assertEqual(profile.progress(), {"active": False, "finished": True, "finished_at": ended["finished_at"]})
         self.assertEqual((ended["active"], ended["finished"], ended["left"], ended["next"]), (False, True, [], None))
         self.assertTrue(ended["finished_at"])
+
+    def test_after_a_resume_is_imported_setup_opens_import_facts_before_achievements(self):
+        # #529: retyping every resume bullet by hand blows the hour setup takes. Import facts drafts them from the same
+        # resume, and the user still keeps, edits or drops each line, so it comes first.
+        ids = [step["id"] for step in profile.STEPS]
+        self.assertLess(ids.index("import_facts"), ids.index("achievements"))
+        self.assertFalse(next(step for step in profile.STEPS if step["id"] == "import_facts")["required"])
+        workspace._start_setup(self.root)
+
+        def guide(unset, resume_written=True):
+            summaries = {step["id"]: (step["id"] not in unset, "") for step in profile.STEPS}
+            with mock.patch.object(profile, "needs", return_value=[]), mock.patch.object(profile, "_summaries", return_value=summaries), \
+                    mock.patch.object(profile.doctor, "unwritten", return_value=not resume_written):
+                return profile.view()["guide"]
+
+        # The import wrote the master resume, as Save these does, though Master resume may still need a letter.
+        imported = guide(("achievements", "masters", "roles"))
+        self.assertEqual((imported["next"], imported["first"]), ("achievements", "import_facts"))
+        self.assertEqual(imported["left"], ["achievements", "masters", "roles"])  # Import facts is still optional.
+        by_hand = guide(("achievements", "masters", "roles"), resume_written=False)  # No resume to draft from yet.
+        self.assertEqual((by_hand["next"], by_hand["first"]), ("achievements", "achievements"))
+        kept = guide(("roles",))  # Facts kept, so Achievements is set and setup goes on.
+        self.assertEqual((kept["next"], kept["first"]), ("roles", "roles"))
+
+    def test_saving_an_imported_resume_offers_import_facts_right_there(self):
+        script = (server.STATIC / "profile.js").read_text(encoding="utf-8")
+        self.assertIn("Draft fact lines from this resume", script)
+        self.assertIn("Nothing goes into facts.md until you keep it and save", script)
+        self.assertNotIn("Every claim still goes into your facts by hand", script)
 
     def test_setup_finished_by_hand_is_still_said_once_the_page_opens(self):
         # #374: the dashboard's first build, as it starts, can be what sees the files finished, before any page asks.

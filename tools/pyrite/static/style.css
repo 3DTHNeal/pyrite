@@ -568,6 +568,8 @@ textarea { width: 100%; resize: vertical; }
 .work-found { margin: 4px 0 8px; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
 .work-week > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
 .work-week > summary .industry-name { font-weight: 700; font-size: 14px; }
+#work-undated { margin: 0 0 12px; }
+#work-undated ul { margin: 4px 0 0; }
 .work-week[open] > summary { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* Wide enough that words stay whole: a narrow window scrolls the table rather than breaking "Phone" into letters. */
 .work-week .grid { min-width: 820px; }
@@ -924,6 +926,7 @@ textarea { width: 100%; resize: vertical; }
 /* The notice a browser without Pyrite's key gets, over everything, since nothing else on the page can work. */
 .key-needed { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .key-needed .panel { max-width: 34rem; }
+.key-needed .panel p + p { margin-top: 10px; }
 /* A blocked line you can confirm as honest (#417): quoted as it would go into facts.md, so it's read before it's confirmed. */
 .confirm-list { margin: 8px 0 0; padding-left: 0; list-style: none; display: grid; gap: 12px; }
 .confirm-line-text { margin: 4px 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2);

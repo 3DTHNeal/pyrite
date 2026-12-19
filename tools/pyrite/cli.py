@@ -1089,6 +1089,18 @@ def cmd_worksearch(args, conn):
     for week in found["weeks"][:args.weeks]:
         print()
         print("\n".join(_week_text(week, rule)))
+    _print_undated(found["undated"])
+
+
+def _print_undated(jobs: list[dict[str, Any]]) -> None:
+    """Jobs moved to Interviewing with no round on record, whose interview isn't counted until its day is."""
+    if not jobs:
+        return
+    print()
+    print("Interviewing, with no round on record, so no interview is counted for these yet. An interview counts on its "
+          "round's day: add the round on the job, or log the interview here.")
+    for job in jobs:
+        print(f"  job {job['job_id']}: {words.plain(job['employer'])}, {words.plain(job['position'])}")
 
 
 @_with_db
@@ -1336,7 +1348,7 @@ def cmd_demo(args):
     conn = connect()
     print(demo.load(conn, load_config()))
     conn.close()
-    serve(args.port)
+    serve(args.port, open_browser=not args.no_browser)
 
 
 @_with_db
@@ -1889,6 +1901,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("demo", "serve the fictional example, without touching your own data")
     # Checked here, before the demo reloads the example's database for a server that couldn't start.
     p.add_argument("--port", type=PORT, default=8788, help="the port to serve it on (8788), apart from your own dashboard's")
+    p.add_argument("--no-browser", action="store_true", help="only print the link with the key, without opening it in the browser")
     p.set_defaults(func=cmd_demo)
 
     p = command("help", "explain one command, or list them all")

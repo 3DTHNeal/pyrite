@@ -40,9 +40,11 @@ Pyrite counts these from what it already has, so you don't log them twice:
 
 - **An application**: a job you marked **I applied**, on the day you applied, with its posting's link as where you applied. One you added yourself has no way of applying recorded, so fill that in on the state's form.
 - **A contact with an employer**: each note you logged with **Reached out**, on the day it names, and to whoever you wrote it to.
-- **An interview**: the day a job moved to **Interviewing**.
+- **An interview**: each round you added on a job, on the round's day, once that day has come. A round still to come isn't counted, so a week is never credited with an interview that hasn't happened. Rounds at one employer on the same day are one interview, and a **Take-home** round counts as a skills test, not an interview. A round dated after the job closed, such as one you withdrew before, never happened, so it isn't counted.
 
-Each shows the job it came from, and opens it. To change one, change the job: moving a job back from **Interviewing**, as when the button was clicked by mistake, takes its interview off the record, and the key numbers stop counting it too. For what the job can't undo, such as an application marked sent by mistake, **Take off** beside it takes it off the record and leaves the job as it is. **Undo** puts it back, and the job's timeline says both. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off.
+Moving a job to **Interviewing** doesn't count as an interview by itself: the day you pressed the button isn't the day you interviewed. A job there with no round is listed at the top of the tab, so you can open it and add the round with its day. Until you do, it isn't counted. Logging the interview here does as well.
+
+Each shows the job it came from, and opens it. To change one, change the job: taking a round off takes its interview off the record. For what the job can't undo, such as an application marked sent by mistake, **Take off** beside it takes it off the record and leaves the job as it is. **Undo** puts it back, and the job's timeline says both. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off. Logging an interview or skills test Pyrite counted from a round, at the same employer on the same day, says so too, and yours is counted in its place, with what you wrote, rather than both.
 
 ## Logging the rest
 
@@ -73,7 +75,7 @@ Two to-do items keep a short week from slipping by:
 .venv/Scripts/python.exe tools/pyrite.py worksearch
 ```
 
-lists the rule and the last four weeks, with each activity and its number. `--weeks 8` lists more.
+lists the rule and the last four weeks, with each activity and its number, then any job in Interviewing with no round, whose interview isn't counted until its day is. `--weeks 8` lists more.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py worksearch log --kind job_fair --employer "County job fair" --how "In person"

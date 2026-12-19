@@ -66,7 +66,7 @@ None of the above stops another program on this computer, which can simply conne
 
 The launchers and `pyrite open` open the page at `/?key=...` once (`dashkey.link()`). `Handler._take_key()` checks it, sets the `pyrite_key` cookie and redirects to `/`, so the key leaves the address bar. The cookie is `HttpOnly`, so no script on the page can read it, and `SameSite=Strict`, so the browser never sends it with a request another site starts. It lasts 400 days (`KEY_COOKIE_SECONDS`), the most a browser keeps a cookie. Each request compares the cookie with the file using `hmac.compare_digest()`.
 
-The issue proposed a fresh token at each start, as Jupyter does. Pyrite keeps one key in a file instead, so a dashboard restarted after an update still recognises your browser; `pyrite key --new` replaces it. The page at `/` needs no key, so a browser without one still loads it and `showKeyNeeded()` says how to get one.
+The issue proposed a fresh token at each start, as Jupyter does. Pyrite keeps one key in a file instead, so a dashboard restarted after an update still recognises your browser; `pyrite key --new` replaces it. The page at `/` needs no key, so a browser without one still loads it and `showKeyNeeded()` says how to get one. The refusal says whether the server is the demo, which only tells the page which way to the key to name: the demo's own link, which `pyrite demo` printed and opened.
 
 ## Building the page from text, under a strict policy
 
