@@ -408,7 +408,8 @@ class Stdio(unittest.TestCase):
 
     def test_deep_nesting_is_a_parse_error_not_a_crash(self):
         replies = self.serve([b"[" * 100_000 + b"]" * 100_000 + b"\n", self.line(modern("server/discover", id_=4))])
-        self.assertEqual(replies[0]["error"]["code"], -32700)
+        # Python 3.13 and earlier can't read it, a parse error; 3.14 can, and it's then a batch, which isn't taken.
+        self.assertIn(replies[0]["error"]["code"], (mcp_server.PARSE_ERROR, mcp_server.INVALID_REQUEST))
         self.assertEqual(replies[1]["id"], 4)
 
     def test_an_overlong_line_is_refused_and_skipped(self):

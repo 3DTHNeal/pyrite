@@ -27,3 +27,9 @@
 - **Symptom:** CI on PR 545, test (ubuntu-latest, 3.11): `test_health.Command.test_the_real_command_keeps_incidents_and_exits_two_for_a_failure` found a "pan" incident where it expected "disk". The same test passed on main on Dec 16 and fails on main now.
 - **Cause:** the test recorded runs as of a fixed NOON, while `pyrite health` judged them against the real clock, so three days later the pan read as overdue.
 - **Rule:** Injected clock: the test now passes NOON to the report the command makes.
+
+### 2026-12-19 A test pinned to one Python's JSON depth limit
+
+- **Symptom:** CI test (ubuntu-latest, 3.14): the deep-nesting test got -32600 where it expected -32700.
+- **Cause:** Python 3.14's json reads 100,000 nested lists that 3.13 refuses, so the message arrives as a batch instead of a parse error; both are correct.
+- **Rule:** proposed, "Run the matrix before review": a test of parser or platform limits runs on every Python version CI runs before it's pushed.
