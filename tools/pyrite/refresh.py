@@ -82,6 +82,26 @@ class RefreshFailed(ClaudeFailed):
 
 
 MOVED_ON = "You moved this job on during the run, so the draft stays as it was."
+# What a cover letter's findings start with, so a letter refresh is judged on the letter (#573).
+LETTER_LABEL = checks.DRAFT_LABELS[LETTER]
+# Said after a letter refresh on a draft its resume still blocks: the new letter is kept, and what fixes the rest.
+STILL_BLOCKED = ("The cover letter passes the assay's checks of the letter, but the draft is still blocked for its "
+                 "resume: Refresh resume or Edit the draft fixes that.")
+# Said when a letter refresh fails: its tries aren't the daily run's (#573).
+NOT_COUNTED = "A failed Refresh cover letter doesn't count against the daily run's tries at this job."
+
+
+def resume_blocks(job) -> bool:
+    """Whether a blocked draft's verdict has findings of the resume's, which no letter refresh can clear (#573)."""
+    if job["status"] != "needs_fix":
+        return False
+    label = checks.DRAFT_LABELS[DRAFT]
+    return any(error.startswith(label) for error in (job["check_result"] or {}).get("errors") or [])
+
+
+def letter_findings(report: dict[str, Any]) -> list[str]:
+    """The findings of a check that are the cover letter's own, which a letter refresh can clear."""
+    return [error for error in report.get("errors") or [] if error.startswith(LETTER_LABEL)]
 
 
 def _which(started_kind: str) -> str:
@@ -275,7 +295,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     try:
         text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which)
-        checked = finish_job(conn, cfg, job_id)
+        checked = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
         if checked["ok"] and not set(checks.title_warnings(checked)) - set(checks.title_warnings(report)):
             return
     except ClaudeFailed:
@@ -283,7 +303,8 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     _put_back(files, kept)
     job = get_job(conn, job_id)
     if job["status"] in REFRESHABLE and not job["applied_at"]:
-        finish_job(conn, cfg, job_id)  # A sent job's folder is a record, so it isn't rebuilt.
+        # A sent job's folder is a record, so it isn't rebuilt. The draft put back was judged before, so it's no try.
+        finish_job(conn, cfg, job_id, count_try=False)
         # So the block of the pass thrown away isn't counted as a try of the rewrite that's back (#524).
         log_event(conn, job_id, "polished", f"A pass to clear the assay's warnings wasn't kept, so the rewrite {store.PUT_BACK}.")
         conn.commit()
@@ -305,13 +326,21 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
             feedback = f"- Your answer had {lacked}, so nothing was saved. Hand back the whole of each, as the end of these instructions says."
             continue
         missing = None
-        report = finish_job(conn, cfg, job_id)
+        # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
+        report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
         if report["ok"]:
             _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask)
             return summary
         if checks.unfixable(report):
             raise RefreshFailed("; ".join(report["errors"]))
-        feedback = "\n".join(f"- {error}" for error in report["errors"])
+        errors = report["errors"]
+        if which == LETTER_KIND:
+            # Judged on the letter: once it has no finding of its own, what's left is the resume's, which another try at
+            # the letter can't clear, so the new letter stays and the run says what does.
+            errors = letter_findings(report)
+            if not errors:
+                return summary
+        feedback = "\n".join(f"- {error}" for error in errors)
         unsure = checks.title_warnings(report)
         if unsure:  # A title warning doesn't block, but a rewrite is a chance to say whose it is (adv-warnings).
             feedback += ("\nThese don't block the draft, but each may read as a title the candidate didn't hold. Use a "
@@ -369,15 +398,21 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
                 path.write_bytes(content)
         said = str(err).rstrip()
         detail = f"{said}{'' if said.endswith(('.', '!', '?')) else '.'} The earlier draft is still in place."
+        if which == LETTER_KIND:
+            detail += f" {NOT_COUNTED}"
         try:
             if rewritten and job["status"] in REFRESHABLE:
-                finish_job(conn, cfg, job_id)
+                # The draft that's back was judged before the run, so checking it again is no try at it.
+                finish_job(conn, cfg, job_id, count_try=False)
         except Exception as rebuild:
             detail += f" Its documents couldn't be rebuilt: {rebuild}"
         log_event(conn, job_id, FAILED, detail[:1500])
         conn.commit()
         return False
     unchanged = all(path.exists() and path.read_bytes() == kept.get(path) for path in files if path.name != NOTES)
-    log_event(conn, job_id, DONE, f"Claude left {kind.noun} as it was." if unchanged else summary[:500] or f"Rewrote {kind.noun}.")
+    said = f"Claude left {kind.noun} as it was." if unchanged else summary[:500] or f"Rewrote {kind.noun}."
+    if which == LETTER_KIND and get_job(conn, job_id)["status"] == "needs_fix":
+        said = f"{said.rstrip()} {STILL_BLOCKED}"
+    log_event(conn, job_id, DONE, said)
     conn.commit()
     return True

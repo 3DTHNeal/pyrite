@@ -1,0 +1,102 @@
+"""What a draft's lists and questions say of it, from customer review round 4: a ready draft with warnings is marked
+wherever drafts to send are listed (#582), Refresh cover letter on a draft blocked for its resume says first that a
+letter can't clear it (#573), and confirming a line that gives a title names the title and the record's titles, with
+saying it as the work offered first (#580). Nothing here changes a verdict or what can be sent."""
+import shutil
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import support
+from support import CFG, CONFIDENTIAL, LETTER, RESUME, WORKSPACE, Base
+
+from pyrite import pipeline, server, store
+
+assert support  # imported first, for the throwaway workspace
+
+
+class Browser(Base):
+    """Jobs with drafts in the suite's workspace, and the dashboard drawn in Chromium. Skips without Playwright."""
+
+    def setUp(self):
+        super().setUp()
+        for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
+                        mock.patch.object(pipeline, "_build", return_value=""),
+                        mock.patch.object(server, "update_state", return_value={"available": False, "off": True})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def job(self, name: str, resume: str, letter: str | None = None, status: str = "shortlisted") -> int:
+        """A job whose draft is `resume` (and `letter`), checked as finish checks it."""
+        folder = WORKSPACE / "applications" / f"marks-{name}-{id(self)}"
+        folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        (folder / "resume.md").write_text(resume, encoding="utf-8")
+        if letter is not None:
+            (folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        job = self.add(status=status, app_folder=folder.relative_to(WORKSPACE).as_posix(), company=name, source_id=name,
+                       title=support.LETTER_ROLE[1], description="A posting.")
+        self.conn.commit()
+        pipeline.finish_job(self.conn, CFG, job)
+        self.conn.commit()
+        return job
+
+    def page(self, look, address: str = "", width: int = 1600, height: int = 1000):
+        """Runs `look(page, dialogs)` on the dashboard at `address`, and returns what it gives back. Every confirm() is
+        recorded in `dialogs` and answered Cancel, so nothing it asks is done."""
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with sync_playwright() as pw:
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": width, "height": height})
+                    dialogs: list[str] = []
+
+                    def answer(dialog):
+                        dialogs.append(dialog.message)
+                        dialog.dismiss()
+                    page.on("dialog", answer)
+                    page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{address}")
+                    page.wait_for_selector("#orders li")
+                    return look(page, dialogs)
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def drawer(self, page, job: int, tab: str = "Documents"):
+        page.evaluate(f"location.hash = '#job-{job}'")
+        page.wait_for_selector("#drawer:not([hidden]) .job-number")
+        page.click(f"#drawer [role=tab]:text-is('{tab}')")
+
+
+class LetterOnABlockedResume(Browser):
+    """Refresh cover letter on a draft blocked for its resume asks with that first, and the main button stays on the
+    resume's fix (#573)."""
+
+    def test_the_question_says_the_resume_blocks_it_first(self):
+        job = self.job("Pemberton Labs", RESUME + f"\n- Built {CONFIDENTIAL} tooling.\n", LETTER)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "needs_fix")
+
+        def look(page, dialogs):
+            self.drawer(page, job)
+            page.click("#drawer button:text-is('Refresh cover letter')")
+            page.click("#drawer button:text-is('Refresh resume')")
+            self.drawer(page, job, "Overview")
+            return dialogs, page.locator("#drawer .job-actions .btn.primary").inner_text()
+        dialogs, primary = self.page(look)
+        self.assertTrue(dialogs[0].startswith("The resume is blocked, so this draft can't pass until the resume is fixed: "
+                                              "Refresh resume or Edit the draft does that."), dialogs[0])
+        self.assertIn("doesn't count against the daily run's tries", dialogs[0])
+        self.assertTrue(dialogs[1].startswith("Have Claude rewrite this resume"), dialogs[1])
+        self.assertEqual(primary, "Refresh resume")

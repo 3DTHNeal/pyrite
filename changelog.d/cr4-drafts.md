@@ -1,3 +1,7 @@
 ### Added
 
 - The fact check warns, without blocking, when a draft claims a win, with won, winner, award, prize or first place, over an event your sources give only as a finalist, a nomination, a shortlisting, a runner-up or an honorable mention, as "Won the ICRA 2024 Best Paper Award" where your fact bank says "Best Paper finalist". The warning quotes the source line.
+
+### Fixed
+
+- **Refresh cover letter** on a draft blocked for its resume says first that only Refresh resume or Edit the draft can clear that. A try is told only the letter's own findings, a new letter with none is kept after one check rather than spending more tries, and its failed tries no longer count toward the daily run's tries at the job, so it can't quietly take the job out of the daily run. Checking again the draft a failed rewrite put back counts no try either.

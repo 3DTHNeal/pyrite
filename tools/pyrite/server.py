@@ -1177,6 +1177,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # A new workspace being set up asks for no code (confirm.require), so the panel says which it is.
     job["confirm_needs_code"] = not workspace.setting_up()
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
+    # A draft blocked for its resume can't pass by a new letter, so Refresh cover letter's question says so first (#573).
+    job["resume_blocks"] = refresh.resume_blocks(job)
     # What fixes a blocked draft now, which its main button names (#533), and which findings a line offered to confirm
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)

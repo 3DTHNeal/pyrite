@@ -3859,7 +3859,14 @@ async function startRefresh(job, which, askEl) {
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
   // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
   const edits = job.hand_edited ? `\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept.` : "";
-  const question = `${kind.question}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${sendsSaid(kind.spend)}${spendSaid(kind.spend)}`;
+  // A new letter can't clear a resume's findings, so on a draft blocked for its resume the question says that first and
+  // what does, and that the letter is judged on the letter alone (#573).
+  const resumeFirst = which === "letter" && job.resume_blocks;
+  const lead = resumeFirst ? "The resume is blocked, so this draft can't pass until the resume is fixed: Refresh resume or "
+    + "Edit the draft does that. A new cover letter won't.\n\nHave Claude rewrite the cover letter anyway?" : kind.question;
+  const kept = resumeFirst ? "The new letter is kept if the letter passes the assay, and the draft stays blocked for its resume. "
+    + "A failed try here doesn't count against the daily run's tries." : "The new version only replaces this one if it passes the assay.";
+  const question = `${lead}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. ${kept} ${kind.kept}${sendsSaid(kind.spend)}${spendSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
