@@ -1889,11 +1889,15 @@ def make_workspace(body: dict[str, Any]) -> tuple[Path, list[str]]:
         raise ValueError("Give your name as it goes on your documents. Nothing was made.")
     if body.get("start") not in ("blank", "example") or not isinstance(body.get("git", False), bool):
         raise ValueError("Say whether to start from blank files or from the example.")
+    updates = body.get("updates")
+    if updates is not None and not isinstance(updates, bool):
+        raise ValueError("Say whether Pyrite may ask GitHub once an hour for a newer version. Nothing was made.")
     if any(ord(char) < 32 for char in folder_text + name):
         raise ValueError("The folder and name can't hold line breaks or control characters. Nothing was made.")
     folder = (store.CODE_ROOT / Path(folder_text.strip()).expanduser()).resolve()
     try:
-        told = workspace.create(str(folder), name, blank=body["start"] == "blank", git=bool(body.get("git")))
+        told = workspace.create(str(folder), name, blank=body["start"] == "blank", git=bool(body.get("git")),
+                                check_updates=updates)
     except workspace.Refused as err:
         raise ValueError(str(err)) from None
     return folder, [line.strip() for line in told if line.strip()]

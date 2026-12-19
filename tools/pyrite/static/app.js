@@ -5728,6 +5728,8 @@ $("setup-form").addEventListener("submit", async (e) => {
     folder: $("setup-folder").value.trim(),
     start: start ? start.value : "blank",
     git: $("setup-git").checked && !$("setup-git").disabled,
+    // Asked once, here: either answer is written into the new workspace's settings (#566).
+    updates: (document.querySelector("input[name='setup-updates']:checked") || {}).value !== "off",
   };
   setupGoing = true;
   $("setup-go").disabled = true;

@@ -325,13 +325,49 @@ class Updating(unittest.TestCase):
         with mock.patch.object(update, "why_cant", return_value=None), \
                 mock.patch.object(doctor, "claude_check", return_value={"ok": True, "what": "Claude Code", "fix": ""}):
             found = next(t for t in doctor.tool_checks({}) if t["id"] == "updates")
-        self.assertEqual((found["ok"], found["fix"]), (True, ""))
+        self.assertTrue(found["ok"])
         with mock.patch.object(update, "why_cant", return_value="This copy was downloaded rather than cloned with git."), \
                 mock.patch.object(doctor, "claude_check", return_value={"ok": True, "what": "Claude Code", "fix": ""}):
             found = next(t for t in doctor.tool_checks({}) if t["id"] == "updates")
         self.assertIsNone(found["ok"])
         self.assertIn("downloaded rather than cloned", found["fix"])
         self.assertTrue(found["for"] and found["without"])
+
+    def test_doctor_says_pyrite_asks_github_and_how_to_turn_it_off(self):
+        # #566: an outbound request said where you'd look, with what it carries and where it's turned off.
+        from pyrite import doctor
+        with mock.patch.object(update, "why_cant", return_value=None):
+            on = doctor.updates_check({})
+            told = doctor.updates_check({"dashboard": {"check_updates": True}})
+            auto = doctor.updates_check({"dashboard": {"auto_update": True}})
+            off = doctor.updates_check({"dashboard": {"check_updates": False, "auto_update": True}})
+        self.assertEqual(on, told)
+        self.assertTrue(on["ok"])
+        self.assertIn("asks GitHub once an hour", on["what"])
+        self.assertIn("while the dashboard is open", on["what"])
+        for words in ("GitHub sees your IP address", "Nothing about you is sent", "Settings › Dashboard › Updates",
+                      "check_updates = false"):
+            self.assertIn(words, on["fix"])
+        self.assertIn("installs", auto["what"])
+        self.assertIn("open or not", auto["what"])
+        self.assertTrue(off["ok"])
+        self.assertIn("never asks GitHub", off["what"])
+        self.assertIn("git pull", off["fix"])
+        self.assertIn("Settings › Dashboard › Updates", off["fix"])
+        # Without a clone nothing is asked either way, so it says only why it can't update.
+        with mock.patch.object(update, "why_cant", return_value="This copy was downloaded rather than cloned with git."):
+            self.assertNotIn("once an hour", doctor.updates_check({})["what"])
+
+    def test_doctor_names_where_the_code_comes_from_when_it_isnt_github(self):
+        from pyrite import doctor
+        self.git(self.copy, "remote", "set-url", "origin", "https://git.example.org/me/pyrite.git")
+        with mock.patch.object(update, "why_cant", return_value=None), mock.patch.object(update, "CODE_ROOT", self.copy), \
+                mock.patch.object(doctor, "CODE_ROOT", self.copy, create=True):
+            said = doctor.updates_check({}, self.copy)
+        self.assertIn("asks git.example.org once an hour", said["what"])
+        self.git(self.copy, "remote", "set-url", "origin", "git@github.com:someone/pyrite.git")
+        with mock.patch.object(update, "why_cant", return_value=None):
+            self.assertIn("asks GitHub once an hour", doctor.updates_check({}, self.copy)["what"])
 
     def test_code_moved_under_the_dashboard_is_told_from_the_folder_alone(self):
         self.addCleanup(update._started.clear)

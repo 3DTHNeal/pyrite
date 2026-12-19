@@ -1313,7 +1313,8 @@ def cmd_where(args):
 def cmd_init(args):
     """Make a new workspace from the example's profile, and point this copy of Pyrite at it."""
     try:
-        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git, use=args.use)
+        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git, use=args.use,
+                                check_updates=False if args.no_update_check else None)
     except workspace.Refused as err:
         sys.exit(str(err))
     for line in told:
@@ -1893,6 +1894,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                       "Never adds a remote. On the workspace in use, does only this")
     p.add_argument("--use", action="store_true", help="for a folder that's already a workspace: point Pyrite at it, "
                                                       "as making one does, instead of making it")
+    p.add_argument("--no-update-check", action="store_true",
+                   help="never ask GitHub for a newer Pyrite: writes check_updates = false. Otherwise the dashboard asks "
+                        "once an hour, and Settings › Dashboard › Updates turns it off")
     p.set_defaults(func=cmd_init)
     p = command("import-resume", "draft your master resume in Pyrite's form from a .docx, .pdf or .txt resume, "
                                              "for you to correct. Prints it unless you --save it")

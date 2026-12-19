@@ -284,6 +284,13 @@
     <label class="choice"><input type="radio" name="setup-start" value="example"> <span><b>A copy of the example</b>, the demo's fictional candidate, to change into yours.</span></label>
   </fieldset>
   <label class="choice"><input id="setup-git" type="checkbox"> <span>Also make it a private git repository, so every change is kept. Nothing is ever pushed anywhere.</span></label>
+  <fieldset class="setup-start">
+    <legend>Updates</legend>
+    <p class="muted">While the dashboard is open, Pyrite asks GitHub once an hour whether a newer version is out. GitHub sees your IP address. Nothing about you is sent.</p>
+    <label class="choice"><input type="radio" name="setup-updates" value="on" checked> <span><b>Keep it</b>, and update with a click under Update available.</span></label>
+    <label class="choice"><input type="radio" name="setup-updates" value="off"> <span><b>Turn it off</b>. GitHub is never asked: update with git pull.</span></label>
+    <small class="muted">Settings › Dashboard › Updates changes it later.</small>
+  </fieldset>
   <p id="setup-note" class="muted" role="status" aria-live="polite"></p>
   <p id="setup-error" class="error" role="alert"></p>
   <div class="row end">
