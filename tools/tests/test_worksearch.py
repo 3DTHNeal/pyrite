@@ -576,6 +576,16 @@ class SaveRule(unittest.TestCase):
         self.save(claim_start=None)  # Not there to take out, and nothing else changes.
         self.assertEqual(self.cfg()["work_search"], {"week_starts": "sunday"})
 
+    def test_saving_a_claim_or_a_number_while_its_off_turns_it_on(self):
+        text = self.path.read_text(encoding="utf-8")
+        from pyrite import tomledit
+        self.path.write_text(tomledit.set_value(text, "work_search", "claiming", False), encoding="utf-8")
+        self.save(week_starts="monday")  # Not a claim: it stays off.
+        self.assertFalse(worksearch.on(self.cfg()))
+        self.save(claim_start="2026-11-29")
+        self.assertTrue(worksearch.on(self.cfg()))
+        self.assertIs(self.cfg()["work_search"]["claiming"], True)
+
     def test_a_bad_rule_saves_nothing(self):
         before = self.path.read_bytes()
         for values, said in (({"per_week": "4"}, "whole number"), ({"per_week": 31}, "whole number"),
@@ -769,6 +779,15 @@ class Command(unittest.TestCase):
         self.assertIn("County tech job fair", record.read_text(encoding="utf-8-sig"))
         self.assertEqual(json.loads(self.run_cli("worksearch", "--json"))["totals"]["activities"], 1)
 
+    def test_switched_off_the_command_says_so_and_still_lists_the_record(self):
+        self.run_cli("worksearch", "log", "--kind", "job_fair", "--employer", "County tech job fair")
+        self.assertNotIn("Work search is off", self.run_cli("worksearch"))
+        cfg = {**support.CFG, "work_search": {"claiming": False}}
+        with mock.patch.object(cli, "load_config", return_value=cfg):
+            listed = self.run_cli("worksearch")
+        self.assertIn("Work search is off", listed)  # #553
+        self.assertIn("County tech job fair", listed)
+
     def test_one_pyrite_counted_is_listed_by_name_and_taken_off_by_it(self):
         posting = self.folder / "posting.txt"
         posting.write_text("Firmware in C++ for motor controllers.", encoding="utf-8")
@@ -860,3 +879,75 @@ class Dashboard(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Switch(Base):
+    """#553: Work search can be switched off, for someone not claiming benefits. Off, nothing counts weeks on the rail or
+    the to-do list, and nothing logged is deleted. A workspace that never said keeps it on, as it was."""
+
+    def test_on_unless_switched_off(self):
+        self.assertTrue(worksearch.on({}))
+        self.assertTrue(worksearch.on(config()))  # A workspace from before the switch, with its claim, keeps it.
+        self.assertTrue(worksearch.on(config(claiming=True)))
+        self.assertFalse(worksearch.on(config(claiming=False)))
+        self.assertEqual(worksearch.problems(config(claiming=False)), [])
+        self.assertEqual(len(worksearch.problems(config(claiming="no"))), 1)
+        self.assertIn("true or false", worksearch.problems(config(claiming="no"))[0])
+
+    def test_off_nothing_counts_weeks_and_nothing_logged_goes(self):
+        worksearch.add(self.conn, {"day": "2026-11-16", "kind": "contact", "employer": "Acme"}, today=THURSDAY)
+        off = config(claiming=False)
+        self.assertIsNone(worksearch.this_week(self.conn, off, THURSDAY))
+        self.assertEqual(worksearch.reminders(self.conn, off, THURSDAY), [])
+        self.assertEqual(len(worksearch.reminders(self.conn, config(), THURSDAY)), 1)  # On, the short week is named.
+        found = worksearch.view(self.conn, off, THURSDAY)
+        self.assertFalse(found["on"])
+        self.assertTrue(worksearch.view(self.conn, config(), THURSDAY)["on"])
+        self.assertEqual(found["weeks"][0]["count"], 1)  # Still on record, for when it's switched on again.
+        self.assertIn("Acme", worksearch.csv_text(self.conn, off, THURSDAY))
+
+    def test_the_dashboard_hides_it_when_off(self):
+        on = server.build_state(self.conn, support.CFG)
+        self.assertTrue(on["work_search_on"])
+        cfg = {**support.CFG, "work_search": {**RULE, "claim_start": "2020-01-05", "claiming": False}}
+        state = server.build_state(self.conn, cfg)
+        self.assertFalse(state["work_search_on"])
+        self.assertIsNone(state["work_search"])
+        self.assertFalse([o for o in state["orders"] if o["kind"] == "Work search"])
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertTrue("work_search_on" in app)
+
+    def test_settings_has_the_switch(self):
+        from pyrite import options
+        field = options.FIELDS["work_search.claiming"]
+        self.assertEqual((field["kind"], field["default"]), ("switch", True))
+
+
+class NoClaimNoQuota(Base):
+    """#553: without the first day of a claim, the weeks are counted but none is called met or short, and nothing says
+    how many more a week needs, as docs/work-search.md says."""
+
+    def test_a_week_without_a_claim_is_a_count_not_a_shortfall(self):
+        worksearch.add(self.conn, {"day": "2026-11-16", "kind": "contact", "employer": "Acme"}, today=THURSDAY)
+        worksearch.add(self.conn, {"day": "2026-11-09", "kind": "contact", "employer": "Acme"}, today=THURSDAY)
+        for day in ("2026-11-10", "2026-11-11"):
+            worksearch.add(self.conn, {"day": day, "kind": "job_fair", "employer": "Fair"}, today=THURSDAY)
+        found = worksearch.weeks(self.conn, config(claim_start=None), THURSDAY)
+        self.assertFalse(any(week["judged"] or week["met"] for week in found))
+        self.assertEqual(worksearch.week_line(found[0]), "1 activity")
+        self.assertEqual(worksearch.week_line(found[1]), "3 activities")  # Not "3 of 3", nor called met.
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for week in found[:2]:
+                print("\n".join(cli._week_text(week, worksearch.rule(config(claim_start=None)))))
+        self.assertNotIn("(met)", out.getvalue())
+        self.assertNotIn("(short)", out.getvalue())
+
+    def test_the_tiles_dont_talk_of_the_rule_without_a_claim(self):
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        tiles = app[app.index("function workTiles"):app.index("function workUndated")]
+        # Each quota phrase is said only for a judged week.
+        for phrase in ("more to meet the rule", "Today is the last day"):
+            with self.subTest(phrase):
+                self.assertIn(phrase, tiles)
+                before = tiles[:tiles.index(phrase)]
+                self.assertIn("judged", before)

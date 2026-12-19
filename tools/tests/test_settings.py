@@ -351,10 +351,25 @@ class HowPyriteRuns(SettingsBase):
         # The fact check's rules, the filters and the names the dashboard answers to are never in the list.
         self.assertLessEqual({field["table"] for field in options.FIELDS.values()},
                              {"claude", "inbox", "market", "skills", "culture", "run", "dashboard", "relocation", "work_search"})
-        # Of the work search rule, only the model that looks it up: the rule itself is set on the Work search tab.
-        self.assertEqual([name for name in options.FIELDS if name.startswith("work_search.")], ["work_search.model"])
+        # Of the work search rule, only the model that looks it up and whether you're claiming at all (#553): the rule
+        # itself is set on the Work search tab.
+        self.assertEqual([name for name in options.FIELDS if name.startswith("work_search.")], ["work_search.model", "work_search.claiming"])
         self.assertNotIn("dashboard.allowed_hosts", options.FIELDS)
         self.assertNotIn("dashboard.port", options.FIELDS)
+
+    def test_work_search_is_switched_off_and_on_again(self):
+        from pyrite import worksearch
+
+        def shown():
+            fields = [f for section in options.view()["sections"] for panel in section["panels"] for f in panel["fields"]]
+            return next(f["value"] for f in fields if f["id"] == "work_search.claiming")
+
+        self.assertIs(shown(), True)  # No line yet: on, as in a workspace from before the switch.
+        self.save(work_search__claiming=False)
+        self.assertFalse(worksearch.on(tomllib.loads(self.text())))
+        self.assertIs(shown(), False)
+        self.save(work_search__claiming=True)
+        self.assertTrue(worksearch.on(tomllib.loads(self.text())))
 
     def test_a_setting_that_would_loosen_a_check_is_refused_even_if_it_were_listed(self):
         autofill = {"id": "workday.autofill", "table": "workday", "key": "autofill", "kind": "switch", "label": "Autofill", "default": False}
@@ -549,7 +564,7 @@ class SettingsOverHttp(SettingsBase):
 
     def test_how_pyrite_runs_is_read_and_saved_beside_the_cities_and_industries(self):
         status, data = self.call()
-        self.assertEqual((status, [section["id"] for section in data["options"]["sections"]]), (200, ["claude", "mail", "run", "dashboard", "relocation"]))
+        self.assertEqual((status, [section["id"] for section in data["options"]["sections"]]), (200, ["claude", "mail", "run", "dashboard", "work_search", "relocation"]))
         status, data = self.post({"version": data["options"]["version"], "values": {"claude.effort": "high"}}, "/api/settings/options")
         self.assertEqual((status, store.load_config()["claude"]), (200, {"effort": "high"}))
         # The answer is the whole tab again, so the page's copy of the other half stays whole.

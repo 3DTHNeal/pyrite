@@ -864,6 +864,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "pay_currency": pay.settings(cfg)["currency"],
         # This week's work search against the rule, for the rail. None until a rule and a claim_start are set.
         "work_search": worksearch.this_week(conn, cfg),
+        # Whether the rail shows Work search at all: off for someone not claiming benefits (#553).
+        "work_search_on": worksearch.on(cfg),
         "usage": claude_code.usage(conn),
         "tasks": runs,
         # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
