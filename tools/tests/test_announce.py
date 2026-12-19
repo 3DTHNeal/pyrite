@@ -563,6 +563,11 @@ class KeysList(unittest.TestCase):
             self.assertIn(f"**{label}**", row)
         self.assertIn("never spends a Claude call", row)
 
+    def test_numbers_and_their_words_are_read_apart(self):
+        """r4 QA 10: "1 ready to send" and "Upcoming 2", not "1ready to send" and "Upcoming2"."""
+        self.assertIn('h("b", {}, value), " ", label)', APP)
+        self.assertIn('group.kind, " ", h("span", { class: "group-count" }', APP)
+
     def test_previous_and_next_name_their_letters_only_while_on(self):
         """r4 QA 11: with the letters off, no button says it has one, Previous and Next included."""
         nav = APP[APP.index("function navBar("):]

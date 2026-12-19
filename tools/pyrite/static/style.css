@@ -152,7 +152,7 @@ main > * { min-width: 0; }
 .view-head h2 { font-size: 20px; letter-spacing: -.01em; }
 .stat-line { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-3); font-size: 13px; }
 .stat-line .stat { white-space: nowrap; }
-.stat-line .stat b { font: 650 14px var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; margin-right: 4px; }
+.stat-line .stat b { font: 650 14px var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
 .stat-line .stat.hot b { color: var(--accent-ink); }
 /* The tiles the Industries tab shows. A tile that wants you lights a brass edge along its top. */
 .kpi { position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 13px; min-width: 0; box-shadow: var(--shadow); }
@@ -194,7 +194,7 @@ div.order:hover { background: transparent; }
 .order-list .order-group { display: block; }
 .group-head { display: flex; align-items: flex-start; gap: 8px; }
 .group-toggle { grid-template-columns: 124px minmax(0, 1fr) 14px; }
-.group-count { margin-left: 6px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); }
+.group-count { margin-left: 2px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); }
 .group-toggle .what { font-weight: 500; color: var(--ink-2); }
 .order-group.folded .group-toggle .what { font-weight: 600; color: var(--ink); }
 .group-chevron { width: 8px; height: 8px; margin-top: 7px; border-right: 2px solid var(--ink-3); border-bottom: 2px solid var(--ink-3); transform: rotate(45deg); }

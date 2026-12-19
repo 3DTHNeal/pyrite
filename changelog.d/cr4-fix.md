@@ -7,3 +7,4 @@
 - Saving a Settings panel by keyboard keeps focus on its "Saved", rather than dropping it when Save turns grey, and a screen reader no longer hears the connection checks and the run estimate read again after every save.
 - With **Single-letter keys** off, **Previous** and **Next** no longer say they have the shortcuts K and J.
 - When **Refresh resume**, **Refresh cover letter** or **Draft again** ends, a screen reader is told, with what it did, and the job's timeline names it **Rewrite finished**, not **Rewrite kept**, since one that left the document as it was kept nothing.
+- A screen reader reads the header's numbers and To do's group counts apart from their words, "1 ready to send" and "Upcoming 2", not "1ready to send" and "Upcoming2".

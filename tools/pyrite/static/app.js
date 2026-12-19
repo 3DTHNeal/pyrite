@@ -566,7 +566,8 @@ const sweepShownAbove = (task) => Boolean(task.state === "done" && state.last_ru
 // The key numbers, on one line beside To do. Each one's detail is in its tooltip.
 function renderKpis() {
   const s = state.stats;
-  const stat = (value, label, sub, hot) => h("span", { class: `stat${hot ? " hot" : ""}`, title: sub }, h("b", {}, value), label);
+  // A space between the number and its words, so a screen reader reads "1 ready to send", not "1ready" (r4 QA 10).
+  const stat = (value, label, sub, hot) => h("span", { class: `stat${hot ? " hot" : ""}`, title: sub }, h("b", {}, value), " ", label);
   fill($("kpis"),
     // What To do lists under Send: a draft to check again isn't ready to send until it passes again (#525).
     stat(s.to_send, "ready to send", ["Passed the fact check as it is now, with the posting still up",
@@ -781,7 +782,7 @@ function renderOrders() {
       h("div", { class: "group-head" },
         h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind,
           title: folded ? "Shows each of them" : "Folds them into this line", onclick: () => foldGroup(group.kind, !folded) },
-          h("span", { class: kindClass(group.kind) }, group.kind, h("span", { class: "group-count" }, String(group.orders.length))),
+          h("span", { class: kindClass(group.kind) }, group.kind, " ", h("span", { class: "group-count" }, String(group.orders.length))),
           h("span", {}, h("span", { class: "what" }, folded ? groupNames(group.orders) : group.cause || `${group.orders.length} of these`),
             folded && group.cause ? h("span", { class: "why" }, group.cause) : null),
           h("span", { class: "group-chevron", "aria-hidden": "true" })),
