@@ -83,6 +83,19 @@ def panel_fix(job) -> str | None:
     return fix
 
 
+def covered_by(job) -> list[dict[str, Any] | None]:
+    """For each error of the last verdict, in order, the line the panel offers to confirm that would clear it, as
+    {"kind", "line", "text": as it would be stored}, or None, so the verdict can point to that line rather than say its finding twice (#532)."""
+    lines: dict[str, dict[str, Any]] = {}
+    for kind, entries in (job.get("confirmable") or {}).items():
+        for entry in entries:
+            if entry.get("refused") or entry.get("later"):
+                continue
+            for error in entry["errors"]:
+                lines.setdefault(error, {"kind": kind, "line": entry["line"], "text": entry["stored"]})
+    return [lines.get(error.replace(checks.ELSEWHERE, "")) for error in (job["check_result"] or {}).get("errors") or []]
+
+
 def hashes(found: dict[str, str | None]) -> dict[str, str]:
     """A digest of each document as the page was given it, so a save can tell that the file changed under the edit."""
     return {kind: hashlib.sha256(text.encode("utf-8")).hexdigest() for kind, text in found.items() if text is not None}

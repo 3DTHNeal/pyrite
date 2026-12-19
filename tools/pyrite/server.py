@@ -1002,8 +1002,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # A new workspace being set up asks for no code (confirm.require), so the panel says which it is.
     job["confirm_needs_code"] = not workspace.setting_up()
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
-    # What fixes a blocked draft now, which its main button names (#533).
+    # What fixes a blocked draft now, which its main button names (#533), and which findings a line offered to confirm
+    # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
+    job["confirm_covers"] = drafts.covered_by(job)
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
     job["answers_run"] = answers.states(conn).get(job_id)

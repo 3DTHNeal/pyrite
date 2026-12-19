@@ -3312,6 +3312,25 @@ function flaggedLines(at) {
   }));
 }
 
+// The blocked verdict's findings. One a line offered to confirm would clear is said once, with that line under "Is this
+// line true as written?" below, so here it only points there, a line once however many of its findings there are (#532).
+function blockedList(job, list) {
+  const covers = job.status === "needs_fix" ? job.confirm_covers || [] : [];
+  const errors = job.check_result.errors;
+  if (!covers.some(Boolean)) return list(errors, (job.check_where || {}).errors);
+  const at = (job.check_where || {}).errors || [];
+  const pointed = new Set();
+  return h("ul", {}, errors.map((error, i) => {
+    const line = covers[i];
+    if (!line) return h("li", {}, error, flaggedLines(at[i]));
+    const key = `${line.kind}:${line.line}`;
+    if (pointed.has(key)) return null;
+    pointed.add(key);
+    return h("li", { class: "confirm-pointer" }, `${DRAFT_FILES[line.kind]}, line ${line.line}, is blocked for a title or a role: `,
+      h("q", {}, line.text), " If it's true as written, confirm it below.");
+  }));
+}
+
 function checkBlock(job) {
   const result = job.check_result;
   if (!result) return null;
@@ -3320,7 +3339,7 @@ function checkBlock(job) {
   // A ready draft whose pass no longer covers it says so here too, where its verdict would be.
   const blocks = [passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null)];
   if (result.errors && result.errors.length) {
-    blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), list(result.errors, where.errors),
+    blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), blockedList(job, list),
       job.status === "needs_fix" ? recheckButton(job) : null));
   }
   const confirming = confirmLinesBlock(job);
@@ -3437,17 +3456,18 @@ function confirmLinesBlock(job) {
     const where = `${DRAFT_FILES[entry.kind]}, line ${entry.line}`;
     const li = h("li", { class: "stack" });
     const quote = h("blockquote", { class: "confirm-line-text", id }, entry.stored);
-    const findings = entry.errors.length
-      ? [h("p", { class: "muted" }, entry.refused ? "Blocked for:" : "Confirming covers only:"), h("ul", {}, entry.errors.map((said) => h("li", {}, said)))]
-      : [];
+    // What it's blocked for, said once: the verdict above points here for a line it offers, so the finding is folded
+    // under the line and its button rather than above them (#532).
+    const findings = entry.errors.length ? h("details", { class: "confirm-why" },
+      h("summary", {}, entry.refused ? "What it's blocked for" : "What confirming it clears"),
+      h("ul", {}, entry.errors.map((said) => h("li", {}, said)))) : null;
     // What confirming leaves, such as a number with no fact or a term with no source, which goes on blocking the line.
-    if (entry.still && entry.still.length) {
-      findings.push(h("p", { class: "muted" }, entry.refused ? "Also blocked for:" : "Still blocked for, since confirming doesn't cover it:"),
-        h("ul", { class: "confirm-still" }, entry.still.map((said) => h("li", {}, said))));
-    }
+    const still = entry.still && entry.still.length ? [
+      h("p", { class: "muted" }, entry.refused ? "Also blocked for:" : "Still blocked for, since confirming doesn't cover it:"),
+      h("ul", { class: "confirm-still" }, entry.still.map((said) => h("li", {}, said)))] : [];
     if (entry.refused) {
-      li.append(h("span", { class: "muted" }, where), quote, ...findings,
-        h("p", { class: "confirm-refused" }, h("strong", {}, "Can't be confirmed. "), entry.refused));
+      li.append(h("span", { class: "muted" }, where), quote,
+        h("p", { class: "confirm-refused" }, h("strong", {}, "Can't be confirmed. "), entry.refused), ...still, findings);
       return li;
     }
     const error = h("p", { class: "error", role: "alert" });
@@ -3494,7 +3514,7 @@ function confirmLinesBlock(job) {
         li.append(prompt);
       }
     } }, "This line is honest");
-    li.append(h("span", { class: "muted" }, where), quote, ...findings, h("div", { class: "row" }, button), error);
+    li.append(h("span", { class: "muted" }, where), quote, h("div", { class: "row" }, button), error, ...still, findings);
     return li;
   };
   // The lines past the first ten offered are said once for them all, not each with its own copy of the reason (#472).
@@ -3513,10 +3533,21 @@ function confirmLinesBlock(job) {
   };
   const heading = offered.length === 0 ? "Blocked for a title or a role"
     : offered.length === 1 ? "Is this line true as written?" : "Are these lines true as written?";
+  // The lines and their buttons first, then one sentence and three short points, and the rest under More (#532), so the
+  // line in question is in view at 150% zoom.
   const block = h("div", { class: "stack" }, doneBlock, h("div", { class: "callout confirm-lines" },
     h("strong", {}, heading),
-    h("p", {}, `The title and role checks are strict on purpose, so now and then they block a true line. If one of these is true exactly as it stands, confirm it: it goes into facts.md under “Confirmed lines”, and that line passes the title and role checks as written. Only those: its numbers, terms and citations are checked as on any line, any other line, or this one changed, is checked as before, and nothing under Do not use or Unsupported can be confirmed. ${codeNote}`),
-    h("ul", { class: "confirm-list" }, entries.filter((entry) => !entry.later).map(item), later.length ? laterNote() : null)));
+    h("ul", { class: "confirm-list" }, entries.filter((entry) => !entry.later).map(item), later.length ? laterNote() : null),
+    offered.length ? [
+      h("p", { class: "confirm-lead" }, "The title and role checks are strict on purpose, so now and then they block a true line. Confirming one:"),
+      h("ul", { class: "confirm-points" },
+        h("li", {}, "lets that exact line pass the title and role checks, as written;"),
+        h("li", {}, "still checks its numbers, terms and citations, and nothing under Do not use or Unsupported can be confirmed;"),
+        h("li", {}, "puts it in facts.md under “Confirmed lines”: take it off there, or under Advanced in Profile › Achievements.")),
+      h("details", { class: "confirm-more" }, h("summary", {}, "More"),
+        h("p", {}, "Only the line as it stands is confirmed: any other line, or this one once changed, is checked as before, "
+          + "and nothing else gains anything from it. The draft is checked again by itself straight after, and your other "
+          + `ready drafts with it. ${codeNote}`))] : null));
   return block;
 }
 

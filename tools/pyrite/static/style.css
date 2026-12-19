@@ -938,6 +938,13 @@ textarea { width: 100%; resize: vertical; }
 .confirm-line-text { margin: 4px 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* What confirming does, in three points under the lines, the rest folded (#532). */
+.confirm-lead { margin: 12px 0 0; }
+.callout ul.confirm-points { margin: 2px 0 0; }
+.confirm-more, .confirm-why { margin-top: 6px; }
+.confirm-more > summary, .confirm-why > summary { cursor: pointer; color: var(--ink-2); width: max-content; max-width: 100%; }
+.confirm-more > p, .confirm-why > ul { margin-top: 4px; }
+
 /* Each number and term a finding lists, under it, with the line it's on (#531). */
 .callout ul.flagged-lines { margin: 2px 0 4px; padding-left: 0; list-style: none; color: var(--ink-2); overflow-wrap: anywhere; }
 .flagged-lines > li { padding-left: 12px; border-left: 2px solid var(--line-strong); }

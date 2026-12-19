@@ -236,6 +236,16 @@ class BlockedJob(ClaudeRun):
         # To do doesn't read every line it could confirm, so it names the way out in the panel too.
         self.assertIn("If the line is true as written, confirm it", self.todo()["detail"])
 
+    def test_the_verdict_knows_which_findings_a_line_to_confirm_clears(self):
+        # So the panel says each finding once: under the line, with the verdict pointing there (#532).
+        report = self.blocked(BLOCKED_RESUME)
+        covers = self.detail()["confirm_covers"]
+        self.assertEqual(len(covers), len(report["errors"]))
+        lines = {(cover["kind"], cover["text"]) for cover in covers if cover}
+        self.assertEqual(lines, {("resume", HONEST[2:])})
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        self.assertEqual(self.detail()["confirm_covers"], [None] * len(self.detail()["check_result"]["errors"]))
+
     def test_a_ready_or_unwritten_draft_has_no_fix_to_name(self):
         self.assertIsNone(self.detail()["blocked_fix"])
         self.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (self.job,))
@@ -375,6 +385,51 @@ class InTheBrowser(Base):
             page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-lines button')")
             return said, page.locator("#job-panel-documents").is_visible()
         self.assertEqual(self.panel(look, "Overview"), ("Review the blocked line", True))
+
+
+    def test_the_line_to_confirm_and_its_button_come_first_and_the_finding_once(self):
+        report = self.draft(BLOCKED_RESUME)
+        self.assertFalse(report["ok"])
+
+        def look(page):
+            block = page.locator("#drawer .confirm-lines")
+            block.wait_for()
+            order = block.evaluate("""(el) => [...el.querySelectorAll('.confirm-line-text, button[data-line], .confirm-lead, .confirm-points, .confirm-more')]
+                .map((node) => node.className || node.tagName)""")
+            return {"order": order, "red": page.locator("#drawer .callout.bad").inner_text(), "block": block.inner_text(),
+                    "points": block.locator(".confirm-points li").all_inner_texts(),
+                    "more_open": block.locator(".confirm-more").evaluate("(el) => el.open"),
+                    "lead": block.locator(".confirm-lead").inner_text()}
+        seen = self.panel(look)
+        self.assertEqual(seen["order"][:2], ["confirm-line-text", "btn"], seen["order"])
+        self.assertLess(seen["order"].index("btn"), seen["order"].index("confirm-lead"))
+        # One sentence and three short points, what confirming allows, what's still checked and where it's kept, with
+        # the rest folded under More.
+        self.assertEqual(len(seen["points"]), 3, seen["points"])
+        self.assertIn("title and role checks", seen["points"][0])
+        self.assertIn("numbers, terms and citations", seen["points"][1])
+        self.assertIn("Confirmed lines", seen["points"][2])
+        self.assertLessEqual(len(" ".join([seen["lead"], *seen["points"]]).split()), 70)
+        self.assertFalse(seen["more_open"])
+        # The finding it's blocked for is said once: the verdict points to the line instead of repeating it.
+        title_findings = [error for error in report["errors"] if error in report.get("title_role", [])]
+        self.assertTrue(title_findings, report)
+        for finding in title_findings:
+            self.assertNotIn(finding, seen["red"])
+        self.assertIn(f"is blocked for a title or a role: {HONEST[2:]} If it's true as written, confirm it below.", seen["red"])
+
+    def test_at_150_percent_the_line_and_its_button_are_in_view(self):
+        self.assertFalse(self.draft(BLOCKED_RESUME)["ok"])
+
+        def look(page):
+            page.locator("#drawer .confirm-lines").wait_for()
+            button = page.locator("#drawer .confirm-lines button[data-line]").first
+            box = button.bounding_box()
+            return box, page.viewport_size["height"]
+        # A 1280 by 900 window at 150%.
+        box, height = self.panel(look, width=853, height=600)
+        self.assertIsNotNone(box)
+        self.assertLessEqual(box["y"] + box["height"], height)
 
 
 if __name__ == "__main__":
