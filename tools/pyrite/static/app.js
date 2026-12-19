@@ -538,9 +538,10 @@ function renderKpis() {
   const s = state.stats;
   const stat = (value, label, sub, hot) => h("span", { class: `stat${hot ? " hot" : ""}`, title: sub }, h("b", {}, value), label);
   fill($("kpis"),
-    stat(s.ready, "ready to send", ["Passed the fact check, with the posting still up",
-      s.ready_recheck ? `${s.ready_recheck} to check again, as ${s.ready_recheck === 1 ? "its" : "their"} files changed since` : "",
-      s.ready_closed ? `${s.ready_closed} more whose posting came down` : ""].filter(Boolean).join(". ") + ".", s.ready > 0),
+    // What To do lists under Send: a draft to check again isn't ready to send until it passes again (#525).
+    stat(s.to_send, "ready to send", ["Passed the fact check as it is now, with the posting still up",
+      s.ready_recheck ? `${s.ready_recheck} more to check again, as ${s.ready_recheck === 1 ? "its" : "their"} files or sources changed since` : "",
+      s.ready_closed ? `${s.ready_closed} more whose posting came down` : ""].filter(Boolean).join(". ") + ".", s.to_send > 0),
     stat(s.applied, "applied", `${s.applied_week} in the last 7 days`),
     stat(s.awaiting, "awaiting reply", s.follow_ups ? `${s.follow_ups} follow-up${s.follow_ups > 1 ? "s" : ""} due` : "No follow-ups due", s.follow_ups > 0),
     // Replies only: a rejection is counted beside it, not inside it, so the rate isn't flattering.
@@ -3218,7 +3219,7 @@ function checkBlock(job) {
   const result = job.check_result;
   if (!result) return null;
   const list = (items) => h("ul", {}, items.map((item) => h("li", {}, item)));
-  const blocks = [];
+  const blocks = [passedBlock(job)];
   if (result.errors && result.errors.length) {
     blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), list(result.errors),
       job.status === "needs_fix" ? recheckButton(job) : null));
@@ -3245,8 +3246,37 @@ function checkBlock(job) {
   return blocks;
 }
 
-// The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what to do next.
+// The verdict on a draft that's ready to send, where a blocked one shows what blocked it (#306): only while the pass
+// still covers the files and the sources as they are now. Once either changes, Overview says to check it again instead.
+// A pass from before Pyrite recorded what it covered can't say that, so it shows nothing here.
+function passedBlock(job) {
+  const result = job.check_result;
+  if (!result || !result.ok || !result.checked || !result.checked_sources || job.status !== "ready"
+    || (job.changed_since_check || []).length) return null;
+  const when = result.checked_at ? ` ${ago(result.checked_at)}` : "";
+  const warned = (result.warnings || []).length;
+  const lines = confirmedLines.get(job.id) || [];
+  return h("div", { class: "callout good passed", tabindex: "-1" },
+    h("strong", {}, "The assay passed this draft"),
+    h("p", {}, `Checked${when} against your fact bank, approved sources and [guard] rules, none of which has changed since, `
+      + `and nothing in it was blocked.${warned ? " Read what's under Worth a look before you send it." : ""}`),
+    lines.length ? h("p", {}, `It passed when checked again after you confirmed ${lines.map((line) => `“${line}”`).join(" and ")} as honest. `
+      + othersChecked(confirmedOthers.get(job.id))) : null);
+}
+
+// What checking the other ready drafts again after a confirmation found, as the server answered (recheck_ready).
+function othersChecked(rechecked) {
+  if (!rechecked || !rechecked.checked) return "";
+  const dropped = (rechecked.dropped || []).length;
+  const checked = rechecked.checked === 1 ? "Your other ready draft was checked again with it too" : `Your other ${rechecked.checked} ready drafts were checked again with it too`;
+  if (!dropped) return `${checked}, and ${rechecked.checked === 1 ? "it still passes" : "they all still pass"}.`;
+  return `${checked}: ${dropped === rechecked.checked ? (dropped === 1 ? "it" : "they") : dropped} no longer ${dropped === 1 ? "passes" : "pass"}, so ${dropped === 1 ? "it's" : "they're"} under Failed the fact check now.`;
+}
+
+// The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what happened,
+// and what checking the other ready drafts again found.
 const confirmedLines = new Map();
+const confirmedOthers = new Map();
 
 // A line of a blocked draft that the title and role checks stop, which you can confirm as honest (#417). It goes into
 // facts.md under "Confirmed lines", where only that exact line passes those two checks: its numbers, terms and
@@ -3256,21 +3286,22 @@ const confirmedLines = new Map();
 // Confirming asks for a code, as approving a term does, so nothing but you at this computer can add one.
 let confirmLineIds = 0;
 function confirmLinesBlock(job) {
-  // Checked again some other way, or moved on: the note has done its job.
+  // Passed, or moved on: the passed verdict says what the confirmation did while this page is open, and the note has
+  // done its job.
   if (job.status !== "needs_fix") {
-    confirmedLines.delete(job.id);
+    if (!passedBlock(job)) confirmedLines.delete(job.id);
     return null;
   }
   const done = confirmedLines.get(job.id) || [];
-  const checkAgain = job.can_recheck ? h("button", { class: "btn primary", type: "button", onclick: () => {
-    confirmedLines.delete(job.id);
-    tryAct(job.id, { action: "recheck" }, "Couldn't check this draft");
-  } }, "Check again") : null;
+  // Confirming checks the draft again by itself (#525), so this says what that found and has no Check again of its
+  // own: the blocked verdict above has the one button.
   const doneBlock = done.length ? h("div", { class: "callout confirm-done", role: "status", tabindex: "-1" },
     h("strong", {}, done.length === 1 ? "Line confirmed" : `${done.length} lines confirmed`),
     h("ul", {}, done.map((line) => h("li", {}, `“${line}”`))),
-    h("p", {}, "It's in facts.md under “Confirmed lines”, where you can read it or take it off under Advanced in Profile › Achievements. Check again to run the fact check with it."),
-    checkAgain ? h("div", { class: "row" }, checkAgain) : null) : null;
+    h("p", {}, "It's in facts.md under “Confirmed lines”, where you can read it or take it off under Advanced in Profile › Achievements. "
+      + (job.refresh && job.refresh.state === "running" ? "The resume being refreshed is checked with it when the refresh is done."
+        : "The draft was checked again with it, and is still blocked for what's listed above.")),
+    othersChecked(confirmedOthers.get(job.id)) ? h("p", {}, othersChecked(confirmedOthers.get(job.id))) : null) : null;
   // A line you confirmed leaves the list, in every document that has it: the fact bank now holds it.
   const entries = Object.entries(job.confirmable || {}).flatMap(([kind, lines]) => lines.map((entry) => ({ kind, ...entry })))
     .filter((entry) => !done.includes(entry.stored));
@@ -3314,13 +3345,28 @@ function confirmLinesBlock(job) {
         return;
       }
       const body = { job: job.id, kind: entry.kind, line: entry.text, based_on: { facts: job.facts_version } };
-      const confirmed = (data) => {
+      // The server checks the draft again once the line is in (#525), which rebuilds its documents when it passes, so
+      // the button says so while it waits. Then the panel is drawn from the new verdict.
+      const said = button.textContent;
+      const confirmed = async (data) => {
         confirmedLines.set(job.id, [...(confirmedLines.get(job.id) || []), data.stored]);
+        confirmedOthers.set(job.id, data.rechecked || null);
         job.facts_version = data.facts_version;
-        redraw((fresh) => fresh.querySelector(".confirm-done button.primary") || fresh.querySelector(".confirm-done"));
+        await refresh();
+        if ((await openJob(job.id)) === false) redraw((fresh) => fresh.querySelector(".confirm-done"));
+        const note = document.querySelector("#drawer .confirm-done, #drawer .callout.passed");
+        if (note) note.focus();
+      };
+      const send = async (extra) => {
+        button.textContent = "Confirming and checking again…";
+        try {
+          return await api("/api/facts/confirm-line", { ...body, ...extra });
+        } finally {
+          button.textContent = said;
+        }
       };
       try {
-        confirmed(await api("/api/facts/confirm-line", body));
+        await confirmed(await send({}));
       } catch (err) {
         if (err.status !== 428) {
           error.textContent = err.message;
@@ -3328,7 +3374,7 @@ function confirmLinesBlock(job) {
         }
         button.disabled = true;
         const prompt = codePrompt(err.data,
-          async (requestId, code) => confirmed(await api("/api/facts/confirm-line", { ...body, request_id: requestId, code })),
+          async (requestId, code) => confirmed(await send({ request_id: requestId, code })),
           () => { prompt.remove(); button.disabled = false; button.focus(); });
         li.append(prompt);
       }

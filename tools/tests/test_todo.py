@@ -147,8 +147,11 @@ class GroupOrder(Base):
     def test_send_stays_open_for_all_it_lists(self):
         for n in range(4):
             self.add(source_id=f"more{n}", company=f"More{n}", status="ready", fit="good", score=50)
-        group = next(g for g in server.build_state(self.conn, CFG)["inbox"] if g["kind"] == "Send")
-        self.assertEqual(len(group["orders"]), server.SEND_LISTED)
+        state = server.build_state(self.conn, CFG)
+        group = next(g for g in state["inbox"] if g["kind"] == "Send")
+        # Every draft is listed, so Send counts what the header does (#525), and up to SEND_LISTED start open.
+        self.assertGreater(len(group["orders"]), server.SEND_LISTED)
+        self.assertEqual(len(group["orders"]), state["stats"]["to_send"])
         self.assertEqual(group["open_up_to"], server.SEND_LISTED)
         # Other groups keep the page's own limit.
         self.assertIsNone(next(g for g in server.build_state(self.conn, CFG)["inbox"] if g["kind"] == "Finish setup")["open_up_to"])

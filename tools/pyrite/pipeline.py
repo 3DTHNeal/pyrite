@@ -10,6 +10,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from assay import seal
+
 from . import blocked, checks, dealbreakers, discover, score, signals, store
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status
 
@@ -367,7 +369,16 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             # Page counts only exist once the PDFs do.
             report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                               job["source_key"], job["source_id"])
-    # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows.
+    _keep_verdict(conn, job_id, job["status"], folder, report)
+    return report
+
+
+def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str, Any]) -> None:
+    """Record a check's verdict on a job that was at `status`, with when it was made, and move the job to match: a pass
+    makes a draft ready, and a draft that was ready and no longer passes isn't."""
+    # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
+    # every verdict when it was made.
+    report["checked_at"] = store.now()
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
         (json.dumps(report), json.dumps(collect_files(folder)), job_id),
@@ -375,10 +386,69 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
     # The result above is replaced by the next check, so what it blocked is logged where a retry can't overwrite it.
     blocked.record(conn, job_id, report)
     if report["ok"]:
-        if job["status"] in ("new", "shortlisted", "needs_fix"):
+        if status in ("new", "shortlisted", "needs_fix"):
             set_status(conn, job_id, "ready", "Tailored and passed the assay")
-    elif job["status"] in ("new", "shortlisted", "needs_fix", "ready"):
+    elif status in ("new", "shortlisted", "needs_fix", "ready"):
         # Ready means the draft on disk passes. One that was ready and no longer passes isn't.
         set_status(conn, job_id, "needs_fix", "; ".join(report["errors"])[:500])
     conn.commit()
-    return report
+
+
+def added_only(before: bytes | None, after: bytes | None) -> bool:
+    """Whether `after` is `before` with lines added and none changed or taken out, line endings aside. A file that
+    wasn't there had no lines; one that isn't there now, or isn't UTF-8 text, wasn't only added to."""
+    if after is None:
+        return False
+    try:
+        old = before.decode("utf-8").splitlines() if before is not None else []
+        new = after.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return False
+    # Each old line found in the new text in order, each new line used once: the old text is a subsequence of the new.
+    rest = iter(new)
+    return len(new) > len(old) and all(any(line == other for other in rest) for line in old)
+
+
+def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None) -> dict[str, Any] | None:
+    """After a change to facts.md that only added lines, such as a line you confirmed as honest (#525) or a new fact,
+    check each ready draft again whose pass that change alone took away. None when facts.md wasn't only added to.
+
+    A pass records the hash of the fact bank it was judged against, so any change to facts.md, a confirmation of a line
+    in another draft included, stops it vouching for a draft. Rather than mark every ready draft "Changed since checked"
+    for a confirmation that can't change their verdict, this runs the full assay on each again, against the sources as
+    they are now, and keeps the new verdict: a draft stays ready only by passing it, and one that doesn't goes back to
+    blocked, as Check again would leave it. Nothing is rebuilt, since none of its own files changed.
+
+    Only a draft whose pass was current until this change is checked: one passed against `before`, the fact bank as it
+    was, with nothing else changed since, neither its files, the other sources, the [guard] rules nor the checker. Any
+    other is left marked, as is every ready draft after an edit or a removal in facts.md: those are for you to look at."""
+    path = checks.ROOT / checks.FACTS_FILE
+    try:
+        after = path.read_bytes() if path.exists() else None
+    except OSError:
+        return None
+    if not added_only(before, after):
+        return None
+    was = seal.digest(before) if before is not None else "missing"
+    found: dict[str, Any] = {"checked": 0, "dropped": []}
+    rows = conn.execute("SELECT * FROM jobs WHERE status = 'ready' AND applied_at IS NULL AND app_folder IS NOT NULL").fetchall()
+    for row in rows:
+        result = json.loads(row["check_result"]) if row["check_result"] else {}
+        checked, recorded = result.get("checked"), result.get("checked_sources")
+        if not result.get("ok") or not checked or not recorded or recorded.get(checks.FACTS_FILE) != was:
+            continue
+        folder = store.ROOT / row["app_folder"]
+        if not folder.is_dir() or checks.changed_since(folder, checked) \
+                or checks.sources_changed(cfg, recorded) != [checks.FACTS_FILE]:
+            continue
+        report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
+                                          row["source_key"], row["source_id"])
+        # Only if the job is as it was read: one sent or checked again meanwhile has a verdict of its own.
+        now = conn.execute("SELECT status, check_result FROM jobs WHERE id = ?", (row["id"],)).fetchone()
+        if not now or (now["status"], now["check_result"]) != (row["status"], row["check_result"]):
+            continue
+        found["checked"] += 1
+        if not report["ok"]:
+            found["dropped"].append(row["id"])
+        _keep_verdict(conn, row["id"], row["status"], folder, report)
+    return found
