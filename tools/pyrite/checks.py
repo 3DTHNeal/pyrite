@@ -5299,6 +5299,29 @@ def _event_words(text: str) -> list[str]:
             and not LESSER.fullmatch(word)]
 
 
+# A year, which says which of a series of events a line is about: neither honour nor name, so no event word.
+EVENT_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+
+
+def _event_years(text: str) -> frozenset[str]:
+    return frozenset(EVENT_YEAR.findall(text))
+
+
+def _other_year(one: frozenset[str], other: frozenset[str]) -> bool:
+    """Whether two lines that both name years name none in common, so they're about different events of a series."""
+    return bool(one and other and not one & other)
+
+
+def _marked_years(found: frozenset[str]) -> frozenset[str]:
+    """The years an honour's words carry, each marked with "#" so no word can be one."""
+    return frozenset(word[1:] for word in found if word.startswith("#"))
+
+
+def _named_by(found: frozenset[str]) -> frozenset[str]:
+    """An honour's words without its years."""
+    return frozenset(word for word in found if not word.startswith("#"))
+
+
 @functools.lru_cache(maxsize=16)
 def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str]], ...], tuple[frozenset[str], ...]]:
     """What the sources say of honours: each clause that gives one as less than a win, as (the clause as quoted, what
@@ -5313,7 +5336,8 @@ def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str]], ...],
                 said = LESSER.search(clause)
                 if said is None:
                     if WIN.search(clause):
-                        wins.append(frozenset(_event_words(clause)))
+                        # Its years ride along, marked so no word can be one (round 4's QA, bug 5).
+                        wins.append(frozenset(_event_words(clause)) | {f"#{year}" for year in _event_years(clause)})
                     continue
                 before, after = clause[:said.start()], clause[said.end():]
                 # Read outward from what it's called, as far as a win word, which starts another event: "nominated for
@@ -5326,7 +5350,7 @@ def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str]], ...],
                 quoted = re.sub(r"^[\s>*+-]*|\*\*", "", clause).strip().rstrip(" .")
                 key = " ".join(quoted.split()).casefold()
                 if words and key not in lesser:
-                    lesser[key] = (quoted, said.group(0).lower(), words)
+                    lesser[key] = (quoted, said.group(0).lower(), words | {f"#{year}" for year in _event_years(clause)})
     return tuple(lesser.values()), tuple(wins)
 
 
@@ -5351,12 +5375,18 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
             if not claimed:
                 continue
             words = set(_event_words(sentence))
+            # The year a line names says which of a series of events it is, as "runner-up in 2018" beside "won in
+            # 2017": an honour or a win of another year isn't this one (round 4's QA, bug 5).
+            years = _event_years(sentence)
             shared, best = 0, None
             for honour in lesser:
-                count = len(words & honour[2])
-                if count >= min(2, len(honour[2])) and count > shared:
+                if _other_year(years, _marked_years(honour[2])):
+                    continue
+                count = len(words & _named_by(honour[2]))
+                if count >= min(2, len(_named_by(honour[2]))) and count > shared:
                     shared, best = count, honour
-            if best is None or any(len(words & won) >= shared for won in wins):
+            if best is None or any(len(words & _named_by(won)) >= shared and not _other_year(years, _marked_years(won))
+                                   for won in wins):
                 continue
             quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence).split())[:160]
             warnings.append(f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what "

@@ -2573,6 +2573,19 @@ class Awards(unittest.TestCase):
         _, warnings = self.findings("resume", "- Won the ICRA 2023 Best Paper Award.", facts)
         self.assertEqual(len(warnings), 1, warnings)
 
+    def test_the_year_says_which_of_a_series_it_is(self):
+        """A runner-up one year and a win another: a win claimed for the runner-up's year is warned about (round 4's
+        QA, bug 5), a win for the year won isn't, and neither is one that names no year, which the win may be."""
+        facts = ("- Runner-up, 2018 Ridgeline hackathon", "- Won the 2017 Ridgeline hackathon for a CAN bus sniffer")
+        cases = (("- Won the 2018 Ridgeline hackathon.", 1), ("- Won the 2017 Ridgeline hackathon.", 0),
+                 ("- Won the Ridgeline hackathon.", 0), ("- Ridgeline hackathon winner, 2018.", 1))
+        for line, warned in cases:
+            with self.subTest(line):
+                _, warnings = self.findings("resume", line, facts)
+                self.assertEqual(len(warnings), warned, warnings)
+                if warned:
+                    self.assertIn("'Runner-up, 2018 Ridgeline hackathon'", warnings[0])
+
     def test_nominating_or_shortlisting_others_is_no_lesser_honour_of_yours(self):
         facts = ("- Nominated 3 engineers for the Lakeshore Mentor Award", "- Shortlisted 40 candidates for the Kestrel graduate scheme")
         for line in ("- Won the Lakeshore Mentor Award.", "- Won a place on the Kestrel graduate scheme."):
