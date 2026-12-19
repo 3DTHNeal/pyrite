@@ -6,6 +6,7 @@ bullets) is mostly mechanical, so this reads it from the text python-docx or pdf
 which in its notes, so the person knows what to check. It never drops a line it couldn't place: those are kept as
 they are, and named.
 """
+import itertools
 import re
 import shutil
 import subprocess
@@ -498,10 +499,24 @@ def _dates(text: str) -> tuple[str, str]:
     return f"{_when(found['start'])}{DATE_SEP}{_when(found['end'])}", rest
 
 
+def _trim(part: str) -> str:
+    """A field without the separators around it, and without a bracket left over from one, but with a bracket that
+    closes one inside it: "Software Engineer (Test Systems)" keeps its ")" (round 3's QA)."""
+    part = part.strip(" ,;")
+    for opening, closing in ("()", "[]"):
+        while part.startswith(opening) and part.count(opening) > part.count(closing):
+            part = part[1:].strip(" ,;")
+        while part.endswith(closing) and part.count(closing) > part.count(opening):
+            part = part[:-1].strip(" ,;")
+        if part.startswith(opening) and part.endswith(closing) and part.count(opening) == 1 == part.count(closing):
+            part = part[1:-1].strip(" ,;")  # A field set off whole in brackets, "(Remote)".
+    return part
+
+
 def _fields(text: str) -> list[str]:
     parts = []
     for part in FIELD_SEP.split(text):
-        part = part.strip(" ,;()[]")
+        part = _trim(part)
         if not part:
             continue
         trailing = TRAILING_PLACE.search(part)
@@ -536,7 +551,7 @@ def _comma_fields(text: str) -> list[str]:
     """A role written on one line with only commas between its parts, as "Employer, Title, Milwaukee, WI": each part
     on its own, with a town and its region put back together, and an "Inc." kept with the name before it."""
     out: list[str] = []
-    for part in (p.strip(" ;()[]") for p in text.split(",")):
+    for part in (_trim(p) for p in text.split(",")):
         if not part:
             continue
         if out and (_region(part) or COMPANY_ENDINGS.match(part)):
@@ -696,8 +711,16 @@ class _Experience:
             employer = self._employer(orgs[0])
             if place and place not in parts:
                 employer.place = place  # It came on the employer's own line.
-            self._add_role(titles[0], place, dates, source)
-            extra = [p for p in here + earlier if p not in (titles[0], orgs[0], place)]
+            title = titles[0]
+            if orgs[0] in earlier and title in here:
+                # "Postdoctoral Researcher, Robot Perception Lab, dates" under the employer's own line: what follows the
+                # title on its line, up to the dates, is the title's lab or team, kept with it as #567 keeps it whole.
+                after = here[here.index(title) + 1:]
+                team = list(itertools.takewhile(lambda p: _kind(p) == "org" and p not in orgs[:1], after))
+                if team and len(team) == len(after):
+                    title = ", ".join([title, *team])
+            self._add_role(title, place, dates, source)
+            extra = [p for p in here + earlier if p not in (titles[0], orgs[0], place) and p not in title.split(", ")]
             if extra:
                 self.notes.append(f"Read {titles[0]!r} at {orgs[0]!r}; also on those lines and left out: "
                                   f"{', '.join(map(repr, extra))}. ({source})")

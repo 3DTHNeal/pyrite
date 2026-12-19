@@ -204,6 +204,24 @@ class Layouts(Tmp):
         # Two capitals that aren't a state stay with the title.
         self.assertTrue(self.experience("Senior Engineer II, Acme, 2019 - 2021").startswith("### Acme\n#### Senior Engineer II |"))
 
+    def test_a_title_with_brackets_keeps_its_closing_bracket(self):
+        # "Software Engineer (Test Systems" was left with its bracket open, which every draft then had to copy (round 3's
+        # QA, bug 12).
+        found = self.experience("Harbor Point Instruments, Verona, WI", "Software Engineer (Test Systems), Jan 2016 - May 2019")
+        self.assertIn("#### Software Engineer (Test Systems) | Verona, WI | Jan 2016 – May 2019", found)
+        found = self.experience("Harbor Point Instruments", "Software Engineer [Test Systems] | Jan 2016 - May 2019")
+        self.assertIn("#### Software Engineer [Test Systems] |", found)
+
+    def test_a_title_and_its_lab_under_the_employers_line_is_kept_whole(self):
+        # "Title, Lab, dates" under the employer's own line: the lab is the title's, as in the form #567 reads, not
+        # something to leave out (round 3's QA, bug 12).
+        found = self.experience("Northfield University, Madison, WI",
+                                "Postdoctoral Researcher, Robot Perception Lab, Sep 2022 - Aug 2026")
+        self.assertIn("### Northfield University\n#### Postdoctoral Researcher, Robot Perception Lab | Madison, WI | "
+                      "Sep 2022 – Aug 2026", found)
+        found = self.experience("Lakemont Automation, Middleton, WI", "Senior Engineer, Motion Control, Jun 2019 - Aug 2022")
+        self.assertIn("#### Senior Engineer, Motion Control | Middleton, WI | Jun 2019 – Aug 2022", found)
+
     def test_every_line_is_in_the_draft_or_named_in_a_note(self):
         for line in ("Lakeshore Instruments, Analyst, Milwaukee, WI, Aug 2012 - Jun 2017", "Madison, WI, 2015 - 2017",
                      "Director, Product Management, Acme, 2019 - 2021", "Vice President, Engineering, Acme, 2019 - 2021",
