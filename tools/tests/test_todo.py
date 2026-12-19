@@ -271,6 +271,14 @@ class NotJudgedYet(Base):
         with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed", "detail": "", "stopped": True}}):
             self.assertIn("Uses your Claude plan", self.item()[0]["detail"])  # One you stopped says nothing went wrong.
 
+    def test_a_run_refused_before_it_starts_is_said_on_the_item_too(self):
+        # Claude Code signed out refuses the run before any is recorded, so the page says it where the button was pressed.
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        start = app[app.index("async function startRun("):app.index("// One of Pyrite's own health checks")]
+        self.assertTrue("claudeRefused" in start)
+        items = app[app.index("function renderOrders("):app.index("function runClaudeHere(")]
+        self.assertTrue("claudeRefused" in items)
+
     def test_it_goes_once_theyre_judged(self):
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE source_id = 'p0'")
         self.assertEqual(self.item()[0]["text"], "2 postings not judged yet")

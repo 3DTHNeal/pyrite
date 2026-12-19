@@ -674,7 +674,9 @@ function renderOrders() {
     title: "Rebuilds the documents and runs the assay again. Takes up to a minute each.", onclick: () => recheckAll(ids) }, recheckProgress || label);
   // In a group of several, the kind and what they share are said once over them, so each line keeps only its own words.
   const item = (o, grouped) => {
-    const why = grouped && o.own !== undefined ? o.own : o.detail;
+    // A Judge item whose button was just refused says why, which pressing it again would only meet again.
+    const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
+    const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
     return h("li", {},
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
@@ -2323,6 +2325,8 @@ const RUNS = {
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
 let runWatch = null;
 let runError = "";
+// Why the last Run Claude now couldn't start, such as Claude Code signed out, which To do's Judge item says too.
+let claudeRefused = "";
 
 // Why this workspace can't start this kind of run at all yet, such as facts.md still being the example's.
 function notReady(kind) {
@@ -2446,10 +2450,12 @@ async function acceptProfileChange(kind, task, retry) {
 async function startRun(kind) {
   if (RUN_QUESTIONS[kind] && !window.confirm(RUN_QUESTIONS[kind])) return;
   runError = "";
+  if (kind === "claude") claudeRefused = "";
   try {
     await api("/api/run", { kind });
   } catch (err) {
     runError = err.message;
+    if (kind === "claude") claudeRefused = err.message;
   }
   await refresh();
   // A run pressed from To do or Profile that couldn't start says why there, not only behind the status line.
