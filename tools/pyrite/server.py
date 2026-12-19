@@ -80,7 +80,7 @@ from . import (
 )
 from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
-from .pipeline import build_trouble, finish_job, tailor_line
+from .pipeline import build_trouble, finish_job, recheck_after_facts, tailor_line
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
     ACTIVE,
@@ -462,10 +462,11 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     def joined(*parts):
         return " ".join(part for part in parts if part)
 
-    # The ones closing first lead, so a deadline is never cut off the end of the list.
+    # The ones closing first lead. Every one is listed, so Send counts what the header's "ready to send" does: a long
+    # group starts folded on the page (#525).
     ready = sorted((j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"]),
                    key=lambda j: (not soon(j), -j["rank"]))
-    for job in ready[:5]:
+    for job in ready:
         # The short label, since the whole reason is in the job's panel.
         labels = job.get("blocker_labels") or {}
         label = labels.get(job["blockers"][0], job["blockers"][0]) if job["blockers"] else ""
@@ -747,6 +748,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
               + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                         bool(cfg.get("dashboard", {}).get("reach_out", True)))
               + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn))
+    # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
+    # check again isn't, and is counted apart.
+    stats["to_send"] = sum(order["kind"] == "Send" for order in orders)
     return {
         "jobs": jobs,
         "stats": stats,
@@ -1525,8 +1529,11 @@ class Handler(BaseHTTPRequestHandler):
                 stop()
             return None
         if path in PROFILE_WRITES:
+            before = _facts_bytes()
             try:
-                return self._json(PROFILE_WRITES[path](body))
+                done = PROFILE_WRITES[path](body)
+                rechecked = recheck_ready(before)
+                return self._json({**done, "rechecked": rechecked} if rechecked is not None and isinstance(done, dict) else done)
             except confirm.CodeNeeded as err:
                 # 428 Precondition Required: the page asks for the code that was just sent, then sends the change again.
                 return self._json(err.payload, 428)
@@ -2117,7 +2124,11 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
     """Confirm a line of a blocked draft as honest (#417): it goes into facts.md under "Confirmed lines", where it lets
     that exact line through the title and role checks, and no other. Only a line the check blocks for a title or a role
     now, in the draft on disk, can be confirmed, and the line written is the one read from the draft, never text the
-    page sent. It lets drafts say more, so it needs a code, as approving a term does, and a stale page is refused."""
+    page sent. It lets drafts say more, so it needs a code, as approving a term does, and a stale page is refused.
+
+    Then the draft is checked again by itself, with the full assay, as Check again would (#525): it's ready only if it
+    passes now, and otherwise blocked for what's left, which the answer says under "check". The other ready drafts
+    are checked again quietly once the fact bank has the line (recheck_ready)."""
     if store.IS_EXAMPLE:
         raise ValueError("This is the demo, so no line can be confirmed. In your own workspace, this adds the line to "
                          "your fact bank as one you confirmed is honest.")
@@ -2129,12 +2140,13 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
     # A stale page is refused before the check runs or a code is sent, so it costs neither.
     current = profile.read("facts")
     profile.refuse_stale({"facts": current}, based_on)
+    cfg = load_config()
     with closing(connect()) as conn:
         try:
             job = get_job(conn, job_id)
         except store.JobNotFound as err:
             raise ValueError(str(err)) from None
-        offered = drafts.confirmable(job, load_config()).get(kind, [])
+        offered = drafts.confirmable(job, cfg).get(kind, [])
         entry = next((found for found in offered if found["text"] == line.strip()), None)
         if entry is None:
             raise ValueError(f"That line isn't blocked for a title or a role in {drafts.FILES[kind]} now, so there's "
@@ -2147,7 +2159,36 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest, and it went "
                                                   f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
         conn.commit()
-    return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts"))}
+        check = None
+        # A resume being refreshed is checked by that run when it's done, as Check again says.
+        if job["status"] in RECHECKABLE and (refresh.states(conn).get(job_id) or {}).get("state") != "running":
+            report = finish_job(conn, cfg, job_id)
+            check = {"ok": report["ok"], "errors": report["errors"]}
+    return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")), "check": check}
+
+
+def _facts_bytes() -> bytes | None:
+    """facts.md as it is on disk, before a save that may change it, or None when it isn't there or can't be read."""
+    path = checks.ROOT / checks.FACTS_FILE
+    try:
+        return path.read_bytes() if path.exists() else None
+    except OSError:
+        return None
+
+
+def recheck_ready(before: bytes | None) -> dict[str, Any] | None:
+    """After a save from the Profile tab or the job panel, check the ready drafts again quietly if it only added lines
+    to facts.md, as pipeline.recheck_after_facts() does, and say how many were checked and which no longer pass. None
+    when facts.md wasn't only added to, which leaves every ready draft marked as changed, as any other change does.
+    A check that can't finish leaves them marked too: the save itself went through."""
+    if store.IS_EXAMPLE or _facts_bytes() == before:
+        return None
+    try:
+        with closing(connect()) as conn:
+            return recheck_after_facts(conn, load_config(), before)
+    except Exception:  # Anything here only leaves the drafts marked "Changed since checked", as before.
+        traceback.print_exc()
+        return None
 
 
 def _ai_usage_page(conn, cfg: dict[str, Any]) -> dict[str, Any]:

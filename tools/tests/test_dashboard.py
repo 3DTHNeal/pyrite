@@ -120,6 +120,20 @@ class Dashboard(Base):
         # The funnel still has every job at its stage, so its stages add up to every job.
         self.assertEqual(next(f["count"] for f in state["funnel"] if f["stage"] == "Ready to send"), 2)
 
+    def test_the_header_counts_what_to_do_lists_under_send(self):
+        # #525: with five ready, four changed since checked, the header said "5 ready to send" over "Send 1". And
+        # past five, To do listed only five. Every ready draft is listed now, and the header counts only those it sends.
+        changed = json.dumps({"ok": True, "checked": {"resume.md": "0"}})
+        folder = MODEL.relative_to(store.ROOT).as_posix()
+        for number in range(7):
+            self.add(source_id=str(number), company=f"Company {number}", status="ready")
+        stale = self.add(source_id="8", company="Company 8", status="ready", app_folder=folder, check_result=changed)
+        state = server.build_state(self.conn, CFG)
+        kinds = [order["kind"] for order in state["orders"] if order.get("job_id")]
+        self.assertEqual((kinds.count("Send"), kinds.count("Check again")), (7, 1))
+        self.assertIn(stale, [order["job_id"] for order in state["orders"] if order["kind"] == "Check again"])
+        self.assertEqual((state["stats"]["to_send"], state["stats"]["ready"], state["stats"]["ready_recheck"]), (7, 8, 1))
+
     def test_the_field_report_leaves_out_a_pass_you_undid(self):
         self.conn.execute("INSERT INTO briefings (ts, body) VALUES ('2000-01-01T00:00:00+00:00', 'Report')")
         kept, undone = self.add(source_id="1"), self.add(source_id="2")

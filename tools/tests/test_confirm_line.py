@@ -713,7 +713,7 @@ class Guarded(Dashboard):
 class InTheBrowser(Dashboard):
     SECOND = "- Firmware lead for the bench rebuild."
 
-    def test_confirming_from_the_panel_then_checking_again(self):
+    def test_confirming_from_the_panel_checks_the_draft_again(self):
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
@@ -760,13 +760,14 @@ class InTheBrowser(Dashboard):
                 page.fill("#drawer .code-input", self.code())
                 page.click("#drawer .code-prompt button:text-is('Confirm')")
                 page.wait_for_selector("#drawer .confirm-done")
+                page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-done')")
                 done = page.locator("#drawer .confirm-done").inner_text()
-                focused = page.evaluate("() => document.activeElement.textContent")
+                # Checked again by itself (#525): one Check again, on the blocked verdict, and none on the note.
+                buttons_after = page.locator("#job-panel-documents button:text-is('Check again')").count()
+                in_note = page.locator("#drawer .confirm-done button").count()
                 # The line you confirmed has left the list; the other is still there with its button.
                 left = page.locator("#drawer .confirm-lines .confirm-line-text").all_text_contents()
                 live = page.locator("#drawer .confirm-lines button:text-is('This line is honest')").count()
-                page.click("#drawer .confirm-done button:text-is('Check again')")
-                page.wait_for_function("() => !document.querySelector('#drawer .confirm-done')")
             finally:
                 browser.close()
         self.assertEqual(sorted(shown), sorted([HONEST[2:], self.SECOND[2:], "Firmware lead"]))
@@ -776,12 +777,13 @@ class InTheBrowser(Dashboard):
         self.assertEqual(len(refused_text), 1)
         self.assertIn("only a title", refused_text[0])
         self.assertEqual(after_cancel, names[0])
-        self.assertEqual(focused, "Check again")
+        self.assertEqual((buttons_after, in_note), (1, 0))
         self.assertIn("facts.md", done)
+        self.assertIn("checked again with it, and is still blocked", done)
         self.assertEqual(sorted(left), sorted([self.SECOND[2:], "Firmware lead"]))
         self.assertEqual(live, 1)
         self.assertEqual(confirmed.listed(profile.read("facts")), [HONEST[2:]])
-        # Checked again, the draft is still blocked for the other line, and only that line is offered now.
+        # Checked again by itself, the draft is still blocked for the other line, and only that line is offered now.
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
         status, job = self.call(f"/api/job/{self.job}")
         self.assertEqual([entry["text"] for entry in job["confirmable"]["resume"] if not entry.get("refused")], [self.SECOND])
@@ -835,6 +837,150 @@ class PassedVerdict(Dashboard):
         self.assertEqual((status, job["status"], job["changed_since_check"]), (200, "ready", []))
         self.assertTrue(job["check_result"]["ok"])
         self.assertGreaterEqual(job["check_result"]["checked_at"], blocked["checked_at"])
+
+
+class AfterConfirming(Dashboard):
+    """#525: confirming a line checks that draft again by itself, and checks the other ready drafts again quietly, so
+    a confirmation that can't change their verdict doesn't knock them out of Ready. Nothing is loosened: a draft stays
+    ready only by passing the full assay against the fact bank as it is now, and any change to facts.md other than an
+    addition still marks a ready draft changed, as before."""
+    SECOND = "- Firmware lead for the bench rebuild."
+
+    def setUp(self):
+        super().setUp()
+        self.other_folder = WORKSPACE / "applications" / f"confirm-other-{id(self)}"
+        self.other_folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.other_folder, True)
+        (self.other_folder / "resume.md").write_text(RESUME, encoding="utf-8")
+        (self.other_folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        self.other = self.add(status="shortlisted", source_id="2", app_folder=self.other_folder.relative_to(WORKSPACE).as_posix(),
+                              company=COMPANY, title=TITLE, description="A posting.")
+        self.conn.commit()
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.other)["ok"])
+        self.conn.commit()
+        self.assertEqual(self.status(self.other), "ready")
+
+    def status(self, job: int) -> str:
+        return store.get_job(self.conn, job)["status"]
+
+    def result(self, job: int) -> dict:
+        return store.job_dict(store.get_job(self.conn, job))["check_result"]
+
+    def with_code(self, path: str, body: dict) -> tuple[int, dict]:
+        """A change sent as the page sends it: again with the code, if one is asked for."""
+        status, data = self.call(path, body)
+        if status == 428:
+            status, data = self.call(path, {**body, "request_id": data["request_id"], "code": self.code()})
+        return status, data
+
+    def confirm_line(self, line: str = HONEST) -> dict:
+        status, data = self.with_code("/api/facts/confirm-line", self.body(line))
+        self.assertEqual(status, 200, data)
+        return data
+
+    def save_facts(self, text: str) -> dict:
+        current = (WORKSPACE / "profile" / "facts.md").read_bytes().decode()
+        status, data = self.with_code("/api/facts", {"file": "facts", "text": text, "version": profile.version(current)})
+        self.assertEqual(status, 200, data)
+        return data
+
+    def changed(self, job: int) -> list[str]:
+        return self.call(f"/api/job/{job}")[1]["changed_since_check"]
+
+    def test_the_draft_you_confirmed_a_line_of_is_checked_again_by_itself(self):
+        data = self.confirm_line()
+        self.assertEqual(self.status(self.job), "ready")
+        self.assertTrue(self.result(self.job)["ok"])
+        self.assertEqual(data["check"], {"ok": True, "errors": []})
+        self.assertEqual(self.changed(self.job), [])
+
+    def test_a_draft_still_blocked_for_another_line_stays_blocked_with_only_that_line(self):
+        (self.folder / "resume.md").write_text(BLOCKED_RESUME.replace(
+            "- Cut motion-controller boot time from 42 s to 9 s.", self.SECOND, 1), encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        data = self.confirm_line()
+        self.assertEqual(self.status(self.job), "needs_fix")
+        self.assertFalse(data["check"]["ok"])
+        errors = self.result(self.job)["errors"]
+        self.assertTrue(errors)
+        self.assertEqual(data["check"]["errors"], errors)
+        # Blocked now for the other line alone, which is the only one offered.
+        offered_now = self.call(f"/api/job/{self.job}")[1]["confirmable"]["resume"]
+        self.assertEqual([entry["text"] for entry in offered_now if not entry.get("refused")], [self.SECOND])
+
+    def test_other_ready_drafts_are_checked_again_quietly_and_stay_ready(self):
+        before = self.result(self.other)
+        data = self.confirm_line()
+        self.assertEqual(data["rechecked"], {"checked": 1, "dropped": []})
+        self.assertEqual(self.status(self.other), "ready")
+        after = self.result(self.other)
+        self.assertTrue(after["ok"])
+        # Checked against the fact bank as it is now, with the line in it, not let off on the old pass.
+        facts = (WORKSPACE / "profile" / "facts.md").read_bytes()
+        self.assertNotEqual(before["checked_sources"][checks.FACTS_FILE], after["checked_sources"][checks.FACTS_FILE])
+        self.assertEqual(checks.sources_changed(CFG, after["checked_sources"]), [])
+        self.assertIn(HONEST[2:], facts.decode())
+        self.assertEqual(self.changed(self.other), [])
+        state = self.call("/api/state")[1]
+        kinds = {order["job_id"]: order["kind"] for order in state["orders"] if order.get("job_id")}
+        self.assertEqual((kinds.get(self.job), kinds.get(self.other)), ("Send", "Send"))
+        self.assertEqual(state["stats"]["to_send"], 2)
+
+    def test_a_fact_added_in_the_editor_checks_ready_drafts_again_quietly(self):
+        facts = self.facts.replace("- Hired 4 engineers; 2 promoted",
+                                   "- Hired 4 engineers; 2 promoted\n- Ran the bench's weekly review", 1)
+        self.assertNotEqual(facts, self.facts)
+        self.save_facts(facts)
+        self.assertEqual(self.status(self.other), "ready")
+        self.assertEqual(self.changed(self.other), [])
+        self.assertEqual(checks.sources_changed(CFG, self.result(self.other)["checked_sources"]), [])
+
+    def test_an_addition_that_changes_a_verdict_takes_the_draft_out_of_ready(self):
+        # An added line can change a verdict too: a contact line that comes before the one the draft has. The full
+        # assay runs, so the draft is blocked for it rather than left ready on its old pass.
+        facts = self.facts.replace("## Contact\n", "## Contact\n@ Chicago, IL · (555) 010-9999 · alex@example.com\n", 1)
+        self.assertNotEqual(facts, self.facts)
+        before = (WORKSPACE / "profile" / "facts.md").read_bytes()
+        (WORKSPACE / "profile" / "facts.md").write_bytes(facts.encode())
+        self.assertEqual(pipeline.recheck_after_facts(self.conn, CFG, before), {"checked": 1, "dropped": [self.other]})
+        self.assertEqual(self.status(self.other), "needs_fix")
+        self.assertFalse(self.result(self.other)["ok"])
+
+    def test_an_edit_or_a_removal_in_facts_md_still_marks_ready_drafts_changed(self):
+        edited = self.facts.replace("- Hired 4 engineers; 2 promoted", "- Hired 5 engineers; 2 promoted", 1)
+        removed = edited.replace("- Hired 5 engineers; 2 promoted\n", "", 1)
+        for name, text in (("edited", edited), ("removed", removed)):
+            with self.subTest(name):
+                self.assertNotEqual(text, profile.read("facts").replace("\r\n", "\n"))
+                passed = self.result(self.other)
+                self.save_facts(text)
+                self.assertEqual(self.result(self.other), passed)
+                self.assertEqual(self.changed(self.other), [checks.FACTS_FILE])
+                # Checked again, it passes against the fact bank as it is now, for the next change.
+                self.assertTrue(pipeline.finish_job(self.conn, CFG, self.other)["ok"])
+                self.conn.commit()
+
+    def test_a_draft_whose_pass_was_already_out_of_date_isnt_passed_quietly(self):
+        # Its own file changed since it passed: confirming a line elsewhere doesn't check it again for you.
+        with open(self.other_folder / "resume.md", "a", encoding="utf-8") as handle:
+            handle.write("\n- Shipped 99 boards.\n")
+        passed = self.result(self.other)
+        data = self.confirm_line()
+        self.assertEqual(data["rechecked"], {"checked": 0, "dropped": []})
+        self.assertEqual(self.result(self.other), passed)
+        self.assertEqual(self.changed(self.other), ["resume.md", checks.FACTS_FILE])
+
+    def test_a_draft_passed_against_an_older_fact_bank_stays_marked(self):
+        # facts.md was edited by hand after it passed, so its pass already didn't vouch for it. A confirmation after
+        # that is an addition to a fact bank it was never checked against, and it stays marked.
+        facts = WORKSPACE / "profile" / "facts.md"
+        self.facts = self.facts.replace("- Hired 4 engineers; 2 promoted", "- Hired 5 engineers; 2 promoted", 1)
+        facts.write_bytes(self.facts.encode())
+        passed = self.result(self.other)
+        self.confirm_line()
+        self.assertEqual(self.result(self.other), passed)
+        self.assertEqual(self.changed(self.other), [checks.FACTS_FILE])
 
 
 if __name__ == "__main__":
