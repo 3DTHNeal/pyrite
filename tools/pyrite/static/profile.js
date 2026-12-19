@@ -1011,7 +1011,8 @@ let profileJustImported = null; // { file, text } of the resume just saved, unti
 
 function profileImportedOffer(step) {
   const done = profileJustImported;
-  if (!done || !profileData.editable || (step && step.id === "import_facts")) return null;
+  // On the hub, and the sections the import is offered on or leads to: elsewhere it would follow you round the tab.
+  if (!done || !profileData.editable || (step && !["history", "masters", "achievements"].includes(step.id))) return null;
   const go = (at, text) => {
     profileJustImported = null;
     if (text) (profileFactMemos.import_facts ||= { kept: {}, answers: {} }).pasted = text;

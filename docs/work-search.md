@@ -75,7 +75,7 @@ Two to-do items keep a short week from slipping by:
 .venv/Scripts/python.exe tools/pyrite.py worksearch
 ```
 
-lists the rule and the last four weeks, with each activity and its number. `--weeks 8` lists more.
+lists the rule and the last four weeks, with each activity and its number, then any job in Interviewing with no round, whose interview isn't counted until its day is. `--weeks 8` lists more.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py worksearch log --kind job_fair --employer "County job fair" --how "In person"

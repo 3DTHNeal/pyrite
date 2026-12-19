@@ -56,6 +56,12 @@ NEXT_STEPS = {
     "Tyrell Systems": ("Phone screen with the recruiter", 4),
     "Wonka Industries": ("Answer the offer", 6),
 }
+# Interview rounds already held, as (kind, who it was with, days ago, time), after the job moved to Interviewing and
+# before any offer. The work search record counts an interview on its round's day, so these are the demo's interviews.
+ROUNDS = {
+    "Contoso Machines": [("phone_screen", "the recruiter", 6, "10:00")],
+    "Wonka Industries": [("technical", "the controls team", 9, "14:00"), ("onsite", "the plant manager", 7, "09:30")],
+}
 # What an offer came with, as written on the Offer page, with its dates as days from today. Its answer-by date is the
 # day of its next step above, as saving the terms would set it.
 OFFER_TERMS: dict[str, dict[str, Any]] = {
@@ -123,7 +129,7 @@ LEFT_OUT = {
     "workday:contoso": {"title": 146, "location": 46, "score": 3},
 }
 # Work search done outside Pyrite, as (days ago, kind, employer or event, position, how, contact, result, note), so the
-# Work search tab has weeks to count. Applications and interviews on the jobs above count by themselves.
+# Work search tab has weeks to count. Applications and interview rounds on the jobs above count by themselves.
 WORK_SEARCH = [
     (1, "job_fair", "County tech job fair", "", "In person", "Exhibition hall", "Talked to 4 employers", ""),
     (3, "contact", "Wayne Aerospace", "Senior Embedded Software Engineer", "Phone", "Front desk, (555) 010-0188", "Sent to the hiring manager", ""),
@@ -144,8 +150,8 @@ def _stamp(days_ago: float) -> str:
 
 
 def _clear(conn) -> None:
-    for table in ("events", "reply_mail", "listings", "claude_runs", "tasks", "jobs", "rejected", "source_status", "runs", "briefings",
-                  "work_search"):
+    for table in ("events", "reply_mail", "listings", "claude_runs", "tasks", "rounds", "people", "jobs", "rejected", "source_status",
+                  "runs", "briefings", "work_search", "work_search_off"):
         conn.execute(f"DELETE FROM {table}")
 
 
@@ -219,6 +225,11 @@ def load(conn, cfg: dict[str, Any]) -> str:
     for company, (text, days) in NEXT_STEPS.items():
         due = (datetime.now().astimezone() + timedelta(days=days)).date().isoformat()
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (text, due, ids[company]))
+    for company, held in ROUNDS.items():
+        for kind, with_whom, days, clock in held:
+            day = (datetime.now().astimezone() - timedelta(days=days)).date().isoformat()
+            conn.execute("INSERT INTO rounds (job_id, at, kind, with_whom, notes, created_at) VALUES (?, ?, ?, ?, '', ?)",
+                         (ids[company], f"{day}T{clock}", kind, with_whom, _stamp(days)))
     for company, terms in OFFER_TERMS.items():
         dates = {key: (datetime.now().astimezone() + timedelta(days=terms[key])).date().isoformat() for key in ("start", "answer_by")}
         conn.execute("UPDATE jobs SET offer_terms = ? WHERE id = ?", (json.dumps({**terms, **dates}), ids[company]))
