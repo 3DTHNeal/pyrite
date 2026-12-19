@@ -304,7 +304,7 @@ class Dashboard(Base):
     def test_a_posting_you_add_under_a_title_no_track_has_is_scored_on_the_rest(self):
         score, track, kind, reasons = self.added("Senior Test Technician", "Madison, WI")
         self.assertEqual((track, kind, reasons[:3]), ("Added by you", "local", ["no track for this title +0", "seniority +5", "local +15"]))
-        self.assertTrue(reasons[3].startswith("skills +"))
+        self.assertTrue(reasons[3].startswith("asks for what you listed +"))
         self.assertGreater(score, 20)
         self.assertEqual(scoring.evaluate("Senior Test Technician", "Madison, WI", "", "Firmware.", CFG).reason, "title")
 

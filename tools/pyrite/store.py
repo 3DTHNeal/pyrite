@@ -1147,6 +1147,10 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):
         data[key] = json.loads(data.get(key) or "[]")
+    if data["score_reasons"]:
+        from . import score  # Here, since score's own imports read this module.
+
+        data["score_reasons"] = [score.said_now(reason) if isinstance(reason, str) else reason for reason in data["score_reasons"]]
     data["check_result"] = json.loads(data["check_result"]) if data.get("check_result") else None
     if "offer_terms" in data:
         try:

@@ -213,14 +213,18 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
         score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
         if score_a >= score_b:
             return said
-        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them.
-        here, there = ("here", f"at {name(behind)}") if first else (f"at {name(ahead)}", "here")
+        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them. Said on the draft
+        # behind, the one ahead is the sentence's subject, so its own points need no "at" (#561).
+        here, there = ("here", f"at {name(behind)}") if first else ("", "here")
         # Only the points they don't share: one both drafts have decides nothing between them.
-        points = ([f"{reason} {here}" for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
+        points = ([f"{reason} {here}".rstrip() for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
                   + [f"{reason} {there}" for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
-        whose = "This one's" if first else "Its"
-        decides = f"what decides it is {_joined(points)}" if points else "its priority points decide it"
-        return f"{said} {whose} Score is lower, {score_a} to {score_b}, and {decides}."
+        if first:
+            decides = f"what decides it is {_joined(points)}" if points else "its priority points decide it"
+            return f"{said} This one's Score is lower, {score_a} to {score_b}, and {decides}."
+        # Named, not "Its", which read as this job's own Score (#561), and never made possessive.
+        puts = f"{_joined(points)} {'puts' if len(points) == 1 else 'put'}" if points else "its priority points put"
+        return f"{said} {name(ahead)} has the lower Score, {score_a} to this one's {score_b}, but {puts} it ahead."
     score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
     if score_a != score_b:
         return f"{lead}: same fit and priority, and {own} has a higher Score, {score_a} to {score_b}."

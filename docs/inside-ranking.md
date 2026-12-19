@@ -55,7 +55,7 @@ Both get the location kind `elsewhere`, the flag **Outside your area** and no po
 | Skills | each `keywords` pattern found in the title or description adds its weight once, up to `KEYWORD_CAP`, 40 |
 | Flags | each `flags` pattern found takes off its penalty and adds its label |
 
-The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `skills +40: embedded, firmware, c++`, which the job panel's Overview shows under **Why it ranks here**, on its **Score** line. The skills reason names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot.
+The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `asks for what you listed +40: embedded, firmware, c++`, which the job panel's Overview shows under **Why it ranks here**, on its **Score** line. That one is the posting asking for keywords you listed, not skills on your record, which is Fit's business, so it doesn't say skills; a reason stored as `skills +40: ...` by an older version is shown in these words (`score.said_now()`). It names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot.
 
 The code doesn't explain the particular numbers, but it guards against a limit nothing can reach: `reach()` works out the least and most a matching posting can score, and `pyrite doctor` holds that against `min_score` and `tailor_min_score`. That came from blank workspaces, which have no skill points, where the example's limits of 40 and 55 dropped a remote posting with exactly the title asked for. And since one bad pattern in `search.toml` would fail every posting, which looks like every board failing, `check_patterns()` stops a pan or rescore before it reads anything and names the setting.
 
@@ -158,7 +158,7 @@ One fictional posting, scored with the example workspace's `search.toml` on Dece
 Embedded, controls and simulation title +25
 seniority +5
 local +15
-skills +40: embedded, firmware, simulation, pid, c++, python, robot, motion control
+asks for what you listed +40: embedded, firmware, simulation, pid, c++, python, robot, motion control
 = 85
 ```
 
