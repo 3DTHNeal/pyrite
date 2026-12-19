@@ -15,6 +15,9 @@ from pyrite import pipeline, server, store
 
 assert support  # imported first, for the throwaway workspace
 
+# The line the example's facts hold only as "Firmware lead" on launches.
+TITLED = "- Firmware lead on 3 robot launches."
+
 
 class Browser(Base):
     """Jobs with drafts in the suite's workspace, and the dashboard drawn in Chromium. Skips without Playwright."""
@@ -100,3 +103,34 @@ class LetterOnABlockedResume(Browser):
         self.assertIn("doesn't count against the daily run's tries", dialogs[0])
         self.assertTrue(dialogs[1].startswith("Have Claude rewrite this resume"), dialogs[1])
         self.assertEqual(primary, "Refresh resume")
+
+
+class TitleConfirm(Browser):
+    """Confirming a line that gives a title names the title and the record's titles, and saying it as the work, in the
+    editor, is offered before it (#580). The choice stays yours."""
+
+    def test_the_question_names_the_title_and_the_records_titles(self):
+        job = self.job("Kestrel Controls", RESUME.replace("- Software lead on 3 robot launches.", TITLED, 1))
+        self.assertEqual(store.get_job(self.conn, job)["status"], "needs_fix")
+
+        def look(page, dialogs):
+            self.drawer(page, job)
+            item = page.locator("#drawer .confirm-list li").first
+            note = item.locator(".confirm-as-work").inner_text()
+            buttons = item.locator(".row button").all_inner_texts()
+            item.locator("button:text-is('This line is honest')").click()
+            item.locator("button:text-is('Edit the draft')").click()
+            page.wait_for_selector("#drawer textarea.draft-edit")
+            focused = page.evaluate("document.activeElement.classList.contains('draft-edit')")
+            return note, buttons, dialogs, focused
+        note, buttons, dialogs, focused = self.page(look)
+        self.assertEqual(note, "This line calls you a Firmware lead, a title your record doesn't hold. If you didn't hold "
+                               "it, say it as the work you did, as in “Firmware work on 3 robot launches”.")
+        self.assertEqual(buttons, ["Edit the draft", "This line is honest"])
+        self.assertTrue(dialogs[0].startswith(
+            "This line calls you a Firmware lead. Your record's titles are Principal Firmware Engineer, Firmware "
+            "Engineering Manager, Senior Firmware Engineer and Embedded Software Engineer. Confirm only if you held this "
+            "title.\n\nConfirm this line of resume.md as honest, exactly as written?"), dialogs[0])
+        self.assertTrue(focused)
+        # Cancelled, so nothing was confirmed.
+        self.assertEqual(store.get_job(self.conn, job)["status"], "needs_fix")

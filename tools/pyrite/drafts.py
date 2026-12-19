@@ -249,7 +249,9 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                job["company"], job["title"], posting, job["source_key"], job["source_id"],
                                frozenset(confirmed))
-    return {kind: found[name] for kind, name in FILES.items() if name in found}
+    # Each line with the titles it gives that the record doesn't hold, so confirming it names them (#580).
+    return {kind: [{**entry, "titles": checks.titles_claimed(entry["errors"])} for entry in found[name]]
+            for kind, name in FILES.items() if name in found}
 
 
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:

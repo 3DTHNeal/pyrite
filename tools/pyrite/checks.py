@@ -8,6 +8,7 @@ The checks that know nothing about resumes are in the `assay` package beside thi
 particular to Pyrite: the workspace's files and [guard] rules, a resume's name line, contact line and roles, a letter's
 date and requisition number, page limits, and which drafter built a document.
 """
+import ast
 import bisect
 import functools
 import itertools
@@ -4763,6 +4764,27 @@ def _title_message(label: str, phrase: str, several: bool, hint: str, denied: bo
                 f"such as Deputy, Assistant, Vice, Acting or Intern, so write {record!r}{hint}. {whose}")
     held = "" if several else f" If you held it, your fact bank has to say so, as in Served as {phrase}."
     return f"{found} Use a title from your role headings, or one with words left out{hint}. {whose}{held}"
+
+
+# The title a finding says a line gives and the record doesn't hold, as _title_message and experience_title_errors quote
+# it: by repr(), so in single quotes, or double ones around a title with an apostrophe.
+_NOT_HELD_TITLE = re.compile(r"gives a title your record doesn't hold(?: as experience you have)?: "
+                             r"('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
+
+
+def titles_claimed(findings: list[str]) -> list[str]:
+    """The titles these findings say a line gives that the record doesn't hold, once each, in order: what confirming the
+    line would let it claim, for the question to name (#580)."""
+    found: list[str] = []
+    for finding in findings:
+        for match in _NOT_HELD_TITLE.finditer(finding):
+            try:
+                title = ast.literal_eval(match.group(1))
+            except (ValueError, SyntaxError):
+                continue
+            if isinstance(title, str) and title not in found:
+                found.append(title)
+    return found
 
 
 def _unsure_message(label: str, phrase: str, sentence: str, denied: bool = False) -> str:

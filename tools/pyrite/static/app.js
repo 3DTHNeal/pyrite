@@ -3700,6 +3700,45 @@ const confirmedOthers = new Map();
 // are counted in one note.
 // Confirming asks for a code, as approving a term does, so nothing but you at this computer can add one.
 let confirmLineIds = 0;
+
+// "a Controls Engineer", "an Engineering Lead".
+const withArticle = (title) => `${/^[aeiou]/i.test(title) ? "an" : "a"} ${title}`;
+
+// What a line blocked for a title calls you, and the titles your record holds, said before the question of whether to
+// confirm it (#580). "" for a line that gives no title.
+function titleQuestion(titles, record) {
+  if (!titles.length) return "";
+  const held = record.length ? `Your record's ${record.length === 1 ? "title is" : "titles are"} ${listed(record)}.`
+    : "Your record holds no job titles.";
+  return `This line calls you ${listed(titles.map(withArticle))}. ${held} Confirm only if you held ${titles.length === 1 ? "this title" : "these titles"}.\n\n`;
+}
+
+// Words that rank a title rather than say its field, left out when a title is said as the work.
+const TITLE_RANKS = /^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff|chief|head|deputy|assistant|associate|acting|interim)$/i;
+
+// A line that gives a title, written as the work instead: "Controls Engineer for 3 drive families" as "Controls work
+// for 3 drive families". Only where the line opens with the title and the title names a field; otherwise "".
+function asWorkLine(line, title) {
+  const text = line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "");
+  if (!text.toLowerCase().startsWith(title.toLowerCase())) return "";
+  const field = title.split(/\s+/).slice(0, -1).filter((word) => !TITLE_RANKS.test(word));
+  if (!field.length) return "";
+  return `${field.join(" ")} work${text.slice(title.length)}`.replace(/[.!?]+$/, "");
+}
+
+// The way past a title block that isn't confirming it: a note on saying it as the work, and Edit the draft before This
+// line is honest, so it's offered first (#580).
+function asWorkBlock(job, entry) {
+  const title = entry.titles[0];
+  const example = asWorkLine(entry.stored, title);
+  const note = h("p", { class: "confirm-as-work" }, `This line calls you ${withArticle(title)}, a title your record doesn't hold. `
+    + `If you didn't hold it, say it as the work you did${example ? `, as in “${example}”` : ", not as the title"}.`);
+  const edit = job.can_edit && !inDemo() ? h("button", { class: "btn", type: "button",
+    title: "Change the line yourself. Saving checks it again, and keeps the file from before.",
+    onclick: () => openEditor(job, true) }, "Edit the draft") : null;
+  return { note, edit };
+}
+
 function confirmLinesBlock(job) {
   // Passed, or moved on: the passed verdict says what the confirmation did while this page is open, and the note has
   // done its job.
@@ -3755,7 +3794,10 @@ function confirmLinesBlock(job) {
     const button = h("button", { class: "btn", type: "button", disabled: inDemo(), title: demoTitle(),
       "aria-label": `This line is honest: ${where}`, "aria-describedby": id, "data-line": `${entry.kind}:${entry.line}`, onclick: async () => {
       error.textContent = "";
-      const question = `Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title and role checks. Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
+      // A line that gives a title the record doesn't hold says which, and the record's, where the question is read
+      // aloud, not only in the box above it (#580). Confirming stays your choice.
+      const titled = titleQuestion(entry.titles || [], job.record_titles || []);
+      const question = `${titled}Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title and role checks. Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
       if (!window.confirm(question)) {
         button.focus();
         return;
@@ -3795,7 +3837,10 @@ function confirmLinesBlock(job) {
         li.append(prompt);
       }
     } }, "This line is honest");
-    li.append(h("span", { class: "muted" }, where), quote, h("div", { class: "row" }, button), error, ...still, findings);
+    // The other honest way first, for a line that gives a title: say it as the work, in the editor (#580).
+    const asWork = (entry.titles || []).length ? asWorkBlock(job, entry) : null;
+    li.append(h("span", { class: "muted" }, where), quote, asWork ? asWork.note : null,
+      h("div", { class: "row" }, asWork ? asWork.edit : null, button), error, ...still, findings);
     return li;
   };
   // The lines past the first ten offered are said once for them all, not each with its own copy of the reason (#472).

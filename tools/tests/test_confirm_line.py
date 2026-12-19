@@ -611,6 +611,23 @@ class Action(Dashboard):
         self.conn.commit()
         self.assertEqual(self.call(f"/api/job/{self.job}")[1]["confirmable"], {})
 
+    def test_a_line_blocked_for_a_title_names_the_title_and_the_records_titles(self):
+        """So the question can say what is being confirmed (#580): the title the line gives, and the titles the record
+        holds. Nothing about the choice or the checks changes."""
+        status, job = self.call(f"/api/job/{self.job}")
+        self.assertEqual(status, 200)
+        self.assertEqual(job["confirmable"]["resume"][0]["titles"], ["Firmware lead"])
+        self.assertEqual(job["record_titles"], ["Principal Firmware Engineer", "Firmware Engineering Manager",
+                                                "Senior Firmware Engineer", "Embedded Software Engineer"])
+
+    def test_the_titles_a_finding_names_are_read_back_as_written(self):
+        said = ["Resume gives a title your record doesn't hold: 'Controls Engineer'. Use a title from your role headings.",
+                "Resume gives a title your record doesn't hold: \"Director's Deputy\", where it says 'the Director's Deputy'.",
+                "Resume gives a title your record doesn't hold as experience you have: 'VP of Engineering'. Say it plainly.",
+                "Resume gives a title your record doesn't hold: 'Controls Engineer'. Again.",
+                "Resume names terms not in your approved sources: Award."]
+        self.assertEqual(checks.titles_claimed(said), ["Controls Engineer", "Director's Deputy", "VP of Engineering"])
+
     def test_confirming_waits_for_the_code_then_writes_the_line_and_logs_it(self):
         status, data = self.call("/api/facts/confirm-line", self.body())
         self.assertEqual(status, 428)
