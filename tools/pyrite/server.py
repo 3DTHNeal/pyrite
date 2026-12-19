@@ -80,7 +80,7 @@ from . import (
 )
 from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
-from .pipeline import build_trouble, changed_since_check, finish_job, send_order, tailor_line
+from .pipeline import build_trouble, changed_since_check, finish_job, send_order, tailor_line, worth_judging
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
     ACTIVE,
@@ -93,6 +93,7 @@ from .store import (
     TODO_CLOSING,
     TODO_DUE,
     TODO_FIX,
+    TODO_JUDGE,
     TODO_LATER,
     TODO_SEND,
     TODO_SETUP,
@@ -547,6 +548,7 @@ INBOX_CAUSES = {
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
     "New listing": "Posted in the last few days and never reposted, best first.",
     "Runs back on": "A pause you set in Settings has run out.",
+    "Judge": "Postings no Claude run has judged yet.",
 }
 
 
@@ -625,6 +627,31 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
              "detail": "Try a title under Roles you want, and Test a location under Where you'll work, each say why a "
                        "posting would be kept or left out.",
              "tab": "profile/where" if most == "location" else "profile/roles"}]
+
+
+def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
+                 why: str | None) -> list[dict[str, Any]]:
+    """One to-do item for the postings a Claude run would judge, while none is going or waiting its turn (#527), so the
+    morning's first step isn't only inside the status line. It opens Prospects, and its Run Claude now presses the status
+    line's, which asks first. Where Claude can't run yet, `why` says why, and the item says it after what setup still
+    needs, with no button."""
+    if (runs.get(tasks.CLAUDE) or {}).get("state") == "running" or tasks.CLAUDE in waiting:
+        return []
+    count = sum(map(worth_judging, jobs))
+    if not count:
+        return []
+    per_run = cfg["run"]["triage_per_day"]
+    them = "them" if count <= per_run else f"the best {per_run} of them"
+    does = f"Run Claude now judges {them} and writes drafts for the best."
+    if IS_EXAMPLE:
+        detail = f"In your own workspace, {does} The demo doesn't run Claude."
+    elif why:
+        detail = f"{does} It can't start yet: {why}"
+    else:
+        detail = f"{does} It can take a while and uses your Claude plan. Each draft still has to pass the assay."
+    plural = "posting" if count == 1 else "postings"
+    return [{"rank": TODO_SETUP if why and not IS_EXAMPLE else TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar",
+             "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
 
 
 def _run_settings(cfg) -> dict[str, Any]:
@@ -765,7 +792,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
         last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out)}
     # Most urgent first, by each item's tier (#534). The sort keeps the order within a tier, so setup's own items stay
     # in the order doctor gives them, and the drafts to send in the order to send them.
+    runs, waiting = tasks.latest(conn), tasks.waiting(conn)
+    not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
     orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
+                    + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE))
                     + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                               bool(cfg.get("dashboard", {}).get("reach_out", True)))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn),
@@ -796,12 +826,12 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # This week's work search against the rule, for the rail. None until a rule and a claim_start are set.
         "work_search": worksearch.this_week(conn, cfg),
         "usage": claude_code.usage(conn),
-        "tasks": tasks.latest(conn),
+        "tasks": runs,
         # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
-        "waiting": tasks.waiting(conn),
+        "waiting": waiting,
         # Runs this workspace can't start at all yet, with why, so their buttons say so instead of being pressed.
         # The AI usage review says its own on its Profile section, since what it waits for is evidence, not setup.
-        "not_ready": {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))},
+        "not_ready": not_ready,
         "demo": IS_EXAMPLE,
         # Whether Settings › Daily run has the scheduled runs paused, and till when (interviews.py).
         "paused": interviews.paused(conn),

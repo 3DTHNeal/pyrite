@@ -18,7 +18,7 @@ On each row, **Tailor** asks for a resume for it, ahead of anything else, and **
 
 ## Run Claude now
 
-The morning run judges new prospects and writes drafts for the best of them, once [the schedule](schedule.md#the-schedule) is set. To see one now, open the status line and press **Run Claude now**. It judges the postings you haven't, then tailors a resume, and a cover letter unless you've turned them off, for the jobs you picked with **Tailor** first and then the best scoring. Each draft goes through the assay before it's kept. A run takes a few minutes for each draft, and uses your Claude plan.
+The morning run judges new prospects and writes drafts for the best of them, once [the schedule](schedule.md#the-schedule) is set. To see one now, press **Run Claude now** beside **Judge** on To do, which counts the postings waiting to be judged, or in the status line. It judges the postings you haven't, then tailors a resume, and a cover letter unless you've turned them off, for the jobs you picked with **Tailor** first and then the best scoring. Each draft goes through the assay before it's kept. A run takes a few minutes for each draft, and uses your Claude plan.
 
 A job you haven't picked needs to score at least the bar for drafts before a run writes it by itself. **Being tailored**, under Pipeline, says which jobs are in line, and why any is left out, such as a score under that bar. **Skills you'd like to use**, in Roles you want, raises the score of the jobs that name them.
 

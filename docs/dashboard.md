@@ -73,7 +73,7 @@ The page follows your system's light or dark setting.
 Two buttons, under the status line at the top, start a run without waiting for the schedule:
 
 - **Check boards now** reads the job boards and checks mail, as the morning sweep does. It uses no AI. [Scheduling and Claude runs](schedule.md) sets both up to run by themselves.
-- **Run Claude now** judges the new postings and tailors the best, as the daily run does. It uses your Claude plan, so it asks first.
+- **Run Claude now** judges the new postings and tailors the best, as the daily run does. It uses your Claude plan, so it asks first. While postings wait to be judged, the **Judge** item on To do has the same button.
 
 A third, **Tailor these now**, sits in the **Being tailored** column of the Pipeline board and at the top of that stage's page. It has Claude write every draft in the daily run's line, stretch jobs included, without judging new postings and without the daily run's limit, and its result shows under the status line at the top. It uses your Claude plan, so it asks first. Like the daily run, it leaves alone a posting whose deadline has passed or that scores under `tailor_min_score`, unless you picked it, and a draft that has used up its fix attempts; **Tailor this one first** on that job gives it another go.
 
@@ -81,7 +81,7 @@ Each runs in the background, shows its progress in the status line while the cry
 
 ## The to-do list
 
-**To do** lists what needs you, most urgent first, and each item opens its job. What can't wait leads: a possible scam or reply, an interview's or offer's next step, and anything closing within two days. Then come the drafts to send, the morning's main action, then what setup still needs, then what's due, such as a follow-up, then what needs fixing or a decision, and last what can wait, in the order of the table below. The key numbers beside its name each have a tooltip: **ready to send** counts only drafts whose posting is still up, and its tooltip says how many to check again and how many more came down. The Pipeline board still has every job at its stage.
+**To do** lists what needs you, most urgent first, and each item opens its job. What can't wait leads: a possible scam or reply, an interview's or offer's next step, and anything closing within two days. Then come the drafts to send, the morning's main action, then the postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then what needs fixing or a decision, and last what can wait, in the order of the table below. The key numbers beside its name each have a tooltip: **ready to send** counts only drafts whose posting is still up, and its tooltip says how many to check again and how many more came down. The Pipeline board still has every job at its stage.
 
 | Item | When it shows |
 |---|---|
@@ -90,6 +90,7 @@ Each runs in the background, shows its progress in the status line while the cry
 | **Act now** | You're interviewing or have an offer, and the date on its **Next step** has come |
 | **Send** | A draft passed the assay and its posting is still up. The first five in the order to send them: those closing within `decide_days` first, soonest first, then strong fits before good and stretch, then by Priority. The first is tagged **Send first**, the draft the field report names |
 | **Check again** | A ready draft's files changed after the assay passed it ([The assay](assay.md)) |
+| **Judge** | Prospects has postings a Claude run would judge, as one item counting them, and no run is going or waiting its turn. It opens Prospects, and **Run Claude now** beside it starts a run as the status line's button does, asking first, since it uses your Claude plan. Where Claude can't run yet, it says why after **Finish setup**, with no button. The demo has no button either |
 | **Finish setup** | Something in your workspace is still the example's or blank, the same findings as `pyrite doctor`. Or the boards list postings and your search has never kept one, with why they're left out |
 | **Wrap up** | You took an offer, and applications are still in play or drafts haven't been sent. It opens the Offer page ([When an offer comes](applying.md#when-an-offer-comes)) |
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`) |

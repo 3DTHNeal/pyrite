@@ -181,7 +181,8 @@ class Dashboard(Base):
 
     def test_a_search_that_has_kept_nothing_says_so_first_on_the_to_do_list(self):
         def first(state):
-            return next(iter(state["orders"]), {})
+            # First of what setup needs. A posting added by hand waits to be judged, which comes before setup (#527).
+            return next((order for order in state["orders"] if order["kind"] != "Judge"), {})
         told = first(self.checked({"location": 15, "title": 220}))
         self.assertEqual((told["kind"], told["rank"], told["tab"]), ("Finish setup", store.TODO_SETUP, "profile/roles"))
         self.assertEqual(told["text"], "Your search keeps none of the 240 postings the boards list. It leaves out 220 by title "

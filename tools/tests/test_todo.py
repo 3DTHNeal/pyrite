@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import daily, doctor, pipeline, server, store
+from pyrite import daily, doctor, pipeline, server, store, tasks
 
 
 def spelled(day: date) -> str:
@@ -153,6 +153,88 @@ class GroupOrder(Base):
         # Other groups keep the page's own limit.
         self.assertIsNone(next(g for g in server.build_state(self.conn, CFG)["inbox"] if g["kind"] == "Finish setup")["open_up_to"])
         self.assertTrue("group.open_up_to" in (server.STATIC / "app.js").read_text(encoding="utf-8"))
+
+
+class NotJudgedYet(Base):
+    """#527: postings waiting to be judged are on To do, with Run Claude now beside them and what it costs, rather than
+    only inside the status line. The button only starts what you ask for, and asks first, as the status line's does."""
+
+    def setUp(self):
+        super().setUp()
+        todos = [{"what": "profile/run-notes.md is still the fictional example's.", "fix": "Replace it."}]
+        for patcher in (mock.patch.object(doctor, "workspace_todos", return_value=todos),
+                        mock.patch.object(tasks, "not_ready", return_value=None),
+                        mock.patch.object(tasks, "latest", return_value={}),
+                        mock.patch.object(tasks, "waiting", return_value={})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for n in range(3):
+            self.add(source_id=f"p{n}", company=f"Posting{n}", description="Firmware for motor drives.")
+
+    def item(self):
+        state = server.build_state(self.conn, CFG)
+        found = [o for o in state["orders"] if o["kind"] == "Judge"]
+        self.assertLessEqual(len(found), 1)
+        return (found or [None])[0], state
+
+    def test_postings_waiting_are_counted_with_the_button_and_its_cost(self):
+        item, state = self.item()
+        self.assertEqual((item["text"], item["action"], item["tab"], item["rank"]),
+                         ("3 postings not judged yet", "run-claude", "radar", store.TODO_JUDGE))
+        self.assertIn("Run Claude now judges them", item["detail"])
+        self.assertIn("uses your Claude plan", item["detail"])
+        self.assertIn("still has to pass the assay", item["detail"])
+        # Above what setup still needs, since judging is what the morning is waiting on.
+        kinds = [g["kind"] for g in state["inbox"]]
+        self.assertLess(kinds.index("Judge"), kinds.index("Finish setup"))
+
+    def test_more_than_a_run_takes_says_how_many_it_judges(self):
+        item, _ = self.item()
+        with mock.patch.dict(CFG["run"], {"triage_per_day": 2}):
+            item, _ = self.item()
+        self.assertIn("judges the best 2 of them", item["detail"])
+
+    def test_it_goes_while_a_run_is_going_or_waiting_its_turn(self):
+        with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "running"}}):
+            self.assertIsNone(self.item()[0])
+        with mock.patch.object(tasks, "waiting", return_value={"claude": {"since": store.now(), "detail": "Waiting."}}):
+            self.assertIsNone(self.item()[0])
+        # A finished or failed run leaves the item where it was.
+        with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed"}}):
+            self.assertIsNotNone(self.item()[0])
+
+    def test_it_goes_once_theyre_judged(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE source_id = 'p0'")
+        self.assertEqual(self.item()[0]["text"], "2 postings not judged yet")
+        self.conn.execute("UPDATE jobs SET status = 'passed' WHERE source_id != 'p0'")
+        self.assertIsNone(self.item()[0])
+
+    def test_one_the_run_wouldnt_judge_isnt_counted(self):
+        gone = date.today() - timedelta(days=3)
+        self.conn.execute("UPDATE jobs SET description = ? WHERE source_id = 'p0'", (f"Applications accepted until {spelled(gone)}.",))
+        self.assertEqual(self.item()[0]["text"], "2 postings not judged yet")
+        self.conn.execute("UPDATE jobs SET status = 'passed' WHERE source_id = 'p1'")
+        self.assertEqual(self.item()[0]["text"], "1 posting not judged yet")
+
+    def test_when_claude_cant_run_yet_it_says_why_with_no_button_after_setup(self):
+        why = "profile/facts.md is still blank, so Claude has nothing true to write from."
+        with mock.patch.object(tasks, "not_ready", return_value=why):
+            item, state = self.item()
+        self.assertIsNone(item.get("action"))
+        self.assertIn(why, item["detail"])
+        kinds = [g["kind"] for g in state["inbox"]]
+        self.assertLess(kinds.index("Finish setup"), kinds.index("Judge"))
+
+    def test_the_demo_has_no_button(self):
+        with mock.patch.object(server, "IS_EXAMPLE", True), mock.patch.object(tasks, "not_ready", return_value="The demo doesn't run Claude."):
+            item, _ = self.item()
+        self.assertIsNone(item.get("action"))
+        self.assertIn("The demo doesn't run Claude", item["detail"])
+        self.assertIn("In your own workspace, Run Claude now judges them", item["detail"])
+
+    def test_the_page_draws_the_button_only_outside_the_demo(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertTrue('o.action === "run-claude" && !state.demo' in script)
 
 
 if __name__ == "__main__":

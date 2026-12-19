@@ -56,6 +56,19 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
     return ranked
 
 
+def _current(job: dict[str, Any]) -> bool:
+    """Not past a firm deadline, which the sweep passes on, unless you picked it."""
+    return bool(job["priority"] or not job["deadline_expired"])
+
+
+def worth_judging(job: dict[str, Any]) -> bool:
+    """Whether a run would judge this prospect, ranked as queue() ranks it: one whose firm deadline has passed waits for
+    the sweep to pass on it, and one paying too little for the role to bother with, or with one of your dealbreakers,
+    isn't judged, unless you picked it. To do counts the same ones as waiting to be judged (#527)."""
+    return (job["status"] == "new" and not job["applied_at"] and _current(job)
+            and bool(job["priority"] or not job["pay_too_low"]) and not dealbreakers.holds(job))
+
+
 def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
     """What a run should work on, best first: the postings to judge and the drafts to write. With `stretch`, the drafts
     take in the stretch fits you haven't picked too, as Tailor these now does."""
@@ -63,15 +76,12 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
     last = discover.last_full_sweep(conn)
     ranked = _ranker(conn, cfg, last)
 
-    # Your own picks first, then any whose deadline leaves just enough time to tailor, then the best of the rest.
-    # One whose firm deadline has passed waits for the sweep to pass on it, and one paying too little for the role to
-    # bother with, or with one of your dealbreakers, isn't judged, unless you picked it. Never a job you've sent,
-    # whatever its status says: a run would rewrite the folder that's the record of it.
-    current = lambda job: job["priority"] or not job["deadline_expired"]
-    worth = lambda job: current(job) and (job["priority"] or not job["pay_too_low"]) and not dealbreakers.holds(job)
+    # Your own picks first, then any whose deadline leaves just enough time to tailor, then the best of the rest, of
+    # those worth_judging() keeps. Never a job you've sent, whatever its status says: a run would rewrite the folder
+    # that's the record of it.
     prospects = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL")))
-    triage = sorted(filter(worth, prospects), key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
-    held = [job["id"] for job in prospects if current(job) and dealbreakers.holds(job)]
+    triage = sorted(filter(worth_judging, prospects), key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
+    held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
     waiting = map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL"))
     line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch)
     # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.

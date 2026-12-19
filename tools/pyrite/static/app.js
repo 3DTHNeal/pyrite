@@ -593,6 +593,13 @@ async function gapSeen(id, button) {
   }
 }
 
+// A tab as the rail names it, from its address: "radar" is Prospects. One the rail doesn't list keeps its address.
+function railLabel(address) {
+  const base = String(address).split("/")[0];
+  const tab = tabs.find((t) => t.dataset.tab === base);
+  return tab ? tab.querySelector(".rail-label").textContent : `${base[0].toUpperCase()}${base.slice(1)}`;
+}
+
 // What the Send first tag on To do means, as pipeline.send_order puts them.
 const SEND_FIRST = "The one to send first of the drafts that can go: a deadline within days leads, then strong fits before good and stretch, then priority.";
 
@@ -654,7 +661,7 @@ function renderOrders() {
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
-        title: o.tab ? `Opens the ${o.tab[0].toUpperCase()}${o.tab.split("/")[0].slice(1)} tab` : null,
+        title: o.tab ? `Opens the ${railLabel(o.tab)} tab` : null,
         onclick: () => (o.job_id ? openJob(o.job_id, sluiceIds, true) : o.tab ? showTab(o.tab, true) : null) },
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
@@ -665,7 +672,8 @@ function renderOrders() {
       o.mail_text ? mailFold(o.mail_text) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       o.action === "gap_seen" && !state.demo ? h("button", { class: "btn dismiss", type: "button", title: "Keeps this draft as it is and takes it off the list.",
-        onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null);
+        onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
+      o.action === "run-claude" && !state.demo ? runClaudeHere() : null);
   };
   const items = groups.map((group, index) => {
     if (group.orders.length === 1) return item(group.orders[0], false);
@@ -689,6 +697,14 @@ function renderOrders() {
     : leftovers ? [...items, firstSteps(true)].filter(Boolean) : items);
 }
 
+// Run Claude now beside the postings waiting to be judged (#527). It presses the status line's own button, so it asks
+// first and says what it costs, as that one does, and isn't drawn while that one can't be pressed.
+function runClaudeHere() {
+  const button = $("run-claude");
+  return button && !button.disabled
+    ? h("button", { class: "btn dismiss", type: "button", title: button.title, onclick: () => button.click() }, RUNS.claude.idle) : null;
+}
+
 // To do with nothing on it, or nothing but setup's leftovers (`after`), in a search that hasn't got a job past
 // Prospects yet: what happens next, rather than "Nothing needs you", which reads as if nothing will.
 function firstSteps(after = false) {
@@ -699,6 +715,8 @@ function firstSteps(after = false) {
     return button && !button.disabled ? h("button", { class: "btn small", type: "button", onclick: () => button.click() }, label) : null;
   };
   const kept = state.jobs.filter((j) => j.status === "new").length;
+  // While a Claude run goes, To do has no Judge item and Run Claude now can't be pressed, so this says what's happening.
+  const judging = ((state.tasks || {}).claude || {}).state === "running";
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
@@ -706,6 +724,10 @@ function firstSteps(after = false) {
     ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards `
       + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
     press("run-sweep", "Check the boards now")]
+    : kept && judging
+      ? [`Prospects has ${plural(kept, "posting")}, and Claude is judging them now. Each draft it writes shows under Ready `
+        + "to send, and here when it needs you.",
+      h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects")]
     : kept
       ? [`Prospects has ${plural(kept, "posting")}. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
         + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
