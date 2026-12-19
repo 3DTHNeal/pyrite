@@ -202,7 +202,9 @@ def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch
         last = last_run(conn, key)
         head = f"{_range(low, high)}: {what}." if high else "Nothing is waiting, so it should make no Claude calls."
         stops, tail = _limit_said(room, which, high) if key in LIMITED else ("", ESTIMATE)
-        none = "No earlier Tailor these now to go by." if key == tasks.TAILOR else "No earlier run to go by."
+        # A run of one job's is one of many kinds, so "no earlier run" says of its own kind, not as if Pyrite never ran.
+        none = ("No earlier Tailor these now to go by." if key == tasks.TAILOR else "No earlier run to go by." if key == tasks.CLAUDE
+                else "No earlier run of this kind to go by.")
         lead = " ".join(part for part in (head, stops) if part)
         more = " ".join(part for part in (_history(last, none), week, tail) if part)
         found[key] = {"low": low, "high": high, "last": last, "lead": lead, "more": more, "said": f"{lead} {more}",

@@ -114,7 +114,8 @@ class OneJob(Spend):
         self.assertEqual((found["low"], found["high"]), (1, refresh.ATTEMPTS + 1))
         self.assertIn("About 1 to 4 Claude calls: a rewrite, up to two more if the assay blocks it, and one pass to clear "
                       "its warnings.", found["said"])
-        self.assertIn("No earlier run to go by.", found["said"])
+        # Of its own kind, so it doesn't read as if Pyrite had never run (round 4's QA, bug 9).
+        self.assertIn("No earlier run of this kind to go by.", found["said"])
         self.assertEqual(self.said("prep")["high"], prep.ATTEMPTS)
         self.assertTrue(self.said("outlook")["said"].startswith("About 1 Claude call: one, with web search."))
         # Beside a button that asks no question, the estimate fits on a line.
