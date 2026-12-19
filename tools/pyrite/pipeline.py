@@ -41,12 +41,9 @@ def file_prefix(cfg: dict[str, Any]) -> str:
     return "_".join(re.findall(r"[^\W_]+", cfg["candidate"]["name"])) or "Candidate"
 
 
-def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
-    """What a run should work on, best first: the postings to judge and the drafts to write. With `stretch`, the drafts
-    take in the stretch fits you haven't picked too, as Tailor these now does."""
-    run_cfg = cfg["run"]
+def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
+    """A job row as a run ranks it: its priority, deadline, signals and dealbreakers, as of today and the last pan."""
     today = date.today()
-    last = discover.last_full_sweep(conn)
     swept_at = last["started_at"] if last else None
     context = signals.context(conn, cfg, today)
 
@@ -56,6 +53,15 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
         job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
         return job
+    return ranked
+
+
+def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
+    """What a run should work on, best first: the postings to judge and the drafts to write. With `stretch`, the drafts
+    take in the stretch fits you haven't picked too, as Tailor these now does."""
+    run_cfg = cfg["run"]
+    last = discover.last_full_sweep(conn)
+    ranked = _ranker(conn, cfg, last)
 
     # Your own picks first, then any whose deadline leaves just enough time to tailor, then the best of the rest.
     # One whose firm deadline has passed waits for the sweep to pass on it, and one paying too little for the role to
@@ -115,6 +121,44 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
             line.append(job)
     line.sort(key=lambda j: (-j["priority"], not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
     return line, left
+
+
+# The fits a draft ready to send goes by, best first. One with no verdict, such as a draft tailored before any run
+# judged its posting, comes after them all.
+SEND_FIT_ORDER = {"strong": 0, "good": 1, "stretch": 2}
+
+
+def send_order(jobs) -> list[dict[str, Any]]:
+    """Drafts ready to send, in the order to send them, from jobs ranked as queue() ranks them (#526). Those closing
+    within `decide_days`, or whose floor date has just gone by, come first, the one closing soonest first among them, so
+    a deadline is never lost behind a better fit. Then strong fits before good before stretch, and the best priority
+    first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
+    its page list them in this order, so all of them name the same draft."""
+    def key(job: dict[str, Any]) -> tuple[bool, int, int, float]:
+        soon = bool(job.get("decide_soon"))
+        days = max(job.get("days_to_deadline") or 0, 0) if soon else 0
+        return (not soon, days, SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)), -(job.get("rank") or 0))
+    return sorted(jobs, key=key)
+
+
+def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) -> list[str]:
+    """Files that changed after the assay passed a draft you haven't sent, so the pass no longer covers them. The fact
+    bank and the [guard] rules count too: a pass against a fact since taken back says nothing now. Such a draft is one
+    to check again, not one to send."""
+    result = job["check_result"] or {}
+    checked = result.get("checked")
+    if job["status"] != "ready" or not checked or not job["app_folder"]:
+        return []
+    return checks.changed_since(root / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources"))
+
+
+def ready_to_send(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every draft that can go now, in send_order(): ready, never sent, its posting still up, and its pass still
+    covering its files. What the run wrote today and what earlier runs left waiting alike."""
+    ranked = _ranker(conn, cfg, discover.last_full_sweep(conn))
+    rows = conn.execute("SELECT * FROM jobs WHERE status = 'ready' AND applied_at IS NULL AND posting_closed_at IS NULL")
+    jobs = [ranked(row) for row in rows]
+    return send_order(job for job in jobs if not changed_since_check(job, cfg, store.ROOT))
 
 
 # A build that failed on a line of the draft itself, as the builder names one: a rewrite can fix that. Also one recorded

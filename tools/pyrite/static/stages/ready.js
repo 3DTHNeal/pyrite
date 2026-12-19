@@ -25,24 +25,18 @@ function readyGroups(jobs) {
   return { send: up.filter((job) => !changed(job)).sort(readyOrder), recheck: up.filter(changed).sort(readyOrder), down };
 }
 
-// Those inside decide_days or just past a floor date first, the one closing soonest first among them, so a deadline is
-// never lost behind a better-scored draft. The rest go by priority, as the to-do list's Send items do. A floor date
-// gone by counts as today: it may close any day, which is no later than a deadline of today.
-function readyOrder(a, b) {
-  if (Boolean(a.decide_soon) !== Boolean(b.decide_soon)) return a.decide_soon ? -1 : 1;
-  if (a.decide_soon) {
-    const days = Math.max(a.days_to_deadline, 0) - Math.max(b.days_to_deadline, 0);
-    if (days) return days;
-  }
-  return b.rank - a.rank;
-}
+// In the server's order to send them (pipeline.send_order), which the to-do list's Send items and the field report's
+// "send first" share: those inside decide_days or just past a floor date first, the one closing soonest first among
+// them, so a deadline is never lost behind a better fit. Then strong fits before good before stretch, then priority.
+const readyPlace = (job) => job.send_place || Number.MAX_SAFE_INTEGER;
+const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 
 // What the In line list says of its order. Only drafts closing within decide_days go by date, so it says so, rather
 // than promising every deadline in order. Without the state's settings yet, it says "soon".
 function readyLineNote() {
   const days = state && state.run ? state.run.decide_days : null;
   const within = Number.isFinite(days) ? `within ${days} ${days === 1 ? "day" : "days"}` : "soon";
-  return `Closing ${within} first, then by priority. Click one to put it on the desk.`;
+  return `Closing ${within} first, then strong fits before good and stretch, then by priority. Click one to put it on the desk.`;
 }
 
 // When a draft closes, as the reason it's sent first. A floor to come, such as a priority date, isn't when it closes.
@@ -284,7 +278,11 @@ function readyWhy(ctx, job, send) {
   }
   if (send.length === 1) return job.decide_soon ? `The only draft that can go now, and ${readyDue(job)}.` : "The only draft that can go now.";
   if (job.decide_soon) return `First because ${readyDue(job)}.`;
-  return "First on priority: none of the others closes soon.";
+  // Past the deadlines, the fit leads, then priority among drafts of the same fit. None of the others closes soon, or
+  // it would be first.
+  if (!job.fit) return "First on priority: none of the others closes soon.";
+  if (send.slice(1).some((other) => other.fit === job.fit)) return `First on priority of the ${job.fit} fits, and none of the others closes soon.`;
+  return `First as the best fit here, ${job.fit}, and none of the others closes soon.`;
 }
 
 // Checking again rebuilds the documents, which takes up to a minute each, so it goes one at a time and says how far

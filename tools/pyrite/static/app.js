@@ -593,6 +593,9 @@ async function gapSeen(id, button) {
   }
 }
 
+// What the Send first tag on To do means, as pipeline.send_order puts them.
+const SEND_FIRST = "The one to send first of the drafts that can go: a deadline within days leads, then strong fits before good and stretch, then priority.";
+
 // A group you fold or open stays that way in this browser. Storage can be switched off, so a failed read or write is
 // ignored and each group starts as it would.
 const INBOX_STORE = "pyrite.inbox-folds";
@@ -653,8 +656,10 @@ function renderOrders() {
         title: o.tab ? `Opens the ${o.tab[0].toUpperCase()}${o.tab.split("/")[0].slice(1)} tab` : null,
         onclick: () => (o.job_id ? openJob(o.job_id, sluiceIds, true) : o.tab ? showTab(o.tab, true) : null) },
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
-        // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text.
-        h("span", {}, h("span", { class: "what" }, o.text), why ? h("span", { class: "why" }, why) : null)),
+        // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
+        // send first says so, as the field report names it.
+        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", SEND_FIRST)] : null),
+          why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.mail_text ? mailFold(o.mail_text) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
@@ -931,9 +936,13 @@ function cardMeta(job) {
   return [...meta, ...(sent ? [] : freshnessPills(job, false))];
 }
 
-// Sent jobs wait oldest first, since those are the next to need a follow-up. Everything else keeps the server's order.
+// Sent jobs wait oldest first, since those are the next to need a follow-up. Ready drafts go in the order to send them,
+// the server's send_place, as To do's Send items and the field report's "send first" do, with any whose posting came
+// down after them. Everything else keeps the server's order.
+const sendPlace = (job) => job.send_place || Number.MAX_SAFE_INTEGER;
 const columnOrder = (col, jobs) => (col.statuses.includes("applied")
-  ? [...jobs].sort((a, b) => (a.applied_at || "").localeCompare(b.applied_at || "")) : jobs);
+  ? [...jobs].sort((a, b) => (a.applied_at || "").localeCompare(b.applied_at || ""))
+  : col.statuses.includes("ready") ? [...jobs].sort((a, b) => sendPlace(a) - sendPlace(b)) : jobs);
 
 function renderBoard() {
   const batchWhy = tailorWhy();

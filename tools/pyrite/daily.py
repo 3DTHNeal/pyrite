@@ -14,7 +14,7 @@ from typing import Any
 
 from . import aiusage, checks, claude_code, confirm, culture, discover, outcomes, signals, skillage
 from .claude_code import ClaudeFailed, find_claude
-from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue
+from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue, ready_to_send
 from .store import ROOT, get_job, log_event, now, shorten
 
 FITS = ("strong", "good", "stretch", "skip")
@@ -317,13 +317,15 @@ def first_failure(errors: list[str]) -> str:
     return f"The first failure: {errors[0]}" if errors else ""
 
 
-def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str], first_reason: str,
-             not_judged: int = 0, not_written: list[str] | None = None, errors: list[str] | None = None,
-             unsure: list[str] | None = None) -> str:
+def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str],
+             send_first: tuple[str, str, bool] | None, not_judged: int = 0, not_written: list[str] | None = None,
+             errors: list[str] | None = None, unsure: list[str] | None = None) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
-    `not_judged` is how many of the `unjudged` Claude failed on, and `not_written` the drafts it failed on, with
-    `errors` what it said each time. `unsure` are the ready drafts with a title warning to read before sending."""
+    `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
+    run wrote it), so it names the top of To do's Send list, or None when nothing can go (#526). `not_judged` is how
+    many of the `unjudged` Claude failed on, and `not_written` the drafts it failed on, with `errors` what it said each
+    time. `unsure` are the ready drafts with a title warning to read before sending."""
     parts = []
     total = sum(judged.values())
     if total:
@@ -334,9 +336,14 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     if unjudged:
         why = ", since Claude failed," if not_judged == unjudged else f" ({not_judged} since Claude failed)" if not_judged else ""
         parts.append(f"{_count(unjudged, 'posting')} couldn't be judged{why} and {'is' if unjudged == 1 else 'are'} still on the radar.")
+    send = ""
+    if send_first:
+        name, reason, earlier = send_first
+        send = (f"Send {name} first{', a draft from an earlier run that is still waiting' if earlier else ''}."
+                + (f" {reason}" if reason else ""))
     if ready:
         parts.append(f"{_count(len(ready), 'resume is', 'resumes are')} ready: {', '.join(ready)}.")
-        parts.append(f"Send {ready[0]} first." + (f" {first_reason}" if first_reason else ""))
+        parts.append(send)
         if unsure:
             parts.append(f"Before sending {', '.join(unsure)}, read the title the assay asks you to check under Worth a look.")
     if blocked:
@@ -345,11 +352,13 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
         parts.append(f"Couldn't tailor {', '.join(not_written)}, since Claude failed.")
     if not ready and not blocked and not not_written:
         parts.append("Nothing was waiting to be tailored.")
+    if not ready:
+        parts.append(send)  # Still the morning's first thing to do, though this run wrote none of them.
     if failing:
         parts.append(f"{_count(len(failing), 'source is', 'sources are')} failing: {', '.join(failing)}.")
     if errors:
         parts.append(first_failure(errors))
-    return " ".join(parts)
+    return " ".join(part for part in parts if part)
 
 
 def _research_skills(conn, cfg: dict[str, Any], waiting: list[dict[str, Any]], claude: str, report) -> list[dict[str, Any]] | None:
@@ -415,7 +424,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     blocked: list[str] = []
     not_written: list[str] = []
     unsure: list[str] = []
-    first_reason = ""
+    written: set[int] = set()
     for index, job in enumerate(drafts, start=1):
         if time.monotonic() > deadline:
             break
@@ -432,14 +441,18 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             continue
         worked += 1
         if done:
-            first_reason = first_reason or (job["fit_reason"] if not ready else "")
+            written.add(job["id"])
             ready.append(name)
             if checks.title_warnings(json.loads(get_job(conn, job["id"])["check_result"] or "{}")):
                 unsure.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
             blocked.append(name)
 
-    text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first_reason,
+    # Picked from every draft that can go, by the order To do lists them in, so a strong draft from yesterday still
+    # leads a stretch written today, and the report and the list name the same one.
+    can_go = ready_to_send(conn, cfg)
+    first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written) if can_go else None
+    text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
                     not_judged, not_written, errors, unsure)
     conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (now(), text))
     conn.commit()

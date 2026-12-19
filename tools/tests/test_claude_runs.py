@@ -959,6 +959,40 @@ class RunClaudeNow(ClaudeRun):
         self.claude_says()
         self.assertNotIn("Before sending", self.run_it())
 
+    def test_send_first_is_picked_from_every_ready_draft_not_only_this_runs(self):
+        # #526: the second run's report said to send its own stretch first, ahead of a strong draft still waiting.
+        self.claude_says()
+        self.assertIn(f"Send {self.posting_name()} first.", self.run_it())
+        strong = self.posting_name()
+        # A posting you picked is written even as a stretch, as one added by hand is.
+        self.posting = self.add(source_id="later", company="Fenwick", title="Director of Embedded Software", score=95,
+                                priority=1, description="We need a director.")
+        self.conn.commit()
+        self.claude_says(verdict='{"fit": "stretch", "reason": "A level above anything on the record."}')
+        said = self.run_it()
+        self.assertEqual(self.row()["status"], "ready")
+        self.assertIn(f"1 resume is ready: {self.posting_name()}.", said)
+        self.assertIn(f"Send {strong} first", said)
+        self.assertIn("from an earlier run", said)
+        self.assertIn("Firmware is the core of it.", said)  # Its own reason, not the stretch's.
+        self.assertNotIn("A level above", said)
+        # And To do marks the same draft at the top of Send.
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual((sends[0]["text"], sends[0].get("first")), ("Acme: Principal Firmware Engineer", True))
+
+    def test_send_first_leaves_out_a_draft_that_needs_checking_again(self):
+        # A draft whose files changed since its pass is under Check again, not Send, so the report doesn't name it.
+        self.claude_says()
+        self.run_it()
+        old = self.posting_name()
+        (self.root / self.row()["app_folder"] / "resume.md").write_text(self.draft + "\n- An edit.\n", encoding="utf-8")
+        self.posting = self.add(source_id="later", company="Fenwick", title="Embedded Engineer", score=60, description="Embedded.")
+        self.conn.commit()
+        self.claude_says(verdict='{"fit": "good", "reason": "Embedded work."}')
+        said = self.run_it()
+        self.assertIn(f"Send {self.posting_name()} first.", said)
+        self.assertNotIn(f"Send {old}", said)
+
     def test_a_rewrite_after_a_block_is_told_of_the_title_warnings_too(self):
         self.claude_says(drafts=[self.draft + self.UNSURE + f"- Built {CONFIDENTIAL} tooling.\n", self.draft])
         self.run_it()

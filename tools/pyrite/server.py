@@ -80,7 +80,7 @@ from . import (
 )
 from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
-from .pipeline import build_trouble, finish_job, tailor_line
+from .pipeline import build_trouble, changed_since_check, finish_job, send_order, tailor_line
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
     ACTIVE,
@@ -269,13 +269,8 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
 
 
 def _changed_since_check(job: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
-    """Files that changed after the fact checker passed a draft you haven't sent, so the pass no longer covers them.
-    The fact bank and the [guard] rules count too: a pass against a fact since taken back says nothing now."""
-    result = job["check_result"] or {}
-    checked = result.get("checked")
-    if job["status"] != "ready" or not checked or not job["app_folder"]:
-        return []
-    return checks.changed_since(ROOT / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources"))
+    """Files that changed after the fact checker passed a draft you haven't sent, as the run's field report counts them."""
+    return changed_since_check(job, cfg, ROOT)
 
 
 def _scam_alerts(alerts: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
@@ -462,9 +457,9 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     def joined(*parts):
         return " ".join(part for part in parts if part)
 
-    # The ones closing first lead, so a deadline is never cut off the end of the list.
-    ready = sorted((j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"]),
-                   key=lambda j: (not soon(j), -j["rank"]))
+    # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
+    # deadline is never cut off the end of the list, then strong fits before good before stretch.
+    ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
     for job in ready[:5]:
         # The short label, since the whole reason is in the job's panel.
         labels = job.get("blocker_labels") or {}
@@ -491,6 +486,9 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                   or job["notes"] or "Read it through, then send.")
         orders.append({"rank": 1 if soon(job) else 2, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail})
+    sends = [order for order in orders if order["kind"] == "Send"]
+    if len(sends) > 1:
+        sends[0]["first"] = True  # The one to send first, which the field report names too. One alone is no choice.
     listed = {o["job_id"] for o in orders}
     # Within [run] decide_days, so there's time to tailor before it closes. A prospect not yet judged needs that first.
     # One of your dealbreakers has already decided, unless you picked the job anyway.
@@ -672,6 +670,10 @@ def build_state(conn, cfg) -> dict[str, Any]:
     radar = [j for j in jobs if j["status"] == "new"]
 
     sendable = [j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"]]
+    # Each draft's place in the order to send them, from 1, for the Ready to send column and its page. A posting that
+    # came down has none, since that draft can't go.
+    for line_at, job in enumerate(send_order(sendable), start=1):
+        job["send_place"] = line_at
     stats = {
         # Ready to send means it can go: a draft whose posting came down can't, though the funnel still has it there.
         "ready": len(sendable),
