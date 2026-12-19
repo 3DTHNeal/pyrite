@@ -156,6 +156,109 @@ def send_order(jobs) -> list[dict[str, Any]]:
     return sorted(jobs, key=key)
 
 
+# A priority reason ends in the points it gave, such as "Preferred city Sunnydale +10" or "Reposted 1, re-dated 0 -15".
+_POINTS = re.compile(r"([+-]\d+)$")
+
+
+def _signed(job: dict[str, Any], sign: str) -> list[str]:
+    """The job's priority reasons that gave points of this sign, "+" or "-"."""
+    return [reason for reason in job.get("freshness_reasons") or [] if (points := _POINTS.search(reason)) and points[1][0] == sign]
+
+
+def _joined(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def _closes(job: dict[str, Any]) -> str:
+    """When a draft inside decide_days closes, as the reason it goes ahead: "today", "tomorrow" or "in 3 days". A floor
+    date, such as a priority date, has its date rather than closing, and one gone by may close any day."""
+    days = job.get("days_to_deadline") or 0
+    if days < 0:
+        return "is past its date, so may close any day"
+    when = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
+    return f"closes {when}" if job.get("deadline_firm", True) else f"has its date {when}"
+
+
+def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str:
+    """What put `ahead` before `behind` in send_order(), the key that decided it, in the words of the draft it's said on:
+    the first in line (`first`), against the one after it, or any other, against the one just before it."""
+    def name(job: dict[str, Any]) -> str:
+        # Two drafts at one employer are told apart by title.
+        same = ahead.get("company") == behind.get("company")
+        return f"{job.get('title')} at {job.get('company')}" if same else str(job.get("company"))
+    other = behind if first else ahead
+    lead = f"Ahead of {name(other)}" if first else f"After {name(other)}"
+    # Who's who, as the draft it's said on sees it.
+    own, theirs = ("this one", name(behind)) if first else (name(ahead), "this one")
+    soon_a, soon_b = bool(ahead.get("decide_soon")), bool(behind.get("decide_soon"))
+    if soon_a and (not soon_b or max(ahead.get("days_to_deadline") or 0, 0) < max(behind.get("days_to_deadline") or 0, 0)):
+        closes = _closes(ahead)
+        if soon_b:
+            closes = closes.replace("closes ", "closes sooner, ", 1)
+        return f"{lead}: this one {closes}." if first else f"{lead}, which {closes}."
+    fit_a, fit_b = ahead.get("fit") or "", behind.get("fit") or ""
+    # By the order's own key: a skip and no verdict at all go last alike, so neither decides between them.
+    last = len(SEND_FIT_ORDER)
+    if SEND_FIT_ORDER.get(fit_a, last) != SEND_FIT_ORDER.get(fit_b, last):
+        where = (f"{theirs} has no fit yet" if not fit_b else f"Claude said skip {theirs}" if fit_b == "skip"
+                 else f"{theirs} is a stretch" if fit_b == "stretch" else f"{theirs} is {fit_b}")
+        return f"{lead}: a {fit_a} fit, where {where}."
+    fits = (f"both {fit_a} fits" if fit_a == fit_b and fit_a in SEND_FIT_ORDER else "both skips" if fit_a == fit_b == "skip"
+            else "neither has a fit yet" if fit_a == fit_b else "neither a strong, good or stretch fit")
+    rank_a, rank_b = ahead.get("rank") or 0, behind.get("rank") or 0
+    if rank_a != rank_b:
+        # "Its" is always the one named: no possessive of a name, which reads badly after one ending in s.
+        said = (f"{lead}: {fits}, and a priority of {rank_a} to its {rank_b}." if first
+                else f"{lead}: {fits}, and its priority is {rank_a} to this one's {rank_b}.")
+        score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
+        if score_a >= score_b:
+            return said
+        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them.
+        here, there = ("here", f"at {name(behind)}") if first else (f"at {name(ahead)}", "here")
+        points = [f"{reason} {here}" for reason in _signed(ahead, "+")] + [f"{reason} {there}" for reason in _signed(behind, "-")]
+        whose = "This one's" if first else "Its"
+        decides = f"what decides it is {_joined(points)}" if points else "its priority points decide it"
+        return f"{said} {whose} Score is lower, {score_a} to {score_b}, and {decides}."
+    score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
+    if score_a != score_b:
+        return f"{lead}: same fit and priority, and {own} has a higher Score, {score_a} to {score_b}."
+    # Then the one waiting longer, then the older row, as send_order() breaks a tie.
+    waited = "has waited longer" if (ahead.get("first_seen") or "") != (behind.get("first_seen") or "") else "was added first"
+    return f"{lead}: same fit, priority and Score, and {own} {waited}."
+
+
+def send_reasons(ordered: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each draft in send_order() with `send_why`, what decided its place (#548): the first against the second, every
+    other one against the one just before it. Empty for a draft alone, which has no place to explain. Send goes by fit,
+    then Priority, which is the Score plus points for a fresh posting and your preferred places and industries, so a
+    Score 70 draft can go before a Score 75 one: the reason then names the points that put it there. It explains the
+    order and never changes it."""
+    for at, job in enumerate(ordered):
+        if len(ordered) < 2:
+            job["send_why"] = ""
+        else:
+            job["send_why"] = _send_why(job, ordered[1], True) if at == 0 else _send_why(ordered[at - 1], job, False)
+    return ordered
+
+
+def fit_disagreement(job: dict[str, Any], run_cfg: dict[str, Any]) -> str:
+    """One line when Score and Fit fall far apart (#554), naming Claude's reason; empty when they don't. Score measures
+    the posting against what you asked for in search.toml, Fit is Claude's read of your record against the posting, so
+    neither overrides the other and this changes neither. A high Score is in the upper half of the scores a draft is
+    written for, from `tailor_min_score` to 100, and a low one is under `tailor_min_score`. A high Score with a stretch
+    or a skip disagrees, and so does a low Score with a strong fit."""
+    fit, score = job.get("fit"), job.get("score") or 0
+    floor = run_cfg.get("tailor_min_score") or 0
+    reason = (job.get("fit_reason") or "").strip().rstrip(".")
+    because = f": {reason}." if reason else "."
+    if score >= (floor + 100) / 2 and fit in ("stretch", "skip"):
+        claude = "Claude calls it a stretch" if fit == "stretch" else "Claude says skip it"
+        return f"Scores high on what you asked for ({score}), but {claude}{because}"
+    if score < floor and fit == "strong":
+        return f"Scores low on what you asked for ({score}, under the {floor} a draft is written for), but Claude calls it a strong fit{because}"
+    return ""
+
+
 def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) -> list[str]:
     """Files that changed after the assay passed a draft you haven't sent, so the pass no longer covers them. The fact
     bank and the [guard] rules count too: a pass against a fact since taken back says nothing now. Such a draft is one

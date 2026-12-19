@@ -81,7 +81,18 @@ from . import (
 )
 from . import score as scoring
 from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
-from .pipeline import build_trouble, changed_since_check, finish_job, recheck_after_facts, send_order, tailor_line, worth_judging
+from .pipeline import (
+    build_trouble,
+    changed_since_check,
+    finish_job,
+    fit_disagreement,
+    ready_to_send,
+    recheck_after_facts,
+    send_order,
+    send_reasons,
+    tailor_line,
+    worth_judging,
+)
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
 from .store import (
     ACTIVE,
@@ -502,6 +513,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
                   or job["notes"] or "Read it through, then send.")
+        # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548).
+        detail = joined(detail, job.get("send_why", ""))
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail})
     sends = [order for order in orders if order["kind"] == "Send"]
@@ -732,6 +745,14 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # came down has none, since that draft can't go, and nor has one being refreshed until its new verdict is in.
     for line_at, job in enumerate(send_order(j for j in sendable if not j["refreshing"]), start=1):
         job["send_place"] = line_at
+    # What put each draft that can go where it is in that order, against its neighbour, as To do's Send items, the
+    # column and the Ready to send page list them: those whose pass still covers them (#548). It explains the order and
+    # never changes it.
+    for job in jobs:
+        job["send_why"] = ""
+        # Where Score, your own asks, and Fit, Claude's read of your record, fall far apart (#554).
+        job["fit_gap"] = fit_disagreement(job, cfg["run"])
+    send_reasons(send_order(j for j in sendable if not j["refreshing"] and not j["changed_since_check"]))
     stats = {
         # Ready to send means it can go: a draft whose posting came down can't, though the funnel still has it there.
         "ready": len(sendable),
@@ -947,6 +968,14 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
                  _scam_alerts(mail.open_alerts(conn)))
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY))
     job["seen"] = bool(conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job_id, SEEN)).fetchone())
+    # Why it ranks here, as the page's own list has it (#548, #554): Score against Fit, and for a draft that can go,
+    # what put it at its place in the order To do's Send items keep.
+    job["fit_gap"] = fit_disagreement(job, cfg["run"])
+    job["send_why"] = ""
+    if job["status"] == "ready" and not job["posting_closed_at"] and not job["refreshing"] and not job["changed_since_check"]:
+        running = {i for i, run in refresh.states(conn).items() if run and run.get("state") == "running"}
+        line = send_reasons(send_order(j for j in ready_to_send(conn, cfg) if j["id"] not in running))
+        job["send_why"] = next((j["send_why"] for j in line if j["id"] == job_id), "")
     job["can_unpass"] = job["status"] == "passed" and _status_before_pass(conn, job_id) is not None
     job["reached_out"] = job_id in store.outreach(conn)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE

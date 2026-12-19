@@ -954,6 +954,15 @@ function dealbreakerPill(job) {
 
 const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPill(job), ...historyPills(job)].filter(Boolean);
 
+// What each number measures, said once for the card, its title and the job panel (#554).
+const SCORE_MEANS = "Score: how well the posting matches what you asked for in search.toml, out of 100.";
+const FIT_MEANS = "Fit: Claude's read of your record against the posting.";
+const PRIORITY_MEANS = "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts. Drafts ready to send go by a close deadline, then fit, then priority.";
+
+// A Priority's tooltip: what it is, its arithmetic, and what it decided in the order to send (#548).
+const priorityTitle = (job) => [PRIORITY_MEANS, [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
+  .filter(Boolean).join("\n\n");
+
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
@@ -961,7 +970,12 @@ function cardMeta(job) {
   if (job.possible_reply) meta.push(pill("warn", "Possible reply"));
   if (job.scam_alert) meta.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
   if (job.priority && !sent) meta.push(pill("info", "Your pick", "You asked for this one next"));
-  if (job.score && !sent) meta.push(h("span", { class: "score", title: "Filter score, out of 100" }, `Score ${job.score}`));
+  if (job.score && !sent) meta.push(h("span", { class: "score", title: SCORE_MEANS }, `Score ${job.score}`));
+  // Send goes by fit, then Priority, so a draft in line names its Priority where it isn't the Score: otherwise a Score 70
+  // card above a Score 75 one has no visible reason (#548).
+  if (job.status === "ready" && job.send_place && Number.isFinite(job.rank) && job.rank !== job.score) {
+    meta.push(h("span", { class: "score", title: priorityTitle(job) }, `Priority ${job.rank}`));
+  }
   if (job.fit && !sent) meta.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, CARD_REASON)));
   if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
@@ -1237,7 +1251,7 @@ function renderRadar() {
     h("thead", {}, h("tr", {},
       h("th", { class: "tick" }, tickAll),
       h("th", { class: "num", title: "Score plus points for a recent posting and for a preferred city or industry, minus a penalty for each repost" }, "Priority"),
-      h("th", { class: "num", title: "Filter score, out of 100" }, "Score"),
+      h("th", { class: "num", title: SCORE_MEANS }, "Score"),
       ["Company", "Title", "Location"].map((c) => h("th", {}, c)),
       h("th", { class: "col-track" }, "Track"),
       h("th", {}, "Pay"),
@@ -3176,6 +3190,23 @@ function toolsRow(job) {
 }
 
 // A checklist you tick as you go. It isn't saved: it's there so nothing on it is skipped in a hurry.
+// Why it ranks where it does, under the facts' Fit (#554): where Score and Fit fall far apart and Claude's reason, the
+// Score's arithmetic and the Priority's, and, for a draft in line to send, what put it at its place (#548). Once it's
+// sent, its rank no longer matters, as the card has it. It explains both numbers and changes neither.
+function rankBlock(job) {
+  if (!NOT_SENT.includes(job.status)) return null;
+  const reasons = job.score_reasons || [];
+  const points = job.freshness_reasons || [];
+  if (!reasons.length && !points.length && !job.fit_gap && !job.send_why) return null;
+  const line = (label, text) => h("p", {}, h("strong", {}, label), text ? `: ${text}` : "");
+  return h("div", { class: "rank-why" }, h("h3", {}, "Why it ranks here"),
+    job.fit_gap ? h("div", { class: "callout" }, job.fit_gap) : null,
+    reasons.length ? line(`Score ${job.score}`, reasons.join(" · ")) : null,
+    points.length ? line(`Priority ${job.rank}`, [`Score ${job.score}`, ...points].join(" · ")) : null,
+    job.send_why ? line("In line to send", job.send_why) : null,
+    h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${PRIORITY_MEANS}`));
+}
+
 function beforeSendBlock(job) {
   if (job.status !== "ready") return null;
   const items = ["Read it through: you'll be asked about every line.", ...state.before_send];
@@ -3839,6 +3870,7 @@ async function openJob(id, list, advance = false) {
       beforeSendBlock(job),
       offerTermsBlock(job),
       h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
+      rankBlock(job),
       h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",
           onclick: () => tryAct(job.id, { action: "next_action", text: nextText.value, date: nextDate.value, was: nextStepBase(job) }, undefined, ["nextText", "nextDate"]) }, "Save"),
@@ -3871,8 +3903,6 @@ async function openJob(id, list, advance = false) {
       readBlock(job),
       relocationBlock(job),
       culturePart(job),
-      job.score_reasons.length ? h("div", {}, h("h3", {}, `Why it scored ${job.score}`), h("p", { class: "muted" }, job.score_reasons.join(" · "))) : null,
-      job.freshness_reasons.length ? h("div", {}, h("h3", {}, `Why its priority is ${job.rank}`), h("p", { class: "muted" }, [`Score ${job.score}`, ...job.freshness_reasons].join(" · "))) : null,
       job.description ? h("div", {}, h("h3", {}, "Posting"), h("div", { class: "prose" }, job.description)) : null,
     ],
     activity: [
