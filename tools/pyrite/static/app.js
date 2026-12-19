@@ -1453,10 +1453,52 @@ function renderSources() {
   renderUsage();
 }
 
+// What a Claude run would spend, as the server works it out (spend.py): its calls from the limits and what's waiting,
+// what the last run of its kind used, and the last 7 days'. Said in the question before the run starts, and never a
+// limit: Pyrite advises and you decide (#552). `key` is the run's, as "claude", "refresh" or "prep". A copy of the
+// state kept from an older Pyrite has none, and then the question is as it was.
+function spendSaid(key) {
+  const run = state && state.spend && state.spend.runs[key];
+  return run ? `\n\n${run.said}` : "";
+}
+
+// The same in a line, beside a button that starts its run without asking, such as a web search.
+function spendShort(key) {
+  const run = state && state.spend && state.spend.runs[key];
+  return run ? run.short : "";
+}
+
+// 999,600 rounds to 1000k, so the cut to millions is where the rounding would reach it.
+const tokenCount = (n) => (n >= 999.5e3 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+
+// Sources › Claude usage, from anywhere that names it: Settings › Claude, the status pop-up and Go to (#540).
+function openUsage() {
+  showTab("sources");
+  toggleStatus(false);
+  const panel = $("claude-usage");
+  panel.scrollIntoView({ block: "start" });
+  panel.querySelector("h2").focus();
+}
+const toUsage = (label = "Sources › Claude usage", cls = "linkish") => h("button", { class: cls, type: "button", onclick: openUsage }, label);
+
+// Calls, time and tokens in words, as spend.used says them for the questions and the field report.
+const usedSaid = (t) => `${plural(t.runs, "Claude call")}, ${t.minutes < 1 ? "under a minute" : `${Math.floor(t.minutes + 0.5)} min`}`
+  + (t.input_tokens + t.output_tokens ? `, about ${tokenCount(t.input_tokens + t.output_tokens)} tokens` : "");
+
+// The last 7 days of Claude calls in a sentence, for the status pop-up and Settings › Claude.
+function usageWeekLine() {
+  const week = state && state.usage && state.usage.week;
+  if (!week || !week.runs) return "No Claude calls in the last 7 days.";
+  return `In the last 7 days: ${usedSaid(week)}.`;
+}
+
+function renderSpendWeek() {
+  fill($("spend-week"), h("span", {}, `${usageWeekLine()} `), toUsage("See Claude usage"));
+}
+
 function renderUsage() {
   const usage = state.usage;
-  // 999,600 rounds to 1000k, so the cut to millions is where the rounding would reach it.
-  const tokens = (n) => (n >= 999.5e3 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+  const tokens = tokenCount;
   // A run stopped before Claude Code reported its cost isn't in the cost, so the cost is a floor.
   const cost = (t) => t.uncosted
     ? h("span", { title: `${plural(t.uncosted, "run")} stopped before Claude Code reported a cost, so this leaves ${t.uncosted === 1 ? "it" : "them"} out.` }, `$${t.cost_usd.toFixed(2)}+`)
@@ -1474,7 +1516,9 @@ function renderUsage() {
     : `No Claude runs have been started from here yet. ${counted}`;
   $("usage-wrap").hidden = !usage.all.runs;
   fill($("usage"),
-    h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", { class: "num" }, "Runs"), h("th", { class: "num" }, "Time"),
+    h("thead", {}, h("tr", {}, h("th", {}, ""),
+      h("th", { class: "num", title: "Each time Pyrite asked Claude. A daily run makes one for each posting it judges and each try at a draft." }, "Claude calls"),
+      h("th", { class: "num" }, "Time"),
       h("th", { class: "num", title: "Everything Claude read, including text it had cached" }, "Tokens in"),
       h("th", { class: "num" }, "Tokens out"), h("th", { class: "num" }, "Est. cost"))),
     h("tbody", {}, row("Last 7 days", usage.week), row("All time", usage.all),
@@ -1590,7 +1634,7 @@ const savedOption = (id) => settings.options.sections.flatMap((section) => secti
 function optionControl(field) {
   const hint = field.hint ? h("span", { class: "muted hint" }, withCode(field.hint)) : null;
   if (field.kind === "switch") {
-    const box = h("input", { type: "checkbox", checked: field.value === true });
+    const box = h("input", { type: "checkbox", checked: field.value === true, "data-field": field.id });
     return { node: h("label", { class: "check" }, box, h("span", {}, field.label, hint)), read: () => box.checked };
   }
   if (field.kind === "choice") {
@@ -1599,7 +1643,7 @@ function optionControl(field) {
     return { node: h("label", {}, field.label, select, hint), read: () => select.value || null };
   }
   if (field.kind === "number") {
-    const input = h("input", { type: "number", min: field.min, max: field.max, step: "1", value: field.value ?? "", placeholder: field.unset ? `${field.unset} (default)` : null });
+    const input = h("input", { type: "number", min: field.min, max: field.max, step: "1", value: field.value ?? "", placeholder: field.unset ? `${field.unset} (default)` : null, "data-field": field.id });
     return { node: h("label", {}, field.label, input, hint), read: () => settingsNumber(input) };
   }
   const input = h("input", { type: "text", value: field.value ?? "", placeholder: field.unset, list: "model-options", spellcheck: "false", autocomplete: "off" });
@@ -1850,7 +1894,7 @@ function localTaxPanel() {
       return href ? h("a", { class: "cite", href, target: "_blank", rel: "noopener noreferrer", title: source.title }, `[${n}]`) : null;
     };
     const ownNames = new Set(view.own.map((entry) => entry.name));
-    let line = "Claude searches the web for the city, county and district taxes where you live, and every one it proposes cites its source. It uses your Claude plan for a few minutes.";
+    let line = `Claude searches the web for the city, county and district taxes where you live, and every one it proposes cites its source. It uses your Claude plan for a few minutes. ${spendShort("localtax")}`;
     if (running) line = `Looking up ${r.place}, started ${ago(r.started_at)}. You can leave this page meanwhile.`;
     else if (r.state === "failed") line = h("span", { class: "alert" }, `The last lookup didn't finish: ${r.detail}`);
     else if (report) line = `Looked up for ${report.place} ${ago(report.generated_at)}. Open each source before you add one.`;
@@ -1906,11 +1950,61 @@ function optionsSection(section) {
   return [
     h("p", { class: "muted settings-lead" }, section.intro),
     connection,
+    section.id === "claude" ? usagePanel() : null,
     section.id === "run" ? schedulePanel() : null,
     section.panels.map(optionsPanel),
+    section.id === "run" ? dailyWorstPanel() : null,
     section.id === "relocation" ? localTaxPanel() : null,
     (section.notes || []).map((note) => h("p", { class: "muted hint settings-note" }, withCode(note))),
   ];
+}
+
+// Settings › Claude: what Pyrite's Claude calls have used, with the whole table a click away on Sources (#540).
+function usagePanel() {
+  const usage = state && state.usage;
+  const all = usage && usage.all;
+  return h("div", { class: "panel" }, h("h2", {}, "Claude usage"),
+    h("p", {}, usageWeekLine()),
+    all && all.runs ? h("p", { class: "muted hint" }, `All time: ${usedSaid(all)}, est. $${all.cost_usd.toFixed(2)}${all.uncosted ? "+" : ""} `
+      + "at API prices, which isn't a bill on a Claude plan.") : null,
+    h("div", { class: "part-actions" }, toUsage("Open the table on Sources", "btn small")),
+    h("p", { class: "muted hint" }, "Each Claude button says what it would spend before you press it."));
+}
+
+// Settings › Daily run: the most Claude calls a run makes under the limits above, worked out again as you type them,
+// saved or not, the way spend.worst_case does (#552). Advice for choosing them: nothing stops a run at it.
+function dailyWorstPanel() {
+  const daily = state && state.spend && state.spend.daily;
+  if (!daily) return null;
+  const line = h("p", { "aria-live": "polite" });
+  const value = (id, fallback) => {
+    const input = document.querySelector(`[data-field="${id}"]`);
+    if (!input) return fallback;
+    if (input.type === "checkbox") return input.checked;
+    const typed = settingsNumber(input);
+    return typed !== null && Number.isFinite(typed) ? typed : fallback;
+  };
+  const draw = () => {
+    const judge = value("run.triage_per_day", 0);
+    const drafts = value("run.tailor_per_day", 0);
+    const looks = value("skills.research", false) ? 1 : 0;
+    const worst = judge + drafts * daily.per_draft + looks;
+    line.textContent = `At most about ${plural(worst, "Claude call")} a run with the numbers above: ${plural(judge, "posting")} to judge, `
+      + `${plural(drafts, "draft")} at up to ${daily.per_draft} calls each (a first try, up to two fixes if the assay blocks it, `
+      + `and one pass to clear warnings)${looks ? ", and one skill look-up" : ""}. Tries at a draft counts failed checks across runs, `
+      + `so it doesn't add to one run's. ${daily.last || "No run is on record yet."}`;
+  };
+  const panel = h("div", { class: "panel" }, h("h2", {}, "What a run can spend"), line,
+    h("p", { class: "muted hint" }, "An estimate, for choosing the limits. A run usually makes fewer, since it judges only "
+      + "postings that are new and writes only the drafts in line. ", toUsage("Sources › Claude usage"), " has what each kind of run has used."));
+  // Drawn once the panels above are in the page, and again at each change to them.
+  setTimeout(() => {
+    draw();
+    const section = panel.closest(".settings-section");
+    if (section) section.addEventListener("input", draw);
+  }, 0);
+  settingsRedraw.push(draw);
+  return panel;
 }
 
 // ---- Cities and industries ----
@@ -2422,6 +2516,8 @@ const RUN_QUESTIONS = {
   claude: "Have Claude judge the new postings and tailor the best ones now?\n\nIt can take a while and uses your Claude plan. Each draft still has to pass the assay.",
   tailor: "Have Claude write every draft under Being tailored now, stretch jobs included?\n\nIt uses your Claude plan. Each draft still has to pass the assay.",
 };
+// The question, with what the run would spend under it.
+const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? RUN_QUESTIONS[kind] + spendSaid(kind) : "");
 
 // A writing run stops when something under profile/ changes while Claude writes. When the change was yours, these say
 // so: that one warning clears and the job's timeline keeps that you said it. Again also starts the same kind of run.
@@ -2443,7 +2539,7 @@ function profileChangeAnswers(kind, task, tasks) {
 }
 
 async function acceptProfileChange(kind, task, retry) {
-  if (retry && !window.confirm(RUN_QUESTIONS[kind])) return;
+  if (retry && !window.confirm(runQuestion(kind))) return;
   runError = "";
   const send = async (requestId, code) => {
     await api("/api/run/accept", { id: task.id, retry, request_id: requestId, code });
@@ -2465,7 +2561,7 @@ async function acceptProfileChange(kind, task, retry) {
 }
 
 async function startRun(kind) {
-  if (RUN_QUESTIONS[kind] && !window.confirm(RUN_QUESTIONS[kind])) return;
+  if (RUN_QUESTIONS[kind] && !window.confirm(runQuestion(kind))) return;
   runError = "";
   if (kind === "claude") claudeRefused = "";
   try {
@@ -2503,6 +2599,7 @@ function render() {
   renderSweep();
   renderRuns();
   renderHealth();
+  renderSpendWeek();
   renderStatus();
   renderKpis();
   renderOrders();
@@ -3571,13 +3668,13 @@ const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).joi
 // The three rewrites Claude can do on a draft you haven't sent, and what each says. Each takes the optional line typed
 // beside the buttons, which goes into the prompt as your instruction, apart from the posting.
 const REWRITES = {
-  resume: { action: "refresh_resume", label: "Refresh resume", running: "Refreshing resume…", noun: "resume",
+  resume: { action: "refresh_resume", spend: "refresh", label: "Refresh resume", running: "Refreshing resume…", noun: "resume",
     question: "Have Claude rewrite this resume from the posting and your fact bank?",
     kept: "The resume now is kept as resume.previous.md in its folder." },
-  letter: { action: "refresh_letter", label: "Refresh cover letter", running: "Refreshing letter…", noun: "cover letter",
+  letter: { action: "refresh_letter", spend: "refresh_letter", label: "Refresh cover letter", running: "Refreshing letter…", noun: "cover letter",
     question: "Have Claude rewrite this cover letter from the posting and your fact bank?",
     kept: "The letter now is kept as cover-letter.previous.md in its folder." },
-  again: { action: "draft_again", label: "Draft again", running: "Drafting again…", noun: "draft",
+  again: { action: "draft_again", spend: "redraft", label: "Draft again", running: "Drafting again…", noun: "draft",
     question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?",
     kept: "The resume and letter now are kept as resume.previous.md and cover-letter.previous.md in its folder." },
 };
@@ -3587,7 +3684,7 @@ async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
-  const question = `${kind.question}${said}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}`;
+  const question = `${kind.question}${said}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${spendSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
@@ -3650,7 +3747,7 @@ function answersBlock(job) {
       placeholder: "Paste each question on a line of its own, with its limit in brackets if it has one:\nWhy do you want to work here? (150 words)" });
     keepDraft(job.id, "questions", box, items.map((item) => item.pasted).join("\n"));
     const go = async () => {
-      if (!window.confirm("Have Claude draft an answer to each question from your fact bank, resume and notes?\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.")) return;
+      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.${spendSaid("answers")}`)) return;
       try {
         await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
       } catch (err) {
@@ -3769,7 +3866,7 @@ function draftEditor(job) {
 
 async function startPrep(job) {
   const replaces = job.prep_file ? " The brief you have now stays unless the new one passes." : "";
-  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}`;
+  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${spendSaid("prep")}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: "interview_prep" });
@@ -3824,7 +3921,7 @@ function culturePart(job) {
   if (running) line = `Searching the web, started ${ago(c.started_at)}. This takes a few minutes, and you can close this panel meanwhile.`;
   else if (c && c.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${c.detail}${report ? " The research below is the one before it." : ""}`);
   else if (report) line = `Researched ${ago(report.generated_at)}${c.stale ? ", so it may be out of date" : ""}. Every job at ${job.company} shares it, and tailoring sums it up in the notes.`;
-  else if (c) line = "Claude searches the web for how this employer works: process, performance reviews, layoffs and its labor record. Every point links its source. Each run uses your Claude plan for a few minutes.";
+  else if (c) line = `Claude searches the web for how this employer works: process, performance reviews, layoffs and its labor record. Every point links its source. Each run uses your Claude plan for a few minutes. ${spendShort("culture")}`;
   const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
   const cite = (n) => {
     const source = sources.get(n);
@@ -4288,6 +4385,7 @@ function paletteEntries() {
     if (button && !button.hidden && !button.disabled) entries.push({ kind: "Action", label: button.textContent.trim(), where, go: () => button.click() });
   }
   entries.push({ kind: "Action", label: "Keys", where: "Or press ?", go: openKeys });
+  entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
   entries.push({ kind: "Action", label: "Search prospects", where: "Or press /", go: () => { showTab("radar"); $("radar-search").focus(); } });
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
@@ -4511,7 +4609,7 @@ function outlookPart(industry) {
   if (running) line = `Searching the web, started ${ago(o.started_at)}. This takes a few minutes.`;
   else if (o.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${o.detail}${report ? " The outlook below is the one before it." : ""}`);
   else if (report) line = `Researched ${ago(report.generated_at)}${report.area ? ` for ${[report.area.metro, report.area.state, report.area.country].filter(Boolean).join(", ")}` : ""}.`;
-  else line = "Claude searches the web for this industry's news where you live, and every point links its source. Each run uses your Claude plan for a few minutes.";
+  else line = `Claude searches the web for this industry's news where you live, and every point links its source. Each run uses your Claude plan for a few minutes. ${spendShort("outlook")}`;
   const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
   const cite = (n) => {
     const source = sources.get(n);
@@ -4749,7 +4847,7 @@ function workResearch(data) {
   if (running) line = `Searching the web for ${o.for}'s rule, started ${ago(o.started_at)}. This takes a few minutes.`;
   else if (o.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${o.detail}${report ? " What's below is from the one before it." : ""}`);
   else if (report) line = `Looked up for ${report.state} ${ago(report.generated_at)}. Open the sources before you rely on it.`;
-  else line = "Claude reads your state's unemployment pages and brings back the weekly rule, with every point linked to its source. It uses your Claude plan for a few minutes, and is told only the state's name.";
+  else line = `Claude reads your state's unemployment pages and brings back the weekly rule, with every point linked to its source. It uses your Claude plan for a few minutes, and is told only the state's name. ${spendShort("worksearch")}`;
   const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
   const cite = (n) => {
     const source = sources.get(n);

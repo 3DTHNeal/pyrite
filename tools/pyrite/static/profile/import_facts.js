@@ -42,7 +42,7 @@ profileStep("import_facts", {
       aside: h("div", { class: "panel stack" }, h("h2", {}, "How it works"),
         h("p", {}, "Each suggestion quotes the words of your document it rests on. A line that doesn't is left out, so check the quote against the line before you keep it."),
         h("p", {}, "Keep what you could back up in an interview, edit it into your own words, and drop the rest. Nothing is saved until you save."),
-        h("p", { class: "muted" }, "Each run is counted on the Claude usage panel. The document isn't kept.")),
+        h("p", { class: "muted" }, `${spendShort("fact_import")} Each run is counted on the Claude usage panel. The document isn't kept.`)),
     };
   },
 });

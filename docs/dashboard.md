@@ -30,13 +30,13 @@ The dashboard labels its parts in plain words. The code and these docs sometimes
 | On the dashboard | Also called | What it is |
 |---|---|---|
 | To do | Sluice | Today's to-do list: what needs you, most urgent first |
-| Field report | | The summary each Claude run leaves at the top of the to-do list |
+| Field report | | The summary each Claude run leaves at the top of the to-do list, ending with what the run's Claude calls used |
 | The stages under Pipeline | Yield | How many jobs are at each stage now, each counted once. Closed has its own count below |
 | Pipeline | Claims | Jobs you're working: being tailored, ready, applied and beyond |
 | Ready to send | Nuggets | Drafts that passed the assay and are ready to send |
 | Prospects | | New postings you haven't judged yet |
 | Closed | Tailings | Jobs that are closed out: an offer you took, passed, rejected, ghosted or taken down. Each shows when it closed and the note you gave then, and the tab can be searched and filtered by outcome |
-| Sources | Veins | The job boards Pyrite reads, whether each is working, and how many of its postings your filters leave out |
+| Sources | Veins | The job boards Pyrite reads, whether each is working, and how many of its postings your filters leave out. At the bottom, **Claude usage**: what Pyrite's Claude calls have used, for the last 7 days, all time and each kind of run |
 | Check boards now | Pan | Reading the boards and checking mail. The command is `pyrite sweep` |
 | Fact check | Assay | The checker that decides whether a draft is ready |
 
@@ -73,9 +73,11 @@ The page follows your system's light or dark setting.
 Two buttons, under the status line at the top, start a run without waiting for the schedule:
 
 - **Check boards now** reads the job boards and checks mail, as the morning sweep does. It uses no AI. [Scheduling and Claude runs](schedule.md) sets both up to run by themselves.
-- **Run Claude now** judges the new postings and tailors the best, as the daily run does. It uses your Claude plan, so it asks first. While postings wait to be judged, the **Judge** item on To do has the same button.
+- **Run Claude now** judges the new postings and tailors the best, as the daily run does. It uses your Claude plan, so it asks first, and the question says about how many Claude calls it would make, what the last run used and the last 7 days' ([Before and after a run](schedule.md#before-and-after-a-run)). While postings wait to be judged, the **Judge** item on To do has the same button.
 
 A third, **Tailor these now**, sits in the **Being tailored** column of the Pipeline board and at the top of that stage's page. It has Claude write every draft in the daily run's line, stretch jobs included, without judging new postings and without the daily run's limit, and its result shows under the status line at the top. It uses your Claude plan, so it asks first. Like the daily run, it leaves alone a posting whose deadline has passed or that scores under `tailor_min_score`, unless you picked it, and a draft that has used up its fix attempts; **Tailor this one first** on that job gives it another go.
+
+Every other Claude button, such as **Refresh resume** or **Interview prep**, says what it would spend in its question the same way. The status pop-up ends with the last 7 days of Claude calls and **See Claude usage**, which opens the table on the **Sources** tab.
 
 Each runs in the background, shows its progress in the status line while the crystal beside the name throws sparks, and refuses to start while one of its kind is already going. The Claude run and the tailoring batch also refuse to start while the other is going, since both write drafts. The demo starts none of them. A run that stopped because a file under `profile/` changed while it wrote offers **I made this change** in the status line: [When your profile changes during a run](schedule.md#when-your-profile-changes-during-a-run) says what it does.
 
@@ -235,7 +237,11 @@ The price levels don't ship with Pyrite. The first comparison downloads them fro
 
 Claude and Mail open with a **Connection** panel: whether Claude Code is on this computer and signed in, and where replies are read from, whether the last read worked and when. **Check again** asks Claude Code afresh, which takes a second or two.
 
+Claude has a **Claude usage** panel under its Connection: the last 7 days' and all time's Claude calls, time and tokens, and **Open the table on Sources** for each kind of run ([Claude usage](schedule.md#claude-usage)).
+
 Daily run opens with **When it runs**, which sets the pan and the daily run up in Windows Task Scheduler, moves them to another time or removes them, each after you confirm. [Setting them up](schedule.md#setting-them-up) says what it makes and what it leaves alone.
+
+Under its limits, **What a run can spend** says the most Claude calls a run can make with the numbers as you type them, before you save: the postings it may judge, plus the resumes it may write at up to four calls each, plus one skill look-up when that's on. It's an estimate to choose the limits by, and the last run's calls are beside it.
 
 Each panel has its own **Save**, which writes only the settings you changed in that panel. A setting is one key in `search.toml`: the save sets that key where it is, or adds it to its table, and every other line and comment stays as it was. Emptying a box takes the key out, so Pyrite's default applies again, and the box names that default. The file from before each save is kept in the Profile tab's History, where **Put back** restores it.
 

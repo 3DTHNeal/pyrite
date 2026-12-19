@@ -769,15 +769,41 @@ def _totals(row) -> dict[str, Any]:
     }
 
 
+_SUMS = """COUNT(*) AS runs, SUM(ok = 0) AS failed, SUM(seconds) AS seconds, SUM(input_tokens) AS input_tokens,
+           SUM(output_tokens) AS output_tokens, SUM(cost_usd) AS cost_usd, SUM(cost_usd IS NULL) AS uncosted"""
+# How far back "the last 7 days" of the usage table, the estimates and the field report reach.
+WEEK_DAYS = 7
+
+
+def week_start() -> str:
+    return (datetime.now(UTC) - timedelta(days=WEEK_DAYS)).isoformat(timespec="seconds")
+
+
 def usage(conn) -> dict[str, Any]:
     """What the Claude runs Pyrite started have used: the daily run, Refresh resume, Interview prep and checking mail.
-    A Claude Code session of your own, such as one following daily_run.md, isn't one of them, so it isn't counted."""
-    sums = """COUNT(*) AS runs, SUM(ok = 0) AS failed, SUM(seconds) AS seconds, SUM(input_tokens) AS input_tokens,
-              SUM(output_tokens) AS output_tokens, SUM(cost_usd) AS cost_usd, SUM(cost_usd IS NULL) AS uncosted"""
-    since = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
-    kinds = conn.execute(f"SELECT kind, {sums} FROM claude_runs GROUP BY kind ORDER BY kind").fetchall()
+    A Claude Code session of your own, such as one following daily_run.md, isn't one of them, so it isn't counted.
+    Each row of claude_runs is one Claude call, so "runs" here counts calls: a daily run makes one for each posting it
+    judges and each try at a draft."""
+    kinds = conn.execute(f"SELECT kind, {_SUMS} FROM claude_runs GROUP BY kind ORDER BY kind").fetchall()
     return {
-        "week": _totals(conn.execute(f"SELECT {sums} FROM claude_runs WHERE ts >= ?", (since,)).fetchone()),
-        "all": _totals(conn.execute(f"SELECT {sums} FROM claude_runs").fetchone()),
+        "week": spent(conn, week_start()),
+        "all": _totals(conn.execute(f"SELECT {_SUMS} FROM claude_runs").fetchone()),
         "kinds": [{"label": KIND_LABELS.get(row["kind"], row["kind"]), **_totals(row)} for row in kinds],
     }
+
+
+def spent(conn, since: str, until: str | None = None, kinds: tuple[str, ...] = (), job_id: int | None = None) -> dict[str, Any]:
+    """What the Claude calls recorded from `since` to `until` (both included, as stored times) used, as usage() counts
+    it: only those of `kinds` when it names any, and only those for `job_id` when it's given."""
+    where = ["ts >= ?"]
+    args: list[Any] = [since]
+    if until is not None:
+        where.append("ts <= ?")
+        args.append(until)
+    if kinds:
+        where.append(f"kind IN ({', '.join('?' * len(kinds))})")
+        args.extend(kinds)
+    if job_id is not None:
+        where.append("job_id = ?")
+        args.append(job_id)
+    return _totals(conn.execute(f"SELECT {_SUMS} FROM claude_runs WHERE {' AND '.join(where)}", args).fetchone())

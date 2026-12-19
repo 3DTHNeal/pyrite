@@ -169,7 +169,7 @@ EVENT_NAMES = {
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
     "posting_down": "Posting came down", "posting_up": "Posting back up", "offer_terms": "Offer terms", "next_action": "Next step",
     "fill_sheet": "Wrote the fill sheet", "superseded": "Old-name documents put aside",
-    "polished": "Polished", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
+    "polished": "Polished", "retried": "Asked Claude again", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
     "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
     # A rewrite's done and failed kinds are shared by all three; the detail says which document it was.
     "refresh_started": "Resume rewrite started", "refresh_letter_started": "Cover letter rewrite started",
@@ -258,15 +258,16 @@ def check(report: dict[str, Any], where: list[dict[str, Any] | None] | None = No
 
 def _totals(label: str, totals: dict[str, Any]) -> str:
     failed = f", {totals['failed']:,} failed" if totals["failed"] else ""
-    return (f"  {label}: {plural(totals['runs'], 'run')}{failed}, {totals['minutes']:g} minutes, "
+    return (f"  {label}: {plural(totals['runs'], 'Claude call')}{failed}, {totals['minutes']:g} minutes, "
             f"{totals['input_tokens']:,} tokens in and {totals['output_tokens']:,} out, ${totals['cost_usd']:.2f}")
 
 
 def usage(data: dict[str, Any]) -> str:
-    """`pyrite usage` for a person: the Claude runs Pyrite started, this week, all time and by kind."""
+    """`pyrite usage` for a person: the Claude calls Pyrite made, this week, all time and by kind. Each time Pyrite asks
+    Claude is one call, as the dashboard's estimates and field report count them."""
     if not data["all"]["runs"]:
-        return "Pyrite hasn't started any Claude runs yet."
-    lines = ["Claude runs Pyrite started:", _totals("Last 7 days", data["week"]), _totals("All time", data["all"])]
+        return "Pyrite hasn't made any Claude calls yet."
+    lines = ["Claude calls Pyrite made:", _totals("Last 7 days", data["week"]), _totals("All time", data["all"])]
     lines += [_totals(kind["label"], kind) for kind in data["kinds"]]
     return "\n".join(lines)
 
