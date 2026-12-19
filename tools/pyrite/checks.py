@@ -7683,8 +7683,10 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
         everything = judged(name, text, frozenset())[0]
         # Each row's place, so the same words under two roles are two candidates, each confirmed where it sits, and a
         # row confirmed already is skipped for the one still blocked (#433, r4 adversarial 3). check_text reads places
-        # with notes taken out, so they're read the same way here.
-        spots = confirmations.places(COMMENT.sub("", text), "letter" if name.startswith("cover-letter") else "resume")
+        # with notes taken out, so they're read the same way here, but each note leaves its row breaks behind: the lines
+        # found count rows as written, so a note over several rows mustn't move a line off its place.
+        spots = confirmations.places(COMMENT.sub(lambda note: "\n" * note.group(0).count("\n"), text),
+                                     "letter" if name.startswith("cover-letter") else "resume")
         # By the key a confirmation at that place is held by, as check_text compares it.
         candidates: dict[str, int] = {}
         pointed: dict[int, list[str]] = {}  # What each line's findings quote, for the lines no check of their own reads.

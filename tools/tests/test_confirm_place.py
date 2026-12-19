@@ -113,6 +113,16 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(check(twice, facts), [])
         self.assertEqual(offered(twice, facts), [])
 
+    def test_a_note_over_several_rows_moves_no_line_off_its_place(self):
+        # The rows are read with the note blanked rather than taken out, so each keeps its number and its place.
+        rows = BLOCKED.split("\n")
+        at = next(i for i, row in enumerate(rows) if row.startswith("## Experience"))
+        noted = "\n".join(rows[:at + 1] + ["<!-- a note", "over three", "rows -->"] + rows[at + 1:])
+        entry = offered(noted)[0]
+        self.assertEqual(entry["where"], PLACE)
+        self.assertEqual(noted.split("\n")[entry["line"] - 1], HONEST)
+        self.assertEqual(check(noted, confirmed.add(FACTS, HONEST, entry["where"])), [])
+
     def test_one_confirmed_before_places_were_kept_passes_anywhere(self):
         facts = confirmed.add(FACTS, HONEST)
         self.assertEqual(check(moved(BLOCKED, "#### Senior Firmware Engineer"), facts), [])
