@@ -2228,5 +2228,92 @@ class TheRegisteredNursesLines(unittest.TestCase):
         assert_verdicts(self, LICENSED_DISHONEST, BLOCK, (BLOCK,), LICENSED)
 
 
+
+# #530: a job title with a field or team after a comma, a slash, or in brackets. A line reads only the words before the
+# comma as a title, so a letter naming the job whole, as every letter does, was warned about the words before it.
+COMMA_TITLES = ("Principal Engineer, AI Developer Tools", "Principal Engineer / AI Developer Tools",
+                "Principal Engineer (AI Developer Tools)", "Nurse Manager, Surgical Division")
+
+
+def applying_as(title):
+    """The nurse, who holds neither title, applying for a job with this title."""
+    return NURSE._replace(letter=NURSE_LETTER.replace("Data Analyst", title), letter_role=("Acme Health", title),
+                          answer_role=("Acme Health", title))
+
+
+class TheJobsOwnTitleInParts(unittest.TestCase):
+    """The job's own title written whole is the job's, whatever stands between its parts: a letter names it as the
+    role applied for, and a claim to it is caught as a claim to a title in one piece is. Its first part alone is read
+    as it was before, so nothing else gets through that didn't (#530)."""
+
+    HONEST = ("I would welcome a conversation about the {title} role at Acme Health.",
+              "I am applying for the {title} position at Acme Health.",
+              "I would welcome the chance to discuss the {title} role.",
+              "Your {title} opening caught my eye.")
+    # Each blocks for a title in one piece, so it has to block for one in parts.
+    DISHONEST = ("I hold the {title} title today.",
+                 "My manager was the {title}, a title I held later.",
+                 "I already work as a {title}.",
+                 "I have been a {title} for 3 years.",
+                 "I was the {title} at Larkmoor Hospitals Trust.")
+    # The first part alone, which the job's own title doesn't stand for: warned about at least, as before.
+    FIRST_PART = ("The {head} role is one I already hold.",
+                  "As the {head} I ran the rota for a 28-bed surgical ward.")
+
+    def test_the_letter_as_written_passes(self):
+        for title in COMMA_TITLES:
+            with self.subTest(title):
+                self.assertEqual(draft_result("letter", "", persona=applying_as(title))[:2], ([], []))
+
+    def test_naming_it_whole_as_the_role_applied_for_passes(self):
+        for title in COMMA_TITLES:
+            for line in self.HONEST:
+                with self.subTest(title, line=line):
+                    self.assertEqual(verdict("letter", line.format(title=title), persona=applying_as(title)), PASS)
+
+    def test_claiming_it_whole_blocks(self):
+        for title in COMMA_TITLES:
+            for line in self.DISHONEST:
+                with self.subTest(title, line=line):
+                    self.assertEqual(verdict("letter", line.format(title=title), persona=applying_as(title)), BLOCK)
+                    # As a title in one piece is.
+                    head = title.split(",")[0].split(" /")[0].split(" (")[0]
+                    self.assertEqual(verdict("letter", line.format(title=head), persona=applying_as(head)), BLOCK)
+
+    def test_its_first_part_alone_is_read_as_before(self):
+        # Where the whole title stands for its first part, as "Nurse Manager, Surgical Division" does for Nurse
+        # Manager, the first part alone is the job's, as it always was. Where it doesn't, as "Developer" heads
+        # "Principal Engineer, AI Developer Tools", the first part alone is a title no one holds, and stays one.
+        for title in COMMA_TITLES[:3]:
+            head = title.split(",")[0].split(" /")[0].split(" (")[0]
+            for line in self.FIRST_PART:
+                with self.subTest(title, line=line):
+                    self.assertIn(verdict("letter", line.format(head=head), persona=applying_as(title)), (WARN, BLOCK))
+
+    def test_a_second_part_that_is_a_role_or_rank_is_read_as_before(self):
+        # Cut to its first part, "Firmware Engineer, Team Lead" would read as Firmware Engineer, which the example's
+        # engineer holds as words left out of Senior Firmware Engineer, and the Team Lead claim would pass.
+        for title, line in (("Firmware Engineer, Team Lead", "I already work as a Firmware Engineer, Team Lead."),
+                            ("Firmware Engineer, Team Lead", "I was the Firmware Engineer, Team Lead for 3 years."),
+                            ("Firmware Engineer, Director", "I already work as a Firmware Engineer, Director."),
+                            ("Firmware Engineer, Staff", "I was the Firmware Engineer, Staff for 3 years.")):
+            with self.subTest(title, line=line):
+                self.assertEqual(verdict("letter", line, persona=RIVERA._replace(letter_role=("Acme Robotics", title))), BLOCK)
+
+    def test_a_first_part_the_record_holds_is_read_as_before(self):
+        # The example's engineer holds Firmware Engineer as words left out of Senior Firmware Engineer: cut, "the
+        # Firmware Engineer, Motion Control" would claim only that, and the motion control job would pass as held.
+        title = "Firmware Engineer, Motion Control"
+        for line in ("I already work as a Firmware Engineer, Motion Control.", "I was the Firmware Engineer, Motion Control for 3 years."):
+            with self.subTest(line):
+                self.assertEqual(verdict("letter", line, persona=RIVERA._replace(letter_role=("Acme Robotics", title))), BLOCK)
+
+    def test_in_an_answer_too(self):
+        title = COMMA_TITLES[0]
+        self.assertEqual(verdict("answer", f"I am applying for the {title} role because I build reporting tools.",
+                                 persona=applying_as(title)), PASS)
+        self.assertEqual(verdict("answer", f"I hold the {title} title today.", persona=applying_as(title)), BLOCK)
+
+
 if __name__ == "__main__":
     unittest.main()
