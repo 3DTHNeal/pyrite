@@ -19,7 +19,7 @@ import io
 import json
 import re
 import tomllib
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -210,26 +210,41 @@ def _outreach(detail: str, logged: date) -> tuple[date, str] | None:
     return None
 
 
-def _round_activities(conn, today: date) -> list[dict[str, Any]]:
-    """An interview for each day a job had rounds, on that day, once it has come. A job moved to Interviewing with no
-    round has no day on record, so it adds none: `undated()` names it so its round can be added. Rounds at one employer
-    on one day are one interview, as a state counts a contact; a round dated after its job closed never happened."""
-    by_day: dict[tuple[int, date], list[Any]] = {}
+def _clock(today: date | None, now: datetime | None) -> tuple[date, datetime]:
+    """The day the record is read on and the time it's read at. Read on a day other than this one, the whole day has
+    gone by."""
+    today = today or (now.date() if now else date.today())
+    if now is None:
+        now = datetime.now() if today == date.today() else datetime.combine(today, time.max)
+    return today, now
+
+
+def _round_activities(conn, today: date, now: datetime) -> list[dict[str, Any]]:
+    """An interview for each day an employer had rounds, on that day, once it has come: a round with a time today only
+    once that time has come, since one later today may yet be called off. A job moved to Interviewing with no round has
+    no day on record, so it adds none: `undated()` names it so its round can be added. Rounds at one employer on one
+    day are one interview, as a state counts a contact, whichever of its jobs they're for; a round dated after its job
+    closed never happened. Each lists its rounds, under `rounds`, and goes by the name of the first."""
+    by_day: dict[tuple[str, date], list[Any]] = {}
     for row in conn.execute("SELECT r.id, r.at, r.kind, r.with_whom, j.id AS job_id, j.company, j.title, j.status, "
                             "j.closed_out_at FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id ORDER BY r.at, r.id"):
-        day = _day(str(row["at"])[:10])
+        at = str(row["at"])
+        day = _day(at[:10])
         closed = _local_day(row["closed_out_at"])
         if day is None or day > today or (closed is not None and day > closed):
             continue
-        by_day.setdefault((row["job_id"], day), []).append(row)
+        if day == today and "T" in at and datetime.fromisoformat(at) > now:
+            continue
+        by_day.setdefault((_employer(row["company"]), day), []).append(row)
     found = []
     for (_, on), rows in by_day.items():
-        first = rows[0]
+        first = min(rows, key=lambda row: row["id"])
         kinds = {ROUND_KINDS.get(row["kind"], "interview") for row in rows}
-        found.append({"source": "pyrite", "job_id": first["job_id"], "id": f"round-{min(row['id'] for row in rows)}",
+        found.append({"source": "pyrite", "job_id": first["job_id"], "id": f"round-{first['id']}",
+                      "rounds": sorted(row["id"] for row in rows),
                       "kind": "interview" if "interview" in kinds else kinds.pop(), "day": on,
-                      "employer": first["company"], "position": first["title"], "method": "",
-                      "contact": "; ".join(dict.fromkeys(row["with_whom"] for row in rows if row["with_whom"])),
+                      "employer": first["company"], "position": "; ".join(dict.fromkeys(row["title"] for row in rows)),
+                      "method": "", "contact": "; ".join(dict.fromkeys(row["with_whom"] for row in rows if row["with_whom"])),
                       "result": RESULTS.get(first["status"], ""),
                       "note": "; ".join(dict.fromkeys(interviews.KINDS.get(row["kind"], "Interview") for row in rows))})
     return found
@@ -237,7 +252,7 @@ def _round_activities(conn, today: date) -> list[dict[str, Any]]:
 
 def _employer(name: str | None) -> str:
     """An employer's name to match on: case and spacing don't matter."""
-    return " ".join((name or "").split()).casefold()
+    return interviews.employer_key(name)
 
 
 def _by_hand(conn) -> set[tuple[str, str, str]]:
@@ -247,11 +262,11 @@ def _by_hand(conn) -> set[tuple[str, str, str]]:
         f"SELECT kind, day, employer FROM {TABLE} WHERE removed_at IS NULL AND kind IN ('interview', 'assessment')")}
 
 
-def _from_jobs(conn, today: date | None = None, by_hand: bool = True) -> list[dict[str, Any]]:
-    """What Pyrite counts by itself: each application sent, each note you logged reaching out about one, and each day a
-    job had interview rounds, once it has come. Ones you took off the record are left out, and so is an interview you
-    logged by hand on the same day at the same employer, unless `by_hand` is False."""
-    today = today or date.today()
+def _from_jobs(conn, today: date | None = None, by_hand: bool = True, now: datetime | None = None) -> list[dict[str, Any]]:
+    """What Pyrite counts by itself: each application sent, each note you logged reaching out about one, and each day an
+    employer had interview rounds, once it has come. Ones you took off the record are left out, and so is an interview
+    you logged by hand on the same day at the same employer, unless `by_hand` is False."""
+    today, now = _clock(today, now)
     found: list[dict[str, Any]] = []
     for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at FROM jobs "
                             "WHERE applied_at IS NOT NULL"):
@@ -262,7 +277,7 @@ def _from_jobs(conn, today: date | None = None, by_hand: bool = True) -> list[di
                           "method": "Online" if job["source_key"] not in ("manual", "seed") else "",
                           "contact": job["url"] or "", "result": RESULTS.get(job["status"], "")})
     logged = _by_hand(conn) if by_hand else set()
-    found += [item for item in _round_activities(conn, today)
+    found += [item for item in _round_activities(conn, today, now)
               if (item["kind"], item["day"].isoformat(), _employer(item["employer"])) not in logged]
     for event in conn.execute("SELECT e.id, e.ts, e.detail, j.id AS job_id, j.company, j.title FROM events AS e "
                               "JOIN jobs AS j ON j.id = e.job_id WHERE e.kind = ?", (store.REACHED_OUT,)):
@@ -274,7 +289,13 @@ def _from_jobs(conn, today: date | None = None, by_hand: bool = True) -> list[di
                       "day": read[0], "employer": event["company"], "position": event["title"], "method": "",
                       "contact": read[1].rstrip("."), "result": "", "note": ""})
     off = {(row["activity"], row["day"]) for row in conn.execute(f"SELECT activity, day FROM {TAKEN_OFF_TABLE}")}
-    return [item for item in found if (item["id"], item["day"].isoformat()) not in off]
+    # A day's interview is off if it was taken off under any of its rounds' names.
+    return [item for item in found if not any((name, item["day"].isoformat()) in off for name in _names(item))]
+
+
+def _names(item: dict[str, Any]) -> list[str]:
+    """The names an activity can have been taken off under: its own, and for an interview, each of its rounds'."""
+    return [item["id"], *(f"round-{number}" for number in item.get("rounds", []))]
 
 
 def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
@@ -304,9 +325,9 @@ def _logged(conn) -> list[dict[str, Any]]:
     return found
 
 
-def activities(conn, today: date | None = None) -> list[dict[str, Any]]:
-    """Every activity on record, Pyrite's and yours, oldest first, as it stands on `today`."""
-    found = _from_jobs(conn, today) + _logged(conn)
+def activities(conn, today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Every activity on record, Pyrite's and yours, oldest first, as it stands on `today`, at `now` if it's given."""
+    found = _from_jobs(conn, today, now=now) + _logged(conn)
     for item in found:
         label, with_employer = KINDS[item["kind"]]
         item.update(label=label, with_employer=with_employer)
@@ -358,10 +379,24 @@ def _same_as_pyrite(conn, entry: dict[str, Any], today: date | None = None) -> s
     return None
 
 
+def _logged_twice(conn, entry: dict[str, Any], number: int | None = None) -> None:
+    """ValueError when an interview you log is one you've already logged at that employer that day: rounds there that
+    day count once, and two by hand would count twice on a record you certify to the state."""
+    if entry["kind"] != "interview":
+        return
+    for row in conn.execute(f"SELECT id, employer FROM {TABLE} WHERE removed_at IS NULL AND kind = 'interview' AND day = ? "
+                            "AND id IS NOT ?", (entry["day"], number)):
+        if _employer(row["employer"]) == _employer(entry["employer"]):
+            day = date.fromisoformat(entry["day"])
+            raise ValueError(f"You already logged an interview at {row['employer']} on {day:%b} {day.day} (#{row['id']}), and "
+                             "a state counts one a day at an employer. Change that one instead, such as its note.")
+
+
 def add(conn, body: dict[str, Any], today: date | None = None) -> dict[str, Any]:
     """Log an activity you did outside Pyrite. Returns its id, and a note when it looks like one already counted."""
     today = today or date.today()
     entry = _cleaned(body, today)
+    _logged_twice(conn, entry)
     note = _same_as_pyrite(conn, entry, today)
     cursor = conn.execute(
         f"INSERT INTO {TABLE} (day, kind, employer, position, method, contact, result, note, created_at) "
@@ -382,6 +417,7 @@ def _row_id(value: Any) -> int:
 def update(conn, row: Any, body: dict[str, Any], today: date | None = None) -> None:
     entry = _cleaned(body, today or date.today())
     number = _row_id(row)
+    _logged_twice(conn, entry, number)
     changed = conn.execute(
         f"UPDATE {TABLE} SET day = :day, kind = :kind, employer = :employer, position = :position, method = :method, "
         "contact = :contact, result = :result, note = :note WHERE id = :id AND removed_at IS NULL", {**entry, "id": number})
@@ -417,7 +453,7 @@ def _said(item: dict[str, Any]) -> str:
 
 
 def _take_off(conn, name: str) -> None:
-    item = next((i for i in _from_jobs(conn) if i["id"] == name), None)
+    item = next((i for i in _from_jobs(conn) if name in _names(i)), None)
     if item is None:
         raise ValueError(f"There's no activity {name} on the record.")
     conn.execute(f"INSERT OR IGNORE INTO {TAKEN_OFF_TABLE} (activity, day, removed_at) VALUES (?, ?, ?)",
@@ -427,13 +463,18 @@ def _take_off(conn, name: str) -> None:
 
 
 def _put_back(conn, name: str) -> None:
-    """The latest one taken off under this name, back on the record, if the job still has it."""
+    """The latest one taken off under this name, back on the record, if the job still has it. For an interview, under
+    whichever of that day's rounds it was kept."""
     row = conn.execute(f"SELECT day FROM {TAKEN_OFF_TABLE} WHERE activity = ? ORDER BY removed_at DESC, day DESC LIMIT 1",
                        (name,)).fetchone()
     if row is None:
         raise ValueError(f"There's no activity {name} you took off.")
-    conn.execute(f"DELETE FROM {TAKEN_OFF_TABLE} WHERE activity = ? AND day = ?", (name, row["day"]))
-    item = next((i for i in _from_jobs(conn) if i["id"] == name and i["day"].isoformat() == row["day"]), None)
+    names = [name]
+    if name.startswith("round-"):
+        names += [f"round-{number}" for number in interviews.day_rounds(conn, int(name.removeprefix("round-")), row["day"])]
+    for each in names:
+        conn.execute(f"DELETE FROM {TAKEN_OFF_TABLE} WHERE activity = ? AND day = ?", (each, row["day"]))
+    item = next((i for i in _from_jobs(conn) if name in _names(i) and i["day"].isoformat() == row["day"]), None)
     if item is not None:
         store.log_event(conn, item["job_id"], RECORD_EVENT, f"Put {_said(item)} back on the work search record.")
 
@@ -445,10 +486,10 @@ def week_start(day: date, starts: str = DEFAULT_WEEK_STARTS) -> date:
     return day - timedelta(days=(day.weekday() - WEEKDAYS.index(starts)) % 7)
 
 
-def weeks(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str, Any]]:
+def weeks(conn, cfg: dict[str, Any], today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
     """Each week from the start of your claim to this one, newest first, with its activities and whether it meets the
     rule. Without a claim_start, the last few weeks."""
-    today = today or date.today()
+    today, now = _clock(today, now)
     held = rule(cfg)
     starts = held["week_starts"]
     current = week_start(today, starts)
@@ -457,7 +498,7 @@ def weeks(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str
         first = current - timedelta(weeks=RECENT_WEEKS - 1)
     first = max(first, current - timedelta(weeks=MAX_WEEKS - 1))
     by_week: dict[date, list[dict[str, Any]]] = {}
-    for item in activities(conn, today):
+    for item in activities(conn, today, now):
         by_week.setdefault(week_start(item["day"], starts), []).append(item)
     claim = date.fromisoformat(held["claim_start"]) if held["claim_start"] else None
     # A week is held to the rule only once you've said when your claim started: before that, the weeks shown may be

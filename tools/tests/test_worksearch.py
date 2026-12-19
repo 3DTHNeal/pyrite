@@ -12,7 +12,7 @@ import unittest
 import unittest.mock as mock
 import urllib.error
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -304,6 +304,86 @@ class InterviewRounds(Base):
         interviews.delete_round(self.conn, job, first)
         again = interviews.add_round(self.conn, job, {"at": "2026-11-05", "kind": "phone_screen"})
         self.assertEqual(self.interviews(), [(f"round-{again}", "interview", date(2026, 11, 5))])
+
+    def test_a_round_later_today_counts_once_its_time_has_come(self):
+        # Saved in the morning, a record mustn't claim an interview that afternoon that may yet be called off.
+        job = self.interviewing()
+        later = interviews.add_round(self.conn, job, {"at": f"{THURSDAY}T15:00", "kind": "onsite"})
+        self.assertEqual(self.interviews_at(datetime(2026, 11, 19, 9, 0)), [])
+        self.assertEqual(self.interviews_at(datetime(2026, 11, 19, 15, 0)), [(f"round-{later}", "interview", THURSDAY)])
+        week = worksearch.weeks(self.conn, config(), THURSDAY, now=datetime(2026, 11, 19, 9, 0))[0]
+        self.assertEqual(week["count"], 0)
+        # Asked about a day gone by, the whole day has come.
+        self.assertEqual(self.interviews(date(2026, 11, 20)), [(f"round-{later}", "interview", THURSDAY)])
+
+    def test_rounds_for_two_jobs_at_one_employer_on_one_day_are_one_interview(self):
+        # A panel that covers two of an employer's postings is one interview, as a state counts a contact.
+        first = self.interviewing(title="Firmware Engineer")
+        second = self.add(company="Initech", source_id="initech-2", title="Firmware Lead", status="interviewing",
+                          applied_at=local_noon("2026-11-02"), interview_at=local_noon("2026-11-03"))
+        one = interviews.add_round(self.conn, first, {"at": "2026-11-12T09:00", "kind": "panel"})
+        interviews.add_round(self.conn, second, {"at": "2026-11-12T09:00", "kind": "panel"})
+        found = [item for item in worksearch.activities(self.conn, THURSDAY) if item["kind"] == "interview"]
+        self.assertEqual([(item["id"], item["day"], item["position"]) for item in found],
+                         [(f"round-{one}", date(2026, 11, 12), "Firmware Engineer; Firmware Lead")])
+        # One logged by hand there that day is the interview, whichever way it was recorded.
+        worksearch.add(self.conn, {"day": "2026-11-12", "kind": "interview", "employer": "initech"}, today=THURSDAY)
+        self.assertEqual([item["source"] for item in worksearch.activities(self.conn, THURSDAY) if item["kind"] == "interview"],
+                         ["you"])
+
+    def test_an_interview_taken_off_stays_off_whichever_of_its_rounds_goes(self):
+        # The record is certified to the state: deleting a round, moving it or removing its job never puts back a day
+        # you took off.
+        job = self.interviewing()
+        first = interviews.add_round(self.conn, job, {"at": "2026-11-12T09:00", "kind": "technical"})
+        interviews.add_round(self.conn, job, {"at": "2026-11-12T13:00", "kind": "hiring_manager"})
+        worksearch.remove(self.conn, f"round-{first}")
+        self.assertEqual(self.interviews(), [])
+        interviews.delete_round(self.conn, job, first)
+        self.assertEqual(self.interviews(), [])
+        # A round added that day afterwards is the same day's interview, still off.
+        third = interviews.add_round(self.conn, job, {"at": "2026-11-12T16:00", "kind": "onsite"})
+        self.assertEqual(self.interviews(), [])
+        # Moving the day's first round to another day leaves the day off, and counts the day it moved to.
+        moved = min(row[0] for row in self.conn.execute("SELECT id FROM rounds WHERE job_id = ?", (job,)))
+        interviews.update_round(self.conn, job, moved, {"at": "2026-11-13T10:00"})
+        self.assertEqual(self.interviews(), [(f"round-{moved}", "interview", date(2026, 11, 13))])
+        # Putting it back puts back the day it was taken off, by the name the record shows it under now.
+        worksearch.remove(self.conn, f"round-{third}", undo=True)
+        self.assertEqual(self.interviews(), [(f"round-{third}", "interview", date(2026, 11, 12)),
+                                             (f"round-{moved}", "interview", date(2026, 11, 13))])
+
+    def test_an_interview_taken_off_stays_off_when_the_job_holding_its_first_round_is_removed(self):
+        first = self.interviewing(title="Firmware Engineer")
+        self.conn.execute("UPDATE jobs SET source_key = 'manual' WHERE id = ?", (first,))
+        second = self.add(company="Initech", source_id="initech-2", title="Firmware Lead", status="interviewing",
+                          applied_at=local_noon("2026-11-02"), interview_at=local_noon("2026-11-03"))
+        one = interviews.add_round(self.conn, first, {"at": "2026-11-12T09:00", "kind": "panel"})
+        interviews.add_round(self.conn, second, {"at": "2026-11-12T09:00", "kind": "panel"})
+        worksearch.remove(self.conn, f"round-{one}")
+        tracking.remove(self.conn, first)
+        self.assertEqual(self.interviews(), [])
+
+    def test_an_interview_logged_twice_at_one_employer_on_one_day_is_refused(self):
+        # One a day at one employer, as the rounds count it: a second would count twice on a record you certify.
+        job = self.interviewing(company="Quill Robotics")
+        interviews.add_round(self.conn, job, {"at": "2026-11-16", "kind": "phone_screen"})
+        body = {"day": "2026-11-16", "kind": "interview", "employer": "Quill Robotics"}
+        first = worksearch.add(self.conn, body, today=THURSDAY)
+        for again in (body, {**body, "employer": " quill  robotics"}):
+            with self.subTest(again), self.assertRaisesRegex(ValueError, rf"already logged an interview at Quill Robotics on Nov 16 \(#{first['id']}\)"):
+                worksearch.add(self.conn, again, today=THURSDAY)
+        other = worksearch.add(self.conn, {**body, "day": "2026-11-17"}, today=THURSDAY)
+        with self.assertRaisesRegex(ValueError, "already logged an interview"):
+            worksearch.update(self.conn, other["id"], body, today=THURSDAY)
+        worksearch.update(self.conn, first["id"], {**body, "note": "Phone screen"}, today=THURSDAY)  # Itself is no clash.
+        worksearch.remove(self.conn, first["id"])  # One taken off doesn't count, so it's no clash either.
+        worksearch.add(self.conn, body, today=THURSDAY)
+        self.assertEqual(len([i for i in worksearch.activities(self.conn, THURSDAY) if i["kind"] == "interview"]), 2)
+
+    def interviews_at(self, now):
+        return [(item["id"], item["kind"], item["day"]) for item in worksearch.activities(self.conn, now.date(), now=now)
+                if item["kind"] in ("interview", "assessment")]
 
 
 class Weeks(Base):

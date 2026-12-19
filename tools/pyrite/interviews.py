@@ -100,21 +100,60 @@ def _own_round(conn, job_id: int, round_id: int):
     return row
 
 
+def employer_key(name: str | None) -> str:
+    """An employer's name to match on: case and spacing don't matter."""
+    return " ".join((name or "").split()).casefold()
+
+
+def day_rounds(conn, round_id: int, day: str) -> list[int]:
+    """The rounds on `day` at the employer of round `round_id`'s job, whichever of its jobs they're for: one interview
+    on the work search record, as `worksearch` counts it. Empty if that round is gone."""
+    row = conn.execute("SELECT j.company FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id WHERE r.id = ?", (round_id,)).fetchone()
+    if row is None:
+        return []
+    employer = employer_key(row["company"])
+    return [found["id"] for found in conn.execute(
+        "SELECT r.id, j.company FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id WHERE substr(r.at, 1, 10) = ? ORDER BY r.id",
+        (day,)) if employer_key(found["company"]) == employer]
+
+
+def release_rounds(conn, round_ids: list[int]) -> None:
+    """Before rounds leave their day, deleted, moved to another day or gone with their job: a note that the day's
+    interview was taken off the work search record, kept under one of them, moves to the rounds left on that day, so
+    the day stays off rather than coming back under another round's name. Their own notes go, since a round's number
+    is given again once the last is deleted, and a note left behind would take off the next round added."""
+    going = set(round_ids)
+    for round_id in round_ids:
+        row = conn.execute("SELECT at FROM rounds WHERE id = ?", (round_id,)).fetchone()
+        if row is None:
+            continue
+        day = str(row["at"])[:10]
+        off = conn.execute("SELECT removed_at FROM work_search_off WHERE activity = ? AND day = ?",
+                           (f"round-{round_id}", day)).fetchone()
+        if off is not None:
+            for other in day_rounds(conn, round_id, day):
+                if other not in going:
+                    conn.execute("INSERT OR IGNORE INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
+                                 (f"round-{other}", day, off["removed_at"]))
+        conn.execute("DELETE FROM work_search_off WHERE activity = ?", (f"round-{round_id}",))
+
+
 def update_round(conn, job_id: int, round_id: int, fields: dict[str, Any]) -> None:
-    _own_round(conn, job_id, round_id)
+    row = _own_round(conn, job_id, round_id)
     values = _round_fields(fields, partial=True)
     if not values:
         return
+    if "at" in values and values["at"][:10] != str(row["at"])[:10]:
+        release_rounds(conn, [round_id])
     conn.execute(f"UPDATE rounds SET {', '.join(f'{key} = ?' for key in values)} WHERE id = ?", (*values.values(), round_id))
     sync_next_step(conn, job_id)
 
 
 def delete_round(conn, job_id: int, round_id: int) -> None:
     row = _own_round(conn, job_id, round_id)
+    # Its interview leaves the work search record with it, unless another round that day keeps it there.
+    release_rounds(conn, [round_id])
     conn.execute("DELETE FROM rounds WHERE id = ?", (round_id,))
-    # Its interview leaves the work search record with it. A round's number is given again once the last is deleted, so
-    # a note that it was taken off the record, left behind, would take off the next round added.
-    conn.execute("DELETE FROM work_search_off WHERE activity = ?", (f"round-{round_id}",))
     log_event(conn, job_id, "round_removed", label(row, day=True))
     sync_next_step(conn, job_id, gone=[label(row)])
 
