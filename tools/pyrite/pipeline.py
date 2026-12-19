@@ -351,8 +351,11 @@ def build_trouble(job) -> str | None:
 BOARD_FIELDS = ("title", "location", "workplace", "comp", "url", "posted_at", "first_posted_at")
 
 
-def apply_triage(conn, job_id: int, fit: str, reason: str) -> None:
-    """Record a verdict on a posting that's still being weighed. Skip passes on it, and anything else shortlists it."""
+def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any] | None = None) -> None:
+    """Record a verdict on a posting that's still being weighed. Skip passes on it, and anything else shortlists it.
+
+    `advice` is what the judging run said of a stretch's gap and the honest material for it (stretch.py). Any other
+    verdict, or one given without it, clears what an earlier verdict left."""
     job = get_job(conn, job_id)
     if job["status"] not in ("new", "shortlisted", "needs_fix", "passed"):
         # A wrong id must not close out a job you've applied to.
@@ -360,7 +363,8 @@ def apply_triage(conn, job_id: int, fit: str, reason: str) -> None:
     if job["applied_at"]:
         # Sent once, it stays sent, whatever its status was set back to since.
         raise ValueError(f"{job_id} {job['company']} - {job['title']} was sent on {store.local_day(job['applied_at']).isoformat()}, so triage left it alone.")
-    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ? WHERE id = ?", (fit, reason, job_id))
+    kept = json.dumps(advice) if advice and fit == "stretch" else ""
+    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ?, fit_advice = ? WHERE id = ?", (fit, reason, kept, job_id))
     if fit == "skip":
         set_status(conn, job_id, "passed", f"Triage: {reason}")
     elif job["status"] == "new":

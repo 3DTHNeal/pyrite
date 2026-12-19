@@ -1,6 +1,6 @@
 # What leaves this computer
 
-Pyrite has no server, account or telemetry. It sends nothing to its author. Everything it keeps stays in your workspace on your own computer. Some features do send data to outside services, and this page lists each one so you can decide which to turn on. Every Claude button says the same in its question before it starts, or in the line beside it when it doesn't ask, and so does **Check boards now** when it checks your mail through Gmail, which is a Claude run too.
+Pyrite has no server, account or telemetry. It sends nothing to its author. Everything it keeps stays in your workspace on your own computer. Some features do send data to outside services, and this page lists each one so you can decide which to turn on. Every Claude button says what it sends in its question before it starts, after the estimate, in one short sentence where the list below is long, or in the line beside it when it doesn't ask, and so does **Check boards now** when it checks your mail through Gmail, which is a Claude run too.
 
 ## What stays on your computer
 

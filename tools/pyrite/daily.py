@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, calllimit, checks, claude_code, confirm, culture, discover, outcomes, signals, skillage
+from . import aiusage, calllimit, checks, claude_code, confirm, culture, discover, outcomes, signals, skillage, stretch
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue, ready_to_send
 from .store import ROOT, get_job, log_event, now, shorten
@@ -73,8 +73,24 @@ def parse_verdict(message: str) -> tuple[str, str] | None:
     its own, can't be told from the real one, so it counts as no verdict and the job is judged again next run. Each
     object is read whole, so braces quoted inside a reason don't break it.
     """
+    found = _verdicts(message)
+    return found[0][:2] if len(found) == 1 else None
+
+
+def verdict_advice(message: str) -> dict[str, Any] | None:
+    """What the one verdict in Claude's reply says of a stretch's gap and the honest material for it, as
+    stretch.from_reply keeps it; None for any other fit, or a reply parse_verdict() doesn't take."""
+    found = _verdicts(message)
+    if len(found) != 1 or found[0][0] != "stretch":
+        return None
+    return stretch.from_reply(found[0][2])
+
+
+def _verdicts(message: str) -> list[tuple[str, str, dict[str, Any]]]:
+    """Each usable verdict in a reply, as (fit, reason, the whole object)."""
     decoder = json.JSONDecoder()
-    text, found, position = message or "", [], 0
+    text, position = message or "", 0
+    found: list[tuple[str, str, dict[str, Any]]] = []
     while (start := text.find("{", position)) != -1:
         try:
             data, end = decoder.raw_decode(text, start)
@@ -86,8 +102,8 @@ def parse_verdict(message: str) -> tuple[str, str] | None:
             continue
         fit, reason = data.get("fit"), data.get("reason")
         if fit in FITS and isinstance(reason, str) and reason.strip():
-            found.append((fit, shorten(UNSAFE_TEXT.sub(" ", reason).strip(), REASON_LIMIT)))
-    return found[0] if len(found) == 1 else None
+            found.append((fit, shorten(UNSAFE_TEXT.sub(" ", reason).strip(), REASON_LIMIT), data))
+    return found
 
 
 def markings(marks: dict[str, Any] | None) -> str:
@@ -161,7 +177,7 @@ def judge(conn, job_id: int, claude: str, deadline: float, marks: dict[str, Any]
     verdict = parse_verdict(reply)
     if not verdict or get_job(conn, job_id)["status"] != "new":
         return None
-    apply_triage(conn, job_id, *verdict)
+    apply_triage(conn, job_id, *verdict, verdict_advice(reply))
     conn.commit()
     return verdict[0]
 

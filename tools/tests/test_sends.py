@@ -235,10 +235,10 @@ class OnThePage(unittest.TestCase):
         # The Judge item says it too, in short, since its button asks with the whole of it.
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
         self.assertIn(server.JUDGE_SENDS, judge["detail"])
-        self.assertIn("fact bank and run notes", server.JUDGE_SENDS)
+        self.assertIn("fact bank, run notes", server.JUDGE_SENDS)
 
     def test_every_question_that_spends_also_says_what_it_sends(self):
-        # Wherever a question carries a run's estimate, it carries what that run sends, ahead of it.
+        # Wherever a question carries a run's estimate, it carries what that run sends, after it (#574).
         files = [self.STATIC / "app.js", *sorted((self.STATIC / "stages").glob("*.js")), *sorted((self.STATIC / "profile").glob("*.js")),
                  self.STATIC / "profile.js"]
         seen = 0
@@ -249,7 +249,7 @@ class OnThePage(unittest.TestCase):
                     continue
                 seen += 1
                 with self.subTest(file=path.name, key=found.group(1)):
-                    self.assertIn(f"sendsSaid({found.group(1)})", text[max(0, found.start() - 40):found.start()])
+                    self.assertIn(f"sendsSaid({found.group(1)})", text[found.end():found.end() + 40])
         self.assertGreaterEqual(seen, 7)
 
     def test_every_button_that_asks_nothing_says_what_it_sends_beside_it(self):

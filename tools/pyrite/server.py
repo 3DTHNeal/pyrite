@@ -73,6 +73,7 @@ from . import (
     spend,
     steps,
     store,
+    stretch,
     tasks,
     tracking,
     unenforced,
@@ -695,9 +696,17 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     demo is the example on purpose, so it has none."""
     if IS_EXAMPLE:
         return []
+    # A resume you imported whose fact lines you haven't drafted, written or put off yet (#550): first, since it's the
+    # quickest way to the achievements setup asks for next.
+    offer = resumeimport.offer()
+    offered = [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None,
+                "text": f"{offer['file']} is saved. Next, draft fact lines from it",
+                "detail": "Import facts has the resume in its box: Claude suggests lines and you keep, edit or drop each one. "
+                          "Or write them by hand under Achievements, or put this away with Not now on Profile.",
+                "tab": "profile/import_facts"}] if offer else []
     # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does. A note ("info"),
     # such as a workspace other accounts can open, is for Profile's Needs you, not something setup must finish.
-    return [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
+    return offered + [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
              "detail": todo.get("detail", todo["fix"]),
              "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
             for todo in doctor.workspace_todos(ROOT, cfg) if todo.get("severity") != "info"]
@@ -723,9 +732,8 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
              "tab": "profile/where" if most == "location" else "profile/roles"}]
 
 
-# What Run Claude now sends, short enough for the Judge item, whose question says it all (sends.py, #542).
-JUDGE_SENDS = ("It sends each posting, with your fact bank and run notes, to Anthropic through Claude Code, and more for "
-               "each draft: its question lists all of it.")
+# What Run Claude now sends, in the words its question says it in, with where the whole of it is (sends.py, #542, #574).
+JUDGE_SENDS = f"{sends.LEAD}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} has the full list."
 
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
@@ -1057,6 +1065,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "spend": spent,
         # What each Claude button's run sends to Anthropic, said in its question or beside it (sends.py, #542).
         "sends": sends.view(cfg, ROOT),
+        # The same in short for the daily run and Tailor these now, as their questions say it, after the estimate (#574).
+        "sends_brief": sends.brief(cfg, ROOT),
         "tasks": runs,
         # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
         "waiting": waiting,
@@ -1165,6 +1175,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # Why it ranks here, as the page's own list has it (#548, #554): Score against Fit, and for a draft that can go,
     # what put it at its place in the order To do's Send items keep.
     job["fit_gap"] = fit_disagreement(job, cfg["run"])
+    # For a stretch, what it's missing and the fact bank's own lines to lead with, held to the fact bank as it is now;
+    # and in the Score's reasons, which keywords you listed the fact bank doesn't hold (#579). Neither number changes.
+    job["stretch_advice"] = stretch.advice(job, get_job(conn, job_id)["fit_advice"], cfg)
+    job["score_reasons"] = stretch.marked_reasons(job["score_reasons"], stretch.unheld_keywords(job, cfg))
     job["send_why"] = ""
     if job["status"] == "ready" and not job["posting_closed_at"] and not job["refreshing"] and not job["changed_since_check"]:
         running = {i for i, run in refresh.states(conn).items() if run and run.get("state") == "running"}
@@ -2190,6 +2204,15 @@ def _save_facts(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
+    if body.get("step") == "masters" and isinstance(body.get("imported"), dict):
+        # Save these on an imported resume: once it's saved, the offer to draft fact lines from it is kept until you
+        # answer it (#550). A save that's refused offers nothing.
+        imported = body["imported"]
+        _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "masters")
+        file, text = imported.get("file"), imported.get("text")
+        if isinstance(file, str) and file.strip() and isinstance(text, str) and text.strip():
+            resumeimport.keep_offer(file, text)
+        return _profile_page()
     if body.get("step") != "gaps":
         return _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), body.get("step"))
     # Answers to gaps also keep which questions were answered and flag the drafts that raised them. What's kept follows
@@ -2317,8 +2340,24 @@ def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -
 
 
 def _profile_page() -> dict[str, Any]:
-    """Everything the Profile tab shows: the files as the sections read them, and History."""
-    return {**profile.view(), **steps.view(), "history": profile.history()}
+    """Everything the Profile tab shows: the files as the sections read them, History, and the offer to draft fact lines
+    from a resume just imported, while it stands (#550)."""
+    return {**profile.view(), **steps.view(), "history": profile.history(), "resume_offer": resumeimport.offer()}
+
+
+# What you can say to the offer to draft fact lines from a resume you imported. Each puts it away for good.
+RESUME_OFFER_ANSWERS = ("draft", "hand", "not_now")
+
+
+def _resume_offer(body: dict[str, Any]) -> dict[str, Any]:
+    """Answer the offer: Draft fact lines from this resume, Write them by hand, or Not now (#550). Import facts stays
+    on Profile whichever you choose."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
+    if body.get("answer") not in RESUME_OFFER_ANSWERS:
+        raise ValueError("Say Draft, Write by hand or Not now.")
+    resumeimport.drop_offer()
+    return _profile_page()
 
 
 def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
@@ -2470,10 +2509,13 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
                              "nothing to confirm. Reload the job to see where its draft stands.")
         if entry.get("refused"):
             raise ValueError(entry["refused"])
-        updated = confirmed.add(current, entry["text"])
+        # Tied to where it sits: the same words under another role are another claim (#433).
+        updated = confirmed.add(current, entry["text"], entry.get("where"))
         confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
         profile.write({"facts": updated}, based_on, f"Confirmed a line of the {job['company']} draft as honest")
-        log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest, and it went "
+        # The line itself goes last, after the section's name, where a run that stopped for it reads it back (#434).
+        where = f", only where it sits ({entry['where']})," if entry.get("where") else ""
+        log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest{where} and it went "
                                                   f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
         conn.commit()
         check = None
@@ -2534,6 +2576,7 @@ def _profile_code(body: dict[str, Any]) -> dict[str, Any]:
 PROFILE_WRITES = {
     "/api/profile/draft": _draft_profile,
     "/api/profile/import-resume": _import_resume,
+    "/api/profile/resume-offer": _resume_offer,
     "/api/settings": _save_settings,
     "/api/settings/options": _save_options,
     "/api/settings/schedule": _change_schedule,

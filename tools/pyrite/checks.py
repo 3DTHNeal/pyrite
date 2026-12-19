@@ -361,12 +361,16 @@ def confirmed_lines(cfg: dict[str, Any], facts: str | None = None) -> frozenset[
 UNCONFIRMED = " "
 
 
-def _unconfirmed(text: str, confirmed: frozenset[str]) -> str:
+def _unconfirmed(text: str, confirmed: frozenset[str], kind: str = "resume") -> str:
     """A draft as written with each line you confirmed as honest blanked, for the checks a confirmation covers: titles
-    and roles. Notes come out first, as they do when it prints, so a line split by one is read whole."""
+    and roles. Notes come out first, as they do when it prints, so a line split by one is read whole. `kind` is the
+    document's, "resume" or "letter": a line confirmed with a place counts only where it sits (#433)."""
     if not confirmed:
         return text
-    return "\n".join(UNCONFIRMED if confirmations.key(row) in confirmed else row for row in COMMENT.sub("", text).split("\n"))
+    rows = COMMENT.sub("", text).split("\n")
+    where = confirmations.places("\n".join(rows), kind)
+    return "\n".join(UNCONFIRMED if confirmations.covers(confirmed, confirmations.key(row), where[at]) else row
+                     for at, row in enumerate(rows))
 
 
 def unguarded_terms(facts: str, forbidden: list[str], own_name: str = "") -> list[str]:
@@ -1394,7 +1398,10 @@ def check_text(
     cited_text = matchable(text)
     # The rows that hold a line you confirmed, read as written rather than as the checks read it, so a line folded to
     # look like it, such as 3⁷ for 37, isn't it. Notes come out first, so each row is the same row in every text below.
-    marked = {i for i, row in enumerate(COMMENT.sub("", text).split("\n")) if confirmations.key(row) in confirmed} if confirmed else set()
+    # A line confirmed with a place counts only where it sits (#433).
+    unnoted = COMMENT.sub("", text)
+    spots = confirmations.places(unnoted, kind) if confirmed else []
+    marked = {i for i, row in enumerate(unnoted.split("\n")) if confirmations.covers(confirmed, confirmations.key(row), spots[i])} if confirmed else set()
     text = printed(text)
     guard = cfg["guard"]
     blocked = blocked_patterns(cfg) if blocked is None else blocked
@@ -7410,7 +7417,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                                       where_out=placed["cover-letter.md"])
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
-        roles = prose_role_errors(_unconfirmed(letter, confirmed), cfg, heading_source, company, title, sources, warnings)
+        roles = prose_role_errors(_unconfirmed(letter, confirmed, "letter"), cfg, heading_source, company, title, sources, warnings)
         claims["cover-letter.md"] += roles
         found["cover-letter.md"] = (errors + roles, warnings)
     if claims_out is not None:
@@ -7555,7 +7562,9 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
             gone = set(judged(name, "\n".join("" if at == number - 1 else other for at, other in enumerate(rows)), every)[1])
             listed.append(entry(number, row, own_findings, [error for error in left if error not in gone], None))
         if listed:
-            found[name] = listed
+            # Where each sits, which a confirmation from the panel is tied to (#433).
+            spots = confirmations.places(text, "letter" if name.startswith("cover-letter") else "resume")
+            found[name] = [{**item, "where": spots[item["line"] - 1]} for item in listed]
     return found
 
 

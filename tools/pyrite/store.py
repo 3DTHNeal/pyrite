@@ -723,9 +723,11 @@ def _migrate(conn) -> None:
     # posting left out was, so Profile can say what a change lets in. Then the process doing a run, and when it started (tasks.py).
     # Then the board's text of a job you added with your own, which tells the board's other listings of it (discover._link).
     # Then what a run was asked for, such as the lean a generic resume takes (tasks.py). Then the jobs a field report
-    # names, as they stood, and its pick to send first (daily.save_briefing).
+    # names, as they stood, and its pick to send first (daily.save_briefing). Then what a stretch's judging run said of
+    # its gap and the honest material for it (stretch.py).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("jobs", "closes_on", columns), ("jobs", "undo", columns), ("jobs", "board_text", columns),
+                                ("jobs", "fit_advice", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns), ("tasks", "args", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
@@ -1166,6 +1168,7 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
     data = dict(row)
     data.pop("undo", None)  # Only Undo reads it.
     data.pop("board_text", None)  # Only matching a board's listings reads it, and it's the board's text, unfenced.
+    data.pop("fit_advice", None)  # Only the job's own panel shows it, once it's checked against the fact bank (stretch.py).
     if not include_description:
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):

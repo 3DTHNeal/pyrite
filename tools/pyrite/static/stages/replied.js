@@ -260,7 +260,7 @@ function repliedPrepRun(job, detail) {
   const replaces = detail.prep_file ? " The brief you have now stays unless the new one passes." : "";
   const button = stageAct(job, running ? "Writing interview prep…" : detail.prep_file ? "Redo interview prep" : "Interview prep",
     { action: "interview_prep" }, { cls: "btn small", title: demoTitle(),
-      ask: `Have Claude write an interview prep brief from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${sendsSaid("prep")}${spendSaid("prep")}`,
+      ask: `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${spendSaid("prep")}${sendsSaid("prep")}`,
       done: `Claude is writing the interview prep for ${job.company}.` });
   button.disabled = running || inDemo() || Boolean(detail.prep_blocked);
   if (detail.prep_blocked) button.title = detail.prep_blocked;

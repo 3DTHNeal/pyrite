@@ -43,3 +43,16 @@ Reply with one line of JSON and nothing else:
 ```
 
 `fit` is one of `strong`, `good`, `stretch` or `skip`. Keep the reason to one sentence of at most 40 words: it's shown on a small card, and anything longer is cut off.
+
+For a stretch, the candidate has to decide whether to spend the try and what they could honestly say, so add four more keys:
+
+```json
+{"fit": "stretch", "reason": "One plain sentence on why.", "gap": "The record has no people management, which this role is built around.", "unsupported": ["People management or hiring"], "lead_with": ["Mentored 3 junior firmware engineers", "Firmware lead on 2 drive launches"], "worth": "Worth one try if the team appeals, leading with the mentoring."}
+```
+
+- `gap`: one or two plain sentences on what the posting asks for that `facts.md` doesn't hold. Put the denial before the claim, so the sentence plainly denies it: "The record has no ISO 26262 work, which the posting requires", never "the posting requires ISO 26262 work, which is missing". Pyrite checks it as it checks a draft: a claim the record doesn't hold that the sentence doesn't deny, a number from neither `facts.md` nor the posting, a name under "Do not use" or a link, and it isn't shown.
+- `unsupported`: each line under "Unsupported" in `facts.md` that the gap touches, copied word for word. An empty list if none does.
+- `lead_with`: up to three whole lines of `facts.md`, copied word for word without the leading "- ", closest to the gap: the honest material to lead with. Never a line under "Do not use", "Unsupported" or "Confirmed lines", and never reworded or shortened: Pyrite shows only lines it finds in `facts.md` exactly as written.
+- `worth`: one sentence on whether it's worth the try, and why.
+
+Leave the four out for any other fit.

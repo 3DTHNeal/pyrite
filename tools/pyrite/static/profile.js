@@ -962,12 +962,13 @@ function profileImporter() {
     const error = h("p", { class: "error", role: "alert" });
     const save = h("button", { class: "btn primary", type: "button", disabled: !found.count }, "Save these");
     const actions = h("div", { class: "row" }, save, h("button", { class: "btn", type: "button", onclick: start }, "Not now"));
-    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${found.read.file}` };
+    // The resume's claims aren't facts yet, so the next thing offered is drafting them from it (#529). The server keeps
+    // the offer, with the text read, once the save goes through, so it lasts until you answer it (#550).
+    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${found.read.file}`,
+      imported: { file: found.read.file, text: found.read.text.replace(/^[=@] /gm, "") } };
     const saved = (data) => {
       profileTake(data);
       profilePending = null;
-      // The resume's claims aren't facts yet, so the next thing offered is drafting them from it (#529).
-      profileJustImported = { file: found.read.file, text: found.read.text.replace(/^[=@] /gm, "") };
       toast("Saved. The files as they were before are in History.");
       renderProfile();
       profileShowImported();
@@ -1010,14 +1011,19 @@ function profileImporter() {
 
 // After Save these: the resume is in, but its claims aren't facts yet, and drafts may only claim facts. Import facts
 // drafts lines from the same resume, which beats retyping each one on Achievements, and still leaves every line to you.
-let profileJustImported = null; // { file, text } of the resume just saved, until its offer is taken or put off.
-
+// The server keeps the offer, as profileData.resume_offer, { file, text }, until you answer it, so a tab change or a
+// reload doesn't lose it (#550), and To do lists it under Finish setup meanwhile.
 function profileImportedOffer(step) {
-  const done = profileJustImported;
+  const done = profileData.resume_offer;
   // On the hub, and the sections the import is offered on or leads to: elsewhere it would follow you round the tab.
   if (!done || !profileData.editable || (step && !["history", "masters", "achievements"].includes(step.id))) return null;
-  const go = (at, text) => {
-    profileJustImported = null;
+  const go = async (answer, at, text) => {
+    try {
+      profileTake(await api("/api/profile/resume-offer", { answer }));
+    } catch (err) {
+      toast(err.message);
+      return;
+    }
     if (text) (profileFactMemos.import_facts ||= { kept: {}, answers: {} }).pasted = text;
     if (at) profileGo(at);
     else renderProfile();
@@ -1028,9 +1034,9 @@ function profileImportedOffer(step) {
       + "from this resume: Claude reads it, with no tools, and suggests lines; you keep, edit or drop each one. "
       + "Nothing goes into facts.md until you keep it and save."),
     h("div", { class: "row" },
-      h("button", { class: "btn primary", type: "button", onclick: () => go("import_facts", done.text) }, "Draft fact lines from this resume"),
-      h("button", { class: "btn", type: "button", onclick: () => go("achievements") }, "Write them by hand"),
-      h("button", { class: "btn", type: "button", onclick: () => go("") }, "Not now")),
+      h("button", { class: "btn primary", type: "button", onclick: () => go("draft", "import_facts", done.text) }, "Draft fact lines from this resume"),
+      h("button", { class: "btn", type: "button", onclick: () => go("hand", "achievements") }, "Write them by hand"),
+      h("button", { class: "btn", type: "button", onclick: () => go("not_now", "") }, "Not now")),
     h("p", { class: "muted" }, `Drafting: ${spendShort("fact_import") || "One Claude call."} It's counted on the Claude usage panel. The resume is put in the box on Import facts for you to start it.`, " ", sendsLine("fact_import")));
 }
 

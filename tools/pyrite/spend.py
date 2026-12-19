@@ -116,7 +116,13 @@ def last_run(conn, key: str) -> dict[str, Any] | None:
     if key == tasks.CLAUDE:
         return _task_run(conn, tasks.CLAUDE, RUN_KINDS)
     if key == tasks.TAILOR:
-        return _task_run(conn, tasks.TAILOR, ("tailor",))
+        # Its own last run, or else the drafting part of the last daily run that drafted, whichever is later, since
+        # both write drafts the same way (#574). "drafting" marks the second.
+        own = _task_run(conn, tasks.TAILOR, ("tailor",))
+        daily = _task_run(conn, tasks.CLAUDE, ("tailor",))
+        if daily and (not own or daily["at"] > own["at"]):
+            return {**daily, "drafting": True}
+        return own
     action = ACTIONS[key]
     return _task_run(conn, action.task, action.kinds) if action.task else _job_run(conn, action)
 
@@ -125,8 +131,11 @@ def _range(low: int, high: int) -> str:
     return f"About {calls(high)}" if low == high else f"About {low} to {calls(high)}"
 
 
-def _history(last: dict[str, Any] | None) -> str:
-    return f"Last time: {used(last)}." if last else "No earlier run to go by."
+def _history(last: dict[str, Any] | None, none: str = "No earlier run to go by.") -> str:
+    if not last:
+        return none
+    # Tailor these now with none of its own goes by the drafting part of the last daily run (#574).
+    return f"The last run's drafting: {used(last)}." if last.get("drafting") else f"Last time: {used(last)}."
 
 
 def _short(low: int, high: int, last: dict[str, Any] | None) -> str:
@@ -165,21 +174,25 @@ def _daily(cfg: dict[str, Any], judge: int, in_line: int) -> tuple[int, int, str
     return judging + now, judging + most * PER_DRAFT + looks, ", ".join(parts)
 
 
-def _limit_said(room: int | None, which: str, high: int) -> str:
-    """The estimate's last sentence for a run your limits hold: whether one would cut it short (#562)."""
+def _limit_said(room: int | None, which: str, high: int) -> tuple[str, str]:
+    """For a run your limits hold, whether one would cut it short (#562): a sentence that goes with the estimate when
+    one would, since it changes the number you decide on (#574), and the estimate's last sentence otherwise. One of
+    the two is always empty."""
     if room is None:
-        return f"An estimate: nothing stops a run at it unless you set a limit under {calllimit.WHERE}."
+        return "", f"An estimate: nothing stops a run at it unless you set a limit under {calllimit.WHERE}."
     if room == 0:
-        return f"{which[0].upper() + which[1:]}, so it would make none. {calllimit.WHERE} sets the limit."
+        return f"{which[0].upper() + which[1:]}, so it would make none. {calllimit.WHERE} sets the limit.", ""
     if high > room:
-        return f"An estimate. Your limit stops it at {calls(room)}, between one call and the next."
-    return f"An estimate, within your limit for a {which}."
+        return f"Your limit stops it at {calls(room)}, between one call and the next.", ""
+    return "", f"An estimate, within your limit for a {which}."
 
 
 def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch: int = 0) -> dict[str, Any]:
     """What each Claude button would spend, for the dashboard: by run, its calls low and high and `said`, the sentences
-    its question adds. `judge` is how many prospects a daily run would judge, `in_line` how many drafts it would find in
-    line, and `batch` how many Tailor these now would write."""
+    its question adds. `lead` is the first of them, the estimate with any limit that would stop the run, which the
+    question puts straight after itself, and `more` the rest, what the last run used and the week's, which follow what
+    the run does (#574). `judge` is how many prospects a daily run would judge, `in_line` how many drafts it would find
+    in line, and `batch` how many Tailor these now would write."""
     week = week_said(conn)
     found: dict[str, Any] = {}
 
@@ -188,8 +201,11 @@ def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch
     def keep(key: str, low: int, high: int, what: str) -> None:
         last = last_run(conn, key)
         head = f"{_range(low, high)}: {what}." if high else "Nothing is waiting, so it should make no Claude calls."
-        tail = _limit_said(room, which, high) if key in LIMITED else ESTIMATE
-        found[key] = {"low": low, "high": high, "last": last, "said": " ".join((head, _history(last), week, tail)),
+        stops, tail = _limit_said(room, which, high) if key in LIMITED else ("", ESTIMATE)
+        none = "No earlier Tailor these now to go by." if key == tasks.TAILOR else "No earlier run to go by."
+        lead = " ".join(part for part in (head, stops) if part)
+        more = " ".join(part for part in (_history(last, none), week, tail) if part)
+        found[key] = {"low": low, "high": high, "last": last, "lead": lead, "more": more, "said": f"{lead} {more}",
                       "short": _short(low, high, last), **({"room": room} if key in LIMITED else {})}
 
     keep(tasks.CLAUDE, *_daily(cfg, judge, in_line))

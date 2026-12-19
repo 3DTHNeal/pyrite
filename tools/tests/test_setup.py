@@ -371,7 +371,7 @@ class NoCodesWhileSettingUp(unittest.TestCase):
         self.assertNotIn("Every claim still goes into your facts by hand", script)
         # It's brought into view: the preview above it was scrolled down to Save these, which left the offer above the
         # window and Open Achievements, the path it replaces, in sight.
-        at = script.index("profileJustImported = { file")
+        at = script.index("const saved = (data) => {", script.index("imported: { file"))
         saved = script[at:script.index("\n    };", at)]
         self.assertTrue("profileShowImported()" in saved)
         shown = script[script.index("function profileShowImported("):]

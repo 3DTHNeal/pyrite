@@ -318,6 +318,12 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     : files.length ? h("p", { class: "tailoring-hand" }, "To fix it yourself, edit ",
       files.flatMap((link, index) => (index ? [" and ", link] : [link])), ` in ${job.app_folder}, then Check again.`) : null;
 
+  // Every finding is on a line it offers to confirm, so the question is whether that line is true, which costs nothing,
+  // before a rewrite that costs Claude calls (#433). The panel has the lines and their buttons.
+  const confirmOnly = job.blocked_fix === "confirm" ? h("p", { class: "callout" },
+    "Every finding here is on a line you could confirm as honest, if it's true as written where it sits. Look at it before you spend a refresh: ",
+    h("button", { class: "btn small", type: "button", onclick: () => openJob(job.id).then(() => goToFix(job, "#drawer .confirm-lines button[data-line]")) },
+      "See the line to confirm")) : null;
   return h("article", { class: `panel tailoring-fix${stuck ? " stuck" : ""}` },
     h("h4", {}, stageOpen(job, { class: "tailoring-open" }, h("span", { class: "tailoring-co" }, job.company), h("span", { class: "tailoring-ti" }, job.title))),
     h("div", { class: "tailoring-meta" },
@@ -330,6 +336,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     h("p", {}, said),
     job.rework ? h("p", { class: "callout" }, job.rework) : null,
     refreshFailed,
+    confirmOnly,
     findings,
     warned,
     overlap,
@@ -344,7 +351,7 @@ function tailoringRefresh(job, detail) {
   const busy = tailoringRefreshing(job);
   const button = stageAct(job, busy ? "Refreshing resume…" : "Refresh resume", { action: "refresh_resume" }, {
     cls: "btn small", done: `Claude is rewriting the resume for ${job.company}. It replaces the draft only if it passes.`,
-    ask: `Have Claude rewrite this resume from the posting and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.${sendsSaid("refresh")}${spendSaid("refresh")}`,
+    ask: `Have Claude rewrite this resume from the posting and your fact bank?${spendLead("refresh")}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.${spendSaid("refresh")}${sendsSaid("refresh")}`,
     title: inDemo() ? DEMO_NO_RUNS : "Claude rewrites the resume now, told what the assay found, up to three tries. Uses your Claude plan." });
   button.disabled = busy || inDemo() || !detail;
   return tailoringNamed(button, job);

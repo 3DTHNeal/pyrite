@@ -919,9 +919,25 @@ class InTheBrowser(Tmp):
                 offer = page.evaluate("() => { const box = document.querySelector('.profile-imported').getBoundingClientRect(); "
                                       "return [box.top, window.innerHeight]; }")
                 shown = page.inner_text(".profile-main")
+                # A reload keeps the offer, and Import facts opens with the resume in its box (#550).
+                page.reload()
+                page.wait_for_selector(".profile-imported")
+                page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/#profile/import_facts")
+                page.wait_for_selector("textarea[aria-label='A resume or letter to import']")
+                boxed = page.input_value("textarea[aria-label='A resume or letter to import']")
+                # Not now puts it away, past another reload.
+                page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/#profile/history")
+                page.click(".profile-imported button:has-text('Not now')")
+                page.wait_for_function("() => !document.querySelector('.profile-imported')")
+                page.reload()
+                page.wait_for_selector(".profile-main")
+                page.wait_for_timeout(300)
+                after = page.inner_text(".profile-main")
             finally:
                 browser.close()
         self.assertEqual(errors, [])
+        self.assertIn("Senior Software Engineer", boxed)
+        self.assertNotIn("Draft fact lines from this resume", after)
         self.assertIn("What Pyrite read from Jordan Lee resume.txt", read)
         self.assertIn("Senior Software Engineer", read)
         self.assertIn("Senior Software Engineer\n\nSpringfield, IL · (555) 010-0199", read)  # Headline and contact line, each its own.

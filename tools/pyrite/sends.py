@@ -59,6 +59,15 @@ SENDS: dict[str, str] = {
              "recent mail through your Gmail connector, so the sender, subject, date and text of the mail it reads go to "
              "Anthropic too"),
 }
+# What a question says a run sends, in one short sentence, where the whole of it is long (#574). The estimate is what
+# you decide on every time, so it comes first, and these follow it; Help's page and test_sends keep the full list above,
+# which the question points to. Each names only what its full sentence names, and ends "and more", so it never reads as
+# all of it. The other runs' sentences are short enough to say whole.
+BRIEF: dict[str, str] = {
+    "claude": ("each posting it judges, with your fact bank, run notes and how your recent applications went; then for "
+               "each draft it writes, the posting, your profile files and more"),
+    "tailor": "for each draft it writes, the posting, your fact bank and run notes, this job's drafts so far, and more",
+}
 # Said only where the run can happen: the mail step runs Claude only with Gmail as the source.
 GMAIL_ONLY = frozenset({"mail"})
 # The runs that start in the workspace, so Claude Code carries what it finds there. The rest start in an empty folder.
@@ -81,10 +90,20 @@ def picked_up(root: Path) -> str:
 
 def view(cfg: dict[str, Any], root: Path) -> dict[str, str]:
     """Each run's sentence, by its key, for this workspace and its settings."""
+    return _said(cfg, root, SENDS)
+
+
+def brief(cfg: dict[str, Any], root: Path) -> dict[str, str]:
+    """The same, as a question says it: BRIEF's short sentence where there is one, with the notes that are true only
+    now, such as the git note in a repository, kept whole."""
+    return _said(cfg, root, {**SENDS, **BRIEF})
+
+
+def _said(cfg: dict[str, Any], root: Path, sentences: dict[str, str]) -> dict[str, str]:
     extra = picked_up(root)
     found = {}
     gmail = cfg.get("inbox", {}).get("source") == "gmail"
-    for key, words in SENDS.items():
+    for key, words in sentences.items():
         if key in GMAIL_ONLY and not gmail:
             continue
         said = f"{LEAD}{words}."
