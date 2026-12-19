@@ -4231,33 +4231,54 @@ function verdictSaid(job) {
   const at = (job.check_where || {}).errors || [];
   const said = result.errors.map((error, i) => {
     const lines = ((at[i] || {}).values || []).flatMap((value) => value.lines.map((line) => line.line));
+    // Where it sits goes before the finding's own full stop, not after it (r4 QA 8).
     const where = lines.length ? `, on ${at[i].file}, ${lines.length === 1 ? "line" : "lines"} ${[...new Set(lines)].join(", ")}` : "";
-    return sentence(`${error}${where}`);
+    return sentence(where ? `${error.replace(/[.\s]+$/, "")}${where}` : error);
   });
   const more = said.length > SAID_PROBLEMS ? ` And ${said.length - SAID_PROBLEMS} more, listed in the verdict.` : "";
-  return `The assay blocked this draft: ${plural(result.errors.length, "problem")}. ${said.slice(0, SAID_PROBLEMS).join(" ")}${more}${warned}`;
+  // Which documents they're in, as the check found them, when the verdict says.
+  const documents = result.documents || {};
+  const found = Object.entries(DRAFT_FILES).filter(([, file]) => documents[file] && documents[file].errors.length)
+    .map(([kind, file]) => [kind, documents[file].errors.length]);
+  const all = found.reduce((sum, [, count]) => sum + count, 0) === result.errors.length;
+  const total = plural(result.errors.length, "problem");
+  const head = !found.length ? total
+    : all && found.length === 1 ? `${total} in ${theDraft(found[0][0])}`
+    : `${total}${all ? ":" : ","} ${found.map(([kind, count]) => `${count} in ${theDraft(kind)}`).join(" and ")}`;
+  return `The assay blocked this draft: ${head}. ${said.slice(0, SAID_PROBLEMS).join(" ")}${more}${warned}`;
 }
 
-// The live check's verdict on the whole draft in one line, each document by name, as a screen reader is told it (#578):
-// "Resume: blocked, 1 problem. Line 6: Resume has numbers not in the fact bank: 5. Cover letter: passes." Each document
-// in the order the editor shows them, so a block is never followed by a pass that sounds like the last word on it.
+// The live check's verdict on the whole draft in one line, as a screen reader is told it (#578): the draft's verdict
+// first, then what blocks it, document by document, then the documents with nothing to fix, as in "Blocked: the resume
+// has 1 problem. Line 6: Resume has numbers not in the fact bank: 5. The cover letter has no problems." A draft that's
+// blocked is never said to pass, in any part of the line, so nothing in it sounds like the last word (r4 adversarial 4).
 const DRAFT_NAMES = { resume: "Resume", letter: "Cover letter" };
 // A finding as a sentence: its own full stop kept, one added where it has none.
 const sentence = (text) => (/[.!?…]['"’”]*$/.test(text) ? text : `${text}.`);
 const SAID_PROBLEMS = 3;
+const theDraft = (kind) => `the ${DRAFT_NAMES[kind].toLowerCase()}`;
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function draftCheckSaid(found) {
-  return Object.keys(DRAFT_FILES).filter((kind) => found[kind]).map((kind) => {
+  const kinds = Object.keys(DRAFT_FILES).filter((kind) => found[kind]);
+  const blocked = kinds.filter((kind) => found[kind].errors.length);
+  const clean = kinds.filter((kind) => !found[kind].errors.length);
+  const warned = (kind) => ((found[kind].warnings || []).length
+    ? ` ${capital(theDraft(kind))} has ${plural(found[kind].warnings.length, "thing")} worth a look.` : "");
+  if (!blocked.length) return `Passes: ${clean.map(theDraft).join(" and ")}.${clean.map(warned).join("")}`;
+  const head = `Blocked: ${blocked.map((kind) => `${theDraft(kind)} has ${plural(found[kind].errors.length, "problem")}`).join(" and ")}.`;
+  const reasons = blocked.map((kind) => {
     const result = found[kind];
-    const warned = (result.warnings || []).length ? ` ${plural(result.warnings.length, "thing")} worth a look.` : "";
-    if (!result.errors.length) return `${DRAFT_NAMES[kind]}: passes.${warned}`;
     // Each finding once, at its line where the check placed it, then those it couldn't.
     const placed = new Set(result.lines.flatMap((mark) => mark.errors));
     const said = [...result.lines.map((mark) => sentence(`Line ${mark.line}: ${mark.errors.join("; ")}`)),
       ...result.errors.filter((error) => !placed.has(error)).map(sentence)];
+    const lead = blocked.length > 1 ? `${DRAFT_NAMES[kind]}: ` : "";
     const more = said.length > SAID_PROBLEMS ? ` And ${said.length - SAID_PROBLEMS} more, listed under the box.` : "";
-    return `${DRAFT_NAMES[kind]}: blocked, ${plural(result.errors.length, "problem")}. ${said.slice(0, SAID_PROBLEMS).join(" ")}${more}${warned}`;
-  }).join(" ");
+    return `${lead}${said.slice(0, SAID_PROBLEMS).join(" ")}${more}${warned(kind)}`;
+  });
+  const rest = clean.map((kind) => `${capital(theDraft(kind))} has no problems.${warned(kind)}`);
+  return [head, ...reasons, ...rest].join(" ");
 }
 
 function draftEditor(job) {

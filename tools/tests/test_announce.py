@@ -145,12 +145,85 @@ class LiveCheck(InTheBrowser):
         self.assertEqual(boxes_live, 0)
         self.assertEqual(len(first), 1, first)
         said = first[0]
-        self.assertTrue(said.startswith("Resume: blocked"), said)
+        # The whole draft's verdict first, and no "passes" anywhere in it while the draft is blocked (r4 adversarial 4).
+        self.assertRegex(said, r"^Blocked: the resume has \d+ problems?\.")
         self.assertIn("12", said)
         self.assertIn("Kubernetes", said)
         self.assertRegex(said, r"[Ll]ine \d+")
-        self.assertTrue(said.endswith("Cover letter: passes."), said)
+        self.assertTrue(said.endswith("The cover letter has no problems."), said)
+        self.assertNotIn("pass", said.lower())
         self.assertEqual(after, first)
+
+
+class CheckSaid(unittest.TestCase):
+    """The live check's line, word for word, for each shape of verdict, run in node (r4 adversarial 4)."""
+
+    def say(self, found):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        start = APP.index("const DRAFT_NAMES")
+        end = APP.index("\nfunction draftEditor(")
+        plural = APP[APP.index("const plural"):].split("\n", 1)[0]
+        code = (f"{plural}\nconst DRAFT_FILES = {{ resume: 'resume.md', letter: 'cover-letter.md' }};\n"
+                f"{APP[start:end]}\nconsole.log(draftCheckSaid({json.dumps(found)}));")
+        return subprocess.run([node, "-e", code], capture_output=True, text=True, check=True).stdout.strip()
+
+    BLOCK = {"errors": ["Resume has numbers not in the fact bank: 150"], "warnings": [],
+             "lines": [{"line": 18, "errors": ["Resume has numbers not in the fact bank: 150"]}]}
+    CLEAN = {"errors": [], "warnings": [], "lines": []}
+
+    def test_a_blocked_resume_with_a_clean_letter_never_ends_on_a_pass(self):
+        said = self.say({"resume": self.BLOCK, "letter": self.CLEAN})
+        self.assertEqual(said, "Blocked: the resume has 1 problem. Line 18: Resume has numbers not in the fact bank: 150. "
+                               "The cover letter has no problems.")
+
+    def test_a_blocked_letter_is_said_first(self):
+        said = self.say({"resume": self.CLEAN, "letter": {**self.BLOCK, "errors": ["Cover letter x"], "lines": []}})
+        self.assertEqual(said, "Blocked: the cover letter has 1 problem. Cover letter x. The resume has no problems.")
+
+    def test_both_blocked_and_both_passing(self):
+        self.assertTrue(self.say({"resume": self.BLOCK, "letter": self.BLOCK}).startswith(
+            "Blocked: the resume has 1 problem and the cover letter has 1 problem."))
+        self.assertEqual(self.say({"resume": self.CLEAN, "letter": {**self.CLEAN, "warnings": ["w", "v"]}}),
+                         "Passes: the resume and the cover letter. The cover letter has 2 things worth a look.")
+        self.assertEqual(self.say({"resume": self.CLEAN}), "Passes: the resume.")
+
+
+class VerdictSaid(CheckSaid):
+    """Save and check's line: which document each problem is in, and where it sits before its own full stop (r4 QA 8)."""
+
+    def verdict(self, job):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        plural = APP[APP.index("const plural"):].split("\n", 1)[0]
+        start = APP.index("const DRAFT_NAMES")
+        end = APP.index("\nfunction draftEditor(")
+        verdict = APP[APP.index("function verdictSaid("):]
+        verdict = verdict[:verdict.index("\n}\n") + 3]
+        code = (f"{plural}\nconst DRAFT_FILES = {{ resume: 'resume.md', letter: 'cover-letter.md' }};\n"
+                f"{APP[start:end]}\n{verdict}\nconsole.log(verdictSaid({json.dumps(job)}));")
+        return subprocess.run([node, "-e", code], capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_a_term_finding_with_its_line_reads_as_one_sentence(self):
+        error = "Resume names terms not in your approved sources: Award. Remove them, or add them if they're true."
+        job = {"check_result": {"errors": [error], "warnings": ["a", "b"],
+                                "documents": {"resume.md": {"errors": [error]}, "cover-letter.md": {"errors": []}}},
+               "check_where": {"errors": [{"file": "resume.md", "values": [{"value": "Award", "lines": [{"line": 20}]}]}]}}
+        self.assertEqual(self.verdict(job), "The assay blocked this draft: 1 problem in the resume. Resume names "
+                                            "terms not in your approved sources: Award. Remove them, or add them if they're "
+                                            "true, on resume.md, line 20. 2 things worth a look.")
+        both = {"check_result": {"errors": ["Build failed: x", "Resume a", "Cover letter b"], "warnings": [],
+                                 "documents": {"resume.md": {"errors": ["Resume a"]}, "cover-letter.md": {"errors": ["Cover letter b"]}}}}
+        self.assertTrue(self.verdict(both).startswith(
+            "The assay blocked this draft: 3 problems, 1 in the resume and 1 in the cover letter. Build failed: x."))
 
 
 class SaveAndCheck(InTheBrowser):
@@ -176,7 +249,8 @@ class SaveAndCheck(InTheBrowser):
     def test_a_blocked_save_focuses_the_block_and_says_what_blocked_it(self):
         focused, said = self.save(BLOCKED_LINE)
         self.assertIn("The assay blocked this draft", focused["text"])
-        self.assertRegex(said, r"^Saved\. The assay blocked this draft: \d+ problems?\.")
+        self.assertRegex(said, r"^Saved\. The assay blocked this draft: \d+ problems? in the resume\.")
+        self.assertNotIn(".,", said)
         self.assertIn("12", said)
         self.assertRegex(said, r"resume\.md, line \d+")
 
