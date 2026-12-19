@@ -2515,6 +2515,15 @@ class NumbersAndCredit(unittest.TestCase):
         self.assertNotRegex(warnings[0], r"with 1'|with 14'")
         self.assertIn("140 automated tests, run nightly", warnings[0].split("Built a rig")[-1])
 
+    def test_a_source_line_another_repeats_with_more_words_is_quoted_once(self):
+        # The fact bank's line, and the master resume's longer one that holds it word for word (round 4's QA, bug 12).
+        facts = ("- Moved drive-to-line-controller messaging to CAN, replacing a serial link on 11 product lines",
+                 "- Firmware lead on 11 drive launches",
+                 "- Firmware lead on 11 drive launches, and builder of the test rig that checks every nightly build.")
+        _, warnings = self.findings("resume", "- Hired 11 interns.", facts)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertEqual(warnings[0].count("Firmware lead on 11 drive launches"), 1, warnings[0])
+
     def test_a_title_held_with_a_count_still_passes(self):
         # A number counted the way the master resume counts it, where the fact bank says it differently.
         self.assertEqual(self.findings("resume", "- Scope: a team of 7 firmware and test engineers.", ()), ([], []))

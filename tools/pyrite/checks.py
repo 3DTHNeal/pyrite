@@ -5213,6 +5213,14 @@ def _quoted_at(sentence: str, value: str, limit: int = 160) -> str:
     return piece
 
 
+def _distinct_quotes(quotes: list[str]) -> list[str]:
+    """The quotes, in order, less any another holds word for word, as where the master resume repeats a fact bank's
+    line with more after it (round 4's QA, bug 12)."""
+    folded = [" ".join(quote.lower().rstrip(".…").split()) for quote in quotes]
+    return [quote for i, quote in enumerate(quotes)
+            if not any(j != i and folded[i] in other and (folded[i] != other or j < i) for j, other in enumerate(folded))]
+
+
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
     """A warning for each number a draft gives that its sources give only beside other words, and for sole credit for
     an amount the sources say was shared, each quoting the source line, for the writer to judge (#568). Neither blocks:
@@ -5244,7 +5252,8 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                     continue  # Not in the sources: number_errors blocks it.
                 noun = _count_noun(sentence, end)
                 if noun and not any(_same_noun(_stem(noun), stem) for _line, stems, _shared in holding for stem in stems):
-                    said = ", ".join(repr(_quoted_at(line, q.value)) for line, _stems, _shared in holding[:3])
+                    said = ", ".join(repr(quote) for quote in _distinct_quotes(
+                        [_quoted_at(line, q.value) for line, _stems, _shared in holding])[:3])
                     warnings.append(
                         f"{label} counts {f'{written} {noun}'!r} in {quoted!r}, but your sources give {written} only for "
                         f"something else: {said}. If {written} {noun} is true, add it to your fact bank; if not, change "

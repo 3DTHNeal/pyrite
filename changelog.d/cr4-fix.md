@@ -8,3 +8,4 @@
 - With **Single-letter keys** off, **Previous** and **Next** no longer say they have the shortcuts K and J.
 - When **Refresh resume**, **Refresh cover letter** or **Draft again** ends, a screen reader is told, with what it did, and the job's timeline names it **Rewrite finished**, not **Rewrite kept**, since one that left the document as it was kept nothing.
 - A screen reader reads the header's numbers and To do's group counts apart from their words, "1 ready to send" and "Upcoming 2", not "1ready to send" and "Upcoming2".
+- A warning that a number counts something else no longer quotes the same source line twice when the master resume repeats it with more words after it.
