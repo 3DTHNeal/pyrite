@@ -649,8 +649,14 @@ class Command(Health):
         self.healthy_runs()
         self.conn.commit()
         out = StringIO()
+        real_report = health.report
+
+        def at_noon(conn, cfg, now=None, deep=False, root=None):
+            # The runs above are healthy as of NOON, so the command is judged then, not on whatever day the suite runs.
+            return real_report(conn, cfg, now=NOON, deep=deep, root=root)
+
         with mock.patch("sys.stdout", out), closing(store.connect(Path(self.tmp.name) / "t.db")) as conn, \
-                mock.patch.object(cli, "_open_db", return_value=conn), \
+                mock.patch.object(cli, "_open_db", return_value=conn), mock.patch.object(health, "report", at_noon), \
                 mock.patch.object(health.shutil, "disk_usage", return_value=mock.Mock(free=10 * 2**20)):
             with self.assertRaises(SystemExit) as stopped:
                 cli.main(["health", "--json"])

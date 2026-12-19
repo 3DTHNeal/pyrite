@@ -21,3 +21,9 @@
 - **Symptom:** QA: `claude mcp add -e PYRITE_HOME=… pyrite -- …`, as docs/agents.md had it, failed with "Invalid environment variable format".
 - **Cause:** the command was written from memory of another tool's flags and never run.
 - **Rule:** Generated figures, extended to commands: a command a page tells someone to run is one that was run.
+
+### 2026-12-19 Health command test failed once the calendar moved on
+
+- **Symptom:** CI on PR 545, test (ubuntu-latest, 3.11): `test_health.Command.test_the_real_command_keeps_incidents_and_exits_two_for_a_failure` found a "pan" incident where it expected "disk". The same test passed on main on Dec 16 and fails on main now.
+- **Cause:** the test recorded runs as of a fixed NOON, while `pyrite health` judged them against the real clock, so three days later the pan read as overdue.
+- **Rule:** Injected clock: the test now passes NOON to the report the command makes.
