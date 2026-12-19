@@ -1,8 +1,8 @@
 """A stretch names its gap and the honest material for it (#579). The judging run Pyrite already makes says, for a
 stretch, what the posting asks for that the fact bank doesn't hold, which lines under "Unsupported" that touches, the
 fact-bank lines closest to it and whether it's worth the try. Nothing of it is shown on trust: a quoted line must be in
-facts.md word for word, an Unsupported line must be one, and Claude's own sentences pass the fact checks a prep brief
-does or aren't shown. Why it ranks here marks a keyword you listed that the fact bank doesn't hold, and the Score's
+facts.md word for word, an Unsupported line must be one, and Claude's own sentences pass what a draft is held to
+or aren't shown. Why it ranks here marks a keyword you listed that the fact bank doesn't hold, and the Score's
 arithmetic stays as it was."""
 import json
 import time
@@ -158,9 +158,10 @@ class Checked(Stretch):
         self.assertIsNone(self.shown(self.stretch_job(fit="good"))["stretch_advice"])
         self.assertIsNone(self.shown(self.stretch_job(advice={}, source_id="old"))["stretch_advice"])
         self.assertIsNone(self.shown(self.stretch_job(advice={}, fit_advice="{not json", source_id="bad"))["stretch_advice"])
-        # And nothing at all when nothing of it holds.
+        # When nothing of it holds, the page still says something was held back, and which (r4 adversarial 6).
         empty = advised(gap="You led ISO 26262 certification.", worth="", unsupported=["Invented"], lead_with=["Invented"])
-        self.assertIsNone(self.shown(self.stretch_job(empty, source_id="none"))["stretch_advice"])
+        shown = self.shown(self.stretch_job(empty, source_id="none"))["stretch_advice"]
+        self.assertEqual(shown, {"gap": "", "worth": "", "unsupported": [], "lead_with": [], "held_back": True, "held": ["gap"]})
 
     def test_the_cards_dont_carry_it(self):
         self.stretch_job()
@@ -175,6 +176,102 @@ class Checked(Stretch):
         block = block[:block.index("\n}\n")]
         for said in ("job.stretch_advice", "lead_with", "unsupported", "worth", "held_back"):
             self.assertIn(said, block)
+
+
+class HeldAsADraftIs(Stretch):
+    """Claude's sentences are shown as checked, so they're held to what a draft is held to, not a private brief: a term
+    neither the fact bank nor the posting holds, one only the posting holds unless the sentence denies it, a number the
+    fact bank doesn't hold, and anything a line under "Unsupported" names unless it's denied (r4 adversarial 1). A
+    clause that only says what the posting asks for claims nothing, so it may name the posting's terms and numbers."""
+
+    DESCRIPTION = ("Firmware Engineering Manager. Manage a team of 8 firmware engineers. Hiring, roadmaps, Yocto "
+                   "experience a plus. Kubernetes for the fleet tools.")
+
+    def setUp(self):
+        super().setUp()
+        facts = store.ROOT / "profile" / "facts.md"
+        was = facts.read_text(encoding="utf-8")
+        self.addCleanup(facts.write_text, was, encoding="utf-8")
+        # This candidate has never managed anyone: their leadership lines go, and the claim is listed as unsupported.
+        lines = [row for row in was.splitlines() if not row.startswith(("- Managed a team", "- Hired 4"))]
+        facts.write_text("\n".join(lines).replace("- Field failures reproduced", "- People management or hiring\n- Field failures reproduced")
+                         + "\n", encoding="utf-8")
+
+    def verdict(self, said):
+        job = self.stretch_job(advised(gap="", worth=said), source_id=said, description=self.DESCRIPTION)
+        return self.shown(job)["stretch_advice"]
+
+    def assertHeld(self, cases, held):
+        for said in cases:
+            with self.subTest(said):
+                shown = self.verdict(said)
+                if held:
+                    self.assertEqual(shown["worth"], "")
+                    self.assertTrue(shown["held_back"])
+                    self.assertEqual(shown["held"], ["worth"])
+                else:
+                    self.assertEqual(shown["worth"], said)
+                    self.assertFalse(shown["held_back"])
+
+    def test_terms_from_nowhere_are_held_back(self):
+        self.assertHeld(["You shipped Rust firmware on Zephyr for six robots.",
+                         "Worth it: your Simulink model-based design work fits."], held=True)
+
+    def test_a_term_only_the_posting_holds_is_held_back_unless_denied(self):
+        self.assertHeld(["You ran Kubernetes clusters for the firmware team.",
+                         "Lead with your Yocto build work.",
+                         "The posting asks for Kubernetes, which you've used."], held=True)
+        self.assertHeld(["The record has no Kubernetes work, which the posting asks for.",
+                         "You haven't used Yocto, so say so and point to the C++ work.",
+                         "The posting asks for Yocto and Kubernetes; your record has neither."], held=False)
+
+    def test_a_number_only_the_posting_holds_is_held_back(self):
+        self.assertHeld(["You have led 8 firmware engineers before, so lead with that.",
+                         "The posting asks for 8 engineers managed, which you have done."], held=True)
+        self.assertHeld(["The record has no people management, which this role is built around: it asks you to "
+                         "manage 8 firmware engineers."], held=False)
+
+    def test_each_unsupported_line_must_be_denied(self):
+        """A phrase family: managed, led, hired, ran and built with each line under "Unsupported"."""
+        self.assertHeld([
+            "Worth it: you managed engineers and hired two at Northbridge.",
+            "Worth it, since you led a team of firmware engineers.",
+            "You hired engineers for the robot group.",
+            "You ran hiring for the firmware group.",
+            "You built the team and ran its hiring.",
+            "You never failed to manage people.",
+            "You built the safety certification process.",
+            "You managed safety certification for the drives.",
+            "You ran simulations that reproduced field failures.",
+            "You built a report of fleet uptime percentages.",
+        ], held=True)
+        self.assertHeld([
+            "The record has no people management or hiring, which this role is built around.",
+            "You haven't managed people or hired anyone.",
+            "The record has no safety certification work.",
+            "The posting asks for people management and hiring.",
+            "Without people management on the record, lead with the simulation work.",
+            WORTH,
+            "Worth it: the simulation work on the drive fits.",
+        ], held=False)
+
+    def test_what_was_held_back_is_named(self):
+        shown = self.shown(self.stretch_job(advised(worth="Talk about Bluebird."), source_id="named"))["stretch_advice"]
+        self.assertEqual((shown["gap"], shown["worth"], shown["held"]), (GAP, "", ["worth"]))
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        block = app[app.index("function stretchBlock("):]
+        block = block[:block.index("\n}\n")]
+        self.assertIn("advice.held", block)
+        self.assertNotIn("about the gap didn't pass", block)
+
+    def test_only_fact_lines_are_material_to_lead_with(self):
+        """Not the fact bank's opening prose nor its timeline's role and date lines (r4 adversarial 7)."""
+        quotes = ["Alex Rivera is a fictional candidate, and every employer and number here is invented.",
+                  "Principal Firmware Engineer, Madison, WI, Jan 2023 – Oct 2026",
+                  "Northbridge Robotics, Jun 2017 – Oct 2026",
+                  "Fact bank", HIL]
+        shown = self.shown(self.stretch_job(advised(lead_with=quotes), source_id="prose"))["stretch_advice"]
+        self.assertEqual(shown["lead_with"], [HIL])
 
 
 class InTheDemo(Base):

@@ -3620,6 +3620,10 @@ function rankBlock(job) {
 // the fact bank's own, found there word for word when the page asked; Claude's own sentences passed the fact checks a
 // prep brief passes, and one that didn't isn't shown. Once it's sent, the gap and the lines are what to prepare for the
 // interview, so they stay, and only whether it's worth the try goes.
+// What of a stretch's advice was held back, as the sentence about it says it.
+const HELD_SAID = { gap: "about the gap", worth: "about whether it's worth the try" };
+const heldSaid = (held) => (held || []).map((name) => HELD_SAID[name]).filter(Boolean).join(" and ") || "about the gap";
+
 function stretchBlock(job) {
   const advice = job.stretch_advice;
   if (!advice) return null;
@@ -3632,8 +3636,8 @@ function stretchBlock(job) {
       h("ul", {}, advice.lead_with.map((line) => h("li", {}, quote(line))))) : null,
     advice.worth && NOT_SENT.includes(job.status) ? h("p", {}, h("strong", {}, "Worth the try?"), ` ${advice.worth}`) : null,
     h("p", { class: "muted" }, "From Claude's judging run. The quoted lines are in your fact bank as written, and anything "
-      + "Claude wrote here passed the same fact checks as a prep brief." + (advice.held_back
-      ? " Some of what Claude wrote about the gap didn't pass them, so it isn't shown." : "")));
+      + "Claude wrote here passed the same fact checks as a draft." + (advice.held_back
+      ? ` What it wrote ${heldSaid(advice.held)} didn't pass them, so it isn't shown.` : "")));
 }
 
 function beforeSendBlock(job) {

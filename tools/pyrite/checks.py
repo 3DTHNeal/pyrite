@@ -5425,6 +5425,155 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     return errors, warnings
 
 
+# Advice about a stretch is shown as checked (#579), so it's held to what a draft is held to rather than a private brief:
+# what follows reads it the way check_text reads an answer to an application's question, and every line under
+# "Unsupported" is a claim it may only deny, worded however it's worded (r4 adversarial 1).
+ADVICE_LABEL = "Advice"
+# A clause that only says what the posting asks for, as in "the posting asks for ROS 2" or "which this role is built
+# around: it asks you to manage a team". It claims nothing of yours, so the posting's own terms and numbers may stand in
+# it, as long as no clause beside it says you have them.
+POSTING_CLAUSE = re.compile(
+    r"^\W*(?:(?:which|that|and|but|as|since|while|where|because|though|so)\s+)?"
+    r"(?:(?:the|this|that|its)\s+(?:posting|role|job|position|listing|employer|ad)\b"
+    r"|(?:it|they)\s+(?:asks?|wants?|needs?|requires?|lists?|expects?|calls?\s+for|seeks?|names?|is\s+built|are\s+built)\b)",
+    re.I)
+ASKED_OF_YOU = re.compile(r"\b(?:asks?|wants?|needs?|requires?|expects?)\s+(?:you|someone|a\s+candidate)\s+to\b", re.I)
+ADVICE_PERSON = re.compile(r"\b(?:you|your|yours|you['’](?:ve|re|d|ll)|i|my|me|we|our)\b", re.I)
+ADVICE_CLAUSE_BREAK = re.compile(r"[.;:!?—–]+|,\s+")
+# The words of a line under "Unsupported" that say nothing of what it's about.
+UNSUPPORTED_STOP = frozenset((
+    "a", "an", "the", "and", "or", "of", "for", "in", "on", "at", "to", "by", "with", "from", "into", "any", "all", "other",
+    "others", "than", "such", "as", "including", "include", "includes", "without", "new", "evidence", "so", "don't", "dont",
+    "claim", "work", "experience", "years", "year", "using", "use", "used"))
+# What a line under "Unsupported" ends with that says what is held, as "beyond writing code under review".
+UNSUPPORTED_EXCEPT = re.compile(r"\b(?:beyond|except|other\s+than|outside(?:\s+of)?|apart\s+from)\b.*", re.I | re.S)
+UNSUPPORTED_ALTERNATIVES = re.compile(r",|;|\(|\)|\bor\b|\band\b|\bincluding\b|\bsuch\s+as\b|\be\.g\.", re.I)
+UNSUPPORTED_SUFFIXES = ("ications", "ication", "ations", "ation", "ments", "ment", "ings", "ing", "ers", "er", "ies", "es",
+                        "ed", "s", "e", "y")
+# Other words for what a line under "Unsupported" names, by the stem of its word, so "led a team of engineers" is the
+# claim "People management or hiring" denies. Past tenses only for a verb as common as "lead": "lead with" is advice.
+UNSUPPORTED_FAMILY = {
+    "manag": r"manag\w*|supervis\w*|led|ran|run|runs|headed|oversaw|oversee\w*|direct\s+reports?",
+    "peopl": r"peopl\w*|persons?|engineers?|staff|teams?|reports|hires|employees|developers|groups?|managers?",
+    "hir": r"hir(?:e|es|ed|ing)|recruit\w*",
+}
+
+
+def _unsupported_stem(word: str) -> str:
+    for _ in range(2):
+        for suffix in UNSUPPORTED_SUFFIXES:
+            if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+                word = word[:-len(suffix)]
+                break
+    return word
+
+
+def unsupported_alternatives(line: str) -> list[list[str]]:
+    """What a line under "Unsupported" names, as patterns: one list for each thing it names, whose patterns must all be
+    found in a sentence for the sentence to be about it. "People management or hiring" names two things, "people
+    management" and "hiring"; "Medical device software standards beyond writing code under review" one, without the
+    part it holds."""
+    found = []
+    for part in UNSUPPORTED_ALTERNATIVES.split(UNSUPPORTED_EXCEPT.sub("", line)):
+        patterns = []
+        for word in re.findall(r"[\w+#][\w+#.-]*[\w+#]|\w", part):
+            low = word.lower()
+            if low in UNSUPPORTED_STOP or (len(low) < 3 and not any(ch.isdigit() for ch in low)):
+                continue
+            if any(ch.isdigit() for ch in low) or not low.isalpha():
+                patterns.append(rf"(?<![\w+]){re.escape(word)}(?![\w+])")
+                continue
+            stem = _unsupported_stem(low)
+            family = UNSUPPORTED_FAMILY.get(stem)
+            patterns.append(rf"\b(?:{stem}\w*{'|' + family if family else ''})\b")
+        if patterns:
+            found.append(patterns)
+    return found
+
+
+def _posting_clauses(text: str) -> str:
+    """The text with each clause that only says what the posting asks for blanked, rows and places kept. Only where
+    every other clause of its sentence that speaks of you is a negative one: "The posting asks for X, which you have"
+    says you have it."""
+    out = list(text)
+    for sentence in re.finditer(r"[^.!?\n]+[.!?]*", text):
+        start = sentence.start()
+        pieces = []
+        at = 0
+        body = sentence.group(0)
+        for cut in ADVICE_CLAUSE_BREAK.finditer(body):
+            pieces.append((at, cut.start()))
+            at = cut.end()
+        pieces.append((at, len(body)))
+        asking = [(a, b) for a, b in pieces if POSTING_CLAUSE.search(body[a:b])
+                  and not ADVICE_PERSON.search(ASKED_OF_YOU.sub(" ", body[a:b]))]
+        if not asking:
+            continue
+        others = [body[a:b] for a, b in pieces if (a, b) not in asking]
+        if any(ADVICE_PERSON.search(other) and not NEGATIVE.search(other) for other in others):
+            continue
+        for a, b in asking:
+            out[start + a:start + b] = " " * (b - a)
+    return "".join(out)
+
+
+def _claimed(text: str, patterns: list[str], disclaimers: list[str]) -> bool:
+    """Whether a sentence of `text` that holds every one of `patterns` makes the claim rather than denying it, as the
+    checks read a denial of a claim under "Unsupported": "never failed to" and the like make it."""
+    for sentence in claims.SENTENCE.split(text):
+        try:
+            if not all(re.search(pattern, sentence, re.I) for pattern in patterns):
+                continue
+        except re.error:
+            continue
+        errors, denied = _unsupported(sentence, patterns, disclaimers, ADVICE_LABEL)
+        if errors or denials(sentence, denied, ADVICE_LABEL, disclaimers, errors)[0]:
+            return True
+    return False
+
+
+def check_advice(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "",
+                 facts: str | None = None) -> list[str]:
+    """Why a sentence of Claude's advice about a stretch can't be shown as checked, or nothing when it can (#579).
+
+    Everything check_brief blocks, and what a draft blocks that a brief only warns about: a term neither the fact bank
+    nor the posting uses; a term only the posting uses, unless the sentence denies it; a number the fact bank doesn't
+    hold; and anything a line under "Unsupported" names, read as its words and their family rather than only by the
+    patterns under [guard], unless the sentence denies it. A clause that only says what the posting asks for claims
+    nothing, so the posting's terms and numbers may stand there."""
+    errors = list(check_brief(text, cfg, sources, company, title, posting)[0])
+    guard = cfg["guard"]
+    disclaimers = disclaimer_patterns(guard)
+    plain_text, plain_sources, plain_company, plain_title, plain_posting = (
+        matchable(part) for part in (text, sources, company, title, posting))
+    plain_company = _as_name(plain_company, NAME_WORDS["company"])
+    plain_title = _as_name(plain_title, NAME_WORDS["title"])
+    yours = _posting_clauses(set_aside(set_aside(plain_text, plain_company), plain_title))
+    vocab = vocabulary(plain_sources)
+    allowed = vocabulary(f"{plain_company} {plain_title}") | {w.lower() for w in guard.get("ordinary_words", [])}
+    plain = "\n".join(_clean_markup(NUMBER.sub(" ", line)) for line in yours.splitlines())
+    novel = _novel_terms(plain, vocab, allowed)
+    asked_for = vocabulary(plain_posting)
+    nowhere = [term for term in novel if term.lower().strip("+") not in asked_for]
+    if nowhere:
+        errors.append(f"{ADVICE_LABEL} names terms neither your fact bank nor the posting uses: {', '.join(nowhere[:15])}")
+    from_posting = [term for term in novel if term not in nowhere]
+    from_posting += _borrowed_terms(plain, plain_posting, vocab, allowed, novel) if plain_posting else []
+    claimed_terms = [term for term in dict.fromkeys(from_posting)
+                     if _claimed(yours, [rf"(?<![\w+]){re.escape(term)}(?![\w+])"], disclaimers)]
+    if claimed_terms:
+        errors.append(f"{ADVICE_LABEL} claims terms only the posting uses: {', '.join(claimed_terms[:15])}")
+    # A line under "Unsupported" may lend its numbers only to a denial of it, as "no ISO 26262 work": anywhere else the
+    # line's words are a claim, held below.
+    unsupported_lines = unsupported_text(cfg, facts)
+    errors += number_errors(ADVICE_LABEL, yours, f"{without_contact(plain_sources)}\n{matchable(unsupported_lines)}",
+                            "not in the fact bank")
+    for line in dict.fromkeys(unsupported_lines.splitlines()):
+        if any(_claimed(yours, patterns, disclaimers) for patterns in unsupported_alternatives(line)):
+            errors.append(f"{ADVICE_LABEL} makes a claim your fact bank lists as unsupported: {line[:120]!r}")
+    return list(dict.fromkeys(errors))
+
+
 def check_resume_structure(text: str, cfg: dict[str, Any], reference: str | None = None,
                            confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
                            facts: str | None = None) -> tuple[list[str], list[str]]:

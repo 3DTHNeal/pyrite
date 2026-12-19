@@ -7,10 +7,12 @@ worth the try. No extra Claude call.
 
 None of it is shown on trust, and it's held to the fact bank as it is when the page asks, not when Claude judged: a
 quoted line must be a whole line of facts.md as written, outside "Do not use", "Unsupported", the contact details and
-"Confirmed lines", which are no source. An Unsupported line must be one. Claude's own sentences, the gap and whether
-it's worth it, pass the checks a prep brief passes (checks.check_brief): no claim the record doesn't hold unless it
-denies it, no number from neither the record nor the posting, no name under "Do not use", no link. One that fails isn't
-shown, and the page says something was held back.
+"Confirmed lines", which are no source, and a fact line under a heading, not the file's opening prose or a role and its
+dates. An Unsupported line must be one. Claude's own sentences, the gap and whether it's worth it, are shown as
+checked, so they're held to what a draft is (checks.check_advice), not a private brief: no term or number the record
+doesn't hold, a term only the posting holds only where the sentence denies it, nothing a line under "Unsupported" names
+unless it's denied, no name under "Do not use", no link. One that fails isn't shown, and the page says which was held
+back.
 
 It also marks a keyword you listed under [scoring] that the fact bank doesn't hold, as "manage a team (not in your fact
 bank)", in Why it ranks here. Score is what you asked for, so its arithmetic doesn't change: this only shows which of its
@@ -64,11 +66,24 @@ def _shown(line: str) -> str:
     return " ".join(BOLD.sub(r"\1", BULLET.sub("", line)).split())
 
 
+# A role or an employer with its dates, as a timeline lists them: where you were, not something you did.
+DATED = re.compile(r"\b(?:19|20)\d\d\s*[–—-]\s*(?:(?:19|20)\d\d|present|now|today)\b|"
+                   r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(?:19|20)\d\d\s*[–—-]", re.I)
+
+
 def material(facts: str) -> dict[str, str]:
-    """The fact bank's own lines a stretch may quote, by their key: each line it holds as true, without its id."""
+    """The fact bank's own lines a stretch may quote, by their key: each fact line it holds as true, without its id. A
+    fact line is a bullet under a heading: not the file's opening prose, and not a role or an employer with its dates,
+    which say where you were rather than what you did (r4 adversarial 7)."""
     held = claimable(without_contact(confirmations.without(facts)))
-    lines = (row for row in held.splitlines() if row.strip() and not row.lstrip().startswith("#"))
-    return {_key(row): _shown(row) for row in lines if _key(row)}
+    found, headed = {}, False
+    for row in held.splitlines():
+        if row.lstrip().startswith("#"):
+            headed = True
+            continue
+        if headed and BULLET.match(row) and not DATED.search(row) and _key(row):
+            found[_key(row)] = _shown(row)
+    return found
 
 
 def _facts() -> str:
@@ -81,8 +96,9 @@ def _facts() -> str:
 def advice(job: dict[str, Any], raw: str | None, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """What's shown of a stretch's advice, held to the fact bank as it is now; None when there's none to show.
 
-    `raw` is the job's kept advice, as from_reply() made it. `held_back` says that Claude wrote something about the gap
-    that didn't pass the fact checks, so it isn't shown."""
+    `raw` is the job's kept advice, as from_reply() made it. `held_back` says that Claude wrote something that didn't pass
+    the fact checks, so it isn't shown, and `held` names which of "gap" and "worth" it was. When nothing else is left to
+    show, that alone is shown, so the page still says so (r4 adversarial 6)."""
     if job.get("fit") != "stretch" or not raw:
         return None
     try:
@@ -101,14 +117,14 @@ def advice(job: dict[str, Any], raw: str | None, cfg: dict[str, Any]) -> dict[st
     said = {}
     for name in ("gap", "worth"):
         text = kept[name]
-        errors = checks.check_brief(text, cfg, sources, job.get("company") or "", job.get("title") or "",
-                                    job.get("description") or "")[0] if text else []
+        errors = checks.check_advice(text, cfg, sources, job.get("company") or "", job.get("title") or "",
+                                     job.get("description") or "", facts) if text else []
         said[name] = "" if errors else text
-    held_back = any(kept[name] and not said[name] for name in ("gap", "worth"))
+    held = [name for name in ("gap", "worth") if kept[name] and not said[name]]
     shown = {**said, "unsupported": unsupported, "lead_with": quotes}
-    if not any(shown.values()):
+    if not any(shown.values()) and not held:
         return None
-    return {**shown, "held_back": held_back}
+    return {**shown, "held_back": bool(held), "held": held}
 
 
 def unheld_keywords(job: dict[str, Any], cfg: dict[str, Any]) -> set[str]:
