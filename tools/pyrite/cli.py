@@ -1089,6 +1089,18 @@ def cmd_worksearch(args, conn):
     for week in found["weeks"][:args.weeks]:
         print()
         print("\n".join(_week_text(week, rule)))
+    _print_undated(found["undated"])
+
+
+def _print_undated(jobs: list[dict[str, Any]]) -> None:
+    """Jobs moved to Interviewing with no round on record, whose interview isn't counted until its day is."""
+    if not jobs:
+        return
+    print()
+    print("Interviewing, with no round on record, so no interview is counted for these yet. An interview counts on its "
+          "round's day: add the round on the job, or log the interview here.")
+    for job in jobs:
+        print(f"  job {job['job_id']}: {words.plain(job['employer'])}, {words.plain(job['position'])}")
 
 
 @_with_db

@@ -112,6 +112,9 @@ def update_round(conn, job_id: int, round_id: int, fields: dict[str, Any]) -> No
 def delete_round(conn, job_id: int, round_id: int) -> None:
     row = _own_round(conn, job_id, round_id)
     conn.execute("DELETE FROM rounds WHERE id = ?", (round_id,))
+    # Its interview leaves the work search record with it. A round's number is given again once the last is deleted, so
+    # a note that it was taken off the record, left behind, would take off the next round added.
+    conn.execute("DELETE FROM work_search_off WHERE activity = ?", (f"round-{round_id}",))
     log_event(conn, job_id, "round_removed", label(row, day=True))
     sync_next_step(conn, job_id, gone=[label(row)])
 
