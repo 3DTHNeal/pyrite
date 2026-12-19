@@ -206,13 +206,23 @@ def versions() -> dict[str, str]:
     return {key: version(read(key)) for key in FILES}
 
 
-def known_titles(cfg: dict[str, Any]) -> tuple[str, ...]:
-    """Job titles from the resume every draft's headings must match, which settle where a title with a comma ends."""
+def known_titles(cfg: dict[str, Any], texts: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Job titles from the resume every draft's headings must match, which settle where a title with a comma ends:
+    "Postdoctoral Researcher, Robot Perception Lab" is one title where that resume heads a role with it. With `texts`,
+    the profile's files as they will be once saved, where that resume is the master resume, its titles are those of
+    texts["resume"], so a change read back before saving is read as it will be after (#567)."""
     source = cfg.get("guard", {}).get("heading_source", "")
+    if texts is not None and source == FILES["resume"] and "resume" in texts:
+        return titles_in(texts["resume"])
     path = store.ROOT / source if source else None
     if not path or not path.is_file():
         return ()
-    return tuple(dict.fromkeys(m.group(1).strip() for m in ROLE_HEADING.finditer(path.read_text(encoding="utf-8"))))
+    return titles_in(path.read_text(encoding="utf-8"))
+
+
+def titles_in(text: str) -> tuple[str, ...]:
+    """The job titles a resume heads its roles with, its #### headings' first parts, once each."""
+    return tuple(dict.fromkeys(m.group(1).strip() for m in ROLE_HEADING.finditer(text)))
 
 
 def _terms(text: str) -> list[str]:
