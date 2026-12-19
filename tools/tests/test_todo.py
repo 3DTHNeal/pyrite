@@ -523,3 +523,57 @@ class InterviewsAboveSetup(Base):
         self.round(f"{(self.today + timedelta(days=4)).isoformat()}T10:00", kind="onsite")
         orders = server.build_state(self.conn, CFG)["orders"]
         self.assertEqual([o["rank"] for o in orders], sorted(o["rank"] for o in orders))
+
+
+class Badge(Base):
+    """#559: the rail's To do number counts what needs a decision now. Once drafts exist, setup is told apart: a mark of
+    its own beside the number, still listed under Finish setup, rather than half the number for a week."""
+
+    def setUp(self):
+        super().setUp()
+        todos = [{"what": f"profile/file-{n}.md is still the fictional example's.", "fix": "Replace it."} for n in range(4)]
+        patcher = mock.patch.object(doctor, "workspace_todos", return_value=todos)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        past = (date.today() - timedelta(days=2)).isoformat()
+        self.add(source_id="due", company="Marlow", status="applied", applied_at=store.now(), next_action="Follow up",
+                 next_action_date=past)
+
+    def badges(self):
+        state = server.build_state(self.conn, CFG)
+        counted: dict[str, list[str]] = {}
+        for order in state["orders"]:
+            counted.setdefault(order["badge"] or "", []).append(order["kind"])
+        return counted, state
+
+    def test_with_drafts_the_number_counts_sends_and_follow_ups_and_setup_is_apart(self):
+        for n, company in enumerate(("Kestrel", "Quill", "Halcyon", "Brightwater")):
+            self.add(source_id=f"r{n}", company=company, status="ready", fit="strong", score=80 - n, ready_at=store.now())
+        counted, state = self.badges()
+        self.assertEqual(sorted(counted["now"]), ["Follow up", "Send", "Send", "Send", "Send"])
+        self.assertEqual(counted["setup"], ["Finish setup"] * 4)
+        # Still listed in full under Finish setup.
+        group = next(g for g in state["inbox"] if g["kind"] == "Finish setup")
+        self.assertEqual(len(group["orders"]), 4)
+
+    def test_a_blocked_first_draft_counts_as_a_draft(self):
+        self.add(source_id="b", company="Pemberton", status="needs_fix")
+        counted, _ = self.badges()
+        self.assertEqual(counted["setup"], ["Finish setup"] * 4)
+        self.assertIn("Blocked", counted["now"])
+
+    def test_before_any_draft_setup_counts_in_the_number(self):
+        counted, _ = self.badges()
+        self.assertEqual(sorted(counted["now"]), ["Finish setup"] * 4 + ["Follow up"])
+        self.assertNotIn("setup", counted)
+
+    def test_a_draft_sent_long_ago_still_counts_as_drafts_existing(self):
+        self.add(source_id="s", company="Fenwick", status="applied", applied_at=store.now(), ready_at=store.now())
+        self.assertEqual(self.badges()[0]["setup"], ["Finish setup"] * 4)
+
+    def test_the_rail_and_the_browser_tab_count_by_it(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        rail = script[script.index("function renderRail("):]
+        self.assertIn("todoCounts()", rail)
+        self.assertIn("todoCounts()", script[script.index("function render() {"):])
+        self.assertIn('id="count-todo-setup"', (server.STATIC / "index.html").read_text(encoding="utf-8"))

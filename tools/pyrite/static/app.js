@@ -780,6 +780,14 @@ function firstSteps(after = false) {
       h("small", { class: "muted" }, guide, " in Help says what comes after.")));
 }
 
+// What the To do badge counts, as the server marks each item (#559): `now`, what needs a decision now, in its number,
+// and `setup`, what Finish setup still lists once drafts exist, in a mark of its own beside it. An item that only says
+// what's going on, such as a run under way, counts in neither. A copy of the page from before the marks counts all.
+function todoCounts() {
+  const badge = (o) => (o.badge === undefined ? "now" : o.badge);
+  return { now: state.orders.filter((o) => badge(o) === "now").length, setup: state.orders.filter((o) => badge(o) === "setup").length };
+}
+
 // The rail's counts, and each pipeline stage under Pipeline with how many jobs are at it now, each counted once. A
 // stage opens its own page.
 function renderRail() {
@@ -789,7 +797,14 @@ function renderRail() {
     el.className = `rail-count${tone ? ` ${tone}` : ""}`;
     el.title = why || "";
   };
-  count("count-todo", state.orders.length, "hot", "Things that need you");
+  const todo = todoCounts();
+  const setupSaid = todo.setup ? `${plural(todo.setup, "setup item")} under Finish setup` : "";
+  count("count-todo", todo.now, "hot", setupSaid ? `${todo.now === 1 ? "1 thing that needs" : `${todo.now} things that need`} you now, and ${setupSaid}` : "Things that need you");
+  // Setup apart: a dot beside the number, named for a screen reader as for the pointer.
+  const setupMark = $("count-todo-setup");
+  setupMark.hidden = !todo.setup;
+  setupMark.title = todo.setup ? (todo.now ? `And ${setupSaid}` : `Nothing needs you now but ${setupSaid}`) : "";
+  fill(setupMark, todo.setup ? h("span", { class: "visually-hidden" }, `, and ${setupSaid}`) : null);
   count("count-radar", state.stats.to_triage, "", `${state.stats.fresh} new, ${plural(state.stats.possible_ghosts, "possible ghost")}`);
   const closed = (state.closed || []).reduce((sum, c) => sum + c.count, 0);
   count("count-archive", closed, "", closedLine());
@@ -2608,8 +2623,9 @@ function render() {
   $("demo-tag").hidden = !state.demo;
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
-  // The to-do count shows in the browser tab, so a background tab says when something needs you.
-  document.title = state.orders.length ? `(${state.orders.length}) Pyrite` : "Pyrite";
+  // The to-do count shows in the browser tab, so a background tab says when something needs you, as the rail's does.
+  const todo = todoCounts().now;
+  document.title = todo ? `(${todo}) Pyrite` : "Pyrite";
   renderSweep();
   renderRuns();
   renderHealth();

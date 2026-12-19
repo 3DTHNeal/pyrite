@@ -85,6 +85,8 @@ Each runs in the background, shows its progress in the status line while the cry
 
 **To do** lists what needs you, most urgent first, and each item opens its job, at the tab its row below names and otherwise at Overview. What can't wait leads: a possible scam or reply, an interview today or tomorrow, an interview's or offer's next step, and anything closing within two days. Then come the drafts to send, the morning's main action, then the rest of the week's interviews under **Upcoming** and the rounds just over under **How it went**, then the postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then what needs fixing or a decision, and last what can wait, in the order of the table below. The key numbers beside its name each have a tooltip: **ready to send** counts what To do lists under **Send**, drafts whose pass still covers them and whose posting is still up, and its tooltip says how many more to check again and how many more came down. The Pipeline board still has every job at its stage.
 
+The number beside **To do** in the rail, and in the browser tab's title, counts what needs a decision now. Once Pyrite has written a draft, what **Finish setup** still lists is told apart: a grey dot beside the number, whose tooltip says how many setup items there are, rather than part of it. Before the first draft, finishing setup is what there is to do, so it's counted in the number.
+
 | Item | When it shows |
 |---|---|
 | **Possible scam** | A posting you haven't sent has a scam's tells, or mail about hiring has them ([Reply detection](mail.md)) |

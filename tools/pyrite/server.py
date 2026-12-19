@@ -723,6 +723,16 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
              "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
 
 
+def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:
+    """Mark how the rail's To do badge counts each item (#559): "now" in its number, which is what needs a decision now,
+    "setup" in a mark of its own beside it, or None for an item that only says what's going on, such as a run under
+    way. Setup is told apart once any draft exists: before the first, finishing it is what there is to do, so it's
+    counted in the number. Every item stays on the list either way."""
+    drafted = any(job["ready_at"] or job["status"] in ("ready", "needs_fix") for job in jobs)
+    for order in orders:
+        order["badge"] = None if order.get("busy") else "setup" if drafted and order["kind"] == "Finish setup" else "now"
+
+
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
     """What an interview's to-do item says of its prep brief: read it, it's being written, or how to have one (#535)."""
     if (preps.get(row["job_id"]) or {}).get("state") == "running":
@@ -900,6 +910,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
                     + interviews.round_orders(conn, prep_line=lambda row: _prep_line(row, preps)),
                     key=lambda order: order["rank"])
+    _badges(orders, jobs)
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
     # check again isn't, and is counted apart.
     stats["to_send"] = sum(order["kind"] == "Send" for order in orders)
