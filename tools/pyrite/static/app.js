@@ -3186,7 +3186,7 @@ function checkBlock(job) {
   const result = job.check_result;
   if (!result) return null;
   const list = (items) => h("ul", {}, items.map((item) => h("li", {}, item)));
-  const blocks = [];
+  const blocks = [passedBlock(job)];
   if (result.errors && result.errors.length) {
     blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), list(result.errors),
       job.status === "needs_fix" ? recheckButton(job) : null));
@@ -3211,6 +3211,21 @@ function checkBlock(job) {
     blocks.push(h("p", { class: "muted" }, `Sent with drafter ${job.older_drafter.join(" and ")}. What was sent is the record, so it isn't rebuilt.`));
   }
   return blocks;
+}
+
+// The verdict on a draft that's ready to send, where a blocked one shows what blocked it (#306): only while the pass
+// still covers the files and the sources as they are now. Once either changes, Overview says to check it again instead.
+// A pass from before Pyrite recorded what it covered can't say that, so it shows nothing here.
+function passedBlock(job) {
+  const result = job.check_result;
+  if (!result || !result.ok || !result.checked || !result.checked_sources || job.status !== "ready"
+    || (job.changed_since_check || []).length) return null;
+  const when = result.checked_at ? ` ${ago(result.checked_at)}` : "";
+  const warned = (result.warnings || []).length;
+  return h("div", { class: "callout good passed", tabindex: "-1" },
+    h("strong", {}, "The assay passed this draft"),
+    h("p", {}, `Checked${when} against your fact bank, approved sources and [guard] rules, none of which has changed since, `
+      + `and nothing in it was blocked.${warned ? " Read what's under Worth a look before you send it." : ""}`));
 }
 
 // The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what to do next.

@@ -313,7 +313,9 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             # Page counts only exist once the PDFs do.
             report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                               job["source_key"], job["source_id"])
-    # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows.
+    # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
+    # every verdict when it was made.
+    report["checked_at"] = store.now()
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
         (json.dumps(report), json.dumps(collect_files(folder)), job_id),

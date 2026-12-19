@@ -821,5 +821,21 @@ class InTheBrowser(Dashboard):
         self.assertNotIn(f"first {checks.CONFIRMABLE_LINES} such lines", text)
 
 
+class PassedVerdict(Dashboard):
+    """#306: a draft that passed says so on its panel, with when it was checked, so a pass records the time."""
+
+    def test_a_pass_records_when_it_was_checked_and_a_block_too(self):
+        blocked = json.loads(store.get_job(self.conn, self.job)["check_result"])
+        self.assertFalse(blocked["ok"])
+        self.assertTrue(blocked["checked_at"])
+        (self.folder / "resume.md").write_text(RESUME, encoding="utf-8")
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        status, job = self.call(f"/api/job/{self.job}")
+        self.assertEqual((status, job["status"], job["changed_since_check"]), (200, "ready", []))
+        self.assertTrue(job["check_result"]["ok"])
+        self.assertGreaterEqual(job["check_result"]["checked_at"], blocked["checked_at"])
+
+
 if __name__ == "__main__":
     unittest.main()
