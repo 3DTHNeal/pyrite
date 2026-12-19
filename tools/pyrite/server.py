@@ -966,6 +966,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["draft_text"] = drafts.texts(job)
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
+    # Which line each number and term the verdict lists is on, in the documents as they are now (#531).
+    job["check_where"] = drafts.check_where(job["draft_text"], job["check_result"])
     # The lines of a blocked draft you could confirm as honest, and the fact bank's version they'd be added to (#417).
     job["confirmable"] = drafts.confirmable(get_job(conn, job_id), cfg)
     job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""

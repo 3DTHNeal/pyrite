@@ -229,11 +229,16 @@ def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]
     return "\n".join(lines)
 
 
-def check(report: dict[str, Any]) -> str:
-    """The assay's verdict: whether it passed, each error and warning on a line of its own, and which drafter built the files."""
+def check(report: dict[str, Any], where: list[dict[str, Any] | None] | None = None) -> str:
+    """The assay's verdict: whether it passed, each error and warning on a line of its own, and which drafter built the
+    files. `where`, checks.flagged_where's for the errors, puts each number and term an error lists on its line (#531)."""
     errors, warnings = report["errors"], report["warnings"]
     lines = ["The assay passed this draft." if report["ok"] else f"The assay blocked this draft: {plural(len(errors), 'problem')} to fix."]
-    lines += [f"  - {plain(error)}" for error in errors]
+    for error, at in zip(errors, where or [None] * len(errors), strict=True):
+        lines.append(f"  - {plain(error)}")
+        if at:
+            lines += [f"      {value['value']}: {at['file']} line {line['line']}: {line['text']}"
+                      for value in at["values"] for line in value["lines"]]
     if warnings:
         lines.append(f"{plural(len(warnings), 'warning')}, which don't block it:")
         lines += [f"  - {plain(warning)}" for warning in warnings]

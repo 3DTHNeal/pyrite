@@ -3238,20 +3238,35 @@ function replyBlock(job) {
       onclick: () => tryAct(job.id, { action: "dismiss_reply" }) }, "Dismiss")));
 }
 
+// Each number and term a finding lists, with the line of the draft it's on, as a quoted claim already shows its own
+// (#531). The server finds them in the documents as they are now; a finding that quotes its line has none.
+const FLAGGED_LINES_SHOWN = 3;
+function flaggedLines(at) {
+  if (!at || !at.values || !at.values.length) return null;
+  return h("ul", { class: "flagged-lines" }, at.values.map((value) => {
+    const shown = value.lines.slice(0, FLAGGED_LINES_SHOWN);
+    const more = value.lines.length - shown.length;
+    return h("li", {}, h("strong", {}, value.value), ` is on ${at.file}, ${value.lines.length === 1 ? "line" : "lines"} `,
+      shown.map((line, i) => [i ? ", " : "", `${line.line}: `, h("q", {}, line.text)]),
+      more ? ` and ${plural(more, "more line")}` : "");
+  }));
+}
+
 function checkBlock(job) {
   const result = job.check_result;
   if (!result) return null;
-  const list = (items) => h("ul", {}, items.map((item) => h("li", {}, item)));
+  const where = job.check_where || {};
+  const list = (items, at = []) => h("ul", {}, items.map((item, i) => h("li", {}, item, flaggedLines(at[i]))));
   // A ready draft whose pass no longer covers it says so here too, where its verdict would be.
   const blocks = [passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null)];
   if (result.errors && result.errors.length) {
-    blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), list(result.errors),
+    blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), list(result.errors, where.errors),
       job.status === "needs_fix" ? recheckButton(job) : null));
   }
   const confirming = confirmLinesBlock(job);
   if (confirming) blocks.push(confirming);
   if (result.warnings && result.warnings.length) {
-    blocks.push(h("div", { class: "callout" }, h("strong", {}, "Worth a look"), list(result.warnings)));
+    blocks.push(h("div", { class: "callout" }, h("strong", {}, "Worth a look"), list(result.warnings, where.warnings)));
   }
   if (result.overlap && result.overlap.pct !== null) {
     const missing = result.overlap.missing.length ? ` Not on the resume: ${result.overlap.missing.join(", ")}.` : "";

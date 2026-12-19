@@ -938,6 +938,11 @@ textarea { width: 100%; resize: vertical; }
 .confirm-line-text { margin: 4px 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Each number and term a finding lists, under it, with the line it's on (#531). */
+.callout ul.flagged-lines { margin: 2px 0 4px; padding-left: 0; list-style: none; color: var(--ink-2); overflow-wrap: anywhere; }
+.flagged-lines > li { padding-left: 12px; border-left: 2px solid var(--line-strong); }
+.flagged-lines > li + li { margin-top: 2px; }
+
 /* Profile › Generic resume: each one made is set apart from the next. */
 .generic-made { list-style: none; margin: 0; padding: 0; }
 .generic-made > li { padding: 0.6rem 0; }

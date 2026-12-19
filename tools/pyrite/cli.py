@@ -814,24 +814,35 @@ def cmd_check(args):
             with checks.judged_in(store.EXAMPLE_ROOT):
                 report = checks.check_application(folder, store.read_config(store.EXAMPLE_ROOT / "profile" / "search.toml"),
                                                   company, title, names=False)
-            return _check_said(args, report)
+            return _check_said(args, report, folder)
     # A generic resume has no posting, so its lean says whether the AI usage review's lines are called for, as
     # `pyrite generic` reads it when it finishes the folder, so both give the same verdict.
     from . import generic
     lean = generic.folder_leans_to_ai(folder) if not posting else None
     report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean)
-    _check_said(args, report)
+    _check_said(args, report, folder)
 
 
-def _check_said(args, report: dict[str, Any]) -> None:
-    """`check`'s verdict: in words on a terminal and JSON elsewhere, with the note on copied wording, and exit 1 if blocked."""
+def _check_said(args, report: dict[str, Any], folder: Path | None = None) -> None:
+    """`check`'s verdict: in words on a terminal and JSON elsewhere, with the note on copied wording, and exit 1 if blocked.
+    With the folder, each number and term an error lists is put on its line, in words only (#531)."""
     if _as_json(args):
         _print_json(report)
     else:
-        print(words.check(report))
+        print(words.check(report, _flagged_where(folder, report) if folder else None))
     _overlap_note(report)
     if not report["ok"]:
         sys.exit(1)
+
+
+def _flagged_where(folder: Path, report: dict[str, Any]) -> list[dict[str, Any] | None]:
+    """Where each number and term the report's errors list stands in the folder's drafts (#531)."""
+    documents = {}
+    for name in checks.DRAFT_LABELS:
+        path = folder / name
+        if path.is_file():
+            documents[name] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
+    return checks.flagged_where(report["errors"], documents)
 
 
 def cmd_fill(args):

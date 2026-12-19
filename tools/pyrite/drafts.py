@@ -35,6 +35,14 @@ def texts(job) -> dict[str, str | None]:
     return found
 
 
+def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> dict[str, list[dict[str, Any] | None]]:
+    """Where each number and term the last verdict lists stands in the documents as they are now, for its errors and
+    its warnings in order (#531): checks.flagged_where, read in `found`, the documents by kind as texts() gives them."""
+    documents = {FILES[kind]: text for kind, text in found.items() if text is not None}
+    result = result or {}
+    return {key: checks.flagged_where(result.get(key) or [], documents) for key in ("errors", "warnings")}
+
+
 def hashes(found: dict[str, str | None]) -> dict[str, str]:
     """A digest of each document as the page was given it, so a save can tell that the file changed under the edit."""
     return {kind: hashlib.sha256(text.encode("utf-8")).hexdigest() for kind, text in found.items() if text is not None}

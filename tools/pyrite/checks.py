@@ -27,7 +27,7 @@ from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NOT_MEASURED, NUMBER, number_errors, number_findings
+from assay.numbers import NOT_MEASURED, NUMBER, number_errors, number_findings, quantities
 from assay.numbers import evidence as number_evidence
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
@@ -7037,6 +7037,53 @@ def locate(text: str, errors: list[str]) -> list[dict[str, Any]]:
             if any(pattern.search(line) for pattern in patterns) and error not in marks.setdefault(number, []):
                 marks[number].append(error)
     return [{"line": number, "errors": found} for number, found in sorted(marks.items()) if found]
+
+
+# The findings that list what they flag after a colon and quote no line: numbers, by their kind, and terms (#531).
+# Numbers come from the assay's number_errors, terms from check_text. The list ends at the sentence after it, if any.
+LISTED_FINDING = re.compile(
+    r"^(?P<label>Resume|Cover letter) (?:(?P<number>has numbers|has percentages|spells out numbers|claims a multiple)"
+    r"|names terms|repeats terms)\b[^:]*:\s+(?P<values>.+?)(?:\.\s|\.$|$)")
+NUMBER_KINDS = {"has numbers": "number", "has percentages": "percent", "spells out numbers": "spelled",
+                "claims a multiple": "multiple"}
+
+
+def flagged_where(findings: list[str], documents: dict[str, str]) -> list[dict[str, Any] | None]:
+    """Where each number or term a finding lists stands in its document, as {"file", "values": [{"value", "lines":
+    [{"line": n, "text": the line}]}]}, one for each finding in order, with None for a finding that lists none, such
+    as one that quotes its line already. `documents` are the drafts' text by file name, as on disk now.
+
+    A number is found by its value as the assay reads it on each line, so the 12 of a finding is the 12 of "12
+    services", not the 2012 of a date, and 1200000 is the "$1.2 million" written. A term is found as a whole word. A
+    value on no line now, since the draft changed after the check, is left out. This only points: the verdict is the
+    check's, never this."""
+    labels = {label: name for name, label in DRAFT_LABELS.items()}
+    placed: list[dict[str, Any] | None] = []
+    for finding in findings:
+        listed = LISTED_FINDING.match(finding)
+        name = labels[listed["label"]] if listed else ""
+        if not listed or name not in documents:
+            placed.append(None)
+            continue
+        rows = documents[name].split("\n")
+        kind = NUMBER_KINDS.get(listed["number"] or "")
+        if kind:
+            read = [{quantity.form() for quantity in quantities(FISCAL_YEAR.sub(_fiscal, row)) if quantity.kind == kind}
+                    for row in rows]
+        values = []
+        for value in (part.strip() for part in listed["values"].split(",")):
+            if not value:
+                continue
+            if kind:
+                wanted = value.removesuffix("%") if kind == "percent" else value
+                at = [number for number, held in enumerate(read, 1) if wanted in held]
+            else:
+                pattern = re.compile(rf"(?<!\w){re.escape(value)}(?!\w)", re.I)
+                at = [number for number, row in enumerate(rows, 1) if pattern.search(row)]
+            if at:
+                values.append({"value": value, "lines": [{"line": number, "text": rows[number - 1].strip()} for number in at]})
+        placed.append({"file": name, "values": values} if values else None)
+    return placed
 
 
 def old_names(folder: Path, cfg: dict[str, Any], company: str) -> list[Path]:
