@@ -115,7 +115,10 @@ DRAFTER_VERSION = "3"
 # or with it shortened, "NB Robotics" or "NB Robotics Corp.", where no name goes on after it and no other employer on
 # record starts the same way (#508). So a title held there passes, and one held elsewhere, or dates the record doesn't
 # give it, block as at the full name.
-CHECKS_VERSION = "14"
+# 15: that short name is the employer only where what follows it can't make another name (an allow-list, read in the
+# line itself), a claim that a job title in parts is yours ("..., the one I hold today") is caught as one in one piece
+# is, and a bracket after a held title naming the job whole is no employer (#508, #530).
+CHECKS_VERSION = "15"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -4706,8 +4709,10 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
             hint = ", or add it to headline_titles under [guard] in profile/search.toml" if on_headline else ""
             if rows is None:
                 rows = [_title_line(row) for row in sources.splitlines()]
+            # The fix offered is a title the record holds, never the job's own, which a letter may only name (#530).
+            record_titles = allowed if role is None or role in known else allowed - {role}
             message = _title_message(label, phrase, several, hint, _looks_denied(before),
-                                     _fuller(raised or key, allowed, rows), where)
+                                     _fuller(raised or key, record_titles, rows), where)
             if message not in given:
                 given.add(message)
                 errors.append(message)
@@ -5129,18 +5134,53 @@ def _labelled(sentence: str, start: int, opening: int) -> bool:
 
 
 @functools.lru_cache(maxsize=16)
-def _source_counts(sources: str) -> tuple[tuple[str, frozenset[str], frozenset[str]], ...]:
+def _source_counts(sources: str) -> tuple[tuple[str, frozenset[str], frozenset[str], frozenset[str]], ...]:
     """Each sentence of the sources that states a number, as (the sentence, the numbers it states, the stems of its
-    words). A sentence, not a line, so a paragraph of a master cover letter doesn't lend one sentence's nouns to the
-    numbers of another."""
-    found = []
+    words, the numbers it says were shared). A sentence, not a line, so a paragraph of a master cover letter doesn't lend
+    one sentence's nouns to the numbers of another. The same sentence in two sources, as in the fact bank and the master
+    resume, with a full stop or without, is kept once (round 3's QA). A number is shared where its own clause says so,
+    and doesn't give the credit by a verb before it: "Led the migration of 1,400 robots; supported the rota" doesn't
+    share the 1,400 (round 3's adversarial review)."""
+    found: dict[str, tuple[str, frozenset[str], frozenset[str], frozenset[str]]] = {}
     for row in sources.splitlines():
         for sentence in _sentences(row):
-            values = frozenset(q.value for q in number_quantities(sentence) if q.kind == "number")
-            if values:
-                said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip()
-                found.append((said, values, frozenset(_stem(word) for word in re.findall(r"[A-Za-z][\w'’-]*", sentence))))
-    return tuple(found)
+            numbers = [q for q in number_quantities(sentence) if q.kind == "number"]
+            if not numbers:
+                continue
+            said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip()
+            key = " ".join(said.rstrip(" .;:!?").split()).casefold()
+            if key in found:
+                continue
+            bounds = [0, *(m.end() for m in re.finditer(r"[;:]", sentence)), len(sentence) + 1]
+            shared = set()
+            for q in numbers:
+                k = bisect.bisect_right(bounds, q.start) - 1
+                clause = sentence[bounds[k]:bounds[k + 1]]
+                before = sentence[bounds[k]:q.start]
+                if SHARED.search(clause) and not SOLE_CREDIT.search(before):
+                    shared.add(q.value)
+            found[key] = (said, frozenset(q.value for q in numbers),
+                          frozenset(_stem(word) for word in re.findall(r"[A-Za-z][\w'’-]*", sentence)), frozenset(shared))
+    return tuple(found.values())
+
+
+def _quoted_at(sentence: str, value: str, limit: int = 160) -> str:
+    """A source sentence as a warning quotes it: whole when it's short, or the words around the number it's quoted for,
+    never cut inside that number (round 3's QA)."""
+    if len(sentence) <= limit:
+        return sentence
+    at = next((q for q in number_quantities(sentence) if q.value == value), None)
+    if at is None:
+        return sentence[:limit].rsplit(" ", 1)[0] + "…"
+    start = max(0, at.start - limit // 2)
+    end = min(len(sentence), start + limit)
+    start = max(0, end - limit)
+    piece = sentence[start:end]
+    if start:
+        piece = "…" + piece.split(" ", 1)[-1]
+    if end < len(sentence):
+        piece = piece.rsplit(" ", 1)[0] + "…"
+    return piece
 
 
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
@@ -5169,12 +5209,12 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 end = q.start + len(written)
                 if _labelled(sentence, q.start, opening):
                     continue  # "ISO 26262 audits" and "the Model 3 robots" name a thing; they count nothing.
-                holding = [(line, stems) for line, values, stems in lines if q.value in values]
+                holding = [(line, stems, shared) for line, values, stems, shared in lines if q.value in values]
                 if not holding:
                     continue  # Not in the sources: number_errors blocks it.
                 noun = _count_noun(sentence, end)
-                if noun and not any(_same_noun(_stem(noun), stem) for _line, stems in holding for stem in stems):
-                    said = ", ".join(repr(line[:160]) for line in list(dict.fromkeys(line for line, _stems in holding))[:3])
+                if noun and not any(_same_noun(_stem(noun), stem) for _line, stems, _shared in holding for stem in stems):
+                    said = ", ".join(repr(_quoted_at(line, q.value)) for line, _stems, _shared in holding[:3])
                     warnings.append(
                         f"{label} counts {f'{written} {noun}'!r} in {quoted!r}, but your sources give {written} only for "
                         f"something else: {said}. If {written} {noun} is true, add it to your fact bank; if not, change "
@@ -5184,11 +5224,11 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                 k = bisect.bisect_right(verb_ends, q.start) - 1
                 split = bisect.bisect_left(breaks, q.start) - 1
                 credit = verbs[k] if k >= 0 and (split < 0 or breaks[split] < verbs[k].end()) else None
-                if credit and not shared_here and all(SHARED.search(line) for line, _stems in holding):
+                if credit and not shared_here and all(q.value in shared for _line, _stems, shared in holding):
                     verb = credit.group(0)
                     warnings.append(
                         f"{label} gives you the credit for {written} in {quoted!r} ({verb!r}), but your sources say it "
-                        f"was shared: {holding[0][0][:160]!r}. Say what your part was, as they do.")
+                        f"was shared: {_quoted_at(holding[0][0], q.value)!r}. Say what your part was, as they do.")
     return list(dict.fromkeys(warnings))
 
 
@@ -5403,13 +5443,20 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
             continue
         quoted = line[:160]
         read, aim = _one_piece(line, target, every)
+        # Cut even where the record holds the first part, for the checks that ask where a title was held: "..., which I
+        # held at Lakeshore Instruments" is held to where the record has it, either way it's read. And where the line
+        # names the job whole only as the role applied for, "the Embedded Software Engineer (Motor Control) role" names
+        # no employer "Motor Control" (#530).
+        cut, first = _one_piece(line, target, set())
+        whole_applied = cut != read and _applying_whole(line, target)
         paired = _mispaired(read, roles, aim, own)
         if paired:
             (errors if paired[2] else notes).append(
                 f"{_DIFFER if paired[2] else _MAY_DIFFER}: {quoted!r} names {paired[0]!r} at {paired[1]!r}, which your "
                 f"record doesn't hold.{'' if paired[2] else _CHECK_PAIRING}")
             continue
-        elsewhere = _held_elsewhere(read, roles, company, aim, sources or reference, own)
+        elsewhere = (None if whole_applied else _held_elsewhere(read, roles, company, aim, sources or reference, own)) \
+            or _held_elsewhere(cut, roles, company, first, sources or reference, own)
         if elsewhere:
             (errors if elsewhere[3] else notes).append(
                 f"{_DIFFER if elsewhere[3] else _MAY_DIFFER}: {quoted!r} names {elsewhere[0]!r} at {elsewhere[1]!r}, "
@@ -5417,7 +5464,8 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                 + (" Name a title only where your record holds it, and the job's own only as the role you're applying "
                    "for." if elsewhere[3] else _CHECK_PAIRING))
             continue
-        held_at = _job_title_held_at(read, roles, aim, company, sources or reference)
+        held_at = (_job_title_held_at(read, roles, aim, company, sources or reference)
+                   or _job_title_held_at(cut, roles, first, company, sources or reference))
         if held_at:
             phrase, name, what = held_at
             errors.append(f"{_DIFFER}: {quoted!r} names {phrase!r} at {name!r}, "
@@ -5550,14 +5598,32 @@ def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
 
 
 @functools.lru_cache(maxsize=256)
-def _employer_pattern(employer: str, others: tuple[str, ...]) -> re.Pattern[str]:
+def _employer_pattern(employer: str, others: tuple[str, ...], legal: bool = True) -> re.Pattern[str]:
+    """_employer_named's pattern, or without the short legal name when `legal` is False, for a name already cut from
+    its line, whose short legal name is looked for in the line itself (_employer_at)."""
     words = employer.split()
     whole = r"\s+".join(re.escape(word) for word in words)
     first = words[0] if len(words) > 1 else ""
     short = (len(first) >= 4 and first not in ORDINARY_CAPS and _title_word(first) not in ROLE_NOUNS
              and not any(other.split()[0] == first for other in others if other != employer))
     alone = rf"|{re.escape(first[0].upper())}(?i:{re.escape(first[1:])})" if short else ""
-    return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone}{_legal_name(employer, others)})(?!\w)")
+    return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone}{_legal_name(employer, others) if legal else ''})(?!\w)")
+
+
+def _employer_at(employer: str, others: list[str], name: str, text: str, at: int, whole: bool = False) -> bool:
+    """Whether `name`, cut from `text` at `at`, names this employer: in full or by its first word, as a name on its own
+    is, or by its short legal name read in the line itself, where what follows the name is seen, since a name cut
+    before "and Partners" or "(UK)" would otherwise read as the employer on record (#508). With `whole`, the name must
+    be all of it, as a fullmatch. An `at` below 0 says the name is whole, not cut from `text`."""
+    plain = _employer_pattern(employer, tuple(others), False)
+    if (plain.fullmatch(name) if whole else plain.match(name)) is not None:
+        return True
+    if at < 0:
+        text, at = name, 0  # A name given whole, not cut from a line, as the company applied to is.
+    elif not text.startswith(name, at):
+        return False
+    found = _employer_pattern(employer, tuple(others)).match(text, at)
+    return found is not None and (found.end() >= at + len(name) if whole else True)
 
 
 # The words that end an organization's legal name, "NB Robotics Corporation", which a draft often leaves out (#508).
@@ -5566,11 +5632,45 @@ LEGAL_SUFFIXES = (("corporation", "corp"), ("incorporated", "inc"), ("limited", 
                   ("llc", "l.l.c"), ("llp",), ("plc",), ("gmbh",), ("ag",))
 LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
                           + r")\.?$", re.I)
-# What may not follow an employer's name written without its legal suffix, since it would make another name: another
-# word in capitals, other than "I" or "We" opening a clause, a word joining names, as in "of Canada", or one joined by a
-# hyphen.
-_LONGER_NAME = (r"(?![ \t]+(?:(?!(?:I|We)\b)[A-Z0-9]|[a-z]+[A-Z]|(?:of|and|&|de|du|la|von|van)[ \t]+[A-Z0-9]|&)"
-                r"|[-‐‑&]\w)")
+# All that may follow an employer's name written without its legal suffix, or with its own suffix shortened, for it to
+# be that employer (#508). A list of what's allowed, not of what isn't, since anything else could make another legal
+# entity or a longer name: another suffix in any spelling ("NB Robotics, Ltd."), brackets ("NB Robotics (UK)"), a
+# dash of any width, an odd space, a domain ("NB Robotics.ai"), a possessive ("NB Robotics' parent"), or more words
+# ("NB Robotics and Partners", "NB Robotics labs", "NB Robotics; Labs", "NB Robotics, spinout Kraken"). What's
+# allowed, after plain spaces only:
+# - the end of the line;
+# - a full stop, "!" or "?" before the end, or before a new sentence: a clause (below) or a capitalized word and a
+#   word in lowercase ("NB Robotics. Led the team"), unless the first is a word that could go on a name;
+# - a comma, semicolon or colon before a clause, that's a year ending a phrase or opening a range, a month and such a
+#   year, or "I" or "we" opening one, or before a phrase of two words in lowercase that a word that could go on a
+#   name doesn't open ("NB Robotics, building motor control");
+# - a closing bracket that ends the clause or comes before a year;
+# - after one space: a year opening a range ("NB Robotics 2016 – 2020"), a month and a year, or "I" or "we" opening a
+#   clause ("At NB Robotics I was"), though not a year alone, which could be part of the name; a dash or bar and a
+#   year; a word starting a phrase about the job before a word in lowercase or a clause ("at NB Robotics since
+#   2016"); or "as" before anything ("I joined NB Robotics as Principal Firmware Engineer").
+# The pattern is read in the line itself, never in a name already cut from it, so what follows is always seen.
+_LEGAL_WORDS = "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
+# Words that could go on a name, or open a phrase that renames it: other countries' legal forms ("NB Robotics, s.a.
+# de c.v."), words naming a part, a parent or a place, "the" or "formerly" ("NB Robotics, the parent company"), and
+# words joining names.
+_ENTITY_WORDS = (r"s\.?a|s\.?a\.?s|s\.?l|s\.?r\.?l|s\.?p\.?a|s\.?a\.?r\.?l|b\.?v|n\.?v|pty|pte|pvt|oy|oyj|ab|kk|k\.k|lp|l\.p"
+                 r"|ltda|kg|ug|se|sdn|bhd|gk|private|public|holdings?|group|partners|associates|sons|brothers|bros"
+                 r"|labs?|ai|io|tech|technolog(?:y|ies)|systems|solutions|international|global|worldwide|europe|uk|us|usa"
+                 r"|division|subsidiary|spinout|spin|affiliate|parent|unit|branch|part|formerly|now|later|then|the|a|an"
+                 r"|its|their|de|del|du|la|le|los|van|von|und|et|y|and|or|of|plus|&")
+_ON_A_NAME = rf"(?i:{_LEGAL_WORDS}|{_ENTITY_WORDS})(?!\w)"
+_YEAR_ENDS = r"(?:19|20)\d\d(?=[ ]*(?:$|[,.;:!?)\]]|[-–—]|to[ ]))"
+_YEAR_OPENS = r"(?:19|20)\d\d(?=[ ]*(?:[-–—]|to[ ]))"
+_PRONOUN = r"(?:I|we|We)[ ](?=[a-z])|(?:I|we|We)['’][a-z]"
+_CLAUSE_AFTER = rf"(?:{_YEAR_ENDS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})"
+_SAME_NAME = (rf"(?=[ ]*$"
+              rf"|[.!?](?:[ ]*$|[ ]+(?:{_CLAUSE_AFTER}|(?!{_ON_A_NAME})[A-Z][a-z]+[ ]+[a-z]))"
+              rf"|[,;:][ ](?:{_CLAUSE_AFTER}|(?!{_ON_A_NAME})[a-z]+[ ]+[a-z])"
+              rf"|[)\]](?:$|[ ]*[,.;:!?]|[ ](?:[-–—|][ ])?{_YEAR_ENDS})"
+              rf"|[ ](?:{_YEAR_OPENS}|{_MONTH}[ ]{_YEAR_ENDS}|{_PRONOUN})|[ ][-–—|][ ]{_YEAR_ENDS}|[ ]as[ ]+\w"
+              r"|[ ](?:from|since|in|until|till|through|between|where|when|during|before|after|then|while|to|at|with"
+              rf"|for)[ ](?:[a-z]|{_CLAUSE_AFTER}))")
 
 
 def _legal_core(employer: str) -> str:
@@ -5598,14 +5698,14 @@ def _legal_name(employer: str, others: tuple[str, ...]) -> str:
             return ""
     suffix = LEGAL_SUFFIX.search(employer)
     forms = next((group for group in LEGAL_SUFFIXES if suffix and suffix.group(1).casefold() in group), ())
-    shortened = rf"(?:,?[ \t]+(?i:{'|'.join(re.escape(form) for form in forms)})\.?)?" if forms else ""
+    shortened = rf"(?:,?[ ](?i:{'|'.join(re.escape(form) for form in forms)})\.?)?" if forms else ""
     words = core.split()
     if len(words) == 1:
         if len(core) < 3 or core.casefold() in ORDINARY_CAPS or _title_word(core) in ROLE_NOUNS:
             return ""
-        return rf"|{re.escape(core[0].upper())}(?i:{re.escape(core[1:])}){shortened}{_LONGER_NAME}"
+        return rf"|{re.escape(core[0].upper())}(?i:{re.escape(core[1:])}){shortened}{_SAME_NAME}"
     spaced = r"\s+".join(re.escape(word) for word in words)
-    return rf"|(?i:{spaced}){shortened}{_LONGER_NAME}"
+    return rf"|(?i:{spaced}){shortened}{_SAME_NAME}"
 
 
 # An employer's name, as a draft may write one: words in capitals or starting with a digit, or one like "iRobot".
@@ -5837,7 +5937,7 @@ APPLIED_AFTER = re.compile(r"(?:\s*,)?\s+(?:is|as)\s+(?:the|a|this)\s+(?:role|po
                            re.I)
 # Words right after a title that say it's held, though a sentence frames it as the application: "applying for the
 # Principal ... role, which I held at ...", "... role I already hold", "..., my current title", "..., the same title I've
-# had since 2023", "Your Principal ... role matches mine" (#400). Only right after it, so "..., building on the role I
+# had since 2023", "..., the one I hold today" (#530), "Your Principal ... role matches mine" (#400). Only right after it, so "..., building on the role I
 # held at ..." is about another role, and only where the verb ends the clause or goes on to where or when, so "..., which
 # I had hoped to see" and "... role I had in mind" are no claim.
 _HELD_END = (r"(?=\s+(?:at|for|since|before|until|from|with|there|here|today|now|currently|already|myself|previously"
@@ -5845,7 +5945,7 @@ _HELD_END = (r"(?=\s+(?:at|for|since|before|until|from|with|there|here|today|now
 HELD_NEXT = re.compile(
     # Past the company applied to, after the role: "... role at Acme Robotics, which I held at ..." (#455).
     r"(?:\s+(?:role|position|title|job|post|opening)(?:\s+(?:at|with)\s+(?:the\s+)?[A-Z][\w&'’-]*(?:[ \t]+[A-Z][\w&'’-]*){0,5}(?=,))?)?"
-    r"(?:\s*,?\s*(?:(?:the|a|an)\s+(?:same\s+)?(?:title|role|position|job|post)\s+)?(?:(?:which|that)\s+)?"
+    r"(?:\s*,?\s*(?:(?:the|a|an)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|one)\s+)?(?:(?:which|that)\s+)?"
     r"I(?:['’]ve|\s+have|\s+had)?\s+(?:already\s+|also\s+|once\s+|previously\s+|long\s+|currently\s+|still\s+)?"
     rf"(?:held|hold|had|filled|fill|occupied|occupy|do|did|done|have\s+done){_HELD_END}"
     r"|(?:\s*,\s*|\s+(?:is|was)\s+(?:also\s+)?)my\s+(?:(?:current|present|own|existing|old|former|previous|last|day)\s+)?"
@@ -5866,7 +5966,7 @@ POINTS_BACK = re.compile(
     rf"\bI(?:['’]ve|\s+have|\s+had)?\s+{_ADVERBS}{_HOLDING}\s+{_BACK}"
     rf"|\b(?:having|have|has|had|['’]ve)\s+{_ADVERBS}{_HOLDING}\s+{_BACK}"
     rf"|\b(?:it|that|this|which)?(?:['’]s|\s*\bis|\s*\bwas)\s+{_ADVERBS}(?:exactly\s+|just\s+)?"
-    rf"(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|post)\s+(?:that\s+)?I\s+{_ADVERBS}"
+    rf"(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|post|one)\s+(?:that\s+)?I\s+{_ADVERBS}"
     r"(?:(?:have|['’]ve|had)\s+(?:held|had)|hold|have|held|had)"
     r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|today|currently|already|at|with|for|since|here|there|myself)\b)"
     r"|\b(?:it|that|this|which)?(?:['’]s|\s*\bis|\s*\bwas)\s+(?:also\s+|already\s+)?my\s+(?:(?:current|present|own|existing"
@@ -5883,7 +5983,7 @@ POINTS_BACK = re.compile(
 # is what I do now" what you do is motor control.
 IS_WHAT_I_DO = re.compile(
     rf"(?:\s+(?:role|position|title|job|post|opening))?\s+(?:is|was)\s+{_ADVERBS}(?:exactly\s+|just\s+|precisely\s+)?"
-    rf"(?:(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|work)\s+(?:that\s+)?|what\s+)I\s+{_ADVERBS}"
+    rf"(?:(?:the|a)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|work|one)\s+(?:that\s+)?|what\s+)I\s+{_ADVERBS}"
     r"(?:hold|have|do|held|had|did|am\s+doing)(?=\s*(?:[.,;:!?)]|$)|\s+(?:now|today|currently|already|at|with|for|since"
     r"|every|each|here|there|myself)\b)", re.I)
 # How far after the job's title such words are read for: to the end of the next sentence, and no further than this.
@@ -5984,8 +6084,8 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
     covered = _Nearby([(start, start + len(phrase)) for phrase, _key, _before, start, _sure in spans])
     sourced: dict[str, bool] = {}
 
-    def recorded(name: str) -> bool:
-        return any(_employer_named(known, list(roles)).match(name) for known in roles)
+    def recorded(name: str, at: int = -1) -> bool:
+        return any(_employer_at(known, list(roles), name, text, at) for known in roles)
 
     def in_sources(name: str) -> bool:
         if name not in sourced:
@@ -6123,7 +6223,7 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
         while " " in name and name.split()[0].lower() in NAME_OPENERS | ORDINARY_CAPS | DATE_WORDS:
             name = name.split(None, 1)[1]
         at += max(written.find(name), 0)
-        if applied is not None and applied.match(name) and not recorded(name):
+        if applied is not None and applied.match(name) and not recorded(name, at):
             mentions.append((at, at + len(name), name, "applied", follows))
             continue
         # A person after "for" or "with" is no employer: "a firmware engineer for the CTO", "... on the CTO's team",
@@ -6132,7 +6232,7 @@ def _held_elsewhere(line: str, roles: dict[str, list[tuple[str, ...]]], company:
                 introducer in ("for", "with") and (person := PERSON_SET_OFF.match(text, at + len(name)))
                 and any(_role_word(word) and _bare(word) not in FIRM_ROLES for word in person.group(1).split()))):
             continue
-        if (recorded(name) or covered.overlapping(at, at + len(name))
+        if (recorded(name, at) or covered.overlapping(at, at + len(name))
                 or re.fullmatch(r"[\d\s.,–-]+", name) or re.match(r"(?i:req|requisition|ref|job|id|no)\b", name)
                 or name in ORDINARY_CAPS or name.lower() in DATE_WORDS | NAME_OPENERS | PRONOUNS
                 or (introducer in LOOSE_INTRODUCERS and sources and in_sources(name))):
@@ -6299,6 +6399,15 @@ def _one_piece(line: str, target: str, every: set[tuple[str, ...]]) -> tuple[str
     return pattern.sub(lambda whole: _IN_PARTS.split(whole.group(0), maxsplit=1)[0].rstrip(), line), first
 
 
+def _applying_whole(line: str, target: str) -> bool:
+    """Whether a line names the job's own title in parts, whole, and each time only as the role applied for (#530)."""
+    pattern = _in_parts(target) if target.strip() else None
+    text = _title_line(line)
+    found = list(pattern.finditer(text)) if pattern is not None else []
+    clauses = _Clauses(text) if found else None
+    return bool(found) and clauses is not None and all(clauses.applying(m.start(), m.end()) for m in found)
+
+
 def _whole_title_end(text: str, target: str, start: int, end: int) -> int | None:
     """Where the job's own title in parts ends, when text[start:end], a title in a line read by _title_line, is part of
     it written whole; None otherwise, and always for a title in one piece (#530)."""
@@ -6367,7 +6476,8 @@ def _job_title_held_at(line: str, roles: dict[str, list[tuple[str, ...]]], targe
         if at is None:
             continue
         name = re.sub(r"['’]s?$", "", at.group(1).rstrip("."))
-        known = next((employer for employer in roles if _employer_named(employer, list(roles)).fullmatch(name)), None)
+        known = next((employer for employer in roles
+                      if _employer_at(employer, list(roles), name, text, at.start(1), whole=True)), None)
         if known is not None:
             if not _held(key, set(roles[known])):
                 return phrase, name, "record"

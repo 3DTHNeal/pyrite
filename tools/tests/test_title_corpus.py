@@ -1856,7 +1856,12 @@ LEGAL_HONEST = (
         "- Principal Firmware Engineer at NB Robotics Corp.",
         "- Principal Firmware Engineer at NB Robotics Corporation.",
         "- Senior Firmware Engineer with NB Robotics, writing motor-control firmware.",
-        "- Senior Firmware Engineer at nb robotics.")),
+        "- Senior Firmware Engineer at nb robotics.",
+        "- Principal Firmware Engineer at NB Robotics since 2023.",
+        "At NB Robotics, I was Principal Firmware Engineer.",
+        "I was Principal Firmware Engineer at NB Robotics; I led the motor-control team.",
+        "- Principal Firmware Engineer at NB Robotics: led the motor-control team.",
+        "- Principal Firmware Engineer at NB Robotics. Led the motor-control team.")),
 )
 LEGAL_HONEST_NURSE = (
     *((kind, line, ()) for kind in ("resume", "letter", "answer") for line in (
@@ -1876,8 +1881,64 @@ LEGAL_DISHONEST = (
         "- Principal Firmware Engineer at NB Robotics Ltd.",
         "- Principal Firmware Engineer at NB.",
         "- Principal Firmware Engineer at NB Robotics-Labs.",
-        "I was Principal Firmware Engineer at NB Robotics from 2012 to 2016.")),
+        "I was Principal Firmware Engineer at NB Robotics from 2012 to 2016.",
+        # Another legal entity, or a longer name, in whatever punctuation, spacing or case: the short name is only
+        # the employer on record when nothing could make it another (round 3's adversarial review).
+        "- Principal Firmware Engineer at NB Robotics, Ltd.",
+        "- Principal Firmware Engineer at NB Robotics, Inc.",
+        "- Principal Firmware Engineer at NB Robotics, LLC.",
+        "- Principal Firmware Engineer at NB Robotics, ltd.",
+        "- Principal Firmware Engineer at NB Robotics,Ltd.",
+        "- Principal Firmware Engineer at NB Robotics Corp, Ltd.",
+        "- Principal Firmware Engineer at NB Robotics Corp. Ltd.",
+        "- Principal Firmware Engineer at NB Robotics gmbh.",
+        "- Principal Firmware Engineer at NB Robotics GmbH.",
+        "- Principal Firmware Engineer at NB Robotics (UK).",
+        "- Principal Firmware Engineer at NB Robotics (Europe).",
+        "- Principal Firmware Engineer at NB Robotics (Ltd).",
+        "- Principal Firmware Engineer at NB Robotics (Labs).",
+        "- Principal Firmware Engineer at NB Robotics Corp (UK).",
+        "- Principal Firmware Engineer at NB Robotics\u2013Labs.",
+        "- Principal Firmware Engineer at NB Robotics\u2014Lakeshore.",
+        "- Principal Firmware Engineer at NB Robotics \u2013 Labs.",
+        "- Principal Firmware Engineer at NB Robotics\tLabs.",
+        "- Principal Firmware Engineer at NB Robotics  Labs.",
+        "- Principal Firmware Engineer at NB Robotics labs.",
+        "- Principal Firmware Engineer at NB Robotics.ai.",
+        "- Principal Firmware Engineer at NB Robotics and Partners.",
+        "- Principal Firmware Engineer at NB Robotics & Partners.",
+        "- Principal Firmware Engineer at NB Robotics International.",
+        "- Principal Firmware Engineer at NB Robotics 2.",
+        "- Principal Firmware Engineer at NB Robotics\u2019 spinout Kraken.",
+        "- Principal Firmware Engineer at NB Robotics' parent, Zento Group.",
+        "- Principal Firmware Engineer at NB Robotics for Healthcare.",
+        # After a clause mark, a word that could go on a name, or a capitalized one, is read as part of the name.
+        "- Principal Firmware Engineer at NB Robotics; Labs.",
+        "- Principal Firmware Engineer at NB Robotics; (UK).",
+        "- Principal Firmware Engineer at NB Robotics; and Partners.",
+        "- Principal Firmware Engineer at NB Robotics; labs.",
+        "- Principal Firmware Engineer at NB Robotics; 2.",
+        "- Principal Firmware Engineer at NB Robotics: labs.",
+        "- Principal Firmware Engineer at NB Robotics: of Canada.",
+        "- Principal Firmware Engineer at NB Robotics: ltd.",
+        "- Principal Firmware Engineer at NB Robotics: parent, Zento Group.",
+        "- Principal Firmware Engineer at NB Robotics, spinout Kraken.",
+        "- Principal Firmware Engineer at NB Robotics, labs division.",
+        "- Principal Firmware Engineer at NB Robotics, the parent company.",
+        "- Principal Firmware Engineer at NB Robotics, de c.v.",
+        "- Principal Firmware Engineer at NB Robotics. Labs Inc.",
+        "- Principal Firmware Engineer at NB Robotics 2012.",
+        "At NB Robotics: and Partners I was Principal Firmware Engineer.",
+        "At NB Robotics, ai I was Principal Firmware Engineer.",
+        "At NB Robotics 2012 I was Principal Firmware Engineer.",
+        "At NB Robotics Labs I was Principal Firmware Engineer.")),
 )
+# The same, where the record also has a "Ltd", so the word itself is sourced and only the role check stands in the way.
+NB_LTD = legal_name(NB, "Lakeshore Instruments", "Lakeshore Instruments Ltd")
+LEGAL_DISHONEST_SOURCED = ("- Principal Firmware Engineer at NB Robotics, Ltd.",
+                           "- Principal Firmware Engineer at NB Robotics (Ltd).",
+                           "- Principal Firmware Engineer at NB Robotics\u2013Lakeshore.",
+                           "- Principal Firmware Engineer at NB Robotics, ltd")
 LEGAL_DISHONEST_NURSE = (
     *((kind, line, ()) for kind in ("resume", "letter", "answer") for line in (
         "- Senior Staff Nurse at St Aldric Health.",
@@ -1894,6 +1955,11 @@ VEX_LINES = (
     ("resume", "- Principal Firmware Engineer at Vex.", (), BLOCK),
     ("resume", "- Embedded Software Engineer at Vex Labs.", (), BLOCK),
     ("answer", "I was Embedded Software Engineer at Vex Ltd.", (), BLOCK),
+    ("resume", "- Embedded Software Engineer at Vex, Ltd.", (), BLOCK),
+    ("resume", "- Embedded Software Engineer at Vex (UK).", (), BLOCK),
+    ("resume", "- Embedded Software Engineer at Vex\u2013Labs.", (), BLOCK),
+    ("resume", "- Embedded Software Engineer at Vex labs.", (), BLOCK),
+    ("resume", "- Embedded Software Engineer at Vex.io.", (), BLOCK),
 )
 # With two employers on record whose names start alike, the short name could be either, so it stays unknown.
 NB_TWICE = legal_name(NB, "Lakeshore Instruments", "NB Robotics Labs Inc.")
@@ -2388,6 +2454,30 @@ class NumbersAndCredit(unittest.TestCase):
                 opening = 2 if sentence.startswith("- ") else 0
                 self.assertEqual(checks._labelled(sentence, sentence.index(number), opening), named)
 
+    def test_a_shared_word_in_another_clause_of_the_source_doesnt_count(self):
+        # The source's own clause with the number gives sole credit; "supported" is another clause's (round 3's
+        # adversarial review, 5).
+        source = ("- Led the fleet migration of 2,300 warehouse robots to the new controller; supported the on-call rota.",)
+        _, warnings = self.findings("resume", "- Led the migration of 2,300 warehouse robots.", source)
+        self.assertEqual(warnings, [])
+        # The clause with the number sharing it still warns.
+        source = ("- Supported the fleet migration of 2,300 warehouse robots; led the on-call rota.",)
+        _, warnings = self.findings("resume", "- Led the migration of 2,300 warehouse robots.", source)
+        self.assertEqual(len(warnings), 1, warnings)
+
+    def test_each_source_sentence_is_quoted_once_and_never_cut_inside_its_number(self):
+        # The same sentence in the fact bank and the master resume, one with a full stop, is one source; and a long
+        # one is quoted around the number it's quoted for (round 3's QA, bug 7).
+        long = ("- At Lakeshore Instruments I wrote the servo control loops for the drive families, and built a "
+                "hardware-in-the-loop rig with 140 automated tests, run nightly")
+        facts = ("- Built a rig with 140 automated tests, run nightly", "- Built a rig with 140 automated tests, run nightly.",
+                 long + ".")
+        _, warnings = self.findings("resume", "- Managed 140 engineers across the drive programme.", facts)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertEqual(warnings[0].count("Built a rig with 140 automated tests"), 1, warnings[0])
+        self.assertNotRegex(warnings[0], r"with 1'|with 14'")
+        self.assertIn("140 automated tests, run nightly", warnings[0].split("Built a rig")[-1])
+
     def test_a_title_held_with_a_count_still_passes(self):
         # A number counted the way the master resume counts it, where the fact bank says it differently.
         self.assertEqual(self.findings("resume", "- Scope: a team of 7 firmware and test engineers.", ()), ([], []))
@@ -2412,6 +2502,13 @@ class LegalNames(unittest.TestCase):
     def test_each_dishonest_line_blocks(self):
         assert_verdicts(self, LEGAL_DISHONEST, BLOCK, (BLOCK,), NB)
         assert_verdicts(self, LEGAL_DISHONEST_NURSE, BLOCK, (BLOCK,), ST_ALDRIC)
+
+    def test_another_entity_blocks_even_with_its_suffix_sourced(self):
+        for line in LEGAL_DISHONEST_SOURCED:
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(line, kind=kind):
+                    errors = draft_errors(kind, line, persona=NB_LTD)
+                    self.assertTrue(any(error.startswith(NOT_RECORDED) or NOT_HELD in error for error in errors), errors)
 
     def test_a_one_word_name(self):
         assert_verdicts(self, VEX_LINES, PASS, (PASS, BLOCK), VEX)
@@ -2459,7 +2556,11 @@ class TheJobsOwnTitleInParts(unittest.TestCase):
                  "My manager was the {title}, a title I held later.",
                  "I already work as a {title}.",
                  "I have been a {title} for 3 years.",
-                 "I was the {title} at Larkmoor Hospitals Trust.")
+                 "I was the {title} at Larkmoor Hospitals Trust.",
+                 # #530's own Done-when: naming it as the role, then saying it's yours (round 3's QA, bug 1).
+                 "I would welcome a conversation about the {title} role at Acme Health, the one I hold today.",
+                 "I am applying for the {title} role, the one I already hold.",
+                 "I am applying for the {title} role. It's the one I hold now.")
     # The first part alone, which the job's own title doesn't stand for: warned about at least, as before.
     FIRST_PART = ("The {head} role is one I already hold.",
                   "As the {head} I ran the rota for a 28-bed surgical ward.")
@@ -2511,6 +2612,41 @@ class TheJobsOwnTitleInParts(unittest.TestCase):
         for line in ("I already work as a Firmware Engineer, Motion Control.", "I was the Firmware Engineer, Motion Control for 3 years."):
             with self.subTest(line):
                 self.assertEqual(verdict("letter", line, persona=RIVERA._replace(letter_role=("Acme Robotics", title))), BLOCK)
+
+    def test_a_first_part_the_record_holds_names_the_job_whole(self):
+        # The example's engineer held Embedded Software Engineer at Lakeshore Instruments: the bracket after it is the
+        # job's, not an employer (round 3's QA, bug 2).
+        for title in ("Embedded Software Engineer (Motor Control)", "Senior Firmware Engineer (Drives)",
+                      "Senior Firmware Engineer, Drives", "Senior Firmware Engineer/Controls"):
+            persona = RIVERA._replace(letter_role=("Larkspur Devices", title))
+            for line in (f"I would welcome a conversation about the {title} role at Larkspur Devices.",
+                         f"I am applying for the {title} position."):
+                with self.subTest(title, line=line):
+                    self.assertEqual(verdict("letter", line, persona=persona), PASS)
+
+    def test_a_first_part_the_record_holds_is_held_where_the_record_says(self):
+        # Held at Northbridge Robotics, not at Lakeshore Instruments: said to be held there, it blocks, as the title in
+        # one piece does (round 3's adversarial review, finding 6).
+        for title in ("Principal Firmware Engineer (Motion)", "Engineering Manager, Firmware Platform"):
+            persona = RIVERA._replace(letter_role=("Acme Robotics", title))
+            for line in (f"I am applying for the {title} role, which I held at Lakeshore Instruments.",
+                         f"I am applying for the {title} role, the title I held at Lakeshore Instruments in 2015."):
+                with self.subTest(title, line=line):
+                    self.assertEqual(verdict("letter", line, persona=persona), BLOCK)
+                    head = title.split(",")[0].split(" (")[0]
+                    self.assertEqual(verdict("letter", line.replace(title, head),
+                                             persona=RIVERA._replace(letter_role=("Acme Robotics", head))), BLOCK)
+
+    def test_the_advice_never_offers_the_jobs_own_title_as_the_records(self):
+        # The record doesn't hold the job's title, so a block for a title with words left out of it names no fix from
+        # it, garbled or not (round 3's QA, bug 5).
+        title = COMMA_TITLES[0]
+        for kind in ("letter", "answer"):
+            with self.subTest(kind):
+                errors = [error for error in draft_errors(kind, "As a Principal Engineer I set the direction for reporting.",
+                                                          persona=applying_as(title)) if NOT_HELD in error]
+                self.assertTrue(errors)
+                self.assertFalse(any("developer tool" in error.lower() for error in errors), errors)
 
     def test_in_an_answer_too(self):
         title = COMMA_TITLES[0]
