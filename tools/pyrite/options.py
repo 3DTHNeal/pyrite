@@ -65,7 +65,9 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _model("work_search.model", "Work search rules", "Looks up your state's unemployment work search rule, from the Work search tab.",
                      outlook.DEFAULT_MODEL),
           )},
-     )},
+     ),
+     "notes": ("Each Claude button says what its run sends before it starts. docs/privacy.md lists it all: what every "
+               "Claude run sends to Anthropic, and what each other feature sends where.",)},
     {"id": "mail", "label": "Mail", "status": "mail",
      "intro": "Pyrite reads the sender, subject and date of recent mail to spot replies to your applications. "
               "It never sends, moves or deletes anything.",

@@ -1,0 +1,217 @@
+"""What each Claude run sends to Anthropic, said before it starts (#542). Every question that starts a Claude run, and the
+line beside every button that starts one without asking, names what goes, and Help's "What leaves this computer" page
+says the same words. Each sentence is held to the prompt the run really builds: a file the prompt carries is named, and
+a file it doesn't carry isn't."""
+import re
+import tempfile
+import unittest
+import unittest.mock as mock
+from pathlib import Path
+
+import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+from support import CFG, MODEL, ClaudeRun
+
+from pyrite import answers, daily, generic, guide, prep, refresh, sends, server, spend, store, tasks
+
+PAGE = store.CODE_ROOT / "docs" / f"{sends.PAGE}.md"
+
+
+def mark(name: str) -> str:
+    return f"SENTINEL-{name.upper().replace('/', '-').replace('.', '-')}"
+
+
+class Words(unittest.TestCase):
+    def test_every_claude_button_says_what_it_sends(self):
+        said = sends.view(CFG, Path("/nowhere"))
+        for key in (tasks.CLAUDE, tasks.TAILOR, *spend.ACTIONS):
+            with self.subTest(key=key):
+                self.assertTrue(said[key].startswith("Sends to Anthropic, through Claude Code: "), said[key])
+                self.assertTrue(said[key].endswith("."), said[key])
+
+    def test_the_help_page_says_the_same_words(self):
+        page = PAGE.read_text(encoding="utf-8")
+        flat = " ".join(page.split())
+        for key, words in sends.SENDS.items():
+            with self.subTest(key=key):
+                self.assertIn(words[0].upper() + words[1:], flat)
+        self.assertIn(sends.SKILLS, flat)
+        self.assertIn(sends.WEB, flat)
+        self.assertEqual(guide.page(sends.PAGE)["title"], sends.TITLE)
+        self.assertIn(f"]({sends.PAGE}.md)", (store.CODE_ROOT / "docs" / "README.md").read_text(encoding="utf-8"))
+
+    def test_privacy_md_points_at_the_page(self):
+        self.assertIn(f"docs/{sends.PAGE}.md", (store.CODE_ROOT / "PRIVACY.md").read_text(encoding="utf-8"))
+
+    def test_a_web_search_says_where_its_searches_go_and_nothing_of_the_workspace(self):
+        said = sends.view(CFG, Path("/nowhere"))
+        for key in ("outlook", "culture", "localtax", "worksearch"):
+            with self.subTest(key=key):
+                self.assertIn(sends.WEB, said[key])
+                self.assertNotIn("workspace", said[key])
+
+    def test_the_skill_look_up_is_said_only_when_its_on(self):
+        off = sends.view({**CFG, "skills": {"research": False}}, Path("/nowhere"))[tasks.CLAUDE]
+        on = sends.view({**CFG, "skills": {"research": True}}, Path("/nowhere"))[tasks.CLAUDE]
+        self.assertNotIn(sends.SKILLS, off)
+        self.assertIn(sends.SKILLS, on)
+
+
+class Workspace(unittest.TestCase):
+    """A run that starts in the workspace also carries what Claude Code picks up there by itself."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_nothing_more_when_theres_nothing_to_pick_up(self):
+        said = sends.view(CFG, self.root)
+        self.assertNotIn("Claude Code also", said[tasks.CLAUDE])
+
+    def test_a_git_repository_says_its_branch_files_and_commits_go_too(self):
+        (self.root / ".git").mkdir()
+        said = sends.view(CFG, self.root)
+        for key in (tasks.CLAUDE, tasks.TAILOR, "refresh", "prep", "answers", "generic"):
+            with self.subTest(key=key):
+                self.assertIn("git branch, which files changed and its last few commit messages", said[key])
+        for key in ("outlook", "culture", "localtax", "worksearch", "fact_import", "fact_interview", "ai_usage"):
+            with self.subTest(key=key):
+                self.assertNotIn("Claude Code also", said[key])  # These start in an empty folder of their own.
+
+    def test_a_workspace_inside_a_repository_counts_too(self):
+        (self.root / ".git").mkdir()
+        inner = self.root / "search"
+        inner.mkdir()
+        self.assertIn("commit messages", sends.view(CFG, inner)[tasks.CLAUDE])
+
+    def test_a_claude_md_in_the_workspace_is_named(self):
+        (self.root / "CLAUDE.md").write_text("Notes.", encoding="utf-8")
+        self.assertIn("your workspace's CLAUDE.md", sends.view(CFG, self.root)["refresh"])
+
+
+# What a prompt may carry, by the file it comes from, and the words the run's sentence names it by.
+FILES = (
+    ("profile/facts.md", "fact bank"),
+    ("profile/run-notes.md", "run notes"),
+    ("profile/approved-terms.txt", "approved terms"),
+    (f"applications/{MODEL.name}/resume.md", "model documents"),
+    ("applications/acme/posting.md", "posting"),
+    ("applications/acme/resume.md", "this job's"),
+)
+
+
+class HeldToThePrompt(ClaudeRun):
+    """Each run's prompt, built from a workspace whose every file carries a mark of its own."""
+
+    def setUp(self):
+        super().setUp()
+        for path, _words in FILES:
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            before = file.read_text(encoding="utf-8") if file.exists() else ""
+            file.write_text(before + f"\n{mark(path)}\n", encoding="utf-8")
+        self.job_row = store.get_job(self.conn, self.job)
+
+    def held(self, text: str, said: str, skip: tuple[str, ...] = ()):
+        for path, words in FILES:
+            if path in skip:
+                continue
+            with self.subTest(path=path):
+                self.assertEqual(words in said, mark(path) in text, f"{path}: {said}")
+
+    def test_judging(self):
+        text = daily.triage_prompt(self.job_row)
+        # The posting a run judges comes from the database, not posting.md, which a new posting has no folder for yet.
+        self.held(text, sends.JUDGE, skip=("applications/acme/posting.md",))
+        self.assertIn("posting", sends.JUDGE)
+        self.assertIn("how your recent applications went", sends.JUDGE)
+
+    def test_drafting(self):
+        self.held(daily.tailor_prompt(self.job_row, self.rel, CFG), sends.DRAFT)
+
+    def test_each_refresh(self):
+        for which, key in ((refresh.RESUME_KIND, "refresh"), (refresh.LETTER_KIND, "refresh_letter")):
+            with self.subTest(which=which):
+                self.held(refresh.prompt(self.job_row, self.rel, which=which, cfg=CFG), sends.SENDS[key])
+
+    def test_draft_again_is_given_no_draft_until_it_retries(self):
+        first = refresh.prompt(self.job_row, self.rel, which=refresh.AGAIN_KIND, cfg=CFG)
+        self.held(first, sends.SENDS["redraft"], skip=("applications/acme/resume.md",))
+        self.assertNotIn(mark("applications/acme/resume.md"), first)
+        self.assertIn("as it retries", sends.SENDS["redraft"])
+
+    def test_interview_prep(self):
+        text = prep.prompt(self.job_row, self.rel, rounds="ROUNDS-MARK")
+        self.held(text, sends.SENDS["prep"])
+        self.assertIn("ROUNDS-MARK", text)
+        self.assertIn("your notes from earlier interview rounds", sends.SENDS["prep"])
+
+    def test_draft_answers(self):
+        text = answers.prompt(self.job_row, self.rel, [(1, {"question": "QUESTION-MARK"})], {}, CFG)
+        self.held(text, sends.SENDS["answers"])
+        self.assertIn("QUESTION-MARK", text)
+        self.assertIn("the questions you pasted", sends.SENDS["answers"])
+
+    def test_a_generic_resume(self):
+        rel = f"{generic.FOLDER}/one"
+        (self.root / rel).mkdir(parents=True)
+        with mock.patch.object(store, "ROOT", self.root):
+            text = generic.prompt(rel, None, cfg=CFG)
+        # No posting and no job: its own folder's drafts are the only ones.
+        self.held(text, sends.SENDS["generic"], skip=("applications/acme/posting.md", "applications/acme/resume.md"))
+        self.assertNotIn("posting", sends.SENDS["generic"].split("your AI usage review")[0])
+
+
+class OnThePage(unittest.TestCase):
+    STATIC = server.STATIC
+
+    def test_the_state_carries_the_sentences(self):
+        conn = store.connect(Path(self.enterContext(tempfile.TemporaryDirectory())) / "t.db")
+        self.addCleanup(conn.close)
+        with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(tasks, "latest", return_value={}), \
+                mock.patch.object(tasks, "waiting", return_value={}):
+            ts = store.now()
+            conn.execute("INSERT INTO jobs (source_key, source_id, company, title, first_seen, last_seen, status, "
+                         "status_changed_at, description) VALUES ('greenhouse:acme', '1', 'Acme', 'Firmware Engineer', ?, ?, "
+                         "'new', ?, 'Firmware for motor drives.')", (ts, ts, ts))
+            state = server.build_state(conn, CFG)
+        self.assertEqual(set(state["sends"]), set(sends.view(CFG, store.ROOT)))
+        # The Judge item says it too, in short, since its button asks with the whole of it.
+        judge = next(o for o in state["orders"] if o["kind"] == "Judge")
+        self.assertIn(server.JUDGE_SENDS, judge["detail"])
+        self.assertIn("fact bank and run notes", server.JUDGE_SENDS)
+
+    def test_every_question_that_spends_also_says_what_it_sends(self):
+        # Wherever a question carries a run's estimate, it carries what that run sends, ahead of it.
+        files = [self.STATIC / "app.js", *sorted((self.STATIC / "stages").glob("*.js")), *sorted((self.STATIC / "profile").glob("*.js")),
+                 self.STATIC / "profile.js"]
+        seen = 0
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for found in re.finditer(r"spendSaid\(([^)]+)\)", text):
+                if text[:found.start()].rstrip().endswith("function"):
+                    continue
+                seen += 1
+                with self.subTest(file=path.name, key=found.group(1)):
+                    self.assertIn(f"sendsSaid({found.group(1)})", text[max(0, found.start() - 40):found.start()])
+        self.assertGreaterEqual(seen, 7)
+
+    def test_every_button_that_asks_nothing_says_what_it_sends_beside_it(self):
+        files = [self.STATIC / "app.js", *sorted((self.STATIC / "stages").glob("*.js")), *sorted((self.STATIC / "profile").glob("*.js")),
+                 self.STATIC / "profile.js"]
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for found in re.finditer(r"spendShort\(([^)]+)\)", text):
+                if text[:found.start()].rstrip().endswith("function"):
+                    continue
+                with self.subTest(file=path.name, key=found.group(1)):
+                    near = text[found.start() - 300:found.end() + 300]
+                    self.assertIn(f"sendsLine({found.group(1)})", near)
+
+    def test_settings_claude_links_to_the_page(self):
+        from pyrite import options
+        claude = next(section for section in options.SECTIONS if section["id"] == "claude")
+        self.assertTrue(any(f"docs/{sends.PAGE}.md" in note for note in claude.get("notes", ())))
+
+
+if __name__ == "__main__":
+    unittest.main()
+

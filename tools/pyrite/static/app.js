@@ -1482,6 +1482,20 @@ function spendShort(key) {
   return run ? run.short : "";
 }
 
+// What a Claude run sends to Anthropic, as sends.py words it for this workspace (#542): in its question, ahead of what
+// it would spend, and beside a button that starts its run without asking, with the Help page that lists it all. A copy
+// of the state kept from an older Pyrite has none, and then nothing is added.
+const SENDS_PAGE = "What leaves this computer";
+function sendsSaid(key) {
+  const said = state && state.sends && state.sends[key];
+  return said ? `\n\n${said} Help › ${SENDS_PAGE} lists it all.` : "";
+}
+
+function sendsLine(key) {
+  const said = state && state.sends && state.sends[key];
+  return said ? h("span", { class: "sends" }, said, " ", h("a", { href: "#help/privacy" }, SENDS_PAGE)) : null;
+}
+
 // 999,600 rounds to 1000k, so the cut to millions is where the rounding would reach it.
 const tokenCount = (n) => (n >= 999.5e3 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
@@ -1909,6 +1923,7 @@ function localTaxPanel() {
     };
     const ownNames = new Set(view.own.map((entry) => entry.name));
     let line = `Claude searches the web for the city, county and district taxes where you live, and every one it proposes cites its source. It uses your Claude plan for a few minutes. ${spendShort("localtax")}`;
+    line = [line, " ", sendsLine("localtax")];
     if (running) line = `Looking up ${r.place}, started ${ago(r.started_at)}. You can leave this page meanwhile.`;
     else if (r.state === "failed") line = h("span", { class: "alert" }, `The last lookup didn't finish: ${r.detail}`);
     else if (report) line = `Looked up for ${report.place} ${ago(report.generated_at)}. Open each source before you add one.`;
@@ -1982,7 +1997,7 @@ function usagePanel() {
     all && all.runs ? h("p", { class: "muted hint" }, `All time: ${usedSaid(all)}, est. $${all.cost_usd.toFixed(2)}${all.uncosted ? "+" : ""} `
       + "at API prices, which isn't a bill on a Claude plan.") : null,
     h("div", { class: "part-actions" }, toUsage("Open the table on Sources", "btn small")),
-    h("p", { class: "muted hint" }, "Each Claude button says what it would spend before you press it."));
+    h("p", { class: "muted hint" }, "Each Claude button says what its run sends and what it would spend before you press it."));
 }
 
 // Settings › Daily run: the most Claude calls a run makes under the limits above, worked out again as you type them,
@@ -2531,7 +2546,7 @@ const RUN_QUESTIONS = {
   tailor: "Have Claude write every draft under Being tailored now, stretch jobs included?\n\nIt uses your Claude plan. Each draft still has to pass the assay.",
 };
 // The question, with what the run would spend under it.
-const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? RUN_QUESTIONS[kind] + spendSaid(kind) : "");
+const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? RUN_QUESTIONS[kind] + sendsSaid(kind) + spendSaid(kind) : "");
 
 // A writing run stops when something under profile/ changes while Claude writes. When the change was yours, these say
 // so: that one warning clears and the job's timeline keeps that you said it. Again also starts the same kind of run.
@@ -3730,7 +3745,7 @@ async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
-  const question = `${kind.question}${said}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${spendSaid(kind.spend)}`;
+  const question = `${kind.question}${said}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${sendsSaid(kind.spend)}${spendSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
@@ -3793,7 +3808,7 @@ function answersBlock(job) {
       placeholder: "Paste each question on a line of its own, with its limit in brackets if it has one:\nWhy do you want to work here? (150 words)" });
     keepDraft(job.id, "questions", box, items.map((item) => item.pasted).join("\n"));
     const go = async () => {
-      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.${spendSaid("answers")}`)) return;
+      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.${sendsSaid("answers")}${spendSaid("answers")}`)) return;
       try {
         await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
       } catch (err) {
@@ -3912,7 +3927,7 @@ function draftEditor(job) {
 
 async function startPrep(job) {
   const replaces = job.prep_file ? " The brief you have now stays unless the new one passes." : "";
-  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${spendSaid("prep")}`;
+  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${sendsSaid("prep")}${spendSaid("prep")}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: "interview_prep" });
@@ -3968,6 +3983,7 @@ function culturePart(job) {
   else if (c && c.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${c.detail}${report ? " The research below is the one before it." : ""}`);
   else if (report) line = `Researched ${ago(report.generated_at)}${c.stale ? ", so it may be out of date" : ""}. Every job at ${job.company} shares it, and tailoring sums it up in the notes.`;
   else if (c) line = `Claude searches the web for how this employer works: process, performance reviews, layoffs and its labor record. Every point links its source. Each run uses your Claude plan for a few minutes. ${spendShort("culture")}`;
+  if (line && !running && !report && !(c && c.state === "failed")) line = [line, " ", sendsLine("culture")];
   const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
   const cite = (n) => {
     const source = sources.get(n);
@@ -4655,6 +4671,7 @@ function outlookPart(industry) {
   else if (o.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${o.detail}${report ? " The outlook below is the one before it." : ""}`);
   else if (report) line = `Researched ${ago(report.generated_at)}${report.area ? ` for ${[report.area.metro, report.area.state, report.area.country].filter(Boolean).join(", ")}` : ""}.`;
   else line = `Claude searches the web for this industry's news where you live, and every point links its source. Each run uses your Claude plan for a few minutes. ${spendShort("outlook")}`;
+  if (!running && !report && o.state !== "failed") line = [line, " ", sendsLine("outlook")];
   const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
   const cite = (n) => {
     const source = sources.get(n);
@@ -4899,6 +4916,7 @@ function workResearch(data) {
   else if (o.state === "failed") line = h("span", { class: "alert" }, `The last try didn't finish: ${o.detail}${report ? " What's below is from the one before it." : ""}`);
   else if (report) line = `Looked up for ${report.state} ${ago(report.generated_at)}. Open the sources before you rely on it.`;
   else line = `Claude reads your state's unemployment pages and brings back the weekly rule, with every point linked to its source. It uses your Claude plan for a few minutes, and is told only the state's name. ${spendShort("worksearch")}`;
+  if (!running && !report && o.state !== "failed") line = [line, " ", sendsLine("worksearch")];
   const sources = report ? new Map(report.sources.map((s) => [s.n, s])) : new Map();
   const cite = (n) => {
     const source = sources.get(n);

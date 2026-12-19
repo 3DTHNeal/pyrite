@@ -1,0 +1,85 @@
+"""What each Claude run sends to Anthropic, said before you start one (#542).
+
+Every question that starts a Claude run, and the line beside each button that starts one without asking, says what the
+run sends, in these words. Help's "What leaves this computer" page (docs/privacy.md) says the same words, and
+test_sends holds each sentence to the prompt its run builds: a file the prompt carries is named, and one it doesn't
+carry isn't. So a change to what a prompt carries fails a test until the sentence and the page say so.
+
+A run that starts in the workspace also carries what Claude Code picks up there by itself: the workspace's CLAUDE.md,
+if there is one, and, in a git repository, its branch, which files changed and its last few commits. Those are said
+only when the workspace has them. Runs that search the web, draft fact lines or write the AI usage review start in an
+empty folder of their own, so they carry neither.
+"""
+from pathlib import Path
+from typing import Any
+
+from . import skillage
+
+PAGE = "privacy"  # docs/privacy.md, which Help opens as #help/privacy.
+TITLE = "What leaves this computer"
+LEAD = "Sends to Anthropic, through Claude Code: "
+
+_PROFILE = "your fact bank, run notes, approved terms and the model documents your run notes name"
+_AI = "your AI usage review's lines when the posting asks for AI skills"
+WEB = "It searches the web, so its searches and the pages it opens go to search providers and those sites"
+SKILLS = "With skill ages on, the skill names new postings ask years of go to a web search too"
+
+# A daily run's two kinds of call: judging each posting, with no tools, and writing each draft.
+JUDGE = ("each new posting it judges, with your fact bank, your run notes and how your recent applications went "
+         "(employer, title, the answer and any gaps their notes named)")
+DRAFT = (f"for each draft it writes, the posting, {_PROFILE}, this job's drafts so far, any employer research you ran, "
+         f"and {_AI}. That draft's run can also open the other files in its job's own folder")
+
+# By the key spend.py and the dashboard know each run by.
+SENDS: dict[str, str] = {
+    "claude": f"{JUDGE}; then, {DRAFT}",
+    "tailor": DRAFT,
+    "refresh": f"the posting, {_PROFILE}, this job's resume and notes, the line you typed for it if any, and {_AI}",
+    "refresh_letter": (f"the posting, {_PROFILE}, this job's resume, cover letter and notes, the line you typed for it "
+                       f"if any, and {_AI}"),
+    "redraft": f"the posting, {_PROFILE}, the line you typed for it if any, {_AI}, and, as it retries, the drafts it wrote",
+    "prep": ("the posting, your fact bank, run notes and approved terms, this job's resume, cover letter and notes, and "
+             "your notes from earlier interview rounds at this employer"),
+    "answers": f"the questions you pasted, the posting, {_PROFILE}, this job's resume, cover letter and notes, and {_AI}",
+    "generic": (f"{_PROFILE}, the lean you chose, its own drafts so far, and your AI usage review's lines for a lean "
+                "towards AI. The run can also open the files in its own folder"),
+    "ai_usage": ("the evidence Pyrite counted for it: each figure with the folder or repository it came from, as you "
+                 "named it, and never a prompt, a commit message or a file's text"),
+    "fact_import": "the text you put in the box, and your fact bank",
+    "fact_interview": "what you say the interview is about, your answers, and your fact bank",
+    "outlook": (f"the industry's name and codes, the metro area, state and country you set, the employers you follow in "
+                f"it, and the official numbers. {WEB}"),
+    "culture": f"the employer's name, the job's title and the posting's link, and nothing about you. {WEB}",
+    "localtax": f"the town or county you type, and nothing else about you: not your pay. {WEB}",
+    "worksearch": f"your state's name, and nothing else about you. {WEB}",
+}
+# The runs that start in the workspace, so Claude Code carries what it finds there. The rest start in an empty folder.
+IN_WORKSPACE = frozenset({"claude", "tailor", "refresh", "refresh_letter", "redraft", "prep", "answers", "generic"})
+
+
+def _in_git(root: Path) -> bool:
+    return any((folder / ".git").exists() for folder in (root, *root.parents))
+
+
+def picked_up(root: Path) -> str:
+    """What Claude Code carries from the workspace by itself, as a sentence, or "" when there's nothing."""
+    parts = []
+    if (root / "CLAUDE.md").is_file():
+        parts.append("your workspace's CLAUDE.md")
+    if _in_git(root):
+        parts.append("its git branch, which files changed and its last few commit messages, which can name employers")
+    return f"It starts in your workspace, so Claude Code also sends {' and '.join(parts)}." if parts else ""
+
+
+def view(cfg: dict[str, Any], root: Path) -> dict[str, str]:
+    """Each run's sentence, by its key, for this workspace and its settings."""
+    extra = picked_up(root)
+    found = {}
+    for key, words in SENDS.items():
+        said = f"{LEAD}{words}."
+        if key == "claude" and skillage.enabled(cfg):
+            said += f" {SKILLS}."
+        if key in IN_WORKSPACE and extra:
+            said += f" {extra}"
+        found[key] = said
+    return found

@@ -1029,7 +1029,7 @@ function profileImportedOffer(step) {
       h("button", { class: "btn primary", type: "button", onclick: () => go("import_facts", done.text) }, "Draft fact lines from this resume"),
       h("button", { class: "btn", type: "button", onclick: () => go("achievements") }, "Write them by hand"),
       h("button", { class: "btn", type: "button", onclick: () => go("") }, "Not now")),
-    h("p", { class: "muted" }, `Drafting: ${spendShort("fact_import") || "One Claude call."} It's counted on the Claude usage panel. The resume is put in the box on Import facts for you to start it.`));
+    h("p", { class: "muted" }, `Drafting: ${spendShort("fact_import") || "One Claude call."} It's counted on the Claude usage panel. The resume is put in the box on Import facts for you to start it.`, " ", sendsLine("fact_import")));
 }
 
 // The offer, brought into view once it's drawn: the page was scrolled down the preview to Save these, which would leave
