@@ -253,14 +253,54 @@ class NotJudgedYet(Base):
             item, _ = self.item()
         self.assertIn("judges the best 2 of them", item["detail"])
 
-    def test_it_goes_while_a_run_is_going_or_waiting_its_turn(self):
-        with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "running"}}):
-            self.assertIsNone(self.item()[0])
-        with mock.patch.object(tasks, "waiting", return_value={"claude": {"since": store.now(), "detail": "Waiting."}}):
-            self.assertIsNone(self.item()[0])
-        # A finished or failed run leaves the item where it was.
+    def test_while_a_run_is_going_it_stays_where_it_was_with_its_progress_and_no_button(self):
+        # #551: the place you pressed Run Claude now is where you look for what it's doing, so the item doesn't vanish.
+        started = datetime(2026, 12, 19, 15, 2, tzinfo=UTC)
+        run = {"state": "running", "started_at": started.isoformat(), "detail": "Judging posting 2 of 3: Posting1"}
+        with mock.patch.object(tasks, "latest", return_value={"claude": run}):
+            item, state = self.item()
+        clock = started.astimezone().strftime("%I:%M %p").lstrip("0")
+        self.assertEqual((item["kind"], item["text"], item["tab"], item["rank"]),
+                         ("Judge", f"Claude run going, started {clock}", "radar", store.TODO_JUDGE))
+        self.assertIsNone(item.get("action"))  # Nothing to press: the status line has Stop.
+        self.assertTrue(item["detail"].startswith("Judging posting 2 of 3: Posting1."), item["detail"])
+        self.assertIn("Send", item["detail"])  # Where what it writes shows up.
+        # It says what's going on, which needs no decision, so the badge doesn't count it.
+        self.assertTrue(item["busy"])
+        self.assertIsNone(item["badge"])
+        kinds = [g["kind"] for g in state["inbox"]]
+        self.assertLess(kinds.index("Judge"), kinds.index("Finish setup"))
+
+    def test_it_stays_once_the_run_has_judged_them_all_and_is_writing_drafts(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted'")
+        run = {"state": "running", "started_at": store.now(), "detail": "Tailoring 1 of 3: Posting0, checking the draft"}
+        with mock.patch.object(tasks, "latest", return_value={"claude": run}):
+            item, _ = self.item()
+        self.assertIn("Tailoring 1 of 3", item["detail"])
+
+    def test_a_run_waiting_its_turn_says_so(self):
+        waiting = {"claude": {"since": store.now(), "detail": "The scheduled Claude run waits for the pan to finish."}}
+        with mock.patch.object(tasks, "waiting", return_value=waiting):
+            item, _ = self.item()
+        self.assertEqual(item["text"], "Claude run waiting its turn")
+        self.assertIn("waits for the pan to finish", item["detail"])
+        self.assertIsNone(item.get("action"))
+        self.assertTrue(item["busy"])
+
+    def test_when_the_run_ends_it_gives_way_to_what_the_run_made(self):
+        # A finished or failed run leaves the item as it was before, if anything is still waiting to be judged.
         with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed"}}):
-            self.assertIsNotNone(self.item()[0])
+            self.assertEqual(self.item()[0]["action"], "run-claude")
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted'")
+        with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "done", "detail": "Judged 3."}}):
+            self.assertIsNone(self.item()[0])
+
+    def test_the_page_keeps_focus_on_the_item_when_the_list_is_drawn_again(self):
+        # After Run Claude now, the list is drawn again: focus goes back to the same item, not to the page (C2-3).
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        orders = script[script.index("function renderOrders("):script.index("function runClaudeHere(")]
+        self.assertIn("orderKey(", orders)
+        self.assertIn("refocus(", orders)
 
     def test_after_a_run_that_failed_it_says_why_before_offering_it_again(self):
         # Signed out, the button fails the same way each time: the item says what stopped the last one.

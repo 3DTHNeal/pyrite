@@ -692,14 +692,26 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
                  why: str | None, estimate: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """One to-do item for the postings a Claude run would judge, while none is going or waiting its turn (#527), so the
-    morning's first step isn't only inside the status line. It opens Prospects, and its Run Claude now presses the status
-    line's, which asks first. Where Claude can't run yet, `why` says why, and the item says it after what setup still
-    needs, with no button. After a run that failed, it says what stopped it, which the button would only meet again.
-    `estimate` is the run's calls, low and high, as spend.estimates has them (#552)."""
+    """One to-do item for the postings a Claude run would judge (#527), so the morning's first step isn't only inside
+    the status line. It opens Prospects, and its Run Claude now presses the status line's, which asks first. Where
+    Claude can't run yet, `why` says why, and the item says it after what setup still needs, with no button. After a run
+    that failed, it says what stopped it, which the button would only meet again. `estimate` is the run's calls, low and
+    high, as spend.estimates has them (#552).
+
+    While a Claude run is going or waiting its turn, the item stays where it was, saying when it started and what it's
+    doing, with no button (#551): that's where you look once you've pressed it. It needs no decision, so it's `busy`,
+    which the badge doesn't count. When the run ends it gives way to what the run made."""
     last = runs.get(tasks.CLAUDE) or {}
-    if last.get("state") == "running" or tasks.CLAUDE in waiting:
-        return []
+    after = "What it writes shows under Send when it's done, and the field report says what it did."
+    if last.get("state") == "running":
+        doing = (last.get("detail") or "").strip().rstrip(".")
+        started = datetime.fromisoformat(last["started_at"]).astimezone() if last.get("started_at") else None
+        clock = f", started {started.strftime('%I:%M %p').lstrip('0')}" if started else ""
+        return [{"rank": TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar", "busy": True,
+                 "text": f"Claude run going{clock}", "detail": f"{doing}. {after}" if doing else after}]
+    if tasks.CLAUDE in waiting:
+        return [{"rank": TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar", "busy": True,
+                 "text": "Claude run waiting its turn", "detail": f"{waiting[tasks.CLAUDE]['detail']} {after}"}]
     count = sum(map(worth_judging, jobs))
     if not count:
         return []

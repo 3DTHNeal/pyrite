@@ -678,8 +678,35 @@ async function openOrder(o, sluiceIds) {
   button.focus();
 }
 
+// An item on To do, the same from one drawing of the list to the next, so focus can find it again.
+const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || "", o.alert_id || "", o.tab || ""].join("|");
+
+// Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
+function focusInOrders() {
+  const had = document.activeElement;
+  const li = had && $("orders").contains(had) ? had.closest("li[data-key]") : null;
+  if (!li) return null;
+  const all = [...$("orders").querySelectorAll("li[data-key]")];
+  return { key: li.dataset.key, index: all.indexOf(li), main: had.classList.contains("order"), label: had.textContent };
+}
+
+// Put focus back where it was once the list is drawn again (#551): on the same control of the same item, such as Run
+// Claude now's item, now saying the run is going; on that item's own line where the control is gone; or, where the
+// item itself is gone, on the one that took its place. Never left on the page itself.
+function refocus(was) {
+  if (!was) return;
+  const all = [...$("orders").querySelectorAll("li[data-key]")];
+  const li = all.find((el) => el.dataset.key === was.key) || all[Math.min(was.index, all.length - 1)];
+  if (!li) return;
+  const controls = [...li.querySelectorAll("button, summary, a[href]")].filter((el) => !el.closest(".group-items") || li.closest(".group-items"));
+  const same = !was.main && controls.find((el) => !el.classList.contains("order") && !el.disabled && el.textContent === was.label);
+  const target = same || li.querySelector(".order") || controls[0];
+  if (target) target.focus();
+}
+
 function renderOrders() {
   renderBriefing();
+  const was = focusInOrders();
   const kindClass = (kind) => `kind kind-${kind.toLowerCase().replace(/\s+/g, "-")}`;
   const groups = inboxGroups();
   const sluiceIds = inboxJobIds();
@@ -691,7 +718,7 @@ function renderOrders() {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
     const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
-    return h("li", {},
+    return h("li", { "data-key": orderKey(o) },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
@@ -714,7 +741,7 @@ function renderOrders() {
     const folded = folds[group.kind] ?? group.orders.length > (group.open_up_to || INBOX_OPEN_UP_TO);
     const id = `inbox-group-${index}`;
     const recheck = group.action === "recheck" && !state.demo ? group.orders.map((o) => o.job_id) : [];
-    return h("li", { class: `order-group${folded ? " folded" : ""}` },
+    return h("li", { class: `order-group${folded ? " folded" : ""}`, "data-key": `group|${group.kind}` },
       h("div", { class: "group-head" },
         h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind,
           title: folded ? "Shows each of them" : "Folds them into this line", onclick: () => foldGroup(group.kind, !folded) },
@@ -729,6 +756,7 @@ function renderOrders() {
   const leftovers = items.length && !(state.guide && state.guide.active) && groups.every((g) => g.kind === "Finish setup");
   fill($("orders"), !items.length ? firstSteps() || emptyState("mark", "Nothing needs you right now.", "li")
     : leftovers ? [...items, firstSteps(true)].filter(Boolean) : items);
+  refocus(was);
 }
 
 // Run Claude now beside the postings waiting to be judged (#527). It presses the status line's own button, so it asks
@@ -749,8 +777,6 @@ function firstSteps(after = false) {
     return button && !button.disabled ? h("button", { class: "btn small", type: "button", onclick: () => button.click() }, label) : null;
   };
   const kept = state.jobs.filter((j) => j.status === "new").length;
-  // While a Claude run goes, To do has no Judge item and Run Claude now can't be pressed, so this says what's happening.
-  const judging = ((state.tasks || {}).claude || {}).state === "running";
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
@@ -758,10 +784,6 @@ function firstSteps(after = false) {
     ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards `
       + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
     press("run-sweep", "Check the boards now")]
-    : kept && judging
-      ? [`Prospects has ${plural(kept, "posting")}, and Claude is judging them now. Each draft it writes shows under Ready `
-        + "to send, and here when it needs you.",
-      h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects")]
     : kept
       ? [`Prospects has ${plural(kept, "posting")}. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
         + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
