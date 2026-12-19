@@ -2001,7 +2001,7 @@ function usagePanel() {
 }
 
 // Settings › Daily run: the most Claude calls a run makes under the limits above, worked out again as you type them,
-// saved or not, the way spend.worst_case does (#552). Advice for choosing them: nothing stops a run at it.
+// saved or not, the way spend.worst_case does (#552). Advice for choosing them: only the limits on Claude calls stop a run.
 function dailyWorstPanel() {
   const daily = state && state.spend && state.spend.daily;
   if (!daily) return null;
@@ -2018,14 +2018,18 @@ function dailyWorstPanel() {
     const drafts = value("run.tailor_per_day", 0);
     const looks = value("skills.research", false) ? 1 : 0;
     const worst = judge + drafts * daily.per_draft + looks;
+    // Your own limit on a run's calls, as typed (#562): it stops a run there, which nothing else here does.
+    const limit = value("run.max_calls", 0);
+    const stops = limit > 0 && limit < worst ? ` Your limit stops a run at ${plural(limit, "Claude call")}.` : "";
     line.textContent = `At most about ${plural(worst, "Claude call")} a run with the numbers above: ${plural(judge, "posting")} to judge, `
       + `${plural(drafts, "draft")} at up to ${daily.per_draft} calls each (a first try, up to two fixes if the assay blocks it, `
-      + `and one pass to clear warnings)${looks ? ", and one skill look-up" : ""}. Tries at a draft counts failed checks across runs, `
+      + `and one pass to clear warnings)${looks ? ", and one skill look-up" : ""}.${stops} Tries at a draft counts failed checks across runs, `
       + `so it doesn't add to one run's. ${daily.last || "No run is on record yet."}`;
   };
   const panel = h("div", { class: "panel" }, h("h2", {}, "What a run can spend"), line,
     h("p", { class: "muted hint" }, "An estimate, for choosing the limits. A run usually makes fewer, since it judges only "
-      + "postings that are new and writes only the drafts in line. ", toUsage("Sources › Claude usage"), " has what each kind of run has used."));
+      + "postings that are new and writes only the drafts in line. Only the limits on Claude calls stop one. ",
+      toUsage("Sources › Claude usage"), " has what each kind of run has used."));
   // Drawn once the panels above are in the page, and again at each change to them.
   setTimeout(() => {
     draw();

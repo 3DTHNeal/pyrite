@@ -101,7 +101,7 @@ The **Sources** tab shows what the Claude runs Pyrite started have used: Claude 
 
 ### Before and after a run
 
-Pyrite advises and you decide: it says what a run is likely to spend, and never stops one or changes a limit for it.
+Pyrite advises and you decide: it says what a run is likely to spend, and never stops one or changes a limit for it unless you set [a limit on Claude calls](#your-limits-on-claude-calls) yourself.
 
 - **Before.** Every button that starts a Claude run says, in the question it asks first, about how many Claude calls it makes, worked out from what's waiting and your limits: "About 6 to 26 Claude calls: 6 postings to judge, up to 5 drafts at up to 4 calls each." Up to 4, since a draft gets a first try, up to two fixes when the assay blocks it, and one pass to clear warnings. Under that, what the last run of the same kind used ("Last time: 14 Claude calls, under a minute, about 112k tokens"), or "No earlier run to go by" when there's none, and the last 7 days. Buttons that start without a question, such as a web search, say it in a line beside them. The **Judge** item on To do leads with the range too. Ahead of the estimate, each question says what the run sends to Anthropic, as [What leaves this computer](privacy.md#each-claude-run) lists it.
 - **Under the limits.** **Settings › Daily run** says the most calls a run can make with the numbers you've typed, saved or not: every posting it may judge, every draft at its every try, and the skill look-up when that's on. Most runs make fewer.
@@ -112,3 +112,14 @@ These are estimates. A call's size depends on the posting and on what the assay 
 - **Counted:** every Claude run Pyrite starts, including runs that failed: the daily run's judging and tailoring (`pyrite run`, **Run Claude now** and **Tailor these now**), Refresh resume, Refresh cover letter, Draft again, Application questions, Interview prep, checking mail through the Gmail connector, industry outlooks, employer research, skill-age research, Import facts and Interview me on the Profile tab, and the AI usage review. An industry outlook none of whose points cited a page Claude found counts as failed.
 - **Not counted:** a Claude Code session of your own, such as the older way of running the daily run from `tools/pyrite/daily_run.md`, since Pyrite doesn't start it.
 - **Cost** is Claude Code's own estimate at API prices. On a Claude plan it isn't a bill. Claude Code reports it only when a run ends, so a run stopped for running out of time has no cost: its tokens are counted from the messages it printed, and the cost shows with a **+**, since it leaves that run out.
+
+### Your limits on Claude calls
+
+Two limits under **Settings › Daily run › Limits on Claude calls**, both off (0) until you set them, and never set by Pyrite. They're `max_calls` and `max_calls_week` under `[run]` in `search.toml`.
+
+- **Stop a run after this many Claude calls** ends a run once it has made that many.
+- **Skip runs once the last 7 days made this many** skips a run when the last 7 days have already made that many Claude calls, counting every kind Pyrite started, as **Settings › Claude** counts them. A run that reaches it on the way stops there too. Older calls fall out of the 7 days, so runs start again on their own.
+
+They hold the daily run, whether the schedule, **Run Claude now** or `pyrite run` started it, and **Tailor these now**. `pyrite run --anyway` runs while the daily runs are paused, and still keeps to them. **Refresh resume** and the other buttons for one job ask you every time, so the limits don't hold them, though their calls count towards the week's.
+
+A run asks before each call, never in the middle of one, so it stops between steps: a draft it wrote has been checked, and one that passed keeps its warnings rather than spend a call clearing them. The field report then starts with why and what waits: "Stopped at 20 Claude calls, your limit for a run; 3 postings to judge and 2 drafts wait for the next run." A skipped run says "Skipped: the last 7 days made 52 Claude calls, over your limit of 50 a week, so this run made none", and what waits. Before you start a run, its question says when a limit would cut it short ("Your limit stops it at 20 Claude calls"), or that it would make none.

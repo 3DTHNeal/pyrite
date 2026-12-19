@@ -32,6 +32,7 @@ from . import (
     answers,
     backup,
     blocked,
+    calllimit,
     checks,
     claude_code,
     confirm,
@@ -725,6 +726,10 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
                 if estimate and estimate["high"] else " and")
         detail = (f"Uses your Claude plan{size} can take a while. {does} Each draft still has to pass the assay. "
                   f"{JUDGE_SENDS}")
+        if estimate and estimate.get("room") == 0:
+            # Your own limit on the week's calls is reached, so the button would start a run that makes none (#562).
+            detail = (f"The last 7 days reached your limit on Claude calls, so Run Claude now would make none until older "
+                      f"calls fall out of them, or you raise it under {calllimit.WHERE}. {does}")
     plural = "posting" if count == 1 else "postings"
     return [{"rank": TODO_SETUP if why and not IS_EXAMPLE else TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar",
              "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]

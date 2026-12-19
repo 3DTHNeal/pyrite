@@ -1531,7 +1531,7 @@ class RunsYouStart(Base):
         self.add(source_id="ready", status="ready", fit="good", score=70, title="Already written")
         self.conn.commit()
         tailored = []
-        with mock.patch.object(daily, "tailor", side_effect=lambda conn, cfg, job_id, claude, deadline, say: tailored.append(job_id) or True), \
+        with mock.patch.object(daily, "tailor", side_effect=lambda conn, cfg, job_id, claude, deadline, say, *budget: tailored.append(job_id) or True), \
                 mock.patch.object(daily, "find_claude", return_value="claude"):
             said = daily.tailor_batch(self.conn, CFG)
         self.assertEqual(sorted(tailored), sorted([good, stretch]))

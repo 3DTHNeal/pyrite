@@ -64,7 +64,9 @@ class DailyRun(Spend):
         self.assertIsNone(found["last"])
         self.assertIn("No earlier run to go by.", found["said"])
         self.assertIn(f"No Claude calls in the last {claude_code.WEEK_DAYS} days.", found["said"])
-        self.assertTrue(found["said"].endswith(spend.ESTIMATE))
+        # The daily run's says where to set a limit, since yours is the one thing that stops it (#562).
+        self.assertTrue(found["said"].endswith("An estimate: nothing stops a run at it unless you set a limit under "
+                                               "Settings › Daily run."), found["said"])
 
     def test_last_time_counts_only_that_runs_own_calls(self):
         self.task(tasks.CLAUDE, began=600, ended=500)

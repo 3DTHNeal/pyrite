@@ -132,8 +132,11 @@ Stopping a run stops Claude too. `stop_on_signals()` in [`cli.py`](../tools/pyri
 | A refresh, prep or answers run | 20 minutes | `TIME_LIMIT_MINUTES` in each module |
 | Import facts, Interview me | 5 minutes | `factsuggest.TIME_LIMIT_MINUTES` |
 | The AI usage review | 20 minutes | `aiusage_review.TIME_LIMIT_MINUTES` |
+| Claude calls in a daily run or batch, and in the last 7 days | off unless you set them | `max_calls` and `max_calls_week` under `[run]`, held by `calllimit.Budget` |
 
 When a call runs out of time it's killed, recorded as a failed run, and fails as "Claude hadn't finished after 15 minutes." A failure on one posting or draft is logged on that job's timeline as `triage_failed` or `tailor_failed`, named in the field report, and the run moves on. Two failures stop the run: not being signed in (`NotSignedIn`), since nothing else can work either, and a profile change. If every Claude call in a run failed, the run itself is marked failed, so the status line and notifications say so instead of reporting a quiet morning.
+
+Your limits on Claude calls (`calllimit.py`, [Your limits on Claude calls](schedule.md#your-limits-on-claude-calls)) are asked before each call: before the skill look-up, each posting, each try at a draft and the pass that clears a passing draft's warnings. A call is never cut off, so a run stops between steps with each draft as the assay last left it. A run that starts with the last 7 days already at the week's limit makes no call at all and writes a field report that says so. One that stops on the way starts its field report with why and counts what waits.
 
 ## Usage and cost
 

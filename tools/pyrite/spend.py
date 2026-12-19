@@ -3,7 +3,8 @@
 Pyrite advises and you decide. Every figure here is an estimate, worked out from three things Pyrite knows: the limits
 under [run] in search.toml, the most tries each kind of run makes (the constants in the modules that run them), and what
 earlier runs recorded in claude_runs. Nothing here holds a run back, cuts one short or changes a limit: the buttons ask
-as they always did, with the estimate in the question.
+as they always did, with the estimate in the question. The limits on Claude calls you can set (calllimit.py) are what
+stops a run, and the estimate for a run they hold says when one would.
 
 Each row of claude_runs is one Claude call, so a run is counted by its calls. A daily run's calls are told apart from
 another run's going at the same time by their kinds, inside the start and finish its row in `tasks` keeps; a one-job
@@ -12,16 +13,17 @@ run's, by its job, from the event that started it.
 from dataclasses import dataclass
 from typing import Any
 
-from . import aiusage_review, answers, claude_code, culture, localtax, outlook, prep, refresh, skillage, tasks, worksearch
-from .daily import ATTEMPTS
+from . import aiusage_review, answers, calllimit, claude_code, culture, localtax, outlook, prep, refresh, skillage, tasks, worksearch
+from .calllimit import calls
+from .daily import ATTEMPTS, RUN_KINDS
 
 # A first try at a draft, up to two fixes when the assay blocks it, and one pass to clear the warnings of one that passed.
 PER_DRAFT = ATTEMPTS + 1
-# What the daily run asks Claude for: judging, writing, and looking up how old a skill is when that's on.
-RUN_KINDS = ("triage", "tailor", skillage.KIND)
 # How many earlier runs of a kind are looked through for one that made a call, as one that failed at once made none.
 LOOK_BACK = 20
 ESTIMATE = "An estimate: nothing stops a run at it."
+# The runs your limits on Claude calls hold (#562): the daily run and Tailor these now.
+LIMITED = (tasks.CLAUDE, tasks.TAILOR)
 
 
 @dataclass(frozen=True)
@@ -66,10 +68,6 @@ def tokens(count: float) -> str:
 
 def minutes(value: float) -> str:
     return "under a minute" if value < 1 else f"{int(value + 0.5)} min"  # 2.5 is 3, not round()'s 2
-
-
-def calls(count: int) -> str:
-    return f"{count} Claude call{'' if count == 1 else 's'}"
 
 
 def used(totals: dict[str, Any]) -> str:
@@ -167,6 +165,17 @@ def _daily(cfg: dict[str, Any], judge: int, in_line: int) -> tuple[int, int, str
     return judging + now, judging + most * PER_DRAFT + looks, ", ".join(parts)
 
 
+def _limit_said(room: int | None, which: str, high: int) -> str:
+    """The estimate's last sentence for a run your limits hold: whether one would cut it short (#562)."""
+    if room is None:
+        return f"An estimate: nothing stops a run at it unless you set a limit under {calllimit.WHERE}."
+    if room == 0:
+        return f"{which[0].upper() + which[1:]}, so it would make none. {calllimit.WHERE} sets the limit."
+    if high > room:
+        return f"An estimate. Your limit stops it at {calls(room)}, between one call and the next."
+    return f"An estimate, within your limit for a {which}."
+
+
 def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch: int = 0) -> dict[str, Any]:
     """What each Claude button would spend, for the dashboard: by run, its calls low and high and `said`, the sentences
     its question adds. `judge` is how many prospects a daily run would judge, `in_line` how many drafts it would find in
@@ -174,11 +183,14 @@ def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch
     week = week_said(conn)
     found: dict[str, Any] = {}
 
+    room, which = calllimit.room(conn, cfg)
+
     def keep(key: str, low: int, high: int, what: str) -> None:
         last = last_run(conn, key)
         head = f"{_range(low, high)}: {what}." if high else "Nothing is waiting, so it should make no Claude calls."
-        found[key] = {"low": low, "high": high, "last": last, "said": " ".join((head, _history(last), week, ESTIMATE)),
-                      "short": _short(low, high, last)}
+        tail = _limit_said(room, which, high) if key in LIMITED else ESTIMATE
+        found[key] = {"low": low, "high": high, "last": last, "said": " ".join((head, _history(last), week, tail)),
+                      "short": _short(low, high, last), **({"room": room} if key in LIMITED else {})}
 
     keep(tasks.CLAUDE, *_daily(cfg, judge, in_line))
     keep(tasks.TAILOR, batch, batch * PER_DRAFT, f"{batch} draft{'' if batch == 1 else 's'} at up to {PER_DRAFT} calls each")

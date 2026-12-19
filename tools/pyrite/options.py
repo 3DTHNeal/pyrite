@@ -103,6 +103,19 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "When a posting asks years of a skill Pyrite doesn't know the age of, Claude looks it up on the web, "
                      "keeping only a dated answer with a source. `pyrite skills` lists what's known.", default=False),
           )},
+         {"title": "Limits on Claude calls",
+          "hint": "Off unless you set them. A run stops between calls, never halfway through checking a draft, and its "
+                  "field report says it stopped and what waits for the next run. They hold the daily run, Run Claude now "
+                  "and Tailor these now, scheduled or not. Refresh resume and the other one-job buttons ask you each time, "
+                  "so these don't hold them.",
+          "fields": (
+              _field("run.max_calls", "number", "Stop a run after this many Claude calls",
+                     "In one run. 0 is no limit.", default=0, unset="Off: no limit", min=0, max=2000),
+              _field("run.max_calls_week", "number", "Skip runs once the last 7 days made this many",
+                     "Every Claude call Pyrite started counts, as Settings › Claude's usage does. A run that reaches it "
+                     "stops there, and the next is skipped until older calls fall out of the 7 days. 0 is no limit.",
+                     default=0, unset="Off: no limit", min=0, max=20000),
+          )},
      )},
     {"id": "dashboard", "label": "Dashboard", "status": None,
      "intro": "What the to-do list reminds you of, and whether Pyrite looks for a newer copy of itself and installs it.",
