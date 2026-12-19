@@ -475,6 +475,14 @@ def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
     return {"rank": TODO_LATER, "kind": "Reach out", "job_id": first["id"], "text": f"{first['company']}: {first['title']}", "detail": detail}
 
 
+def worth_a_look(job: dict[str, Any]) -> int:
+    """How many of the assay's warnings a ready draft has, as its panel lists under Worth a look: what a list of drafts to
+    send marks it with, so a warned draft doesn't look like any other (#582). Nothing about passing changes."""
+    if job["status"] != "ready":
+        return 0
+    return len((job.get("check_result") or {}).get("warnings") or [])
+
+
 def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (), ghost_days: int = 0,
             reach_out: bool = True) -> list[dict[str, Any]]:
     """Today's to-do list, most urgent first. `reach_out` False leaves out the reminders to write to hiring managers."""
@@ -564,7 +572,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548).
         detail = joined(detail, job.get("send_why", ""))
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
-                       "text": f"{job['company']}: {job['title']}", "detail": detail})
+                       "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job)})
     sends = [order for order in orders if order["kind"] == "Send"]
     if len(sends) > 1:
         sends[0]["first"] = True  # The one to send first, which the field report names too. One alone is no choice.
@@ -642,7 +650,20 @@ def _inbox(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for group in groups.values():
         actions = {order.get("action") for order in group["orders"]}
         group["action"] = actions.pop() if len(actions) == 1 else None
+        # Send says how many of its drafts have something worth a look, which each one's tag names (#582).
+        warned = sum(bool(order.get("worth_a_look")) for order in group["orders"])
+        if warned and group["cause"]:
+            group["cause"] += f" {_warned_words(warned, len(group['orders']))} something worth a look: read it before you send."
     return list(groups.values())
+
+
+def _warned_words(warned: int, of: int) -> str:
+    """Who has something worth a look, of a group's drafts: "It has", "Both have", "All 3 have" or "2 of them have"."""
+    if of == 1:
+        return "It has"
+    if warned == of:
+        return "Both have" if of == 2 else f"All {of} have"
+    return f"{warned} of them {'has' if warned == 1 else 'have'}"
 
 
 def _places() -> list[dict[str, str]]:
@@ -864,6 +885,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     closing = _closing_notes(conn)
     stepped = interviews.round_steps(conn)
     for job in jobs:
+        job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
         _attach_runs(job, replies, refreshes, preps, tries, scams)
         _attach_history(job, history, limit)
@@ -1001,6 +1023,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
     # check again isn't, and is counted apart.
     stats["to_send"] = sum(order["kind"] == "Send" for order in orders)
+    # Of those, how many have warnings under Worth a look, which the header's tooltip says (#582).
+    stats["to_send_warned"] = sum(order["kind"] == "Send" and bool(order.get("worth_a_look")) for order in orders)
     return {
         "jobs": jobs,
         "stats": stats,

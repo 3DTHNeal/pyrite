@@ -101,7 +101,7 @@ function readyHolds(job) {
 // which also count what you've sent there below your limit.
 function readyHoldPills(job) {
   const rest = readyHolds(job).filter((hold) => !hold.kind).map((hold) => pill(hold.tone, hold.label, hold.text));
-  return [deadlinePill(job), blockerPill(job), ...historyPills(job), ...rest].filter(Boolean);
+  return [worthLookPill(job.worth_a_look), deadlinePill(job), blockerPill(job), ...historyPills(job), ...rest].filter(Boolean);
 }
 
 // The one resume and one letter to upload, in the format the posting's site takes, as the job panel picks them.

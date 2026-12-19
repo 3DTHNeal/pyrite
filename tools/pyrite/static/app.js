@@ -64,6 +64,17 @@ function daysAgo(days) {
 
 const pill = (tone, label, why) => h("span", { class: `pill ${tone}`, title: why }, label);
 
+// A ready draft with warnings, marked wherever drafts to send are listed, so it doesn't look like any other (#582). It
+// passed, and can be sent: the mark says only that its panel has something to read first. Read aloud whole, as
+// "Worth a look: 2 warnings from the assay".
+const WORTH_A_LOOK_MEANS = "The assay passed this draft, with warnings to read under Worth a look in its panel before you send it.";
+// Who has something worth a look, of the drafts to send: "It has", "Both have", "All 3 have" or "2 of them have", as To
+// do's Send group says it (server._warned_words).
+const warnedWords = (warned, of) => (of === 1 ? "It has" : warned === of ? (of === 2 ? "Both have" : `All ${of} have`)
+  : `${warned} of them ${warned === 1 ? "has" : "have"}`);
+const worthLookPill = (count) => (count ? h("span", { class: "pill warn worth-a-look", title: WORTH_A_LOOK_MEANS },
+  `Worth a look: ${count}`, h("span", { class: "visually-hidden" }, count === 1 ? " warning from the assay" : " warnings from the assay")) : null);
+
 // Each status's icon from the fire assay, as the funnel names them. Every one is drawn at 24 and 48 px by art/icons/build.py.
 const STAGE_ICONS = {
   new: "pan", shortlisted: "anvil", needs_fix: "anvil", ready: "streak", applied: "furnace", responded: "crucible",
@@ -559,6 +570,7 @@ function renderKpis() {
   fill($("kpis"),
     // What To do lists under Send: a draft to check again isn't ready to send until it passes again (#525).
     stat(s.to_send, "ready to send", ["Passed the fact check as it is now, with the posting still up",
+      s.to_send_warned ? `${warnedWords(s.to_send_warned, s.to_send)} something worth a look in ${s.to_send_warned === 1 ? "its" : "their"} panel` : "",
       s.ready_recheck ? `${s.ready_recheck} more to check again, as ${s.ready_recheck === 1 ? "its" : "their"} files or sources changed since` : "",
       s.ready_closed ? `${s.ready_closed} more whose posting came down` : ""].filter(Boolean).join(". ") + ".", s.to_send > 0),
     stat(s.applied, "applied", `${s.applied_week} in the last 7 days`),
@@ -749,7 +761,8 @@ function renderOrders() {
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
-        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", SEND_FIRST)] : null),
+        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", SEND_FIRST)] : null,
+          o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.mail_text ? mailFold(o.mail_text) : null,
@@ -1064,6 +1077,7 @@ function cardMeta(job) {
   if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
   if (job.status === "needs_fix") meta.push(pill("bad", "Failed assay"));
+  if (job.status === "ready" && job.worth_a_look) meta.push(worthLookPill(job.worth_a_look));
   if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", `${job.changed_since_check.join(", ")} changed after the assay passed it`));
   if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${job.changed_after_sending.join(", ")} no longer match the sent copy`));
   if (job.posting_closed_at) meta.push(pill("bad", "Posting down"));
@@ -3646,7 +3660,8 @@ function passedBlock(job) {
   const warned = (result.warnings || []).length;
   const lines = confirmedLines.get(job.id) || [];
   return h("div", { class: "callout good passed", tabindex: "-1" },
-    h("strong", {}, "The assay passed this draft"),
+    // A pass with warnings says so in its first words, as the lists of drafts to send mark it (#582).
+    h("strong", {}, warned ? `Passed, with ${warned === 1 ? "1 thing" : `${warned} things`} worth a look` : "The assay passed this draft"),
     h("p", {}, `Checked${when} against your fact bank, approved sources and [guard] rules, none of which has changed since, `
       + `and nothing in it was blocked.${warned ? " Read what's under Worth a look before you send it." : ""}`),
     lines.length ? h("p", {}, `It passed when checked again after you confirmed ${lines.map((line) => `“${line}”`).join(" and ")} as honest. `

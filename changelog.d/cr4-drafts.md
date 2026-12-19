@@ -4,6 +4,7 @@
 
 ### Changed
 
+- A draft that passed with warnings is tagged **Worth a look** with how many on To do's **Send**, on its Pipeline card and in the Ready to send list, the Send group and the **ready to send** tooltip say how many have something worth a look, and its panel's verdict reads **Passed, with 2 things worth a look**. It can still be sent.
 - Confirming a line blocked for a title names the title it calls you and your record's titles in the question, and the panel offers saying it as the work, with **Edit the draft**, before **This line is honest**.
 
 ### Fixed

@@ -15,7 +15,8 @@ from pyrite import pipeline, server, store
 
 assert support  # imported first, for the throwaway workspace
 
-# The line the example's facts hold only as "Firmware lead" on launches.
+# A line that passes with one warning, and the line the example's facts hold only as "Firmware lead" on launches.
+WARNED = "- Cut motion-controller boot time from 42 s to 9 s \u2014 on every board.\n"
 TITLED = "- Firmware lead on 3 robot launches."
 
 
@@ -81,6 +82,70 @@ class Browser(Base):
         page.evaluate(f"location.hash = '#job-{job}'")
         page.wait_for_selector("#drawer:not([hidden]) .job-number")
         page.click(f"#drawer [role=tab]:text-is('{tab}')")
+
+
+class WarnedDrafts(Browser):
+    """A ready draft with warnings carries a Worth a look mark on To do, on Pipeline's Ready to send and in the header
+    count's tooltip, and its panel's verdict says so; a clean one carries none (#582)."""
+
+    def setUp(self):
+        super().setUp()
+        self.warned = self.job("Brightwater Motion", RESUME + WARNED)
+        self.clean = self.job("Halcyon Instruments", RESUME)
+        for job in (self.warned, self.clean):
+            self.assertEqual(store.get_job(self.conn, job)["status"], "ready")
+
+    def test_the_state_counts_and_marks_the_warned_draft(self):
+        state = server.build_state(self.conn, CFG)
+        sends = {order["job_id"]: order for order in state["orders"] if order["kind"] == "Send"}
+        self.assertEqual(sends[self.warned]["worth_a_look"], 1)
+        self.assertEqual(sends[self.clean]["worth_a_look"], 0)
+        self.assertEqual(state["stats"]["to_send_warned"], 1)
+        group = next(group for group in state["inbox"] if group["kind"] == "Send")
+        self.assertIn("1 of them has something worth a look", group["cause"])
+        jobs = {job["id"]: job for job in state["jobs"]}
+        self.assertEqual((jobs[self.warned]["worth_a_look"], jobs[self.clean]["worth_a_look"]), (1, 0))
+
+    def test_the_words_for_who_has_something_worth_a_look(self):
+        for warned, of, said in ((1, 1, "It has"), (2, 2, "Both have"), (3, 3, "All 3 have"), (1, 4, "1 of them has"),
+                                 (2, 4, "2 of them have")):
+            self.assertEqual(server._warned_words(warned, of), said)
+
+    def test_to_do_pipeline_the_header_and_the_panel_mark_it(self):
+        def look(page, dialogs):
+            items = {text.split("\n")[0]: text for text in page.locator("#orders .group-items li").all_inner_texts()}
+            cause = page.locator("#orders .order-group:has(.kind-send) .group-toggle").inner_text()
+            tooltip = page.locator("#kpis .stat:has-text('ready to send')").get_attribute("title")
+            page.click("nav >> text=Pipeline")
+            column = page.locator(".column:has(.column-title:text-is('Ready to send'))")
+            cards = {name: column.locator(f"button.card:has-text('{name}')").inner_text()
+                     for name in ("Brightwater Motion", "Halcyon Instruments")}
+            label = column.locator("button.card:has-text('Brightwater Motion') .worth-a-look").text_content()
+            self.drawer(page, self.warned)
+            verdict = page.locator("#drawer .callout.passed strong").inner_text()
+            self.drawer(page, self.clean)
+            clean = page.locator("#drawer .callout.passed strong").inner_text()
+            return items, cause, tooltip, cards, label, verdict, clean
+        items, cause, tooltip, cards, label, verdict, clean = self.page(look)
+        warned = next(text for text in items.values() if text.startswith("Brightwater Motion"))
+        unwarned = next(text for text in items.values() if text.startswith("Halcyon Instruments"))
+        self.assertIn("Worth a look: 1", warned)
+        self.assertNotIn("Worth a look", unwarned)
+        self.assertIn("1 of them has something worth a look", cause)
+        self.assertIn("1 of them has something worth a look in its panel", tooltip)
+        self.assertIn("Worth a look: 1", cards["Brightwater Motion"])
+        self.assertNotIn("Worth a look", cards["Halcyon Instruments"])
+        self.assertEqual(label, "Worth a look: 1 warning from the assay")
+        self.assertEqual(verdict, "Passed, with 1 thing worth a look")
+        self.assertEqual(clean, "The assay passed this draft")
+
+    def test_a_lone_warned_draft_is_marked_on_its_own_line(self):
+        self.conn.execute("UPDATE jobs SET status = 'passed' WHERE id = ?", (self.clean,))
+        self.conn.commit()
+        said = self.page(lambda page, dialogs: (page.locator("#orders li:has-text('Brightwater Motion')").inner_text(),
+                                                page.locator("#kpis .stat:has-text('ready to send')").get_attribute("title")))
+        self.assertIn("Worth a look: 1", said[0])
+        self.assertIn("It has something worth a look in its panel", said[1])
 
 
 class LetterOnABlockedResume(Browser):
