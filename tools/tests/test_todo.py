@@ -83,6 +83,26 @@ class SendOrder(Base):
                 {"id": 4, "fit": "strong", "rank": 10, "decide_soon": True, "days_to_deadline": 1}]
         self.assertEqual([j["id"] for j in pipeline.send_order(jobs)], [4, 3, 2, 1])
 
+    def test_a_tie_is_broken_the_same_way_whatever_order_the_drafts_come_in(self):
+        # Same fit, same score: the field report reads the drafts in table order and To do newest first, so the order
+        # can't lean on either. The one waiting longer goes first, and the field report names the draft To do marks.
+        older = self.ready("Older", "good", 70, first_seen="2026-12-01T12:00:00+00:00")
+        newer = self.ready("Newer", "good", 70, first_seen="2026-12-10T12:00:00+00:00")
+        jobs = [{"id": job, "fit": "good", "rank": 70, "score": 70, "first_seen": seen, "decide_soon": False, "days_to_deadline": None}
+                for job, seen in ((older, "2026-12-01T12:00:00+00:00"), (newer, "2026-12-10T12:00:00+00:00"))]
+        self.assertEqual([j["id"] for j in pipeline.send_order(jobs)], [older, newer])
+        self.assertEqual([j["id"] for j in pipeline.send_order(reversed(jobs))], [older, newer])
+        with mock.patch.object(pipeline.discover, "last_full_sweep", return_value=None):
+            report = pipeline.ready_to_send(self.conn, CFG)
+        sends = self.sends()
+        self.assertEqual([j["company"] for j in report], ["Older", "Newer"])
+        self.assertEqual([(o["text"].split(":")[0], bool(o.get("first"))) for o in sends], [("Older", True), ("Newer", False)])
+
+    def test_within_a_fit_the_higher_score_breaks_a_tie_in_rank(self):
+        jobs = [{"id": 1, "fit": "strong", "rank": 80, "score": 70, "first_seen": "a", "decide_soon": False, "days_to_deadline": None},
+                {"id": 2, "fit": "strong", "rank": 80, "score": 75, "first_seen": "b", "decide_soon": False, "days_to_deadline": None}]
+        self.assertEqual([j["id"] for j in pipeline.send_order(jobs)], [2, 1])
+
 
 class FieldReport(unittest.TestCase):
     """#526: the report's "send first" is the top of every draft that can go, whichever run wrote it."""

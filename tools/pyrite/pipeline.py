@@ -145,11 +145,14 @@ def send_order(jobs) -> list[dict[str, Any]]:
     within `decide_days`, or whose floor date has just gone by, come first, the one closing soonest first among them, so
     a deadline is never lost behind a better fit. Then strong fits before good before stretch, and the best priority
     first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
-    its page list them in this order, so all of them name the same draft."""
-    def key(job: dict[str, Any]) -> tuple[bool, int, int, float]:
+    its page list them in this order, so all of them name the same draft. The callers pass the drafts in different
+    orders, so a tie goes to the higher score, then to the draft waiting longer, then to the older row: never to the
+    order they came in."""
+    def key(job: dict[str, Any]) -> tuple[bool, int, int, float, float, str, int]:
         soon = bool(job.get("decide_soon"))
         days = max(job.get("days_to_deadline") or 0, 0) if soon else 0
-        return (not soon, days, SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)), -(job.get("rank") or 0))
+        return (not soon, days, SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)), -(job.get("rank") or 0),
+                -(job.get("score") or 0), job.get("first_seen") or "", job.get("id") or 0)
     return sorted(jobs, key=key)
 
 
