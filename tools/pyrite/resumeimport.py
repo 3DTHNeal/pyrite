@@ -7,6 +7,7 @@ which in its notes, so the person knows what to check. It never drops a line it 
 they are, and named.
 """
 import itertools
+import json
 import re
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import doctor
+from . import doctor, store
 from .score import US_STATES
 from .steps import EMAIL, LINK, PHONE
 
@@ -876,3 +877,42 @@ def draft(path: Path, name: str = "") -> Draft:
     lines, notes = read(path)
     found = convert(lines, name)
     return Draft(found.text, notes + found.notes, found.problems)
+
+
+# The offer to draft fact lines from a resume just imported (#550). Saving the import on Profile keeps the file's name
+# and the text read from it here, so the offer outlasts a tab change, a reload or a restart, until you answer it:
+# Draft, Write by hand or Not now. It's in data/, not profile/, since it's no source: a run that saw profile/ change
+# would stop. The text is your own resume as Pyrite read it, which the import showed you, and stays in the workspace.
+OFFER = "data/resume-offer.json"
+# Profile's own limit on a file's size, so the text fits the Import facts box it goes into.
+OFFER_MAX = 200_000
+OFFER_NAME = 120
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def keep_offer(file: str, text: str) -> None:
+    """Keep the offer for a resume just saved: its file's name, cut to size, and the text read from it."""
+    path = store.ROOT / OFFER
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"file": CONTROL.sub("", file).strip()[-OFFER_NAME:], "text": CONTROL.sub("", text)[:OFFER_MAX], "at": store.now()}
+    path.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def offer() -> dict[str, str] | None:
+    """The offer that stands, as {"file", "text"}, or None: none made, answered, unreadable, or in the demo."""
+    if store.IS_EXAMPLE:
+        return None
+    try:
+        data = json.loads((store.ROOT / OFFER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("file"), str) or not isinstance(data.get("text"), str):
+        return None
+    if not data["file"].strip() or not data["text"].strip():
+        return None
+    return {"file": data["file"], "text": data["text"]}
+
+
+def drop_offer() -> None:
+    """The offer is answered, whichever way: it doesn't come back."""
+    (store.ROOT / OFFER).unlink(missing_ok=True)

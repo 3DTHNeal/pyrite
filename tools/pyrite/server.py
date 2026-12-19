@@ -675,9 +675,17 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     demo is the example on purpose, so it has none."""
     if IS_EXAMPLE:
         return []
+    # A resume you imported whose fact lines you haven't drafted, written or put off yet (#550): first, since it's the
+    # quickest way to the achievements setup asks for next.
+    offer = resumeimport.offer()
+    offered = [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None,
+                "text": f"{offer['file']} is saved. Next, draft fact lines from it",
+                "detail": "Import facts has the resume in its box: Claude suggests lines and you keep, edit or drop each one. "
+                          "Or write them by hand under Achievements, or put this away with Not now on Profile.",
+                "tab": "profile/import_facts"}] if offer else []
     # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does. A note ("info"),
     # such as a workspace other accounts can open, is for Profile's Needs you, not something setup must finish.
-    return [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
+    return offered + [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
              "detail": todo.get("detail", todo["fix"]),
              "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
             for todo in doctor.workspace_todos(ROOT, cfg) if todo.get("severity") != "info"]
@@ -2168,6 +2176,15 @@ def _save_facts(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_profile(body: dict[str, Any]) -> dict[str, Any]:
+    if body.get("step") == "masters" and isinstance(body.get("imported"), dict):
+        # Save these on an imported resume: once it's saved, the offer to draft fact lines from it is kept until you
+        # answer it (#550). A save that's refused offers nothing.
+        imported = body["imported"]
+        _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), "masters")
+        file, text = imported.get("file"), imported.get("text")
+        if isinstance(file, str) and file.strip() and isinstance(text, str) and text.strip():
+            resumeimport.keep_offer(file, text)
+        return _profile_page()
     if body.get("step") != "gaps":
         return _write_profile(body.get("changes"), body.get("based_on"), body, str(body.get("reason") or ""), body.get("step"))
     # Answers to gaps also keep which questions were answered and flag the drafts that raised them. What's kept follows
@@ -2295,8 +2312,24 @@ def _write_profile(changes, based_on, body: dict[str, Any], reason: str, step) -
 
 
 def _profile_page() -> dict[str, Any]:
-    """Everything the Profile tab shows: the files as the sections read them, and History."""
-    return {**profile.view(), **steps.view(), "history": profile.history()}
+    """Everything the Profile tab shows: the files as the sections read them, History, and the offer to draft fact lines
+    from a resume just imported, while it stands (#550)."""
+    return {**profile.view(), **steps.view(), "history": profile.history(), "resume_offer": resumeimport.offer()}
+
+
+# What you can say to the offer to draft fact lines from a resume you imported. Each puts it away for good.
+RESUME_OFFER_ANSWERS = ("draft", "hand", "not_now")
+
+
+def _resume_offer(body: dict[str, Any]) -> dict[str, Any]:
+    """Answer the offer: Draft fact lines from this resume, Write them by hand, or Not now (#550). Import facts stays
+    on Profile whichever you choose."""
+    if store.IS_EXAMPLE:
+        raise ValueError("This is the demo, so the fictional candidate's profile can't be changed.")
+    if body.get("answer") not in RESUME_OFFER_ANSWERS:
+        raise ValueError("Say Draft, Write by hand or Not now.")
+    resumeimport.drop_offer()
+    return _profile_page()
 
 
 def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
@@ -2512,6 +2545,7 @@ def _profile_code(body: dict[str, Any]) -> dict[str, Any]:
 PROFILE_WRITES = {
     "/api/profile/draft": _draft_profile,
     "/api/profile/import-resume": _import_resume,
+    "/api/profile/resume-offer": _resume_offer,
     "/api/settings": _save_settings,
     "/api/settings/options": _save_options,
     "/api/settings/schedule": _change_schedule,
