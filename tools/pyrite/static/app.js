@@ -599,7 +599,8 @@ const SEND_FIRST = "The one to send first of the drafts that can go: a deadline 
 // A group you fold or open stays that way in this browser. Storage can be switched off, so a failed read or write is
 // ignored and each group starts as it would.
 const INBOX_STORE = "pyrite.inbox-folds";
-// A group longer than this starts folded, so a busy morning shows each kind of thing once.
+// A group longer than this starts folded, so a busy morning shows each kind of thing once. A group the server gives an
+// open_up_to of its own, such as Send, starts open up to that many.
 const INBOX_OPEN_UP_TO = 3;
 
 function inboxFolds() {
@@ -668,7 +669,7 @@ function renderOrders() {
   };
   const items = groups.map((group, index) => {
     if (group.orders.length === 1) return item(group.orders[0], false);
-    const folded = folds[group.kind] ?? group.orders.length > INBOX_OPEN_UP_TO;
+    const folded = folds[group.kind] ?? group.orders.length > (group.open_up_to || INBOX_OPEN_UP_TO);
     const id = `inbox-group-${index}`;
     const recheck = group.action === "recheck" && !state.demo ? group.orders.map((o) => o.job_id) : [];
     return h("li", { class: `order-group${folded ? " folded" : ""}` },

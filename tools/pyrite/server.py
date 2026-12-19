@@ -90,6 +90,13 @@ from .store import (
     ROOT,
     STATUSES,
     TAILOR_REQUESTED,
+    TODO_CLOSING,
+    TODO_DUE,
+    TODO_FIX,
+    TODO_LATER,
+    TODO_SEND,
+    TODO_SETUP,
+    TODO_URGENT,
     connect,
     fix_attempts,
     get_job,
@@ -172,6 +179,8 @@ DEFAULT_MAX_PER_COMPANY = 3
 SAME_TITLE = 0.9
 # Days. A deadline this close is urgent: first on the to-do list. One within [run] decide_days is on it.
 SOON = 2
+# How many drafts To do lists under Send, in the order to send them. The Ready to send page has every one.
+SEND_LISTED = 5
 # A to-do item shows the start of a long fit reason. The job panel has all of it.
 ORDER_REASON = 200
 # Days after applying when a short note to the hiring manager is due, until one is logged.
@@ -396,7 +405,7 @@ def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
         rest = sum(company not in shown for company in others)
         named = ", ".join(shown) + (f" and {rest} more" if rest else "")
         detail += f" {len(others)} more {'is' if len(others) == 1 else 'are'} due one too: {named}."
-    return {"rank": 3, "kind": "Reach out", "job_id": first["id"], "text": f"{first['company']}: {first['title']}", "detail": detail}
+    return {"rank": TODO_LATER, "kind": "Reach out", "job_id": first["id"], "text": f"{first['company']}: {first['title']}", "detail": detail}
 
 
 def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (), ghost_days: int = 0,
@@ -406,35 +415,35 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     reach: list[dict[str, Any]] = []
     for alert in alerts:
         # The sender and subject were written by whoever sent the mail, so the page shows them as text only.
-        orders.append({"rank": 0, "kind": "Possible scam", "job_id": alert["job_id"], "alert_id": alert["id"],
+        orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": alert["job_id"], "alert_id": alert["id"],
                        "text": f"{alert['sender']}: {alert['subject'] or '(no subject)'}",
                        "detail": "; ".join(alert["reasons"]) + ". Don't reply, click or pay. Dismiss this if it's genuine.",
                        "mail_text": alert.get("excerpt") or ""})
     for job in jobs:
         name = f"{job['company']}: {job['title']}"
         if job["scam_signs"] and job["status"] in NOT_SENT:
-            orders.append({"rank": 0, "kind": "Possible scam", "job_id": job["id"], "text": name,
+            orders.append({"rank": TODO_URGENT, "kind": "Possible scam", "job_id": job["id"], "text": name,
                            "detail": "The posting itself: " + "; ".join(job["scam_signs"]).lower()
                            + ". Real employers don't. Check it on the company's own site before you apply, or pass on it."})
         if job["possible_reply"]:
             reply = job["possible_reply"]
             looks = REPLY_LOOKS.get(reply.get("kind", ""), "")
-            orders.append({"rank": 0, "kind": "Possible reply", "job_id": job["id"], "text": name,
+            orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": job["id"], "text": name,
                            "detail": f"{looks}. {reply['detail']}" if looks else reply["detail"],
                            "reply_kind": reply.get("kind", ""), "mail_text": reply.get("excerpt", "")})
         if job["status"] in ("interviewing", "offer") and job["follow_up_due"]:
-            orders.append({"rank": 0, "kind": "Act now", "job_id": job["id"], "text": name,
+            orders.append({"rank": TODO_URGENT, "kind": "Act now", "job_id": job["id"], "text": name,
                            "detail": job["next_action"] or "Next step is due"})
         elif waiting_on_gone(job):
-            orders.append({"rank": 2, "kind": "Posting down", "job_id": job["id"], "text": name,
+            orders.append({"rank": TODO_FIX, "kind": "Posting down", "job_id": job["id"], "text": name,
                            "detail": _gone_text(job, ghost_days)})
         elif job["quiet"]:
             quiet = f"No reply in {job['days_since_applied']} days."
-            orders.append({"rank": 3, "kind": "Gone quiet", "job_id": job["id"], "text": name, "own": quiet,
+            orders.append({"rank": TODO_LATER, "kind": "Gone quiet", "job_id": job["id"], "text": name, "own": quiet,
                            "detail": f"{quiet} Mark it ghosted, or try one last nudge."})
         elif job["status"] in ("applied", "responded") and job["follow_up_due"]:
             when = f"Applied {_days(job['days_since_applied'])} ago." if job["days_since_applied"] is not None else ""
-            orders.append({"rank": 1, "kind": "Follow up", "job_id": job["id"], "text": name,
+            orders.append({"rank": TODO_DUE, "kind": "Follow up", "job_id": job["id"], "text": name,
                            "detail": f"{when} {job['next_action']}".strip()})
         elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
             reach.append(job)
@@ -448,7 +457,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             elif tries >= fix_limit:
                 stopped = "so the daily run has stopped retrying it. Open it to see why, then use Tailor this one first to try again."
                 detail, own = f"The draft failed the assay {tries} times, {stopped}", f"Failed {tries} times, {stopped}"
-            orders.append({"rank": 2, "kind": "Blocked", "job_id": job["id"], "text": name, "detail": detail, "own": own})
+            orders.append({"rank": TODO_FIX, "kind": "Blocked", "job_id": job["id"], "text": name, "detail": detail, "own": own})
     def soon(job):
         """Urgent: closing within SOON days, or a floor date already past."""
         days = job["days_to_deadline"]
@@ -460,7 +469,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good before stretch.
     ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
-    for job in ready[:5]:
+    for job in ready[:SEND_LISTED]:
         # The short label, since the whole reason is in the job's panel.
         labels = job.get("blocker_labels") or {}
         label = labels.get(job["blockers"][0], job["blockers"][0]) if job["blockers"] else ""
@@ -474,17 +483,17 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                 what = " and ".join(part for part, kept in (("name", named), ("contact line", reached)) if kept)
                 old = (f"It still has your {what} from before you changed it, which Check again doesn't change, "
                        "so change it with Edit on the job, or Draft again.")
-                orders.append({"rank": 1 if soon(job) else 2, "kind": "Check again", "job_id": job["id"],
+                orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"],
                                "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), old, first),
                                "detail": joined(_deadline_text(job), old, first)})
                 continue
-            orders.append({"rank": 1 if soon(job) else 2, "kind": "Check again", "job_id": job["id"], "action": "recheck",
+            orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"], "action": "recheck",
                            "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), first),
                            "detail": joined(_deadline_text(job), "Its files changed after the assay passed it, so check it again before you send.", first)})
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
                   or job["notes"] or "Read it through, then send.")
-        orders.append({"rank": 1 if soon(job) else 2, "kind": "Send", "job_id": job["id"],
+        orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}", "detail": detail})
     sends = [order for order in orders if order["kind"] == "Send"]
     if len(sends) > 1:
@@ -497,20 +506,21 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                      key=lambda j: (max(j["days_to_deadline"], 0), -j["rank"]))
     for job in closing[:5]:
         decide = "Tailor it now or pass." if job["status"] != "new" else "Decide now: use Tailor this one first, or pass."
-        orders.append({"rank": 1 if soon(job) else 2, "kind": "Closing soon", "job_id": job["id"], "text": f"{job['company']}: {job['title']}",
+        orders.append({"rank": TODO_CLOSING if soon(job) else TODO_FIX, "kind": "Closing soon", "job_id": job["id"],
+                       "text": f"{job['company']}: {job['title']}",
                        "own": joined(_deadline_text(job), _history_text(job)), "detail": joined(_deadline_text(job), _history_text(job), decide)})
         listed.add(job["id"])
     fresh = sorted((j for j in jobs if j["status"] == "new" and j["is_new"] and not j.get("pay_too_low") and j["id"] not in listed
                     and not dealbreakers.holds(j)), key=lambda j: -j["rank"])
     for job in fresh[:3]:
         posted = {0: "today", 1: "yesterday"}.get(job["age_days"], f"{job['age_days']} days ago")
-        orders.append({"rank": 3, "kind": "New listing", "job_id": job["id"],
+        orders.append({"rank": TODO_LATER, "kind": "New listing", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}",
                        "own": joined(f"Posted {posted}. Score {job['score']}.", _deadline_text(job), _history_text(job)),
                        "detail": joined(f"Posted {posted}, never reposted. Score {job['score']}.", _deadline_text(job), _history_text(job))})
     for job in jobs:
         if job.get("rework"):
-            orders.append({"rank": 2, "kind": "Rework", "job_id": job["id"], "action": "gap_seen",
+            orders.append({"rank": TODO_FIX, "kind": "Rework", "job_id": job["id"], "action": "gap_seen",
                            "text": f"{job['company']}: {job['title']}", "own": job["rework"],
                            "detail": f"{job['rework']} Refresh resume or Tailor this one first, or Got it to keep it as it is."})
     if reach and reach_out:
@@ -540,12 +550,19 @@ INBOX_CAUSES = {
 }
 
 
+# Groups that start open with more items than the page's own limit, by kind, and how many. Send lists every draft it
+# names, since sending is the morning's main action (#534).
+INBOX_OPEN_UP_TO = {"Send": SEND_LISTED}
+
+
 def _inbox(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The to-do list as the page shows it: one group for each kind of item, led by its most urgent, so many items of one
-    kind fold into a single heading. A group's `action` is the one every item in it shares, for a button that does all."""
+    kind fold into a single heading. A group's `action` is the one every item in it shares, for a button that does all.
+    Its `open_up_to` is how many items it can have and still start open, or None for the page's own limit."""
     groups: dict[str, dict[str, Any]] = {}
     for order in orders:
-        group = groups.setdefault(order["kind"], {"kind": order["kind"], "cause": INBOX_CAUSES.get(order["kind"]), "orders": []})
+        group = groups.setdefault(order["kind"], {"kind": order["kind"], "cause": INBOX_CAUSES.get(order["kind"]), "orders": [],
+                                                  "open_up_to": INBOX_OPEN_UP_TO.get(order["kind"])})
         group["orders"].append(order)
     for group in groups.values():
         actions = {order.get("action") for order in group["orders"]}
@@ -568,7 +585,7 @@ def _gaps_order(found: dict[str, Any]) -> list[dict[str, Any]]:
         return []
     top = ", ".join(f"“{g['label']}” in {g['count']}" for g in asked[:2])
     many = len(asked)
-    return [{"rank": 3, "kind": "Gaps to answer", "job_id": None, "tab": "profile/gaps",
+    return [{"rank": TODO_LATER, "kind": "Gaps to answer", "job_id": None, "tab": "profile/gaps",
              "text": f"{many} requirement{'s keep' if many > 1 else ' keeps'} coming up as gaps in your drafts",
              "detail": f"{top}. You may have done some of them: answer them so drafts stop guessing."}]
 
@@ -578,12 +595,13 @@ def _days(count: int) -> str:
 
 
 def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """What a new workspace still has to change, first on the to-do list. The demo is the example on purpose, so it has none."""
+    """What a new workspace still has to change, on the to-do list after what's urgent and the drafts to send (#534). The
+    demo is the example on purpose, so it has none."""
     if IS_EXAMPLE:
         return []
     # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does. A note ("info"),
     # such as a workspace other accounts can open, is for Profile's Needs you, not something setup must finish.
-    return [{"rank": 0, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
+    return [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
              "detail": todo.get("detail", todo["fix"]),
              "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
             for todo in doctor.workspace_todos(ROOT, cfg) if todo.get("severity") != "info"]
@@ -601,7 +619,7 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
     # The section that changes the reason most of them share.
     reasons = last_run["stats"]["left_out"]
     most = max(reasons, key=lambda reason: reasons[reason])
-    return [{"rank": 0, "kind": "Finish setup", "job_id": None,
+    return [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None,
              "text": f"Your search keeps none of the {last_run['stats']['postings']:,} postings the boards list. It leaves "
                      f"out {last_run['left_out_why']}.",
              "detail": "Try a title under Roles you want, and Test a location under Where you'll work, each say why a "
@@ -745,10 +763,13 @@ def build_state(conn, cfg) -> dict[str, Any]:
     if last_run:
         out = last_run["stats"].get("left_out") or {}  # A check from before these were counted has none.
         last_run = {**last_run, "left_out": sum(out.values()), "left_out_why": words.left_out(out)}
-    orders = (_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
-              + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
-                        bool(cfg.get("dashboard", {}).get("reach_out", True)))
-              + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn))
+    # Most urgent first, by each item's tier (#534). The sort keeps the order within a tier, so setup's own items stay
+    # in the order doctor gives them, and the drafts to send in the order to send them.
+    orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
+                    + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
+                              bool(cfg.get("dashboard", {}).get("reach_out", True)))
+                    + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn),
+                    key=lambda order: order["rank"])
     return {
         "jobs": jobs,
         "stats": stats,

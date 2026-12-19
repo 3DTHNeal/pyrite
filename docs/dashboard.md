@@ -81,19 +81,19 @@ Each runs in the background, shows its progress in the status line while the cry
 
 ## The to-do list
 
-**To do** lists what needs you, most urgent first, and each item opens its job. The key numbers beside its name each have a tooltip: **ready to send** counts only drafts whose posting is still up, and its tooltip says how many to check again and how many more came down. The Pipeline board still has every job at its stage.
+**To do** lists what needs you, most urgent first, and each item opens its job. What can't wait leads: a possible scam or reply, an interview's or offer's next step, and anything closing within two days. Then come the drafts to send, the morning's main action, then what setup still needs, then what's due, such as a follow-up, then what needs fixing or a decision, and last what can wait, in the order of the table below. The key numbers beside its name each have a tooltip: **ready to send** counts only drafts whose posting is still up, and its tooltip says how many to check again and how many more came down. The Pipeline board still has every job at its stage.
 
 | Item | When it shows |
 |---|---|
-| **Finish setup** | Something in your workspace is still the example's or blank, the same findings as `pyrite doctor`. Or the boards list postings and your search has never kept one, with why they're left out |
 | **Possible scam** | A posting you haven't sent has a scam's tells, or mail about hiring has them ([Reply detection](mail.md)) |
 | **Possible reply** | Mail that looks like a reply to an application, marked as a likely rejection or response, with **Read its text** to see its start. Only your buttons change its status |
 | **Act now** | You're interviewing or have an offer, and the date on its **Next step** has come |
+| **Send** | A draft passed the assay and its posting is still up. The first five in the order to send them: those closing within `decide_days` first, soonest first, then strong fits before good and stretch, then by Priority. The first is tagged **Send first**, the draft the field report names |
+| **Check again** | A ready draft's files changed after the assay passed it ([The assay](assay.md)) |
+| **Finish setup** | Something in your workspace is still the example's or blank, the same findings as `pyrite doctor`. Or the boards list postings and your search has never kept one, with why they're left out |
 | **Wrap up** | You took an offer, and applications are still in play or drafts haven't been sent. It opens the Offer page ([When an offer comes](applying.md#when-an-offer-comes)) |
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`) |
 | **Work search** | This week's [work search](work-search.md) is short of your state's rule in its last two days, or last week ended short, in the first two days of the next |
-| **Send** | A draft passed the assay and its posting is still up. The first five in the order to send them: those closing within `decide_days` first, soonest first, then strong fits before good and stretch, then by Priority. The first is tagged **Send first**, the draft the field report names |
-| **Check again** | A ready draft's files changed after the assay passed it ([The assay](assay.md)) |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |
 | **Blocked** | The draft failed the assay. It says when the daily run has stopped retrying it, or leaves it to you because its documents couldn't be built |
 | **Posting down** | The posting of a job you sent came down, with when it will count as ghosted |
@@ -103,7 +103,7 @@ Each runs in the background, shows its progress in the status line while the cry
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
 
-Two or more items of one kind share a heading: the tag with how many there are, and what they have in common, said once. Each item under it keeps only its own words, such as when its posting closes. Click the heading to fold the group into one line naming its companies, and again to open it. A group of more than three starts folded, and one you fold or open stays that way in this browser. A group of **Check again** items has **Check all again** beside its heading.
+Two or more items of one kind share a heading: the tag with how many there are, and what they have in common, said once. Each item under it keeps only its own words, such as when its posting closes. Click the heading to fold the group into one line naming its companies, and again to open it. A group of more than three starts folded, except **Send**, which starts open for all five it can list, and one you fold or open stays that way in this browser. A group of **Check again** items has **Check all again** beside its heading.
 
 The tag colours follow the table above. The field report from the last Claude run sits at the top, and folds away once you've applied or passed on anything since it was written.
 

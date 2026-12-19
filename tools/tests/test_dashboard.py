@@ -183,7 +183,7 @@ class Dashboard(Base):
         def first(state):
             return next(iter(state["orders"]), {})
         told = first(self.checked({"location": 15, "title": 220}))
-        self.assertEqual((told["kind"], told["rank"], told["tab"]), ("Finish setup", 0, "profile/roles"))
+        self.assertEqual((told["kind"], told["rank"], told["tab"]), ("Finish setup", store.TODO_SETUP, "profile/roles"))
         self.assertEqual(told["text"], "Your search keeps none of the 240 postings the boards list. It leaves out 220 by title "
                                        "and 15 by location.")
         self.assertIn("Try a title", told["detail"])

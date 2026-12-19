@@ -16,7 +16,7 @@ import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .store import ACTIVE, get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, TODO_FIX, get_job, get_meta, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -310,6 +310,6 @@ def orders(conn) -> list[dict[str, Any]]:
     value = get_meta(conn, PAUSE_KEY)
     if value != datetime.now().astimezone().date().isoformat():
         return []
-    return [{"rank": 2, "kind": "Runs back on", "job_id": None, "tab": "settings/run",
+    return [{"rank": TODO_FIX, "kind": "Runs back on", "job_id": None, "tab": "settings/run",
              "text": "The daily runs start again today, after your pause.",
              "detail": "They run on their schedule from now on. Settings, Daily run pauses them again."}]

@@ -2,12 +2,13 @@
 to do with postings no run has judged yet. Pyrite advises here and never acts: each item says what to do and opens
 where it's done."""
 import unittest
+import unittest.mock as mock
 from datetime import date, timedelta
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import daily, pipeline, server
+from pyrite import daily, doctor, pipeline, server, store
 
 
 def spelled(day: date) -> str:
@@ -99,6 +100,59 @@ class FieldReport(unittest.TestCase):
 
     def test_nothing_to_send_says_nothing_of_sending(self):
         self.assertNotIn("Send", daily.briefing(self.NOTHING, 0, [], ["Pemberton (Engineer)"], [], None))
+
+
+class GroupOrder(Base):
+    """#534: once drafts are ready, sending is the morning's main action, so Send sits above setup and what's merely
+    due, and stays open. Only what can't wait leads it."""
+
+    def setUp(self):
+        super().setUp()
+        todos = [{"what": f"profile/file-{n}.md is still the fictional example's.", "fix": "Replace it."} for n in range(4)]
+        patcher = mock.patch.object(doctor, "workspace_todos", return_value=todos)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        past = (date.today() - timedelta(days=2)).isoformat()
+        self.add(source_id="due", company="Marlow", status="applied", applied_at=store.now(), next_action="Follow up",
+                 next_action_date=past)
+        for n, company in enumerate(("Kestrel", "Brightwater", "Quill", "Halcyon")):
+            self.add(source_id=f"r{n}", company=company, status="ready", fit="strong", score=80 - n)
+
+    def kinds(self):
+        return [group["kind"] for group in server.build_state(self.conn, CFG)["inbox"]]
+
+    def test_send_comes_before_setup_and_follow_up(self):
+        kinds = self.kinds()
+        self.assertEqual([k for k in kinds if k in ("Send", "Finish setup", "Follow up")], ["Send", "Finish setup", "Follow up"])
+
+    def test_what_cant_wait_still_leads(self):
+        past = (date.today() - timedelta(days=1)).isoformat()
+        self.add(source_id="int", company="Pemberton", status="interviewing", applied_at=store.now(),
+                 next_action="Send the thank-you note", next_action_date=past)
+        tomorrow = date.today() + timedelta(days=1)
+        self.add(source_id="closing", company="Fenwick", status="shortlisted",
+                 description=f"Applications accepted until {spelled(tomorrow)}.")
+        kinds = self.kinds()
+        self.assertEqual(kinds[:3], ["Act now", "Closing soon", "Send"])
+        self.assertLess(kinds.index("Send"), kinds.index("Finish setup"))
+
+    def test_with_nothing_ready_setup_still_comes_first(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE status = 'ready'")
+        self.assertEqual(self.kinds()[0], "Finish setup")
+
+    def test_every_item_is_in_the_lists_order_of_urgency(self):
+        orders = server.build_state(self.conn, CFG)["orders"]
+        self.assertEqual([o["rank"] for o in orders], sorted(o["rank"] for o in orders))
+
+    def test_send_stays_open_for_all_it_lists(self):
+        for n in range(4):
+            self.add(source_id=f"more{n}", company=f"More{n}", status="ready", fit="good", score=50)
+        group = next(g for g in server.build_state(self.conn, CFG)["inbox"] if g["kind"] == "Send")
+        self.assertEqual(len(group["orders"]), server.SEND_LISTED)
+        self.assertEqual(group["open_up_to"], server.SEND_LISTED)
+        # Other groups keep the page's own limit.
+        self.assertIsNone(next(g for g in server.build_state(self.conn, CFG)["inbox"] if g["kind"] == "Finish setup")["open_up_to"])
+        self.assertTrue("group.open_up_to" in (server.STATIC / "app.js").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

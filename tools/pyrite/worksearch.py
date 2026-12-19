@@ -481,12 +481,12 @@ def reminders(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict
             continue
         ends = date.fromisoformat(week["end"])
         if week["current"] and week["days_left"] <= REMIND_DAYS:
-            found.append({"rank": 1, "kind": "Work search", "job_id": None, "tab": "worksearch",
+            found.append({"rank": store.TODO_DUE, "kind": "Work search", "job_id": None, "tab": "worksearch",
                           "text": f"This week's work search: {week_line(week)}",
                           "detail": f"The week ends {ends:%A}. It needs {still_needed(week)} to meet the rule. Log "
                                     "anything you did outside Pyrite."})
         elif not week["current"] and (today - ends).days <= REMIND_DAYS:
-            found.append({"rank": 1, "kind": "Work search", "job_id": None, "tab": "worksearch",
+            found.append({"rank": store.TODO_DUE, "kind": "Work search", "job_id": None, "tab": "worksearch",
                           "text": f"Last week's work search ended short: {week_line(week)}",
                           "detail": "If you did more than Pyrite knows, log it before you claim the week."})
     return found
