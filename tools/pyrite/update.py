@@ -9,6 +9,7 @@ it started with. For the same reason, it notes the commit it started on, so it c
 `git pull`, has moved the code under it, and offer the restart that picks that up.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,20 @@ def why_cant(repo: Path = CODE_ROOT) -> str | None:
     except GitError as err:
         return f"Couldn't read where this copy of Pyrite comes from: {err}"
     return None
+
+
+def source_name(repo: Path = CODE_ROOT) -> str:
+    """Who a check for a newer Pyrite asks, as a person would name it: "GitHub", or the host this copy was cloned from
+    when that's somewhere else. "GitHub" when the address can't be read, as the setting calls it."""
+    try:
+        address = _git(repo, "remote", "get-url", REMOTE)
+    except GitError:
+        return "GitHub"
+    found = re.match(r"(?:[a-z][a-z0-9+.-]*://)?(?:[^@/]+@)?([^/:]+)[:/]", address.strip(), re.I)
+    host = found.group(1).lower() if found else ""
+    if not host or host == "github.com" or host.endswith(".github.com") or "." not in host:
+        return "GitHub"
+    return host
 
 
 def _look(repo: Path, demo: bool, fresh: bool) -> dict[str, Any]:

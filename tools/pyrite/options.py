@@ -65,7 +65,9 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _model("work_search.model", "Work search rules", "Looks up your state's unemployment work search rule, from the Work search tab.",
                      outlook.DEFAULT_MODEL),
           )},
-     )},
+     ),
+     "notes": ("Each Claude button says what its run sends before it starts. docs/privacy.md lists it all: what every "
+               "Claude run sends to Anthropic, and what each other feature sends where.",)},
     {"id": "mail", "label": "Mail", "status": "mail",
      "intro": "Pyrite reads the sender, subject and date of recent mail to spot replies to your applications. "
               "It never sends, moves or deletes anything.",
@@ -100,6 +102,19 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _field("skills.research", "switch", "Look up how long a skill has existed",
                      "When a posting asks years of a skill Pyrite doesn't know the age of, Claude looks it up on the web, "
                      "keeping only a dated answer with a source. `pyrite skills` lists what's known.", default=False),
+          )},
+         {"title": "Limits on Claude calls",
+          "hint": "Off unless you set them. A run stops between calls, never halfway through checking a draft, and its "
+                  "field report says it stopped and what waits for the next run. They hold the daily run, Run Claude now "
+                  "and Tailor these now, scheduled or not. Refresh resume and the other one-job buttons ask you each time, "
+                  "so these don't hold them.",
+          "fields": (
+              _field("run.max_calls", "number", "Stop a run after this many Claude calls",
+                     "In one run. 0 is no limit.", default=0, unset="Off: no limit", min=0, max=2000),
+              _field("run.max_calls_week", "number", "Skip runs once the last 7 days made this many",
+                     "Every Claude call Pyrite started counts, as Settings › Claude's usage does. A run that reaches it "
+                     "stops there, and the next is skipped until older calls fall out of the 7 days. 0 is no limit.",
+                     default=0, unset="Off: no limit", min=0, max=20000),
           )},
      )},
     {"id": "dashboard", "label": "Dashboard", "status": None,

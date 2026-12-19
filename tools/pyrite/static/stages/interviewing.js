@@ -247,7 +247,7 @@ function interviewingPrepButton(job, again) {
   const keeps = again ? " The brief you have now stays unless the new one passes." : "";
   const button = stageAct(job, again ? "Write it again" : "Write the brief", { action: "interview_prep" }, {
     cls: again ? "btn" : "btn primary",
-    ask: `Have Claude write an interview prep brief for ${job.company} from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${keeps}${spendSaid("prep")}`,
+    ask: `Have Claude write an interview prep brief for ${job.company} from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${keeps}${sendsSaid("prep")}${spendSaid("prep")}`,
     done: `Claude is writing the brief for ${job.company}. It shows here when it's done.`,
     title: why,
   });

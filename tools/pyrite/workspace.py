@@ -330,10 +330,32 @@ def _point_at(folder: Path, told: list[str]) -> list[str]:
                        "file yourself, or set PYRITE_HOME to it."]
 
 
-def create(folder_text: str, name: str, blank: bool = False, git: bool = False, use: bool = False) -> list[str]:
+def _updates(config: Path, check: bool) -> None:
+    """Your answer to whether Pyrite asks GitHub for a newer version, written down, so nothing asks again (#566)."""
+    text = config.read_text(encoding="utf-8")
+    config.write_text(tomledit.set_value(text, "dashboard", "check_updates", check), encoding="utf-8")
+
+
+def updates_said(config: Path) -> str:
+    """What a new workspace's check for a newer Pyrite does, said once when it's made (#566)."""
+    from . import doctor, update
+
+    try:
+        cfg = tomllib.loads(config.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        cfg = {}
+    said = doctor.update_check_said(cfg, update.source_name())
+    return f"{said['what']}. {said['fix']}"
+
+
+def create(folder_text: str, name: str, blank: bool = False, git: bool = False, use: bool = False,
+           check_updates: bool | None = None) -> list[str]:
     """Make a workspace from the example's profile, or blank profile files with `blank`, and point this copy of Pyrite
     at it. With `git`, make it a git repository too, which also works on the workspace already in use. Returns what to
-    tell the person, a line at a time. Raises Refused, having made nothing, for a placeholder or a folder that won't do."""
+    tell the person, a line at a time. Raises Refused, having made nothing, for a placeholder or a folder that won't do.
+
+    `check_updates` is your answer to whether the dashboard asks GitHub once an hour for a newer Pyrite, written into
+    the new workspace's settings when given. Either way, what it does is said once."""
     from .doctor import PLACEHOLDER_NAMES
 
     # Placeholders copied from the docs as they are. Angle brackets can't be in a Windows folder name either.
@@ -387,6 +409,8 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
         else:
             _copy_example(profile, name)
         _not_claiming(profile / "search.toml")
+        if check_updates is not None:
+            _updates(profile / "search.toml", check_updates)
         (folder / "applications").mkdir(exist_ok=True)
         _start_setup(folder)
     except OSError as err:
@@ -409,6 +433,7 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
     told = _point_at(folder, told)
     if git:
         told += set_up_git(folder)
+    told.append(updates_said(profile / "search.toml"))
     told.append("\nNext: " + ("fill in the files in its profile/, starting with facts.md, whose comments say what goes where."
                               if blank else "make the files in its profile/ yours, starting with facts.md and resume.md.")
                 + " `pyrite doctor` lists what's left. `pyrite open` walks through the same setup a section at a time, "

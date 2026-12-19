@@ -611,10 +611,11 @@ def cmd_gaps(args):
 PAUSED_BACKUP_DAYS = 7
 
 
-def _held(args, conn=None, pan: bool = False) -> bool:
+def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
     """Whether the daily runs are paused, from Settings › Daily run, which is what the schedule's own call runs into.
     `--anyway` runs regardless, as the dashboard's buttons do. A held pan still makes the day's backup, as one that ran
-    would, so a long pause doesn't leave the workspace without a recent copy."""
+    would, so a long pause doesn't leave the workspace without a recent copy. `limits` says the run is one your limits on
+    Claude calls hold, which --anyway doesn't lift (#562)."""
     from . import backup, interviews
 
     if getattr(args, "anyway", False):
@@ -630,7 +631,8 @@ def _held(args, conn=None, pan: bool = False) -> bool:
     if hasattr(args, "json") and _as_json(args):
         _print_json({"paused": held})  # Still one document a script can parse.
     else:
-        print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once.")
+        print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once."
+              + (" Your Claude call limits still hold with --anyway." if limits else ""))
     if pan:
         try:
             # Nothing changes much while paused, so a copy a week: daily ones of the same would push out those from before.
@@ -650,7 +652,7 @@ def cmd_sweep(args):
 
 def cmd_run(args):
     """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
-    if not _held(args):
+    if not _held(args, limits=True):
         _run_task("claude", wait=True)
 
 
@@ -1313,7 +1315,8 @@ def cmd_where(args):
 def cmd_init(args):
     """Make a new workspace from the example's profile, and point this copy of Pyrite at it."""
     try:
-        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git, use=args.use)
+        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git, use=args.use,
+                                check_updates=False if args.no_update_check else None)
     except workspace.Refused as err:
         sys.exit(str(err))
     for line in told:
@@ -1718,7 +1721,8 @@ def build_parser() -> argparse.ArgumentParser:
             description="Judge postings from your workspace, draft applications for the best matches, and write a field report. "
                         "Run the sweep first and have Claude Code installed and signed in.",
             epilog="See docs/schedule.md for the daily run and its settings.")
-    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
+    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused. "
+                                                         "Your Claude call limits still hold: change them there")
     p.set_defaults(func=cmd_run)
 
     p = command("generic", "write a generic resume for no particular posting, optionally leaning towards a strength",
@@ -1893,6 +1897,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                       "Never adds a remote. On the workspace in use, does only this")
     p.add_argument("--use", action="store_true", help="for a folder that's already a workspace: point Pyrite at it, "
                                                       "as making one does, instead of making it")
+    p.add_argument("--no-update-check", action="store_true",
+                   help="never ask GitHub for a newer Pyrite: writes check_updates = false. Otherwise the dashboard asks "
+                        "once an hour, and Settings › Dashboard › Updates turns it off")
     p.set_defaults(func=cmd_init)
     p = command("import-resume", "draft your master resume in Pyrite's form from a .docx, .pdf or .txt resume, "
                                              "for you to correct. Prints it unless you --save it")

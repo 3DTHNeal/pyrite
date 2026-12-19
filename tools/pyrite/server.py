@@ -32,6 +32,7 @@ from . import (
     answers,
     backup,
     blocked,
+    calllimit,
     checks,
     claude_code,
     confirm,
@@ -66,6 +67,7 @@ from . import (
     relocate,
     resumeimport,
     schedule,
+    sends,
     settings,
     signals,
     spend,
@@ -690,6 +692,11 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
              "tab": "profile/where" if most == "location" else "profile/roles"}]
 
 
+# What Run Claude now sends, short enough for the Judge item, whose question says it all (sends.py, #542).
+JUDGE_SENDS = ("It sends each posting, with your fact bank and run notes, to Anthropic through Claude Code, and more for "
+               "each draft: its question lists all of it.")
+
+
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
                  why: str | None, estimate: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """One to-do item for the postings a Claude run would judge (#527), so the morning's first step isn't only inside
@@ -727,9 +734,16 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         detail = f"The last run failed, so fix this first: {last['detail'].strip()}"
     else:
         # The cost first: on a narrow window the item shows only two lines of this. An estimate, which stops nothing.
-        size = (f": about {estimate['low']} to {estimate['high']} Claude calls by Pyrite's estimate, and"
+        room = (estimate or {}).get("room")
+        stops = f", which your limit stops at {room}" if room and estimate and estimate["high"] > room else ""
+        size = (f": about {estimate['low']} to {estimate['high']} Claude calls by Pyrite's estimate{stops}, and"
                 if estimate and estimate["high"] else " and")
-        detail = f"Uses your Claude plan{size} can take a while. {does} Each draft still has to pass the assay."
+        detail = (f"Uses your Claude plan{size} can take a while. {does} Each draft still has to pass the assay. "
+                  f"{JUDGE_SENDS}")
+        if estimate and estimate.get("room") == 0:
+            # Your own limit on the week's calls is reached, so the button would start a run that makes none (#562).
+            detail = (f"The last 7 days reached your limit on Claude calls, so Run Claude now would make none until older "
+                      f"calls fall out of them, or you raise it under {calllimit.WHERE}. {does}")
     plural = "posting" if count == 1 else "postings"
     return [{"rank": TODO_SETUP if why and not IS_EXAMPLE else TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar",
              "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
@@ -1002,6 +1016,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "usage": claude_code.usage(conn),
         # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
         "spend": spent,
+        # What each Claude button's run sends to Anthropic, said in its question or beside it (sends.py, #542).
+        "sends": sends.view(cfg, ROOT),
         "tasks": runs,
         # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
         "waiting": waiting,
@@ -1956,11 +1972,15 @@ def make_workspace(body: dict[str, Any]) -> tuple[Path, list[str]]:
         raise ValueError("Give your name as it goes on your documents. Nothing was made.")
     if body.get("start") not in ("blank", "example") or not isinstance(body.get("git", False), bool):
         raise ValueError("Say whether to start from blank files or from the example.")
+    updates = body.get("updates")
+    if updates is not None and not isinstance(updates, bool):
+        raise ValueError("Say whether Pyrite may ask GitHub once an hour for a newer version. Nothing was made.")
     if any(ord(char) < 32 for char in folder_text + name):
         raise ValueError("The folder and name can't hold line breaks or control characters. Nothing was made.")
     folder = (store.CODE_ROOT / Path(folder_text.strip()).expanduser()).resolve()
     try:
-        told = workspace.create(str(folder), name, blank=body["start"] == "blank", git=bool(body.get("git")))
+        told = workspace.create(str(folder), name, blank=body["start"] == "blank", git=bool(body.get("git")),
+                                check_updates=updates)
     except workspace.Refused as err:
         raise ValueError(str(err)) from None
     return folder, [line.strip() for line in told if line.strip()]

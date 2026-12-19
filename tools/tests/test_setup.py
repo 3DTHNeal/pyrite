@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import threading
+import tomllib
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -156,6 +157,30 @@ class MakingAWorkspace(unittest.TestCase):
         self.assertEqual(status, 200, said)
         self.assertIn("Sam Doe", (self.base / "mine" / "profile" / "resume.md").read_text(encoding="utf-8"))
 
+    def test_the_update_check_is_asked_once_and_the_answer_is_kept(self):
+        # #566: making a workspace says Pyrite asks GitHub once an hour, and whichever answer you give is written down,
+        # so nothing asks again and a later default can't change it.
+        for updates, kept in ((True, True), (False, False)):
+            with self.subTest(updates=updates):
+                folder = self.base / f"mine-{updates}"
+                status, said = self.post({"folder": str(folder), "name": "Sam Doe", "start": "blank", "updates": updates})
+                self.assertEqual(status, 200, said)
+                text = (folder / "profile" / "search.toml").read_text(encoding="utf-8")
+                self.assertIs(tomllib.loads(text)["dashboard"]["check_updates"], kept)
+                self.assertTrue(any("GitHub" in line for line in said["told"]), said["told"])
+                self.pointer.unlink()
+        status, said = self.post({"folder": str(self.base / "odd"), "name": "Sam Doe", "start": "blank", "updates": "yes"})
+        self.assertEqual(status, 400)
+        self.assertFalse((self.base / "odd").exists())
+
+    def test_the_setup_dialog_asks_about_the_update_check(self):
+        page = (server.STATIC / "index.html").read_text(encoding="utf-8")
+        dialog = page[page.index('<dialog id="setup-dialog"'):page.index("</dialog>", page.index('<dialog id="setup-dialog"'))]
+        self.assertIn('name="setup-updates"', dialog)
+        self.assertIn("once an hour", dialog)
+        self.assertIn("GitHub sees your IP address", dialog)
+        self.assertIn("updates:", (server.STATIC / "app.js").read_text(encoding="utf-8").split('$("setup-form")')[1][:900])
+
     def test_what_init_refuses_is_refused_and_nothing_is_made(self):
         for body, says in (
             ({"folder": "inside", "name": "Sam Doe", "start": "blank"}, "inside this repository"),
@@ -191,6 +216,32 @@ class MakingAWorkspace(unittest.TestCase):
         caught.exception.close()
         self.assertEqual(caught.exception.code, 403)
         self.assertFalse((self.base / "mine").exists())
+
+
+class InitSaysTheUpdateCheck(unittest.TestCase):
+    """`pyrite init` says once that Pyrite asks GitHub for a newer version, and --no-update-check turns it off (#566)."""
+
+    def make(self, *flags):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name) / "search"
+        out = io.StringIO()
+        with mock.patch.object(store, "HOME_POINTER", Path(tmp.name) / ".pyrite-home"), \
+                mock.patch.dict(os.environ, {"PYRITE_HOME": ""}), contextlib.redirect_stdout(out):
+            cli.main(["init", str(folder), "--name", "Sam Doe", "--blank", *flags])
+        return out.getvalue(), tomllib.loads((folder / "profile" / "search.toml").read_text(encoding="utf-8"))
+
+    def test_left_on_it_says_so_and_how_to_turn_it_off(self):
+        said, cfg = self.make()
+        self.assertIn("asks GitHub once an hour", said)
+        self.assertIn("check_updates = false", said)
+        self.assertIn("Settings › Dashboard › Updates", said)
+        self.assertNotEqual(cfg.get("dashboard", {}).get("check_updates"), False)
+
+    def test_turned_off_its_written_down_and_said(self):
+        said, cfg = self.make("--no-update-check")
+        self.assertIs(cfg["dashboard"]["check_updates"], False)
+        self.assertIn("never asks GitHub", said)
 
 
 class NoCodesWhileSettingUp(unittest.TestCase):

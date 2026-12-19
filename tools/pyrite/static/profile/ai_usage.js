@@ -108,7 +108,7 @@ profileStep("ai_usage", {
           + (data.dropped ? `, with ${profileCount(data.dropped, "line")} dropped for not passing` : "")
           + (data.over ? `${data.dropped ? " and" : ", with"} ${profileCount(data.over, "line")} over a section's limit left out` : "")
           + ".") : null,
-        h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, why || `Uses your Claude plan. ${spendShort("ai_usage")}`)),
+        h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, why || [`Uses your Claude plan. ${spendShort("ai_usage")}`, " ", sendsLine("ai_usage")])),
         data.run ? h("p", { class: data.run.state === "failed" ? "error" : "muted" }, data.run.detail || "") : null);
     };
 
