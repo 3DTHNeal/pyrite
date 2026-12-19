@@ -373,6 +373,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .callout { border-left: 3px solid var(--warn); background: var(--surface-2); padding: 8px 12px; font-size: 13px; border-radius: 0 4px 4px 0; overflow-wrap: anywhere; }
 .callout.bad { border-left-color: var(--bad); }
+/* Why it ranks here, on a job's Overview (#548, #554): the facts' size, a line apart. */
+.rank-why { font-size: 13px; }
+.rank-why p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.rank-why .callout { margin-bottom: 8px; }
 .callout ul { margin: 4px 0 0; padding-left: 18px; }
 .reply-detail { margin: 4px 0; overflow-wrap: anywhere; font-weight: 600; }
 .reply-actions { margin-top: 6px; }

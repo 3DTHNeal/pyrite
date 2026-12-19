@@ -12,7 +12,7 @@ Paste the posting's link into **Add a posting** and Pyrite reads the page, then 
 
 An application you've already sent, through a referral, a recruiter or a quick-apply button, or one from before Pyrite, goes in the same way with **Already applied** ticked. Give the day you applied and **What came of it**, from **Nothing yet** to **Rejected** or **An offer**, and it's added as sent on that day, with a follow-up reminder if it's still waiting, rather than as a prospect for the next run to tailor. It's the form's way of doing what `profile/seed.toml` and `pyrite seed` do. For a job Pyrite already has, **I applied without a draft** under **More** on its panel does the same ([The job panel](dashboard.md#the-job-panel)).
 
-A posting you add is kept whatever the filters think, and still gets a score so you can see how it compares. Where a board's posting would be dropped, yours scores nothing for that part and says so under **Why it scored**: **no track for this title +0** when no `[[track]]` matches its title, and **outside your area +0** when `[location]` wouldn't accept its place, which also marks it **Outside your area**. `pyrite rescore` scores the postings you added again after you change `search.toml`.
+A posting you add is kept whatever the filters think, and still gets a score so you can see how it compares. Where a board's posting would be dropped, yours scores nothing for that part and says so on the **Score** line under **Why it ranks here** on its panel's Overview: **no track for this title +0** when no `[[track]]` matches its title, and **outside your area +0** when `[location]` wouldn't accept its place, which also marks it **Outside your area**. `pyrite rescore` scores the postings you added again after you change `search.toml`.
 
 ## Going through prospects
 
@@ -68,7 +68,7 @@ Pyrite reads a few more things into each posting, in plain code, and shows them 
 
 ## Far-away jobs and past rejections
 
-Two more things lower Priority, so the jobs worth your time come first. Neither changes the filter score, and both show under **Why its priority is**.
+Two more things lower Priority, so the jobs worth your time come first. Neither changes the filter score, and both show on the **Priority** line under **Why it ranks here** on the job's Overview.
 
 - **Outside your area.** A job kept only because its industry is kept anywhere loses `elsewhere_penalty` under `[freshness]` (30 if unset), so it ranks below local and remote roles of the same kind. Moving is a lot to ask, so such a job is worth seeing beside the ones near home only when it's close to perfect for you. Claude, judging it in the daily run, is told it's outside your area and gives it strong only if it is that close, and skip otherwise, unless your `run-notes.md` says you'd move for less. Once it's a strong fit, being far away costs it nothing. A preferred city still adds its points, so a city you'd gladly move to can make up most of the penalty. A job you added yourself never loses it.
 - **Turned you down before.** An employer that turned you down before any interview, in the last `turned_down_days` (180 if unset), has already said no to your resume once. Its other openings lose `turned_down_penalty` under `[freshness]` (10 if unset) for each such rejection, counting two at most, and show the tag on the card. A rejection after an interview doesn't count, since your resume got you in, and nor does a ghosted application.
@@ -77,7 +77,7 @@ A rejection is evidence about your resume too, and the daily run uses it that wa
 
 ## Preferred cities and industries
 
-Open **Settings** on the dashboard, then **Cities and industries**, to choose the cities and industries you want to see first. A match adds to Priority and shows as a teal tag on Prospects, whose **Preferred city or industry** filter lists only those postings. Open a job to see the points under **Why its priority is**.
+Open **Settings** on the dashboard, then **Cities and industries**, to choose the cities and industries you want to see first. A match adds to Priority and shows as a teal tag on Prospects, whose **Preferred city or industry** filter lists only those postings. Open a job to see the points under **Why it ranks here** on its Overview.
 
 The section has a panel for the points, one for cities and a card for each industry, and each has its own **Save**. A save writes only that panel's part, so an edit you haven't finished in another panel isn't saved with it. Industry cards stay closed until you open one, and show what's saved in a line.
 

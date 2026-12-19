@@ -9,6 +9,8 @@ Every posting a pan reads goes through plain code before Claude sees any of it. 
 - **The score** ([`score.py`](../tools/pyrite/score.py) `evaluate()`) decides whether a posting is kept at all and whether it may be tailored. It's worked out when a pan finds the posting and stored on the job's row in `data/pyrite.db`, with its reasons (`score_reasons`), role type (`track`), flags and kind of place (`location_kind`).
 - **The priority** (`rank` in the code) decides the order you, the to-do list and the daily run see things in. It's the score plus or minus points for age, reposts, preferred cities and industries, pay, rarity, distance and past rejections. It's never stored: `score.freshness()` and [`signals.py`](../tools/pyrite/signals.py) `read()` work it out each time the dashboard loads or a run builds its queue.
 
+Claude's verdict, the fit, is a third measure and a different kind: the score and priority hold the posting against what you asked for in `search.toml`, and the fit holds your record against the posting. Drafts ready to send go by a close deadline, then fit, then priority ([`pipeline.py`](../tools/pyrite/pipeline.py) `send_order()`), and `send_reasons()` says, on each, which of those decided its place against its neighbour. `fit_disagreement()` writes one line for the job panel when the score and the fit fall far apart, a score in the upper half of those a draft is written for with a stretch or skip, or one under `tailor_min_score` with a strong fit. Both explain; neither changes a number or the order.
+
 The split is deliberate. What's kept depends on what doesn't change: the title, the place and the posting's words. What's first depends on what changes daily: age, reposts, and how the pay compares with postings seen since, so a stored priority would be wrong by tomorrow. And since nothing in the priority can drop a posting, a change to `[freshness]` or your preferred cities shows at the next refresh with nothing to rescore.
 
 ```text
@@ -53,7 +55,7 @@ Both get the location kind `elsewhere`, the flag **Outside your area** and no po
 | Skills | each `keywords` pattern found in the title or description adds its weight once, up to `KEYWORD_CAP`, 40 |
 | Flags | each `flags` pattern found takes off its penalty and adds its label |
 
-The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `skills +40: embedded, firmware, c++`, which the panel shows under **Why it scored**. The skills reason names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot.
+The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `skills +40: embedded, firmware, c++`, which the job panel's Overview shows under **Why it ranks here**, on its **Score** line. The skills reason names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot.
 
 The code doesn't explain the particular numbers, but it guards against a limit nothing can reach: `reach()` works out the least and most a matching posting can score, and `pyrite doctor` holds that against `min_score` and `tailor_min_score`. That came from blank workspaces, which have no skill points, where the example's limits of 40 and 55 dropped a remote posting with exactly the title asked for. And since one bad pattern in `search.toml` would fail every posting, which looks like every board failing, `check_patterns()` stops a pan or rescore before it reads anything and names the setting.
 
@@ -77,7 +79,7 @@ What drops a posting is either your own filter or the posting saying in its own 
 
 **Preferred cities and industries.** `promotion()` adds `city_points` for a city under `[promote]` in the location and `industry_points` for an industry the posting is in. Each list counts once, at its best match, "so a posting naming five preferred cities doesn't outrank one naming the right one". Postings have no industry field, so `_in_industry()` looks for the employer under `companies`, a term in the employer's name or the title, or the terms at least `mentions_needed` times (3 unless set) in the description. One mention isn't enough: "customers in automotive and aerospace" doesn't make an automotive job. Promotion never raises the score, so it can't rescue a dropped posting or get one past `tailor_min_score`.
 
-`signals.apply()` then adds the points below and their reasons, which **Why its priority is** shows.
+`signals.apply()` then adds the points below and their reasons, which the **Priority** line under **Why it ranks here** shows.
 
 ## Ghost jobs: flagged, not hidden
 

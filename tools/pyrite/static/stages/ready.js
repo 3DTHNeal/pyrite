@@ -273,15 +273,18 @@ function readyDesk(ctx, job) {
 // Why the draft on the desk is the one to send next, or where it stands in line if you picked another.
 function readyWhy(ctx, job, send) {
   if (job.id !== send[0].id) {
-    return [`Number ${send.indexOf(job) + 1} in line, which puts ${send[0].company} first. `,
+    // What put it there, against the one just ahead (#548), as its panel says.
+    return [`Number ${send.indexOf(job) + 1} in line, which puts ${send[0].company} first. ${job.send_why ? `${job.send_why} ` : ""}`,
       h("button", { class: "linkish ready-back", type: "button", onclick: () => readyChoose(ctx, send[0]) }, `Back to ${send[0].company}`)];
   }
   if (send.length === 1) return job.decide_soon ? `The only draft that can go now, and ${readyDue(job)}.` : "The only draft that can go now.";
   if (job.decide_soon) return `First because ${readyDue(job)}.`;
-  // Past the deadlines, the fit leads, then priority among drafts of the same fit. None of the others closes soon, or
-  // it would be first.
-  if (!job.fit) return "First on priority: none of the others closes soon.";
-  if (send.slice(1).some((other) => other.fit === job.fit)) return `First on priority of the ${job.fit} fits, and none of the others closes soon.`;
+  // Past the deadlines, the fit leads, then priority among drafts of the same fit, then the Score. None of the others
+  // closes soon, or it would be first.
+  // The numbers that decided it, against the second in line, follow (#548).
+  const against = job.send_why ? ` ${job.send_why}` : "";
+  if (!job.fit) return `First in line, and none of the others closes soon.${against}`;
+  if (send.slice(1).some((other) => other.fit === job.fit)) return `First of the ${job.fit} fits, and none of the others closes soon.${against}`;
   return `First as the best fit here, ${job.fit}, and none of the others closes soon.`;
 }
 
