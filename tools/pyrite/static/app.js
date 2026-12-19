@@ -666,10 +666,21 @@ function groupNames(orders) {
 
 // An item's job, on the panel's tab the item names, such as Documents for an interview's prep brief (#535) or for
 // where a blocked draft's fix is (#533), and otherwise Overview, where most items' actions are, rather than whichever
-// tab an earlier item left open. One for a round that's over brings that round's How it went into view.
+// tab an earlier item left open. One for a round that's over brings that round's How it went into view, and one for a
+// round coming up whose brief is written opens the brief.
 async function openOrder(o, sluiceIds) {
   drawerTab = o.drawer || "overview";
+  // An interview with a prep brief opens the brief itself, unfolded, on Documents (#544).
+  if (o.focus === "prep" && o.job_id) briefsOpen.add(o.job_id);
   const opened = await openJob(o.job_id, sluiceIds, true);
+  if (opened && o.focus === "prep") {
+    const summary = $("drawer").querySelector("#prep-brief .prep-brief-text summary");
+    if (summary) {
+      summary.scrollIntoView({ block: "start" });
+      summary.focus();
+    }
+    return;
+  }
   if (!opened || !o.round_id || o.kind !== "How it went") return;
   const round = $("drawer").querySelector(`[data-round="${Number(o.round_id)}"]`);
   const button = round && [...round.querySelectorAll("button")].find((b) => b.textContent === "How it went");
@@ -3967,19 +3978,38 @@ function prepButton(job) {
     prepping(job) ? "Writing interview prep…" : job.prep_file ? "Redo interview prep" : "Interview prep");
 }
 
+// A day and time as people say it here, with the year only when it isn't this one: "Dec 19, 10:02 AM".
+function dayAndTime(iso) {
+  const when = toDate(iso);
+  const year = when.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return when.toLocaleString(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
+}
+
+// The briefs opened on Documents in this page, by job, so the panel drawn again keeps one open where you left it.
+const briefsOpen = new Set();
+
+// Interview prep on Documents (#544): a run going or failed, then the brief itself, folded under a line that says when
+// it was written, with the assay's notes on it, as the draft's text is under The draft. The interview's item on To do
+// opens it here.
 function prepBlock(job) {
   const result = job.prep;
-  if (!result) return null;
-  const detail = (result.detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
-  if (result.state === "running") {
-    return h("div", { class: "callout" }, h("strong", {}, "Claude is writing your interview prep"),
-      h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. A brief is kept only if it passes the assay."));
-  }
-  if (result.state === "failed") {
-    return h("div", { class: "callout bad" }, h("strong", {}, `Last interview prep failed, ${ago(result.at)}`), detail);
-  }
-  return h("div", { class: "callout" }, h("strong", {}, `Interview prep written ${ago(result.at)}`), detail,
-    h("p", { class: "muted" }, "Read it against what you remember. The assay catches invented numbers and terms, not a true fact framed misleadingly."));
+  const detail = (result && result.detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
+  const run = !result ? null : result.state === "running"
+    ? h("div", { class: "callout" }, h("strong", {}, "Claude is writing your interview prep"),
+      h("p", {}, `This usually takes a few minutes, and you can close this panel meanwhile. A brief is kept only if it passes the assay.${job.prep_md ? " The one below stays unless the new one passes." : ""}`))
+    : result.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Last interview prep failed, ${ago(result.at)}`), detail)
+      : null;
+  if (!job.prep_md) return run;
+  const text = h("details", { class: "draft-text prep-brief-text" },
+    h("summary", {}, job.prep_written ? `Interview prep brief, written ${dayAndTime(job.prep_written)}` : "Interview prep brief"),
+    h("div", { class: "prose markdown" }, markdown(job.prep_md)));
+  text.open = briefsOpen.has(job.id);
+  text.addEventListener("toggle", () => (text.open ? briefsOpen.add(job.id) : briefsOpen.delete(job.id)));
+  // What the run that wrote it said, such as what the assay asks you to look at. Not after a failed redo: that's above.
+  const notes = result && result.state === "done" ? detail : [];
+  return h("div", { id: "prep-brief" }, run, h("h3", {}, "Interview prep"), text, notes,
+    h("p", { class: "muted" }, "Read it against what you remember. The assay catches invented numbers and terms, not a true fact framed misleadingly."),
+    h("div", { class: "row" }, fileLink(job.prep_file, "Open the file", "btn small")));
 }
 
 // What the web says about how the employer works, which every job there shares, and where to read reviews yourself.

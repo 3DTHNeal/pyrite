@@ -745,6 +745,18 @@ def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:
         order["badge"] = None if order.get("busy") else "setup" if drafted and order["kind"] == "Finish setup" else "now"
 
 
+def _round_orders(conn, preps: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The interview rounds' to-do items. One coming up whose job has a prep brief opens the brief itself, on
+    Documents, rather than the top of the tab (#544)."""
+    found = interviews.round_orders(conn, prep_line=lambda row: _prep_line(row, preps))
+    folders = {row["id"]: row["app_folder"] for row in conn.execute("SELECT id, app_folder FROM jobs WHERE app_folder != ''")}
+    for order in found:
+        folder = folders.get(order["job_id"])
+        if order["kind"] in ("Upcoming", "Act now") and folder and (ROOT / folder / prep.BRIEF).is_file():
+            order["focus"] = "prep"
+    return found
+
+
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
     """What an interview's to-do item says of its prep brief: read it, it's being written, or how to have one (#535)."""
     if (preps.get(row["job_id"]) or {}).get("state") == "running":
@@ -920,7 +932,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                               bool(cfg.get("dashboard", {}).get("reach_out", True)))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
-                    + interviews.round_orders(conn, prep_line=lambda row: _prep_line(row, preps)),
+                    + _round_orders(conn, preps),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
@@ -1115,6 +1127,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     )]
     job["notes_md"] = ""
     job["prep_file"] = ""
+    # The brief itself, for Documents to show beside the button that writes it, and when it was written (#544).
+    job["prep_md"] = ""
+    job["prep_written"] = None
     job["fill_sheet"] = ""
     job["can_fill"] = False
     if job["app_folder"]:
@@ -1124,6 +1139,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
             job["notes_md"] = path.read_text(encoding="utf-8")
         if (folder / prep.BRIEF).exists():
             job["prep_file"] = f"{job['app_folder']}/{prep.BRIEF}"
+            job["prep_md"] = (folder / prep.BRIEF).read_text(encoding="utf-8", errors="replace")
+            job["prep_written"] = prep.written(conn, job_id, folder / prep.BRIEF)
         if (folder / fill.SHEET).exists():
             job["fill_sheet"] = f"{job['app_folder']}/{fill.SHEET}"
         # The sheet is for filling the form, so a sent job doesn't get a new one.

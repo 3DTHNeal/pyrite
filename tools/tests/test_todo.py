@@ -449,6 +449,8 @@ class Rounds(Base):
         (folder / prep.BRIEF).write_text("# Prep\n", encoding="utf-8")
         item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Upcoming")
         self.assertIn("Read its interview prep brief", item["detail"])
+        # And it opens the brief itself, on Documents, not the top of the tab (#544).
+        self.assertEqual((item["drawer"], item["focus"]), ("documents", "prep"))
         self.assertIn("Upcoming", server.INBOX_CAUSES)
         self.assertIn("How it went", server.INBOX_CAUSES)
 
@@ -466,6 +468,19 @@ class Rounds(Base):
         lone = self.add(source_id="ln", company="Kestrel", title="Controls Engineer", status="applied", applied_at=store.now())
         self.assertFalse(server.job_detail(self.conn, lone, CFG)["can_prep"])
         self.assertIn("heard back", prep.refusal(self.conn, store.get_job(self.conn, lone)) or "")
+
+    def test_with_no_brief_it_opens_documents_at_interview_prep(self):
+        self.round(self.at(2))
+        item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Upcoming")
+        self.assertIsNone(item.get("focus"))
+
+    def test_the_page_opens_the_brief_an_item_names_and_documents_shows_it(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        opened = script[script.index("async function openOrder("):script.index("function renderOrders(")]
+        self.assertIn('o.focus === "prep"', opened)
+        block = script[script.index("function prepBlock("):]
+        self.assertIn("job.prep_md", block[:block.index("\n}\n")])
+        self.assertIn("job.prep_written", block[:block.index("\n}\n")])
 
     def test_the_page_opens_the_tab_an_item_names(self):
         # And Overview for one that names none, rather than whichever tab an earlier item left open (QA round 2).
