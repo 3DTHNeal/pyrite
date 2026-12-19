@@ -2341,7 +2341,8 @@ def make_server(port: int) -> DashboardServer:
 
 def serve(port: int = 8787, open_browser: bool = False) -> None:
     """Serve the dashboard until Ctrl+C. The link with the key is printed, and with `open_browser`, as `pyrite demo`
-    asks, opened in the browser too, once the port is taken so the page's first request is answered."""
+    asks, opened in the browser too, from a thread of its own once the port is taken, so a browser that waits for the
+    page gets it."""
     # First, as the code it notes is what this process has just loaded.
     update.remember_start()
     connect().close()
@@ -2352,12 +2353,14 @@ def serve(port: int = 8787, open_browser: bool = False) -> None:
     first = "It should open in your browser now. If it doesn't, open" if open_browser else "Open"
     print(f"Pyrite: {link}\n{first} that link in your browser: it carries the dashboard's key. The dashboard runs while "
           "this window is open, and Ctrl+C stops it.", flush=True)
-    if open_browser:
-        webbrowser.open(link)
     stop = threading.Event()
     if not IS_EXAMPLE:
         threading.Thread(target=_auto_updates, args=(server, stop), name="pyrite-auto-update", daemon=True).start()
         threading.Thread(target=_health_watch, args=(stop,), name="pyrite-health", daemon=True).start()
+    if open_browser:
+        # Beside the server, never before it: a console browser, or one named in BROWSER, runs until it's closed, and
+        # would wait for a page this thread can't serve until the browser returns.
+        threading.Thread(target=webbrowser.open, args=(link,), name="pyrite-browser", daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
