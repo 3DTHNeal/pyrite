@@ -123,6 +123,13 @@ class HeldToThePrompt(ClaudeRun):
         self.held(text, sends.JUDGE, skip=("applications/acme/posting.md",))
         self.assertIn("posting", sends.JUDGE)
         self.assertIn("how your recent applications went", sends.JUDGE)
+        # Pyrite's own markings go with it: whether it's near you and whether that employer turned you down.
+        marked = daily.triage_prompt(self.job_row, {"rare": True, "rare_reason": "RARE-MARK", "turned_down": True,
+                                                    "turned_down_reason": "TURNED-MARK"})
+        self.assertIn("RARE-MARK", marked)
+        self.assertIn("TURNED-MARK", marked)
+        self.assertIn("rare near you", sends.JUDGE)
+        self.assertIn("turned you down before", sends.JUDGE)
 
     def test_drafting(self):
         self.held(daily.tailor_prompt(self.job_row, self.rel, CFG), sends.DRAFT)

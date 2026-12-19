@@ -11,4 +11,4 @@
 
 ### Fixed
 
-- The privacy page said judging a posting sends only the posting. It also sends your fact bank, your run notes and how your recent applications went.
+- The privacy page said judging a posting sends only the posting. It also sends your fact bank, your run notes, how your recent applications went, and Pyrite's notes on the posting, such as whether it's rare near you and whether that employer turned you down before.

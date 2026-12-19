@@ -25,8 +25,9 @@ WEB = "It searches the web, so its searches and the pages it opens go to search 
 SKILLS = "With skill ages on, the skill names new postings ask years of go to a web search too"
 
 # A daily run's two kinds of call: judging each posting, with no tools, and writing each draft.
-JUDGE = ("each new posting it judges, with your fact bank, your run notes and how your recent applications went "
-         "(employer, title, the answer and any gaps their notes named)")
+JUDGE = ("each new posting it judges, with Pyrite's notes on it (its deadline and pay, whether it's rare near you or "
+         "outside your area, and whether that employer turned you down before), your fact bank, your run notes and how "
+         "your recent applications went (employer, title, the answer and any gaps their notes named)")
 DRAFT = (f"for each draft it writes, the posting, {_PROFILE}, this job's drafts so far, any employer research you ran, "
          f"and {_AI}. That draft's run can also open the other files in its job's own folder")
 
