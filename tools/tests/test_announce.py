@@ -539,6 +539,14 @@ class KeysList(unittest.TestCase):
             self.assertIn(f"**{label}**", row)
         self.assertIn("never spends a Claude call", row)
 
+    def test_previous_and_next_name_their_letters_only_while_on(self):
+        """r4 QA 11: with the letters off, no button says it has one, Previous and Next included."""
+        nav = APP[APP.index("function navBar("):]
+        nav = nav[:nav.index("\n}\n")]
+        self.assertNotIn('title: "Shortcut: K"', nav)
+        self.assertNotIn('title: "Shortcut: J"', nav)
+        self.assertEqual(nav.count('letterKeys() ? "Shortcut: '), 2)
+
     def test_it_says_how_to_turn_the_letters_off(self):
         said = self.keys()
         self.assertIn("screen reader", said)

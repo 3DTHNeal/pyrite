@@ -3710,9 +3710,10 @@ function navBar(id) {
   if (at < 0 || nav.length < 2) return null;
   const go = (to) => (to === undefined ? null : () => openJob(to));
   return h("div", { class: "row nav" },
-    h("button", { class: "btn small", type: "button", disabled: at === 0, title: "Shortcut: K", onclick: go(nav[at - 1]) }, "‹ Previous"),
+    // The letters only while they're on (r4 QA 11), as Pass and Tailor show theirs.
+    h("button", { class: "btn small", type: "button", disabled: at === 0, title: letterKeys() ? "Shortcut: K" : null, onclick: go(nav[at - 1]) }, "‹ Previous"),
     h("span", { class: "muted" }, `${at + 1} of ${nav.length}`),
-    h("button", { class: "btn small", type: "button", disabled: at === nav.length - 1, title: "Shortcut: J", onclick: go(nav[at + 1]) }, "Next ›"));
+    h("button", { class: "btn small", type: "button", disabled: at === nav.length - 1, title: letterKeys() ? "Shortcut: J" : null, onclick: go(nav[at + 1]) }, "Next ›"));
 }
 
 // The start of an email's text. Whoever sent it wrote every word, so it's a text node and nothing else: the server has
