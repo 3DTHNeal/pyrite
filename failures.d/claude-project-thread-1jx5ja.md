@@ -1,0 +1,23 @@
+### 2026-12-19 MCP server died on a lone surrogate
+
+- **Symptom:** adversarial review and QA: a request whose id or text held `\ud800` ended `pyrite mcp` with a UnicodeEncodeError, and no reply was sent.
+- **Cause:** replies were encoded as UTF-8 with `ensure_ascii=False`, and `json.loads` accepts a lone surrogate that UTF-8 can't encode.
+- **Rule:** Pre-review sweep: the sweep's "very long input" should include malformed Unicode for anything that echoes input back.
+
+### 2026-12-19 Size limit set by guess, not measured
+
+- **Symptom:** adversarial review: a 200,000-character draft took about 4 minutes in `check_draft`, against a comment saying the limit was far under that.
+- **Cause:** the limit was chosen from typical sizes without timing the worst case; the assay's link reading grows with the square of the length.
+- **Rule:** Measure a filter before keeping it, extended to limits: time the worst input at the limit before writing it down.
+
+### 2026-12-19 A test that passed with the guard removed
+
+- **Symptom:** adversarial review: the test that a tool's print never reaches the protocol stream still passed with the stdout redirect turned off.
+- **Cause:** the test caught the print in a stream of its own rather than the one replies are written to.
+- **Rule:** proposed, "Break it to prove it": a test of a guard is run once with the guard removed, and must fail.
+
+### 2026-12-19 Setup command in the docs didn't run
+
+- **Symptom:** QA: `claude mcp add -e PYRITE_HOME=… pyrite -- …`, as docs/agents.md had it, failed with "Invalid environment variable format".
+- **Cause:** the command was written from memory of another tool's flags and never run.
+- **Rule:** Generated figures, extended to commands: a command a page tells someone to run is one that was run.

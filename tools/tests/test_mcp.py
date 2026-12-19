@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from support import CODE_ROOT, LETTER, LETTER_ROLE, RESUME
@@ -34,9 +35,9 @@ def legacy(method, params=None, id_=1):
     return message
 
 
-def opened(version="2025-11-25"):
+def opened(version="2025-11-25", root=None):
     """A server a legacy client has opened with `initialize`."""
-    server = mcp_server.Server()
+    server = mcp_server.Server(root)
     server.handle(legacy("initialize", {"protocolVersion": version, "capabilities": {},
                                         "clientInfo": {"name": "test", "version": "0"}}))
     server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -98,6 +99,17 @@ class LegacyLifecycle(unittest.TestCase):
         self.assertEqual(reply["error"]["code"], mcp_server.INVALID_REQUEST)
         self.assertIn("initialize", reply["error"]["message"])
 
+    def test_a_second_initialize_is_refused(self):
+        reply = opened().handle(legacy("initialize", {"protocolVersion": "2024-11-05"}, 2))
+        self.assertEqual(reply["error"]["code"], mcp_server.INVALID_REQUEST)
+
+    def test_a_batch_is_taken_on_the_one_version_that_requires_it(self):
+        server = opened("2025-03-26")
+        replies = server.handle([legacy("ping", id_=1), {"jsonrpc": "2.0", "method": "notifications/x"},
+                                 legacy("tools/list", id_=2)])
+        self.assertEqual([reply["id"] for reply in replies], [1, 2])
+        self.assertIsNone(server.handle([{"jsonrpc": "2.0", "method": "notifications/x"}]))
+
     def test_legacy_results_carry_no_modern_fields(self):
         result = opened().handle(legacy("tools/list"))["result"]
         self.assertNotIn("resultType", result)
@@ -122,6 +134,17 @@ class ModernRequests(unittest.TestCase):
         self.assertEqual(error["code"], -32022)
         self.assertEqual(error["data"]["requested"], "1900-01-01")
         self.assertIn(MODERN, error["data"]["supported"])
+
+    def test_a_legacy_version_named_in_meta_points_to_initialize_and_isnt_offered_back(self):
+        error = mcp_server.Server().handle(modern("tools/list", version="2025-11-25"))["error"]
+        self.assertEqual(error["code"], -32022)
+        self.assertEqual(error["data"]["supported"], [MODERN])
+        self.assertIn("initialize", error["message"])
+
+    def test_a_modern_request_needs_client_capabilities(self):
+        request = modern("tools/list")
+        del request["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"]
+        self.assertEqual(mcp_server.Server().handle(request)["error"]["code"], mcp_server.INVALID_PARAMS)
 
     def test_a_version_that_isnt_text_is_invalid_params(self):
         error = mcp_server.Server().handle(modern("tools/list", version=20260728))["error"]
@@ -161,6 +184,22 @@ class BadMessages(unittest.TestCase):
                 self.assertEqual(reply["error"]["code"], mcp_server.INVALID_REQUEST)
                 self.assertIsNone(reply["id"])
 
+    def test_a_request_with_no_method_gets_an_error_not_silence(self):
+        for message in ({"jsonrpc": "2.0", "id": 2, "method": 5}, {"jsonrpc": "2.0", "id": 3}):
+            with self.subTest(message=message):
+                reply = opened().handle(message)
+                self.assertEqual((reply["id"], reply["error"]["code"]), (message["id"], mcp_server.INVALID_REQUEST))
+
+    def test_a_malformed_notification_still_gets_no_reply(self):
+        self.assertIsNone(opened().handle({"method": "notifications/initialized"}))
+
+    def test_a_bug_in_handling_is_an_internal_error_and_the_server_goes_on(self):
+        server = opened()
+        with unittest.mock.patch.object(server, "_listed", side_effect=KeyError("x")), \
+                unittest.mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(server.handle(legacy("tools/list"))["error"]["code"], mcp_server.INTERNAL_ERROR)
+        self.assertIn("result", server.handle(legacy("ping")))
+
     def test_params_must_be_an_object(self):
         reply = opened().handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": [1]})
         self.assertEqual(reply["error"]["code"], mcp_server.INVALID_PARAMS)
@@ -181,7 +220,8 @@ class BadMessages(unittest.TestCase):
                                 ({"text": 5}, "text"),
                                 ({"text": "x", "kind": "memo"}, "kind"),
                                 ({"text": "x", "colour": "red"}, "colour"),
-                                ({"text": "x" * (mcp_server.MAX_TEXT + 1)}, "text")):
+                                ({"text": "x" * (mcp_server.MAX_DRAFT + 1)}, "text"),
+                                ({"text": "x", "posting": "x" * (mcp_server.MAX_TEXT + 1)}, "posting")):
             with self.subTest(arguments=str(arguments)[:40]):
                 result = call(server, "check_draft", arguments)["result"]
                 self.assertTrue(result["isError"])
@@ -217,6 +257,28 @@ class FactTools(unittest.TestCase):
         self.assertFalse(found["structuredContent"]["passed"])
         self.assertTrue(any("2400" in error for error in found["structuredContent"]["errors"]))
 
+    def test_an_empty_draft_fails(self):
+        for text in ("", "  \n\t "):
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(text=text, kind=kind):
+                    found = call(self.server, "check_draft", {"text": text, "kind": kind})["result"]["structuredContent"]
+                    self.assertFalse(found["passed"])
+
+    def test_errors_are_capped_and_say_how_many_more(self):
+        with unittest.mock.patch.object(mcp_server.checks, "check_text", return_value=([f"e{n}" for n in range(500)], [])):
+            found = call(self.server, "check_draft", {"text": "Wrote firmware.", "kind": "answer"})["result"]
+        errors = found["structuredContent"]["errors"]
+        self.assertEqual(len(errors), mcp_server.MAX_FINDINGS + 1)
+        self.assertIn("300 more", errors[-1])
+
+    def test_the_fictional_example_says_it_is_one(self):
+        with unittest.mock.patch.object(store, "IS_EXAMPLE", True):
+            for name, arguments in (("read_fact_bank", {}), ("check_draft", {"text": "Wrote firmware."}),
+                                    ("explain_sentence", {"sentence": "Wrote firmware."})):
+                with self.subTest(tool=name):
+                    self.assertIn("fictional example", call(self.server, name, arguments)["result"]["structuredContent"]["workspace"])
+        self.assertNotIn("workspace", call(self.server, "read_fact_bank")["result"]["structuredContent"])
+
     def test_a_letter_may_name_its_company_and_role(self):
         company, title = LETTER_ROLE
         found = call(self.server, "check_draft", {"text": LETTER, "kind": "letter", "company": company, "title": title})
@@ -250,9 +312,11 @@ class DocsTool(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.code = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
+        self.code = self.root / "code"
+        self.code.mkdir()
         (self.code / "tool.py").write_text("def scale(value, factor=2):\n    return value * factor\n", encoding="utf-8")
-        self.server = opened()
+        self.server = opened(root=self.root)
 
     def test_a_wrong_default_fails(self):
         found = call(self.server, "check_docs", {"docs": "Call `scale(value, factor=3)` to scale.\n",
@@ -262,6 +326,32 @@ class DocsTool(unittest.TestCase):
         self.assertEqual(report["failed"], 1)
         self.assertEqual(report["findings"][0]["status"], "fail")
         self.assertEqual(report["python_files"], 1)
+        self.assertEqual(report["code_folder"], "code")
+
+    def test_a_folder_named_from_where_the_server_started_is_found(self):
+        for given in ("code", "./code", "code/../code"):
+            with self.subTest(given=given):
+                report = call(self.server, "check_docs", {"docs": "`scale(value)`", "code_folder": given})["result"]
+                self.assertEqual(report["structuredContent"]["passed"], 1, report)
+
+    def test_a_folder_outside_where_the_server_started_is_refused_before_its_read(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (Path(outside.name) / "secret.py").write_text("API_KEY = 'sk-live'\n", encoding="utf-8")
+        for given in (outside.name, "..", "code/../..", "/"):
+            with self.subTest(given=given), unittest.mock.patch.object(mcp_server.codefacts, "read") as read:
+                result = call(self.server, "check_docs", {"docs": "`API_KEY = 'x'`", "code_folder": given})["result"]
+                self.assertTrue(result["isError"])
+                self.assertNotIn("sk-live", json.dumps(result))
+                read.assert_not_called()
+
+    def test_another_computers_folder_is_refused_without_touching_it(self):
+        for given in ("\\\\host\\share", "//host/share", "\\\\?\\UNC\\host\\share"):
+            with self.subTest(given=given), unittest.mock.patch.object(mcp_server.Path, "resolve") as resolve:
+                result = call(self.server, "check_docs", {"docs": "`f()`", "code_folder": given})["result"]
+                self.assertTrue(result["isError"])
+                self.assertIn("another computer", result["content"][0]["text"])
+                resolve.assert_not_called()
 
     def test_a_right_signature_passes(self):
         report = call(self.server, "check_docs", {"docs": "Call `scale(value, factor=2)`.\n",
@@ -284,8 +374,8 @@ class DocsTool(unittest.TestCase):
 class ReadOnly(unittest.TestCase):
     def test_every_tool_leaves_the_workspace_as_it_was(self):
         before = snapshot(store.ROOT)
-        server = opened()
         with tempfile.TemporaryDirectory() as code:
+            server = opened(root=Path(code))
             (Path(code) / "a.py").write_text("def f(x):\n    return x\n", encoding="utf-8")
             for name, arguments in (("check_draft", {"text": RESUME}), ("check_draft", {"text": LETTER, "kind": "letter"}),
                                     ("explain_sentence", {"sentence": "Built robots."}), ("read_fact_bank", {}),
@@ -338,14 +428,23 @@ class Stdio(unittest.TestCase):
             return noisy.run(args)
 
         server.tools = {**server.tools, "read_fact_bank": noisy._replace(run=chatty)}
-        real_stdout = sys.stdout
-        sys.stdout = io.StringIO()  # Where a stray print would land if the server didn't move it.
-        try:
-            replies = self.serve([self.line(legacy("tools/call", {"name": "read_fact_bank"}, 9))], server)
-        finally:
-            sys.stdout = real_stdout
-        self.assertEqual(len(replies), 1)
-        self.assertFalse(replies[0]["result"]["isError"])
+        # sys.stdout writes into the very stream the replies go to, as it does in the real process, so a print the
+        # server failed to move would land between them.
+        out = io.BytesIO()
+        text = io.TextIOWrapper(out, encoding="utf-8", write_through=True)
+        with unittest.mock.patch("sys.stdout", text), unittest.mock.patch("sys.stderr", io.StringIO()):
+            mcp_server.serve(io.BytesIO(self.line(legacy("tools/call", {"name": "read_fact_bank"}, 9))), out, server)
+        lines = out.getvalue().decode("utf-8").splitlines()
+        self.assertEqual(len(lines), 1, lines[:2])
+        self.assertFalse(json.loads(lines[0])["result"]["isError"])
+
+    def test_a_lone_surrogate_is_echoed_not_fatal(self):
+        server = opened()
+        replies = self.serve([b'{"jsonrpc": "2.0", "id": "\\ud800", "method": "ping"}\n',
+                              b'{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "check_draft", '
+                              b'"arguments": {"text": "Zork\\ud800Bar", "kind": "answer"}}}\n',
+                              self.line(legacy("ping", id_=3))], server)
+        self.assertEqual([reply["id"] for reply in replies], ["\ud800", 2, 3])
 
     def test_non_ascii_text_round_trips(self):
         replies = self.serve([self.line(modern("tools/call", {"name": "explain_sentence",
