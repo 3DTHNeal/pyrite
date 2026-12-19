@@ -381,6 +381,30 @@ class UndoPass(InTheBrowser):
         self.assertIn("Being tailored", panel)
 
 
+class SettingsSave(InTheBrowser):
+    """r4 QA 3: saving a Settings panel by keyboard keeps focus on what it says, and says only that it saved."""
+
+    def test_focus_stays_and_nothing_else_is_read_again(self):
+        toml = WORKSPACE / "profile" / "search.toml"
+        self.addCleanup(toml.write_bytes, toml.read_bytes())
+
+        def look(page):
+            page.wait_for_selector("label:has-text('Single-letter keys') input")
+            page.wait_for_timeout(1500)  # The connection checks and the estimate are drawn by now.
+            page.focus("label:has-text('Single-letter keys') input")
+            page.keyboard.press("Space")
+            page.evaluate("() => { window.saidLog = []; }")
+            page.keyboard.press("Tab")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => [...document.querySelectorAll('.part-status')].some((el) => el.textContent === 'Saved')")
+            page.wait_for_timeout(2000)
+            return self.focused(page), page.evaluate("() => [...window.saidLog]")
+
+        focused, said = self.browse(look, "#settings/dashboard")
+        self.assertEqual(focused["text"], "Saved", focused)
+        self.assertEqual([text for text in said if text not in ("Saving…", "Saved")], [], said)
+
+
 class RunEnds(InTheBrowser):
     """#576: a run's end is said once, with what it made, and focus goes to the field report, not to whatever item
     took the Judge item's place."""

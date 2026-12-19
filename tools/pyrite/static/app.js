@@ -1710,8 +1710,14 @@ function settingsPart(root, request, afterSave) {
   };
   part.clean = (text = "") => {
     dirtyParts.delete(part);
+    // A disabled button can't keep focus, so focus that's on Save moves to what it says, rather than to nowhere (r4 QA 3).
+    const focused = document.activeElement === save;
     save.disabled = true;
     status.textContent = text;
+    if (focused) {
+      status.tabIndex = -1;
+      status.focus();
+    }
   };
   part.send = async (how = request) => {
     status.textContent = "Saving…";
@@ -1797,6 +1803,10 @@ function optionsPanel(panel) {
 function drawSettingsStatus(status, error) {
   for (const [name, box] of Object.entries(settingsStatusBoxes)) {
     const found = status ? status[name] : null;
+    // Each box is a live region, so it's drawn again only when what it says has changed, not after every save (r4 QA 3).
+    const key = JSON.stringify([found, error || ""]);
+    if (box.dataset.said === key) continue;
+    box.dataset.said = key;
     const again = h("button", { class: "btn small", type: "button", onclick: () => loadSettingsStatus(true) }, "Check again");
     if (!found) {
       fill(box, h("p", { class: error ? "error" : "muted" }, error || "Checking…"), error ? again : null);
@@ -2116,10 +2126,12 @@ function dailyWorstPanel() {
     // Your own limit on a run's calls, as typed (#562): it stops a run there, which nothing else here does.
     const limit = value("run.max_calls", 0);
     const stops = limit > 0 && limit < worst ? ` Your limit stops a run at ${plural(limit, "Claude call")}.` : "";
-    line.textContent = `At most about ${plural(worst, "Claude call")} a run with the numbers above: ${plural(judge, "posting")} to judge, `
+    const said = `At most about ${plural(worst, "Claude call")} a run with the numbers above: ${plural(judge, "posting")} to judge, `
       + `${plural(drafts, "draft")} at up to ${daily.per_draft} calls each (a first try, up to two fixes if the assay blocks it, `
       + `and one pass to clear warnings)${looks ? ", and one skill look-up" : ""}.${stops} Tries at a draft counts failed checks across runs, `
       + `so it doesn't add to one run's. ${daily.last || "No run is on record yet."}`;
+    // Only a change is written, since it's a live region: drawn again the same after a save, it would be read again.
+    if (line.textContent !== said) line.textContent = said;
   };
   const panel = h("div", { class: "panel" }, h("h2", {}, "What a run can spend"), line,
     h("p", { class: "muted hint" }, "An estimate, for choosing the limits. A run usually makes fewer, since it judges only "

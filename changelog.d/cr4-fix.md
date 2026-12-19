@@ -4,3 +4,4 @@
 - **Save and check** on your own edit, and any check that takes a ready draft out of Ready, no longer counts as one of the daily run's tries at the job.
 - **Write the brief** on the Interviewing page says it started and keeps focus on the note where the button was, the page shows the brief as soon as it's written, and the end is said there, "Read the brief is here", with focus on **Read the brief**, rather than pointing at Documents with focus lost.
 - **Undo** in the message after a change, such as after **P** passes on a job, now redraws the open panel, so it no longer goes on showing **Passed** and **Undo pass**, says what was undone, and puts focus on the panel's title rather than nowhere.
+- Saving a Settings panel by keyboard keeps focus on its "Saved", rather than dropping it when Save turns grey, and a screen reader no longer hears the connection checks and the run estimate read again after every save.
