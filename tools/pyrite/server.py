@@ -703,9 +703,8 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
              "tab": "profile/where" if most == "location" else "profile/roles"}]
 
 
-# What Run Claude now sends, short enough for the Judge item, whose question says it all (sends.py, #542).
-JUDGE_SENDS = ("It sends each posting, with your fact bank and run notes, to Anthropic through Claude Code, and more for "
-               "each draft: its question lists all of it.")
+# What Run Claude now sends, in the words its question says it in, with where the whole of it is (sends.py, #542, #574).
+JUDGE_SENDS = f"{sends.LEAD}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} has the full list."
 
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
@@ -1034,6 +1033,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "spend": spent,
         # What each Claude button's run sends to Anthropic, said in its question or beside it (sends.py, #542).
         "sends": sends.view(cfg, ROOT),
+        # The same in short for the daily run and Tailor these now, as their questions say it, after the estimate (#574).
+        "sends_brief": sends.brief(cfg, ROOT),
         "tasks": runs,
         # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
         "waiting": waiting,

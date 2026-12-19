@@ -1538,11 +1538,18 @@ function renderSources() {
 
 // What a Claude run would spend, as the server works it out (spend.py): its calls from the limits and what's waiting,
 // what the last run of its kind used, and the last 7 days'. Said in the question before the run starts, and never a
-// limit: Pyrite advises and you decide (#552). `key` is the run's, as "claude", "refresh" or "prep". A copy of the
-// state kept from an older Pyrite has none, and then the question is as it was.
+// limit: Pyrite advises and you decide (#552). `key` is the run's, as "claude", "refresh" or "prep". The estimate is
+// what you decide on every time, so spendLead() puts it, with any limit that would stop the run, right after the
+// question, and spendSaid() the rest after what the run does, then sendsSaid() what it sends (#574). A copy of the
+// state kept from an older Pyrite has no lead, and then the whole of it goes where the rest does.
+function spendLead(key) {
+  const run = state && state.spend && state.spend.runs[key];
+  return run && run.lead ? ` ${run.lead}` : "";
+}
+
 function spendSaid(key) {
   const run = state && state.spend && state.spend.runs[key];
-  return run ? `\n\n${run.said}` : "";
+  return run ? `\n\n${run.lead ? run.more : run.said}` : "";
 }
 
 // The same in a line, beside a button that starts its run without asking, such as a web search.
@@ -1551,13 +1558,14 @@ function spendShort(key) {
   return run ? run.short : "";
 }
 
-// What a Claude run sends to Anthropic, as sends.py words it for this workspace (#542): in its question, ahead of what
-// it would spend, and beside a button that starts its run without asking, with the Help page that lists it all. A copy
-// of the state kept from an older Pyrite has none, and then nothing is added.
+// What a Claude run sends to Anthropic, as sends.py words it for this workspace (#542): at the end of its question, in
+// one short sentence where the whole of it is long, with any note true only now and the Help page that has the full
+// list (#574); and beside a button that starts its run without asking, whole. A copy of the state kept from an older
+// Pyrite has none, and then nothing is added.
 const SENDS_PAGE = "What leaves this computer";
 function sendsSaid(key) {
-  const said = state && state.sends && state.sends[key];
-  return said ? `\n\n${said} Help › ${SENDS_PAGE} lists it all.` : "";
+  const said = state && ((state.sends_brief && state.sends_brief[key]) || (state.sends && state.sends[key]));
+  return said ? `\n\n${said} Help › ${SENDS_PAGE} has the full list.` : "";
 }
 
 function sendsLine(key) {
@@ -2623,12 +2631,13 @@ function renderRuns() {
   else if (waits.length) runWatch = setTimeout(refresh, 15000);
 }
 
+// Each run's question and what it does, which the estimate goes between (#574).
 const RUN_QUESTIONS = {
-  claude: "Have Claude judge the new postings and tailor the best ones now?\n\nIt can take a while and uses your Claude plan. Each draft still has to pass the assay.",
-  tailor: "Have Claude write every draft under Being tailored now, stretch jobs included?\n\nIt uses your Claude plan. Each draft still has to pass the assay.",
+  claude: ["Have Claude judge the new postings and tailor the best ones now?", "It can take a while and uses your Claude plan. Each draft still has to pass the assay."],
+  tailor: ["Have Claude write every draft under Being tailored now, stretch jobs included?", "It uses your Claude plan. Each draft still has to pass the assay."],
 };
-// The question, with what the run would spend under it.
-const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? RUN_QUESTIONS[kind] + sendsSaid(kind) + spendSaid(kind) : "");
+// The question, then the estimate, what the run does, the rest of the estimate and what it sends.
+const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? `${RUN_QUESTIONS[kind][0]}${spendLead(kind)}\n\n${RUN_QUESTIONS[kind][1]}${spendSaid(kind)}${sendsSaid(kind)}` : "");
 
 // A writing run stops when something under profile/ changes while Claude writes. When the change was yours, these say
 // so: that one warning clears and the job's timeline keeps that you said it. Again also starts the same kind of run.
@@ -3879,7 +3888,7 @@ async function startRefresh(job, which, askEl) {
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
   // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
   const edits = job.hand_edited ? `\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept.` : "";
-  const question = `${kind.question}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${sendsSaid(kind.spend)}${spendSaid(kind.spend)}`;
+  const question = `${kind.question}${spendLead(kind.spend)}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
@@ -3942,7 +3951,7 @@ function answersBlock(job) {
       placeholder: "Paste each question on a line of its own, with its limit in brackets if it has one:\nWhy do you want to work here? (150 words)" });
     keepDraft(job.id, "questions", box, items.map((item) => item.pasted).join("\n"));
     const go = async () => {
-      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.${sendsSaid("answers")}${spendSaid("answers")}`)) return;
+      if (!window.confirm(`Have Claude draft an answer to each question from your fact bank, resume and notes?${spendLead("answers")}\n\nIt takes a few minutes and uses your Claude plan. Each answer is shown only if it passes the assay.${spendSaid("answers")}${sendsSaid("answers")}`)) return;
       try {
         await act(job.id, { action: "answers", questions: box.value }, ["questions"]);
       } catch (err) {
@@ -4073,7 +4082,7 @@ function draftEditor(job) {
 
 async function startPrep(job) {
   const replaces = job.prep_file ? " The brief you have now stays unless the new one passes." : "";
-  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${sendsSaid("prep")}${spendSaid("prep")}`;
+  const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${spendSaid("prep")}${sendsSaid("prep")}`;
   if (!window.confirm(question)) return;
   try {
     // The brief it writes opens unfolded, where the run's note now is, rather than folded below the draft (round 3's
