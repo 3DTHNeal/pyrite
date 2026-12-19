@@ -3763,7 +3763,7 @@ function confirmLinesBlock(job) {
   };
   const item = (entry) => {
     const id = `confirm-line-${++confirmLineIds}`;
-    const where = `${DRAFT_FILES[entry.kind]}, line ${entry.line}`;
+    const where = `${DRAFT_FILES[entry.kind]}, line ${entry.line}${entry.where && entry.where.includes(", ") ? `, under ${entry.where.split(", ").slice(1).join(", ")}` : ""}`;
     const li = h("li", { class: "stack" });
     const quote = h("blockquote", { class: "confirm-line-text", id }, entry.stored);
     // What it's blocked for, said once: the verdict above points here for a line it offers, so the finding is folded
@@ -3784,7 +3784,9 @@ function confirmLinesBlock(job) {
     const button = h("button", { class: "btn", type: "button", disabled: inDemo(), title: demoTitle(),
       "aria-label": `This line is honest: ${where}`, "aria-describedby": id, "data-line": `${entry.kind}:${entry.line}`, onclick: async () => {
       error.textContent = "";
-      const question = `Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title and role checks. Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
+      // Where it sits is part of what's confirmed: the same words under another role are another claim (#433).
+      const sits = entry.where ? ` It holds only there, ${entry.where}: moved anywhere else, it's checked as before.` : "";
+      const question = `Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title and role checks.${sits} Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
       if (!window.confirm(question)) {
         button.focus();
         return;
@@ -3851,11 +3853,11 @@ function confirmLinesBlock(job) {
     offered.length ? [
       h("p", { class: "confirm-lead" }, "The title and role checks are strict on purpose, so now and then they block a true line. Confirming one:"),
       h("ul", { class: "confirm-points" },
-        h("li", {}, "lets that exact line pass the title and role checks, as written;"),
+        h("li", {}, "lets that exact line pass the title and role checks, as written, and only there: under the same headings of the same document;"),
         h("li", {}, "still checks its numbers, terms and citations, and nothing under Do not use or Unsupported can be confirmed;"),
         h("li", {}, "puts it in facts.md under “Confirmed lines”: take it off there, or under Advanced in Profile › Achievements.")),
       h("details", { class: "confirm-more" }, h("summary", {}, "More"),
-        h("p", {}, "Only the line as it stands is confirmed: any other line, or this one once changed, is checked as before, "
+        h("p", {}, "Only the line as it stands, where it stands, is confirmed: any other line, this one once changed, or this one moved under another role or section, is checked as before, "
           + "and nothing else gains anything from it. The draft is checked again by itself straight after, and your other "
           + `ready drafts with it. ${codeNote}`))] : null));
   return block;

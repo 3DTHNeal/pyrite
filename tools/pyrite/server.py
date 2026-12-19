@@ -2481,10 +2481,13 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
                              "nothing to confirm. Reload the job to see where its draft stands.")
         if entry.get("refused"):
             raise ValueError(entry["refused"])
-        updated = confirmed.add(current, entry["text"])
+        # Tied to where it sits: the same words under another role are another claim (#433).
+        updated = confirmed.add(current, entry["text"], entry.get("where"))
         confirm.require({"facts": updated}, {"facts": current}, based_on, body.get("request_id"), body.get("code"))
         profile.write({"facts": updated}, based_on, f"Confirmed a line of the {job['company']} draft as honest")
-        log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest, and it went "
+        # The line itself goes last, after the section's name, where a run that stopped for it reads it back (#434).
+        where = f", only where it sits ({entry['where']})," if entry.get("where") else ""
+        log_event(conn, job_id, drafts.CONFIRMED, f"You confirmed this line of {drafts.FILES[kind]} as honest{where} and it went "
                                                   f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
         conn.commit()
         check = None

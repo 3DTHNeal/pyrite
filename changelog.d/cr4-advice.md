@@ -5,9 +5,11 @@
 
 ### Changed
 
+- A line you confirm as honest is tied to where it sits: the document and, in a resume, the section, employer and role above it, noted beside it in `facts.md`. Moved under another role or into the summary, it's checked as before, and can be confirmed there too. Lines confirmed before keep passing anywhere. The question and the panel say where it holds.
 - Every Claude question leads with its estimate, and any limit of yours that would stop the run, straight after the question. What the run sends comes last: in one short sentence for Run Claude now and Tailor these now, with any note true only now, such as the git note, and Help › What leaves this computer for the full list, which keeps every item.
 
 ### Fixed
 
+- Being tailored's Failed the fact check says when a draft only needs a line confirmed, with See the line to confirm, before you spend a refresh on it.
 - Tailor these now's question goes by the drafting part of the last daily run when it has no run of its own, rather than "No earlier run to go by" after runs that drafted.
 - After a resume import, the offer to draft fact lines from it stays on Profile, and on To do under Finish setup, across tab changes and reloads until you choose Draft, Write by hand or Not now, and Import facts opens with the resume's text in its box meanwhile, so it needn't be picked again.

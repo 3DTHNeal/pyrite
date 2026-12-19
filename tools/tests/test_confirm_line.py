@@ -626,7 +626,8 @@ class Action(Dashboard):
         # The file keeps its own line endings, and only the line and its section were added.
         written = profile.read("facts")
         self.assertEqual(written.count("\n"), written.count(self.eol))
-        self.assertEqual(written, confirmed.add(self.facts, HONEST))
+        # Tied to where the line sits (#433).
+        self.assertEqual(written, confirmed.add(self.facts, HONEST, "resume, Experience › Northbridge Robotics › Firmware Engineering Manager"))
         self.assertEqual(data["facts_version"], profile.version(profile.read("facts")))
         events = [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = ?",
                                                               (self.job, drafts.CONFIRMED))]
