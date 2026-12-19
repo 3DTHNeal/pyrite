@@ -4014,9 +4014,10 @@ function prepBlock(job) {
     h("div", { class: "prose markdown" }, markdown(job.prep_md)));
   text.open = briefsOpen.has(job.id);
   text.addEventListener("toggle", () => (text.open ? briefsOpen.add(job.id) : briefsOpen.delete(job.id)));
-  // What the run that wrote it said, such as what the assay asks you to look at. Not after a failed redo: that's above.
-  const notes = result && result.state === "done" ? detail : [];
-  return h("div", { id: "prep-brief" }, run, h("h3", {}, "Interview prep"), text, notes,
+  // What the run that wrote it said, such as what the assay asks you to look at, read before the brief. Not after a
+  // failed redo: that's said above, and the brief below is the earlier one.
+  const notes = result && result.state === "done" && detail.length ? h("div", { class: "callout" }, detail) : null;
+  return h("div", { id: "prep-brief" }, run, h("h3", {}, "Interview prep"), notes, text,
     h("p", { class: "muted" }, "Read it against what you remember. The assay catches invented numbers and terms, not a true fact framed misleadingly."),
     h("div", { class: "row" }, fileLink(job.prep_file, "Open the file", "btn small")));
 }

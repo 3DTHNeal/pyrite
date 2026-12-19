@@ -762,7 +762,7 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
         return
     by_id = {job["id"]: job for job in jobs}
     said = set().union(*since.values())
-    name = lambda job: f"{job['company']} ({job['title']})"  # noqa: E731  As the report names each.
+    name = lambda job: f"{job['company']} ({job['title']})"  # As the report names each.
     for key, was in (named.get("jobs") or {}).items():
         job = by_id.get(int(key))
         if job and job["status"] != was and job["id"] not in said:
