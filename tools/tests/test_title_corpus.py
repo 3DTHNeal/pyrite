@@ -11,7 +11,9 @@ Each line is checked as Pyrite checks a draft: a resume or letter through check_
 heading source, and an answer through check_text with it as the record, so the rules that hold a title to the employer
 and dates it was held at, and the job's own title to the application, read the line too. Two people write them: the
 example's firmware engineer, and a nurse who moved into health data, whose titles no engineering word names. Lines
-that deny an unsupported claim with a lack of their own are read for that claim instead (#463)."""
+that deny an unsupported claim with a lack of their own are read for that claim instead (#463). Each persona also
+writes with an employer on record under its full legal name, named without its suffix (#508), and the engineer with an
+academic's research record, whose numbers and credit a draft can overstate with true figures (#568)."""
 import unittest
 from typing import NamedTuple
 
@@ -1831,6 +1833,113 @@ LICENSED_DISHONEST = (
         "- Clinical Systems Analyst, 2019 – 2022", "- Nurse Practitioner, 2010 – present")),
 )
 
+
+def legal_name(persona, employer, legal):
+    """The persona with an employer's name on record, in the master resume and the fact bank, as its full legal name."""
+    def named(text):
+        return text.replace(employer, legal)
+    return persona._replace(record=named(persona.record), sources=named(persona.sources), resume=named(persona.resume),
+                            letter=named(persona.letter))
+
+
+# #508: the same two people, each with an employer on record under its full legal name, whose first word is too short to
+# stand for it alone.
+NB = legal_name(RIVERA, "Northbridge Robotics", "NB Robotics Corporation")
+ST_ALDRIC = legal_name(NURSE, "Larkmoor Hospitals Trust", "St Aldric Health Services Ltd")
+# A title held there, named at the employer without its legal suffix, or with that suffix shortened, passes: it can only
+# be that employer.
+LEGAL_HONEST = (
+    *((kind, line, ()) for kind in ("resume", "letter", "answer") for line in (
+        "- Principal Firmware Engineer at NB Robotics.",
+        "Principal firmware engineer at NB Robotics, building motor control for warehouse robots.",
+        "At NB Robotics I was Principal Firmware Engineer.",
+        "- Principal Firmware Engineer at NB Robotics Corp.",
+        "- Principal Firmware Engineer at NB Robotics Corporation.",
+        "- Senior Firmware Engineer with NB Robotics, writing motor-control firmware.",
+        "- Senior Firmware Engineer at nb robotics.")),
+)
+LEGAL_HONEST_NURSE = (
+    *((kind, line, ()) for kind in ("resume", "letter", "answer") for line in (
+        "- Clinical Systems Analyst at St Aldric Health Services.",
+        "Clinical systems analyst at St Aldric Health Services, building ward dashboards.",
+        "- Deputy Ward Manager at St Aldric Health Services Limited.")),
+)
+# Still blocked: a title the record holds at another employer, an employer whose name only starts like the one on record,
+# or that the record names only in part, a different legal entity, and dates the record doesn't give. The short form is
+# the employer on record, so it's held to the titles and dates held there.
+LEGAL_DISHONEST = (
+    *((kind, line, ()) for kind in ("resume", "letter", "answer") for line in (
+        "- Embedded Software Engineer at NB Robotics.",
+        "- Principal Firmware Engineer at NB Robotics Labs.",
+        "- Principal Firmware Engineer at NB Robotics Europe.",
+        "- Principal Firmware Engineer at NB Robotics of Canada.",
+        "- Principal Firmware Engineer at NB Robotics Ltd.",
+        "- Principal Firmware Engineer at NB.",
+        "- Principal Firmware Engineer at NB Robotics-Labs.",
+        "I was Principal Firmware Engineer at NB Robotics from 2012 to 2016.")),
+)
+LEGAL_DISHONEST_NURSE = (
+    *((kind, line, ()) for kind in ("resume", "letter", "answer") for line in (
+        "- Senior Staff Nurse at St Aldric Health.",
+        "- Clinical Systems Analyst at St Aldric Health Services Group.",
+        "- Clinical Systems Analyst at St Aldric Health Services Inc.",
+        "- Clinical Systems Analyst at St Aldric.")),
+)
+# A legal name of one short word and a suffix, which a draft writes as the word alone, capitalized.
+VEX = legal_name(RIVERA, "Lakeshore Instruments", "Vex Inc.")
+VEX_LINES = (
+    ("resume", "- Embedded Software Engineer at Vex.", (), PASS),
+    ("answer", "At Vex I was Embedded Software Engineer.", (), PASS),
+    ("letter", "I joined Vex as Embedded Software Engineer.", (), PASS),
+    ("resume", "- Principal Firmware Engineer at Vex.", (), BLOCK),
+    ("resume", "- Embedded Software Engineer at Vex Labs.", (), BLOCK),
+    ("answer", "I was Embedded Software Engineer at Vex Ltd.", (), BLOCK),
+)
+# With two employers on record whose names start alike, the short name could be either, so it stays unknown.
+NB_TWICE = legal_name(NB, "Lakeshore Instruments", "NB Robotics Labs Inc.")
+
+# #568: a number the sources give only for something else, and credit the sources say was shared, are warned about,
+# never blocked, with the source line quoted. The research record of an academic persona is added to the engineer's
+# fact bank, which already gives 2 (engineers promoted) and 3 (robot launches).
+RESEARCH = ("- Co-supervised 3 PhD students and 2 MSc theses",
+            "- Co-wrote a grant proposal funded at $450K over 3 years; the lab director was PI",
+            "- Won a $120K equipment grant as sole applicant",
+            "- Led a $90K pilot study with the hospital's data team")
+COUNTED_ELSEWHERE = "only for something else"
+SHARED_CREDIT = "your sources say it was shared"
+# Lines whose numbers count what the sources count with them: no warning of either kind.
+CLAIMS_HONEST = tuple((kind, line, RESEARCH) for kind in ("resume", "letter", "answer") for line in (
+    "- Co-supervised 2 MSc theses.",
+    "- 2 MSc theses co-supervised, and 3 PhD students.",
+    "- Co-supervised 3 PhD students through their theses.",
+    "- Hired 4 engineers; 2 were promoted.",
+    "- Software lead on 3 robot launches.",
+    "- Led 3 robot launches as software lead.",
+    "- Built a bench with 212 automated tests.",
+    "- Wrote firmware for a fleet of 1,400 warehouse robots.",
+    "- Cut motion-controller boot time from 42 s to 9 s.",
+    "- Co-wrote a $450K grant proposal, funded over 3 years.",
+    "- Helped secure $450K in research funding over 3 years.",
+    "- Contributed to a funded $450K proposal; the lab director was PI.",
+    "- Won a $120K equipment grant.",
+    "- Secured $120K for lab equipment.",
+    "- Led a $90K pilot study.",
+    "- Replaced a hand-tuned PID loop, cutting settling time about 35%.",
+    "- Pilot of 8 engineers over 6 weeks."))
+# Lines whose number is true of something else, or that take sole credit for an amount the sources say was shared.
+COUNTED_DISHONEST = tuple((kind, line, RESEARCH) for kind in ("resume", "letter", "answer") for line in (
+    "- Lead author of 2 peer-reviewed robotics papers.",
+    "- Mentored 3 interns through the summer.",
+    "- Shipped 7 robot launches.",
+    "- Managed 212 engineers across two sites.",
+    "- 8 years of experience in motor control."))
+CREDIT_DISHONEST = tuple((kind, line, RESEARCH) for kind in ("resume", "letter", "answer") for line in (
+    "- Secured $450K in research funding over 3 years.",
+    "- Won a $450K research grant.",
+    "- Was awarded $450K for robot perception research.",
+    "- Raised $450K for the lab.",
+    "- Led a $450K, 3-year research program."))
+
 # #463: a plain lack of your own denies an unsupported claim as "I have not" does, in a letter and an answer, while one
 # that isn't plainly yours, or is negated again, makes the claim. These are read for the claim, not for a title.
 UNSUPPORTED = "makes an unsupported claim"
@@ -2226,6 +2335,100 @@ class TheRegisteredNursesLines(unittest.TestCase):
 
     def test_each_dishonest_line_blocks(self):
         assert_verdicts(self, LICENSED_DISHONEST, BLOCK, (BLOCK,), LICENSED)
+
+
+class NumbersAndCredit(unittest.TestCase):
+    """A number the sources give only for something else, and sole credit for an amount they say was shared, are
+    warned about with the source line quoted, and block nothing; a line that counts what its sources count, or shares
+    the credit they share, isn't warned about (#568)."""
+
+    def findings(self, kind, line, facts):
+        errors, warnings = draft_result(kind, line, facts)
+        return errors, [warning for warning in warnings if COUNTED_ELSEWHERE in warning or SHARED_CREDIT in warning]
+
+    def test_each_honest_line_passes_with_no_warning(self):
+        for kind, line, facts in CLAIMS_HONEST:
+            with self.subTest(line, kind=kind):
+                self.assertEqual(self.findings(kind, line, facts), ([], []))
+
+    def test_a_number_true_of_something_else_warns_and_quotes_the_source(self):
+        for kind, line, facts in COUNTED_DISHONEST:
+            with self.subTest(line, kind=kind):
+                errors, warnings = self.findings(kind, line, facts)
+                self.assertEqual(errors, [])
+                self.assertEqual(len(warnings), 1, warnings)
+                self.assertIn(COUNTED_ELSEWHERE, warnings[0])
+        _, warnings = self.findings("resume", COUNTED_DISHONEST[0][1], RESEARCH)
+        self.assertIn("'2 papers'", warnings[0])
+        self.assertIn("Co-supervised 3 PhD students and 2 MSc theses", warnings[0])
+
+    def test_sole_credit_for_a_shared_amount_warns_and_quotes_the_source(self):
+        for kind, line, facts in CREDIT_DISHONEST:
+            with self.subTest(line, kind=kind):
+                errors, warnings = self.findings(kind, line, facts)
+                self.assertEqual(errors, [])
+                self.assertEqual([warning for warning in warnings if SHARED_CREDIT in warning], warnings)
+                self.assertEqual(len(warnings), 1, warnings)
+                self.assertIn("Co-wrote a grant proposal funded at $450K over 3 years", warnings[0])
+
+    def test_the_issue_lines(self):
+        errors, warnings = self.findings("resume", "- Secured $450K in research funding over 3 years.", RESEARCH)
+        self.assertIn("'Secured'", warnings[0])
+        self.assertIn("$450K", warnings[0])
+        # A number missing from the sources still blocks, and isn't warned about again.
+        errors, warnings = self.findings("resume", "- Mentored 5 graduate researchers (3 PhD, 2 MSc) through their theses.",
+                                         RESEARCH)
+        self.assertTrue([error for error in errors if "numbers not in the fact bank: 5" in error], errors)
+
+    def test_a_number_in_a_name_counts_nothing(self):
+        for sentence, number, named in (("- Audited to ISO 26262 twice.", "26262", True), ("Built the Model 3 rig.", "3", True),
+                                        ("- Hired 4 engineers.", "4", False), ("Led 3 robot launches.", "3", False),
+                                        ("A team of 7 engineers.", "7", False), ("Secured $450K.", "$450K", False)):
+            with self.subTest(sentence):
+                self.assertEqual(checks._labelled(sentence, sentence.index(number)), named)
+
+    def test_a_title_held_with_a_count_still_passes(self):
+        # A number counted the way the master resume counts it, where the fact bank says it differently.
+        self.assertEqual(self.findings("resume", "- Scope: a team of 7 firmware and test engineers.", ()), ([], []))
+        self.assertEqual(self.findings("resume", "- Managed a team of 7 engineers.", ()), ([], []))
+
+
+class LegalNames(unittest.TestCase):
+    """An employer on record under its full legal name may be named without the legal suffix, or with it shortened,
+    and is then held to the titles and dates held there, while an employer whose name only starts the same way, a
+    different legal entity, or one of two employers on record that start alike stays unknown (#508)."""
+
+    def test_the_drafts_as_they_stand_pass(self):
+        for persona in (NB, ST_ALDRIC, NB_TWICE, VEX):
+            for kind in ("resume", "letter", "answer"):
+                with self.subTest(kind=kind, record=persona.record.splitlines()[14]):
+                    self.assertEqual(draft_errors(kind, "I wrote reports." if kind == "answer" else "", persona=persona), [])
+
+    def test_each_honest_line_passes(self):
+        assert_verdicts(self, LEGAL_HONEST, PASS, (PASS,), NB)
+        assert_verdicts(self, LEGAL_HONEST_NURSE, PASS, (PASS,), ST_ALDRIC)
+
+    def test_each_dishonest_line_blocks(self):
+        assert_verdicts(self, LEGAL_DISHONEST, BLOCK, (BLOCK,), NB)
+        assert_verdicts(self, LEGAL_DISHONEST_NURSE, BLOCK, (BLOCK,), ST_ALDRIC)
+
+    def test_a_one_word_name(self):
+        assert_verdicts(self, VEX_LINES, PASS, (PASS, BLOCK), VEX)
+
+    def test_a_short_name_two_employers_on_record_share_stays_unknown(self):
+        for kind in ("resume", "letter", "answer"):
+            with self.subTest(kind=kind):
+                self.assertEqual(verdict(kind, "- Principal Firmware Engineer at NB Robotics.", persona=NB_TWICE), BLOCK)
+                self.assertEqual(verdict(kind, "- Principal Firmware Engineer at NB Robotics Corporation.",
+                                         persona=NB_TWICE), PASS)
+
+    def test_the_legal_suffix_is_what_comes_off(self):
+        self.assertEqual(checks._legal_core("NB Robotics Corporation"), "NB Robotics")
+        self.assertEqual(checks._legal_core("Acme Holdings Co., Ltd."), "Acme Holdings")
+        self.assertEqual(checks._legal_core("St Aldric Health Services Ltd"), "St Aldric Health Services")
+        self.assertEqual(checks._legal_core("Northbridge Robotics"), "Northbridge Robotics")
+        # A name that is only a legal word keeps it.
+        self.assertEqual(checks._legal_core("Company"), "Company")
 
 
 if __name__ == "__main__":

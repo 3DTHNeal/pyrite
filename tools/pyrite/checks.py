@@ -29,6 +29,7 @@ from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, ter
 from assay.names import unguarded_terms as _unguarded_terms
 from assay.numbers import NOT_MEASURED, NUMBER, number_errors, number_findings
 from assay.numbers import evidence as number_evidence
+from assay.numbers import quantities as number_quantities
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
 
@@ -109,7 +110,11 @@ DRAFTER_VERSION = "3"
 # sentence that states the line or cites it, so "168" from a line about commits can't back "cut build times by 168
 # minutes". The review's own fact lines are held to the figures of the evidence they cite, so a review checked before is
 # out of date until it's run again.
-CHECKS_VERSION = "13"
+# 14: an employer on record under its legal name, "NB Robotics Corporation", is that employer named without the suffix
+# or with it shortened, "NB Robotics" or "NB Robotics Corp.", where no name goes on after it and no other employer on
+# record starts the same way (#508). So a title held there passes, and one held elsewhere, or dates the record doesn't
+# give it, block as at the full name.
+CHECKS_VERSION = "14"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -1526,6 +1531,7 @@ def check_text(
     measured, known_numbers = FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources))
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
+    warnings += count_warnings(measured, known_numbers, label)
     if where_out is not None and numbers_found:
         _note_numbers(where_out, label, numbers_found, measured, known_numbers, _row_map(kept, measured), given)
     errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
@@ -5040,6 +5046,141 @@ def _company_in_body(body: str, company: str, label: str, vocab: set[str], sourc
     return warnings
 
 
+# A number in the sources vouches for a draft's number wherever it stands, so "2 MSc theses" approves "Lead author of 2
+# papers". The assay binds a number to the fact it cites only once facts have ids (#261), so a number the sources give
+# only beside other words is warned about here, never blocked, and so is sole credit for an amount they say was shared
+# (#568). The words a counted run stops at: what joins it to the rest of its sentence, and what says what it did.
+COUNT_STOP = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "for", "from", "to", "by", "with", "over", "across", "into", "per", "and",
+    "or", "but", "as", "than", "through", "during", "within", "under", "about", "via", "after", "before", "since", "each",
+    "every", "were", "was", "are", "is", "be", "been", "have", "had", "has", "who", "which", "that", "this", "these",
+    "those", "their", "my", "our", "his", "her", "its", "i", "we", "they", "it", "so", "while", "until", "when", "out",
+    "up", "more", "less", "fewer", "times", "x", "onto", "toward", "towards", "against", "around", "among", "between",
+    "behind", "beyond", "without", "like", "near", "off", "upon", "throughout", "plus", "including", "both", "all", "only",
+    "then", "now", "too", "also", "again", "other", "others", "such"})
+# The words right after a number, through a hyphen or spaces, as in "2 MSc theses" or "a 3-year grant".
+COUNT_RUN = re.compile(r"(?:-|[ \t]+)([A-Za-z][\w'’-]*(?:[ \t]+[A-Za-z][\w'’-]*){0,3})")
+# A verb that gives the writer sole credit for what follows: "Secured $450K", "Won a grant of $450K", "Led a $90K study".
+SOLE_CREDIT = re.compile(r"\b(secured|secure|securing|won|win|winning|awarded|raised|raise|raising|led|lead|leading)\b",
+                         re.I)
+# Words in a sentence that share the credit, in a draft or a source: "Co-wrote", "Helped secure", "Contributed to",
+# "jointly", "the lab director was PI", "led by", "with the director as PI".
+SHARED = re.compile(
+    r"\bco-?(?:wrote|written|write|writing|authored|author|led|lead|leading|pi|investigator|applicant|"
+    r"founded|supervised|managed|organized|developed|ran)\b|\bco-[a-z]+|\bcontribut\w*|\bhelp(?:ed|ing|s)?\b|"
+    r"\bassist\w*|\bsupport(?:ed|ing)\b|\bjointly\b|\bshared\b|\bas part of\b|\bled by\b|\balongside\b|"
+    r"\b(?!I\b)[\w’'-]+\s+(?:was|were|served as)\s+(?:the\s+|our\s+)?(?:pi|principal investigator|lead(?: author| applicant)?|"
+    r"first author|project lead)\b|\bwith\b[^.;]{0,60}?\bas\s+(?:the\s+)?(?:pi|lead|principal investigator)\b|"
+    r"\b(?:pi|lead)\s+was\b", re.I)
+
+
+def _stem(word: str) -> str:
+    """A word as a count's noun is compared: in lowercase, with a possessive and a plural ending off."""
+    word = re.sub(r"['’]s?$", "", word.lower())
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 4 and word.endswith(("ses", "xes", "ches", "shes")):
+        return word[:-2]
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
+def _same_noun(one: str, other: str) -> bool:
+    """Whether two stems name the same thing, allowing for an irregular plural: "thes" for "theses" and "thesis"."""
+    return one == other or (min(len(one), len(other)) >= 4 and (one.startswith(other) or other.startswith(one)))
+
+
+def _count_noun(sentence: str, end: int) -> str:
+    """The noun a number counts, in the words right after it: the last of a run that stops at a word that joins it to
+    the rest of the sentence, or says what was done, as "co-supervised" does in "2 MSc theses co-supervised". "" when
+    there's none, as after "$450K in" or "2 were promoted"."""
+    run = COUNT_RUN.match(sentence, end)
+    if run is None:
+        return ""
+    if run.group(0).startswith("-"):
+        # A number joined to its noun, as in "a 3-year grant", counts that noun.
+        hyphened = run.group(1).split()[0]
+        return hyphened if len(hyphened) >= 3 and hyphened.lower() not in COUNT_STOP else ""
+    head = ""
+    for i, word in enumerate(run.group(1).split()):
+        if word.lower() in COUNT_STOP or (i and re.search(r"(?:ed|ing)$", word.lower())):
+            break
+        head = word
+        # A plural ends the noun: "3 directors check every week" counts directors.
+        if re.search(r"[^s]s$", word.lower()) and not word.lower().endswith("ics"):
+            break
+    return head if len(head) >= 3 and not head.isupper() or len(head) >= 2 and head.isupper() else ""
+
+
+def _labelled(sentence: str, start: int) -> bool:
+    """Whether the number at `start` is part of a name, as a standard's or a model's is: right after a word in capitals
+    or with a digit in it, or a capitalized word that doesn't open the sentence ("ISO 26262", "the Model 3")."""
+    words = re.findall(r"[^\s]+", re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence[:start]))
+    if not words:
+        return False
+    word = words[-1].strip("\"'“”‘’(")
+    return bool(re.fullmatch(r"[A-Z][A-Z0-9-]+|\S*\d\S*", word) or (len(words) > 1 and re.fullmatch(r"[A-Z][a-z]+", word)))
+
+
+@functools.lru_cache(maxsize=16)
+def _source_counts(sources: str) -> tuple[tuple[str, frozenset[str], frozenset[str]], ...]:
+    """Each sentence of the sources that states a number, as (the sentence, the numbers it states, the stems of its
+    words). A sentence, not a line, so a paragraph of a master cover letter doesn't lend one sentence's nouns to the
+    numbers of another."""
+    found = []
+    for row in sources.splitlines():
+        for sentence in _sentences(row):
+            values = frozenset(q.value for q in number_quantities(sentence) if q.kind == "number")
+            if values:
+                said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip()
+                found.append((said, values, frozenset(_stem(word) for word in re.findall(r"[A-Za-z][\w'’-]*", sentence))))
+    return tuple(found)
+
+
+
+
+
+def count_warnings(body: str, sources: str, label: str) -> list[str]:
+    """A warning for each number a draft gives that its sources give only beside other words, and for sole credit for
+    an amount the sources say was shared, each quoting the source line, for the writer to judge (#568). Neither blocks:
+    a number missing from the sources is number_errors' to report, and binding a number to the fact it counts, as a
+    block, is the assay's (#261, #285)."""
+    lines = _source_counts(sources)
+    warnings: list[str] = []
+    for row in body.splitlines():
+        if row.lstrip().startswith(("#", "= ", "@ ")):
+            continue
+        for sentence in _sentences(row):
+            quoted = " ".join(sentence.split())[:160]
+            shared_here = SHARED.search(sentence)
+            for q in number_quantities(sentence):
+                # A year counts nothing here, and a comma after a number ends the clause, not the number.
+                if q.kind != "number" or re.fullmatch(r"(?:19|20)\d\d", q.value):
+                    continue
+                written = q.text.rstrip(",")
+                end = q.start + len(written)
+                if _labelled(sentence, q.start):
+                    continue  # "ISO 26262 audits" and "the Model 3 robots" name a thing; they count nothing.
+                holding = [(line, stems) for line, values, stems in lines if q.value in values]
+                if not holding:
+                    continue  # Not in the sources: number_errors blocks it.
+                noun = _count_noun(sentence, end)
+                if noun and not any(_same_noun(_stem(noun), stem) for _line, stems in holding for stem in stems):
+                    said = ", ".join(repr(line[:160]) for line in list(dict.fromkeys(line for line, _stems in holding))[:3])
+                    warnings.append(
+                        f"{label} counts {f'{written} {noun}'!r} in {quoted!r}, but your sources give {written} only for "
+                        f"something else: {said}. If {written} {noun} is true, add it to your fact bank; if not, change "
+                        "the line.")
+                    continue
+                credit = [m for m in SOLE_CREDIT.finditer(sentence, 0, q.start)
+                          if not re.search(r"[;:]", sentence[m.end():q.start])]
+                if credit and not shared_here and all(SHARED.search(line) for line, _stems in holding):
+                    verb = credit[-1].group(0)
+                    warnings.append(
+                        f"{label} gives you the credit for {written} in {quoted!r} ({verb!r}), but your sources say it "
+                        f"was shared: {holding[0][0][:160]!r}. Say what your part was, as they do.")
+    return list(dict.fromkeys(warnings))
+
+
 def wording_warnings(body: str, kind: str, label: str) -> list[str]:
     """Signs of generic or machine-written prose, and a letter that runs long. Read them; none blocks a draft."""
     warnings = []
@@ -5390,15 +5531,68 @@ def _record_roles(reference: str) -> dict[str, list[tuple[str, ...]]]:
 
 
 def _employer_named(employer: str, others: list[str]) -> re.Pattern[str]:
-    """An employer's name in a line: whole in any case, or its first word alone, capitalized, when that word is long
-    enough to be a name and no other employer on record starts with it."""
+    """An employer's name in a line: whole in any case, its first word alone, capitalized, when that word is long
+    enough to be a name and no other employer on record starts with it, or without its legal suffix (_legal_name)."""
+    return _employer_pattern(employer, tuple(others))
+
+
+@functools.lru_cache(maxsize=256)
+def _employer_pattern(employer: str, others: tuple[str, ...]) -> re.Pattern[str]:
     words = employer.split()
     whole = r"\s+".join(re.escape(word) for word in words)
     first = words[0] if len(words) > 1 else ""
     short = (len(first) >= 4 and first not in ORDINARY_CAPS and _title_word(first) not in ROLE_NOUNS
              and not any(other.split()[0] == first for other in others if other != employer))
     alone = rf"|{re.escape(first[0].upper())}(?i:{re.escape(first[1:])})" if short else ""
-    return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone})(?!\w)")
+    return re.compile(rf"(?<!\w)(?:(?i:{whole}){alone}{_legal_name(employer, others)})(?!\w)")
+
+
+# The words that end an organization's legal name, "NB Robotics Corporation", which a draft often leaves out (#508).
+# Each group is one suffix's long and short forms: "Corp." stands for "Corporation", but "Ltd" names another entity.
+LEGAL_SUFFIXES = (("corporation", "corp"), ("incorporated", "inc"), ("limited", "ltd"), ("company", "co"),
+                  ("llc", "l.l.c"), ("llp",), ("plc",), ("gmbh",), ("ag",))
+LEGAL_SUFFIX = re.compile(r"[\s,]+(" + "|".join(re.escape(form) for group in LEGAL_SUFFIXES for form in group)
+                          + r")\.?$", re.I)
+# What may not follow an employer's name written without its legal suffix, since it would make another name: another
+# word in capitals, other than "I" or "We" opening a clause, a word joining names, as in "of Canada", or one joined by a
+# hyphen.
+_LONGER_NAME = (r"(?![ \t]+(?:(?!(?:I|We)\b)[A-Z0-9]|[a-z]+[A-Z]|(?:of|and|&|de|du|la|von|van)[ \t]+[A-Z0-9]|&)"
+                r"|[-‐‑&]\w)")
+
+
+def _legal_core(employer: str) -> str:
+    """An employer's name without the legal suffixes that end it, "NB Robotics" for "NB Robotics Corporation" and
+    "Acme Holdings" for "Acme Holdings Co., Ltd.", or the name as it stands when it has none, or nothing but them, or
+    would end in "&" or "and" without them, as "Smith & Co." would."""
+    core = employer.strip()
+    while (found := LEGAL_SUFFIX.search(core)) and found.start():
+        core = core[:found.start()]
+    return employer.strip() if not core or re.search(r"(?:&|\band)$", core, re.I) else core
+
+
+def _legal_name(employer: str, others: tuple[str, ...]) -> str:
+    """The pattern's alternative for an employer on record under its legal name written without the suffix, or with it
+    shortened, "NB Robotics" or "NB Robotics Corp." for "NB Robotics Corporation" (#508), or "" when that could name
+    another: no other employer on record may start with the same words, no other name may go on after it, and a name
+    of one word is read only capitalized, three letters or more, and when it isn't an ordinary word or a title's. The
+    record's employers are in lowercase (_record_roles), so the name is matched in any case but that first letter."""
+    core = _legal_core(employer)
+    if core == employer.strip():
+        return ""
+    key = [word.casefold() for word in core.split()]
+    for other in others:
+        if other != employer and [word.casefold() for word in _legal_core(other).split()][:len(key)] == key:
+            return ""
+    suffix = LEGAL_SUFFIX.search(employer)
+    forms = next((group for group in LEGAL_SUFFIXES if suffix and suffix.group(1).casefold() in group), ())
+    shortened = rf"(?:,?[ \t]+(?i:{'|'.join(re.escape(form) for form in forms)})\.?)?" if forms else ""
+    words = core.split()
+    if len(words) == 1:
+        if len(core) < 3 or core.casefold() in ORDINARY_CAPS or _title_word(core) in ROLE_NOUNS:
+            return ""
+        return rf"|{re.escape(core[0].upper())}(?i:{re.escape(core[1:])}){shortened}{_LONGER_NAME}"
+    spaced = r"\s+".join(re.escape(word) for word in words)
+    return rf"|(?i:{spaced}){shortened}{_LONGER_NAME}"
 
 
 # An employer's name, as a draft may write one: words in capitals or starting with a digit, or one like "iRobot".
