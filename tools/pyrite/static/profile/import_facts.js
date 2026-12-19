@@ -14,17 +14,25 @@ profileStep("import_facts", {
     const status = h("p", { class: memo.said ? "error" : "muted", role: "status" }, memo.asking ? "Claude is reading it. This takes a minute or two…" : memo.said || "");
     const pasted = h("textarea", { rows: 8, disabled: off, placeholder: "Paste a resume or cover letter here", "aria-label": "A resume or letter to import" });
     // While the offer to draft fact lines from a resume you imported stands, its text is here, so the file needn't be
-    // picked again (#550). Drafting from it answers the offer.
+    // picked again (#550). Lines drafted from that text answer the offer; nothing short of that does, so a run that
+    // fails, or other text in the box, leaves it standing (r4 adversarial 5).
     const offer = ctx.data.resume_offer;
     if (!memo.pasted && offer && !off) memo.pasted = offer.text;
     if (memo.pasted) pasted.value = memo.pasted;
     pasted.addEventListener("input", () => { memo.pasted = pasted.value; });
+    if (memo.focusBox) {
+      // Come from the offer: the box with the resume in it is where you start.
+      memo.focusBox = false;
+      setTimeout(() => pasted.focus(), 0);
+    }
     const ask = (body) => profileAskForFacts(memo, { kind: "import", ...body }, [go, pick], status);
-    const draft = () => {
-      if (ctx.data.resume_offer) {
+    const draft = async () => {
+      const text = pasted.value;
+      const drafted = await ask({ text });
+      const standing = profileData.resume_offer;
+      if (drafted && offer && standing && text === offer.text && standing.text === offer.text) {
         api("/api/profile/resume-offer", { answer: "draft" }).then((data) => { profileData.resume_offer = data.resume_offer; }, () => {});
       }
-      ask({ text: pasted.value });
     };
     const go = h("button", { class: "btn primary", type: "button", disabled: off || memo.asking, onclick: draft }, "Draft facts from this");
     const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt,.md", hidden: true });

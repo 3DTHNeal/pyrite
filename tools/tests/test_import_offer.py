@@ -132,6 +132,30 @@ class OnThePage(unittest.TestCase):
         script = (server.STATIC / "profile" / "import_facts.js").read_text(encoding="utf-8")
         self.assertIn("ctx.data.resume_offer", script)
 
+    def test_the_offer_holds_until_lines_are_drafted_from_its_text(self):
+        """Opening Import facts from the offer answers nothing, and Draft facts from this answers it only once Claude's
+        lines are back, and only for the offer's own text: a failed run, or other text in the box, leaves it standing
+        (r4 adversarial 5, QA 7)."""
+        profile_js = (server.STATIC / "profile.js").read_text(encoding="utf-8")
+        offer = profile_js[profile_js.index("function profileImportedOffer("):]
+        offer = offer[:offer.index("\n}\n")]
+        self.assertNotIn('go("draft"', offer)
+        ask = profile_js[profile_js.index("async function profileAskForFacts("):]
+        ask = ask[:ask.index("\n}\n")]
+        self.assertIn("return drafted", ask)
+        script = (server.STATIC / "profile" / "import_facts.js").read_text(encoding="utf-8")
+        draft = script[script.index("const draft = "):]
+        draft = draft[:draft.index("\n    };\n")]
+        self.assertLess(draft.index("await ask("), draft.index("/api/profile/resume-offer"))
+        self.assertIn("text === offer.text", draft)
+
+    def test_not_now_says_so_and_keeps_focus_on_the_page(self):
+        profile_js = (server.STATIC / "profile.js").read_text(encoding="utf-8")
+        offer = profile_js[profile_js.index("function profileImportedOffer("):]
+        offer = offer[:offer.index("\n}\n")]
+        self.assertIn("announce(", offer)
+        self.assertIn(".focus()", offer)
+
 
 if __name__ == "__main__":
     unittest.main()

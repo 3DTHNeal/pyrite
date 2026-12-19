@@ -12,4 +12,4 @@
 
 - Being tailored's Failed the fact check says when a draft only needs a line confirmed, with See the line to confirm, before you spend a refresh on it.
 - Tailor these now's question goes by the drafting part of the last daily run when it has no run of its own, rather than "No earlier run to go by" after runs that drafted.
-- After a resume import, the offer to draft fact lines from it stays on Profile, and on To do under Finish setup, across tab changes and reloads until you choose Draft, Write by hand or Not now, and Import facts opens with the resume's text in its box meanwhile, so it needn't be picked again.
+- After a resume import, the offer to draft fact lines from it stays on Profile, and on To do under Finish setup, across tab changes and reloads until fact lines are drafted from it, or you choose Write by hand or Not now, so a draft that fails loses nothing, and Import facts opens with the resume's text in its box meanwhile, so it needn't be picked again.

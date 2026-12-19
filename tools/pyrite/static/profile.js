@@ -331,9 +331,11 @@ async function profileAskForFacts(memo, body, buttons, status) {
   status.textContent = "Claude is reading it. This takes a minute or two…";
   memo.asking = true;
   memo.said = "";
+  let drafted = false;
   try {
     memo.suggested = await api("/api/profile/suggest-facts", body);
     memo.kept = {};
+    drafted = true;
     if (profilePending && profileMemo.step === memo.step) profilePending = null;
   } catch (err) {
     memo.said = memo.suggested ? `${err.message} The suggestions below are from the run before.` : err.message;
@@ -341,6 +343,8 @@ async function profileAskForFacts(memo, body, buttons, status) {
     memo.asking = false;
   }
   if (profileMemo.step === memo.step) renderProfile();
+  // Whether Claude's lines came back, so what waits on them, such as the import's offer, knows.
+  return drafted;
 }
 
 // Rescore now, for Roles you want and Where you'll work: once a save leaves prospects scored by settings that have
@@ -1017,16 +1021,33 @@ function profileImportedOffer(step) {
   const done = profileData.resume_offer;
   // On the hub, and the sections the import is offered on or leads to: elsewhere it would follow you round the tab.
   if (!done || !profileData.editable || (step && !["history", "masters", "achievements"].includes(step.id))) return null;
-  const go = async (answer, at, text) => {
+  const go = async (answer, at) => {
     try {
       profileTake(await api("/api/profile/resume-offer", { answer }));
     } catch (err) {
       toast(err.message);
       return;
     }
-    if (text) (profileFactMemos.import_facts ||= { kept: {}, answers: {} }).pasted = text;
-    if (at) profileGo(at);
-    else renderProfile();
+    if (at) {
+      profileGo(at);
+      return;
+    }
+    renderProfile();
+    // The offer's gone from under the focus, so it's said, and focus goes to the page's heading rather than nowhere.
+    announce(`Put away. Import facts, under Profile, still drafts fact lines from ${done.file} whenever you want.`);
+    const head = $("profile-view").querySelector("h1, h2");
+    if (head) {
+      head.tabIndex = -1;
+      head.focus();
+    }
+  };
+  // Drafting doesn't answer the offer: Import facts opens with the resume in its box, and the offer stands until lines
+  // are drafted from it, so a run that fails, or leaving first, loses nothing (r4 adversarial 5, QA 7).
+  const draft = () => {
+    const memo = (profileFactMemos.import_facts ||= { kept: {}, answers: {} });
+    memo.pasted = done.text;
+    memo.focusBox = true;
+    profileGo("import_facts");
   };
   return h("section", { class: "panel profile-imported", "aria-label": "Next: your achievements" },
     h("h3", {}, `${done.file} is saved. Next, your achievements`),
@@ -1034,7 +1055,7 @@ function profileImportedOffer(step) {
       + "from this resume: Claude reads it, with no tools, and suggests lines; you keep, edit or drop each one. "
       + "Nothing goes into facts.md until you keep it and save."),
     h("div", { class: "row" },
-      h("button", { class: "btn primary", type: "button", onclick: () => go("draft", "import_facts", done.text) }, "Draft fact lines from this resume"),
+      h("button", { class: "btn primary", type: "button", onclick: draft }, "Draft fact lines from this resume"),
       h("button", { class: "btn", type: "button", onclick: () => go("hand", "achievements") }, "Write them by hand"),
       h("button", { class: "btn", type: "button", onclick: () => go("not_now", "") }, "Not now")),
     h("p", { class: "muted" }, `Drafting: ${spendShort("fact_import") || "One Claude call."} It's counted on the Claude usage panel. The resume is put in the box on Import facts for you to start it.`, " ", sendsLine("fact_import")));
