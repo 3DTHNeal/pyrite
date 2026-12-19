@@ -274,6 +274,26 @@ class BlockedJob(ClaudeRun):
         self.assertNotIn("The next run retries each", cause)
 
 
+class Terminal(io.StringIO):
+    """Output that says it's a terminal, so `check` answers in words."""
+
+    def isatty(self):
+        return True
+
+
+class ReadmeSample(Base):
+    """Generated figures: the README's sample of `check` is what it prints, lines and all (#531)."""
+
+    def test_the_readmes_check_output_is_what_check_prints(self):
+        readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+        sample = readme.split("```text\n", 1)[1].split("```", 1)[0]
+        out = Terminal()
+        with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
+            cli.main(["check", str(support.BAD_DRAFT), "--company", "Globex Automation", "--title", "Staff Firmware Engineer"])
+        self.assertTrue(out.getvalue().startswith(sample), out.getvalue())
+
+
 class InTheBrowser(Base):
     """The job's panel, as the dashboard draws it, for a draft in the suite's workspace. Skips without Playwright."""
 
