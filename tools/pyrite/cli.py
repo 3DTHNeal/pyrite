@@ -1281,6 +1281,12 @@ def cmd_where(args):
         print(f"No workspace is set, so this is the fictional example. {INIT_YOURS} makes yours.", file=sys.stderr)
 
 
+def cmd_mcp(args):
+    """Serve the fact checks to an MCP client over stdio. Loaded only here, so no other command pays for Drillcore."""
+    from . import mcp_server
+    return mcp_server.run()
+
+
 def cmd_init(args):
     """Make a new workspace from the example's profile, and point this copy of Pyrite at it."""
     try:
@@ -1854,6 +1860,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_worksearch)
     command("where", "print which workspace is in use").set_defaults(func=cmd_where)
     command("code", "show the code the dashboard is asking for, if its notification didn't show").set_defaults(func=cmd_code)
+    command("mcp", "serve the fact checks to an agent, such as Claude Code, as an MCP server on stdio; it only reads",
+            description="Serve Pyrite's fact checks, and Drillcore's check of docs against code, to an MCP client such as "
+                        "Claude Code over stdin and stdout. Every tool only reads: nothing is written, fetched or sent. "
+                        "Add it to Claude Code with: claude mcp add pyrite -- <python> <path to tools/pyrite.py> mcp"
+                        ).set_defaults(func=cmd_mcp)
 
     p = command("init", "make a new workspace from the example's profile, and point Pyrite at it")
     p.add_argument("folder", help="where your workspace goes, outside this repository")
