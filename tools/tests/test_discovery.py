@@ -418,7 +418,7 @@ class Filtering(unittest.TestCase):
 
     def skills(self, description):
         verdict = score.evaluate("Principal Firmware Engineer", "Madison, WI", "", description, CFG)
-        return next((r for r in verdict.reasons if r.startswith("skills")), "")
+        return next((r for r in verdict.reasons if r.startswith(score.KEYWORDS_SAID)), "")
 
     def test_keywords_dont_match_inside_other_words(self):
         # Every PID and LLM hit in a real run of postings came from "rapid" or "enrollment".
@@ -453,7 +453,7 @@ class ScoreLimits(unittest.TestCase):
         self.assertEqual(self.scored("alpha", skills).score, 80)
         capped = self.scored("alpha beta", skills)
         self.assertEqual(capped.score, 50 + score.KEYWORD_CAP)
-        self.assertIn(f"skills +{score.KEYWORD_CAP}: alpha, beta", capped.reasons)
+        self.assertIn(f"{score.KEYWORDS_SAID} +{score.KEYWORD_CAP}: alpha, beta", capped.reasons)
 
     def test_flags_take_a_score_down_to_nothing_and_no_further(self):
         flags = (("Deal", "alpha", 80),)

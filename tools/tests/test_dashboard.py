@@ -21,7 +21,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store
+from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store, words
 from pyrite import score as scoring
 
 # The example watches no company, since its own are made up (#447), so tests of a board's line watch a fictional one.
@@ -120,6 +120,20 @@ class Dashboard(Base):
         # The funnel still has every job at its stage, so its stages add up to every job.
         self.assertEqual(next(f["count"] for f in state["funnel"] if f["stage"] == "Ready to send"), 2)
 
+    def test_the_header_counts_what_to_do_lists_under_send(self):
+        # #525: with five ready, four changed since checked, the header said "5 ready to send" over "Send 1". And
+        # past five, To do listed only five. Every ready draft is listed now, and the header counts only those it sends.
+        changed = json.dumps({"ok": True, "checked": {"resume.md": "0"}})
+        folder = MODEL.relative_to(store.ROOT).as_posix()
+        for number in range(7):
+            self.add(source_id=str(number), company=f"Company {number}", status="ready")
+        stale = self.add(source_id="8", company="Company 8", status="ready", app_folder=folder, check_result=changed)
+        state = server.build_state(self.conn, CFG)
+        kinds = [order["kind"] for order in state["orders"] if order.get("job_id")]
+        self.assertEqual((kinds.count("Send"), kinds.count("Check again")), (7, 1))
+        self.assertIn(stale, [order["job_id"] for order in state["orders"] if order["kind"] == "Check again"])
+        self.assertEqual((state["stats"]["to_send"], state["stats"]["ready"], state["stats"]["ready_recheck"]), (7, 8, 1))
+
     def test_the_field_report_leaves_out_a_pass_you_undid(self):
         self.conn.execute("INSERT INTO briefings (ts, body) VALUES ('2000-01-01T00:00:00+00:00', 'Report')")
         kept, undone = self.add(source_id="1"), self.add(source_id="2")
@@ -181,9 +195,10 @@ class Dashboard(Base):
 
     def test_a_search_that_has_kept_nothing_says_so_first_on_the_to_do_list(self):
         def first(state):
-            return next(iter(state["orders"]), {})
+            # First of what setup needs. A posting added by hand waits to be judged, which comes before setup (#527).
+            return next((order for order in state["orders"] if order["kind"] != "Judge"), {})
         told = first(self.checked({"location": 15, "title": 220}))
-        self.assertEqual((told["kind"], told["rank"], told["tab"]), ("Finish setup", 0, "profile/roles"))
+        self.assertEqual((told["kind"], told["rank"], told["tab"]), ("Finish setup", store.TODO_SETUP, "profile/roles"))
         self.assertEqual(told["text"], "Your search keeps none of the 240 postings the boards list. It leaves out 220 by title "
                                        "and 15 by location.")
         self.assertIn("Try a title", told["detail"])
@@ -289,7 +304,7 @@ class Dashboard(Base):
     def test_a_posting_you_add_under_a_title_no_track_has_is_scored_on_the_rest(self):
         score, track, kind, reasons = self.added("Senior Test Technician", "Madison, WI")
         self.assertEqual((track, kind, reasons[:3]), ("Added by you", "local", ["no track for this title +0", "seniority +5", "local +15"]))
-        self.assertTrue(reasons[3].startswith("skills +"))
+        self.assertTrue(reasons[3].startswith("asks for what you listed +"))
         self.assertGreater(score, 20)
         self.assertEqual(scoring.evaluate("Senior Test Technician", "Madison, WI", "", "Firmware.", CFG).reason, "title")
 
@@ -917,6 +932,85 @@ class TailoringLine(Base):
         self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100, stretch=True)["to_tailor"]], [picked, good, stretch])
 
 
+class AddedByYou(Base):
+    """#539: a posting you add yourself is "Added by you", not "Your pick". It's judged ahead of the postings the boards
+    found, and the board filters don't hold it back, as before. But a pick is only what you put first, with Tailor this
+    one first, so a stretch you added waits for that, as any stretch does, and so does one your dealbreakers hold."""
+
+    def added(self, title="Firmware Lead", **fields):
+        job = server.add_manual_job(self.conn, CFG, "Initech", title, "", "Madison, WI", "Builds sensors.")
+        if fields:
+            self.conn.execute(f"UPDATE jobs SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?", (*fields.values(), job))
+        return job
+
+    def test_adding_a_posting_isnt_picking_it(self):
+        job = self.added()
+        row = store.get_job(self.conn, job)
+        self.assertEqual(row["priority"], 0)
+        shown = next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)
+        self.assertEqual((shown["added"], shown["priority"]), (True, 0))
+        board = self.add(source_id="b", status="new")
+        self.assertFalse(next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == board)["added"])
+
+    def test_its_judged_after_your_picks_and_before_the_boards_postings(self):
+        board = self.add(source_id="b", status="new", score=99, description="Firmware.")
+        picked = self.add(source_id="p", status="new", score=50, priority=1, description="Firmware.")
+        added = self.added(score=10)
+        self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_triage"]], [picked, added, board])
+
+    def test_a_stretch_you_added_waits_for_your_pick(self):
+        stretch = self.added(status="shortlisted", fit="stretch", score=95)
+        good = self.add(source_id="g", status="shortlisted", score=70, fit="good")
+        queued = pipeline.queue(self.conn, CFG, limit=100)
+        self.assertEqual([j["id"] for j in queued["to_tailor"]], [good])
+        shown = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
+        self.assertEqual(shown[stretch]["queue_skip"], "stretch")
+        # Tailor this one first picks it, and it goes first.
+        server.apply_action(self.conn, stretch, {"action": "tailor_next"}, CFG)
+        self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [stretch, good])
+
+    def test_the_board_filters_still_dont_hold_it_back(self):
+        low = self.added(status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 30)
+        board_low = self.add(source_id="l", status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 1)
+        good = self.add(source_id="g", status="shortlisted", score=70, fit="good")
+        queued = pipeline.queue(self.conn, CFG, limit=100)
+        # Ahead of a board's posting of the same fit, as it's judged ahead, and the score floor doesn't leave it out.
+        self.assertEqual([j["id"] for j in queued["to_tailor"]], [low, good])
+        self.assertNotIn(board_low, [j["id"] for j in queued["to_tailor"]])
+
+    def test_an_older_database_unpicks_what_was_only_added(self):
+        only_added = self.added()
+        picked = self.added("Controls Lead")
+        self.conn.execute("UPDATE jobs SET priority = 1 WHERE id IN (?, ?)", (only_added, picked))
+        store.log_event(self.conn, picked, store.TAILOR_REQUESTED, "You asked for this one next")
+        board_pick = self.add(source_id="b", status="new", priority=1)
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (store.ADDED_UNPICKED,))
+        store._unpick_added(self.conn)  # As opening it does, once.
+        self.assertEqual({row["id"]: row["priority"] for row in self.conn.execute("SELECT id, priority FROM jobs")},
+                         {only_added: 0, picked: 1, board_pick: 1})
+        self.conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (only_added,))
+        store._unpick_added(self.conn)
+        self.assertEqual(store.get_job(self.conn, only_added)["priority"], 1)
+
+    def test_the_page_says_added_by_you_and_keeps_your_pick_for_picks(self):
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        tailoring = (server.STATIC / "stages" / "tailoring.js").read_text(encoding="utf-8")
+        self.assertTrue('"Added by you"' in app and "job.added" in app[app.index("const addedPill"):][:200])
+        meta = app[app.index("function cardMeta("):app.index("const sendPlace")]
+        self.assertTrue("addedPill(job)" in meta and "addedPill(job)" in tailoring)
+        # Posted says the day it was added when the posting's own date isn't known, marked as that.
+        prospects = app[app.index('h("td", { class: "col-posted nowrap"') - 2000:app.index('h("td", { class: "col-posted nowrap"') + 200]
+        self.assertTrue("Added ${" in prospects)
+
+    def test_the_queue_and_a_job_say_added_by_you(self):
+        job = self.added(status="shortlisted", fit="good", score=70)
+        line = words._queue_line(pipeline.queue(self.conn, CFG, limit=100)["to_tailor"][0])
+        self.assertIn("added by you", line)
+        self.assertNotIn("your pick", line)
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        self.assertIn("your pick", words._queue_line(pipeline.queue(self.conn, CFG, limit=100)["to_tailor"][0]))
+
+
 class StagePageFiles(unittest.TestCase):
     """Each column of the Pipeline board is also a page of its own, drawn by a script and a stylesheet in static/stages/
     that the served page loads without a line of its own in index.html."""
@@ -1029,6 +1123,17 @@ class Demo(Base):
         self.assertTrue(all(j["next_action_date"] for j in jobs if j["status"] in ("responded", "interviewing", "offer")))
         self.assertTrue(state["briefing"])
         self.assertTrue(any(order["kind"] == "Possible reply" for order in state["orders"]))
+
+    def test_its_interviews_count_on_their_rounds_days(self):
+        # The work search record dates an interview by its round (#528), so the demo's are rounds already held.
+        from pyrite import worksearch
+
+        demo.load(self.conn, CFG)
+        demo.load(self.conn, CFG)  # Loaded again, it keeps one set of rounds, not two.
+        found = worksearch.view(self.conn, CFG)
+        interviewed = [item for week in found["weeks"] for item in week["activities"] if item["kind"] == "interview"]
+        self.assertEqual(sorted(item["employer"] for item in interviewed), ["Contoso Machines", "Wonka Industries", "Wonka Industries"])
+        self.assertEqual(found["undated"], [])
 
     def test_blocked_draft_shows_the_real_checker_verdict(self):
         demo.load(self.conn, CFG)

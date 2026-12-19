@@ -10,7 +10,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import blocked, checks, dealbreakers, discover, score, signals, store
+from assay import seal
+
+from . import blocked, checks, dealbreakers, discover, handedit, score, signals, store
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -41,12 +43,9 @@ def file_prefix(cfg: dict[str, Any]) -> str:
     return "_".join(re.findall(r"[^\W_]+", cfg["candidate"]["name"])) or "Candidate"
 
 
-def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
-    """What a run should work on, best first: the postings to judge and the drafts to write. With `stretch`, the drafts
-    take in the stretch fits you haven't picked too, as Tailor these now does."""
-    run_cfg = cfg["run"]
+def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
+    """A job row as a run ranks it: its priority, deadline, signals and dealbreakers, as of today and the last pan."""
     today = date.today()
-    last = discover.last_full_sweep(conn)
     swept_at = last["started_at"] if last else None
     context = signals.context(conn, cfg, today)
 
@@ -56,18 +55,45 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
         job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
         return job
+    return ranked
 
-    # Your own picks first, then any whose deadline leaves just enough time to tailor, then the best of the rest.
-    # One whose firm deadline has passed waits for the sweep to pass on it, and one paying too little for the role to
-    # bother with, or with one of your dealbreakers, isn't judged, unless you picked it. Never a job you've sent,
-    # whatever its status says: a run would rewrite the folder that's the record of it.
-    current = lambda job: job["priority"] or not job["deadline_expired"]
-    worth = lambda job: current(job) and (job["priority"] or not job["pay_too_low"]) and not dealbreakers.holds(job)
+
+def _yours(job: dict[str, Any]) -> bool:
+    """Whether you picked a job, or added its posting yourself: either way the boards' filters, its score, pay and
+    deadline, don't hold it back. Only a pick goes ahead of your dealbreakers and Claude's stretch (#539)."""
+    return bool(job["priority"] or job.get("added"))
+
+
+def _current(job: dict[str, Any]) -> bool:
+    """Not past a firm deadline, which the sweep passes on, unless you picked it or added it."""
+    return bool(_yours(job) or not job["deadline_expired"])
+
+
+def worth_judging(job: dict[str, Any]) -> bool:
+    """Whether a run would judge this prospect, ranked as queue() ranks it: one whose firm deadline has passed waits for
+    the sweep to pass on it, and one paying too little for the role to bother with, or with one of your dealbreakers,
+    isn't judged, unless you picked it, or added it for pay. To do counts the same ones as waiting to be judged (#527)."""
+    return (job["status"] == "new" and not job["applied_at"] and _current(job)
+            and bool(_yours(job) or not job["pay_too_low"]) and not dealbreakers.holds(job))
+
+
+def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
+    """What a run should work on, best first: the postings to judge and the drafts to write. With `stretch`, the drafts
+    take in the stretch fits you haven't picked too, as Tailor these now does."""
+    run_cfg = cfg["run"]
+    last = discover.last_full_sweep(conn)
+    ranked = _ranker(conn, cfg, last)
+
+    # Your own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then the best of the rest, of
+    # those worth_judging() keeps. Never a job you've sent, whatever its status says: a run would rewrite the folder
+    # that's the record of it.
     prospects = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL")))
-    triage = sorted(filter(worth, prospects), key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
-    held = [job["id"] for job in prospects if current(job) and dealbreakers.holds(job)]
-    waiting = map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL"))
-    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch)
+    triage = sorted(filter(worth_judging, prospects),
+                    key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
+    held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
+    waiting = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL")))
+    edited = edited_by_hand(conn, waiting)
+    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch, edited=edited)
     # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.
     failing = [{key: row[key] for key in ("company", "source_key", "last_error")}
                for row in discover.watched_status(conn, cfg) if row["last_error"]]
@@ -75,22 +101,30 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
     # What your dealbreakers keep from this run: prospects it won't judge, and drafts it won't write.
     held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
     return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage,
-            "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
+            "edited": sorted(edited), "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
+
+
+def edited_by_hand(conn, jobs) -> set[int]:
+    """The blocked drafts among these that still hold an edit you made on the dashboard (handedit), which no run writes
+    over: Pyrite advises and you act, so the edit is yours to finish, or to give up with Refresh resume, which asks."""
+    return {job["id"] for job in jobs if job["status"] == "needs_fix" and handedit.edited(conn, job)}
 
 
 # The fits a run writes first. Anything else, a stretch or no verdict yet, comes after them.
 TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
 
 
-def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool = False) -> tuple[list[dict[str, Any]], dict[int, str]]:
+def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool = False,
+                edited: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
-    own picks first, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
+    own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
     best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
-    `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
+    `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
+    that still holds an edit you made by hand, which a run would write over (#569); "expired", a firm deadline that has passed,
     which waits for the sweep to pass on it; "build", a draft whose documents couldn't be built, which no rewrite fixes
     (#406), until you ask for it again after that failure (#428); "dealbreaker", one of yours under [dealbreakers];
     "score", under `tailor_min_score`; or "stretch", a stretch fit, which the daily run writes only once you pick it. A
-    job you picked is never left out for any of the last four.
+    job you picked is never left out for any of the last four, and one you added isn't for its deadline or score (#539).
     The daily run takes the first `tailor_per_day`, so every place it counts is one it writes. Tailor these now takes
     them all, and asks for the stretch fits too with `stretch`, in their place by the same order, but never one your
     dealbreakers hold back."""
@@ -98,23 +132,175 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
     fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
     line, left = [], {}
     for job in jobs:
-        if job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
+        if job["id"] in edited:
+            left[job["id"]] = "edited"
+        elif job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
             left[job["id"]] = "stuck"
         elif build_failed(job) and not (job["priority"] and not tries.get(job["id"], 0)):
             # Picking a job doesn't exempt it: asking for it again after the failure does, which leaves no try since.
             left[job["id"]] = "build"
-        elif not job["priority"] and job["deadline_expired"]:
+        elif not _yours(job) and job["deadline_expired"]:
             left[job["id"]] = "expired"
         elif dealbreakers.holds(job):
             left[job["id"]] = "dealbreaker"
-        elif not job["priority"] and job["score"] < run_cfg["tailor_min_score"]:
+        elif not _yours(job) and job["score"] < run_cfg["tailor_min_score"]:
             left[job["id"]] = "score"
         elif not job["priority"] and job["fit"] == "stretch" and not stretch:
             left[job["id"]] = "stretch"
         else:
             line.append(job)
-    line.sort(key=lambda j: (-j["priority"], not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
+    line.sort(key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
     return line, left
+
+
+# The fits a draft ready to send goes by, best first. One with no verdict, such as a draft tailored before any run
+# judged its posting, comes after them all.
+SEND_FIT_ORDER = {"strong": 0, "good": 1, "stretch": 2}
+
+
+def send_order(jobs) -> list[dict[str, Any]]:
+    """Drafts ready to send, in the order to send them, from jobs ranked as queue() ranks them (#526). Those closing
+    within `decide_days`, or whose floor date has just gone by, come first, the one closing soonest first among them, so
+    a deadline is never lost behind a better fit. Then strong fits before good before stretch, and the best priority
+    first within each. The field report's "send first" is the first of these, and To do, the Ready to send column and
+    its page list them in this order, so all of them name the same draft. The callers pass the drafts in different
+    orders, so a tie goes to the higher score, then to the draft waiting longer, then to the older row: never to the
+    order they came in."""
+    def key(job: dict[str, Any]) -> tuple[bool, int, int, float, float, str, int]:
+        soon = bool(job.get("decide_soon"))
+        days = max(job.get("days_to_deadline") or 0, 0) if soon else 0
+        return (not soon, days, SEND_FIT_ORDER.get(job.get("fit") or "", len(SEND_FIT_ORDER)), -(job.get("rank") or 0),
+                -(job.get("score") or 0), job.get("first_seen") or "", job.get("id") or 0)
+    return sorted(jobs, key=key)
+
+
+# A priority reason ends in the points it gave, such as "Preferred city Sunnydale +10" or "Reposted 1, re-dated 0 -15".
+_POINTS = re.compile(r"([+-]\d+)$")
+
+
+def _signed(job: dict[str, Any], sign: str) -> list[str]:
+    """The job's priority reasons that gave points of this sign, "+" or "-"."""
+    return [reason for reason in job.get("freshness_reasons") or [] if (points := _POINTS.search(reason)) and points[1][0] == sign]
+
+
+def _joined(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def _closes(job: dict[str, Any]) -> str:
+    """When a draft inside decide_days closes, as the reason it goes ahead: "today", "tomorrow" or "in 3 days". A floor
+    date, such as a priority date, has its date rather than closing, and one gone by may close any day."""
+    days = job.get("days_to_deadline") or 0
+    if days < 0:
+        return "is past its date, so may close any day"
+    when = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
+    return f"closes {when}" if job.get("deadline_firm", True) else f"has its date {when}"
+
+
+def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str:
+    """What put `ahead` before `behind` in send_order(), the key that decided it, in the words of the draft it's said on:
+    the first in line (`first`), against the one after it, or any other, against the one just before it."""
+    def name(job: dict[str, Any]) -> str:
+        # Two drafts at one employer are told apart by title.
+        same = ahead.get("company") == behind.get("company")
+        return f"{job.get('title')} at {job.get('company')}" if same else str(job.get("company"))
+    other = behind if first else ahead
+    lead = f"Ahead of {name(other)}" if first else f"After {name(other)}"
+    # Who's who, as the draft it's said on sees it.
+    own, theirs = ("this one", name(behind)) if first else (name(ahead), "this one")
+    soon_a, soon_b = bool(ahead.get("decide_soon")), bool(behind.get("decide_soon"))
+    if soon_a and (not soon_b or max(ahead.get("days_to_deadline") or 0, 0) < max(behind.get("days_to_deadline") or 0, 0)):
+        closes = _closes(ahead)
+        if soon_b:
+            closes = closes.replace("closes ", "closes sooner, ", 1)
+        return f"{lead}: this one {closes}." if first else f"{lead}, which {closes}."
+    fit_a, fit_b = ahead.get("fit") or "", behind.get("fit") or ""
+    # By the order's own key: a skip and no verdict at all go last alike, so neither decides between them.
+    last = len(SEND_FIT_ORDER)
+    if SEND_FIT_ORDER.get(fit_a, last) != SEND_FIT_ORDER.get(fit_b, last):
+        where = (f"{theirs} has no fit yet" if not fit_b else f"Claude said skip {theirs}" if fit_b == "skip"
+                 else f"{theirs} is a stretch" if fit_b == "stretch" else f"{theirs} is {fit_b}")
+        return f"{lead}: a {fit_a} fit, where {where}."
+    fits = (f"both {fit_a} fits" if fit_a == fit_b and fit_a in SEND_FIT_ORDER else "both skips" if fit_a == fit_b == "skip"
+            else "neither has a fit yet" if fit_a == fit_b else "neither a strong, good or stretch fit")
+    rank_a, rank_b = ahead.get("rank") or 0, behind.get("rank") or 0
+    if rank_a != rank_b:
+        # "Its" is always the one named: no possessive of a name, which reads badly after one ending in s.
+        said = (f"{lead}: {fits}, and a priority of {rank_a} to its {rank_b}." if first
+                else f"{lead}: {fits}, and its priority is {rank_a} to this one's {rank_b}.")
+        score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
+        if score_a >= score_b:
+            return said
+        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them. Said on the draft
+        # behind, the one ahead is the sentence's subject, so its own points need no "at" (#561).
+        here, there = ("here", f"at {name(behind)}") if first else ("", "here")
+        # Only the points they don't share: one both drafts have decides nothing between them.
+        points = ([f"{reason} {here}".rstrip() for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
+                  + [f"{reason} {there}" for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
+        if first:
+            decides = f"what decides it is {_joined(points)}" if points else "its priority points decide it"
+            return f"{said} This one's Score is lower, {score_a} to {score_b}, and {decides}."
+        # Named, not "Its", which read as this job's own Score (#561), and never made possessive.
+        puts = f"{_joined(points)} {'puts' if len(points) == 1 else 'put'}" if points else "its priority points put"
+        return f"{said} {name(ahead)} has the lower Score, {score_a} to this one's {score_b}, but {puts} it ahead."
+    score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
+    if score_a != score_b:
+        return f"{lead}: same fit and priority, and {own} has a higher Score, {score_a} to {score_b}."
+    # Then the one waiting longer, then the older row, as send_order() breaks a tie.
+    waited = "has waited longer" if (ahead.get("first_seen") or "") != (behind.get("first_seen") or "") else "was added first"
+    return f"{lead}: same fit, priority and Score, and {own} {waited}."
+
+
+def send_reasons(ordered: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each draft in send_order() with `send_why`, what decided its place (#548): the first against the second, every
+    other one against the one just before it. Empty for a draft alone, which has no place to explain. Send goes by fit,
+    then Priority, which is the Score plus points for a fresh posting and your preferred places and industries, so a
+    Score 70 draft can go before a Score 75 one: the reason then names the points that put it there. It explains the
+    order and never changes it."""
+    for at, job in enumerate(ordered):
+        if len(ordered) < 2:
+            job["send_why"] = ""
+        else:
+            job["send_why"] = _send_why(job, ordered[1], True) if at == 0 else _send_why(ordered[at - 1], job, False)
+    return ordered
+
+
+def fit_disagreement(job: dict[str, Any], run_cfg: dict[str, Any]) -> str:
+    """One line when Score and Fit fall far apart (#554), naming Claude's reason; empty when they don't. Score measures
+    the posting against what you asked for in search.toml, Fit is Claude's read of your record against the posting, so
+    neither overrides the other and this changes neither. A high Score is in the upper half of the scores a draft is
+    written for, from `tailor_min_score` to 100, and a low one is under `tailor_min_score`. A high Score with a stretch
+    or a skip disagrees, and so does a low Score with a strong fit."""
+    fit, score = job.get("fit"), job.get("score") or 0
+    floor = run_cfg.get("tailor_min_score") or 0
+    reason = (job.get("fit_reason") or "").strip().rstrip(".")
+    because = f": {reason}." if reason else "."
+    if score >= (floor + 100) / 2 and fit in ("stretch", "skip"):
+        claude = "Claude calls it a stretch" if fit == "stretch" else "Claude says skip it"
+        return f"Scores high on what you asked for ({score}), but {claude}{because}"
+    if score < floor and fit == "strong":
+        return f"Scores low on what you asked for ({score}, under the {floor} a draft is written for), but Claude calls it a strong fit{because}"
+    return ""
+
+
+def changed_since_check(job: dict[str, Any], cfg: dict[str, Any], root: Path) -> list[str]:
+    """Files that changed after the assay passed a draft you haven't sent, so the pass no longer covers them. The fact
+    bank and the [guard] rules count too: a pass against a fact since taken back says nothing now. Such a draft is one
+    to check again, not one to send."""
+    result = job["check_result"] or {}
+    checked = result.get("checked")
+    if job["status"] != "ready" or not checked or not job["app_folder"]:
+        return []
+    return checks.changed_since(root / job["app_folder"], checked) + checks.sources_changed(cfg, result.get("checked_sources"))
+
+
+def ready_to_send(conn, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every draft that can go now, in send_order(): ready, never sent, its posting still up, and its pass still
+    covering its files. What the run wrote today and what earlier runs left waiting alike."""
+    ranked = _ranker(conn, cfg, discover.last_full_sweep(conn))
+    rows = conn.execute("SELECT * FROM jobs WHERE status = 'ready' AND applied_at IS NULL AND posting_closed_at IS NULL")
+    jobs = [ranked(row) for row in rows]
+    return send_order(job for job in jobs if not changed_since_check(job, cfg, store.ROOT))
 
 
 # A build that failed on a line of the draft itself, as the builder names one: a rewrite can fix that. Also one recorded
@@ -165,8 +351,11 @@ def build_trouble(job) -> str | None:
 BOARD_FIELDS = ("title", "location", "workplace", "comp", "url", "posted_at", "first_posted_at")
 
 
-def apply_triage(conn, job_id: int, fit: str, reason: str) -> None:
-    """Record a verdict on a posting that's still being weighed. Skip passes on it, and anything else shortlists it."""
+def apply_triage(conn, job_id: int, fit: str, reason: str, advice: dict[str, Any] | None = None) -> None:
+    """Record a verdict on a posting that's still being weighed. Skip passes on it, and anything else shortlists it.
+
+    `advice` is what the judging run said of a stretch's gap and the honest material for it (stretch.py). Any other
+    verdict, or one given without it, clears what an earlier verdict left."""
     job = get_job(conn, job_id)
     if job["status"] not in ("new", "shortlisted", "needs_fix", "passed"):
         # A wrong id must not close out a job you've applied to.
@@ -174,7 +363,8 @@ def apply_triage(conn, job_id: int, fit: str, reason: str) -> None:
     if job["applied_at"]:
         # Sent once, it stays sent, whatever its status was set back to since.
         raise ValueError(f"{job_id} {job['company']} - {job['title']} was sent on {store.local_day(job['applied_at']).isoformat()}, so triage left it alone.")
-    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ? WHERE id = ?", (fit, reason, job_id))
+    kept = json.dumps(advice) if advice and fit == "stretch" else ""
+    conn.execute("UPDATE jobs SET fit = ?, fit_reason = ?, fit_advice = ? WHERE id = ?", (fit, reason, kept, job_id))
     if fit == "skip":
         set_status(conn, job_id, "passed", f"Triage: {reason}")
     elif job["status"] == "new":
@@ -267,7 +457,10 @@ def collect_files(folder: Path) -> list[str]:
     return [p.relative_to(store.ROOT).as_posix() for p in wanted]
 
 
-def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False) -> dict[str, Any]:
+def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True) -> dict[str, Any]:
+    """Check a job's draft with the full assay and build it if it passes, recording the verdict. With `count_try` False,
+    a draft already blocked that still fails stays blocked without its failure counting as one of the daily run's tries,
+    as when you confirm one of its lines as honest: that's no attempt at the draft."""
     job = get_job(conn, job_id)
     folder = store.ROOT / job["app_folder"]
 
@@ -313,7 +506,17 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             # Page counts only exist once the PDFs do.
             report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                               job["source_key"], job["source_id"])
-    # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows.
+    _keep_verdict(conn, job_id, job["status"], folder, report, count_try)
+    return report
+
+
+def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str, Any], count_try: bool = True) -> None:
+    """Record a check's verdict on a job that was at `status`, with when it was made, and move the job to match: a pass
+    makes a draft ready, and a draft that was ready and no longer passes isn't. A blocked draft that fails again logs
+    one more failed try (store.fix_attempts), unless `count_try` is False."""
+    # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
+    # every verdict when it was made.
+    report["checked_at"] = store.now()
     conn.execute(
         "UPDATE jobs SET check_result = ?, files = ? WHERE id = ?",
         (json.dumps(report), json.dumps(collect_files(folder)), job_id),
@@ -321,10 +524,71 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
     # The result above is replaced by the next check, so what it blocked is logged where a retry can't overwrite it.
     blocked.record(conn, job_id, report)
     if report["ok"]:
-        if job["status"] in ("new", "shortlisted", "needs_fix"):
+        if status in ("new", "shortlisted", "needs_fix"):
             set_status(conn, job_id, "ready", "Tailored and passed the assay")
-    elif job["status"] in ("new", "shortlisted", "needs_fix", "ready"):
+    elif status == "needs_fix" and not count_try:
+        pass  # Still blocked, for what the new verdict says, with no try used.
+    elif status in ("new", "shortlisted", "needs_fix", "ready"):
         # Ready means the draft on disk passes. One that was ready and no longer passes isn't.
-        set_status(conn, job_id, "needs_fix", "; ".join(report["errors"])[:500])
+        set_status(conn, job_id, "needs_fix", "; ".join(report["errors"])[:store.FINDINGS_KEPT])
     conn.commit()
-    return report
+
+
+def added_only(before: bytes | None, after: bytes | None) -> bool:
+    """Whether `after` is `before` with lines added and none changed or taken out, line endings aside. A file that
+    wasn't there had no lines; one that isn't there now, or isn't UTF-8 text, wasn't only added to."""
+    if after is None:
+        return False
+    try:
+        old = before.decode("utf-8").splitlines() if before is not None else []
+        new = after.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return False
+    # Each old line found in the new text in order, each new line used once: the old text is a subsequence of the new.
+    rest = iter(new)
+    return len(new) > len(old) and all(any(line == other for other in rest) for line in old)
+
+
+def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None) -> dict[str, Any] | None:
+    """After a change to facts.md that only added lines, such as a line you confirmed as honest (#525) or a new fact,
+    check each ready draft again whose pass that change alone took away. None when facts.md wasn't only added to.
+
+    A pass records the hash of the fact bank it was judged against, so any change to facts.md, a confirmation of a line
+    in another draft included, stops it vouching for a draft. Rather than mark every ready draft "Changed since checked"
+    for a confirmation that can't change their verdict, this runs the full assay on each again, against the sources as
+    they are now, and keeps the new verdict: a draft stays ready only by passing it, and one that doesn't goes back to
+    blocked, as Check again would leave it. Nothing is rebuilt, since none of its own files changed.
+
+    Only a draft whose pass was current until this change is checked: one passed against `before`, the fact bank as it
+    was, with nothing else changed since, neither its files, the other sources, the [guard] rules nor the checker. Any
+    other is left marked, as is every ready draft after an edit or a removal in facts.md: those are for you to look at."""
+    path = checks.ROOT / checks.FACTS_FILE
+    try:
+        after = path.read_bytes() if path.exists() else None
+    except OSError:
+        return None
+    if not added_only(before, after):
+        return None
+    was = seal.digest(before) if before is not None else "missing"
+    found: dict[str, Any] = {"checked": 0, "dropped": []}
+    rows = conn.execute("SELECT * FROM jobs WHERE status = 'ready' AND applied_at IS NULL AND app_folder IS NOT NULL").fetchall()
+    for row in rows:
+        result = json.loads(row["check_result"]) if row["check_result"] else {}
+        checked, recorded = result.get("checked"), result.get("checked_sources")
+        if not result.get("ok") or not checked or not recorded or recorded.get(checks.FACTS_FILE) != was:
+            continue
+        folder = store.ROOT / row["app_folder"]
+        if not folder.is_dir() or checks.changed_since(folder, checked) \
+                or checks.sources_changed(cfg, recorded) != [checks.FACTS_FILE]:
+            continue
+        report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
+                                          row["source_key"], row["source_id"])
+        # Only if the job is as it was read: one sent or checked again meanwhile has a verdict of its own.
+        now = conn.execute("SELECT status, check_result FROM jobs WHERE id = ?", (row["id"],)).fetchone()
+        if not now or (now["status"], now["check_result"]) != (row["status"], row["check_result"]):
+            continue
+        found["checked"] += 1
+        if not report["ok"]:
+            found["dropped"].append(row["id"])
+        _keep_verdict(conn, row["id"], row["status"], folder, report)
+    return found

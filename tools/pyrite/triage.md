@@ -43,3 +43,16 @@ Reply with one line of JSON and nothing else:
 ```
 
 `fit` is one of `strong`, `good`, `stretch` or `skip`. Keep the reason to one sentence of at most 40 words: it's shown on a small card, and anything longer is cut off.
+
+For a stretch, the candidate has to decide whether to spend the try and what they could honestly say, so add four more keys:
+
+```json
+{"fit": "stretch", "reason": "One plain sentence on why.", "gap": "The record has no people management, which this role is built around.", "unsupported": ["People management or hiring"], "lead_with": ["Mentored 3 junior firmware engineers", "Firmware lead on 2 drive launches"], "worth": "Worth one try if the team appeals, leading with the mentoring."}
+```
+
+- `gap`: one or two plain sentences on what the posting asks for that `facts.md` doesn't hold. Put the denial before the claim, so the sentence plainly denies it: "The record has no ISO 26262 work, which the posting requires", never "the posting requires ISO 26262 work, which is missing". Pyrite checks it as it checks a draft: a term or a number `facts.md` doesn't hold, a term only the posting uses that the sentence doesn't deny, anything a line under "Unsupported" names that the sentence doesn't deny, a name under "Do not use" or a link, and it isn't shown. A clause that only says what the posting asks for, as "it asks you to manage a team", may use the posting's words.
+- `unsupported`: each line under "Unsupported" in `facts.md` that the gap touches, copied word for word. An empty list if none does.
+- `lead_with`: up to three whole fact lines of `facts.md`, bullets under a heading that say what the candidate did, not a role with its dates, copied word for word without the leading "- ", closest to the gap: the honest material to lead with. Never a line under "Do not use", "Unsupported" or "Confirmed lines", and never reworded or shortened: Pyrite shows only lines it finds in `facts.md` exactly as written.
+- `worth`: one sentence on whether it's worth the try, and why. It's checked as `gap` is.
+
+Leave the four out for any other fit.

@@ -65,7 +65,9 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _model("work_search.model", "Work search rules", "Looks up your state's unemployment work search rule, from the Work search tab.",
                      outlook.DEFAULT_MODEL),
           )},
-     )},
+     ),
+     "notes": ("Each Claude button says what its run sends before it starts. Help's page docs/privacy.md lists it all: "
+               "what every Claude run sends to Anthropic, and what each other feature sends where.",)},
     {"id": "mail", "label": "Mail", "status": "mail",
      "intro": "Pyrite reads the sender, subject and date of recent mail to spot replies to your applications. "
               "It never sends, moves or deletes anything.",
@@ -101,9 +103,23 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "When a posting asks years of a skill Pyrite doesn't know the age of, Claude looks it up on the web, "
                      "keeping only a dated answer with a source. `pyrite skills` lists what's known.", default=False),
           )},
+         {"title": "Limits on Claude calls",
+          "hint": "Off unless you set them. A run stops between calls, never halfway through checking a draft, and its "
+                  "field report says it stopped and what waits for the next run. They hold the daily run, Run Claude now "
+                  "and Tailor these now, scheduled or not. Refresh resume and the other one-job buttons ask you each time, "
+                  "so these don't hold them.",
+          "fields": (
+              _field("run.max_calls", "number", "Stop a run after this many Claude calls",
+                     "In one run. 0 is no limit.", default=0, unset="Off: no limit", min=0, max=2000),
+              _field("run.max_calls_week", "number", "Skip runs once the last 7 days made this many",
+                     "Every Claude call Pyrite started counts, as Settings › Claude's usage does. A run that reaches it "
+                     "stops there, and the next is skipped until older calls fall out of the 7 days. 0 is no limit.",
+                     default=0, unset="Off: no limit", min=0, max=20000),
+          )},
      )},
     {"id": "dashboard", "label": "Dashboard", "status": None,
-     "intro": "What the to-do list reminds you of, and whether Pyrite looks for a newer copy of itself and installs it.",
+     "intro": "What the to-do list reminds you of, whether single letters are keys, and whether Pyrite looks for a "
+              "newer copy of itself and installs it.",
      "panels": (
          {"title": "Reminders", "hint": "",
           "fields": (
@@ -135,6 +151,14 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "or the disk is nearly full. Once when it starts and once when it's fixed. It names only the part "
                      "of Pyrite, so it's on unless you turn it off.", default=True),
           )},
+         {"title": "Keys", "hint": "",
+          "fields": (
+              _field("dashboard.letter_keys", "switch", "Single-letter keys",
+                     "J and K to move through a list, T and P to tailor or pass in a job's panel, / to search and ? for "
+                     "the list of keys. A screen reader uses letters to move around the page, and one passed through "
+                     "by mistake can pass a job, so turn these off if you use one. Ctrl+K, the arrow keys and Esc stay.",
+                     default=True),
+          )},
          {"title": "Updates", "hint": "",
           "fields": (
               _field("dashboard.check_updates", "switch", "Ask GitHub for a newer Pyrite",
@@ -146,6 +170,18 @@ SECTIONS: tuple[dict[str, Any], ...] = (
      ),
      "notes": ("The port, and the extra names the dashboard answers to, can only be changed under [dashboard] in "
                "profile/search.toml.",)},
+    {"id": "work_search", "label": "Work search", "status": None,
+     "intro": "Most states pay unemployment benefits only to people who look for work each week and keep a record of it. "
+              "The Work search tab keeps that record and counts each week against your state's rule.",
+     "panels": (
+         {"title": "Unemployment benefits", "hint": "",
+          "fields": (
+              _field("work_search.claiming", "switch", "I'm claiming unemployment benefits",
+                     "Shows the Work search tab, its count in the rail and a to-do item when a week runs short. Off, "
+                     "they're hidden and nothing you logged is deleted.", default=True),
+          )},
+     ),
+     "notes": ("docs/work-search.md covers the record, the rule and what counts by itself.",)},
     {"id": "relocation", "label": "Relocation", "status": None,
      "intro": "What a job somewhere else would pay after taxes and local prices, against what you earn now where you "
               "live. It shows on the panel of any job outside your area that names its place.",

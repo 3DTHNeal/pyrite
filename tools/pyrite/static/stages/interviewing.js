@@ -141,7 +141,7 @@ function interviewingMeta(job, when) {
 function interviewingPills(job, detail, when) {
   const pills = [];
   if (when === "past") pills.push(pill("bad", "Act now", "Its date has passed. Log what came of it: the next step, or the outcome."));
-  if (when === "today") pills.push(pill("bad", "Act now", "It's today, so To do lists it under Act now."));
+  if (when === "today") pills.push(pill("bad", "Act now", "It's today. To do lists it under Act now, or under How it went once a round on it is over."));
   if (job.possible_reply) pills.push(pill("warn", "Possible reply", `${replyDetailShown(job.possible_reply.detail)} Open the job to read it.`));
   if (job.scam_alert) pills.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
   pills.push(interviewingBriefPill(job, detail));
@@ -211,7 +211,9 @@ function interviewingToHand(ctx, job, detail) {
 function interviewingBrief(ctx, job, detail) {
   const run = job.prep;
   if (run && run.state === "running") {
-    return interviewingBlock("Prep brief", h("p", {}, `Claude is writing it, started ${ago(run.at)}. It takes a few minutes, and it shows here once it passes the assay.`));
+    // Focus waits here while it's written, where Write the brief was, and then moves to Read the brief (r4 QA 1).
+    return interviewingBlock("Prep brief", h("p", { class: "interviewing-writing", "data-writing": String(job.id), tabindex: "-1" },
+      `Claude is writing it, started ${ago(run.at)}. It takes a few minutes, and it shows here once it passes the assay.`));
   }
   if (!detail) return interviewingBlock("Prep brief", h("p", { class: "muted" }, "Loading…"));
   const failed = run && run.state === "failed"
@@ -247,8 +249,9 @@ function interviewingPrepButton(job, again) {
   const keeps = again ? " The brief you have now stays unless the new one passes." : "";
   const button = stageAct(job, again ? "Write it again" : "Write the brief", { action: "interview_prep" }, {
     cls: again ? "btn" : "btn primary",
-    ask: `Have Claude write an interview prep brief for ${job.company} from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${keeps}`,
+    ask: `Have Claude write an interview prep brief for ${job.company} from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${keeps}${spendSaid("prep")}${sendsSaid("prep")}`,
     done: `Claude is writing the brief for ${job.company}. It shows here when it's done.`,
+    focus: `.interviewing-writing[data-writing="${job.id}"]`,
     title: why,
   });
   if (why) button.disabled = true;

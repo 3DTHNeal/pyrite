@@ -1,7 +1,7 @@
 """Interview me: lines Claude drafted from your answers about one role, kept by you one at a time."""
 from typing import Any
 
-from .. import factsuggest
+from .. import factsuggest, profile
 from ..steps import Draft, _fact_notes, drafter, view_part
 
 
@@ -16,4 +16,5 @@ def _keep_interview(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str,
 @view_part("interview")
 def _interview_view(texts: dict[str, str], cfg: dict[str, Any]) -> dict[str, Any]:
     """The questions, and the roles in the Timeline to ask them about."""
-    return {"interview": {"questions": list(factsuggest.QUESTIONS), "about": factsuggest.roles(texts["facts"])}}
+    about = factsuggest.roles(texts["facts"], profile.known_titles(cfg))
+    return {"interview": {"questions": list(factsuggest.QUESTIONS), "about": about}}

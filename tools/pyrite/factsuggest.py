@@ -133,9 +133,10 @@ def vet(answer: str, source: str, facts: str) -> dict[str, Any]:
     return {"suggestions": kept, "dropped": dropped}
 
 
-def roles(facts: str) -> list[str]:
-    """Each role in the Timeline as "Title at Employer", most recent first as the Timeline lists them."""
-    employers = factsdoc.Doc(facts).timeline()[0]
+def roles(facts: str, titles: tuple[str, ...] = ()) -> list[str]:
+    """Each role in the Timeline as "Title at Employer", most recent first as the Timeline lists them. `titles`, the
+    master resume's, keep a title with a comma whole: "Postdoctoral Researcher, Robot Perception Lab" (#567)."""
+    employers = factsdoc.Doc(facts).timeline(titles)[0]
     found = [f"{role.title} at {employer.name}" for employer in employers for role in employer.roles if role.title]
     return list(dict.fromkeys(found))
 

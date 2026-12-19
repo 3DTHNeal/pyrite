@@ -18,14 +18,15 @@ Adding a line lets drafts say more, so the dashboard asks for a code first, as a
 import re
 import unicodedata
 
-from assay.factbank import EXCLUDED_SECTION, HEADING, split_sections, uncommented
+from assay.factbank import COMMENT, EXCLUDED_SECTION, HEADING, split_sections, uncommented
 from assay.text import disguises
 
 TITLE = "Confirmed lines"
 # The section, at any heading level, as the assay finds "Do not use": its heading starts with these words.
 SECTION = re.compile(r"\W*confirmed[- ]lines?\b", re.I)
 EXPLAIN = ("<!-- Lines of drafts you confirmed as honest on the dashboard, when the fact check blocked them for a title "
-           "or a role. Each lets through only a draft line that reads exactly the same, past the title and role checks, and "
+           "or a role. Each lets through only a draft line that reads exactly the same, where the note after it says it "
+           "sat, past the title and role checks, and "
            "approves nothing else: not its titles, words or numbers anywhere else. Take a line off to block it again. -->")
 # A resume line is a sentence or two. One this long was pasted, and is too long to read through before confirming it.
 MAX_LINE = 600
@@ -152,6 +153,83 @@ def title_only(line: str) -> bool:
                                     for words, named, part in others)
 
 
+# Where a line sat when you confirmed it (#433), written after it as a note, which no check reads as a source:
+# "- Firmware lead on 3 robot launches <!-- where: resume, Experience › Northbridge Robotics › Firmware Engineering
+# Manager -->". The same words are a different claim under another role, or in the summary, so a confirmation with a
+# place covers its line only there. One without, confirmed before places were kept or written in by hand, covers it
+# anywhere, as it always did.
+WHERE = re.compile(r"[ \t]*<!--[ \t]*where:[ \t]*(?P<where>[^\n]*?)[ \t]*-->[ \t]*$")
+# Between a place and a line in the keys a confirmation with a place is compared by. Neither can hold it: key() refuses
+# a line with a control character, and placed() makes a place single-spaced words.
+PLACED = "\x1f"
+DOCUMENTS = {"resume": "resume", "letter": "cover letter", "answer": "an answer"}
+HEADING_LEVELS = (2, 3, 4)  # A section, then an employer, then a role, as the master resume heads them.
+MAX_WHERE = 300
+
+
+def _heading_name(title: str) -> str:
+    """A heading as a place names it: its first part, before any "|" of place or dates, without bold, single-spaced."""
+    return " ".join(BOLD.sub(r"\1", title.split("|")[0]).replace("*", " ").split())
+
+
+def places(text: str, kind: str) -> list[str]:
+    """For each row of a document, where it sits: the document, and for a resume the section, employer and role
+    headings above it, as "resume, Experience › Northbridge Robotics › Firmware Engineering Manager". A letter's or
+    an answer's every row is the document alone, since neither has headings that say whose a line is."""
+    document = DOCUMENTS.get(kind, kind)
+    rows = text.split("\n")
+    if kind != "resume":
+        return [document] * len(rows)
+    found, above = [], {level: "" for level in HEADING_LEVELS}
+    for row in rows:
+        heading = HEADING.match(row)
+        if heading and len(heading.group(1)) in HEADING_LEVELS:
+            level = len(heading.group(1))
+            above.update({deeper: "" for deeper in HEADING_LEVELS if deeper > level})
+            above[level] = _heading_name(heading.group(2))
+        names = [above[level] for level in HEADING_LEVELS if above[level]]
+        found.append(f"{document}, {' › '.join(names)}" if names else document)
+    return found
+
+
+def _where(place: str) -> str:
+    """A place as it's written into the fact bank: one line of plain words that can't close or open a note."""
+    words = re.sub(r"<!--|-->|[<>]", " ", "".join(ch for ch in place if not _hidden(ch) or ch == "\t"))
+    return " ".join(words.split())[:MAX_WHERE].strip()
+
+
+def placed(place: str, line_key: str) -> str:
+    """The key a confirmation with a place is compared by: the place, in any case and spacing, and the line's key."""
+    return f"{' '.join(_where(place).lower().split())}{PLACED}{line_key}"
+
+
+def covers(confirmed: frozenset[str] | set[str], line_key: str, place: str) -> bool:
+    """Whether a line, by its key, standing at `place`, is one you confirmed: there, or with no place, anywhere."""
+    return bool(line_key) and (line_key in confirmed or placed(place, line_key) in confirmed)
+
+
+def lines(confirmed: frozenset[str] | set[str]) -> set[str]:
+    """The lines a set of confirmations covers somewhere, by their keys, whatever their places."""
+    return {found.rpartition(PLACED)[2] for found in confirmed}
+
+
+def entries(text: str) -> list[tuple[str, str | None]]:
+    """Each line a fact bank lists under "Confirmed lines", as written, with where it was confirmed, or None for one
+    with no place. A note of any other kind, as anywhere in the file, says nothing."""
+    kept = COMMENT.sub(lambda note: note.group(0) if WHERE.fullmatch(" " + note.group(0)) else "", text)
+    outside = split_sections(kept, EXCLUDED_SECTION)[0]
+    inside = split_sections(outside, SECTION)[1]
+    found: list[tuple[str, str | None]] = []
+    for row in inside.splitlines():
+        if HEADING.match(row):
+            continue
+        where = WHERE.search(row)
+        line = BULLET.sub("", (row[:where.start()] if where else row).strip(), count=1)
+        if line:
+            found.append((line, where.group("where") if where else None))
+    return found
+
+
 def listed(text: str) -> list[str]:
     """The lines a fact bank lists under "Confirmed lines", as written, without bullets, headings or comments. One
     inside "Do not use" or "Unsupported" is theirs, not a confirmation."""
@@ -162,9 +240,15 @@ def listed(text: str) -> list[str]:
 
 
 def keys(text: str) -> frozenset[str]:
-    """The confirmed lines of a fact bank's text, as they're compared. A bare title confirms nothing, even written in by
+    """The confirmed lines of a fact bank's text, as they're compared: a line confirmed with a place by placed(), and
+    one with none by its key alone, which covers it anywhere (#433). A bare title confirms nothing, even written in by
     hand (title_only)."""
-    return frozenset(found for found in (key(line) for line in listed(text)) if found and not title_only(found))
+    found = set()
+    for line, where in entries(text):
+        line_key = key(line)
+        if line_key and not title_only(line_key):
+            found.add(placed(where, line_key) if where else line_key)
+    return frozenset(found)
 
 
 def stored(line: str) -> str:
@@ -194,16 +278,20 @@ def refusal(line: str) -> str | None:
     return None
 
 
-def add(text: str, line: str) -> str:
-    """The fact bank with `line` added under "Confirmed lines", in the file's own line endings. The section is made
-    if there isn't one, before "Do not use" and "Unsupported" so it can't land inside either. ValueError if the line
-    can't be confirmed, or the fact bank wouldn't read it back as confirmed and as nothing else."""
+def add(text: str, line: str, where: str | None = None) -> str:
+    """The fact bank with `line` added under "Confirmed lines", in the file's own line endings, with `where` it sits,
+    as places() names it, so it covers the line only there (#433). The section is made if there isn't one, before "Do
+    not use" and "Unsupported" so it can't land inside either. ValueError if the line can't be confirmed, or the fact
+    bank wouldn't read it back as confirmed and as nothing else."""
     problem = refusal(line)
     if problem:
         raise ValueError(problem)
     entry = stored(line)
-    if key(entry) in keys(text):
+    place = _where(where or "")
+    held = keys(text)
+    if key(entry) in held or (place and placed(place, key(entry)) in held):
         raise ValueError("That line is confirmed already. Check again to run the fact check with it.")
+    written = f"{entry} <!-- where: {place} -->" if place else entry
     eol = "\r\n" if "\r\n" in text else "\n"
     rows = text.splitlines(keepends=True)
     found = _section(rows)
@@ -212,22 +300,22 @@ def add(text: str, line: str) -> str:
         at = end
         while at > start + 1 and not rows[at - 1].strip():
             at -= 1
-        block = [f"- {entry}{eol}"]
+        block = [f"- {written}{eol}"]
     else:
         excluded = _first_excluded(rows)
         if excluded is not None:
             at, level = excluded
-            block = [f"{'#' * level} {TITLE}{eol}", f"{EXPLAIN}{eol}", f"- {entry}{eol}", eol]
+            block = [f"{'#' * level} {TITLE}{eol}", f"{EXPLAIN}{eol}", f"- {written}{eol}", eol]
         else:
             at = len(rows)
-            block = [f"## {TITLE}{eol}", f"{EXPLAIN}{eol}", f"- {entry}{eol}"]
+            block = [f"## {TITLE}{eol}", f"{EXPLAIN}{eol}", f"- {written}{eol}"]
             if rows and rows[-1].strip():
                 block.insert(0, eol)
     if at > 0 and not rows[at - 1].endswith(("\n", "\r")):
         rows[at - 1] += eol
     updated = "".join(rows[:at] + block + rows[at:])
     # Read back as the checks will read it: the line confirmed, and every other line where it was.
-    if key(entry) not in keys(updated) or len(listed(updated)) != len(listed(text)) + 1 \
+    if (placed(place, key(entry)) if place else key(entry)) not in keys(updated) or len(listed(updated)) != len(listed(text)) + 1 \
             or split_sections(uncommented(updated), EXCLUDED_SECTION)[1] != split_sections(uncommented(text), EXCLUDED_SECTION)[1]:
         raise ValueError("The fact bank wouldn't read that line back as confirmed, so nothing was changed. Add it under "
                          f"“{TITLE}” in profile/facts.md yourself.")

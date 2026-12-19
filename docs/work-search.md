@@ -8,6 +8,12 @@ Most states pay unemployment benefits only to people who look for work each week
 
 Pyrite never files anything with the state and never certifies a week for you. You still claim each week with the state yourself, and the state's own pages decide what counts.
 
+## Turning it on and off
+
+Work search is for people claiming benefits, so a new workspace starts with it off: no **Work search** in the rail, no count of the week and nothing about it on the to-do list. **Settings › Work search**, **I'm claiming unemployment benefits**, turns it on, which is `claiming = true` under `[work_search]` in `search.toml`, and off again. Off, nothing you logged is deleted: switch it back on and the record is as you left it. **Go to** still finds the tab while it's off, and the tab says where to turn it on. Saving the first day of a claim or a number a week, as `pyrite worksearch rules --use` does, turns it on too, and `pyrite worksearch` still lists the record, saying it's off.
+
+A workspace made before there was a switch has no `claiming` line, and keeps Work search on, since it may hold a claim's record. Turn it off in Settings if you aren't claiming.
+
 ## The rule
 
 The rule is `[work_search]` in `search.toml`, which the tab's **Your state's rule** panel sets:
@@ -18,13 +24,14 @@ per_week = 3                  # activities each week
 employer_contacts = 1         # how many of those must be contacts with employers
 other_activities = 0          # how many must be something else, such as a workshop or a skills test
 week_starts = "sunday"        # the day the state's benefit week starts
+claiming = true               # whether you're claiming: false hides the tab
 claim_start = "2026-11-01"    # the first day of your claim
 state = "Wisconsin"           # read from home under [location] when left out
 ```
 
 Most states that split the week ask only for some contacts with employers, and the rest can be anything, more contacts included. Set `other_activities` only when yours asks for a few that aren't: a week with every activity an application then falls short of it. `employer_contacts` and `other_activities` together can't be more than `per_week`.
 
-Weeks are counted from the week `claim_start` falls in, and activities before that day don't count. Without it, the tab shows the last eight weeks and their counts, but calls none met or short and puts nothing on the to-do list, since those may be weeks you weren't claiming. Without `per_week`, the same. A new workspace starts with neither set, and the example's numbers are made up.
+Weeks are counted from the week `claim_start` falls in, and activities before that day don't count. Without it, the tab shows the last eight weeks and their counts, but calls none met or short, says nothing of how many more a week needs or of its last day, puts nothing in the rail and nothing on the to-do list, since those may be weeks you weren't claiming. Without `per_week`, the same. A new workspace starts with neither set, and the example's numbers are made up.
 
 The state is the one you set, or else the state of home under `[location]` ([Miles from home](prospects.md#miles-from-home)), or else the state under `[market]`.
 
@@ -40,9 +47,11 @@ Pyrite counts these from what it already has, so you don't log them twice:
 
 - **An application**: a job you marked **I applied**, on the day you applied, with its posting's link as where you applied. One you added yourself has no way of applying recorded, so fill that in on the state's form.
 - **A contact with an employer**: each note you logged with **Reached out**, on the day it names, and to whoever you wrote it to.
-- **An interview**: the day a job moved to **Interviewing**.
+- **An interview**: each round you added on a job, on the round's day, once it has come: a round with a time later today counts once that time has come. A round still to come isn't counted, so a week is never credited with an interview that hasn't happened. Rounds at one employer on the same day are one interview, even for two of its jobs, and a **Take-home** round counts as a skills test, not an interview. A round dated after the job closed, such as one you withdrew before, never happened, so it isn't counted.
 
-Each shows the job it came from, and opens it. To change one, change the job: moving a job back from **Interviewing**, as when the button was clicked by mistake, takes its interview off the record, and the key numbers stop counting it too. For what the job can't undo, such as an application marked sent by mistake, **Take off** beside it takes it off the record and leaves the job as it is. **Undo** puts it back, and the job's timeline says both. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off.
+Moving a job to **Interviewing** doesn't count as an interview by itself: the day you pressed the button isn't the day you interviewed. A job there with no round is listed at the top of the tab, so you can open it and add the round with its day. Until you do, it isn't counted. Logging the interview here does as well.
+
+Each shows the job it came from, and opens it. To change one, change the job: taking a round off takes its interview off the record. For what the job can't undo, such as an application marked sent by mistake, **Take off** beside it takes it off the record and leaves the job as it is. **Undo** puts it back, and the job's timeline says both. Logging an application Pyrite already counts, at the same employer on the same day, says so, so you can take the copy off. Logging an interview or skills test Pyrite counted from a round, at the same employer on the same day, says so too, and yours is counted in its place, with what you wrote, rather than both. Logging a second interview at one employer on a day you've already logged one is refused: change the first instead. Taking a day's interview off keeps it off whichever of that day's rounds you later delete or move.
 
 ## Logging the rest
 
@@ -73,7 +82,7 @@ Two to-do items keep a short week from slipping by:
 .venv/Scripts/python.exe tools/pyrite.py worksearch
 ```
 
-lists the rule and the last four weeks, with each activity and its number. `--weeks 8` lists more.
+lists the rule and the last four weeks, with each activity and its number, then any job in Interviewing with no round, whose interview isn't counted until its day is. `--weeks 8` lists more.
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py worksearch log --kind job_fair --employer "County job fair" --how "In person"

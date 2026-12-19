@@ -781,7 +781,7 @@ def tool_checks(cfg: dict[str, Any] | None, claude: dict[str, Any] | None = None
     of it. None means optional and missing. `claude` is Claude Code's answer if it's been asked already, since asking
     takes a second or two."""
     return [*program_checks(), *notify_check(), {"id": "claude", **(claude or claude_check()), **TOOLS_ABOUT["claude"]},
-            {"id": "mail", **mail_check(cfg), **TOOLS_ABOUT["mail"]}, {"id": "updates", **updates_check(), **TOOLS_ABOUT["updates"]}]
+            {"id": "mail", **mail_check(cfg), **TOOLS_ABOUT["mail"]}, {"id": "updates", **updates_check(cfg), **TOOLS_ABOUT["updates"]}]
 
 
 def notify_check() -> list[dict[str, Any]]:
@@ -797,11 +797,28 @@ def notify_check() -> list[dict[str, Any]]:
              **TOOLS_ABOUT["notify"]}]
 
 
-def updates_check() -> dict[str, Any]:
-    """Whether this copy can update itself from the dashboard: a git clone, with git installed. Optional."""
+def updates_check(cfg: dict[str, Any] | None = None, repo: Path | None = None) -> dict[str, Any]:
+    """Whether this copy can update itself from the dashboard, a git clone with git installed, and whether it asks
+    GitHub for a newer version, what that carries, and where it's turned off (#566). Optional."""
     from . import update
 
-    cant = update.why_cant()
+    repo = repo or update.CODE_ROOT
+    cant = update.why_cant(repo)
     if cant:
         return {"ok": None, "what": "This copy can't update itself", "fix": cant}
-    return {"ok": True, "what": "A git clone, so Update available can bring in each new version", "fix": ""}
+    return {"ok": True, **update_check_said(cfg, update.source_name(repo))}
+
+
+def update_check_said(cfg: dict[str, Any] | None, source: str = "GitHub") -> dict[str, str]:
+    """What the hourly check for a newer Pyrite does under these settings, as `what` and `fix`: doctor's Updates line,
+    and what making a workspace says once. `check_updates` and `auto_update` are under [dashboard] in search.toml."""
+    dashboard = (cfg or {}).get("dashboard") or {}
+    where = "Settings › Dashboard › Updates"
+    if dashboard.get("check_updates", True) is False:
+        return {"what": f"Pyrite never asks {source} for a newer version, since check_updates = false",
+                "fix": f"Update with git pull in Pyrite's code folder, or turn the check on under {where}."}
+    when = ("while the dashboard runs, open or not, for a newer version, and installs one it finds"
+            if dashboard.get("auto_update") is True else "while the dashboard is open, for a newer version")
+    return {"what": f"Pyrite asks {source} once an hour, {when}",
+            "fix": f"{source} sees your IP address. Nothing about you is sent. To stop it, turn off Ask GitHub for a "
+                   f"newer Pyrite under {where}, or set check_updates = false under [dashboard] in profile/search.toml."}

@@ -10,6 +10,7 @@ How to set Pyrite up and use it day to day, and how each part of it works inside
 | [Writing the documents](documents.md) | The form a master resume and letter are written in, importing the resume you have, building an application by hand, and a generic resume for no posting |
 | [Your first week](first-week.md) | From the first board check to the first application you send: Prospects, Run Claude now, reading a draft and I applied |
 | [The dashboard](dashboard.md) | Starting it, what its parts are called, the stage icons, what each colour means, the to-do list, the job panel, keyboard keys, the buttons that start a run, Help, Settings and updating Pyrite |
+| [What leaves this computer](privacy.md) | What stays in your workspace, what each feature sends and to whom, what every Claude run sends to Anthropic, and how to remove everything |
 
 ## Day to day
 
@@ -18,7 +19,7 @@ How to set Pyrite up and use it day to day, and how each part of it works inside
 | [Finding and ranking postings](prospects.md) | Watching companies, going through prospects, miles from home, new listings and ghost jobs, pay and rarity, preferred cities and industries, and the Industries tab |
 | [The assay](assay.md) | What the fact check blocks and warns about, what it can miss, and refreshing a draft |
 | [Applying and after](applying.md) | Deadlines, researching how an employer works, filling a Workday form, what **I applied** does, reaching out, postings that come down, interview prep, and offers |
-| [Work search for unemployment benefits](work-search.md) | The Work search tab: your state's weekly rule and looking it up with Claude, what counts by itself, logging the rest, short weeks on the to-do list, and saving the record as a spreadsheet |
+| [Work search for unemployment benefits](work-search.md) | The Work search tab, switched on in Settings while you claim: your state's weekly rule and looking it up with Claude, what counts by itself, logging the rest, short weeks on the to-do list, and saving the record as a spreadsheet |
 | [The AI usage review](ai-usage.md) | An evidence-based review of how you use AI: what it reads and never copies, its settings, how it's checked, why you can't edit it, hiding a line, and the jobs its fact lines are used for |
 | [Checking an agent's drafts](agents.md) | `pyrite mcp`: the assay as an MCP server an agent such as Claude Code calls while it drafts, its four tools, and what it never does |
 | [Your profile and facts](profile.md) | The Profile tab's sections, from your name and work history to the roles, places and companies you search for, **Rescore now**, History and **Put back**, the gaps your drafts keep raising, editing your facts as text, and the code a loosening change asks for |

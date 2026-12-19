@@ -19,7 +19,7 @@
 <nav class="rail" aria-label="Views">
   <h1 class="brand"><span id="mark" class="mark" aria-hidden="true"></span><img class="wordmark" src="/static/icons/wordmark.png" alt="Pyrite" width="102" height="24"></h1>
   <div class="rail-nav">
-    <button type="button" data-tab="todo"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 9.5 3.8 3h8.4L14 9.5V13H2z"/><path d="M2 9.5h3.5l1 1.5h3l1-1.5H14"/></svg></span><span class="rail-label">To do</span><span id="count-todo" class="rail-count"></span></button>
+    <button type="button" data-tab="todo"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 9.5 3.8 3h8.4L14 9.5V13H2z"/><path d="M2 9.5h3.5l1 1.5h3l1-1.5H14"/></svg></span><span class="rail-label">To do</span><span id="count-todo" class="rail-count"></span><span id="count-todo-setup" class="rail-setup" hidden></span></button>
     <button type="button" data-tab="pipeline"><span class="rail-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="3.4" height="11" rx="1"/><rect x="6.3" y="2.5" width="3.4" height="7" rx="1"/><rect x="10.6" y="2.5" width="3.4" height="9" rx="1"/></svg></span><span class="rail-label">Pipeline</span></button>
     <div id="rail-stages" class="rail-stages"></div>
     <button type="button" data-tab="radar"><span class="rail-icon"><img src="/static/icons/pan-24.png" alt="" width="24" height="24"></span><span class="rail-label">Prospects</span><span id="count-radar" class="rail-count"></span></button>
@@ -49,6 +49,10 @@
       <p id="runs" class="sweep runs"></p>
       <!-- Pyrite's own health (health.py): a scheduled run overdue, Claude calls failing, backups behind, disk low. -->
       <p id="health" class="sweep runs health"></p>
+      <!-- The last 7 days of Claude calls, with the way to the whole table on Sources (#540). -->
+      <p id="spend-week" class="sweep"></p>
+      <!-- With Gmail as the mail, the board check's mail step is a Claude run: what it sends (#542). -->
+      <p id="sweep-sends" class="sweep" hidden></p>
       <div class="row">
         <button id="run-sweep" class="btn" type="button" title="Read the job boards and check mail now. No AI.">Check boards now</button>
         <button id="run-claude" class="btn" type="button" title="Judge new postings and tailor the best now. Uses your Claude plan.">Run Claude now</button>
@@ -66,7 +70,7 @@
   <section id="view-todo" class="view">
     <div class="view-head"><h2>To do</h2><p id="kpis" class="stat-line" aria-label="Key numbers"></p></div>
     <div class="panel orders">
-      <div id="briefing" class="briefing"></div>
+      <div id="briefing" class="briefing" tabindex="-1"></div>
       <ol id="orders" class="order-list"></ol>
     </div>
   </section>
@@ -171,8 +175,8 @@
     </div>
     <p id="source-summary" class="muted"></p>
     <div class="table-wrap"><table id="sources" class="grid"></table></div>
-    <div class="panel usage">
-      <h2>Claude usage</h2>
+    <div id="claude-usage" class="panel usage">
+      <h2 tabindex="-1">Claude usage</h2>
       <p id="usage-summary" class="muted"></p>
       <div id="usage-wrap" class="table-wrap" hidden><table id="usage" class="grid"></table></div>
     </div>
@@ -204,6 +208,10 @@
 <aside id="drawer" class="drawer" hidden role="dialog" aria-modal="true" aria-label="Job details" tabindex="-1"></aside>
 <div id="scrim" class="scrim" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<!-- What just finished, in words, for a screen reader: a run, a save's verdict, a round added. announce() in app.js is
+     the only thing that writes here, and only when what it says has changed. Outside the panel, which leaves it out of
+     what the panel makes inert. -->
+<div id="said" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <!-- ? lists the keys, from the guide's own table of them. -->
 <dialog id="keys-dialog" class="dialog" aria-labelledby="keys-title">
@@ -218,7 +226,7 @@
     <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
       aria-label="Go to" placeholder="Go to a job, a view, a section or an action" autocomplete="off" spellcheck="false" maxlength="200">
     <ul id="palette-list" class="palette-list" role="listbox" aria-label="Matches"></ul>
-    <p class="palette-help muted">↑ and ↓ choose, Enter goes, Esc closes. With no box open, J and K move through the list on show.</p>
+    <p id="palette-help" class="palette-help muted">↑ and ↓ choose, Enter goes, Esc closes. With no box open, J and K move through the list on show.</p>
   </div>
 </dialog>
 
@@ -282,6 +290,13 @@
     <label class="choice"><input type="radio" name="setup-start" value="example"> <span><b>A copy of the example</b>, the demo's fictional candidate, to change into yours.</span></label>
   </fieldset>
   <label class="choice"><input id="setup-git" type="checkbox"> <span>Also make it a private git repository, so every change is kept. Nothing is ever pushed anywhere.</span></label>
+  <fieldset class="setup-start">
+    <legend>Updates</legend>
+    <p class="muted">While the dashboard is open, Pyrite asks GitHub once an hour whether a newer version is out. GitHub sees your IP address. Nothing about you is sent.</p>
+    <label class="choice"><input type="radio" name="setup-updates" value="on" checked> <span><b>Keep it</b>, and update with a click under Update available.</span></label>
+    <label class="choice"><input type="radio" name="setup-updates" value="off"> <span><b>Turn it off</b>. GitHub is never asked: update with git pull.</span></label>
+    <small class="muted">Settings › Dashboard › Updates changes it later.</small>
+  </fieldset>
   <p id="setup-note" class="muted" role="status" aria-live="polite"></p>
   <p id="setup-error" class="error" role="alert"></p>
   <div class="row end">

@@ -95,6 +95,7 @@ per_week = 4                  # activities each week
 employer_contacts = 0         # how many of those must be contacts with employers, if your state says
 # other_activities = 0        # how many must be something else, such as a workshop or a skills test, if your state says
 week_starts = "sunday"        # the day the state's benefit week starts
+# claiming = true             # true while you claim unemployment benefits. false hides the Work search tab, keeping its record
 # claim_start = "2026-11-01"  # the first day of your claim: weeks are counted from it, with a to-do item when one runs short
 # state = "Wisconsin"         # read from home under [location] when left out
 # model = "claude-sonnet-5-5" # which model looks up the state's rule
@@ -315,6 +316,9 @@ before_send = ["Check that anything you cite from a past employer is yours to sh
 # A to-do item reminding you to write to the hiring manager a day to three after applying: one item, however many
 # applications are due one. False leaves it off; Reached out still logs a note you sent.
 reach_out = true
+# Whether J, K, T, P, / and ? are keys on the dashboard. A screen reader moves around the page by letters, and one
+# passed through by mistake can pass a job, so false turns them off. Ctrl+K, the arrows and Esc stay.
+letter_keys = true
 # Whether the dashboard asks GitHub, once an hour, for a newer Pyrite, and shows Update available when there is one.
 # False never asks: update with `git pull` instead.
 check_updates = true

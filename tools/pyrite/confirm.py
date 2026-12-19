@@ -129,12 +129,17 @@ def loosening(key: str, old: str, new: str) -> list[str]:
 
 
 def added_lines(old: str, new: str) -> list[str]:
-    """The lines a fact bank's new text confirms that its old text didn't, as written there."""
+    """The lines a fact bank's new text confirms that its old text didn't, as written there. A line confirmed in a new
+    place counts (#433), and so does one whose place was taken off, which then holds anywhere; a new place for a line
+    the old text already confirmed anywhere loosens nothing."""
     held, counted, found = set(confirmed.keys(old)), confirmed.keys(new), []
-    for line in confirmed.listed(new):
-        if confirmed.key(line) in counted and confirmed.key(line) not in held:
+    anywhere = {line_key for line_key in held if confirmed.PLACED not in line_key}
+    for line, where in confirmed.entries(new):
+        line_key = confirmed.key(line)
+        compared = confirmed.placed(where, line_key) if where else line_key
+        if compared in counted and compared not in held and line_key not in anywhere:
             found.append(line)
-            held.add(confirmed.key(line))
+            held.add(compared)
     return found
 
 

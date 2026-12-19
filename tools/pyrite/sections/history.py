@@ -3,7 +3,7 @@ import re
 from typing import Any
 
 from .. import factsdoc, profile, tomledit
-from ..steps import Draft, Plan, _heads, _list, _one_line, _section_end, _value, _written, drafter, view_part
+from ..steps import Draft, Plan, Unreadable, _heads, _list, _one_line, _section_end, _value, _written, drafter, view_part
 
 # A role that starts more than this many months after the one before it ends is noted as a gap.
 GAP_MONTHS = 3
@@ -249,7 +249,9 @@ def _history(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, Any]) 
 
     plan.apply(doc)
     out["facts"] = doc.render()
-    after_employers, after_labeled, _ = factsdoc.Doc(out["facts"]).timeline(titles)
+    # Read back by the master resume's titles as `texts` has it: a resume being imported, not saved yet, heads its
+    # roles with the titles it brings, comma and all (#567).
+    after_employers, after_labeled, _ = factsdoc.Doc(out["facts"]).timeline(profile.known_titles(cfg, out))
     _read_back(parsed, after_employers)
 
     config = texts["config"]
@@ -309,14 +311,13 @@ def _role_changed(was: factsdoc.Role, role: dict[str, Any]) -> bool:
 
 
 def _read_back(parsed: list[dict[str, Any]], after: list[factsdoc.Employer]) -> None:
-    """Refuse a change that facts.md wouldn't read back as it was typed, such as a title with a comma in it."""
+    """Refuse a change that facts.md wouldn't read back as it was typed, such as a title with a comma in it that the
+    master resume doesn't head a role with, naming every role it wouldn't."""
     got = {(e.name, r.title, r.place, _value(r.start), _value(r.end)) for e in after for r in e.roles}
-    for entry in parsed:
-        for role in entry["roles"]:
-            if (entry["name"], role["title"], role["place"], role["start"][0], role["end"][0]) not in got:
-                raise ValueError(f"facts.md wouldn't read “{role['title']}” at {entry['name']} back as you typed it, so "
-                                 "nothing was changed. A comma in a title reads as where the place starts, unless your "
-                                 "master resume already uses that title.")
+    wrong = [(entry["name"], role["title"]) for entry in parsed for role in entry["roles"]
+             if (entry["name"], role["title"], role["place"], role["start"][0], role["end"][0]) not in got]
+    if wrong:
+        raise Unreadable(wrong)
 
 
 def _gaps(employers: list[factsdoc.Employer]) -> list[str]:

@@ -227,6 +227,16 @@ def draft(step: str, edits, based_on) -> dict[str, Any]:
     }
 
 
+class Unreadable(ValueError):
+    """A change facts.md wouldn't read back as it was typed, with each role it wouldn't, as (employer, title)."""
+
+    def __init__(self, roles: list[tuple[str, str]]) -> None:
+        name, title = roles[0]
+        super().__init__(f"facts.md wouldn't read “{title}” at {name} back as you typed it, so nothing was changed. A "
+                         "comma in a title reads as where the place starts, unless your master resume already uses that title.")
+        self.roles = roles
+
+
 def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]:
     """facts.md with its Contact line and Timeline filled in from texts["resume"], where it has neither yet, worked out
     without writing anything. Each goes through its section's own drafter, so it's written and checked as a save from
@@ -239,7 +249,20 @@ def facts_from_resume(texts: dict[str, Any]) -> tuple[str, list[str], list[str]]
 
     def fill(step: str, edits: dict[str, Any], what: str) -> None:
         try:
-            result = DRAFTERS[step](texts, _config(texts["config"]), edits)
+            try:
+                result = DRAFTERS[step](texts, _config(texts["config"]), edits)
+            except Unreadable as err:
+                # A role facts.md wouldn't read back is left out on its own, and named, and the others go in (#567).
+                left = set(err.roles)
+                kept = [{**employer, "roles": [role for role in employer["roles"] if (employer["name"], role["title"]) not in left]}
+                        for employer in edits["employers"]]
+                edits = {**edits, "employers": [employer for employer in kept if employer["roles"]]}
+                result = DRAFTERS[step](texts, _config(texts["config"]), edits) if edits["employers"] else Draft(texts, 0)
+                failed.append(f"{_and([f'“{title}” at {name}' for name, title in err.roles])} "
+                              f"{'was' if len(err.roles) == 1 else 'were'} left out of the Timeline of {path}: it reads "
+                              "a comma in a title as where the place starts, unless the resume your drafts' headings are "
+                              "checked against heads a role with that title. Add "
+                              f"{'it' if len(err.roles) == 1 else 'them'} in Work history after saving.")
             facts = result.texts.get("facts", texts["facts"])
             # Only facts.md: the resume is the source here, so it stays as it was read.
             if facts != texts["facts"]:

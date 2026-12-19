@@ -271,7 +271,7 @@ def _backup(root: Path, now: datetime, paused: dict[str, Any] | None) -> dict[st
         return _found("backup", "Backups", WARN, f"The last daily backup failed: {failed}", "failed")
     made = backup.latest(root)
     if made is None:
-        return _found("backup", "Backups", WARN, "There's no backup yet. Settings › Workspace › Back up now makes one.", "none")
+        return _found("backup", "Backups", WARN, "There's no backup yet. Back up now, in Profile › Workspace and backup, makes one.", "none")
     days = PAUSED_BACKUP_DAYS if paused is not None else BACKUP_DAYS
     if now - made > timedelta(days=days):
         return _found("backup", "Backups", WARN, f"The newest backup is from {_since(made, now)}.", "old")
@@ -294,7 +294,7 @@ def _database(conn, deep: bool) -> dict[str, Any]:
     said = [str(row[0]) for row in conn.execute("PRAGMA quick_check").fetchall()]
     if said == ["ok"]:
         return _found("database", "Database", OK, "SQLite's quick check found nothing wrong.")
-    return _found("database", "Database", FAIL, "SQLite's quick check found damage. Settings › Workspace can put back a "
+    return _found("database", "Database", FAIL, "SQLite's quick check found damage. Profile › Workspace and backup can put back a "
                                                 "backup.", "damaged", "; ".join(said[:5]))
 
 

@@ -13,10 +13,11 @@ Nothing here sends anything. A calendar file is a download for your own calendar
 scheduled runs, nothing else.
 """
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .store import ACTIVE, get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -31,6 +32,10 @@ ROUND_MINUTES = 60
 PAUSE_KEY = "paused_until"
 FOREVER = "until-started"
 RESUMED_KEY = "runs_resumed_at"
+# A round this many days ahead or fewer is on the to-do list, to prepare for. One that's over asks how it went for this
+# many days after, unless its notes are written.
+UPCOMING_DAYS = 7
+HOW_IT_WENT_DAYS = 2
 
 
 
@@ -100,17 +105,59 @@ def _own_round(conn, job_id: int, round_id: int):
     return row
 
 
+def employer_key(name: str | None) -> str:
+    """An employer's name to match on: case and spacing don't matter."""
+    return " ".join((name or "").split()).casefold()
+
+
+def day_rounds(conn, round_id: int, day: str) -> list[int]:
+    """The rounds on `day` at the employer of round `round_id`'s job, whichever of its jobs they're for: one interview
+    on the work search record, as `worksearch` counts it. Empty if that round is gone."""
+    row = conn.execute("SELECT j.company FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id WHERE r.id = ?", (round_id,)).fetchone()
+    if row is None:
+        return []
+    employer = employer_key(row["company"])
+    return [found["id"] for found in conn.execute(
+        "SELECT r.id, j.company FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id WHERE substr(r.at, 1, 10) = ? ORDER BY r.id",
+        (day,)) if employer_key(found["company"]) == employer]
+
+
+def release_rounds(conn, round_ids: list[int]) -> None:
+    """Before rounds leave their day, deleted, moved to another day or gone with their job: a note that the day's
+    interview was taken off the work search record, kept under one of them, moves to the rounds left on that day, so
+    the day stays off rather than coming back under another round's name. Their own notes go, since a round's number
+    is given again once the last is deleted, and a note left behind would take off the next round added."""
+    going = set(round_ids)
+    for round_id in round_ids:
+        row = conn.execute("SELECT at FROM rounds WHERE id = ?", (round_id,)).fetchone()
+        if row is None:
+            continue
+        day = str(row["at"])[:10]
+        off = conn.execute("SELECT removed_at FROM work_search_off WHERE activity = ? AND day = ?",
+                           (f"round-{round_id}", day)).fetchone()
+        if off is not None:
+            for other in day_rounds(conn, round_id, day):
+                if other not in going:
+                    conn.execute("INSERT OR IGNORE INTO work_search_off (activity, day, removed_at) VALUES (?, ?, ?)",
+                                 (f"round-{other}", day, off["removed_at"]))
+        conn.execute("DELETE FROM work_search_off WHERE activity = ?", (f"round-{round_id}",))
+
+
 def update_round(conn, job_id: int, round_id: int, fields: dict[str, Any]) -> None:
-    _own_round(conn, job_id, round_id)
+    row = _own_round(conn, job_id, round_id)
     values = _round_fields(fields, partial=True)
     if not values:
         return
+    if "at" in values and values["at"][:10] != str(row["at"])[:10]:
+        release_rounds(conn, [round_id])
     conn.execute(f"UPDATE rounds SET {', '.join(f'{key} = ?' for key in values)} WHERE id = ?", (*values.values(), round_id))
     sync_next_step(conn, job_id)
 
 
 def delete_round(conn, job_id: int, round_id: int) -> None:
     row = _own_round(conn, job_id, round_id)
+    # Its interview leaves the work search record with it, unless another round that day keeps it there.
+    release_rounds(conn, [round_id])
     conn.execute("DELETE FROM rounds WHERE id = ?", (round_id,))
     log_event(conn, job_id, "round_removed", label(row, day=True))
     sync_next_step(conn, job_id, gone=[label(row)])
@@ -172,6 +219,66 @@ def earlier_rounds_text(conn, job) -> str:
         return ""
     lines = [f"- {row['at'][:10]}, {label(row)} ({row['title']}): {' '.join(row['notes'].split())}" for row in rows]
     return "\n".join(lines)
+
+
+def _over(at: str, now: datetime) -> bool:
+    """Whether a round has happened, as the work search record counts it (#528): a day gone by, or a time today that has
+    come. A round today with no time is still ahead, since it may be any time today."""
+    day = date.fromisoformat(at[:10])
+    if day != now.date():
+        return day < now.date()
+    return "T" in at and datetime.fromisoformat(at) <= now
+
+
+def _day_words(day: date, today: date) -> str:
+    """ "Today", "Tomorrow", "Yesterday", or the day as "Thu Dec 23". """
+    named = {0: "Today", 1: "Tomorrow", -1: "Yesterday"}.get((day - today).days)
+    return named or f"{day:%a %b} {day.day}"
+
+
+def round_orders(conn, now: datetime | None = None, prep_line: Callable[[Any], str] | None = None) -> list[dict[str, Any]]:
+    """To-do items for the rounds on jobs still going (#535). A round in the next UPCOMING_DAYS days is Upcoming, to
+    prepare for; one still ahead today is Act now; one that's over asks How it went, for HOW_IT_WENT_DAYS days, until
+    its notes are written, since the next prep brief for that employer reads them. Each opens the job on its Documents
+    tab, where the prep brief is, and `prep_line(job)` says what's there for it. They sit right under Send, and a round
+    tomorrow above it (#558)."""
+    now = now or datetime.now()
+    today = now.date()
+    first, last = today - timedelta(days=HOW_IT_WENT_DAYS), today + timedelta(days=UPCOMING_DAYS)
+    statuses = ", ".join("?" * len(ACTIVE))
+    rows = conn.execute(
+        f"""SELECT r.*, j.company, j.title, j.status, j.app_folder FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id
+            WHERE j.status IN ({statuses}) AND substr(r.at, 1, 10) BETWEEN ? AND ? ORDER BY r.at, r.id""",
+        (*ACTIVE, first.isoformat(), last.isoformat())).fetchall()
+    found = []
+    for row in rows:
+        day = date.fromisoformat(row["at"][:10])
+        when = _day_words(day, today) + (f", {_clock(row['at'])}" if "T" in row["at"] else "")
+        if _over(row["at"], now):
+            if row["notes"]:
+                continue
+            found.append({"rank": TODO_ROUND, "kind": "How it went", "job_id": row["job_id"], "round_id": row["id"], "drawer": "overview",
+                          "text": f"{row['company']}: {label(row)}",
+                          "own": f"{when}, over.",
+                          "detail": f"{when}, over. Note what was asked and how it went with How it went under Interviews, "
+                                    "while you remember: the next prep brief for this employer reads it."})
+            continue
+        line = prep_line(row) if prep_line else ""
+        # Today's is Act now. Tomorrow's leads the list too, since the evening before is when it's prepared (#558).
+        found.append({"rank": TODO_URGENT if (day - today).days <= 1 else TODO_ROUND, "kind": "Act now" if day == today else "Upcoming",
+                      "job_id": row["job_id"], "round_id": row["id"], "drawer": "documents",
+                      "text": f"{row['company']}: {label(row, clock=False)}", "detail": f"{when}. {line}".strip()})
+    return found
+
+
+def round_steps(conn) -> set[int]:
+    """The jobs whose next step is one a round set, which round_orders covers, so the next step's own Act now or Follow
+    up would only say it again, or call a round that's over due."""
+    steps: dict[int, set[str]] = {}
+    for row in conn.execute("SELECT * FROM rounds"):
+        steps.setdefault(row["job_id"], set()).add(label(row))
+    return {row["id"] for row in conn.execute("SELECT id, next_action FROM jobs WHERE next_action != ''")
+            if row["next_action"] in steps.get(row["id"], set())}
 
 
 # ---- People ----
@@ -310,6 +417,6 @@ def orders(conn) -> list[dict[str, Any]]:
     value = get_meta(conn, PAUSE_KEY)
     if value != datetime.now().astimezone().date().isoformat():
         return []
-    return [{"rank": 2, "kind": "Runs back on", "job_id": None, "tab": "settings/run",
+    return [{"rank": TODO_FIX, "kind": "Runs back on", "job_id": None, "tab": "settings/run",
              "text": "The daily runs start again today, after your pause.",
              "detail": "They run on their schedule from now on. Settings, Daily run pauses them again."}]

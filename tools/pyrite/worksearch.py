@@ -4,8 +4,8 @@ Most states pay unemployment benefits only to people who look for work each week
 activities a week makes: applications, contacts with employers, job fairs, workshops at a job center. Some ask that a
 few of them be contacts with employers, and all ask you to keep a record the state can ask to see.
 
-Pyrite already knows much of it. An application you marked I applied, a note you logged with Reached out, and the day
-a job moved to Interviewing each count, from the dates on record. What happens outside Pyrite you log here: an
+Pyrite already knows much of it. An application you marked I applied, a note you logged with Reached out, and each
+interview round on a job, once its day has come, count from the dates on record. What happens outside Pyrite you log here: an
 application made in person, a job fair, a workshop. Each week is then counted against the rule under [work_search] in
 search.toml, and the record can be saved as a spreadsheet to keep or to copy onto the state's form.
 
@@ -19,18 +19,22 @@ import io
 import json
 import re
 import tomllib
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import claude_code, nearby, outlook, research, score, store, util
+from . import claude_code, interviews, nearby, outlook, research, score, store, util
 from .claude_code import ClaudeFailed, find_claude
 
 TABLE = "work_search"
 # Pyrite's own activities you took off the record, by name and day.
 TAKEN_OFF_TABLE = "work_search_off"
-# The name of an activity Pyrite counts from a job, as the record shows it: the job's number, or the note's for outreach.
-PYRITE_ACTIVITY = re.compile(r"(?:applied|interview|outreach)-\d{1,9}")
+# The name of an activity Pyrite counts from a job, as the record shows it: the job's number for an application, the
+# note's for outreach, and the round's for an interview. "interview-12", the job's, was the name before interviews were
+# dated by their rounds, and is still read so one taken off then can be put back.
+PYRITE_ACTIVITY = re.compile(r"(?:applied|interview|outreach|round)-\d{1,9}")
+# A round that is a take-home assignment is a skills test on the record, as KINDS counts one, not an interview.
+ROUND_KINDS = {"take_home": "assessment"}
 # The job's timeline event when one of its activities is taken off the record or put back.
 RECORD_EVENT = "work_search"
 # What an activity can be, as (its label, whether it's a contact with an employer). Most states count applications,
@@ -79,6 +83,15 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 def _section(cfg: dict[str, Any]) -> dict[str, Any]:
     section = cfg.get("work_search")
     return section if isinstance(section, dict) else {}
+
+
+def on(cfg: dict[str, Any]) -> bool:
+    """Whether Work search is on: `claiming` under [work_search], for someone claiming unemployment benefits (#553). A
+    new workspace starts with it false. One that doesn't say was made before there was a switch, and may hold a claim's
+    record, so it stays on: hiding that from someone claiming would cost them more than showing a tab to someone who
+    isn't, who can switch it off."""
+    claiming = _section(cfg).get("claiming")
+    return claiming if isinstance(claiming, bool) else True
 
 
 def _day(value: Any) -> date | None:
@@ -174,6 +187,9 @@ def problems(cfg: dict[str, Any]) -> list[str]:
     if "week_starts" in section and str(section["week_starts"]).lower() not in WEEKDAYS:
         found.append(f"week_starts under [work_search] is {json.dumps(section['week_starts'], default=str)}, which needs "
                      "to be a day of the week, such as \"sunday\".")
+    if "claiming" in section and not isinstance(section["claiming"], bool):
+        found.append(f"claiming under [work_search] is {json.dumps(section['claiming'], default=str)}, which needs to be "
+                     "true or false, written without quotes.")
     for key in ("claim_start", "checked"):
         if key in section and _day(section[key]) is None:
             found.append(f"{key} under [work_search] is {json.dumps(section[key], default=str)}, which needs to be a date "
@@ -206,33 +222,109 @@ def _outreach(detail: str, logged: date) -> tuple[date, str] | None:
     return None
 
 
-def _from_jobs(conn) -> list[dict[str, Any]]:
-    """What Pyrite counts by itself: each application sent, each note you logged reaching out about one, and the day
-    each job moved to Interviewing. Ones you took off the record are left out."""
+def _clock(today: date | None, now: datetime | None) -> tuple[date, datetime]:
+    """The day the record is read on and the time it's read at. Read on a day other than this one, the whole day has
+    gone by."""
+    today = today or (now.date() if now else date.today())
+    if now is None:
+        now = datetime.now() if today == date.today() else datetime.combine(today, time.max)
+    return today, now
+
+
+def _round_activities(conn, today: date, now: datetime) -> list[dict[str, Any]]:
+    """An interview for each day an employer had rounds, on that day, once it has come: a round with a time today only
+    once that time has come, since one later today may yet be called off. A job moved to Interviewing with no round has
+    no day on record, so it adds none: `undated()` names it so its round can be added. Rounds at one employer on one
+    day are one interview, as a state counts a contact, whichever of its jobs they're for; a round dated after its job
+    closed never happened. Each lists its rounds, under `rounds`, and goes by the name of the first."""
+    by_day: dict[tuple[str, date], list[Any]] = {}
+    for row in conn.execute("SELECT r.id, r.at, r.kind, r.with_whom, j.id AS job_id, j.company, j.title, j.status, "
+                            "j.closed_out_at FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id ORDER BY r.at, r.id"):
+        at = str(row["at"])
+        day = _day(at[:10])
+        closed = _local_day(row["closed_out_at"])
+        if day is None or day > today or (closed is not None and day > closed):
+            continue
+        if day == today and "T" in at and datetime.fromisoformat(at) > now:
+            continue
+        by_day.setdefault((_employer(row["company"]), day), []).append(row)
+    found = []
+    for (_, on), rows in by_day.items():
+        first = min(rows, key=lambda row: row["id"])
+        kinds = {ROUND_KINDS.get(row["kind"], "interview") for row in rows}
+        found.append({"source": "pyrite", "job_id": first["job_id"], "id": f"round-{first['id']}",
+                      "rounds": sorted(row["id"] for row in rows),
+                      "kind": "interview" if "interview" in kinds else kinds.pop(), "day": on,
+                      "employer": first["company"], "position": "; ".join(dict.fromkeys(row["title"] for row in rows)),
+                      "method": "", "contact": "; ".join(dict.fromkeys(row["with_whom"] for row in rows if row["with_whom"])),
+                      "result": RESULTS.get(first["status"], ""),
+                      "note": "; ".join(dict.fromkeys(interviews.KINDS.get(row["kind"], "Interview") for row in rows))})
+    return found
+
+
+def _employer(name: str | None) -> str:
+    """An employer's name to match on: case and spacing don't matter."""
+    return interviews.employer_key(name)
+
+
+def _by_hand(conn) -> set[tuple[str, str, str]]:
+    """The interviews and skills tests you logged yourself, by kind, day and employer, which a round counted from the
+    job would count twice."""
+    return {(row["kind"], row["day"], _employer(row["employer"])) for row in conn.execute(
+        f"SELECT kind, day, employer FROM {TABLE} WHERE removed_at IS NULL AND kind IN ('interview', 'assessment')")}
+
+
+def _from_jobs(conn, today: date | None = None, by_hand: bool = True, now: datetime | None = None) -> list[dict[str, Any]]:
+    """What Pyrite counts by itself: each application sent, each note you logged reaching out about one, and each day an
+    employer had interview rounds, once it has come. Ones you took off the record are left out, and so is an interview
+    you logged by hand on the same day at the same employer, unless `by_hand` is False."""
+    today, now = _clock(today, now)
     found: list[dict[str, Any]] = []
-    for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at, interview_at FROM jobs "
-                            "WHERE applied_at IS NOT NULL OR interview_at IS NOT NULL"):
+    for job in conn.execute("SELECT id, company, title, url, source_key, status, applied_at FROM jobs "
+                            "WHERE applied_at IS NOT NULL"):
         base = {"source": "pyrite", "job_id": job["id"], "employer": job["company"], "position": job["title"], "note": ""}
         applied = _local_day(job["applied_at"])
         if applied:
             found.append({**base, "id": f"applied-{job['id']}", "kind": "application", "day": applied,
                           "method": "Online" if job["source_key"] not in ("manual", "seed") else "",
                           "contact": job["url"] or "", "result": RESULTS.get(job["status"], "")})
-        interviewed = _local_day(job["interview_at"])
-        if interviewed:
-            found.append({**base, "id": f"interview-{job['id']}", "kind": "interview", "day": interviewed, "method": "",
-                          "contact": "", "result": RESULTS.get(job["status"], "")})
+    logged = _by_hand(conn) if by_hand else set()
+    found += [item for item in _round_activities(conn, today, now)
+              if (item["kind"], item["day"].isoformat(), _employer(item["employer"])) not in logged]
     for event in conn.execute("SELECT e.id, e.ts, e.detail, j.id AS job_id, j.company, j.title FROM events AS e "
                               "JOIN jobs AS j ON j.id = e.job_id WHERE e.kind = ?", (store.REACHED_OUT,)):
-        logged = _local_day(event["ts"])
-        read = _outreach(event["detail"], logged) if logged else None
+        logged_on = _local_day(event["ts"])
+        read = _outreach(event["detail"], logged_on) if logged_on else None
         if not read:
             continue
         found.append({"source": "pyrite", "job_id": event["job_id"], "id": f"outreach-{event['id']}", "kind": "contact",
                       "day": read[0], "employer": event["company"], "position": event["title"], "method": "",
                       "contact": read[1].rstrip("."), "result": "", "note": ""})
     off = {(row["activity"], row["day"]) for row in conn.execute(f"SELECT activity, day FROM {TAKEN_OFF_TABLE}")}
-    return [item for item in found if (item["id"], item["day"].isoformat()) not in off]
+    # A day's interview is off if it was taken off under any of its rounds' names.
+    return [item for item in found if not any((name, item["day"].isoformat()) in off for name in _names(item))]
+
+
+def _names(item: dict[str, Any]) -> list[str]:
+    """The names an activity can have been taken off under: its own, and for an interview, each of its rounds'."""
+    return [item["id"], *(f"round-{number}" for number in item.get("rounds", []))]
+
+
+def undated(conn, since: date | None = None) -> list[dict[str, Any]]:
+    """Jobs that moved to Interviewing, on or after `since`, with no round on record: an interview Pyrite can't date, so
+    it isn't counted until you add the round with its day."""
+    found = []
+    logged = [(row["day"], _employer(row["employer"])) for row in conn.execute(
+        f"SELECT day, employer FROM {TABLE} WHERE removed_at IS NULL AND kind = 'interview'")]
+    for job in conn.execute("SELECT id, company, title, interview_at FROM jobs AS j WHERE interview_at IS NOT NULL "
+                            "AND NOT EXISTS (SELECT 1 FROM rounds AS r WHERE r.job_id = j.id) ORDER BY interview_at, id"):
+        moved = _local_day(job["interview_at"])
+        # One you logged by hand at that employer since it moved is the interview, dated by you.
+        if moved and any(day >= moved.isoformat() and employer == _employer(job["company"]) for day, employer in logged):
+            continue
+        if moved and (since is None or moved >= since):
+            found.append({"job_id": job["id"], "employer": job["company"], "position": job["title"], "moved": moved.isoformat()})
+    return found
 
 
 def _logged(conn) -> list[dict[str, Any]]:
@@ -245,9 +337,9 @@ def _logged(conn) -> list[dict[str, Any]]:
     return found
 
 
-def activities(conn) -> list[dict[str, Any]]:
-    """Every activity on record, Pyrite's and yours, oldest first."""
-    found = _from_jobs(conn) + _logged(conn)
+def activities(conn, today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Every activity on record, Pyrite's and yours, oldest first, as it stands on `today`, at `now` if it's given."""
+    found = _from_jobs(conn, today, now=now) + _logged(conn)
     for item in found:
         label, with_employer = KINDS[item["kind"]]
         item.update(label=label, with_employer=with_employer)
@@ -282,26 +374,47 @@ def _cleaned(body: dict[str, Any], today: date) -> dict[str, Any]:
     return entry
 
 
-def _same_as_pyrite(conn, entry: dict[str, Any]) -> str | None:
-    """A note when an application you log is one Pyrite already counts, so it isn't counted twice by mistake."""
-    if entry["kind"] != "application":
+def _same_as_pyrite(conn, entry: dict[str, Any], today: date | None = None) -> str | None:
+    """A note when an application you log is one Pyrite already counts, so it isn't counted twice by mistake, or when an
+    interview or skills test is one Pyrite counted from a round, which yours then takes the place of."""
+    if entry["kind"] not in ("application", "interview", "assessment"):
         return None
-    for item in _from_jobs(conn):
-        if (item["kind"] == "application" and item["day"].isoformat() == entry["day"]
+    for item in _from_jobs(conn, today, by_hand=False):
+        if (item["kind"] == entry["kind"] and item["day"].isoformat() == entry["day"]
                 and item["employer"].casefold() == entry["employer"].casefold()):
-            return (f"Pyrite already counts an application to {item['employer']} that day, from I applied. If this is the "
-                    "same one, take it off so it isn't counted twice.")
+            if entry["kind"] == "application":
+                return (f"Pyrite already counts an application to {item['employer']} that day, from I applied. If this is "
+                        "the same one, take it off so it isn't counted twice.")
+            what = "an interview" if entry["kind"] == "interview" else "a skills test"
+            return (f"Pyrite already counts {what} at {item['employer']} that day, from the job's rounds. Yours is counted "
+                    "in its place, so it isn't counted twice.")
     return None
+
+
+def _logged_twice(conn, entry: dict[str, Any], number: int | None = None) -> None:
+    """ValueError when an interview you log is one you've already logged at that employer that day: rounds there that
+    day count once, and two by hand would count twice on a record you certify to the state."""
+    if entry["kind"] != "interview":
+        return
+    for row in conn.execute(f"SELECT id, employer FROM {TABLE} WHERE removed_at IS NULL AND kind = 'interview' AND day = ? "
+                            "AND id IS NOT ?", (entry["day"], number)):
+        if _employer(row["employer"]) == _employer(entry["employer"]):
+            day = date.fromisoformat(entry["day"])
+            raise ValueError(f"You already logged an interview at {row['employer']} on {day:%b} {day.day} (#{row['id']}), and "
+                             "a state counts one a day at an employer. Change that one instead, such as its note.")
 
 
 def add(conn, body: dict[str, Any], today: date | None = None) -> dict[str, Any]:
     """Log an activity you did outside Pyrite. Returns its id, and a note when it looks like one already counted."""
-    entry = _cleaned(body, today or date.today())
+    today = today or date.today()
+    entry = _cleaned(body, today)
+    _logged_twice(conn, entry)
+    note = _same_as_pyrite(conn, entry, today)
     cursor = conn.execute(
         f"INSERT INTO {TABLE} (day, kind, employer, position, method, contact, result, note, created_at) "
         "VALUES (:day, :kind, :employer, :position, :method, :contact, :result, :note, :created_at)",
         {**entry, "created_at": store.now()})
-    return {"id": cursor.lastrowid, "note": _same_as_pyrite(conn, entry)}
+    return {"id": cursor.lastrowid, "note": note}
 
 
 def _row_id(value: Any) -> int:
@@ -316,6 +429,7 @@ def _row_id(value: Any) -> int:
 def update(conn, row: Any, body: dict[str, Any], today: date | None = None) -> None:
     entry = _cleaned(body, today or date.today())
     number = _row_id(row)
+    _logged_twice(conn, entry, number)
     changed = conn.execute(
         f"UPDATE {TABLE} SET day = :day, kind = :kind, employer = :employer, position = :position, method = :method, "
         "contact = :contact, result = :result, note = :note WHERE id = :id AND removed_at IS NULL", {**entry, "id": number})
@@ -338,6 +452,10 @@ def remove(conn, row: Any, undo: bool = False) -> None:
         raise ValueError(f"There's no activity {text or 'without a number'} on the record. Give the number of one you logged, "
                          "or the name of one Pyrite counted as the record shows it, such as applied-12.")
     number = _row_id(row)
+    if undo:
+        kept = conn.execute(f"SELECT day, kind, employer FROM {TABLE} WHERE id = ? AND removed_at IS NOT NULL", (number,)).fetchone()
+        if kept:
+            _logged_twice(conn, dict(kept), number)  # One logged since in its place would count twice.
     changed = conn.execute(
         f"UPDATE {TABLE} SET removed_at = ? WHERE id = ? AND removed_at IS {'NOT ' if undo else ''}NULL",
         (None if undo else store.now(), number))
@@ -351,7 +469,7 @@ def _said(item: dict[str, Any]) -> str:
 
 
 def _take_off(conn, name: str) -> None:
-    item = next((i for i in _from_jobs(conn) if i["id"] == name), None)
+    item = next((i for i in _from_jobs(conn) if name in _names(i)), None)
     if item is None:
         raise ValueError(f"There's no activity {name} on the record.")
     conn.execute(f"INSERT OR IGNORE INTO {TAKEN_OFF_TABLE} (activity, day, removed_at) VALUES (?, ?, ?)",
@@ -361,13 +479,18 @@ def _take_off(conn, name: str) -> None:
 
 
 def _put_back(conn, name: str) -> None:
-    """The latest one taken off under this name, back on the record, if the job still has it."""
+    """The latest one taken off under this name, back on the record, if the job still has it. For an interview, under
+    whichever of that day's rounds it was kept."""
     row = conn.execute(f"SELECT day FROM {TAKEN_OFF_TABLE} WHERE activity = ? ORDER BY removed_at DESC, day DESC LIMIT 1",
                        (name,)).fetchone()
     if row is None:
         raise ValueError(f"There's no activity {name} you took off.")
-    conn.execute(f"DELETE FROM {TAKEN_OFF_TABLE} WHERE activity = ? AND day = ?", (name, row["day"]))
-    item = next((i for i in _from_jobs(conn) if i["id"] == name and i["day"].isoformat() == row["day"]), None)
+    names = [name]
+    if name.startswith("round-"):
+        names += [f"round-{number}" for number in interviews.day_rounds(conn, int(name.removeprefix("round-")), row["day"])]
+    for each in names:
+        conn.execute(f"DELETE FROM {TAKEN_OFF_TABLE} WHERE activity = ? AND day = ?", (each, row["day"]))
+    item = next((i for i in _from_jobs(conn) if name in _names(i) and i["day"].isoformat() == row["day"]), None)
     if item is not None:
         store.log_event(conn, item["job_id"], RECORD_EVENT, f"Put {_said(item)} back on the work search record.")
 
@@ -379,10 +502,10 @@ def week_start(day: date, starts: str = DEFAULT_WEEK_STARTS) -> date:
     return day - timedelta(days=(day.weekday() - WEEKDAYS.index(starts)) % 7)
 
 
-def weeks(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str, Any]]:
+def weeks(conn, cfg: dict[str, Any], today: date | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
     """Each week from the start of your claim to this one, newest first, with its activities and whether it meets the
     rule. Without a claim_start, the last few weeks."""
-    today = today or date.today()
+    today, now = _clock(today, now)
     held = rule(cfg)
     starts = held["week_starts"]
     current = week_start(today, starts)
@@ -391,7 +514,7 @@ def weeks(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str
         first = current - timedelta(weeks=RECENT_WEEKS - 1)
     first = max(first, current - timedelta(weeks=MAX_WEEKS - 1))
     by_week: dict[date, list[dict[str, Any]]] = {}
-    for item in activities(conn):
+    for item in activities(conn, today, now):
         by_week.setdefault(week_start(item["day"], starts), []).append(item)
     claim = date.fromisoformat(held["claim_start"]) if held["claim_start"] else None
     # A week is held to the rule only once you've said when your claim started: before that, the weeks shown may be
@@ -414,7 +537,7 @@ def weeks(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str
             "count": count, "contacts": contacts, "others": count - contacts,
             "needed": needed, "contacts_needed": contacts_needed, "others_needed": others_needed,
             "short": short, "contacts_short": contacts_short, "others_short": others_short,
-            "met": needed is not None and not short and not contacts_short and not others_short, "judged": judged,
+            "met": judged and not short and not contacts_short and not others_short, "judged": judged,
         })
         at -= timedelta(weeks=1)
     return found
@@ -429,6 +552,9 @@ def week_line(week: dict[str, Any]) -> str:
         return f"{done} {what} ({wanted} needed)" if done > wanted else f"{done} of {wanted} {what}"
 
     activities = f"{count} {'activity' if count == 1 else 'activities'}"
+    if not week.get("judged", True):
+        # Without the first day of a claim, a week is a count: "3 of 3" would call it met, which no week is yet (#553).
+        return activities
     if not needed:
         line = activities
     elif count > needed:
@@ -443,9 +569,10 @@ def week_line(week: dict[str, Any]) -> str:
 
 
 def this_week(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any] | None:
-    """This week's count against the rule, for the dashboard's rail, or None until a rule and a claim_start are set."""
+    """This week's count against the rule, for the dashboard's rail, or None until a rule and a claim_start are set, or
+    while Work search is off."""
     held = rule(cfg)
-    if not held["per_week"] or not held["claim_start"]:
+    if not on(cfg) or not held["per_week"] or not held["claim_start"]:
         return None
     week = weeks(conn, cfg, today)[0]
     return {"count": week["count"], "needed": week["needed"], "met": week["met"], "line": week_line(week)}
@@ -470,10 +597,11 @@ def still_needed(week: dict[str, Any]) -> str:
 
 def reminders(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str, Any]]:
     """To-do items for a week that's short of the rule: this week in its last days, and last week in the first days of
-    the next, when most states ask you to claim it. Nothing until a claim_start and a number a week are set."""
+    the next, when most states ask you to claim it. Nothing until a claim_start and a number a week are set, nor while
+    Work search is off."""
     today = today or date.today()
     held = rule(cfg)
-    if not held["per_week"] or not held["claim_start"]:
+    if not on(cfg) or not held["per_week"] or not held["claim_start"]:
         return []
     found = []
     for week in weeks(conn, cfg, today)[:2]:
@@ -481,12 +609,12 @@ def reminders(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict
             continue
         ends = date.fromisoformat(week["end"])
         if week["current"] and week["days_left"] <= REMIND_DAYS:
-            found.append({"rank": 1, "kind": "Work search", "job_id": None, "tab": "worksearch",
+            found.append({"rank": store.TODO_DUE, "kind": "Work search", "job_id": None, "tab": "worksearch",
                           "text": f"This week's work search: {week_line(week)}",
                           "detail": f"The week ends {ends:%A}. It needs {still_needed(week)} to meet the rule. Log "
                                     "anything you did outside Pyrite."})
         elif not week["current"] and (today - ends).days <= REMIND_DAYS:
-            found.append({"rank": 1, "kind": "Work search", "job_id": None, "tab": "worksearch",
+            found.append({"rank": store.TODO_DUE, "kind": "Work search", "job_id": None, "tab": "worksearch",
                           "text": f"Last week's work search ended short: {week_line(week)}",
                           "detail": "If you did more than Pyrite knows, log it before you claim the week."})
     return found
@@ -531,13 +659,14 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
     found = weeks(conn, cfg, today)
     held = rule(cfg)
     counted = [week for week in found if not week["current"] and week["judged"]]
+    first = date.fromisoformat(held["claim_start"]) if held["claim_start"] else date.fromisoformat(found[-1]["start"])
     return {
-        "rule": held, "weeks": found, "version": _version(cfg), "editable": not store.IS_EXAMPLE,
+        "rule": held, "weeks": found, "version": _version(cfg), "editable": not store.IS_EXAMPLE, "on": on(cfg),
         "kinds": [{"id": kind, "label": label, "with_employer": employer} for kind, (label, employer) in KINDS.items()],
         "methods": METHODS, "weekdays": WEEKDAYS, "today": today.isoformat(), "states": sorted(score.US_STATES.values()),
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
                    "short": sum(not week["met"] for week in counted)},
-        "research": status(),
+        "research": status(), "undated": undated(conn, first),
     }
 
 
@@ -611,6 +740,10 @@ def save_rule(body: dict[str, Any]) -> dict[str, Any]:
                 updated = tomledit.delete_value(updated, TABLE, key) if key in _section(current) else updated
             elif value != (held.isoformat() if isinstance(held, date) else held):
                 updated = tomledit.set_value(updated, TABLE, key, value)
+        # Saving the first day of a claim or a number a week, as `pyrite worksearch rules --use` can while the tab is
+        # hidden, says you're claiming, so the tab comes back to count it (#553).
+        if not on(current) and (values.get("claim_start") or values.get("per_week")):
+            updated = tomledit.set_value(updated, TABLE, "claiming", True)
         if updated != text:
             if confirm.file_only("config", text, updated) or confirm.loosening("config", text, updated):
                 raise ValueError("That would loosen a check on what drafts may say, which this never does. Nothing was saved.")

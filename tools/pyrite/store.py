@@ -162,6 +162,12 @@ REPLY_DETECTED = "reply_detected"
 REPLY_DISMISSED = "reply_dismissed"
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
+# Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
+# scam or reply, an interview today or tomorrow and an interview's or offer's next step, then anything closing within
+# two days. Then the drafts to send, the morning's main action, then the week's interviews and the rounds just over
+# (#558), then postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then
+# what needs fixing or a decision, and last what can wait.
+TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_ROUND, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX, TODO_LATER = range(9)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -260,7 +266,8 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS briefings (
     id INTEGER PRIMARY KEY,
     ts TEXT NOT NULL,
-    body TEXT NOT NULL
+    body TEXT NOT NULL,
+    named TEXT
 );
 CREATE TABLE IF NOT EXISTS claude_runs (
     id INTEGER PRIMARY KEY,
@@ -408,7 +415,7 @@ class ConfigError(ValueError):
 # far from here, as a TypeError in the middle of a pan or a rescore.
 NUMBERS = {
     "run": ("triage_per_day", "tailor_per_day", "min_score", "tailor_min_score", "follow_up_days", "quiet_days",
-            "ghost_after_down_days", "fix_attempts"),
+            "ghost_after_down_days", "fix_attempts", "max_calls", "max_calls_week"),
     "freshness": ("new_days", "older_points", "repost_penalty", "redate_penalty", "max_penalty", "redate_tolerance_days",
                   "came_back_after_days", "ghost_age_days", "ghost_repost_count", "ghost_age_if_reposted"),
     "promote": ("city_points", "industry_points", "mentions_needed"),
@@ -642,6 +649,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         conn.executescript(SCHEMA)
         _migrate(conn)
         _stamp_scoring(conn)
+        _unpick_added(conn)
     except sqlite3.DatabaseError as err:
         conn.close()
         if busy(err):
@@ -667,6 +675,23 @@ def set_meta(conn, key: str, value: str) -> None:
     conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
 
 
+# Set once an older database's postings added by hand are no longer picks unless you picked them (#539).
+ADDED_UNPICKED = "added_unpicked"
+
+
+def _unpick_added(conn) -> None:
+    """Earlier versions made every posting you added a pick, so each said "Your pick" and a stretch among them was
+    drafted. Once, take that back from each one you never asked for with Tailor this one first, whose request is on its
+    timeline. Those you did ask for stay picks."""
+    if get_meta(conn, ADDED_UNPICKED) is not None:
+        return
+    conn.execute("""UPDATE jobs SET priority = 0 WHERE source_key = 'manual' AND priority != 0
+                    AND NOT EXISTS (SELECT 1 FROM events WHERE events.job_id = jobs.id AND events.kind = ?)""",
+                 (TAILOR_REQUESTED,))
+    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (ADDED_UNPICKED, "1"))
+    conn.commit()
+
+
 def _stamp_scoring(conn) -> None:
     """Record which scoring a database's postings have. A new one has none to rescore, so it starts at the current
     version. One from before versions were kept starts at 0, so its next sweep brings every prospect up to date."""
@@ -690,18 +715,23 @@ def _migrate(conn) -> None:
     alert_columns = {row["name"] for row in conn.execute("PRAGMA table_info(mail_alerts)")}
     source_columns = {row["name"] for row in conn.execute("PRAGMA table_info(source_status)")}
     rejected_columns = {row["name"] for row in conn.execute("PRAGMA table_info(rejected)")}
+    briefing_columns = {row["name"] for row in conn.execute("PRAGMA table_info(briefings)")}
     # The sent copy's fingerprints, and the folder's as they were when you said its changes since were fine. Then a
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
     # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
     # as you wrote them down (offers.py). Then a closing date you set, and what Undo puts back (tracking.py). Then what a
     # posting left out was, so Profile can say what a change lets in. Then the process doing a run, and when it started (tasks.py).
     # Then the board's text of a job you added with your own, which tells the board's other listings of it (discover._link).
-    # Then what a run was asked for, such as the lean a generic resume takes (tasks.py).
+    # Then what a run was asked for, such as the lean a generic resume takes (tasks.py). Then the jobs a field report
+    # names, as they stood, and its pick to send first (daily.save_briefing). Then what a stretch's judging run said of
+    # its gap and the honest material for it (stretch.py).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("jobs", "closes_on", columns), ("jobs", "undo", columns), ("jobs", "board_text", columns),
+                                ("jobs", "fit_advice", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns), ("tasks", "args", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
+                                ("briefings", "named", briefing_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:
             try:
@@ -1071,25 +1101,96 @@ def possible_replies(conn) -> dict[int, dict[str, Any]]:
 
 
 def fix_attempts(conn) -> dict[int, int]:
-    """How many times each blocked draft has failed the fact checker since you last asked for it, by job."""
+    """How many times each blocked draft has failed the fact checker since you last asked for it, by job.
+
+    A block that took a ready draft out of Ready is no try at writing it: the draft passed, and what blocked it was a
+    check of it again, after a hand edit, a refresh or a change to your sources (r4 adversarial 2, QA 4). Only the
+    blocks after that one count, each a draft written again that failed."""
     rows = conn.execute(
-        """SELECT e.job_id, COUNT(*) AS tries FROM events AS e JOIN jobs AS j ON j.id = e.job_id
-           WHERE j.status = 'needs_fix' AND e.kind = 'needs_fix' AND e.id > COALESCE(
+        """SELECT e.job_id, e.kind FROM events AS e JOIN jobs AS j ON j.id = e.job_id
+           WHERE j.status = 'needs_fix' AND e.kind IN ('needs_fix', 'ready', 'shortlisted', 'new', ?) AND e.id > COALESCE(
                (SELECT MAX(id) FROM events WHERE job_id = e.job_id AND kind = ?), 0)
-           GROUP BY e.job_id""",
-        (TAILOR_REQUESTED,),
+           ORDER BY e.id""",
+        (TAILOR_REQUESTED, TAILOR_REQUESTED),
     ).fetchall()
-    return {row["job_id"]: row["tries"] for row in rows}
+    tries: dict[int, int] = {}
+    before: dict[int, str] = {}
+    for row in rows:
+        job_id, kind = row["job_id"], row["kind"]
+        if kind == "needs_fix" and before.get(job_id) != "ready":
+            tries[job_id] = tries.get(job_id, 0) + 1
+        before[job_id] = kind
+    return {job_id: count for job_id, count in tries.items() if count}
+
+
+# Where one of the assay's findings ends in a needs_fix event's detail, which joins them with "; ": before the next
+# one's opening capital, outside any line a finding quotes, which may hold "; " and a capital itself.
+NEXT_FINDING = re.compile(r"; (?=[A-Z])")
+QUOTED_LINE = re.compile(r"(?<!\w)'[^\n]{2,}?'(?!\w)|(?<!\w)\"[^\n]{2,}?\"(?!\w)")
+FINDINGS_KEPT = 500
+# What a "polished" event says when the pass it made failed and the draft that passed before it was put back, so the
+# block it logged was of a draft thrown away, and no try of the one that's back.
+PUT_BACK = "that passed is back"
+
+
+def findings_of(detail: str) -> list[str]:
+    """The assay's findings a needs_fix event's detail holds, each whole, in order."""
+    quoted = [(found.start(), found.end()) for found in QUOTED_LINE.finditer(detail)]
+    cuts = [match.start() for match in NEXT_FINDING.finditer(detail)
+            if not any(start < match.start() < end for start, end in quoted)]
+    pieces = [detail[start:end] for start, end in zip([0, *(cut + 2 for cut in cuts)], [*cuts, len(detail)], strict=True)]
+    return [piece for piece in pieces if piece.strip()]
+
+
+def passed_after(conn, job_id: int) -> dict[str, Any] | None:
+    """For a draft whose latest pass came after the assay blocked tries at it, how many blocked tries there were and
+    what the first was blocked for (#524): {"blocked": n, "first": its first finding, "findings": all of them}. None for
+    a draft that passed first time.
+
+    Only real tries count: the drafts written towards this pass. A block of a pass made to clear warnings, which was
+    thrown away and the draft that passed put back, isn't one. Nor is a draft that passed before it was blocked again,
+    by a recheck, an edit or a change to the fact bank: that pass is no Nth try, and the block may be of a draft that's
+    gone, so nothing is said."""
+    rows = conn.execute("SELECT kind, detail FROM events WHERE job_id = ? AND kind IN ('ready', 'needs_fix', 'polished') "
+                        "ORDER BY id", (job_id,)).fetchall()
+    seen: list[tuple[str, str]] = []
+    for row in rows:
+        if row["kind"] != "polished":
+            seen.append((row["kind"], row["detail"] or ""))
+        elif PUT_BACK in (row["detail"] or "") and [kind for kind, _ in seen[-2:]] == ["needs_fix", "ready"]:
+            del seen[-2:]  # The pass's own block, and the draft that passed put back.
+    if not seen or seen[-1][0] != "ready":
+        return None
+    blocked = []
+    for kind, detail in reversed(seen[:-1]):
+        if kind == "ready":
+            return None
+        blocked.append(detail)
+    if not blocked:
+        return None
+    findings = findings_of(blocked[-1])
+    # The event keeps the first FINDINGS_KEPT characters of the findings, so the last of them may be cut short.
+    if findings and len(blocked[-1]) >= FINDINGS_KEPT:
+        findings[-1] += "…"
+    return {"blocked": len(blocked), "first": findings[0] if findings else "", "findings": findings}
 
 
 def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, Any]:
     data = dict(row)
     data.pop("undo", None)  # Only Undo reads it.
     data.pop("board_text", None)  # Only matching a board's listings reads it, and it's the board's text, unfenced.
+    data.pop("fit_advice", None)  # Only the job's own panel shows it, once it's checked against the fact bank (stretch.py).
     if not include_description:
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):
         data[key] = json.loads(data.get(key) or "[]")
+    # A posting you added yourself, which is labelled so, judged ahead of the boards' postings and kept whatever their
+    # filters think. It isn't a pick: that's `priority`, which only Tailor this one first sets (#539).
+    data["added"] = data.get("source_key") == "manual"
+    if data["score_reasons"]:
+        from . import score  # Here, since score's own imports read this module.
+
+        data["score_reasons"] = [score.said_now(reason) if isinstance(reason, str) else reason for reason in data["score_reasons"]]
     data["check_result"] = json.loads(data["check_result"]) if data.get("check_result") else None
     if "offer_terms" in data:
         try:

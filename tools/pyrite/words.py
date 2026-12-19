@@ -114,6 +114,8 @@ def _queue_line(job: dict[str, Any]) -> str:
         said.append("posted today" if age == 0 else "posted yesterday" if age == 1 else f"posted {plural(age, 'day')} ago")
     if job.get("priority"):
         said.append("your pick")
+    elif job.get("added"):
+        said.append("added by you")
     if job.get("fit"):
         said.append(f"fit {job['fit']}")
     if job.get("is_new") and job.get("age_days") is None:
@@ -169,11 +171,12 @@ EVENT_NAMES = {
     "tailor_requested": "Asked to tailor it next", "reposted": "Reposted", "redated": "Re-dated", "linked": "Linked to the live posting",
     "posting_down": "Posting came down", "posting_up": "Posting back up", "offer_terms": "Offer terms", "next_action": "Next step",
     "fill_sheet": "Wrote the fill sheet", "superseded": "Old-name documents put aside",
-    "polished": "Polished", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
+    "polished": "Polished", "retried": "Asked Claude again", "triage_failed": "Judging failed", "tailor_failed": "Tailoring failed",
+    "limit_cut": "Next try left for the next run",
     "profile_change_accepted": "Took a change to your profile", "profile_changed": "Profile changed during a run",
     # A rewrite's done and failed kinds are shared by all three; the detail says which document it was.
     "refresh_started": "Resume rewrite started", "refresh_letter_started": "Cover letter rewrite started",
-    "draft_again_started": "Draft again started", "refresh_done": "Rewrite kept", "refresh_failed": "Rewrite failed",
+    "draft_again_started": "Draft again started", "refresh_done": "Rewrite finished", "refresh_failed": "Rewrite failed",
     "draft_edited": "Edited the draft by hand", "line_confirmed": "Confirmed a line as honest", "answers_started": "Drafting answers to the form's questions",
     "answers_done": "Answers to the form's questions drafted", "answers_failed": "Answers to the form's questions failed",
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
@@ -207,6 +210,8 @@ def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]
         said.append(f"track {plain(data['track'])}")
     if data.get("priority"):
         said.append("your pick")
+    elif data.get("added") and str(data.get("track") or "").lower() != "added by you":
+        said.append("added by you")  # Unless its track says so already, as one no role type takes does.
     lines.append(f"{', '.join(said)}.")
     if data.get("fit"):
         reason = f": {plain(data['fit_reason'])}" if data.get("fit_reason") else "."
@@ -229,14 +234,32 @@ def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]
     return "\n".join(lines)
 
 
-def check(report: dict[str, Any]) -> str:
-    """The assay's verdict: whether it passed, each error and warning on a line of its own, and which drafter built the files."""
+def _flagged_lines(at: dict[str, Any] | None) -> list[str]:
+    """The lines under a finding that put each number and term it lists on its line, and say which can't be (#531)."""
+    if not at:
+        return []
+    lines = [f"      {value['value']}: {at['file']} line {line['line']}: {plain(line['text'])}"
+             for value in at["values"] for line in value["lines"]]
+    if at.get("unplaced"):
+        lines.append(f"      {', '.join(at['unplaced'])}: {at['why']}.")
+    return lines
+
+
+def check(report: dict[str, Any], where: list[dict[str, Any] | None] | None = None,
+          warned: list[dict[str, Any] | None] | None = None) -> str:
+    """The assay's verdict: whether it passed, each error and warning on a line of its own, and which drafter built the
+    files. `where` and `warned`, checks.flagged_where's for the errors and the warnings, put each number and term a
+    finding lists on its line (#531)."""
     errors, warnings = report["errors"], report["warnings"]
     lines = ["The assay passed this draft." if report["ok"] else f"The assay blocked this draft: {plural(len(errors), 'problem')} to fix."]
-    lines += [f"  - {plain(error)}" for error in errors]
+    for error, at in zip(errors, where or [None] * len(errors), strict=True):
+        lines.append(f"  - {plain(error)}")
+        lines += _flagged_lines(at)
     if warnings:
         lines.append(f"{plural(len(warnings), 'warning')}, which don't block it:")
-        lines += [f"  - {plain(warning)}" for warning in warnings]
+        for warning, at in zip(warnings, warned or [None] * len(warnings), strict=True):
+            lines.append(f"  - {plain(warning)}")
+            lines += _flagged_lines(at)
     overlap = report.get("overlap") or {}
     if overlap.get("pct") is not None:
         wanted = len(overlap["covered"]) + len(overlap["missing"])
@@ -253,15 +276,16 @@ def check(report: dict[str, Any]) -> str:
 
 def _totals(label: str, totals: dict[str, Any]) -> str:
     failed = f", {totals['failed']:,} failed" if totals["failed"] else ""
-    return (f"  {label}: {plural(totals['runs'], 'run')}{failed}, {totals['minutes']:g} minutes, "
+    return (f"  {label}: {plural(totals['runs'], 'Claude call')}{failed}, {totals['minutes']:g} minutes, "
             f"{totals['input_tokens']:,} tokens in and {totals['output_tokens']:,} out, ${totals['cost_usd']:.2f}")
 
 
 def usage(data: dict[str, Any]) -> str:
-    """`pyrite usage` for a person: the Claude runs Pyrite started, this week, all time and by kind."""
+    """`pyrite usage` for a person: the Claude calls Pyrite made, this week, all time and by kind. Each time Pyrite asks
+    Claude is one call, as the dashboard's estimates and field report count them."""
     if not data["all"]["runs"]:
-        return "Pyrite hasn't started any Claude runs yet."
-    lines = ["Claude runs Pyrite started:", _totals("Last 7 days", data["week"]), _totals("All time", data["all"])]
+        return "Pyrite hasn't made any Claude calls yet."
+    lines = ["Claude calls Pyrite made:", _totals("Last 7 days", data["week"]), _totals("All time", data["all"])]
     lines += [_totals(kind["label"], kind) for kind in data["kinds"]]
     return "\n".join(lines)
 

@@ -18,7 +18,7 @@ from datetime import date
 from typing import Any
 
 from . import pay
-from .store import get_job, log_event, set_status
+from .store import TODO_DUE, get_job, log_event, set_status
 
 ACCEPTED = "accepted"
 # The next step an offer's answer-by date sets, as "Follow up" is the one applying sets. One you write yourself stays.
@@ -253,5 +253,5 @@ def orders(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
              _count(drafts, "draft hasn't", "drafts haven't") + " been sent" if drafts else ""]
     said = " and ".join(part for part in parts if part)
     how = "Tell each employer you're withdrawing, then record it on the Offer page" if apps else "Pass on them on the Offer page"
-    return [{"rank": 1, "kind": "Wrap up", "job_id": None, "tab": "pipeline/offer",
+    return [{"rank": TODO_DUE, "kind": "Wrap up", "job_id": None, "tab": "pipeline/offer",
              "text": f"You took the offer from {taken['company']}", "detail": f"{said[:1].upper()}{said[1:]}. {how}."}]

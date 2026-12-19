@@ -5,7 +5,8 @@
 ## The schedule
 
 ```text
-05:15  Pan timer         reads the job boards, filters and ranks, then checks mail for replies (no AI, no usage cost)
+05:15  Pan timer         reads the job boards, filters and ranks, then checks mail for replies (no AI, no usage cost,
+                         except a mail check through Gmail, which is a Claude Code run)
 07:00  Daily Claude run  judges new postings, tailors resumes, leaves a field report
 any    You               read each draft, apply on the company's site, log what comes back
 ```
@@ -60,9 +61,9 @@ Both limits count on points for skills. A title that matches a role type is wort
 
 Your own picks come first, then postings whose deadline is within `decide_days`, then the rest in Priority order. A posting whose firm deadline has gone by, that's **Too low to bother** on pay, or that has one of your [dealbreakers](prospects.md#dealbreakers), isn't judged unless you picked it.
 
-**Tailoring.** The run then writes up to `tailor_per_day` drafts from Being tailored: your picks first, then the ones closing within `decide_days`, then strong before good, then by Priority. A stretch fit you haven't picked isn't in that line, so it never takes one of the day's drafts. A draft that has failed the assay `fix_attempts` times is left alone until you ask for it again, and one with a dealbreaker until you pick it. So is a draft whose documents couldn't be built, such as a PDF that didn't read back whole, even one you picked, since Claude rewriting it can't fix that: fix what the message says and **Check again**, or use **Tailor this one first** after the failure to have it rewritten anyway.
+**Tailoring.** The run then writes up to `tailor_per_day` drafts from Being tailored: your picks first, then postings you added, then the ones closing within `decide_days`, then strong before good, then by Priority. A stretch fit you haven't picked isn't in that line, so it never takes one of the day's drafts. A draft that has failed the assay `fix_attempts` times is left alone until you ask for it again, and one with a dealbreaker until you pick it. So is a draft whose documents couldn't be built, such as a PDF that didn't read back whole, even one you picked, since Claude rewriting it can't fix that: fix what the message says and **Check again**, or use **Tailor this one first** after the failure to have it rewritten anyway.
 
-**Your pick.** **Tailor this one first** on a job, or **T** in its panel, marks it as yours. It shows **Your pick** on its card. The next run judges and writes it ahead of everything else, whatever its score, pay, verdict, dealbreakers or failed tries. `pyrite queue` lists what the next run will work on, in this order.
+**Your pick.** **Tailor this one first** on a job, or **T** in its panel, marks it as yours. It shows **Your pick** on its card. The next run judges and writes it ahead of everything else, whatever its score, pay, verdict, dealbreakers or failed tries. Adding a posting yourself isn't picking it: it shows **Added by you**, and a run judges and writes it after your picks and ahead of the boards' postings, whatever its score, pay or deadline, but a stretch fit or a dealbreaker holds it back as it would any other until you pick it. `pyrite queue` lists what the next run will work on, in this order.
 
 **When Claude fails.** A posting or draft that Claude stops on with an error, such as when it's overloaded, is left for the next run, and its timeline keeps what Claude said. The briefing counts and names them, with the first error. A run in which every call to Claude failed counts as a failed run, and so does a **Tailor these now** that Claude failed on every time, so the status line, the notification and `pyrite run` say it failed.
 
@@ -97,8 +98,29 @@ Either way, the code holds two lines by itself. Only `pyrite finish` can mark a 
 
 ## Claude usage
 
-The **Sources** tab shows what the Claude runs Pyrite started have used: runs, time, tokens and cost, for the last 7 days and all time. `pyrite usage` prints the same numbers.
+The **Sources** tab shows what the Claude runs Pyrite started have used: Claude calls, time, tokens and cost, for the last 7 days and all time, and for each kind of run. Each time Pyrite asks Claude is one call, so a daily run makes one for each posting it judges and each try at a draft. `pyrite usage` prints the same numbers. **Settings › Claude** shows the last 7 days and all time with a button to the table, the status pop-up at the top has the last 7 days in a line, and **Go to** (Ctrl+K) finds it as **Claude usage**.
+
+### Before and after a run
+
+Pyrite advises and you decide: it says what a run is likely to spend, and never stops one or changes a limit for it unless you set [a limit on Claude calls](#your-limits-on-claude-calls) yourself.
+
+- **Before.** Every button that starts a Claude run says, in the question it asks first and straight after the question itself, about how many Claude calls it makes, worked out from what's waiting and your limits: "About 6 to 26 Claude calls: 6 postings to judge, up to 5 drafts at up to 4 calls each." Up to 4, since a draft gets a first try, up to two fixes when the assay blocks it, and one pass to clear warnings. A limit of yours that would stop the run is said with it. Under what the run does, what the last run of the same kind used ("Last time: 14 Claude calls, under a minute, about 112k tokens"), or "No earlier run to go by" when there's none ("No earlier run of this kind" for a run on one job), and the last 7 days. **Tailor these now** with no run of its own goes by the drafting part of the last daily run ("The last run's drafting: …"), or says "No earlier Tailor these now to go by". Buttons that start without a question, such as a web search, say it in a line beside them. The **Judge** item on To do leads with the range too. Last, each question says what the run sends to Anthropic: in one short sentence for the daily run and **Tailor these now**, whose full lists are long, with any note true only now, such as the git note, and a pointer to [What leaves this computer](privacy.md#each-claude-run), which has the full list.
+- **Under the limits.** **Settings › Daily run** says the most calls a run can make with the numbers you've typed, saved or not: every posting it may judge, every draft at its every try, and the skill look-up when that's on. Most runs make fewer.
+- **After.** The field report ends with what the run's own calls used and the last 7 days' ("Used 14 Claude calls, under a minute, about 112k tokens; in the last 7 days, …"), and **Tailor these now** says the same beside its result. A draft that's tried again has **Asked Claude again** on its timeline, since each try is a call of its own.
+
+These are estimates. A call's size depends on the posting and on what the assay finds, and a run you started at the same time as another, such as a **Refresh resume** while the daily run goes, is counted to its own kind.
 
 - **Counted:** every Claude run Pyrite starts, including runs that failed: the daily run's judging and tailoring (`pyrite run`, **Run Claude now** and **Tailor these now**), Refresh resume, Refresh cover letter, Draft again, Application questions, Interview prep, checking mail through the Gmail connector, industry outlooks, employer research, skill-age research, Import facts and Interview me on the Profile tab, and the AI usage review. An industry outlook none of whose points cited a page Claude found counts as failed.
 - **Not counted:** a Claude Code session of your own, such as the older way of running the daily run from `tools/pyrite/daily_run.md`, since Pyrite doesn't start it.
 - **Cost** is Claude Code's own estimate at API prices. On a Claude plan it isn't a bill. Claude Code reports it only when a run ends, so a run stopped for running out of time has no cost: its tokens are counted from the messages it printed, and the cost shows with a **+**, since it leaves that run out.
+
+### Your limits on Claude calls
+
+Two limits under **Settings › Daily run › Limits on Claude calls**, both off (0) until you set them, and never set by Pyrite. They're `max_calls` and `max_calls_week` under `[run]` in `search.toml`.
+
+- **Stop a run after this many Claude calls** ends a run once it has made that many.
+- **Skip runs once the last 7 days made this many** skips a run when the last 7 days have already made that many Claude calls, counting every kind Pyrite started, as **Settings › Claude** counts them. A run that reaches it on the way stops there too. Older calls fall out of the 7 days, so runs start again on their own.
+
+They hold the daily run, whether the schedule, **Run Claude now** or `pyrite run` started it, and **Tailor these now**. `pyrite run --anyway` runs while the daily runs are paused, and still keeps to them. **Refresh resume** and the other buttons for one job ask you every time, so the limits don't hold them, though their calls count towards the week's.
+
+A run asks before each call, never in the middle of one, so it stops between steps: a draft it wrote has been checked, and one that passed keeps its warnings rather than spend a call clearing them. The field report then starts with why and what waits: "Stopped at 20 Claude calls, your limit for a run; 3 postings to judge and 2 drafts wait for the next run." A skipped run says "Skipped: the last 7 days made 52 Claude calls, over your limit of 50 a week, so this run made none", and what waits. A draft the assay blocked on a try, whose next try the limit left for the next run, is named apart from the drafts that are simply blocked, and its timeline says so, since the next run tries it again without a Refresh. Before you start a run, its question says when a limit would cut it short ("Your limit stops it at 20 Claude calls"). Once the week's limit is reached, To do's **Judge** item says so and offers no **Run Claude now**, since the run would make none.

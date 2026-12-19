@@ -579,7 +579,7 @@ class OnTheDashboard(Base):
         state = server.build_state(self.conn, CFG)
         order = next(o for o in state["orders"] if o["job_id"] == job)
         self.assertEqual(order["kind"], "Closing soon")
-        self.assertEqual(order["rank"], 2)
+        self.assertEqual(order["rank"], store.TODO_FIX)
         self.assertIn("Decide now", order["detail"])
 
 
