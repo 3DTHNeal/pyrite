@@ -43,6 +43,46 @@ def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> 
     return {key: checks.flagged_where(result.get(key) or [], documents) for key in ("errors", "warnings")}
 
 
+def blocked_fix(job) -> str:
+    """What fixes a blocked draft now, read from its last verdict, so its main button and To do's Blocked item name that
+    rather than a run that would most likely be blocked again (#533): "recheck" when no rewrite of the text can fix what
+    blocked it, such as a build that failed, so the fix is outside the draft and Check again follows it; "confirm" when
+    it was blocked only for titles and roles, which a line confirmed as honest can clear, if it's true; "letter" when
+    only the cover letter was blocked; otherwise "resume"."""
+    result = job["check_result"] or {}
+    if checks.unfixable(result):
+        return "recheck"
+    errors = result.get("errors") or []
+    if errors and set(errors) <= set(result.get("title_role") or []):
+        return "confirm"
+    if errors and all(error.startswith(f"{checks.DRAFT_LABELS[FILES['letter']]} ") for error in errors):
+        return "letter"
+    return "resume"
+
+
+def panel_fix(job) -> str | None:
+    """The fix a blocked draft's panel names on its main button, from blocked_fix() and what the panel can do: "confirm"
+    when every finding is one a line it offers to confirm would clear (#417), so the question is whether that line is
+    true; "edit" when the fix is a rewrite but none can run here; None for a draft that isn't blocked, or that has
+    nothing to fix with, which keeps Tailor this one first."""
+    if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
+        return None
+    errors = {error.replace(checks.ELSEWHERE, "") for error in (job["check_result"] or {}).get("errors") or []}
+    offered = [entry for lines in (job.get("confirmable") or {}).values() for entry in lines
+               if not entry.get("refused") and not entry.get("later")]
+    if errors and offered and errors <= {error for entry in offered for error in entry["errors"]}:
+        return "confirm"
+    fix = blocked_fix(job)
+    if fix == "confirm":
+        # Blocked for titles and roles only, but for no line the panel offers, such as a bare title: a rewrite, then.
+        fix = "resume" if any(error.startswith(checks.DRAFT_LABELS[FILES["resume"]]) for error in errors) else "letter"
+    if fix == "letter" and not job.get("can_refresh_letter"):
+        fix = "resume"
+    if fix == "resume" and not job.get("can_refresh"):
+        return "edit" if job.get("can_edit") else None
+    return fix
+
+
 def hashes(found: dict[str, str | None]) -> dict[str, str]:
     """A digest of each document as the page was given it, so a save can tell that the file changed under the edit."""
     return {kind: hashlib.sha256(text.encode("utf-8")).hexdigest() for kind, text in found.items() if text is not None}

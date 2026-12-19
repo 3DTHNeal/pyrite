@@ -370,6 +370,40 @@ def _history_text(job: dict[str, Any]) -> str:
     return ""
 
 
+# What fixes a blocked draft now, in the words of its main button (#533).
+BLOCKED_FIX_WORDS = {"resume": "Refresh resume or Edit fixes it now", "letter": "Refresh cover letter or Edit fixes it now",
+                     "confirm": "If the line is true as written, confirm it; if not, Edit or Refresh resume fixes it now",
+                     "recheck": "Fix what it names, then Check again"}
+
+
+def _blocked_words(job: dict[str, Any], fix_limit: int) -> dict[str, str]:
+    """To do's words for a blocked draft (#533): what blocked it first, and what fixes it now, in the words of its main
+    button, with the next run trying again as the fallback rather than the advice. `own` is its words in a group."""
+    errors = (job["check_result"] or {}).get("errors") or []
+    first = shorten(f"Blocked for: {errors[0]}", ORDER_REASON) if errors else ""
+    if first and first.rstrip("'\"’”")[-1:] not in ".?!…":
+        first += "."
+    if job.get("refreshing"):
+        own = _joined(first, "Claude is rewriting it now, and it's checked again when that's done.")
+        return {"own": own, "detail": own}
+    if job.get("queue_skip") == "build":
+        own = ("Its documents couldn't be built, which a rewrite can't fix, so the daily run leaves it to you. "
+               "Open it to see why, fix that, then Check again.")
+        return {"own": own, "detail": own}
+    fix = drafts.blocked_fix(job)
+    now = BLOCKED_FIX_WORDS[fix]
+    tries = job.get("fix_attempts", 0)
+    if tries >= fix_limit:
+        said = _joined(f"Failed {tries} times, so the daily run has stopped retrying it.", first, f"{now}.")
+        return {"own": said, "detail": said}
+    return {"own": _joined(first, f"{now}."),
+            "detail": _joined(first, f"{now}; otherwise the next run tries again." if fix != "recheck" else f"{now}.")}
+
+
+def _joined(*parts: str) -> str:
+    return " ".join(part for part in parts if part)
+
+
 def _attach_runs(job: dict[str, Any], replies: dict[int, dict[str, Any]], refreshes: dict[int, dict[str, Any]],
                  preps: dict[int, dict[str, Any]], tries: dict[int, int], scams: dict[int, dict[str, Any]] | None = None) -> None:
     job["possible_reply"] = replies.get(job["id"])
@@ -453,16 +487,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
             reach.append(job)
         elif job["status"] == "needs_fix":
-            tries = job.get("fix_attempts", 0)
-            detail, own = "The draft failed the assay. The next run retries it.", ""
-            if job.get("queue_skip") == "build":
-                own = ("Its documents couldn't be built, which a rewrite can't fix, so the daily run leaves it to you. "
-                       "Open it to see why, fix that, then Check again.")
-                detail = own
-            elif tries >= fix_limit:
-                stopped = "so the daily run has stopped retrying it. Open it to see why, then use Tailor this one first to try again."
-                detail, own = f"The draft failed the assay {tries} times, {stopped}", f"Failed {tries} times, {stopped}"
-            orders.append({"rank": TODO_FIX, "kind": "Blocked", "job_id": job["id"], "text": name, "detail": detail, "own": own})
+            orders.append({"rank": TODO_FIX, "kind": "Blocked", "job_id": job["id"], "text": name, "drawer_tab": "documents",
+                           **_blocked_words(job, fix_limit)})
     def soon(job):
         """Urgent: closing within SOON days, or a floor date already past."""
         days = job["days_to_deadline"]
@@ -550,7 +576,7 @@ INBOX_CAUSES = {
     "Send": "Drafts that passed the assay. Read each through, then send it.",
     "Check again": "What the assay read changed after it passed them, a draft or your fact bank, so check each again before you send it.",
     "Closing soon": "Postings that close before the next runs could get to them. Decide on each now: Tailor this one first, or pass.",
-    "Blocked": "Drafts that failed the assay. The next run retries each, up to its limit.",
+    "Blocked": "Drafts that failed the assay. Open one to see what blocked it and fix it now; otherwise the next run tries each again, up to its limit.",
     "Posting down": "Postings you applied to that have come down.",
     "Rework": "Drafts written before you answered a gap they list. Refresh resume or Tailor this one first, or Got it to keep one as it is.",
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
@@ -976,6 +1002,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # A new workspace being set up asks for no code (confirm.require), so the panel says which it is.
     job["confirm_needs_code"] = not workspace.setting_up()
     job["can_refresh_letter"] = job["can_refresh"] and job["draft_text"]["letter"] is not None
+    # What fixes a blocked draft now, which its main button names (#533).
+    job["blocked_fix"] = drafts.panel_fix(job)
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
     job["answers_run"] = answers.states(conn).get(job_id)

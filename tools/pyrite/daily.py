@@ -477,7 +477,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     found = queue(conn, cfg, limit=BATCH_LIMIT, stretch=True)
     drafts = found["to_tailor"]
     stuck = len(found["stuck"])
-    skipped = f" {stuck} stuck draft{'s' if stuck != 1 else ''} left alone: use Tailor this one first to retry one." if stuck else ""
+    skipped = f" {stuck} stuck draft{'s' if stuck != 1 else ''} left alone: open one to fix it now, or use Retry on the next run on it." if stuck else ""
     if not drafts:
         return "Nothing is waiting to be tailored." + skipped
     ready, blocked, not_written, left = [], [], [], 0

@@ -664,6 +664,11 @@ function groupNames(orders) {
   return names.length < 3 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names[2]}`;
 }
 
+function openJobAt(o, list) {
+  if (o.drawer_tab) drawerTab = o.drawer_tab;
+  return openJob(o.job_id, list, true);
+}
+
 function renderOrders() {
   renderBriefing();
   const kindClass = (kind) => `kind kind-${kind.toLowerCase().replace(/\s+/g, "-")}`;
@@ -682,7 +687,8 @@ function renderOrders() {
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
         title: o.tab ? `Opens the ${railLabel(o.tab)} tab` : null,
-        onclick: () => (o.job_id ? openJob(o.job_id, sluiceIds, true) : o.tab ? showTab(o.tab, true) : null) },
+        // A blocked draft opens at Documents, where what blocked it and the fix are (#533).
+        onclick: () => (o.job_id ? openJobAt(o, sluiceIds) : o.tab ? showTab(o.tab, true) : null) },
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
@@ -940,7 +946,8 @@ function dealbreakerBlock(job) {
 }
 
 // The button that picks a job, which overrides its dealbreakers: a prospect's panel names it differently.
-const dealbreakerOverride = (job) => (job.status === "new" ? "Tailor a resume next" : "Tailor this one first");
+const dealbreakerOverride = (job) => (job.status === "new" ? "Tailor a resume next"
+  : job.status === "needs_fix" && job.blocked_fix ? "Retry on the next run" : "Tailor this one first");
 
 // Your dealbreakers, on a job a run could still judge or write. Picking the job overrides them, which the pill says.
 function dealbreakerPill(job) {
@@ -2749,9 +2756,54 @@ function frozenBlock(job) {
 
 function stuckBlock(job) {
   if (job.status !== "needs_fix" || !job.fix_limit || job.fix_attempts < job.fix_limit) return null;
+  const fix = BLOCKED_FIX[job.blocked_fix];
   return h("div", { class: "callout" },
     h("strong", {}, "The daily run has stopped retrying this draft"),
-    h("p", {}, `It failed the assay ${job.fix_attempts} times. Fix the draft and check it again, or use Tailor this one first to give the daily run another set of tries.`));
+    h("p", {}, `It failed the assay ${job.fix_attempts} times. ${fix ? `${fix.label(job)} above fixes it now` : "Fix the draft and check it again"}, `
+      + "or Retry on the next run, under More, gives the daily run another set of tries."));
+}
+
+// What fixes a blocked draft now, as the server reads it from the verdict (drafts.panel_fix), so its main button names
+// that and not a place in line, which would spend a run that's likely to be blocked again (#533). A rewrite asks first,
+// as each does, and says the draft now is kept beside the new one.
+const BLOCKED_FIX = {
+  confirm: { label: (job) => (blockedLines(job) > 1 ? "Review the blocked lines" : "Review the blocked line"),
+    title: "A line was blocked for a title or a role. If it's true as written, confirm it; if not, change it.",
+    run: (job) => goToFix(job, "#drawer .confirm-lines button[data-line]") },
+  resume: { label: () => REWRITES.resume.label, title: "Have Claude rewrite the resume, with what to change from Documents if you typed it. "
+    + "It asks first. The resume now is kept as resume.previous.md.", run: (job) => rewriteFromHere(job, "resume") },
+  letter: { label: () => REWRITES.letter.label, title: "Have Claude rewrite the cover letter, with what to change from Documents if you typed it. "
+    + "It asks first. The letter now is kept as cover-letter.previous.md.", run: (job) => rewriteFromHere(job, "letter") },
+  edit: { label: () => "Edit the draft", title: "Change the resume or letter yourself. Saving checks it again, and keeps the file from before.",
+    run: (job) => { editingDrafts.set(job.id, job.draft_hash || {}); pickDrawerTab("documents", false); redrawInPlace(job.id); } },
+  recheck: { label: () => "Check again", title: "What blocked it isn't in the draft's text, so a rewrite can't fix it. Fix that, then check again.",
+    run: (job) => tryAct(job.id, { action: "recheck" }, "Couldn't check this draft") },
+};
+
+const blockedLines = (job) => Object.values(job.confirmable || {}).flat().filter((entry) => !entry.refused && !entry.later).length;
+
+function blockedFixButton(job) {
+  const fix = BLOCKED_FIX[job.blocked_fix];
+  if (!fix) return null;
+  const rewriting = ["resume", "letter"].includes(job.blocked_fix) && refreshing(job);
+  // Going to a line to confirm changes nothing, so the demo shows it working; the rest change the draft.
+  const changes = job.blocked_fix !== "confirm" && inDemo();
+  return h("button", { class: "btn primary", type: "button", title: changes ? demoTitle() : fix.title, disabled: rewriting || changes,
+    onclick: () => fix.run(job) }, rewriting ? rewriteOf(job).running : fix.label(job));
+}
+
+// Documents, where the fix is, scrolled to it with focus on its first control.
+function goToFix(job, selector) {
+  pickDrawerTab("documents", false);
+  const target = document.querySelector(selector);
+  if (!target) return;
+  target.scrollIntoView({ block: "center" });
+  target.focus();
+}
+
+// A rewrite from the main button takes the line typed for it under Documents, if any, as that tab's buttons do.
+function rewriteFromHere(job, which) {
+  startRefresh(job, which, $("drawer").querySelector(".rewrite-ask"));
 }
 
 function actionButtons(job, noteEl) {
@@ -2771,8 +2823,16 @@ function actionButtons(job, noteEl) {
     case "new":
       return [triageButton("Tailor a resume next", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
     case "shortlisted":
-    case "needs_fix":
       return [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
+    case "needs_fix": {
+      // A blocked draft's main button is what fixes it now (#533). Putting it first for the next run is still there,
+      // under More, for a draft to leave to the run.
+      const retry = triageButton("Retry on the next run", "tailor_next", "btn", "T");
+      retry.title = "Puts it first in line for the next daily run, with a fresh set of tries. Shortcut: T";
+      const fix = blockedFixButton(job);
+      return fix ? [fix, triageButton("Pass", "pass", "btn", "P"), retry, appliedAnyway]
+        : [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
+    }
     case "ready":
       return [h("button", { class: "btn primary", type: "button", onclick: () => confirmApplied(job, note()) }, "I applied"), triageButton("Pass", "pass")];
     case "applied":
@@ -3314,7 +3374,7 @@ const ordinal = (n) => `${n}${[11, 12, 13].includes(n % 100) ? "th" : { 1: "st",
 function retriedNote(job) {
   const after = job.passed_after;
   if (!after || !after.blocked) return null;
-  const stop = /[.!?…]$/.test(after.first) ? "" : ".";
+  const stop = /[.!?…]['"’”]*$/.test(after.first) ? "" : ".";
   return h("p", { class: "passed-retried" }, `Passed on the ${ordinal(after.blocked + 1)} try. The 1st was blocked for: `
     + `${after.first}${stop} Read the same part of this draft closely before you send it.`);
 }
@@ -3470,11 +3530,14 @@ const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).joi
 // beside the buttons, which goes into the prompt as your instruction, apart from the posting.
 const REWRITES = {
   resume: { action: "refresh_resume", label: "Refresh resume", running: "Refreshing resume…", noun: "resume",
-    question: "Have Claude rewrite this resume from the posting and your fact bank?" },
+    question: "Have Claude rewrite this resume from the posting and your fact bank?",
+    kept: "The resume now is kept as resume.previous.md in its folder." },
   letter: { action: "refresh_letter", label: "Refresh cover letter", running: "Refreshing letter…", noun: "cover letter",
-    question: "Have Claude rewrite this cover letter from the posting and your fact bank?" },
+    question: "Have Claude rewrite this cover letter from the posting and your fact bank?",
+    kept: "The letter now is kept as cover-letter.previous.md in its folder." },
   again: { action: "draft_again", label: "Draft again", running: "Drafting again…", noun: "draft",
-    question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?" },
+    question: "Have Claude write this draft again from the start: the resume, the letter and the notes, from your master files, as the daily run first did?",
+    kept: "The resume and letter now are kept as resume.previous.md and cover-letter.previous.md in its folder." },
 };
 const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
 
@@ -3482,7 +3545,7 @@ async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
-  const question = `${kind.question}${said}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.`;
+  const question = `${kind.question}${said}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);

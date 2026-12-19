@@ -13,7 +13,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base, ClaudeRun
 
-from pyrite import checks, cli, pipeline, server, store, words
+from pyrite import checks, cli, drafts, pipeline, server, store, words
 
 assert support  # imported first, for the throwaway workspace
 
@@ -153,6 +153,117 @@ class PassedOnARetry(ClaudeRun):
         self.assertIsNone(server.job_detail(self.conn, self.job, CFG)["passed_after"])
 
 
+# A resume line the title and role checks block, and that's true: one the panel offers to confirm (#417).
+HONEST = "- Firmware lead on 3 robot launches."
+BLOCKED_RESUME = RESUME.replace("- Software lead on 3 robot launches.", HONEST, 1)
+
+
+class TheFix(unittest.TestCase):
+    """What fixes a blocked draft now, read from its verdict (#533). Phrase family: each kind of verdict, and those that
+    mustn't be taken for it."""
+
+    def test_each_verdict_names_its_fix(self):
+        cases = [
+            ({"errors": ["Resume has numbers not in the fact bank: 12"]}, "resume"),
+            ({"errors": ["Cover letter has numbers not in the fact bank: 12"]}, "letter"),
+            ({"errors": ["Cover letter has numbers not in the fact bank: 12", "Resume names terms not in your approved "
+                         "sources: IEC"]}, "resume"),
+            ({"errors": ["Build failed: soffice exited 1"]}, "recheck"),
+            ({"errors": ["Resume has numbers not in the fact bank: 12"], "old_names": ["Old_Resume.pdf"]}, "recheck"),
+            # Titles and roles only, which a line confirmed as honest clears, if it's true; with anything else, a rewrite.
+            ({"errors": ["Resume names a title your record doesn't hold"], "title_role": ["Resume names a title your record doesn't hold"]},
+             "confirm"),
+            ({"errors": ["Resume names a title your record doesn't hold", "Resume has numbers not in the fact bank: 12"],
+              "title_role": ["Resume names a title your record doesn't hold"]}, "resume"),
+            # No verdict on record, as a draft moved to needs_fix by hand: the resume, as a run would rewrite it.
+            ({}, "resume"),
+            (None, "resume"),
+        ]
+        for result, fix in cases:
+            with self.subTest(result=result):
+                self.assertEqual(drafts.blocked_fix({"check_result": result}), fix)
+
+
+class BlockedJob(ClaudeRun):
+    """A blocked draft's panel names its fix, and To do's Blocked item says the same and how to do it now (#533)."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET company = ?, title = ?, status = 'shortlisted' WHERE id = ?", (*support.LETTER_ROLE, self.job))
+        self.conn.commit()
+
+    def blocked(self, resume: str, letter: str | None = None) -> dict:
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        if letter is not None:
+            (self.folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.conn.commit()
+        self.assertFalse(report["ok"])
+        return report
+
+    def detail(self) -> dict:
+        return server.job_detail(self.conn, self.job, CFG)
+
+    def todo(self) -> dict:
+        found = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Blocked"]
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def test_a_number_not_in_the_fact_bank_is_fixed_by_refreshing_the_resume(self):
+        report = self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        self.assertEqual(self.detail()["blocked_fix"], "resume")
+        item = self.todo()
+        first = report["errors"][0]
+        self.assertTrue(item["detail"].startswith(f"Blocked for: {first}"), item["detail"])
+        self.assertIn("Refresh resume or Edit fixes it now; otherwise the next run tries again.", item["detail"])
+        self.assertNotIn("The next run retries it", item["detail"])
+        self.assertEqual(item["own"], f"Blocked for: {first}. Refresh resume or Edit fixes it now.")
+        # It opens the job at Documents, where the verdict and the fix are.
+        self.assertEqual(item["drawer_tab"], "documents")
+
+    def test_a_block_in_the_letter_only_is_fixed_by_refreshing_the_letter(self):
+        letter = (support.LETTER.rstrip("\n") + "\n\nI ran 12 services.\n")
+        report = self.blocked(RESUME, letter)
+        self.assertTrue(all(error.startswith("Cover letter") for error in report["errors"]), report["errors"])
+        self.assertEqual(self.detail()["blocked_fix"], "letter")
+        self.assertIn("Refresh cover letter or Edit fixes it now", self.todo()["detail"])
+
+    def test_a_true_line_blocked_for_its_title_is_fixed_by_confirming_it(self):
+        self.blocked(BLOCKED_RESUME)
+        job = self.detail()
+        self.assertTrue(job["confirmable"], job["check_result"])
+        self.assertEqual(job["blocked_fix"], "confirm")
+        # To do doesn't read every line it could confirm, so it names the way out in the panel too.
+        self.assertIn("If the line is true as written, confirm it", self.todo()["detail"])
+
+    def test_a_ready_or_unwritten_draft_has_no_fix_to_name(self):
+        self.assertIsNone(self.detail()["blocked_fix"])
+        self.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (self.job,))
+        self.assertIsNone(self.detail()["blocked_fix"])
+
+    def test_a_stuck_draft_says_the_run_stopped_and_still_names_the_fix(self):
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        for _ in range(store.DEFAULT_FIX_ATTEMPTS):
+            store.set_status(self.conn, self.job, "needs_fix", "Resume has numbers not in the fact bank: 12")
+        self.conn.commit()
+        detail = self.todo()["detail"]
+        self.assertIn("stopped retrying", detail)
+        self.assertIn("Refresh resume or Edit fixes it now", detail)
+        self.assertNotIn("Tailor this one first", detail)
+
+    def test_while_its_refreshed_to_do_says_so(self):
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        with mock.patch.object(server.refresh, "states", return_value={self.job: {"state": "running", "which": "resume"}}):
+            item = self.todo()
+        self.assertIn("Claude is rewriting it now", item["detail"])
+        self.assertNotIn("fixes it now", item["detail"])
+
+    def test_the_groups_note_says_how_to_fix_one_now(self):
+        cause = server.INBOX_CAUSES["Blocked"]
+        self.assertIn("fix", cause)
+        self.assertNotIn("The next run retries each", cause)
+
+
 class InTheBrowser(Base):
     """The job's panel, as the dashboard draws it, for a draft in the suite's workspace. Skips without Playwright."""
 
@@ -215,7 +326,8 @@ class InTheBrowser(Base):
         store.log_event(self.conn, self.job, "needs_fix", f"{FIRST}; {SECOND}")
         self.assertTrue(self.draft(RESUME)["ok"])
         said = self.panel(lambda page: page.locator("#drawer .callout.passed").inner_text())
-        self.assertIn(f"Passed on the 2nd try. The 1st was blocked for: {FIRST}. Read the same part", said)
+        # Its own full stop, inside the quote, ends the sentence.
+        self.assertIn(f"Passed on the 2nd try. The 1st was blocked for: {FIRST} Read the same part", said)
 
     def test_a_draft_that_passed_first_time_shows_nothing_extra(self):
         self.assertTrue(self.draft(RESUME)["ok"])
@@ -223,6 +335,46 @@ class InTheBrowser(Base):
                                         page.locator("#drawer .passed-retried").count()))
         self.assertIn("The assay passed this draft", said[0])
         self.assertEqual(said[1], 0)
+
+
+    def buttons(self, page) -> tuple[str, list[str]]:
+        primary = page.locator("#drawer .job-actions .btn.primary").inner_text()
+        page.click("#drawer .job-actions summary:text-is('More')")
+        return primary, page.locator("#drawer .job-actions .more-menu button").all_inner_texts()
+
+    def test_a_blocked_drafts_main_button_names_its_fix(self):
+        self.assertEqual(self.panel(self.buttons, "Overview")[0], "Tailor this one first")
+        self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")["ok"])
+        primary, more = self.panel(self.buttons, "Overview")
+        self.assertEqual(primary, "Refresh resume")
+        self.assertIn("Retry on the next run", more)
+        self.assertNotIn("Tailor this one first", more)
+
+    def test_refresh_from_the_main_button_says_the_draft_is_kept(self):
+        self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")["ok"])
+
+        def look(page):
+            asked = []
+            page.on("dialog", lambda dialog: asked.append(dialog.message) or dialog.dismiss())
+            page.click("#drawer .job-actions .btn.primary")
+            page.wait_for_function("() => true")
+            page.wait_for_timeout(200)
+            return asked
+        asked = self.panel(look, "Overview")
+        self.assertEqual(len(asked), 1, asked)
+        self.assertIn("rewrite this resume", asked[0])
+        self.assertIn("resume.previous.md", asked[0])
+
+    def test_a_line_to_confirm_is_the_main_buttons_fix_and_it_goes_there(self):
+        self.assertFalse(self.draft(BLOCKED_RESUME)["ok"])
+
+        def look(page):
+            primary = page.locator("#drawer .job-actions .btn.primary")
+            said = primary.inner_text()
+            primary.click()
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-lines button')")
+            return said, page.locator("#job-panel-documents").is_visible()
+        self.assertEqual(self.panel(look, "Overview"), ("Review the blocked line", True))
 
 
 if __name__ == "__main__":

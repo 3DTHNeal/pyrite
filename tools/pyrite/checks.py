@@ -7253,11 +7253,15 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             return {"ok": False, "errors": [f"Couldn't read {name}: {exc.strerror or exc}."], "warnings": [], "overlap": None}
     resume = drafts["resume.md"]
     blocked_terms: list[str] = []
+    claimed: dict[str, list[str]] = {}
     for found_errors, found_warnings in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
                                                      source_key, source_id, terms_out=blocked_terms,
-                                                     confirmed=frozenset(confirmed)).values():
+                                                     confirmed=frozenset(confirmed), claims_out=claimed).values():
         errors += found_errors
         warnings += found_warnings
+    # Which of the errors are title and role findings, which a line confirmed as honest can clear (#417), so To do can
+    # say when that's the way out without reading every line again (#533). Only a pointer: the verdict is the errors.
+    title_role = [error for error in dict.fromkeys(error for said in claimed.values() for error in said) if error in errors]
     if not called:
         warnings += review_use_warnings({DRAFT_LABELS[name]: text for name, text in drafts.items()}, cfg)
 
@@ -7307,6 +7311,8 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter}
     if blocked_terms:
         report["blocked_terms"] = blocked_terms
+    if title_role:
+        report["title_role"] = title_role
     if stale and (report["ok"] or not rebuilding):
         # Under its own key while finish rebuilds, since then they're its to put aside, not something the check found.
         # A check that fails builds nothing, so finish puts nothing aside, and the report names none (#364).
