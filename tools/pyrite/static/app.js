@@ -3853,7 +3853,7 @@ function confirmLinesBlock(job) {
     offered.length ? [
       h("p", { class: "confirm-lead" }, "The title and role checks are strict on purpose, so now and then they block a true line. Confirming one:"),
       h("ul", { class: "confirm-points" },
-        h("li", {}, "lets that exact line pass the title and role checks, as written, and only there: under the same headings of the same document;"),
+        h("li", {}, "lets that exact line, where it sits, pass the title and role checks;"),
         h("li", {}, "still checks its numbers, terms and citations, and nothing under Do not use or Unsupported can be confirmed;"),
         h("li", {}, "puts it in facts.md under “Confirmed lines”: take it off there, or under Advanced in Profile › Achievements.")),
       h("details", { class: "confirm-more" }, h("summary", {}, "More"),
