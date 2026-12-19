@@ -238,8 +238,10 @@ class NotJudgedYet(Base):
         self.assertEqual((item["text"], item["action"], item["tab"], item["rank"]),
                          ("3 postings not judged yet", "run-claude", "radar", store.TODO_JUDGE))
         self.assertIn("Run Claude now judges them", item["detail"])
-        # The cost leads, so a narrow window's two lines of it still say what pressing it spends.
-        self.assertTrue(item["detail"].startswith("Uses your Claude plan and can take a while."), item["detail"])
+        # The cost leads, so a narrow window's two lines of it still say what pressing it spends, as an estimate (#552):
+        # three to judge, then up to three drafts at up to four calls each.
+        self.assertTrue(item["detail"].startswith("Uses your Claude plan: about 3 to 15 Claude calls by Pyrite's estimate, and "
+                                                  "can take a while."), item["detail"])
         self.assertIn("still has to pass the assay", item["detail"])
         # Above what setup still needs, since judging is what the morning is waiting on.
         kinds = [g["kind"] for g in state["inbox"]]

@@ -97,7 +97,17 @@ Either way, the code holds two lines by itself. Only `pyrite finish` can mark a 
 
 ## Claude usage
 
-The **Sources** tab shows what the Claude runs Pyrite started have used: runs, time, tokens and cost, for the last 7 days and all time. `pyrite usage` prints the same numbers.
+The **Sources** tab shows what the Claude runs Pyrite started have used: Claude calls, time, tokens and cost, for the last 7 days and all time, and for each kind of run. Each time Pyrite asks Claude is one call, so a daily run makes one for each posting it judges and each try at a draft. `pyrite usage` prints the same numbers. **Settings › Claude** shows the last 7 days and all time with a button to the table, the status pop-up at the top has the last 7 days in a line, and **Go to** (Ctrl+K) finds it as **Claude usage**.
+
+### Before and after a run
+
+Pyrite advises and you decide: it says what a run is likely to spend, and never stops one or changes a limit for it.
+
+- **Before.** Every button that starts a Claude run says, in the question it asks first, about how many Claude calls it makes, worked out from what's waiting and your limits: "About 6 to 26 Claude calls: 6 postings to judge, up to 5 drafts at up to 4 calls each." Up to 4, since a draft gets a first try, up to two fixes when the assay blocks it, and one pass to clear warnings. Under that, what the last run of the same kind used ("Last time: 14 Claude calls, under a minute, about 112k tokens"), or "No earlier run to go by" when there's none, and the last 7 days. Buttons that start without a question, such as a web search, say it in a line beside them. The **Judge** item on To do leads with the range too.
+- **Under the limits.** **Settings › Daily run** says the most calls a run can make with the numbers you've typed, saved or not: every posting it may judge, every draft at its every try, and the skill look-up when that's on. Most runs make fewer.
+- **After.** The field report ends with what the run's own calls used and the last 7 days' ("Used 14 Claude calls, under a minute, about 112k tokens; in the last 7 days, …"), and **Tailor these now** says the same beside its result. A draft that's tried again has **Asked Claude again** on its timeline, since each try is a call of its own.
+
+These are estimates. A call's size depends on the posting and on what the assay finds, and a run you started at the same time as another, such as a **Refresh resume** while the daily run goes, is counted to its own kind.
 
 - **Counted:** every Claude run Pyrite starts, including runs that failed: the daily run's judging and tailoring (`pyrite run`, **Run Claude now** and **Tailor these now**), Refresh resume, Refresh cover letter, Draft again, Application questions, Interview prep, checking mail through the Gmail connector, industry outlooks, employer research, skill-age research, Import facts and Interview me on the Profile tab, and the AI usage review. An industry outlook none of whose points cited a page Claude found counts as failed.
 - **Not counted:** a Claude Code session of your own, such as the older way of running the daily run from `tools/pyrite/daily_run.md`, since Pyrite doesn't start it.

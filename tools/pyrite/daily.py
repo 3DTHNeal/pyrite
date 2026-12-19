@@ -20,6 +20,8 @@ from .store import ROOT, get_job, log_event, now, shorten
 FITS = ("strong", "good", "stretch", "skip")
 # A first draft and two fixes, as the instructions for a hand-run session allow.
 ATTEMPTS = 3
+# The timeline's mark of a try after the first, each one more Claude call.
+RETRIED = "retried"
 ASK_MINUTES = claude_code.ASK_MINUTES
 TIME_LIMIT_MINUTES = 120
 TAILORING = ("shortlisted", "needs_fix")
@@ -231,6 +233,11 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         if job["status"] not in TAILORING or job["applied_at"] or not _time_left(deadline):
             return False  # You moved it on or sent it, or time ran out. Either way it's left as it is.
         kept = _keep(files)
+        if attempt > 1:
+            # Each try is a Claude call of its own, so the timeline says this one was another (#555).
+            log_event(conn, job_id, RETRIED, f"Try {attempt} of {ATTEMPTS}: Claude was asked to fix what the assay blocked, "
+                                             "one more Claude call.")
+            conn.commit()
         say(f"writing draft {attempt}")
         _ask(conn, job_id, "tailor", cmd, tailor_prompt(job, folder, cfg, feedback), deadline)
         _profile_unchanged(conn, job_id, profile, files, kept)
@@ -383,6 +390,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     claude = claude or find_claude()
     if not claude:
         raise ClaudeFailed("Claude Code wasn't found on this PC.")
+    began = now()  # The field report ends with what the run's own calls used since (#555).
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     judged, unjudged = dict.fromkeys(FITS, 0), 0
     # The Claude runs that failed, by what each said, and how many jobs Claude got through without failing.
@@ -454,6 +462,9 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written) if can_go else None
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
                     not_judged, not_written, errors, unsure)
+    from . import spend  # Here, since spend reads this module's limits.
+
+    text = f"{text} {spend.run_said(conn, began)}"
     conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (now(), text))
     conn.commit()
     if errors and not worked:
@@ -473,6 +484,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     claude = claude or find_claude()
     if not claude:
         raise ClaudeFailed("Claude Code wasn't found on this PC.")
+    began = now()
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     found = queue(conn, cfg, limit=BATCH_LIMIT, stretch=True)
     drafts = found["to_tailor"]
@@ -509,8 +521,11 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         parts.append(f"{len(not_written)} not written since Claude failed ({', '.join(not_written)})")
     if left:
         parts.append(f"{left} not reached before the time limit")
+    from . import spend  # Here, since spend reads this module's limits.
+
     said = (f"Tailored {len(drafts) - left - len(not_written)} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}: "
-            + ", ".join(parts) + "." + (f" {first_failure(errors)}" if errors else "") + skipped)
+            + ", ".join(parts) + "." + (f" {first_failure(errors)}" if errors else "") + skipped
+            + f" {spend.run_said(conn, began, ('tailor',))}")
     if not_written and len(not_written) == len(drafts) - left:
         raise ClaudeFailed(said)  # Claude failed on every draft it was asked for, so the batch did none of its work.
     return said

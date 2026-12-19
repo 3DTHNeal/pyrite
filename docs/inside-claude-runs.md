@@ -38,7 +38,7 @@ A run that can touch files has no web access, and a run with web access touches 
 6. Judges each posting in turn (`judge()`), saying "Judging posting 3 of 12: …" on the dashboard before each.
 7. Queues again, since judging has just shortlisted more, and takes up to `tailor_per_day` drafts from `to_tailor`, ordered by `tailor_line()`: your picks, then deadlines, then strong before good, then rank. A stretch you haven't picked never takes a place.
 8. Writes each draft in turn (`tailor()`), with the assay after every attempt.
-9. Writes the field report with `briefing()`, stores it in the `briefings` table, and returns it.
+9. Writes the field report with `briefing()`, adds what the run's own Claude calls used from `claude_runs` (`spend.run_said()`), stores it in the `briefings` table, and returns it.
 
 `tasks.run()` in [`tasks.py`](../tools/pyrite/tasks.py) wraps the run: its row in the `tasks` table gets a new `detail` before every step and is marked finished, failed or stopped at the end.
 

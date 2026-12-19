@@ -49,6 +49,8 @@
       <p id="runs" class="sweep runs"></p>
       <!-- Pyrite's own health (health.py): a scheduled run overdue, Claude calls failing, backups behind, disk low. -->
       <p id="health" class="sweep runs health"></p>
+      <!-- The last 7 days of Claude calls, with the way to the whole table on Sources (#540). -->
+      <p id="spend-week" class="sweep"></p>
       <div class="row">
         <button id="run-sweep" class="btn" type="button" title="Read the job boards and check mail now. No AI.">Check boards now</button>
         <button id="run-claude" class="btn" type="button" title="Judge new postings and tailor the best now. Uses your Claude plan.">Run Claude now</button>
@@ -171,8 +173,8 @@
     </div>
     <p id="source-summary" class="muted"></p>
     <div class="table-wrap"><table id="sources" class="grid"></table></div>
-    <div class="panel usage">
-      <h2>Claude usage</h2>
+    <div id="claude-usage" class="panel usage">
+      <h2 tabindex="-1">Claude usage</h2>
       <p id="usage-summary" class="muted"></p>
       <div id="usage-wrap" class="table-wrap" hidden><table id="usage" class="grid"></table></div>
     </div>

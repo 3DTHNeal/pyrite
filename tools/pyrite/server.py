@@ -68,6 +68,7 @@ from . import (
     schedule,
     settings,
     signals,
+    spend,
     steps,
     store,
     tasks,
@@ -638,11 +639,12 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
 
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
-                 why: str | None) -> list[dict[str, Any]]:
+                 why: str | None, estimate: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """One to-do item for the postings a Claude run would judge, while none is going or waiting its turn (#527), so the
     morning's first step isn't only inside the status line. It opens Prospects, and its Run Claude now presses the status
     line's, which asks first. Where Claude can't run yet, `why` says why, and the item says it after what setup still
-    needs, with no button. After a run that failed, it says what stopped it, which the button would only meet again."""
+    needs, with no button. After a run that failed, it says what stopped it, which the button would only meet again.
+    `estimate` is the run's calls, low and high, as spend.estimates has them (#552)."""
     last = runs.get(tasks.CLAUDE) or {}
     if last.get("state") == "running" or tasks.CLAUDE in waiting:
         return []
@@ -660,8 +662,10 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         # Such as Claude Code signed out, which the button would only meet again. Once it's fixed, it's the way to retry.
         detail = f"The last run failed, so fix this first: {last['detail'].strip()}"
     else:
-        # The cost first: on a narrow window the item shows only two lines of this.
-        detail = f"Uses your Claude plan and can take a while. {does} Each draft still has to pass the assay."
+        # The cost first: on a narrow window the item shows only two lines of this. An estimate, which stops nothing.
+        size = (f": about {estimate['low']} to {estimate['high']} Claude calls by Pyrite's estimate, and"
+                if estimate and estimate["high"] else " and")
+        detail = f"Uses your Claude plan{size} can take a while. {does} Each draft still has to pass the assay."
     plural = "posting" if count == 1 else "postings"
     return [{"rank": TODO_SETUP if why and not IS_EXAMPLE else TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar",
              "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
@@ -807,8 +811,12 @@ def build_state(conn, cfg) -> dict[str, Any]:
     # in the order doctor gives them, and the drafts to send in the order to send them.
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)
     not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
+    # What each Claude button would spend, from the postings waiting, the drafts in line, the limits and past runs (#552).
+    batch, _ = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries,
+                           stretch=True)
+    spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line), batch=len(batch))
     orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
-                    + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE))
+                    + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE])
                     + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                               bool(cfg.get("dashboard", {}).get("reach_out", True)))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn),
@@ -842,6 +850,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # This week's work search against the rule, for the rail. None until a rule and a claim_start are set.
         "work_search": worksearch.this_week(conn, cfg),
         "usage": claude_code.usage(conn),
+        # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
+        "spend": spent,
         "tasks": runs,
         # Scheduled runs waiting their turn behind a pan or the other writing run, by kind, so they don't look lost.
         "waiting": waiting,
