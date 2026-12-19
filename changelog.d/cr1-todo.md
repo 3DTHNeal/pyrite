@@ -6,3 +6,7 @@
 ### Added
 
 - **Judge** on To do counts the postings waiting for a Claude run to judge them, opens Prospects, and has **Run Claude now** beside it, which asks first as the status line's does. It goes while a run is going, says why where Claude can't run yet, and has no button in the demo (#527).
+
+### Fixed
+
+- A to-do item that opens a tab says so by the tab's name in the rail, such as "Opens the Work search tab", rather than its address.
