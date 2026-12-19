@@ -429,6 +429,9 @@ textarea { width: 100%; resize: vertical; }
 .palette-open { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; color: var(--ink-2); }
 .palette-open svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .palette-open kbd, .palette-help kbd { font: 600 11px/1.4 var(--mono); padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--ink-3); background: var(--surface-2); }
+/* A button a letter stands for shows it after its name (#565). The "/ ''" leaves it out of the name a screen reader
+   hears, which aria-keyshortcuts gives instead. */
+.btn[data-key]::after { content: attr(data-key) / ""; margin-left: 7px; padding: 0 4px; font: 600 10px/1.4 var(--mono); border: 1px solid var(--line-strong); border-radius: 4px; color: var(--ink-3); background: var(--surface-2); vertical-align: 1px; }
 .dialog.palette { padding: 0; margin: 12vh auto auto; width: min(620px, calc(100vw - 32px)); }
 .palette-box { padding: 12px; }
 .palette-box input { width: 100%; font-size: 16px; padding: 9px 12px; }

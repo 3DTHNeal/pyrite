@@ -1,7 +1,9 @@
 """What a screen reader is told when something finishes (customer review round 4): the live fact check as one result
 for the whole draft (#578), Save and check, Add round and Interview prep saying their result and putting focus on it
 (#577), and a Claude run's end said once, with focus on what it made (#576). One shared region says each
-result, and what's worked out again as you type only when it has changed."""
+result, and what's worked out again as you type only when it has changed. And the single-letter keys can be turned off
+(#581), with the Keys list saying what T does in each case (#565)."""
+import re
 import threading
 import unittest
 import unittest.mock as mock
@@ -12,10 +14,12 @@ from pathlib import Path
 import support
 from support import CFG, LETTER, RESUME, WORKSPACE, Base
 
-from pyrite import daily, pipeline, prep, server, store
+from pyrite import daily, options, pipeline, prep, server, store
 
 assert support  # imported first, for the throwaway workspace
 
+CODE = Path(__file__).resolve().parents[2]
+APP = (CODE / "tools" / "pyrite" / "static" / "app.js").read_text(encoding="utf-8")
 # A line the assay blocks, for a number and a term the fact bank doesn't hold.
 BLOCKED_LINE = "- Ran the team's Kubernetes deployment for 12 services."
 
@@ -322,6 +326,63 @@ class HeadlineKept(Base):
         conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (store.now(), "Old report."))
         conn.commit()
         self.assertIsNone(server.build_state(conn, CFG)["briefing"].get("said"))
+
+
+class LetterKeys(InTheBrowser):
+    """#581: Settings › Dashboard › Single-letter keys, on by default. Off, P in a job's panel does nothing, and no
+    button says it has a letter."""
+
+    def press_p(self, on: bool):
+        self.cfg = {**CFG, "dashboard": {**CFG.get("dashboard", {}), "letter_keys": on}}
+        job = self.job("new")
+
+        def look(page):
+            self.open_panel(page, "Overview")
+            shortcut = page.get_attribute("#drawer .job-actions button:text-is('Pass')", "aria-keyshortcuts")
+            page.focus("#drawer [role=tab]:text-is('Overview')")
+            page.keyboard.press("p")
+            page.wait_for_timeout(1200)
+            return shortcut
+        shortcut = self.browse(look, f"#job-{job}")
+        status = self.conn.execute("SELECT status FROM jobs WHERE id = ?", (job,)).fetchone()[0]
+        return shortcut, status
+
+    def test_off_p_does_nothing(self):
+        self.assertEqual(self.press_p(False), (None, "new"))
+
+    def test_on_p_passes(self):
+        self.assertEqual(self.press_p(True), ("P", "passed"))
+
+    def test_the_setting_is_on_by_default(self):
+        field = next(f for section in options.SECTIONS if section["id"] == "dashboard" for panel in section["panels"]
+                     for f in panel["fields"] if f["id"] == "dashboard.letter_keys")
+        self.assertIs(field["default"], True)
+        self.assertEqual(field["kind"], "switch")
+        self.assertTrue(server.build_state(self.conn, CFG)["letter_keys"])
+        self.assertFalse(server.build_state(self.conn, {**CFG, "dashboard": {"letter_keys": False}})["letter_keys"])
+
+
+class KeysList(unittest.TestCase):
+    """#565 and #581: the Keys list, which ? shows from docs/dashboard.md, names each button T stands for, says T never
+    spends a Claude call, and says how the letters go with a screen reader and where to turn them off."""
+
+    def keys(self) -> str:
+        page = (CODE / "docs" / "dashboard.md").read_text(encoding="utf-8")
+        return page.split("\n## Keys\n", 1)[1].split("\n## ", 1)[0]
+
+    def test_t_names_every_button_it_stands_for(self):
+        labels = set(re.findall(r'triageButton\("([^"]+)", "tailor_next", "[^"]*", "T"\)', APP))
+        self.assertEqual(labels, {"Tailor a resume next", "Tailor this one first", "Retry on the next run"})
+        row = next(line for line in self.keys().splitlines() if line.startswith("| **T**"))
+        for label in labels:
+            self.assertIn(f"**{label}**", row)
+        self.assertIn("never spends a Claude call", row)
+
+    def test_it_says_how_to_turn_the_letters_off(self):
+        said = self.keys()
+        self.assertIn("screen reader", said)
+        self.assertIn("Settings › Dashboard", said)
+        self.assertIn("Single-letter keys", said)
 
 
 if __name__ == "__main__":

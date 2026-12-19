@@ -1,3 +1,8 @@
+### Added
+
+- **Settings › Dashboard › Single-letter keys**, on unless you turn it off, as with a screen reader, which moves around the page by letters: off, J, K, T, P, / and ? do nothing, and Ctrl+K, the arrows, Enter and Esc stay (#581).
+- A button a letter stands for shows it after its name, such as **Retry on the next run** under **More** with its **T**, and **Keys** says for each case which button **T** is, and that it never spends a Claude call (#565).
+
 ### Fixed
 
 - While you edit a draft, a screen reader hears one verdict for the whole draft, each document by name, such as "Resume: blocked, 1 problem. Line 6: … Cover letter: passes.", and only when it changes. Before, the cover letter's "Passes" was read right after the resume's block (#578).

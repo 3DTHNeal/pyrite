@@ -1031,6 +1031,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "work_search": worksearch.this_week(conn, cfg),
         # Whether the rail shows Work search at all: off for someone not claiming benefits (#553).
         "work_search_on": worksearch.on(cfg),
+        # Whether J, K, T, P, / and ? are keys, under Settings › Dashboard (#581). Off for a screen reader's own letters.
+        "letter_keys": cfg.get("dashboard", {}).get("letter_keys", True) is not False,
         "usage": claude_code.usage(conn),
         # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
         "spend": spent,

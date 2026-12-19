@@ -2705,6 +2705,16 @@ function renderHealth() {
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
 }
 
+// What the page says of the letter keys follows the setting (#581): Go to's help and the shortcuts named to a screen
+// reader. The buttons in a job's panel say theirs as it's drawn.
+function renderLetterKeys() {
+  const on = letterKeys();
+  $("palette-help").textContent = `↑ and ↓ choose, Enter goes, Esc closes.${on ? " With no box open, J and K move through the list on show." : ""}`;
+  if (on) $("help-keys").setAttribute("aria-keyshortcuts", "Shift+Slash");
+  else $("help-keys").removeAttribute("aria-keyshortcuts");
+  $("radar-search").title = on ? "Shortcut: /" : "";
+}
+
 // ---- What ended since the last look (#576, #577) ----
 // What was going at the last look: each run by kind, with its id, and each job's interview prep. A run or brief that's
 // gone from it since has ended, and that's said once, by the look that first sees it. A kept copy of an older page says
@@ -2779,6 +2789,7 @@ function prepEnded(job) {
 function render() {
   const focusWas = focusAtRun();
   $("demo-tag").hidden = !state.demo;
+  renderLetterKeys();
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
   // The to-do count shows in the browser tab, so a background tab says when something needs you, as the rail's does.
@@ -3110,9 +3121,13 @@ function actionButtons(job, noteEl) {
   const status = (s) => ({ action: "status", status: s });
   const heard = (kind) => ({ action: "heard_back", kind });
   // Tailor and Pass move on to the next job when it was opened from Prospects or To do, since that's what you'd click next there.
-  const triageButton = (label, action, cls = "btn", key = "") => h("button", {
-    class: cls, type: "button", title: key ? `Shortcut: ${key}` : null, onclick: () => triage(job, action, true, note()),
-  }, label);
+  // A button a letter stands for shows it, after its name, so the key does what you see (#565). Not while single-letter
+  // keys are off (#581).
+  const triageButton = (label, action, cls = "btn", key = "") => {
+    const keyed = key && letterKeys();
+    return h("button", { class: cls, type: "button", title: keyed ? `Shortcut: ${key}` : null, "data-key": keyed ? key : null,
+      "aria-keyshortcuts": keyed ? key : null, onclick: () => triage(job, action, true, note()) }, label);
+  };
   // For an application sent another way, such as through a referral or with a resume of your own.
   const appliedAnyway = h("button", { class: "btn", type: "button", onclick: () => showAppliedForm(job, noteEl) }, "I applied without a draft");
   switch (job.status) {
@@ -3124,7 +3139,7 @@ function actionButtons(job, noteEl) {
       // A blocked draft's main button is what fixes it now (#533). Putting it first for the next run is still there,
       // under More, for a draft to leave to the run.
       const retry = triageButton("Retry on the next run", "tailor_next", "btn", "T");
-      retry.title = "Puts it first in line for the next daily run, with a fresh set of tries. Shortcut: T";
+      retry.title = `Puts it first in line for the next daily run, with a fresh set of tries.${letterKeys() ? " Shortcut: T" : ""}`;
       const fix = blockedFixButton(job);
       return fix ? [fix, triageButton("Pass", "pass", "btn", "P"), retry, appliedAnyway]
         : [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
@@ -4716,8 +4731,12 @@ function markSeen(id) {
 }
 
 // J and K step through the list, T tailors and P passes, as long as you aren't typing in a box.
+// Whether single letters are keys: on unless Settings › Dashboard › Single-letter keys is off (#581), as for a screen
+// reader, which moves around the page by letters. Ctrl+K, the arrows, Enter and Esc aren't letters, so they stay.
+const letterKeys = () => !state || state.letter_keys !== false;
+
 function drawerKeys(e) {
-  if (!openJobId || keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (!letterKeys() || !openJobId || keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
   const key = e.key.toLowerCase();
   const at = nav.indexOf(openJobId);
   if ((key === "j" || key === "k") && at >= 0) {
@@ -4749,7 +4768,7 @@ const keysForList = (e) => !openJobId || (PINNED.matches && !$("drawer").contain
 
 function listKeys(e) {
   const key = e.key.toLowerCase();
-  if ((key !== "j" && key !== "k") || !keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
+  if ((key !== "j" && key !== "k") || !letterKeys() || !keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
   const view = document.querySelector(".view:not([hidden])");
   const selector = view && LIST_ITEMS[view.id.replace("view-", "")];
   if (!selector) return false;
@@ -4796,11 +4815,11 @@ function paletteEntries() {
     const button = $(id);
     if (button && !button.hidden && !button.disabled) entries.push({ kind: "Action", label: button.textContent.trim(), where, go: () => button.click() });
   }
-  entries.push({ kind: "Action", label: "Keys", where: "Or press ?", go: openKeys });
+  entries.push({ kind: "Action", label: "Keys", where: letterKeys() ? "Or press ?" : "Help, what each key does", go: openKeys });
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
   entries.push({ kind: "Section", label: DOC_TITLES.privacy, where: "Help, privacy: what Pyrite sends where",
     go: () => { window.location.hash = "#help/privacy"; } });
-  entries.push({ kind: "Action", label: "Search prospects", where: "Or press /", go: () => { showTab("radar"); $("radar-search").focus(); } });
+  entries.push({ kind: "Action", label: "Search prospects", where: letterKeys() ? "Or press /" : "Prospects, its search box", go: () => { showTab("radar"); $("radar-search").focus(); } });
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
     kind: "Job", label: `${job.company}: ${job.title}`, where: statusName(job.status), also: `${job.status} ${job.location || ""}`,
@@ -5723,10 +5742,10 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape" && !$("status-pop").hidden) {
     toggleStatus(false);
     $("status").focus();
-  } else if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+  } else if (e.key === "?" && letterKeys() && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     e.preventDefault();
     openKeys();
-  } else if (e.key === "/" && !openJobId && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+  } else if (e.key === "/" && letterKeys() && !openJobId && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     e.preventDefault();
     showTab("radar");
     $("radar-search").focus();
