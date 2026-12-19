@@ -1088,29 +1088,55 @@ def fix_attempts(conn) -> dict[int, int]:
 
 
 # Where one of the assay's findings ends in a needs_fix event's detail, which joins them with "; ": before the next
-# one's opening capital. A finding may hold "; " itself, inside a line it quotes.
+# one's opening capital, outside any line a finding quotes, which may hold "; " and a capital itself.
 NEXT_FINDING = re.compile(r"; (?=[A-Z])")
+QUOTED_LINE = re.compile(r"(?<!\w)'[^\n]{2,}?'(?!\w)|(?<!\w)\"[^\n]{2,}?\"(?!\w)")
 FINDINGS_KEPT = 500
+# What a "polished" event says when the pass it made failed and the draft that passed before it was put back, so the
+# block it logged was of a draft thrown away, and no try of the one that's back.
+PUT_BACK = "that passed is back"
+
+
+def findings_of(detail: str) -> list[str]:
+    """The assay's findings a needs_fix event's detail holds, each whole, in order."""
+    quoted = [(found.start(), found.end()) for found in QUOTED_LINE.finditer(detail)]
+    cuts = [match.start() for match in NEXT_FINDING.finditer(detail)
+            if not any(start < match.start() < end for start, end in quoted)]
+    pieces = [detail[start:end] for start, end in zip([0, *(cut + 2 for cut in cuts)], [*cuts, len(detail)], strict=True)]
+    return [piece for piece in pieces if piece.strip()]
 
 
 def passed_after(conn, job_id: int) -> dict[str, Any] | None:
-    """For a draft whose latest pass came after the assay blocked it, how many blocked tries there were since the pass
-    before it, if any, and what the first was blocked for (#524): {"blocked": n, "first": its first finding}. None
-    for a draft that passed first time."""
-    rows = conn.execute("SELECT kind, detail FROM events WHERE job_id = ? AND kind IN ('ready', 'needs_fix') ORDER BY id",
-                        (job_id,)).fetchall()
-    if not rows or rows[-1]["kind"] != "ready":
+    """For a draft whose latest pass came after the assay blocked tries at it, how many blocked tries there were and
+    what the first was blocked for (#524): {"blocked": n, "first": its first finding, "findings": all of them}. None for
+    a draft that passed first time.
+
+    Only real tries count: the drafts written towards this pass. A block of a pass made to clear warnings, which was
+    thrown away and the draft that passed put back, isn't one. Nor is a draft that passed before it was blocked again,
+    by a recheck, an edit or a change to the fact bank: that pass is no Nth try, and the block may be of a draft that's
+    gone, so nothing is said."""
+    rows = conn.execute("SELECT kind, detail FROM events WHERE job_id = ? AND kind IN ('ready', 'needs_fix', 'polished') "
+                        "ORDER BY id", (job_id,)).fetchall()
+    seen: list[tuple[str, str]] = []
+    for row in rows:
+        if row["kind"] != "polished":
+            seen.append((row["kind"], row["detail"] or ""))
+        elif PUT_BACK in (row["detail"] or "") and [kind for kind, _ in seen[-2:]] == ["needs_fix", "ready"]:
+            del seen[-2:]  # The pass's own block, and the draft that passed put back.
+    if not seen or seen[-1][0] != "ready":
         return None
     blocked = []
-    for row in reversed(rows[:-1]):
-        if row["kind"] == "ready":
-            break
-        blocked.append(row["detail"] or "")
+    for kind, detail in reversed(seen[:-1]):
+        if kind == "ready":
+            return None
+        blocked.append(detail)
     if not blocked:
         return None
-    first = NEXT_FINDING.split(blocked[-1], maxsplit=1)[0]
-    # The event keeps the first FINDINGS_KEPT characters of the findings, so one as long as that was cut short.
-    return {"blocked": len(blocked), "first": first + "…" if len(first) >= FINDINGS_KEPT else first}
+    findings = findings_of(blocked[-1])
+    # The event keeps the first FINDINGS_KEPT characters of the findings, so the last of them may be cut short.
+    if findings and len(blocked[-1]) >= FINDINGS_KEPT:
+        findings[-1] += "…"
+    return {"blocked": len(blocked), "first": findings[0] if findings else "", "findings": findings}
 
 
 def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, Any]:

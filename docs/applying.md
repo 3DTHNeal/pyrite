@@ -103,7 +103,7 @@ Once a job is sent, its panel's **Overview** has **Interviews** and **People**. 
 
 ## Interview prep
 
-**Interview prep** appears on a job once you've logged **Got a reply** or **Interview**. Claude Code writes `interview-prep.md` in that job's folder, in the background, from the posting, the resume you sent, your notes and `facts.md`. The brief covers what they're likely to ask and the true evidence to answer with, the resume lines to be ready for, each gap with an honest answer, questions to ask them, and anything odd in the posting. Open it with **Interview prep brief** on the job.
+**Interview prep** appears on a job once you've logged **Got a reply** or **Interview**, or added an interview round to one still waiting to hear, as a phone screen often is. Claude Code writes `interview-prep.md` in that job's folder, in the background, from the posting, the resume you sent, your notes and `facts.md`. The brief covers what they're likely to ask and the true evidence to answer with, the resume lines to be ready for, each gap with an honest answer, questions to ask them, and anything odd in the posting. Open it with **Interview prep brief** on the job.
 
 It runs under the same limits as a [resume refresh](assay.md#refreshing-a-draft): no tools at all, with the files it needs in its prompt, and the brief handed back in its closing message for Pyrite to write. The assay, which uses no AI, runs afterward, and any errors go back to Claude, up to three tries. The brief is private notes, so the check differs from a resume's:
 

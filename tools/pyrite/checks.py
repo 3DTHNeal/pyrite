@@ -27,7 +27,7 @@ from assay.factbank import unsupported_claims, without_contact
 from assay.links import link, own_links
 from assay.names import JOIN, PLAIN_NAME, confidential, flexible, respelled, term_pattern, widen
 from assay.names import unguarded_terms as _unguarded_terms
-from assay.numbers import NOT_MEASURED, NUMBER, number_errors, number_findings, quantities
+from assay.numbers import NOT_MEASURED, NUMBER, number_errors, number_findings
 from assay.numbers import evidence as number_evidence
 from assay.terms import CALENDAR_WORDS, WORD, borrowed_terms, known_term, novel_terms, vocabulary
 from assay.text import BLANK, COMMENT, PLACEHOLDER, disguises, matchable, set_aside
@@ -1358,6 +1358,7 @@ def check_text(
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
     record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
     confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
+    where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
@@ -1370,8 +1371,13 @@ def check_text(
     confirmed is the lines you confirmed as honest, as confirmed_lines() gives them and by default read from the
     workspace: a line that reads the same skips the title and role checks, and no other (#417). Its numbers, terms and
     citations, and "Do not use" and "Unsupported", are checked as on any line.
-    claims_out, when given, gains each title and role finding, the ones a confirmation can cover."""
+    claims_out, when given, gains each title and role finding, the ones a confirmation can cover.
+    where_out, when given, gains for each finding that lists numbers or terms the lines of `text` where the check read
+    each one as flagged, {finding: {value: [{"line": n, "text": the line as written}]}}, read from the same view of the
+    draft the check judged, so a line it set aside, such as the contact line or a letter's date, is never one of them.
+    A value is None where the rows the check read can't be matched to the rows as written for certain (#531)."""
     errors, warnings = [], []
+    given = text.split("\n")
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
     # The AI usage review's fact lines among the sources, when they're called for, each with the id it's cited by.
     review_ids = aiusage.cited_text(sources)
@@ -1397,6 +1403,9 @@ def check_text(
     text, sources, company, title, posting = (matchable(part) for part in (text, sources, company, title, posting))
     company, title = _as_name(company, NAME_WORDS["company"]), _as_name(title, NAME_WORDS["title"])
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    # Whether each row read here is the row of the same number as written: not when a note ran across rows, say.
+    read_rows = text.splitlines()
+    aligned = read_rows == text.split("\n")[:len(read_rows)] and len(text.split("\n")) == len(given)
 
     # Nothing from the do-not-use list, anywhere.
     for pattern, where in blocked:
@@ -1437,6 +1446,8 @@ def check_text(
     # Any other line is checked, whatever it starts with.
     exempt = {line for line in (contact_line, drafted_contact) if line}
     body = "\n".join(line for line in text.splitlines() if line.strip() not in exempt)
+    # The row as written that each row of the body is, for where_out.
+    kept = [i for i, row in enumerate(read_rows) if row.strip() not in exempt] if aligned else None
     # And the lines you confirmed as honest, from the title and role checks, each left as a blank row (#417). Nothing
     # else reads this: every other check reads the body.
     claimed_text = "\n".join(UNCONFIRMED if i in marked else row for i, row in enumerate(text.split("\n")))
@@ -1512,8 +1523,11 @@ def check_text(
     vocab = vocabulary(sources)
     # A fiscal year is a year, "FY2018" as "fiscal 2018", in the draft and in the sources, so its digits are read as a
     # year's are (#402).
-    errors += number_errors(label, FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources)),
-                            "not in the fact bank")
+    measured, known_numbers = FISCAL_YEAR.sub(_fiscal, body), without_contact(FISCAL_YEAR.sub(_fiscal, sources))
+    numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
+    errors += numbers_found
+    if where_out is not None and numbers_found:
+        _note_numbers(where_out, label, numbers_found, measured, known_numbers, _row_map(kept, measured), given)
     errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
 
     # Specialist terms need a source. A resume can't name a skill you've never claimed, and a title
@@ -1530,12 +1544,23 @@ def check_text(
     allowed |= {w.lower() for w in guard.get("ordinary_words", [])}
     fix = ". Remove them, or add them to profile/approved-terms.txt if they're true."
     novel = _novel_terms(plain, vocab, allowed)
+    rows_at = _row_map(kept, body)
+
+    def note_terms(message: str, terms: list[str], flagged: Callable[[str], list[str]]) -> None:
+        """Each term's rows, as the check that flagged it reads each row: its sentences end at a row's end."""
+        if where_out is None:
+            return
+        where_out[message] = {term: None if rows_at is None else [
+            _line_at(given, rows_at[j]) for j, row in enumerate(plain_rows) if term in row and term in flagged(row)]
+            for term in terms}
     if novel:
         message = f"{label} names terms not in your approved sources: {', '.join(novel[:15])}"
         if kind in ("resume", "answer"):
-            errors.append(message + fix + _title_term_note(plain_rows, novel))
+            message += fix + _title_term_note(plain_rows, novel)
+            errors.append(message)
         else:
             warnings.append(message)
+        note_terms(message, novel[:15], lambda row: _novel_terms(row, vocab, allowed))
     borrowed = _borrowed_terms(plain, posting, vocab, allowed, novel) if posting else []
     if terms_out is not None and kind == "resume":
         terms_out += [term for term in [*novel, *borrowed] if term not in terms_out]
@@ -1543,9 +1568,11 @@ def check_text(
         message = f"{label} repeats terms from the posting that aren't in your approved sources: {', '.join(borrowed[:15])}"
         # An answer is typed into the form as it is, so a term only the posting uses is a claim, as on a resume.
         if kind in ("resume", "answer"):
-            errors.append(message + fix)
+            message += fix
+            errors.append(message)
         else:
             warnings.append(message)
+        note_terms(message, borrowed[:15], lambda row: _borrowed_terms(row, posting, vocab, allowed, novel))
     if review_ids:
         errors += review_only_errors(cited_text, label, sources, allowed, contact_line, set_aside_text)
     warnings += wording_warnings(body, kind, label)
@@ -1556,6 +1583,36 @@ def check_text(
         if claims_out is not None:
             claims_out += roles_found
     return errors, warnings
+
+
+def _row_map(kept: list[int] | None, view: str) -> list[int] | None:
+    """The row as written of each row of `view`, a text check_text judged that kept the body's rows, given `kept`, the
+    body's. None when they can't be matched for certain: the draft's rows weren't read as written, or a step of the
+    check took a row break out."""
+    if kept is None or view.count("\n") != max(len(kept) - 1, 0):
+        return None
+    return kept
+
+
+def _line_at(given: list[str], row: int) -> dict[str, Any]:
+    return {"line": row + 1, "text": given[row].strip()}
+
+
+def _note_numbers(where_out: dict[str, Any], label: str, found: list[str], measured: str, known: str,
+                  rows_at: list[int] | None, given: list[str]) -> None:
+    """The rows of `given` each number of the findings in `found` stands on, as number_errors read `measured` for them:
+    the very quantities it flagged, by their place, so a number on a line set aside before is on none."""
+    rows: dict[tuple[str, str], list[int]] = {}
+    for finding in number_findings(measured, known):
+        at = measured.count("\n", 0, finding.start)
+        if at not in rows.setdefault((finding.kind, finding.value), []):
+            rows[(finding.kind, finding.value)].append(at)
+    for message in found:
+        kind = next((kind for phrase, kind in NUMBER_KINDS.items() if message.startswith(f"{label} {phrase} ")), None)
+        if kind is None:
+            continue
+        where_out[message] = {(value + "%" if kind == "percent" else value): None if rows_at is None else [
+            _line_at(given, rows_at[at]) for at in sorted(at_rows)] for (of, value), at_rows in sorted(rows.items()) if of == kind}
 
 
 def review_only_errors(text: str, label: str, sources: str, allowed: set[str], contact_line: str | None,
@@ -6842,25 +6899,31 @@ def _own_name_aside(text: str, cfg: dict[str, Any]) -> str:
 def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, heading_source: str | None, company: str,
                  title: str, posting: str = "", source_key: str = "", source_id: str = "",
                  terms_out: list[str] | None = None, confirmed: frozenset[str] | None = None,
-                 claims_out: dict[str, list[str]] | None = None) -> dict[str, tuple[list[str], list[str]]]:
+                 claims_out: dict[str, list[str]] | None = None,
+                 where_out: dict[str, dict[str, Any]] | None = None) -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
     terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
-    confirmed as honest (see check_text), and claims_out, when given, gains each document's title and role findings."""
+    confirmed as honest (see check_text), and claims_out, when given, gains each document's title and role findings.
+    where_out, when given, gains for each finding that lists numbers or terms {"file", "values"}: the lines each stands
+    on, as check_text's where_out gives them, for flagged_where (#531)."""
     found: dict[str, tuple[list[str], list[str]]] = {}
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
     claims: dict[str, list[str]] = {name: [] for name in drafts}
+    placed: dict[str, dict[str, dict[str, list[dict[str, Any]] | None]]] = {name: {} for name in drafts}
     if "resume.md" in drafts:
         resume = drafts["resume.md"]
         errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
-                                      terms_out=terms_out, confirmed=confirmed, claims_out=claims["resume.md"])
+                                      terms_out=terms_out, confirmed=confirmed, claims_out=claims["resume.md"],
+                                      where_out=placed["resume.md"])
         more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source, confirmed, claims["resume.md"])
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
         letter = drafts["cover-letter.md"]
         errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source,
-                                      confirmed=confirmed, claims_out=claims["cover-letter.md"])
+                                      confirmed=confirmed, claims_out=claims["cover-letter.md"],
+                                      where_out=placed["cover-letter.md"])
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
         roles = prose_role_errors(_unconfirmed(letter, confirmed), cfg, heading_source, company, title, sources, warnings)
@@ -6869,6 +6932,9 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
     if claims_out is not None:
         for name, said in claims.items():
             claims_out.setdefault(name, []).extend(said)
+    if where_out is not None:
+        where_out.update({message: {"file": name, "values": values} for name, notes in placed.items()
+                          for message, values in notes.items()})
     return found
 
 
@@ -7018,13 +7084,22 @@ LOCATE_MIN = 2
 LOCATE_WHOLE = 40
 
 
-def locate(text: str, errors: list[str]) -> list[dict[str, Any]]:
+def locate(text: str, errors: list[str], where: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Which lines of `text` each finding is about, as [{"line": n, "errors": [...]}], counting from 1. A finding is
     placed by what it quotes from the draft, so one that quotes nothing, such as a missing section, is about the whole
-    document and marks no line. This only points: the verdict is check_text's, never this."""
+    document and marks no line. One that lists numbers or terms is placed only by `where`, check_drafts' where_out for
+    this text, at the lines the check flagged them on, and otherwise on none rather than by a guess (#531). This only
+    points: the verdict is check_text's, never this."""
     lines = text.split("\n")
     marks: dict[int, list[str]] = {}
     for error in errors:
+        if LISTED_FINDING.match(error) or (where and error in where):
+            at = (where or {}).get(error) or {}
+            numbers = {line["line"] for found in (at.get("values") or {}).values() for line in found or []
+                       if line["line"] <= len(lines) and lines[line["line"] - 1].strip() == line["text"]}
+            for number in sorted(numbers):
+                marks.setdefault(number, []).append(error)
+            continue
         pieces = [a or b for a, b in QUOTED.findall(error)]
         if not pieces:
             listed = LISTED.findall(error)
@@ -7041,48 +7116,60 @@ def locate(text: str, errors: list[str]) -> list[dict[str, Any]]:
 
 # The findings that list what they flag after a colon and quote no line: numbers, by their kind, and terms (#531).
 # Numbers come from the assay's number_errors, terms from check_text. The list ends at the sentence after it, if any.
+# A denial's numbers are judged against the line it denies alone, and the finding quotes the denial, so it isn't one.
 LISTED_FINDING = re.compile(
     r"^(?P<label>Resume|Cover letter) (?:(?P<number>has numbers|has percentages|spells out numbers|claims a multiple)"
-    r"|names terms|repeats terms)\b[^:]*:\s+(?P<values>.+?)(?:\.\s|\.$|$)")
+    r"(?! in its denial\b)|names terms|repeats terms)\b[^:]*:\s+(?P<values>.+?)(?:\.\s|\.$|$)")
 NUMBER_KINDS = {"has numbers": "number", "has percentages": "percent", "spells out numbers": "spelled",
                 "claims a multiple": "multiple"}
+# Why a number or term a finding lists isn't put on a line: Pyrite says so rather than guess.
+UNPLACED_CHANGED = "the draft has changed since this check, so the line can't be said for certain. Check again to see it"
+UNPLACED_UNSURE = ("the line can't be said for certain, since the check read this draft's rows differently from how "
+                   "they're written, as where a note runs across lines")
+UNPLACED_OLDER = "this verdict is from before Pyrite noted lines. Check again to see the line"
 
 
-def flagged_where(findings: list[str], documents: dict[str, str]) -> list[dict[str, Any] | None]:
+def flagged_where(findings: list[str], documents: dict[str, str], where: dict[str, Any] | None) -> list[dict[str, Any] | None]:
     """Where each number or term a finding lists stands in its document, as {"file", "values": [{"value", "lines":
-    [{"line": n, "text": the line}]}]}, one for each finding in order, with None for a finding that lists none, such
-    as one that quotes its line already. `documents` are the drafts' text by file name, as on disk now.
+    [{"line": n, "text": the line}]}], "unplaced": [values], "why"}, one for each finding in order, with None for a
+    finding that lists none, such as one that quotes its line already. `documents` are the drafts' text by file name, as
+    on disk now, and `where` is the verdict's own record of the lines, check_application's "where".
 
-    A number is found by its value as the assay reads it on each line, so the 12 of a finding is the 12 of "12
-    services", not the 2012 of a date, and 1200000 is the "$1.2 million" written. A term is found as a whole word. A
-    value on no line now, since the draft changed after the check, is left out. This only points: the verdict is the
-    check's, never this."""
+    The lines are the ones the check read each value on as flagged, with its view of the draft: never a line it set
+    aside, such as the contact line or a letter's date, nor a word that only looks like a flagged term, as "go-to" does
+    Go. A line that no longer reads as it did when checked isn't pointed at. A value that can't be placed for certain
+    is listed under "unplaced", with "why", rather than guessed at. This only points: the verdict is the check's."""
     labels = {label: name for name, label in DRAFT_LABELS.items()}
     placed: list[dict[str, Any] | None] = []
     for finding in findings:
-        listed = LISTED_FINDING.match(finding)
-        name = labels[listed["label"]] if listed else ""
-        if not listed or name not in documents:
+        entry = (where or {}).get(finding)
+        if entry is None:
+            listed = LISTED_FINDING.match(finding)
+            if where is None and listed and labels[listed["label"]] in documents:
+                values = [value.strip() for value in listed["values"].split(",") if value.strip()]
+                placed.append({"file": labels[listed["label"]], "values": [], "unplaced": values, "why": UNPLACED_OLDER})
+            else:
+                placed.append(None)
+            continue
+        name = entry["file"]
+        text = documents.get(name)
+        rows = text.split("\n") if text is not None else []
+        values, unplaced, changed = [], [], text is None
+        for value, lines in entry["values"].items():
+            if lines is None:
+                unplaced.append(value)
+                continue
+            held = [line for line in lines if line["line"] <= len(rows) and rows[line["line"] - 1].strip() == line["text"]]
+            if held:
+                values.append({"value": value, "lines": held})
+            if len(held) < len(lines) or not lines:
+                changed = changed or bool(lines) or text is None
+                unplaced.append(value)
+        if not values and not unplaced:
             placed.append(None)
             continue
-        rows = documents[name].split("\n")
-        kind = NUMBER_KINDS.get(listed["number"] or "")
-        if kind:
-            read = [{quantity.form() for quantity in quantities(FISCAL_YEAR.sub(_fiscal, row)) if quantity.kind == kind}
-                    for row in rows]
-        values = []
-        for value in (part.strip() for part in listed["values"].split(",")):
-            if not value:
-                continue
-            if kind:
-                wanted = value.removesuffix("%") if kind == "percent" else value
-                at = [number for number, held in enumerate(read, 1) if wanted in held]
-            else:
-                pattern = re.compile(rf"(?<!\w){re.escape(value)}(?!\w)", re.I)
-                at = [number for number, row in enumerate(rows, 1) if pattern.search(row)]
-            if at:
-                values.append({"value": value, "lines": [{"line": number, "text": rows[number - 1].strip()} for number in at]})
-        placed.append({"file": name, "values": values} if values else None)
+        why = (UNPLACED_CHANGED if changed else UNPLACED_UNSURE) if unplaced else ""
+        placed.append({"file": name, "values": values, "unplaced": unplaced, "why": why})
     return placed
 
 
@@ -7254,9 +7341,11 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     resume = drafts["resume.md"]
     blocked_terms: list[str] = []
     claimed: dict[str, list[str]] = {}
+    placed: dict[str, dict[str, Any]] = {}
     for found_errors, found_warnings in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
                                                      source_key, source_id, terms_out=blocked_terms,
-                                                     confirmed=frozenset(confirmed), claims_out=claimed).values():
+                                                     confirmed=frozenset(confirmed), claims_out=claimed,
+                                                     where_out=placed).values():
         errors += found_errors
         warnings += found_warnings
     # Which of the errors are title and role findings, which a line confirmed as honest can clear (#417), so To do can
@@ -7308,7 +7397,9 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
         warnings += _rebuild_advice(drafter)
 
     overlap = keyword_overlap(resume, description, cfg) if description else None
-    report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter}
+    report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter,
+              # Where each number and term a finding lists stood when checked, for flagged_where (#531).
+              "where": {finding: at for finding, at in placed.items() if finding in errors or finding in warnings}}
     if blocked_terms:
         report["blocked_terms"] = blocked_terms
     if title_role:

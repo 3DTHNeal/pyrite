@@ -94,6 +94,16 @@ class RefreshResume(ClaudeRun):
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
 
+    def test_a_polish_that_fails_is_put_back_and_no_try(self):
+        dashed = self.draft + "\n- Cut the build — and the wait.\n"
+        self.claude(dashed, self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+        # The rewrite passed first time: the polish it threw away isn't a try of the draft that's back (#524).
+        self.assertIsNone(store.passed_after(self.conn, self.job))
+        self.assertTrue(any(row["kind"] == "polished" for row in self.conn.execute("SELECT kind FROM events WHERE job_id = ?", (self.job,))))
+
     def test_a_polish_that_adds_a_title_to_check_keeps_the_rewrite_that_passed(self):
         # adv-warnings: as in the daily run, a polish may not add a title warning the rewrite didn't have.
         dashed = self.draft + "\n- Cut the build — and the wait.\n"
@@ -947,6 +957,8 @@ class RunClaudeNow(ClaudeRun):
         self.run_it()
         row = self.row()
         self.assertEqual(row["status"], "ready")
+        # It passed on its first try: the polish it threw away isn't a try of the draft that's back (#524).
+        self.assertIsNone(store.passed_after(self.conn, self.posting))
         self.assertEqual((self.root / row["app_folder"] / "resume.md").read_text(encoding="utf-8"), dashed)
         report = json.loads(row["check_result"])
         self.assertTrue(report["ok"])

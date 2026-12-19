@@ -690,3 +690,13 @@ class Command(Health):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WhereTheFixIs(unittest.TestCase):
+    """A finding that names where its fix is names a place the dashboard has: backups are under Profile › Workspace,
+    and Settings has no Workspace section (QA round 2)."""
+
+    def test_the_backup_and_database_findings_name_profile_workspace(self):
+        source = Path(health.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("Settings › Workspace", source)
+        self.assertEqual(source.count("Profile › Workspace and backup"), 2)

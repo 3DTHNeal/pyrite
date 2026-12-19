@@ -665,10 +665,10 @@ function groupNames(orders) {
 }
 
 // An item's job, on the panel's tab the item names, such as Documents for an interview's prep brief (#535) or for
-// where a blocked draft's fix is (#533). One for a
-// round that's over brings that round's How it went into view.
+// where a blocked draft's fix is (#533), and otherwise Overview, where most items' actions are, rather than whichever
+// tab an earlier item left open. One for a round that's over brings that round's How it went into view.
 async function openOrder(o, sluiceIds) {
-  if (o.drawer) drawerTab = o.drawer;
+  drawerTab = o.drawer || "overview";
   const opened = await openJob(o.job_id, sluiceIds, true);
   if (!opened || !o.round_id || o.kind !== "How it went") return;
   const round = $("drawer").querySelector(`[data-round="${Number(o.round_id)}"]`);
@@ -3437,17 +3437,20 @@ function replyBlock(job) {
 }
 
 // Each number and term a finding lists, with the line of the draft it's on, as a quoted claim already shows its own
-// (#531). The server finds them in the documents as they are now; a finding that quotes its line has none.
+// (#531). The lines are the ones the check flagged it on, held to the documents as they are now; a finding that quotes
+// its line has none, and one the server can't place for certain says so rather than guess.
 const FLAGGED_LINES_SHOWN = 3;
 function flaggedLines(at) {
-  if (!at || !at.values || !at.values.length) return null;
-  return h("ul", { class: "flagged-lines" }, at.values.map((value) => {
+  if (!at || !((at.values || []).length || (at.unplaced || []).length)) return null;
+  const unplaced = (at.unplaced || []).length
+    ? h("li", { class: "flagged-unplaced" }, h("strong", {}, at.unplaced.join(", ")), `: ${at.why}.`) : null;
+  return h("ul", { class: "flagged-lines" }, (at.values || []).map((value) => {
     const shown = value.lines.slice(0, FLAGGED_LINES_SHOWN);
     const more = value.lines.length - shown.length;
     return h("li", {}, h("strong", {}, value.value), ` is on ${at.file}, ${value.lines.length === 1 ? "line" : "lines"} `,
       shown.map((line, i) => [i ? ", " : "", `${line.line}: `, h("q", {}, line.text)]),
       more ? ` and ${plural(more, "more line")}` : "");
-  }));
+  }), unplaced);
 }
 
 // The blocked verdict's findings. One a line offered to confirm would clear is said once, with that line under "Is this
@@ -3528,13 +3531,24 @@ function passedBlock(job) {
 const ordinal = (n) => `${n}${[11, 12, 13].includes(n % 100) ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
 
 // A draft that passed after the assay blocked a try at it, with what the first was blocked for (#524): the clearest sign
-// the check caught something, and where to read closest. One that passed first time says nothing here.
+// the check caught something, and where to read closest. Every finding of that try is there, the first in the sentence
+// and the rest under a toggle, so none goes unread. One that passed first time says nothing here.
 function retriedNote(job) {
   const after = job.passed_after;
   if (!after || !after.blocked) return null;
-  const stop = /[.!?…]['"’”]*$/.test(after.first) ? "" : ".";
-  return h("p", { class: "passed-retried" }, `Passed on the ${ordinal(after.blocked + 1)} try. The 1st was blocked for: `
-    + `${after.first}${stop} Read the same part of this draft closely before you send it.`);
+  const tries = `Passed on the ${ordinal(after.blocked + 1)} try.`;
+  const findings = (after.findings || []).length ? after.findings : [after.first].filter(Boolean);
+  if (!findings.length) return h("p", { class: "passed-retried" }, `${tries} Read this draft closely before you send it.`);
+  const first = findings[0];
+  const stop = /[.!?…]['"’”]*$/.test(first) ? "" : ".";
+  if (findings.length === 1) {
+    return h("p", { class: "passed-retried" }, `${tries} The 1st was blocked for: ${first}${stop} Read the same part of this draft closely before you send it.`);
+  }
+  const rest = findings.length - 1;
+  return h("div", { class: "passed-retried" },
+    h("p", {}, `${tries} The 1st was blocked for ${findings.length} problems. The first: ${first}${stop} Read the parts they name closely before you send it.`),
+    h("details", {}, h("summary", {}, `The other ${rest === 1 ? "problem" : `${rest} problems`}`),
+      h("ul", {}, findings.slice(1).map((finding) => h("li", {}, finding)))));
 }
 
 // What checking the other ready drafts again after a confirmation found, as the server answered (recheck_ready).
@@ -3598,7 +3612,7 @@ function confirmLinesBlock(job) {
     // What it's blocked for, said once: the verdict above points here for a line it offers, so the finding is folded
     // under the line and its button rather than above them (#532).
     const findings = entry.errors.length ? h("details", { class: "confirm-why" },
-      h("summary", {}, entry.refused ? "What it's blocked for" : "What confirming it clears"),
+      h("summary", {}, "What it's blocked for"),
       h("ul", {}, entry.errors.map((said) => h("li", {}, said)))) : null;
     // What confirming leaves, such as a number with no fact or a term with no source, which goes on blocking the line.
     const still = entry.still && entry.still.length ? [
@@ -4745,6 +4759,12 @@ async function loadWorkSearch() {
   }
 }
 
+// After a change on the tab, the tab and the rest of the page, since the rail's count and To do's items read the rule
+// and the log too.
+async function workSearchChanged() {
+  await Promise.all([loadWorkSearch(), refresh()]);
+}
+
 const activities = (n) => `${n} ${n === 1 ? "activity" : "activities"}`;
 const weekRange = (w) => `${dayName(w.start)} to ${dayName(w.end)}`;
 
@@ -4826,7 +4846,7 @@ function workRulePanel(data) {
     try {
       await api("/api/work-search/rule", { version: data.version, state: state.value, per_week: whole(perWeek),
         employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
-      await loadWorkSearch();
+      await workSearchChanged();
     } catch (err) {
       error.textContent = err.message;
       save.disabled = false;
@@ -4867,7 +4887,7 @@ function workResearch(data) {
       start.disabled = true;
       try {
         await api("/api/work-search/research", { state: wanted });
-        await loadWorkSearch();
+        await workSearchChanged();
       } catch (err) {
         error.textContent = err.message;
         start.disabled = false;
@@ -4893,7 +4913,7 @@ function workResearch(data) {
         employer_contacts: found.employer_contacts || "", other_activities: found.other_activities || "",
         week_starts: found.week_starts || "", source: first ? first.url : "",
         checked: String(report.generated_at).slice(0, 10) });
-      await loadWorkSearch();
+      await workSearchChanged();
     } catch (err) {
       error.textContent = err.message;
       use.disabled = false;
@@ -4947,7 +4967,7 @@ function workLogPanel(data) {
       const answer = await api("/api/work-search/log", { id: editing ? editing.id : null, day: day.value, kind: kind.value,
         employer: employer.value, position: position.value, method: method.value, contact: contact.value, result: result.value, note: note.value });
       workEditing = null;
-      await loadWorkSearch();
+      await workSearchChanged();
       if (answer.note) $("worksearch-error").textContent = answer.note;
     } catch (err) {
       error.textContent = err.message;
@@ -4976,7 +4996,7 @@ function workRow(item, data) {
     try {
       await api("/api/work-search/remove", { id: item.id });
       workRemoved = item;
-      await loadWorkSearch();
+      await workSearchChanged();
     } catch (err) {
       $("worksearch-error").textContent = err.message;
     }
@@ -5035,7 +5055,7 @@ function renderWorkSearch() {
       try {
         await api("/api/work-search/remove", { id: workRemoved.id, undo: true });
         workRemoved = null;
-        await loadWorkSearch();
+        await workSearchChanged();
       } catch (err) {
         $("worksearch-error").textContent = err.message;
       }

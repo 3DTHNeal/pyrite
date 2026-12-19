@@ -217,13 +217,15 @@ def cmd_folder(args, conn):
 @_with_db
 def cmd_finish(args, conn):
     """Build the documents, run the fact checker, and only then mark a job ready."""
-    if not get_job(conn, args.id)["app_folder"]:
+    folder = get_job(conn, args.id)["app_folder"]
+    if not folder:
         sys.exit("No application folder. Run `pyrite folder <id>` first.")
     report = pipeline.finish_job(conn, load_config(), args.id, say_building=True)
     if _as_json(args):
         _print_json(report)
     else:
-        print(words.check(report))
+        # Each number and term a finding lists, on its line, as `check` says it (#531).
+        print(words.check(report, *_flagged_where(ROOT / folder, report)))
         if report["ok"] and get_job(conn, args.id)["status"] == "ready":
             print(f"Job {args.id} is ready to send.")
     _overlap_note(report)
@@ -829,20 +831,21 @@ def _check_said(args, report: dict[str, Any], folder: Path | None = None) -> Non
     if _as_json(args):
         _print_json(report)
     else:
-        print(words.check(report, _flagged_where(folder, report) if folder else None))
+        print(words.check(report, *(_flagged_where(folder, report) if folder else (None, None))))
     _overlap_note(report)
     if not report["ok"]:
         sys.exit(1)
 
 
-def _flagged_where(folder: Path, report: dict[str, Any]) -> list[dict[str, Any] | None]:
-    """Where each number and term the report's errors list stands in the folder's drafts (#531)."""
+def _flagged_where(folder: Path, report: dict[str, Any]) -> tuple[list[dict[str, Any] | None], list[dict[str, Any] | None]]:
+    """Where each number and term the report's errors list, then its warnings, stands in the folder's drafts (#531)."""
     documents = {}
     for name in checks.DRAFT_LABELS:
         path = folder / name
         if path.is_file():
             documents[name] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
-    return checks.flagged_where(report["errors"], documents)
+    return (checks.flagged_where(report["errors"], documents, report.get("where")),
+            checks.flagged_where(report["warnings"], documents, report.get("where")))
 
 
 def cmd_fill(args):

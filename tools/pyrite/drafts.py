@@ -10,7 +10,7 @@ from typing import Any
 
 from . import checks, refresh, tasks
 from .daily import TAILORING
-from .pipeline import finish_job
+from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
@@ -37,25 +37,28 @@ def texts(job) -> dict[str, str | None]:
 
 def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> dict[str, list[dict[str, Any] | None]]:
     """Where each number and term the last verdict lists stands in the documents as they are now, for its errors and
-    its warnings in order (#531): checks.flagged_where, read in `found`, the documents by kind as texts() gives them."""
+    its warnings in order (#531): checks.flagged_where, from the lines the verdict noted, held to `found`, the documents
+    by kind as texts() gives them."""
     documents = {FILES[kind]: text for kind, text in found.items() if text is not None}
     result = result or {}
-    return {key: checks.flagged_where(result.get(key) or [], documents) for key in ("errors", "warnings")}
+    return {key: checks.flagged_where(result.get(key) or [], documents, result.get("where")) for key in ("errors", "warnings")}
 
 
 def blocked_fix(job) -> str:
     """What fixes a blocked draft now, read from its last verdict, so its main button and To do's Blocked item name that
     rather than a run that would most likely be blocked again (#533): "recheck" when no rewrite of the text can fix what
-    blocked it, such as a build that failed, so the fix is outside the draft and Check again follows it; "confirm" when
-    it was blocked only for titles and roles, which a line confirmed as honest can clear, if it's true; "letter" when
-    only the cover letter was blocked; otherwise "resume"."""
+    blocked it, such as a converter that failed or a document under an older name, so the fix is outside the draft and
+    Check again follows it; "confirm" when it was blocked only for titles and roles, which a line confirmed as honest can
+    clear, if it's true; "letter" when only the cover letter was blocked; otherwise "resume". A build that failed on a
+    line of a draft is that draft's to fix, as the daily run reads it (#428)."""
     result = job["check_result"] or {}
-    if checks.unfixable(result):
-        return "recheck"
     errors = result.get("errors") or []
+    if result.get("old_names") or any(error.startswith("Build failed") and not DRAFT_LINE.match(error) for error in errors):
+        return "recheck"
     if errors and set(errors) <= set(result.get("title_role") or []):
         return "confirm"
-    if errors and all(error.startswith(f"{checks.DRAFT_LABELS[FILES['letter']]} ") for error in errors):
+    letter = (f"{checks.DRAFT_LABELS[FILES['letter']]} ", f"Build failed: {FILES['letter']}: ")
+    if errors and all(error.startswith(letter) for error in errors):
         return "letter"
     return "resume"
 
@@ -81,6 +84,45 @@ def panel_fix(job) -> str | None:
     if fix == "resume" and not job.get("can_refresh"):
         return "edit" if job.get("can_edit") else None
     return fix
+
+
+def fix_now(conn, job, cfg: dict[str, Any]) -> str | None:
+    """panel_fix() for a job as the dashboard's state has it, so To do names the fix the job's main button does (#533):
+    what the panel reads to choose it, worked out as the panel works it out. The lines it could confirm are read only
+    when the verdict could be cleared by one, since that checks the draft again."""
+    if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
+        return None
+    can_refresh = job["status"] in refresh.REFRESHABLE and not job["applied_at"]
+    view = {**job, "can_refresh": can_refresh, "can_edit": refusal(conn, job) is None,
+            "can_refresh_letter": can_refresh and texts(job)["letter"] is not None, "confirmable": {}}
+    if blocked_fix(job) == "confirm":
+        view["confirmable"] = _confirmable_now(conn, job, cfg)
+    return panel_fix(view)
+
+
+# The lines each blocked job's panel would offer to confirm, by job, with what they were read from, since reading them
+# checks the draft again and the dashboard's state is built every minute, and every few seconds while a run goes.
+_OFFERED: dict[int, tuple[tuple[Any, ...], dict[str, list[dict[str, Any]]]]] = {}
+
+
+def _confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """confirmable(), read again only when the verdict, the drafts or a source has changed since it was last read."""
+    files = [ROOT / job["app_folder"] / name for name in FILES.values()]
+    files += [ROOT / rel for rel in cfg["guard"]["approved_sources"]] + [ROOT / str(cfg["guard"].get("heading_source") or "")]
+
+    def stamp(path):
+        try:
+            found = path.stat()
+        except OSError:
+            return None
+        return found.st_mtime_ns, found.st_size
+    key = (str(ROOT), str((job["check_result"] or {}).get("checked_at")), job["company"], job["title"],
+           *(stamp(path) for path in files))
+    kept = _OFFERED.get(job["id"])
+    if kept is None or kept[0] != key:
+        kept = (key, confirmable(get_job(conn, job["id"]), cfg))
+        _OFFERED[job["id"]] = kept
+    return kept[1]
 
 
 def covered_by(job) -> list[dict[str, Any] | None]:
@@ -148,8 +190,9 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
     called = checks.review_called_for(job["title"], posting)
     sources, heading_source, _ = checks._sealed_sources(cfg, ai=called)
+    where: dict[str, Any] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
-                                job["company"], job["title"], posting, job["source_key"], job["source_id"])
+                                job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where)
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))
@@ -161,7 +204,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
 
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
-        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors)]
+        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where)]
         result[kind] = {"errors": here(errors), "warnings": warnings, "lines": lines}
     return result
 

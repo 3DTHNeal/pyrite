@@ -3,6 +3,7 @@ the lines it's on (#531), the fix named on the job's main button and on To do (#
 says what the earlier tries were blocked for (#524). Nothing here changes a verdict: it only points."""
 import contextlib
 import io
+import json
 import shutil
 import threading
 import unittest
@@ -28,59 +29,165 @@ TEXT = """# Alex Rivera
 
 
 class FlaggedWhere(unittest.TestCase):
-    """Phrase family, not phrase: every finding that lists its numbers or terms after a colon finds each on its line,
-    and a finding that quotes its line, or names nothing, is left alone."""
+    """Phrase family, not phrase: each number and term a finding lists is put on the lines where the check read it as
+    flagged, with the check's own view of the draft. A line the check set aside, such as the contact line, a letter's
+    date, the company's name, a requisition or a denial, and a word only the same letters as a flagged term, as "go-to"
+    is to Go, are never pointed at. A value that can't be placed for certain says so rather than guess."""
 
-    def where(self, error: str) -> dict | None:
-        return checks.flagged_where([error], {"resume.md": TEXT})[0]
+    COMPANY, TITLE = "3M", "Principal Kubernetes Engineer"
+    POSTING = "Requisition ID: R-4417. We build robots."
 
-    def lines(self, error: str) -> dict[str, list[int]]:
-        found = self.where(error)
-        self.assertIsNotNone(found, error)
-        assert found is not None
-        self.assertEqual(found["file"], "resume.md")
-        return {value["value"]: [line["line"] for line in value["lines"]] for value in found["values"]}
+    def check(self, resume: str = RESUME, letter: str | None = None) -> tuple[dict, dict[str, str]]:
+        drafts_ = {"resume.md": resume, **({"cover-letter.md": letter} if letter is not None else {})}
+        sources, heading, _ = checks._sealed_sources(CFG)
+        where: dict = {}
+        found = checks.check_drafts(drafts_, CFG, sources, heading, self.COMPANY, self.TITLE, self.POSTING,
+                                    "manual", "", where_out=where)
+        errors = [error for said in found.values() for error in said[0]]
+        warnings = [warning for said in found.values() for warning in said[1]]
+        return {"errors": errors, "warnings": warnings, "where": where}, drafts_
 
-    def test_each_listed_finding_finds_its_values_lines(self):
-        cases = [
-            # A number is found by its value, so 12 isn't the 2012 of a date, and a scaled or grouped one is found as
-            # written.
-            ("Resume has numbers not in the fact bank: 12, 62304", {"12": [4, 7], "62304": [5]}),
-            ("Resume has numbers not in the fact bank: 1200, 1200000", {"1200": [6], "1200000": [6]}),
-            ("Resume has percentages not in the fact bank: 70%", {"70%": [5]}),
-            ("Resume spells out numbers not in the fact bank: forty. Write numbers as digits, as measured.", {"forty": [6]}),
-            ("Resume claims a multiple not in the fact bank: 3x. Give the measured number instead.", {"3x": [6]}),
-            ("Resume names terms not in your approved sources: IEC, Kubernetes. Remove them, or add them to "
-             "profile/approved-terms.txt if they're true.", {"IEC": [5], "Kubernetes": [4]}),
-            ("Resume repeats terms from the posting that aren't in your approved sources: kubernetes. Remove them, or add "
-             "them to profile/approved-terms.txt if they're true.", {"kubernetes": [4]}),
-        ]
-        for error, expected in cases:
-            with self.subTest(error=error):
-                self.assertEqual(self.lines(error), expected)
+    def placed(self, result: dict, documents: dict[str, str], key: str = "errors") -> dict[str, dict[str, list[int]]]:
+        """{finding's start: {value: [lines]}} for each finding that lists values."""
+        out = {}
+        for finding, at in zip(result[key], checks.flagged_where(result[key], documents, result["where"]), strict=True):
+            if at:
+                out[finding[:40]] = {value["value"]: [line["line"] for line in value["lines"]] for value in at["values"]}
+        return out
+
+    def lines_of(self, result: dict, documents: dict[str, str], value: str, key: str = "errors") -> list[int]:
+        for at in checks.flagged_where(result[key], documents, result["where"]):
+            for found in (at or {}).get("values", []):
+                if found["value"] == value:
+                    return [line["line"] for line in found["lines"]]
+        self.fail(f"{value} isn't placed: {result[key]}")
+
+    def test_each_kind_of_listed_finding_is_placed_on_its_line(self):
+        rows = RESUME.rstrip("\n").split("\n")
+        added = ["- Ran the team's Kubernetes deployment for 12 services.",
+                 "- Led IEC 62304 compliance, cutting audit findings by 70%.",
+                 "- Cut costs by $1.2 million across 1,200 units, and shipped 3x faster with forty engineers.",
+                 "- Kept 12 rigs running."]
+        resume = "\n".join([*rows, *added]) + "\n"
+        result, documents = self.check(resume)
+        at = len(rows) + 1
+        for value, lines in [("12", [at, at + 3]), ("62304", [at + 1]), ("70%", [at + 1]), ("1200000", [at + 2]),
+                             ("1200", [at + 2]), ("forty", [at + 2]), ("3x", [at + 2]), ("Kubernetes", [at]),
+                             ("IEC", [at + 1])]:
+            with self.subTest(value=value):
+                self.assertEqual(self.lines_of(result, documents, value), lines)
+
+    def test_a_line_the_check_set_aside_is_never_pointed_at(self):
+        letter = support.LETTER.replace("November 2, 2026", "November 14, 2026").replace(
+            "I would welcome a conversation",
+            "Last year I cut bring-up time by 14 days, ran a $3 million budget and shipped 4417 units. I would welcome a conversation")
+        letter = letter.replace("at Acme Robotics.", "at 3M, requisition R-4417.")
+        result, documents = self.check(RESUME, letter)
+        rows = letter.split("\n")
+        said = next(i for i, row in enumerate(rows, 1) if "bring-up" in row)
+        dated = next(i for i, row in enumerate(rows, 1) if "November 14" in row)
+        applying = next(i for i, row in enumerate(rows, 1) if "requisition R-4417" in row)
+        # The date line's 14, the company 3M and the requisition's 4417 are set aside by the check.
+        self.assertEqual(self.lines_of(result, documents, "14"), [said])
+        self.assertEqual(self.lines_of(result, documents, "3000000"), [said])
+        self.assertEqual(self.lines_of(result, documents, "4417"), [said])
+        for value in ("14", "3000000", "4417"):
+            self.assertNotIn(dated, self.lines_of(result, documents, value))
+            self.assertNotIn(applying, self.lines_of(result, documents, value))
+
+    def test_the_contact_line_is_never_pointed_at(self):
+        rows = RESUME.rstrip("\n").split("\n")
+        contact = next(i for i, row in enumerate(rows, 1) if row.startswith("@ "))
+        result, documents = self.check("\n".join([*rows, "- Ran 555 tests and 142 rigs."]) + "\n")
+        for value in ("555", "142"):
+            with self.subTest(value=value):
+                self.assertEqual(self.lines_of(result, documents, value), [len(rows) + 1])
+                self.assertNotIn(contact, self.lines_of(result, documents, value))
+
+    def test_a_denial_is_judged_on_its_own_and_not_placed_on_other_lines(self):
+        rows = RESUME.rstrip("\n").split("\n")
+        resume = "\n".join([*rows, "- I have not reproduced 12 field failures in simulation.", "- Led 12 services."]) + "\n"
+        result, documents = self.check(resume)
+        denial = [error for error in result["errors"] if "in its denial of" in error]
+        self.assertTrue(denial, result["errors"])
+        # It quotes the denial it's about, so it points at no line, and "- Led 12 services." isn't its 12.
+        self.assertEqual(checks.flagged_where(denial, documents, result["where"]), [None])
+        # The body's 12 is on its own line only: the denial was set aside from the body.
+        self.assertEqual(self.lines_of(result, documents, "12"), [len(rows) + 2])
+
+    def test_a_term_is_placed_as_the_check_reads_it_capitals_and_all(self):
+        rows = RESUME.rstrip("\n").split("\n")
+        resume = "\n".join([*rows, "- Wrote fleet telemetry services in Go.", "- Became the go-to engineer for CAN bus faults.",
+                             "- Go services ran the fleet.", "- Kept the rigs rust-free and wrote some Rust."]) + "\n"
+        result, documents = self.check(resume)
+        at = len(rows) + 1
+        # "go-to" isn't Go, and a Go that opens its line, which the check reads as any first word, isn't the Go it flagged.
+        self.assertEqual(self.lines_of(result, documents, "Go"), [at])
+        self.assertEqual(self.lines_of(result, documents, "Rust"), [at + 3])
+
+    def test_the_letters_warnings_are_placed_and_the_title_it_names_is_not(self):
+        # The job's title, Principal Kubernetes Engineer, is a letter's to name, so its Kubernetes isn't flagged; the
+        # Terraform it claims is, and only where it stands.
+        letter = support.LETTER.replace("at Acme Robotics.", "at 3M as its Principal Kubernetes Engineer.").replace(
+            "I would welcome a conversation", "I have run Terraform plans. I would welcome a conversation")
+        result, documents = self.check(RESUME, letter)
+        rows = letter.split("\n")
+        said = next(i for i, row in enumerate(rows, 1) if "Terraform plans" in row)
+        self.assertEqual(self.lines_of(result, documents, "Terraform", "warnings"), [said])
+
+    def test_a_value_that_cant_be_placed_for_certain_says_so(self):
+        rows = RESUME.rstrip("\n").split("\n")
+        resume = "\n".join([*rows, "- Ran 12 services.", "<!-- a note", "over two lines -->", "- Kept 12 rigs."]) + "\n"
+        result, documents = self.check(resume)
+        [at] = [at for at in checks.flagged_where(result["errors"], documents, result["where"]) if at]
+        self.assertEqual(at["values"], [])
+        self.assertEqual(at["unplaced"], ["12"])
+        self.assertIn("can't be said for certain", at["why"])
+
+    def test_a_draft_changed_since_the_check_says_so_rather_than_guess(self):
+        rows = RESUME.rstrip("\n").split("\n")
+        result, documents = self.check("\n".join([*rows, "- Ran 12 services.", "- Kept 12 rigs."]) + "\n")
+        documents = {"resume.md": "\n".join([*rows, "- Kept 12 rigs.", "- Ran 12 services, all of them."]) + "\n"}
+        [at] = [at for at in checks.flagged_where(result["errors"], documents, result["where"]) if at]
+        # Neither line reads as it was checked, so neither is pointed at.
+        self.assertEqual(at["values"], [])
+        self.assertEqual(at["unplaced"], ["12"])
+        self.assertIn("changed since", at["why"])
+
+    def test_a_verdict_from_before_lines_were_noted_says_to_check_again(self):
+        found = checks.flagged_where(["Resume has numbers not in the fact bank: 12, 62304",
+                                      "Resume makes an unsupported claim: '- Led IEC 62304 compliance.'",
+                                      "Resume has numbers in its denial of 'Never 12' that the line it denies under "
+                                      "\"Unsupported\" doesn't hold: 12. A denial may use only the numbers of what it denies."],
+                                     {"resume.md": RESUME}, None)
+        self.assertEqual(found[0]["unplaced"], ["12", "62304"])
+        self.assertIn("Check again", found[0]["why"])
+        self.assertIsNone(found[1])
+        self.assertIsNone(found[2])
 
     def test_a_finding_that_quotes_its_line_or_lists_nothing_is_left_alone(self):
+        result, documents = self.check(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
         for error in ["Resume makes an unsupported claim: '- Led IEC 62304 compliance, cutting audit findings by 70%.'",
-                      "Resume is missing the Skills section.",
-                      "Resume is 3 pages: the limit is 2.",
-                      "Build failed: soffice exited 1"]:
+                      "Resume is missing the Skills section.", "Build failed: soffice exited 1"]:
             with self.subTest(error=error):
-                self.assertIsNone(self.where(error))
+                self.assertEqual(checks.flagged_where([error], documents, result["where"]), [None])
 
-    def test_a_value_on_no_line_now_is_left_out(self):
-        # The draft changed since the check: nothing is pointed at that isn't there.
-        self.assertEqual(self.lines("Resume has numbers not in the fact bank: 12, 999"), {"12": [4, 7]})
-        self.assertIsNone(self.where("Resume has numbers not in the fact bank: 999"))
+    def test_the_letter_is_read_for_the_letters_findings_only(self):
+        letter = support.LETTER.replace("I would welcome a conversation", "I ran 12 services. I would welcome a conversation")
+        result, documents = self.check(RESUME, letter)
+        found = [at for at in checks.flagged_where(result["errors"], documents, result["where"]) if at]
+        self.assertEqual([at["file"] for at in found], ["cover-letter.md"])
+        # With no letter on disk now, there's nothing to point at.
+        self.assertEqual([at for at in checks.flagged_where(result["errors"], {"resume.md": RESUME}, result["where"]) if at
+                          and at["values"]], [])
 
-    def test_the_letter_is_read_for_the_letters_findings(self):
-        found = checks.flagged_where(["Cover letter names terms not in your approved sources: Kubernetes",
-                                      "Resume names terms not in your approved sources: Kubernetes"],
-                                     {"resume.md": "# A\n- Plain.\n", "cover-letter.md": "Dear team,\nI ran Kubernetes.\n"})
-        self.assertEqual(found[0], {"file": "cover-letter.md", "values": [
-            {"value": "Kubernetes", "lines": [{"line": 2, "text": "I ran Kubernetes."}]}]})
-        self.assertIsNone(found[1])
-        # With no letter at all, there's nothing to point at.
-        self.assertEqual(checks.flagged_where(["Cover letter has numbers not in the fact bank: 12"], {"resume.md": TEXT}), [None])
+    def test_the_editors_preview_places_listed_findings_the_same_way(self):
+        rows = RESUME.rstrip("\n").split("\n")
+        resume = "\n".join([*rows, "- Wrote fleet telemetry services in Go.", "- Became the go-to engineer."]) + "\n"
+        result, _ = self.check(resume)
+        go = next(error for error in result["errors"] if ": Go" in error)
+        marks = checks.locate(resume, [go], result["where"])
+        self.assertEqual([mark["line"] for mark in marks], [len(rows) + 1])
 
 
 class PanelAndCommand(ClaudeRun):
@@ -106,7 +213,8 @@ class PanelAndCommand(ClaudeRun):
         self.assertEqual(found["Kubernetes"], [{"line": self.at, "text": self.LINE}], errors)
 
     def test_check_in_words_says_the_line(self):
-        said = words.check(self.report, checks.flagged_where(self.report["errors"], {"resume.md": (self.folder / "resume.md").read_text(encoding="utf-8")}))
+        said = words.check(self.report, checks.flagged_where(self.report["errors"], {"resume.md": (self.folder / "resume.md").read_text(encoding="utf-8")},
+                                                             self.report["where"]))
         self.assertIn(f"12: resume.md line {self.at}: {self.LINE}", said)
         self.assertIn(f"Kubernetes: resume.md line {self.at}: {self.LINE}", said)
 
@@ -116,6 +224,29 @@ class PanelAndCommand(ClaudeRun):
                 contextlib.suppress(SystemExit), mock.patch.object(cli, "_as_json", return_value=False):
             cli.main(["check", str(self.job)])
         self.assertIn(f"12: resume.md line {self.at}", out.getvalue())
+
+    def test_the_finish_command_says_the_line_too(self):
+        out = io.StringIO()
+        with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(out), \
+                contextlib.suppress(SystemExit), mock.patch.object(cli, "_as_json", return_value=False):
+            cli.main(["finish", str(self.job)])
+        self.assertIn(f"12: resume.md line {self.at}", out.getvalue())
+
+    def test_the_check_command_places_a_warnings_terms_too(self):
+        letter = support.LETTER.replace("I would welcome a conversation", "I have run Terraform plans. I would welcome a conversation")
+        (self.folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        at = next(i for i, row in enumerate(letter.split("\n"), 1) if "Terraform plans" in row)
+        out = io.StringIO()
+        with mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), contextlib.redirect_stdout(out), \
+                contextlib.suppress(SystemExit), mock.patch.object(cli, "_as_json", return_value=False):
+            cli.main(["check", str(self.job)])
+        self.assertIn(f"Terraform: cover-letter.md line {at}", out.getvalue())
+
+    def test_being_tailored_has_the_lines_too(self):
+        # The Failed the fact check card on Being tailored reads the job from the dashboard's state, not its panel.
+        job = next(job for job in server.build_state(self.conn, CFG)["jobs"] if job["id"] == self.job)
+        found = {value["value"]: value["lines"] for at in job["check_where"]["errors"] if at for value in at["values"]}
+        self.assertEqual(found["12"], [{"line": self.at, "text": self.LINE}])
 
 
 FIRST = "Resume makes an unsupported claim: '- Led IEC 62304 compliance; cut audit findings by 70%.'"
@@ -135,17 +266,34 @@ class PassedOnARetry(ClaudeRun):
         found = self.history(("shortlisted", "Triage strong"), ("needs_fix", f"{FIRST}; {SECOND}"),
                              ("needs_fix", SECOND), ("ready", "Tailored and passed the assay"))
         # The first reason whole, its own semicolon kept: the next one starts with a draft's name.
-        self.assertEqual(found, {"blocked": 2, "first": FIRST})
+        self.assertEqual(found, {"blocked": 2, "first": FIRST, "findings": [FIRST, SECOND]})
 
     def test_a_pass_first_time_says_nothing_extra(self):
         self.assertIsNone(self.history(("shortlisted", "Triage strong"), ("ready", "Tailored and passed the assay")))
 
-    def test_only_the_tries_since_the_last_pass_count(self):
-        found = self.history(("needs_fix", FIRST), ("ready", "Tailored and passed the assay"),
-                             ("needs_fix", SECOND), ("ready", "Tailored and passed the assay"))
-        self.assertEqual(found, {"blocked": 1, "first": SECOND})
-        # Checked again and passed again, with no block between: nothing to say about this pass.
+    def test_a_pass_after_an_earlier_pass_names_no_tries(self):
+        # Blocked again after a pass, by a recheck, an edit or a change to the fact bank, then passed: the draft passed
+        # before, so this pass is no Nth try, and the block may be of a draft that's gone.
+        self.assertIsNone(self.history(("needs_fix", FIRST), ("ready", "Tailored and passed the assay"),
+                                       ("needs_fix", SECOND), ("ready", "Tailored and passed the assay")))
         self.assertIsNone(self.history(("ready", "Tailored and passed the assay")))
+
+    def test_a_polish_that_failed_and_was_put_back_is_no_try(self):
+        put_back = "A pass to clear the assay's warnings failed it instead, so the draft that passed is back."
+        self.assertIsNone(self.history(("shortlisted", "Triage strong"), ("ready", "Tailored and passed the assay"),
+                                       ("needs_fix", SECOND), ("ready", "Tailored and passed the assay"), ("polished", put_back)))
+        # A pass that came after blocked tries still says so, its polish set aside.
+        self.conn.execute("DELETE FROM events WHERE job_id = ?", (self.job,))
+        found = self.history(("needs_fix", FIRST), ("ready", "Tailored and passed the assay"), ("needs_fix", SECOND),
+                             ("ready", "Tailored and passed the assay"), ("polished", put_back))
+        self.assertEqual(found, {"blocked": 1, "first": FIRST, "findings": [FIRST]})
+
+    def test_every_finding_of_the_first_try_is_kept_each_whole(self):
+        # A quoted line may hold "; " and a capital: the split is between findings, never inside a quote (#524).
+        quoted = "Resume makes an unsupported claim: '- Led the bench; Built the rig.'"
+        other = "Cover letter names terms not in your approved sources: Kestrel"
+        found = self.history(("needs_fix", f"{quoted}; {SECOND}; {other}"), ("ready", "Tailored and passed the assay"))
+        self.assertEqual(found, {"blocked": 1, "first": quoted, "findings": [quoted, SECOND, other]})
 
     def test_only_a_ready_draft_says_it(self):
         self.history(("needs_fix", FIRST), ("ready", "Tailored and passed the assay"))
@@ -169,6 +317,10 @@ class TheFix(unittest.TestCase):
             ({"errors": ["Cover letter has numbers not in the fact bank: 12", "Resume names terms not in your approved "
                          "sources: IEC"]}, "resume"),
             ({"errors": ["Build failed: soffice exited 1"]}, "recheck"),
+            ({"errors": ["Build failed: Making the PDF took too long"]}, "recheck"),
+            # A build that failed on a line of the draft is the draft's to fix, as the daily run reads it (#428).
+            ({"errors": ["Build failed: resume.md: A role line has at most three parts: '### A | B | C | D'"]}, "resume"),
+            ({"errors": ["Build failed: cover-letter.md: line 3: unbalanced ** in '**Dear'"]}, "letter"),
             ({"errors": ["Resume has numbers not in the fact bank: 12"], "old_names": ["Old_Resume.pdf"]}, "recheck"),
             # Titles and roles only, which a line confirmed as honest clears, if it's true; with anything else, a rewrite.
             ({"errors": ["Resume names a title your record doesn't hold"], "title_role": ["Resume names a title your record doesn't hold"]},
@@ -246,6 +398,49 @@ class BlockedJob(ClaudeRun):
         self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
         self.assertEqual(self.detail()["confirm_covers"], [None] * len(self.detail()["check_result"]["errors"]))
 
+    def test_to_do_names_the_main_buttons_fix_whatever_the_panel_offers(self):
+        # To do and the job's main button name the same fix: a line the panel refuses to confirm, or puts off, isn't one
+        # To do may ask you to confirm (review round 2).
+        self.blocked(BLOCKED_RESUME)
+        offered = drafts.confirmable(store.get_job(self.conn, self.job), CFG)
+        self.assertTrue(offered["resume"], offered)
+        for change in ({"refused": "Only your master resume counts for a licence."}, {"later": True}, {}):
+            entries = {kind: [{**entry, **change} for entry in found] for kind, found in offered.items()}
+            drafts._OFFERED.clear()  # What it read before, kept while nothing it reads changes, as the mock does here.
+            with self.subTest(change=change), mock.patch.object(drafts, "confirmable", return_value=entries):
+                fix = self.detail()["blocked_fix"]
+                self.assertEqual(fix, "confirm" if not change else "resume")
+                self.assertIn(server.BLOCKED_FIX_WORDS[fix], self.todo()["detail"])
+                if change:
+                    self.assertNotIn("confirm it", self.todo()["detail"])
+
+    def test_to_do_reads_the_lines_again_once_the_draft_changes(self):
+        self.blocked(BLOCKED_RESUME)
+        self.assertIn("confirm it", self.todo()["detail"])
+        with mock.patch.object(drafts, "confirmable", wraps=drafts.confirmable) as read:
+            self.todo()
+            self.assertEqual(read.call_count, 0)  # Nothing changed: what it read is kept.
+            self.blocked(BLOCKED_RESUME + "\n- Firmware lead on the bench rig.\n")
+            self.todo()
+            self.assertEqual(read.call_count, 1)
+
+    def test_a_draft_line_build_failure_is_fixed_by_a_rewrite_not_check_again(self):
+        error = "Build failed: resume.md: A role line has at most three parts: '### A | B | C | D'"
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        result = {"ok": False, "errors": [error], "warnings": []}
+        self.conn.execute("UPDATE jobs SET check_result = ? WHERE id = ?", (json.dumps(result), self.job))
+        self.conn.commit()
+        self.assertEqual(self.detail()["blocked_fix"], "resume")
+        self.assertIn(server.BLOCKED_FIX_WORDS["resume"], self.todo()["detail"])
+
+    def test_with_nothing_to_fix_with_here_to_do_names_tailor_this_one_first(self):
+        # As in the demo, or while the daily run may be rewriting it: the main button is Tailor this one first.
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        with mock.patch.object(drafts, "refusal", return_value="The daily run may be rewriting this draft now."), \
+                mock.patch.object(server.refresh, "REFRESHABLE", ()):
+            self.assertIsNone(self.detail()["blocked_fix"])
+            self.assertIn("Tailor this one first", self.todo()["detail"])
+
     def test_a_ready_or_unwritten_draft_has_no_fix_to_name(self):
         self.assertIsNone(self.detail()["blocked_fix"])
         self.conn.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (self.job,))
@@ -272,6 +467,16 @@ class BlockedJob(ClaudeRun):
         cause = server.INBOX_CAUSES["Blocked"]
         self.assertIn("fix", cause)
         self.assertNotIn("The next run retries each", cause)
+
+
+class ConfirmToggle(unittest.TestCase):
+    """The toggle under a line to confirm holds what the line was blocked for, and says so (QA round 2): what confirming
+    does is the three points beside it, outside the toggle."""
+
+    def test_the_toggle_names_what_it_holds(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("What confirming it clears", script)
+        self.assertIn('h("summary", {}, "What it\'s blocked for")', script)
 
 
 class Terminal(io.StringIO):
@@ -357,7 +562,7 @@ class InTheBrowser(Base):
         self.assertTrue(self.draft(RESUME)["ok"])
         said = self.panel(lambda page: page.locator("#drawer .callout.passed").inner_text())
         # Its own full stop, inside the quote, ends the sentence.
-        self.assertIn(f"Passed on the 2nd try. The 1st was blocked for: {FIRST} Read the same part", said)
+        self.assertIn(f"Passed on the 2nd try. The 1st was blocked for 2 problems. The first: {FIRST} Read the parts", said)
 
     def test_a_draft_that_passed_first_time_shows_nothing_extra(self):
         self.assertTrue(self.draft(RESUME)["ok"])

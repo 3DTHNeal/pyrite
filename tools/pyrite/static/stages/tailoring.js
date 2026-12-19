@@ -270,6 +270,8 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   const result = job.check_result || {};
   const errors = result.errors || [];
   const warnings = result.warnings || [];
+  // Where each number and term a finding lists stands in the draft, as the job's panel shows it (#531).
+  const where = { errors: [], warnings: [], ...(job.check_where || {}) };
   const memo = ctx.memo;
   const allErrors = memo.allErrors || (memo.allErrors = new Set());
   const openWarnings = memo.openWarnings || (memo.openWarnings = new Set());
@@ -292,13 +294,13 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   const shown = allErrors.has(job.id) ? errors : errors.slice(0, TAILORING_ERRORS_SHOWN);
   const findings = errors.length ? [
     h("p", { class: "tailoring-found" }, `What the assay found: ${plural(errors.length, "problem")}`),
-    h("ul", { class: "tailoring-errors" }, shown.map((error) => h("li", {}, error))),
+    h("ul", { class: "tailoring-errors" }, shown.map((error, i) => h("li", {}, error, flaggedLines(where.errors[i])))),
     errors.length > TAILORING_ERRORS_SHOWN
       ? tailoringToggle(allErrors, job.id, "errors", allErrors.has(job.id) ? "Show fewer" : `Show ${errors.length - TAILORING_ERRORS_SHOWN} more`) : null,
   ] : [h("p", { class: "muted" }, "The assay's findings aren't on record. Check again reads them afresh.")];
   const warned = warnings.length ? [
     tailoringToggle(openWarnings, job.id, "warnings", `${openWarnings.has(job.id) ? "Hide" : "Show"} ${plural(warnings.length, "warning")}, which don't block it`),
-    openWarnings.has(job.id) ? h("ul", { class: "tailoring-warnings" }, warnings.map((warning) => h("li", {}, warning))) : null,
+    openWarnings.has(job.id) ? h("ul", { class: "tailoring-warnings" }, warnings.map((warning, i) => h("li", {}, warning, flaggedLines(where.warnings[i])))) : null,
   ] : [];
   const overlap = result.overlap && result.overlap.pct !== null && result.overlap.pct !== undefined
     ? h("p", { class: "muted" }, `The resume uses ${result.overlap.pct}% of the posting's skill terms.`,

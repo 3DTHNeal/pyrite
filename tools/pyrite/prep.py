@@ -17,8 +17,10 @@ from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 STARTED, DONE, FAILED = "prep_started", "prep_done", "prep_failed"
 STATE_NAMES = {STARTED: "running", DONE: "done", FAILED: "failed"}
-# From the first reply on, a conversation with the employer is coming.
+# From the first reply on, a conversation with the employer is coming. So it is once a round is on record for a job
+# still waiting to hear, as a phone screen often is before anyone marks the job replied.
 PREPPABLE = ("responded", "interviewing")
+PREPPABLE_WITH_ROUND = ("applied",)
 BRIEF = "interview-prep.md"
 ATTEMPTS = 3
 TIME_LIMIT_MINUTES = 20
@@ -38,12 +40,23 @@ def no_resume(job) -> str:
     return ""
 
 
+def preppable(status: str, has_round: bool) -> bool:
+    """Whether a job at this status, with or without an interview round on record, has a conversation coming to
+    prepare for."""
+    return status in PREPPABLE or (has_round and status in PREPPABLE_WITH_ROUND)
+
+
+def can_prep(conn, job) -> bool:
+    return preppable(job["status"], bool(interviews.rounds(conn, job["id"])))
+
+
 def refusal(conn, job) -> str | None:
     """Why this job can't have a brief written right now, if there's a reason."""
     if IS_EXAMPLE:
         return "The demo doesn't run Claude. In your own workspace, this writes a brief and runs the assay over it."
-    if job["status"] not in PREPPABLE:
-        return "Interview prep is for a job you've heard back from. Use Got a reply or Interview first."
+    if not can_prep(conn, job):
+        return ("Interview prep is for a job you've heard back from, or one with an interview round on record. Use Got a "
+                "reply or Interview, or add the round, first.")
     missing = no_resume(job)
     if missing:
         return missing

@@ -215,7 +215,9 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
             return said
         # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them.
         here, there = ("here", f"at {name(behind)}") if first else (f"at {name(ahead)}", "here")
-        points = [f"{reason} {here}" for reason in _signed(ahead, "+")] + [f"{reason} {there}" for reason in _signed(behind, "-")]
+        # Only the points they don't share: one both drafts have decides nothing between them.
+        points = ([f"{reason} {here}" for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
+                  + [f"{reason} {there}" for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
         whose = "This one's" if first else "Its"
         decides = f"what decides it is {_joined(points)}" if points else "its priority points decide it"
         return f"{said} {whose} Score is lower, {score_a} to {score_b}, and {decides}."

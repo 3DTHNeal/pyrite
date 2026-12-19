@@ -951,3 +951,15 @@ class NoClaimNoQuota(Base):
                 self.assertIn(phrase, tiles)
                 before = tiles[:tiles.index(phrase)]
                 self.assertIn("judged", before)
+
+
+class AfterAChange(unittest.TestCase):
+    """Saving the rule, or logging, changing or taking out an activity, changes the rail's count and To do's items, so
+    the page reads its state again then, not only the tab (QA round 2)."""
+
+    def test_each_change_reads_the_whole_page_again(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        handlers = script.split("async function loadWorkSearch()", 1)[1]
+        self.assertIn("async function workSearchChanged()", script)
+        self.assertNotIn("await loadWorkSearch();", handlers.split("\n}\n", 1)[1])
+        self.assertGreaterEqual(handlers.count("await workSearchChanged();"), 5)

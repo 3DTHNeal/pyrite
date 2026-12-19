@@ -287,7 +287,14 @@ class Locate(unittest.TestCase):
                   "Resume has percentages not in the fact bank: 83%",
                   "Resume names terms not in your approved sources: Kubernetes, Rust. Remove them, or add them.",
                   "Resume is missing the Skills section."]
+        # A finding that lists numbers or terms is placed only where the check noted it, never by searching for it.
         marks = {m["line"]: m["errors"] for m in checks.locate(text, errors)}
+        self.assertEqual(sorted(marks), [2])
+        noted = {errors[1]: {"file": "resume.md", "values": {"83%": [{"line": 3, "text": "Cut defects by 83%."}]}},
+                 errors[2]: {"file": "resume.md", "values": {"Kubernetes": [{"line": 4, "text": "Used Kubernetes and Rust."}],
+                                                             "Rust": [{"line": 4, "text": "Used Kubernetes and Rust."}],
+                                                             "Go": [{"line": 9, "text": "Not here any more."}]}}}
+        marks = {m["line"]: m["errors"] for m in checks.locate(text, errors, noted)}
         self.assertEqual(sorted(marks), [2, 3, 4])
         self.assertEqual(marks[4], [errors[2]])
 

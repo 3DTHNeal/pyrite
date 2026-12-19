@@ -49,6 +49,11 @@ class SendReasons(unittest.TestCase):
          ["its priority is 80 to this one's 75", "Its Score is lower, 70 to 75", "Preferred city Sunnydale +10",
           "Posted 40 days ago -10 here"],
          ["Reposted", "Rare near you"]),
+        # Points both drafts have decide nothing between them, so only the ones they don't share are named.
+        ("shared points left out", draft("Quill", "strong", 88, 70, reasons=["Preferred industry Robotics +10", "Posted 1 day ago +8"]),
+         draft("Halcyon", "strong", 85, 75, reasons=["Preferred industry Robotics +10", "Posted 40 days ago -10"]),
+         ["what decides it is Posted 1 day ago +8 here and Posted 40 days ago -10 at Halcyon"],
+         ["what decides it is Posted 1 day ago +8 at Quill and Posted 40 days ago -10 here"], ["Preferred industry"]),
         ("same priority, higher score", draft("Kestrel", "good", 80, 78), draft("Brightwater", "good", 80, 72),
          ["same fit and priority", "a higher Score, 78 to 72"], ["same fit and priority", "a higher Score, 78 to 72"], []),
         ("a tie down to the row", draft("Older", "good", 70, seen="2026-12-01"), dict(draft("Newer", "good", 70, seen="2026-12-01"), id=99_999),

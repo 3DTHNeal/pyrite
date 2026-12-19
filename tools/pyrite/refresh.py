@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, checks, claude_code
+from . import aiusage, checks, claude_code, store
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import finish_job, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -284,6 +284,9 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     job = get_job(conn, job_id)
     if job["status"] in REFRESHABLE and not job["applied_at"]:
         finish_job(conn, cfg, job_id)  # A sent job's folder is a record, so it isn't rebuilt.
+        # So the block of the pass thrown away isn't counted as a try of the rewrite that's back (#524).
+        log_event(conn, job_id, "polished", f"A pass to clear the assay's warnings wasn't kept, so the rewrite {store.PUT_BACK}.")
+        conn.commit()
 
 
 def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: str) -> str:

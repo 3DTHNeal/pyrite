@@ -412,8 +412,24 @@ class Rounds(Base):
         self.assertIn("Upcoming", server.INBOX_CAUSES)
         self.assertIn("How it went", server.INBOX_CAUSES)
 
+    def test_a_round_on_a_job_still_waiting_to_hear_offers_interview_prep(self):
+        # A phone screen often comes before anyone marks the job replied: a round on record means a conversation is
+        # coming, so Interview prep is offered as for any other round (QA round 2).
+        other = self.add(source_id="ap", company="Fenwick", title="Controls Engineer", status="applied",
+                         applied_at=store.now(), app_folder="applications/cr2-fw")
+        self.round(self.at(3), job=other)
+        item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Upcoming" and o["job_id"] == other)
+        self.assertIn("Interview prep", item["detail"])
+        self.assertTrue(server.job_detail(self.conn, other, CFG)["can_prep"])
+        self.assertNotIn("heard back", prep.refusal(self.conn, store.get_job(self.conn, other)) or "")
+        # Without a round, an applied job has nothing to prepare for yet.
+        lone = self.add(source_id="ln", company="Kestrel", title="Controls Engineer", status="applied", applied_at=store.now())
+        self.assertFalse(server.job_detail(self.conn, lone, CFG)["can_prep"])
+        self.assertIn("heard back", prep.refusal(self.conn, store.get_job(self.conn, lone)) or "")
+
     def test_the_page_opens_the_tab_an_item_names(self):
-        self.assertTrue("o.drawer" in (server.STATIC / "app.js").read_text(encoding="utf-8"))
+        # And Overview for one that names none, rather than whichever tab an earlier item left open (QA round 2).
+        self.assertIn('drawerTab = o.drawer || "overview"', (server.STATIC / "app.js").read_text(encoding="utf-8"))
 
 
 class ReplyBeforeFollowUp(Base):
@@ -435,6 +451,8 @@ class ReplyBeforeFollowUp(Base):
         store.log_event(self.conn, self.job, store.REPLY_DETECTED, "From a recruiter at Acme Robotics")
         kinds, state = self.kinds()
         self.assertEqual(kinds, ["Possible reply"])
+        # It opens at Overview, where the mail, Log the reply and Dismiss are.
+        self.assertEqual(next(o for o in state["orders"] if o["kind"] == "Possible reply")["drawer"], "overview")
         self.assertEqual(state["stats"]["follow_ups"], 0)  # The header's count agrees.
         store.log_event(self.conn, self.job, store.REPLY_DISMISSED, "")
         kinds, state = self.kinds()

@@ -269,6 +269,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
         job["check_result"] = checks.as_sent(job["check_result"])
     # Which drafter built the documents is worth a word only when it's an older one.
     job["older_drafter"] = checks.older_drafters(job["check_result"])
+    # Being tailored lists a blocked draft's findings, so each number and term one lists is on its line there too (#531).
+    if job["status"] == "needs_fix" and not job["frozen"]:
+        job["check_where"] = drafts.check_where(drafts.texts(job), job["check_result"])
     changed, acknowledged = sent_changes(row) if job["frozen"] else ([], False)
     job["changed_after_sending"] = [] if acknowledged else changed
     # Changes you've said are fine. They show again, as changed_after_sending, if the folder changes after that.
@@ -385,7 +388,9 @@ def _history_text(job: dict[str, Any]) -> str:
 # What fixes a blocked draft now, in the words of its main button (#533).
 BLOCKED_FIX_WORDS = {"resume": "Refresh resume or Edit fixes it now", "letter": "Refresh cover letter or Edit fixes it now",
                      "confirm": "If the line is true as written, confirm it; if not, Edit or Refresh resume fixes it now",
-                     "recheck": "Fix what it names, then Check again"}
+                     "edit": "Edit the draft fixes it now", "recheck": "Fix what it names, then Check again"}
+# And when nothing here can fix it now, as in the demo or while the daily run may be rewriting it.
+BLOCKED_NO_FIX = "Tailor this one first puts it at the front of the next run"
 
 
 def _blocked_words(job: dict[str, Any], fix_limit: int) -> dict[str, str]:
@@ -402,14 +407,15 @@ def _blocked_words(job: dict[str, Any], fix_limit: int) -> dict[str, str]:
         own = ("Its documents couldn't be built, which a rewrite can't fix, so the daily run leaves it to you. "
                "Open it to see why, fix that, then Check again.")
         return {"own": own, "detail": own}
-    fix = drafts.blocked_fix(job)
-    now = BLOCKED_FIX_WORDS[fix]
+    # The main button's fix, as build_state reads it with drafts.fix_now, or from the verdict alone without it.
+    fix = job["blocked_fix"] if "blocked_fix" in job else drafts.blocked_fix(job)
+    now = BLOCKED_FIX_WORDS[fix] if fix else BLOCKED_NO_FIX
     tries = job.get("fix_attempts", 0)
     if tries >= fix_limit:
         said = _joined(f"Failed {tries} times, so the daily run has stopped retrying it.", first, f"{now}.")
         return {"own": said, "detail": said}
     return {"own": _joined(first, f"{now}."),
-            "detail": _joined(first, f"{now}; otherwise the next run tries again." if fix != "recheck" else f"{now}.")}
+            "detail": _joined(first, f"{now}; otherwise the next run tries again." if fix not in ("recheck", None) else f"{now}.")}
 
 
 def _joined(*parts: str) -> str:
@@ -479,7 +485,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         if job["possible_reply"]:
             reply = job["possible_reply"]
             looks = REPLY_LOOKS.get(reply.get("kind", ""), "")
-            orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": job["id"], "text": name,
+            orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": job["id"], "text": name, "drawer": "overview",
                            "detail": f"{looks}. {reply['detail']}" if looks else reply["detail"],
                            "reply_kind": reply.get("kind", ""), "mail_text": reply.get("excerpt", "")})
         # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
@@ -723,7 +729,7 @@ def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
         return "Its interview prep brief is being written."
     if row["app_folder"] and (ROOT / row["app_folder"] / prep.BRIEF).is_file():
         return "Read its interview prep brief, on Documents."
-    if row["status"] in prep.PREPPABLE:
+    if prep.preppable(row["status"], True):  # A round of its own is on record: it's this item's.
         return "No prep brief yet: Interview prep, on Documents, has Claude write one."
     return ""
 
@@ -766,6 +772,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["reached_out"] = job["id"] in reached
         job["rework"] = rework.get(job["id"])
         job["closing_note"] = closing.get(job["id"], "")
+        if job["status"] == "needs_fix":
+            # What fixes a blocked draft now, as its main button names it, so To do says the same (#533).
+            job["blocked_fix"] = drafts.fix_now(conn, job, cfg)
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
     # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "build",
     # "dealbreaker", "score" or "stretch".
@@ -1075,7 +1084,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["answers_run"] = answers.states(conn).get(job_id)
     job["can_answer"] = answers.refusal(conn, job) is None
     # Offered on any job you've heard back from. Without a resume to write from it's greyed, saying why.
-    job["can_prep"] = job["status"] in prep.PREPPABLE
+    job["can_prep"] = prep.preppable(job["status"], bool(job["rounds"]))
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
     # Each with what it was in words, for the panel's timeline.
     job["events"] = [{**dict(r), "label": words.event_name(r["kind"])} for r in conn.execute(
