@@ -3478,7 +3478,8 @@ function checkBlock(job) {
   const where = job.check_where || {};
   const list = (items, at = []) => h("ul", {}, items.map((item, i) => h("li", {}, item, flaggedLines(at[i]))));
   // A ready draft whose pass no longer covers it says so here too, where its verdict would be.
-  const blocks = [passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null)];
+  const verdict = passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null);
+  const blocks = verdict ? [verdict] : [];
   if (result.errors && result.errors.length) {
     blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), blockedList(job, list),
       job.status === "needs_fix" ? recheckButton(job) : null));
