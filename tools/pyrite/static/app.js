@@ -3381,16 +3381,28 @@ function toastClear() {
 
 // A toast with `undo` offers Undo for ten seconds. An Undo that's refused, such as one a change since has made stale,
 // says why in its place.
+// Undone, the open panel is drawn again, so it doesn't go on showing what was undone, it's said, and focus, which was on
+// the toast's Undo, goes to the panel's title, or back where it was before (r4 QA 2).
 function toast(text, undo) {
   const box = $("toast");
+  const before = document.activeElement;
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
     box.hidden = true;
     try {
       await undo();
     } catch (err) {
       toast(`Couldn't undo that: ${err.message}`);
+      await refresh();
+      return;
     }
     await refresh();
+    if (openJobId) await openJob(openJobId);
+    announce(`Undone: ${text}`);
+    const title = openJobId ? $("drawer").querySelector(".drawer-title h2") : null;
+    if (title) {
+      title.tabIndex = -1;
+      title.focus();
+    } else if (before && before.isConnected && before !== document.body) before.focus();
   } }, "Undo") : null);
   box.hidden = false;
   toastClear();

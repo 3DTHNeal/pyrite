@@ -356,6 +356,31 @@ class PrepFromInterviewing(InTheBrowser):
         self.assertEqual(focused["text"], "Read the brief")
 
 
+class UndoPass(InTheBrowser):
+    """r4 QA 2: Undo after P puts the open panel back as it was, says so, and keeps focus in the panel."""
+
+    def test_undo_redraws_the_panel_and_says_so(self):
+        job = self.job("new")
+        store.set_status(self.conn, job, "shortlisted", "Picked")
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.keyboard.press("p")
+            page.wait_for_selector("#toast:not([hidden]) button:text-is('Undo')")
+            page.wait_for_selector("#drawer :text('Undo pass')")
+            page.click("#toast button:text-is('Undo')")
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Undone')")
+            page.wait_for_function("() => !document.querySelector('#drawer').textContent.includes('Undo pass')")
+            return self.said(page), self.focused(page), page.locator("#drawer").inner_text()
+
+        said, focused, panel = self.browse(look, f"#job-{job}")
+        self.assertEqual(store.get_job(self.conn, job)["status"], "shortlisted")
+        self.assertIn("Passed on", said)
+        self.assertEqual(focused["tag"], "H2")
+        self.assertIn("Being tailored", panel)
+
+
 class RunEnds(InTheBrowser):
     """#576: a run's end is said once, with what it made, and focus goes to the field report, not to whatever item
     took the Judge item's place."""
