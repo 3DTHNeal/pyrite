@@ -664,9 +664,18 @@ function groupNames(orders) {
   return names.length < 3 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names[2]}`;
 }
 
-function openJobAt(o, list) {
-  if (o.drawer_tab) drawerTab = o.drawer_tab;
-  return openJob(o.job_id, list, true);
+// An item's job, on the panel's tab the item names, such as Documents for an interview's prep brief (#535) or for
+// where a blocked draft's fix is (#533). One for a
+// round that's over brings that round's How it went into view.
+async function openOrder(o, sluiceIds) {
+  if (o.drawer) drawerTab = o.drawer;
+  const opened = await openJob(o.job_id, sluiceIds, true);
+  if (!opened || !o.round_id || o.kind !== "How it went") return;
+  const round = $("drawer").querySelector(`[data-round="${Number(o.round_id)}"]`);
+  const button = round && [...round.querySelectorAll("button")].find((b) => b.textContent === "How it went");
+  if (!button) return;
+  round.scrollIntoView({ block: "center" });
+  button.focus();
 }
 
 function renderOrders() {
@@ -687,8 +696,7 @@ function renderOrders() {
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
         title: o.tab ? `Opens the ${railLabel(o.tab)} tab` : null,
-        // A blocked draft opens at Documents, where what blocked it and the fix are (#533).
-        onclick: () => (o.job_id ? openJobAt(o, sluiceIds) : o.tab ? showTab(o.tab, true) : null) },
+        onclick: () => (o.job_id ? openOrder(o, sluiceIds) : o.tab ? showTab(o.tab, true) : null) },
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
@@ -788,6 +796,8 @@ function renderRail() {
   // This week's work search against the rule, once a rule and the start of your claim are set.
   const work = state.work_search;
   count("count-worksearch", work ? `${work.count}/${work.needed}` : "", "", work ? `This week: ${work.line}` : null);
+  // Off for someone not claiming benefits (#553): Settings › Work search brings it back, with everything logged.
+  document.querySelector('.rail-nav button[data-tab="worksearch"]').hidden = state.work_search_on === false;
   const failing = state.sources.filter((s) => s.last_error).length;
   count("count-sources", failing, failing ? "bad" : "", failing ? `${plural(failing, "source")} failing` : null);
   // While a new workspace is set up, Profile shows how many of its required sections are set.
@@ -4613,6 +4623,8 @@ const weekRange = (w) => `${dayName(w.start)} to ${dayName(w.end)}`;
 // How a week stands, as a few words: "3 of 5 activities, 1 of 2 with employers, 0 of 1 not with employers". Past what
 // the rule asks, "6 of 5" would read as a mistake, so it says "6 activities (5 needed)", as worksearch.week_line does.
 function weekLine(w) {
+  // Without the first day of a claim, a week is a count: "3 of 3" would call it met, which no week is yet (#553).
+  if (!w.judged) return activities(w.count);
   const part = (count, needed, what) => (count > needed ? `${count} ${what} (${needed} needed)` : `${count} of ${needed} ${what}`);
   const done = !w.needed ? activities(w.count) : w.count > w.needed ? `${activities(w.count)} (${w.needed} needed)` : `${w.count} of ${activities(w.needed)}`;
   return done + (w.contacts_needed ? `, ${part(w.contacts, w.contacts_needed, "with employers")}` : "")
@@ -4627,20 +4639,26 @@ function ruleMix(contacts, others) {
 }
 
 function weekPill(w) {
+  if (w.current && !w.judged) return pill("info", "This week");
   if (w.current) return pill(w.met ? "good" : "info", w.met ? "Met" : "This week", w.met ? "This week meets the rule already" : `${plural(w.days_left, "day")} left`);
   if (!w.judged) return null;  // Not until the first day of your claim is set.
   return w.met ? pill("good", "Met") : pill("warn", "Short", "Short of what the rule asks. If you did more, log it.");
 }
 
+// Until the first day of a claim is set, a week is counted but not held to the rule (#553): nothing says how many more
+// it needs or that today is its last day, since it may be a week no one claimed, or the search may have no claim at all.
 function workTiles(data) {
   const w = data.weeks[0];
+  const judged = w.judged;
   const tile = (value, label, sub) => h("div", { class: "kpi" },
     h("span", { class: "value" }, value), h("span", { class: "label" }, label), h("span", { class: "sub" }, sub));
+  const unjudged = w.needed ? "Held to the rule once your claim's first day is set" : "No weekly number set";
   return h("div", { class: "info-tiles" },
-    tile(w.needed ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week", w.needed ? (w.short ? `${w.short} more to meet the rule` : w.met ? "Meets the rule" : "Enough, but not of the kinds it asks") : "No weekly number set"),
-    tile(w.contacts_needed ? `${w.contacts} / ${w.contacts_needed}` : String(w.contacts), "With employers", "Applications, contacts and interviews"),
-    w.others_needed ? tile(`${w.others} / ${w.others_needed}`, "Not with employers", "Workshops, tests, posts and the like") : null,
-    tile(dayName(w.end), "Week ends", w.days_left ? `${plural(w.days_left, "day")} left after today` : "Today is the last day"),
+    tile(judged ? `${w.count} / ${w.needed}` : String(w.count), "Activities this week",
+      judged ? (w.short ? `${w.short} more to meet the rule` : w.met ? "Meets the rule" : "Enough, but not of the kinds it asks") : unjudged),
+    tile(judged && w.contacts_needed ? `${w.contacts} / ${w.contacts_needed}` : String(w.contacts), "With employers", "Applications, contacts and interviews"),
+    judged && w.others_needed ? tile(`${w.others} / ${w.others_needed}`, "Not with employers", "Workshops, tests, posts and the like") : null,
+    judged ? tile(dayName(w.end), "Week ends", w.days_left ? `${plural(w.days_left, "day")} left after today` : "Today is the last day") : null,
     tile(String(data.totals.activities), "On record", data.rule.per_week && data.rule.claim_start
       ? `${plural(data.totals.met, "past week")} met, ${data.totals.short} short` : "In the weeks below"));
 }
@@ -4872,8 +4890,18 @@ function workWeek(week, data) {
   return root;
 }
 
+// Work search switched off (#553), as a new workspace starts: what it's for and where to turn it on. Nothing logged was
+// deleted, so it's all here again once it's on.
+function workOff() {
+  return h("div", { class: "settings-intro" },
+    h("p", {}, "Work search is off. It keeps the weekly record most states ask of people claiming unemployment benefits, and counts each week against the state's rule."),
+    h("p", { class: "muted" }, "If you're claiming, turn it on in Settings. Anything logged before it was switched off is kept."),
+    h("button", { class: "btn primary", type: "button", onclick: () => showTab("settings/work_search") }, "Open Settings › Work search"));
+}
+
 function renderWorkSearch() {
   const data = workData;
+  if (data.on === false) return fill($("worksearch-view"), workOff());
   const undo = workRemoved ? h("p", { class: "info-note" }, `Took off “${workRemoved.label}” on ${dayName(workRemoved.day)}. `,
     h("button", { class: "btn small", type: "button", onclick: async () => {
       try {
@@ -5097,12 +5125,14 @@ function tabAddress() {
 tabs.forEach((tab) => tab.addEventListener("click", () => showTab(tabTarget(tab))));
 // The arrow keys move up and down the rail, or along it where a narrow screen lays it across the top.
 document.querySelector(".rail-nav").addEventListener("keydown", (e) => {
-  const at = tabs.indexOf(document.activeElement);
+  // A view switched off, such as Work search, is hidden and skipped.
+  const shown = tabs.filter((tab) => !tab.hidden);
+  const at = shown.indexOf(document.activeElement);
   if (at < 0) return;
-  const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: shown.length - 1 }[e.key];
   if (to === undefined) return;
   e.preventDefault();
-  tabs[(to + tabs.length) % tabs.length].focus();
+  shown[(to + shown.length) % shown.length].focus();
 });
 $("status").addEventListener("click", () => toggleStatus());
 // The status details close on Escape or a click anywhere else, as a menu would.

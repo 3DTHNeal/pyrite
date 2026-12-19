@@ -183,7 +183,7 @@ div.order:hover { background: transparent; }
 .order-list li { display: flex; align-items: flex-start; gap: 8px; }
 .order-list .order { flex: 1; }
 .order-list .dismiss { flex: none; font-size: 12px; padding: 4px 8px; margin-top: 6px; }
-.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search { --tone: var(--warn); }
+.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search, .kind-upcoming { --tone: var(--warn); }
 .kind-send, .kind-wrap-up { --tone: var(--good); }
 .kind-check-again, .kind-closing-soon { --tone: var(--bad); }
 .order-list .order-batch { justify-content: flex-end; }
@@ -203,7 +203,7 @@ div.order:hover { background: transparent; }
 .stale-report { color: var(--ink-3); }
 .stale-report summary { cursor: pointer; font-size: 13px; }
 .stale-report p { margin-top: 6px; color: var(--ink-2); }
-.kind-new-listing, .kind-reach-out, .kind-gaps-to-answer, .kind-judge { --tone: var(--info); }
+.kind-new-listing, .kind-reach-out, .kind-gaps-to-answer, .kind-judge, .kind-how-it-went { --tone: var(--info); }
 .empty { color: var(--ink-3); padding: 8px 2px; }
 /* An empty list or table shows the icon of what would be there, faded, over a line saying why it's empty. */
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 12px; color: var(--ink-3); text-align: center; font-size: 13px; }

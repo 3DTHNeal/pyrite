@@ -3,12 +3,12 @@ to do with postings no run has judged yet. Pyrite advises here and never acts: e
 where it's done."""
 import unittest
 import unittest.mock as mock
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, Base
 
-from pyrite import daily, doctor, pipeline, server, store, tasks
+from pyrite import daily, doctor, interviews, pipeline, prep, server, store, tasks
 
 
 def spelled(day: date) -> str:
@@ -315,3 +315,139 @@ class NotJudgedYet(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Rounds(Base):
+    """#535: an interview round coming up in the next week is on To do with its day and time and where its prep brief
+    is, one still ahead today is Act now, and one that's over asks how it went rather than calling for action."""
+
+    def setUp(self):
+        super().setUp()
+        self.today = date.today()
+        self.job = self.add(source_id="bw", company="Brightwater", title="Firmware Engineer", status="applied",
+                            applied_at=store.now(), app_folder="applications/cr2-bw")
+        store.set_status(self.conn, self.job, "interviewing")
+
+    def round(self, at, kind="phone_screen", who="Dana", notes="", job=None):
+        rid = interviews.add_round(self.conn, job or self.job, {"at": at, "kind": kind, "with_whom": who})
+        if notes:
+            interviews.update_round(self.conn, job or self.job, rid, {"notes": notes})
+        return rid
+
+    def orders(self, now):
+        return interviews.round_orders(self.conn, now)
+
+    def at(self, days, clock="10:00"):
+        return f"{(self.today + timedelta(days=days)).isoformat()}T{clock}"
+
+    def test_a_round_in_the_next_seven_days_is_upcoming_with_its_day_time_kind_and_who(self):
+        self.round(self.at(4))
+        self.round(self.at(8), kind="onsite")  # Outside the week: not yet.
+        found = self.orders(datetime.combine(self.today, time(9)))
+        self.assertEqual([(o["kind"], o["job_id"]) for o in found], [("Upcoming", self.job)])
+        item = found[0]
+        self.assertEqual(item["text"], "Brightwater: Phone screen with Dana")
+        day = self.today + timedelta(days=4)
+        self.assertTrue(item["detail"].startswith(f"{day:%a %b} {day.day}, 10:00 AM."), item["detail"])
+        self.assertEqual(item["drawer"], "documents")  # Where the prep brief is, or Interview prep writes one.
+
+    def test_the_seventh_day_is_in_and_a_round_without_a_time_says_only_its_day(self):
+        self.round((self.today + timedelta(days=7)).isoformat(), kind="onsite", who="")
+        found = self.orders(datetime.combine(self.today, time(9)))
+        self.assertEqual([o["text"] for o in found], ["Brightwater: Onsite"])
+        day = self.today + timedelta(days=7)
+        self.assertTrue(found[0]["detail"].startswith(f"{day:%a %b} {day.day}."), found[0]["detail"])
+
+    def test_one_still_ahead_today_is_act_now_and_one_thats_over_asks_how_it_went(self):
+        self.round(self.at(0, "14:00"), kind="technical", who="")
+        before = self.orders(datetime.combine(self.today, time(9)))
+        self.assertEqual([(o["kind"], o["rank"]) for o in before], [("Act now", store.TODO_URGENT)])
+        self.assertIn("Today, 2:00 PM", before[0]["detail"])
+        after = self.orders(datetime.combine(self.today, time(15)))
+        self.assertEqual([o["kind"] for o in after], ["How it went"])
+        self.assertNotEqual(after[0]["rank"], store.TODO_URGENT)
+        self.assertEqual(after[0]["text"], "Brightwater: Technical, 2:00 PM")
+
+    def test_a_round_with_notes_is_done_and_one_long_past_is_left_alone(self):
+        self.round(self.at(-1), notes="Asked about CAN bus timing.")
+        self.round(self.at(-10), kind="recruiter")
+        self.assertEqual(self.orders(datetime.combine(self.today, time(9))), [])
+        rid = self.round(self.at(-1), kind="technical")
+        self.assertEqual([o["kind"] for o in self.orders(datetime.combine(self.today, time(9)))], ["How it went"])
+        interviews.update_round(self.conn, self.job, rid, {"notes": "Went fine."})
+        self.assertEqual(self.orders(datetime.combine(self.today, time(9))), [])
+
+    def test_a_closed_job_has_no_round_items(self):
+        self.round(self.at(2))
+        store.set_status(self.conn, self.job, "rejected")
+        self.assertEqual(self.orders(datetime.combine(self.today, time(9))), [])
+
+    def test_the_round_step_isnt_also_act_now_once_its_over(self):
+        # The round sets the job's next step for its day, which used to make it Act now all day, over or not (C1-2).
+        self.round(f"{self.today.isoformat()}T00:00", kind="technical", who="")
+        state = server.build_state(self.conn, CFG)
+        kinds = [o["kind"] for o in state["orders"] if o["job_id"] == self.job]
+        self.assertEqual(kinds, ["How it went"])
+
+    def test_a_next_step_of_your_own_is_still_act_now_beside_an_upcoming_round(self):
+        self.round(self.at(3))
+        self.conn.execute("UPDATE jobs SET next_action = 'Send the thank-you note', next_action_date = ? WHERE id = ?",
+                          (self.today.isoformat(), self.job))
+        kinds = sorted(o["kind"] for o in server.build_state(self.conn, CFG)["orders"] if o["job_id"] == self.job)
+        self.assertEqual(kinds, ["Act now", "Upcoming"])
+
+    def test_upcoming_reaches_the_dashboards_to_do_and_says_where_the_brief_is(self):
+        self.round(self.at(2))
+        state = server.build_state(self.conn, CFG)
+        item = next(o for o in state["orders"] if o["kind"] == "Upcoming")
+        self.assertIn("Interview prep", item["detail"])  # No brief yet: says what writes one.
+        folder = store.ROOT / "applications" / "cr2-bw"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: (folder / prep.BRIEF).unlink(missing_ok=True))
+        (folder / prep.BRIEF).write_text("# Prep\n", encoding="utf-8")
+        item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Upcoming")
+        self.assertIn("Read its interview prep brief", item["detail"])
+        self.assertIn("Upcoming", server.INBOX_CAUSES)
+        self.assertIn("How it went", server.INBOX_CAUSES)
+
+    def test_the_page_opens_the_tab_an_item_names(self):
+        self.assertTrue("o.drawer" in (server.STATIC / "app.js").read_text(encoding="utf-8"))
+
+
+class ReplyBeforeFollowUp(Base):
+    """#536: a job with mail that may be its reply isn't also one to chase. Once the mail is dismissed, the follow-up
+    is back if it's still due."""
+
+    def setUp(self):
+        super().setUp()
+        past = (date.today() - timedelta(days=2)).isoformat()
+        self.job = self.add(source_id="acme", company="Acme Robotics", status="applied", applied_at=store.now(),
+                            next_action="Follow up", next_action_date=past)
+
+    def kinds(self):
+        state = server.build_state(self.conn, CFG)
+        return sorted(o["kind"] for o in state["orders"] if o["job_id"] == self.job), state
+
+    def test_a_possible_reply_isnt_also_a_follow_up_until_its_dismissed(self):
+        self.assertEqual(self.kinds()[0], ["Follow up"])
+        store.log_event(self.conn, self.job, store.REPLY_DETECTED, "From a recruiter at Acme Robotics")
+        kinds, state = self.kinds()
+        self.assertEqual(kinds, ["Possible reply"])
+        self.assertEqual(state["stats"]["follow_ups"], 0)  # The header's count agrees.
+        store.log_event(self.conn, self.job, store.REPLY_DISMISSED, "")
+        kinds, state = self.kinds()
+        self.assertEqual(kinds, ["Follow up"])
+        self.assertEqual(state["stats"]["follow_ups"], 1)
+
+    def test_nor_gone_quiet_nor_reach_out(self):
+        long_ago = (datetime.now(UTC) - timedelta(days=CFG["run"]["quiet_days"] + 1)).isoformat(timespec="seconds")
+        self.conn.execute("UPDATE jobs SET applied_at = ?, next_action = '', next_action_date = NULL WHERE id = ?",
+                          (long_ago, self.job))
+        self.assertEqual(self.kinds()[0], ["Gone quiet"])
+        store.log_event(self.conn, self.job, store.REPLY_DETECTED, "From Acme Robotics")
+        self.assertEqual(self.kinds()[0], ["Possible reply"])
+        recent = (datetime.now(UTC) - timedelta(days=min(server.REACH_OUT_DAYS))).isoformat(timespec="seconds")
+        other = self.add(source_id="other", company="Initech", status="applied", applied_at=recent)
+        store.log_event(self.conn, other, store.REPLY_DETECTED, "From Initech")
+        orders = server.build_state(self.conn, CFG)["orders"]
+        self.assertFalse([o for o in orders if o["kind"] == "Reach out"])

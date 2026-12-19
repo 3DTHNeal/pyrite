@@ -219,7 +219,7 @@ class BlockedJob(ClaudeRun):
         self.assertNotIn("The next run retries it", item["detail"])
         self.assertEqual(item["own"], f"Blocked for: {first}. Refresh resume or Edit fixes it now.")
         # It opens the job at Documents, where the verdict and the fix are.
-        self.assertEqual(item["drawer_tab"], "documents")
+        self.assertEqual(item["drawer"], "documents")
 
     def test_a_block_in_the_letter_only_is_fixed_by_refreshing_the_letter(self):
         letter = (support.LETTER.rstrip("\n") + "\n\nI ran 12 services.\n")

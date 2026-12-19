@@ -1089,6 +1089,9 @@ def cmd_worksearch(args, conn):
         _print_json(found)
         return
     rule = found["rule"]
+    if not found["on"]:
+        print("Work search is off in this workspace, so the dashboard hides it and the to-do list counts no weeks. "
+              "Settings, Work search turns it on, as claiming = true under [work_search] does. Nothing logged is deleted.\n")
     if rule["per_week"] is None:
         print("No rule is set, so weeks aren't counted against one. `pyrite worksearch rules` looks yours up with Claude, "
               "or set per_week under [work_search] in search.toml.")

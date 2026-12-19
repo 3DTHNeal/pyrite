@@ -146,6 +146,18 @@ SECTIONS: tuple[dict[str, Any], ...] = (
      ),
      "notes": ("The port, and the extra names the dashboard answers to, can only be changed under [dashboard] in "
                "profile/search.toml.",)},
+    {"id": "work_search", "label": "Work search", "status": None,
+     "intro": "Most states pay unemployment benefits only to people who look for work each week and keep a record of it. "
+              "The Work search tab keeps that record and counts each week against your state's rule.",
+     "panels": (
+         {"title": "Unemployment benefits", "hint": "",
+          "fields": (
+              _field("work_search.claiming", "switch", "I'm claiming unemployment benefits",
+                     "Shows the Work search tab, its count in the rail and a to-do item when a week runs short. Off, "
+                     "they're hidden and nothing you logged is deleted.", default=True),
+          )},
+     ),
+     "notes": ("docs/work-search.md covers the record, the rule and what counts by itself.",)},
     {"id": "relocation", "label": "Relocation", "status": None,
      "intro": "What a job somewhere else would pay after taxes and local prices, against what you earn now where you "
               "live. It shows on the panel of any job outside your area that names its place.",

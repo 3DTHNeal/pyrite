@@ -249,6 +249,14 @@ def _copy_example(profile: Path, name: str) -> None:
         path.write_text(_named(path.read_text(encoding="utf-8"), example_name, name), encoding="utf-8")
 
 
+def _not_claiming(config: Path) -> None:
+    """A new workspace starts with Work search off (#553): plenty of people search while employed, and a tab counting
+    them against a weekly quota assumes otherwise. Settings, Work search turns it on. A workspace made before this has
+    no such line, and keeps it on (worksearch.on)."""
+    text = config.read_text(encoding="utf-8")
+    config.write_text(tomledit.set_value(text, "work_search", "claiming", False), encoding="utf-8")
+
+
 def _git(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
 
@@ -378,6 +386,7 @@ def create(folder_text: str, name: str, blank: bool = False, git: bool = False, 
             _make_blank(profile, name)
         else:
             _copy_example(profile, name)
+        _not_claiming(profile / "search.toml")
         (folder / "applications").mkdir(exist_ok=True)
         _start_setup(folder)
     except OSError as err:

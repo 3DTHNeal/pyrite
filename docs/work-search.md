@@ -8,6 +8,12 @@ Most states pay unemployment benefits only to people who look for work each week
 
 Pyrite never files anything with the state and never certifies a week for you. You still claim each week with the state yourself, and the state's own pages decide what counts.
 
+## Turning it on and off
+
+Work search is for people claiming benefits, so a new workspace starts with it off: no **Work search** in the rail, no count of the week and nothing about it on the to-do list. **Settings › Work search**, **I'm claiming unemployment benefits**, turns it on, which is `claiming = true` under `[work_search]` in `search.toml`, and off again. Off, nothing you logged is deleted: switch it back on and the record is as you left it. **Go to** still finds the tab while it's off, and the tab says where to turn it on. Saving the first day of a claim or a number a week, as `pyrite worksearch rules --use` does, turns it on too, and `pyrite worksearch` still lists the record, saying it's off.
+
+A workspace made before there was a switch has no `claiming` line, and keeps Work search on, since it may hold a claim's record. Turn it off in Settings if you aren't claiming.
+
 ## The rule
 
 The rule is `[work_search]` in `search.toml`, which the tab's **Your state's rule** panel sets:
@@ -18,13 +24,14 @@ per_week = 3                  # activities each week
 employer_contacts = 1         # how many of those must be contacts with employers
 other_activities = 0          # how many must be something else, such as a workshop or a skills test
 week_starts = "sunday"        # the day the state's benefit week starts
+claiming = true               # whether you're claiming: false hides the tab
 claim_start = "2026-11-01"    # the first day of your claim
 state = "Wisconsin"           # read from home under [location] when left out
 ```
 
 Most states that split the week ask only for some contacts with employers, and the rest can be anything, more contacts included. Set `other_activities` only when yours asks for a few that aren't: a week with every activity an application then falls short of it. `employer_contacts` and `other_activities` together can't be more than `per_week`.
 
-Weeks are counted from the week `claim_start` falls in, and activities before that day don't count. Without it, the tab shows the last eight weeks and their counts, but calls none met or short and puts nothing on the to-do list, since those may be weeks you weren't claiming. Without `per_week`, the same. A new workspace starts with neither set, and the example's numbers are made up.
+Weeks are counted from the week `claim_start` falls in, and activities before that day don't count. Without it, the tab shows the last eight weeks and their counts, but calls none met or short, says nothing of how many more a week needs or of its last day, puts nothing in the rail and nothing on the to-do list, since those may be weeks you weren't claiming. Without `per_week`, the same. A new workspace starts with neither set, and the example's numbers are made up.
 
 The state is the one you set, or else the state of home under `[location]` ([Miles from home](prospects.md#miles-from-home)), or else the state under `[market]`.
 

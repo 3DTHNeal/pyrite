@@ -85,6 +85,15 @@ def _section(cfg: dict[str, Any]) -> dict[str, Any]:
     return section if isinstance(section, dict) else {}
 
 
+def on(cfg: dict[str, Any]) -> bool:
+    """Whether Work search is on: `claiming` under [work_search], for someone claiming unemployment benefits (#553). A
+    new workspace starts with it false. One that doesn't say was made before there was a switch, and may hold a claim's
+    record, so it stays on: hiding that from someone claiming would cost them more than showing a tab to someone who
+    isn't, who can switch it off."""
+    claiming = _section(cfg).get("claiming")
+    return claiming if isinstance(claiming, bool) else True
+
+
 def _day(value: Any) -> date | None:
     if isinstance(value, date) and not isinstance(value, datetime):
         return value  # TOML reads an unquoted date as a date.
@@ -178,6 +187,9 @@ def problems(cfg: dict[str, Any]) -> list[str]:
     if "week_starts" in section and str(section["week_starts"]).lower() not in WEEKDAYS:
         found.append(f"week_starts under [work_search] is {json.dumps(section['week_starts'], default=str)}, which needs "
                      "to be a day of the week, such as \"sunday\".")
+    if "claiming" in section and not isinstance(section["claiming"], bool):
+        found.append(f"claiming under [work_search] is {json.dumps(section['claiming'], default=str)}, which needs to be "
+                     "true or false, written without quotes.")
     for key in ("claim_start", "checked"):
         if key in section and _day(section[key]) is None:
             found.append(f"{key} under [work_search] is {json.dumps(section[key], default=str)}, which needs to be a date "
@@ -525,7 +537,7 @@ def weeks(conn, cfg: dict[str, Any], today: date | None = None, now: datetime | 
             "count": count, "contacts": contacts, "others": count - contacts,
             "needed": needed, "contacts_needed": contacts_needed, "others_needed": others_needed,
             "short": short, "contacts_short": contacts_short, "others_short": others_short,
-            "met": needed is not None and not short and not contacts_short and not others_short, "judged": judged,
+            "met": judged and not short and not contacts_short and not others_short, "judged": judged,
         })
         at -= timedelta(weeks=1)
     return found
@@ -540,6 +552,9 @@ def week_line(week: dict[str, Any]) -> str:
         return f"{done} {what} ({wanted} needed)" if done > wanted else f"{done} of {wanted} {what}"
 
     activities = f"{count} {'activity' if count == 1 else 'activities'}"
+    if not week.get("judged", True):
+        # Without the first day of a claim, a week is a count: "3 of 3" would call it met, which no week is yet (#553).
+        return activities
     if not needed:
         line = activities
     elif count > needed:
@@ -554,9 +569,10 @@ def week_line(week: dict[str, Any]) -> str:
 
 
 def this_week(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any] | None:
-    """This week's count against the rule, for the dashboard's rail, or None until a rule and a claim_start are set."""
+    """This week's count against the rule, for the dashboard's rail, or None until a rule and a claim_start are set, or
+    while Work search is off."""
     held = rule(cfg)
-    if not held["per_week"] or not held["claim_start"]:
+    if not on(cfg) or not held["per_week"] or not held["claim_start"]:
         return None
     week = weeks(conn, cfg, today)[0]
     return {"count": week["count"], "needed": week["needed"], "met": week["met"], "line": week_line(week)}
@@ -581,10 +597,11 @@ def still_needed(week: dict[str, Any]) -> str:
 
 def reminders(conn, cfg: dict[str, Any], today: date | None = None) -> list[dict[str, Any]]:
     """To-do items for a week that's short of the rule: this week in its last days, and last week in the first days of
-    the next, when most states ask you to claim it. Nothing until a claim_start and a number a week are set."""
+    the next, when most states ask you to claim it. Nothing until a claim_start and a number a week are set, nor while
+    Work search is off."""
     today = today or date.today()
     held = rule(cfg)
-    if not held["per_week"] or not held["claim_start"]:
+    if not on(cfg) or not held["per_week"] or not held["claim_start"]:
         return []
     found = []
     for week in weeks(conn, cfg, today)[:2]:
@@ -644,7 +661,7 @@ def view(conn, cfg: dict[str, Any], today: date | None = None) -> dict[str, Any]
     counted = [week for week in found if not week["current"] and week["judged"]]
     first = date.fromisoformat(held["claim_start"]) if held["claim_start"] else date.fromisoformat(found[-1]["start"])
     return {
-        "rule": held, "weeks": found, "version": _version(cfg), "editable": not store.IS_EXAMPLE,
+        "rule": held, "weeks": found, "version": _version(cfg), "editable": not store.IS_EXAMPLE, "on": on(cfg),
         "kinds": [{"id": kind, "label": label, "with_employer": employer} for kind, (label, employer) in KINDS.items()],
         "methods": METHODS, "weekdays": WEEKDAYS, "today": today.isoformat(), "states": sorted(score.US_STATES.values()),
         "totals": {"activities": sum(week["count"] for week in found), "met": sum(week["met"] for week in counted),
@@ -723,6 +740,10 @@ def save_rule(body: dict[str, Any]) -> dict[str, Any]:
                 updated = tomledit.delete_value(updated, TABLE, key) if key in _section(current) else updated
             elif value != (held.isoformat() if isinstance(held, date) else held):
                 updated = tomledit.set_value(updated, TABLE, key, value)
+        # Saving the first day of a claim or a number a week, as `pyrite worksearch rules --use` can while the tab is
+        # hidden, says you're claiming, so the tab comes back to count it (#553).
+        if not on(current) and (values.get("claim_start") or values.get("per_week")):
+            updated = tomledit.set_value(updated, TABLE, "claiming", True)
         if updated != text:
             if confirm.file_only("config", text, updated) or confirm.loosening("config", text, updated):
                 raise ValueError("That would loosen a check on what drafts may say, which this never does. Nothing was saved.")
