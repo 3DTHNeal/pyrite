@@ -471,3 +471,55 @@ class ReplyBeforeFollowUp(Base):
         store.log_event(self.conn, other, store.REPLY_DETECTED, "From Initech")
         orders = server.build_state(self.conn, CFG)["orders"]
         self.assertFalse([o for o in orders if o["kind"] == "Reach out"])
+
+
+class InterviewsAboveSetup(Base):
+    """#558: an interview this week, and a round that's just over, are the most time-bound things on the list, so they
+    sit right under Send, above Finish setup and Follow up. The day before a round, Upcoming comes first, above Send."""
+
+    def setUp(self):
+        super().setUp()
+        todos = [{"what": f"profile/file-{n}.md is still the fictional example's.", "fix": "Replace it."} for n in range(4)]
+        patcher = mock.patch.object(doctor, "workspace_todos", return_value=todos)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.today = date.today()
+        past = (self.today - timedelta(days=2)).isoformat()
+        self.add(source_id="due", company="Marlow", status="applied", applied_at=store.now(), next_action="Follow up",
+                 next_action_date=past)
+        for n, company in enumerate(("Kestrel", "Quill")):
+            self.add(source_id=f"r{n}", company=company, status="ready", fit="strong", score=80 - n)
+        self.job = self.add(source_id="bw", company="Brightwater", status="applied", applied_at=store.now())
+        store.set_status(self.conn, self.job, "interviewing")
+
+    def round(self, at, kind="phone_screen"):
+        interviews.add_round(self.conn, self.job, {"at": at, "kind": kind, "with_whom": "Dana"})
+
+    def kinds(self):
+        return [group["kind"] for group in server.build_state(self.conn, CFG)["inbox"]]
+
+    def test_a_round_three_days_out_and_one_over_today_come_right_after_send(self):
+        self.round(f"{(self.today + timedelta(days=3)).isoformat()}T10:00")
+        self.round(f"{self.today.isoformat()}T00:00", kind="technical")
+        kinds = self.kinds()
+        shown = [k for k in kinds if k in ("Send", "Upcoming", "How it went", "Finish setup", "Follow up")]
+        self.assertEqual(shown[0], "Send")
+        self.assertEqual(sorted(shown[1:3]), ["How it went", "Upcoming"])
+        self.assertEqual(shown[3:], ["Finish setup", "Follow up"])
+
+    def test_the_day_before_a_round_upcoming_comes_above_send(self):
+        self.round(f"{(self.today + timedelta(days=1)).isoformat()}T10:00")
+        kinds = self.kinds()
+        self.assertLess(kinds.index("Upcoming"), kinds.index("Send"))
+
+    def test_send_still_comes_before_a_round_days_away(self):
+        self.round(f"{(self.today + timedelta(days=5)).isoformat()}T10:00")
+        kinds = self.kinds()
+        self.assertLess(kinds.index("Send"), kinds.index("Upcoming"))
+        self.assertLess(kinds.index("Upcoming"), kinds.index("Finish setup"))
+
+    def test_every_item_is_still_in_the_lists_order_of_urgency(self):
+        self.round(f"{(self.today + timedelta(days=1)).isoformat()}T10:00")
+        self.round(f"{(self.today + timedelta(days=4)).isoformat()}T10:00", kind="onsite")
+        orders = server.build_state(self.conn, CFG)["orders"]
+        self.assertEqual([o["rank"] for o in orders], sorted(o["rank"] for o in orders))

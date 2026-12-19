@@ -163,10 +163,11 @@ REPLY_DISMISSED = "reply_dismissed"
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
-# scam or reply and an interview's or offer's next step, then anything closing within two days. Then the drafts to send,
-# the morning's main action, and postings waiting to be judged, then what setup still needs, then what's due, such as a
-# follow-up, then what needs fixing or a decision, and last what can wait.
-TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX, TODO_LATER = range(8)
+# scam or reply, an interview today or tomorrow and an interview's or offer's next step, then anything closing within
+# two days. Then the drafts to send, the morning's main action, then the week's interviews and the rounds just over
+# (#558), then postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then
+# what needs fixing or a decision, and last what can wait.
+TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_ROUND, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX, TODO_LATER = range(9)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (

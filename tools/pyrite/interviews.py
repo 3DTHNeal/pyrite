@@ -17,7 +17,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .store import ACTIVE, TODO_DUE, TODO_FIX, TODO_URGENT, get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, TODO_FIX, TODO_ROUND, TODO_URGENT, get_job, get_meta, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -240,7 +240,8 @@ def round_orders(conn, now: datetime | None = None, prep_line: Callable[[Any], s
     """To-do items for the rounds on jobs still going (#535). A round in the next UPCOMING_DAYS days is Upcoming, to
     prepare for; one still ahead today is Act now; one that's over asks How it went, for HOW_IT_WENT_DAYS days, until
     its notes are written, since the next prep brief for that employer reads them. Each opens the job on its Documents
-    tab, where the prep brief is, and `prep_line(job)` says what's there for it."""
+    tab, where the prep brief is, and `prep_line(job)` says what's there for it. They sit right under Send, and a round
+    tomorrow above it (#558)."""
     now = now or datetime.now()
     today = now.date()
     first, last = today - timedelta(days=HOW_IT_WENT_DAYS), today + timedelta(days=UPCOMING_DAYS)
@@ -256,14 +257,15 @@ def round_orders(conn, now: datetime | None = None, prep_line: Callable[[Any], s
         if _over(row["at"], now):
             if row["notes"]:
                 continue
-            found.append({"rank": TODO_DUE, "kind": "How it went", "job_id": row["job_id"], "round_id": row["id"], "drawer": "overview",
+            found.append({"rank": TODO_ROUND, "kind": "How it went", "job_id": row["job_id"], "round_id": row["id"], "drawer": "overview",
                           "text": f"{row['company']}: {label(row)}",
                           "own": f"{when}, over.",
                           "detail": f"{when}, over. Note what was asked and how it went with How it went under Interviews, "
                                     "while you remember: the next prep brief for this employer reads it."})
             continue
         line = prep_line(row) if prep_line else ""
-        found.append({"rank": TODO_URGENT if day == today else TODO_DUE, "kind": "Act now" if day == today else "Upcoming",
+        # Today's is Act now. Tomorrow's leads the list too, since the evening before is when it's prepared (#558).
+        found.append({"rank": TODO_URGENT if (day - today).days <= 1 else TODO_ROUND, "kind": "Act now" if day == today else "Upcoming",
                       "job_id": row["job_id"], "round_id": row["id"], "drawer": "documents",
                       "text": f"{row['company']}: {label(row, clock=False)}", "detail": f"{when}. {line}".strip()})
     return found
