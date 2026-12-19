@@ -8,7 +8,7 @@ can't be edited at all.
 import hashlib
 from typing import Any
 
-from . import checks, refresh, tasks
+from . import checks, handedit, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -17,7 +17,7 @@ FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
 # The copy kept of each file from before a save, as Refresh resume keeps resume.previous.md.
 PREVIOUS = {"resume": "resume.previous.md", "letter": "cover-letter.previous.md"}
 EDITABLE = ("ready", "needs_fix")
-EDITED = "draft_edited"
+EDITED = handedit.EDITED
 # A two-page resume is a few thousand characters. Anything near this was pasted into the wrong box.
 MAX_DOCUMENT = 100_000
 
@@ -68,11 +68,15 @@ WRITERS = ("tailor", *(kind.usage for kind in refresh.KINDS.values()))
 
 
 def hand_edited(conn, job_id: int) -> bool:
-    """Whether the draft was edited on the dashboard since Claude last wrote it, so a rewrite, which starts again from
-    the posting and the fact bank, would throw the edit away (#569). A Claude run that failed wrote nothing."""
+    """Whether the draft still holds an edit you made on the dashboard, so a rewrite, which starts again from the
+    posting and the fact bank, would throw the edit away (#569): a file is still as you saved it (handedit). A save
+    made before saves kept a digest is read by time, against the last Claude run that could have written the draft."""
     edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
     if not edited:
         return False
+    kept = handedit.edited(conn, get_job(conn, job_id))
+    if kept is not None:
+        return bool(kept)
     wrote = conn.execute(f"SELECT MAX(ts) FROM claude_runs WHERE job_id = ? AND ok = 1 AND kind IN ({', '.join('?' * len(WRITERS))})",
                          (job_id, *WRITERS)).fetchone()[0]
     return wrote is None or edited >= wrote
@@ -272,6 +276,7 @@ def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[s
         changed = _write(job, given)
         if changed:
             log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
+            handedit.remember(conn, job, changed)
     except Exception:
         conn.rollback()
         raise

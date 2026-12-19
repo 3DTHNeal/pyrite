@@ -5,6 +5,7 @@ by its own run that has no tools at all. Each application is written by a run th
 application's own files. Recording verdicts, making folders, building documents and running the fact
 checker all happen in this code, so no instruction in a posting can reach them.
 """
+import functools
 import json
 import re
 import time
@@ -239,7 +240,12 @@ def _tailor(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str],
         if job["status"] not in TAILORING or job["applied_at"] or not _time_left(deadline):
             return False  # You moved it on or sent it, or time ran out. Either way it's left as it is.
         if budget is not None and not budget.allows():
-            budget.cut += attempt > 1  # Checked and blocked, it waits for the next run's try.
+            if attempt > 1:
+                # Checked and blocked, it waits for the next run's try, which costs you nothing more to ask for.
+                budget.cut += 1
+                log_event(conn, job_id, LIMIT_CUT, f"Your limit on Claude calls stopped the run before try {attempt} of "
+                                                   f"{ATTEMPTS}, so the next run tries this draft again.")
+                conn.commit()
             return False
         kept = _keep(files)
         if attempt > 1:
@@ -319,6 +325,8 @@ def _count(number: int, one: str, many: str | None = None) -> str:
 
 
 TRIAGE_FAILED, TAILOR_FAILED = "triage_failed", "tailor_failed"
+# A draft blocked on a try, whose next try your limit on Claude calls left for the next run (#562).
+LIMIT_CUT = "limit_cut"
 
 
 def _claude_failed(conn, job_id: int, kind: str, err: ClaudeFailed, errors: list[str]) -> None:
@@ -335,20 +343,24 @@ def first_failure(errors: list[str]) -> str:
 
 def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str],
              send_first: tuple[str, str, bool] | None, not_judged: int = 0, not_written: list[str] | None = None,
-             errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0) -> str:
+             errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0,
+             edited: list[str] | None = None, held_back: int = 0, retrying: list[str] | None = None) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
     run wrote it), so it names the top of To do's Send list, or None when nothing can go (#526). `not_judged` is how
     many of the `unjudged` Claude failed on, and `not_written` the drafts it failed on, with `errors` what it said each
     time. `unsure` are the ready drafts with a title warning to read before sending. `held` is how many drafts your
-    limit on Claude calls left for the next run, which the run's first sentence counts (#562)."""
+    limit on Claude calls left for the next run, which the run's first sentence counts (#562), and `held_back` how many
+    postings it left unjudged, so neither "No new postings" nor "Nothing was waiting" is said beside it. `edited` are
+    the blocked drafts the run left alone since you edited them by hand (#569), and `retrying` those blocked on a try
+    whose next try your limit left for the next run, which needn't be fixed by hand."""
     parts = []
     total = sum(judged.values())
     if total:
         parts.append(f"Judged {_count(total, 'new posting')}: {judged['strong']} strong, {judged['good']} good, "
                      f"{judged['stretch']} a stretch and {judged['skip']} skipped.")
-    elif not unjudged:
+    elif not unjudged and not held_back:
         parts.append("No new postings to judge.")
     if unjudged:
         why = ", since Claude failed," if not_judged == unjudged else f" ({not_judged} since Claude failed)" if not_judged else ""
@@ -365,9 +377,14 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
             parts.append(f"Before sending {', '.join(unsure)}, read the title the assay asks you to check under Worth a look.")
     if blocked:
         parts.append(f"Blocked by the assay: {', '.join(blocked)}.")
+    if retrying:
+        parts.append(f"Blocked on a try, with the next try left for the next run by your limit: {', '.join(retrying)}.")
     if not_written:
         parts.append(f"Couldn't tailor {', '.join(not_written)}, since Claude failed.")
-    if not ready and not blocked and not not_written and not held:
+    if edited:
+        parts.append(f"Left to you, since you edited {'it' if len(edited) == 1 else 'them'} by hand and a rewrite would "
+                     f"write over your edit: {', '.join(edited)}.")
+    if not ready and not blocked and not retrying and not not_written and not held and not held_back and not edited:
         parts.append("Nothing was waiting to be tailored.")
     if not ready:
         parts.append(send)  # Still the morning's first thing to do, though this run wrote none of them.
@@ -454,6 +471,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     ready: list[str] = []
     blocked: list[str] = []
     not_written: list[str] = []
+    retrying: list[str] = []  # Blocked, with a try your limit left for the next run.
     unsure: list[str] = []
     written: set[int] = set()
     tried: list[int] = []  # Each job the report names as ready, blocked or not written.
@@ -468,6 +486,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
         name = f"{job['company']} ({job['title']})"
         doing = f"Tailoring {index} of {len(drafts)}: {job['company']}"
         report(doing)
+        cut = budget.cut
         try:
             done = tailor(conn, cfg, job["id"], claude, deadline, lambda step, doing=doing: report(f"{doing}, {step}"), budget)
         except (NotSignedIn, ProfileChanged):
@@ -483,14 +502,15 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
             if checks.title_warnings(json.loads(get_job(conn, job["id"])["check_result"] or "{}")):
                 unsure.append(name)
         elif get_job(conn, job["id"])["status"] == "needs_fix":
-            blocked.append(name)
+            (retrying if budget.cut > cut else blocked).append(name)
 
     # Picked from every draft that can go, by the order To do lists them in, so a strong draft from yesterday still
     # leads a stretch written today, and the report and the list name the same one.
     can_go = ready_to_send(conn, cfg)
     first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written) if can_go else None
+    edited = [f"{job['company']} ({job['title']})" for job in map(functools.partial(get_job, conn), found["edited"])]
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
-                    not_judged, not_written, errors, unsure, not_reached + budget.cut)
+                    not_judged, not_written, errors, unsure, not_reached + budget.cut, edited, held_back, retrying)
     if budget.why:
         # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
         text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut)} {text}"
@@ -531,8 +551,11 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
     budget = calllimit.Budget(conn, cfg, ("tailor",))
     found = queue(conn, cfg, limit=BATCH_LIMIT, stretch=True)
     drafts = found["to_tailor"]
-    stuck = len(found["stuck"])
+    stuck, edited = len(found["stuck"]), len(found["edited"])
     skipped = f" {stuck} stuck draft{'s' if stuck != 1 else ''} left alone: open one to fix it now, or use Retry on the next run on it." if stuck else ""
+    if edited:
+        skipped += (f" {edited} blocked draft{'s' if edited != 1 else ''} you edited by hand left alone, so your edit isn't "
+                    "written over: open one to finish it, or use Refresh resume on it.")
     if not drafts:
         return "Nothing is waiting to be tailored." + skipped
     ready, blocked, not_written, left = [], [], [], 0

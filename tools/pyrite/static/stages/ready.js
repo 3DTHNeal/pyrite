@@ -412,7 +412,7 @@ stagePage("ready", {
     const list = all.length < 2 ? [] : [
       send.length ? stageSection("In line", readyLineNote(),
         h("ol", { class: "ready-list" }, send.map((job, i) => pick(job, { position: i + 1, pills: readyHoldPills(job) })))) : null,
-      recheck.length ? stageSection("Check again first", "What the assay read changed after it passed them, a draft or your fact bank.",
+      recheck.length ? stageSection("Check again first", "What the assay read changed after it passed them, a draft, your fact bank or the assay itself after an update.",
         h("ul", { class: "ready-list" }, recheck.map((job) => pick(job, { pills: [pill("bad", "Changed since checked", `Changed: ${job.changed_since_check.join(", ")}`), deadlinePill(job)] })))) : null,
       down.length ? stageSection("Posting down", "These can't be sent.",
         h("ul", { class: "ready-list" }, down.map((job) => pick(job, { pills: [pill("bad", "Posting down", `No longer listed around ${shortDate(job.posting_closed_at)}`)] })))) : null,

@@ -102,6 +102,8 @@ const headingSlug = (text) => String(text).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1
 // Each page of the guide the dashboard names, "docs/mail.md" or 'See "Adding companies" in docs/prospects.md', is a
 // link to that page of Help, and to the heading when one is named.
 const DOC_REF = /(?:(?:"([^"\n]{1,80})"|“([^”\n]{1,80})”) in )?docs\/([a-z0-9-]+)\.md/g;
+// A page the dashboard names by its title rather than its file, as its link reads (round 3's QA, bug 14).
+const DOC_TITLES = { privacy: "What leaves this computer" };
 
 function withDocs(text) {
   const nodes = [];
@@ -109,7 +111,7 @@ function withDocs(text) {
   for (const m of String(text).matchAll(DOC_REF)) {
     if (m.index > at) nodes.push(text.slice(at, m.index));
     const heading = m[1] || m[2];
-    nodes.push(h("a", { href: `#help/${m[3]}${heading ? `/${headingSlug(heading)}` : ""}` }, m[0]));
+    nodes.push(h("a", { href: `#help/${m[3]}${heading ? `/${headingSlug(heading)}` : ""}` }, !heading && DOC_TITLES[m[3]] || m[0]));
     at = m.index + m[0].length;
   }
   if (at < text.length) nodes.push(text.slice(at));
@@ -565,7 +567,7 @@ function renderKpis() {
     stat(s.reply_rate === null || s.reply_rate === undefined ? "–" : `${s.reply_rate}%`, "reply rate",
       s.applied ? [`${s.replied} of ${s.applied} replied`, s.rejected ? `${s.rejected} rejected` : "", s.ghosted ? `${s.ghosted} ghosted` : "",
         s.median_days_to_reply !== null ? `median ${s.median_days_to_reply}d` : ""].filter(Boolean).join(", ") : "Nothing sent yet"),
-    stat(s.interviews, s.interviews === 1 ? "interview" : "interviews", ["Reached interview stage", s.offers ? plural(s.offers, "offer") : "",
+    stat(s.interviews, s.interviews === 1 ? "interview" : "interviews", ["Reached interview stage or has a round booked", s.offers ? plural(s.offers, "offer") : "",
       s.accepted ? `${s.accepted} accepted` : ""].filter(Boolean).join(", ")));
 }
 
@@ -2534,6 +2536,8 @@ const RUNS = {
   tailor: { button: "run-tailor", idle: "Tailor these now", busy: "Tailoring…", name: "Tailoring batch" },
 };
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
+const mailSends = () => Boolean(state && state.sends && state.sends.mail);
+const SWEEP_GMAIL_TITLE = "Read the job boards and check mail now. Reading the boards uses no AI; the mail check is a Claude Code run with your Gmail connector, which uses your Claude plan.";
 let runWatch = null;
 let runError = "";
 // Why the last Run Claude now couldn't start, such as Claude Code signed out, which To do's Judge item says too.
@@ -2581,7 +2585,7 @@ function renderRuns() {
       if (!("idleTitle" in button.dataset)) button.dataset.idleTitle = button.title;
       button.disabled = busy || Boolean(state.demo) || Boolean(why);
       button.textContent = busy ? run.busy : run.idle;
-      button.title = state.demo ? DEMO_NO_RUNS : why || button.dataset.idleTitle;
+      button.title = state.demo ? DEMO_NO_RUNS : why || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
     }
     if (waits.includes(kind)) {
       const wait = state.waiting[kind];
@@ -2603,6 +2607,13 @@ function renderRuns() {
     }
   }
   fill($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
+  // With Gmail as your mail, Check boards now starts a Claude run on it, so what that sends is said beside it (#542).
+  const sweepSends = $("sweep-sends");
+  if (sweepSends) {
+    sweepSends.hidden = !mailSends();
+    fill(sweepSends, mailSends() ? ["Check boards now also checks your mail through Claude Code and your Gmail connector, "
+      + "which uses your Claude plan. ", sendsLine("mail")] : []);
+  }
   // The mark beside the title throws sparks while anything runs, and only glints now and then otherwise.
   $("mark").classList.toggle("working", running);
   // While something is running, look again soon so its progress and its results show up.
@@ -2983,7 +2994,7 @@ const BLOCKED_FIX = {
   letter: { label: () => REWRITES.letter.label, title: "Have Claude rewrite the cover letter, with what to change from Documents if you typed it. "
     + "It asks first. The letter now is kept as cover-letter.previous.md.", run: (job) => rewriteFromHere(job, "letter") },
   edit: { label: () => "Edit the draft", title: "Change the resume or letter yourself. Saving checks it again, and keeps the file from before.",
-    run: (job) => { editingDrafts.set(job.id, job.draft_hash || {}); pickDrawerTab("documents", false); redrawInPlace(job.id); } },
+    run: (job) => openEditor(job, true) },
   recheck: { label: () => "Check again", title: "What blocked it isn't in the draft's text, so a rewrite can't fix it. Fix that, then check again.",
     run: (job) => tryAct(job.id, { action: "recheck" }, "Couldn't check this draft") },
 };
@@ -3943,7 +3954,7 @@ function draftBlock(job) {
   const doc = (label, body) => (body ? h("details", { class: "draft-text" }, h("summary", {}, label), h("pre", { class: "draft-pre" }, body)) : null);
   const edit = job.can_edit ? h("div", { class: "row" }, h("button", { class: "btn", type: "button",
     title: "Change the resume or letter here. Saving rebuilds the documents and checks them again.",
-    onclick: () => { editingDrafts.set(job.id, job.draft_hash || {}); redrawInPlace(job.id); } }, "Edit")) : null;
+    onclick: () => openEditor(job) }, "Edit")) : null;
   return h("div", {}, h("h3", {}, "The draft"), doc("Resume", text.resume), doc("Cover letter", text.letter), edit,
     job.frozen ? h("p", { class: "muted" }, "Sent, so it can't be edited: these files are the record of what went out.") : null);
 }
@@ -3963,6 +3974,18 @@ function goToLine(box, number) {
   box.setSelectionRange(start, start + (lines[number - 1] || "").length);
   box.scrollTop = Math.max(0, top - box.clientHeight / 3);
   box.scrollIntoView({ block: "nearest" });
+}
+
+// Open the draft's editor and put it in view with focus in its first box, so pressing Edit, by mouse or keyboard, shows
+// where to type (round 3's QA, bug 3). From another tab, Documents is opened first.
+async function openEditor(job, fromElsewhere = false) {
+  editingDrafts.set(job.id, job.draft_hash || {});
+  if (fromElsewhere) pickDrawerTab("documents", false);
+  await redrawInPlace(job.id);
+  const box = $("drawer").querySelector("textarea.draft-edit");
+  if (!box) return;
+  box.scrollIntoView({ block: "start" });
+  box.focus({ preventScroll: true });
 }
 
 // The panel drawn again where it stands, for a change of view inside it such as opening the editor.
@@ -4033,7 +4056,12 @@ async function startPrep(job) {
   const question = `Have Claude write an interview prep brief from the posting, your resume and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${replaces}${sendsSaid("prep")}${spendSaid("prep")}`;
   if (!window.confirm(question)) return;
   try {
+    // The brief it writes opens unfolded, where the run's note now is, rather than folded below the draft (round 3's
+    // QA, bug 8).
+    briefsOpen.add(job.id);
     await act(job.id, { action: "interview_prep" });
+    const block = $("drawer").querySelector("#prep-brief");
+    if (block) block.scrollIntoView({ block: "start" });
   } catch (err) {
     fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't write the interview prep"), h("p", {}, err.message)));
   }
@@ -4068,7 +4096,7 @@ function prepBlock(job) {
       h("p", {}, `This usually takes a few minutes, and you can close this panel meanwhile. A brief is kept only if it passes the assay.${job.prep_md ? " The one below stays unless the new one passes." : ""}`))
     : result.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Last interview prep failed, ${ago(result.at)}`), detail)
       : null;
-  if (!job.prep_md) return run;
+  if (!job.prep_md) return run && h("div", { id: "prep-brief" }, run);
   const text = h("details", { class: "draft-text prep-brief-text" },
     h("summary", {}, job.prep_written ? `Interview prep brief, written ${dayAndTime(job.prep_written)}` : "Interview prep brief"),
     h("div", { class: "prose markdown" }, markdown(job.prep_md)));
@@ -4570,6 +4598,8 @@ function paletteEntries() {
   }
   entries.push({ kind: "Action", label: "Keys", where: "Or press ?", go: openKeys });
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
+  entries.push({ kind: "Section", label: DOC_TITLES.privacy, where: "Help, privacy: what Pyrite sends where",
+    go: () => { window.location.hash = "#help/privacy"; } });
   entries.push({ kind: "Action", label: "Search prospects", where: "Or press /", go: () => { showTab("radar"); $("radar-search").focus(); } });
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({

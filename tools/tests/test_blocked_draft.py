@@ -477,18 +477,39 @@ class BlockedJob(ClaudeRun):
         self.assertEqual(job["blocked_fix"], "edit")
         self.assertIn(server.BLOCKED_FIX_WORDS["edit"], self.todo()["detail"])
         self.assertNotIn("Refresh resume", self.todo()["detail"])
-        # Once Claude has rewritten it since, it's Claude's draft again, and a rewrite is the fix.
-        self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok) VALUES (?, ?, 'refresh', 1)",
-                          (self.job, "9999-01-01T00:00:00+00:00"))
-        self.conn.commit()
-        self.assertFalse(self.detail()["hand_edited"])
-        self.assertEqual(self.detail()["blocked_fix"], "resume")
-        # A Claude run that failed rewrote nothing.
-        self.conn.execute("DELETE FROM claude_runs")
+        # A Claude run that wrote nothing that was kept, as one that failed, or a refresh whose every try the assay
+        # blocked, which puts the edited files back, leaves the edit as it was (round 3's adversarial review, 2).
         self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok) VALUES (?, ?, 'tailor', 0)",
                           (self.job, "9999-01-01T00:00:00+00:00"))
+        self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok) VALUES (?, ?, 'refresh', 1)",
+                          (self.job, "9999-01-01T00:00:01+00:00"))
         self.conn.commit()
+        self.assertTrue(self.detail()["hand_edited"])
         self.assertEqual(self.detail()["blocked_fix"], "edit")
+        # Once Claude has rewritten it since, it's Claude's draft again, and a rewrite is the fix.
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 14 services.\n")
+        self.assertFalse(self.detail()["hand_edited"])
+        self.assertEqual(self.detail()["blocked_fix"], "resume")
+
+    def test_the_daily_run_leaves_a_hand_edited_blocked_draft_to_you(self):
+        # A run would write the draft again from the fact bank and the edit would be kept nowhere, so it's left out of
+        # the run's line, and To do says why (round 3's QA, bug 4).
+        self.conn.execute("UPDATE jobs SET fit = 'strong', priority = 1 WHERE id = ?", (self.job,))  # Your pick, too.
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        self.assertIn(self.job, [job["id"] for job in pipeline.queue(self.conn, CFG)["to_tailor"]])
+        drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{MENTORED}\n"})
+        found = pipeline.queue(self.conn, CFG)
+        self.assertNotIn(self.job, [job["id"] for job in found["to_tailor"]])
+        self.assertIn(self.job, found["edited"])
+        state = server.build_state(self.conn, CFG)
+        job = next(job for job in state["jobs"] if job["id"] == self.job)
+        self.assertEqual(job["queue_skip"], "edited")
+        detail = self.todo()["detail"]
+        self.assertIn("edited it by hand", detail)
+        self.assertNotIn("the next run tries again", detail)
+        # Rewritten by Claude since, it's in the line again.
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 14 services.\n")
+        self.assertIn(self.job, [job["id"] for job in pipeline.queue(self.conn, CFG)["to_tailor"]])
 
     def test_a_hand_edited_draft_blocked_only_for_a_title_still_offers_the_line(self):
         self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")  # A draft of Claude's, before the edit.
@@ -643,6 +664,27 @@ class InTheBrowser(Base):
         primary, more = self.panel(self.buttons, "Overview")
         self.assertEqual(primary, "Edit the draft")
         self.assertIn("Retry on the next run", more)
+
+    def test_edit_the_draft_shows_the_editor_with_focus_in_it(self):
+        # By mouse or keyboard, the main button opens the editor in view, focused, rather than below the fold with
+        # focus left on the panel (round 3's QA, bug 3).
+        self.hand_edited()
+
+        def look(page, press):
+            button = page.locator("#drawer .job-actions .btn.primary")
+            if press:
+                button.focus()
+                page.keyboard.press("Enter")
+            else:
+                button.click()
+            page.wait_for_selector("#drawer textarea.draft-edit")
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('textarea.draft-edit')")
+            box = page.locator("#drawer textarea.draft-edit").first.bounding_box()
+            return box["y"], box["y"] + 40 <= 900
+        for press in (False, True):
+            with self.subTest(keyboard=press):
+                _y, seen = self.panel(lambda page, press=press: look(page, press), "Overview", 1400, 900)
+                self.assertTrue(seen)
 
     def test_a_number_block_says_the_two_honest_fixes_and_adds_the_line_as_a_fact(self):
         self.hand_edited()

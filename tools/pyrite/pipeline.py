@@ -12,7 +12,7 @@ from typing import Any
 
 from assay import seal
 
-from . import blocked, checks, dealbreakers, discover, score, signals, store
+from . import blocked, checks, dealbreakers, discover, handedit, score, signals, store
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -91,8 +91,9 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
     triage = sorted(filter(worth_judging, prospects),
                     key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
     held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
-    waiting = map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL"))
-    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch)
+    waiting = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL")))
+    edited = edited_by_hand(conn, waiting)
+    line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch, edited=edited)
     # Only the sources watched now, as the Sources tab shows them: one taken off the list keeps its last error for good.
     failing = [{key: row[key] for key in ("company", "source_key", "last_error")}
                for row in discover.watched_status(conn, cfg) if row["last_error"]]
@@ -100,18 +101,26 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
     # What your dealbreakers keep from this run: prospects it won't judge, and drafts it won't write.
     held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
     return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage,
-            "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
+            "edited": sorted(edited), "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
+
+
+def edited_by_hand(conn, jobs) -> set[int]:
+    """The blocked drafts among these that still hold an edit you made on the dashboard (handedit), which no run writes
+    over: Pyrite advises and you act, so the edit is yours to finish, or to give up with Refresh resume, which asks."""
+    return {job["id"] for job in jobs if job["status"] == "needs_fix" and handedit.edited(conn, job)}
 
 
 # The fits a run writes first. Anything else, a stretch or no verdict yet, comes after them.
 TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
 
 
-def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool = False) -> tuple[list[dict[str, Any]], dict[int, str]]:
+def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool = False,
+                edited: set[int] | frozenset[int] = frozenset()) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
     own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
     best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
-    `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
+    `fix_attempts` times, which takes no place until you ask for it again; "edited", a blocked draft in `edited`, one
+    that still holds an edit you made by hand, which a run would write over (#569); "expired", a firm deadline that has passed,
     which waits for the sweep to pass on it; "build", a draft whose documents couldn't be built, which no rewrite fixes
     (#406), until you ask for it again after that failure (#428); "dealbreaker", one of yours under [dealbreakers];
     "score", under `tailor_min_score`; or "stretch", a stretch fit, which the daily run writes only once you pick it. A
@@ -123,7 +132,9 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
     fix_limit = run_cfg.get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)
     line, left = [], {}
     for job in jobs:
-        if job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
+        if job["id"] in edited:
+            left[job["id"]] = "edited"
+        elif job["status"] == "needs_fix" and tries.get(job["id"], 0) >= fix_limit:
             left[job["id"]] = "stuck"
         elif build_failed(job) and not (job["priority"] and not tries.get(job["id"], 0)):
             # Picking a job doesn't exempt it: asking for it again after the failure does, which leaves no try since.

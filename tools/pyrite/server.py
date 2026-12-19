@@ -87,6 +87,7 @@ from .discover import ghost_after_days, last_full_sweep, waiting_on_gone
 from .pipeline import (
     build_trouble,
     changed_since_check,
+    edited_by_hand,
     finish_job,
     fit_disagreement,
     ready_to_send,
@@ -405,6 +406,13 @@ def _blocked_words(job: dict[str, Any], fix_limit: int) -> dict[str, str]:
     if job.get("refreshing"):
         own = _joined(first, "Claude is rewriting it now, and it's checked again when that's done.")
         return {"own": own, "detail": own}
+    if job.get("queue_skip") == "edited":
+        # The run won't write over an edit of yours, so it isn't the fallback here (#569).
+        fix = job["blocked_fix"] if "blocked_fix" in job else drafts.blocked_fix(job)
+        now = BLOCKED_FIX_WORDS[fix] if fix else BLOCKED_NO_FIX
+        own = _joined(first, f"You edited it by hand, so the daily run leaves it to you rather than write over your "
+                             f"edit. {now}.")
+        return {"own": own, "detail": own}
     if job.get("queue_skip") == "build":
         own = ("Its documents couldn't be built, which a rewrite can't fix, so the daily run leaves it to you. "
                "Open it to see why, fix that, then Check again.")
@@ -603,9 +611,11 @@ INBOX_CAUSES = {
     "Wrap up": "What's still open after the offer you took.",
     "Follow up": "Applications due a follow-up note.",
     "Send": "Drafts that passed the assay. Read each through, then send it.",
-    "Check again": "What the assay read changed after it passed them, a draft or your fact bank, so check each again before you send it.",
+    "Check again": ("What the assay read changed after it passed them, a draft, your fact bank or the assay itself after an "
+                    "update, so check each again before you send it."),
     "Closing soon": "Postings that close before the next runs could get to them. Decide on each now: Tailor this one first, or pass.",
-    "Blocked": "Drafts that failed the assay. Open one to see what blocked it and fix it now; otherwise the next run tries each again, up to its limit.",
+    "Blocked": ("Drafts that failed the assay. Open one to see what blocked it and fix it now; otherwise the next run tries "
+                "each again, up to its limit, but never one you edited by hand."),
     "Posting down": "Postings you applied to that have come down.",
     "Rework": "Drafts written before you answered a gap they list. Refresh resume or Tailor this one first, or Got it to keep one as it is.",
     "Gone quiet": "Applications with no reply in a long while. Mark each ghosted, or try one last nudge.",
@@ -740,13 +750,15 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
                 if estimate and estimate["high"] else " and")
         detail = (f"Uses your Claude plan{size} can take a while. {does} Each draft still has to pass the assay. "
                   f"{JUDGE_SENDS}")
-        if estimate and estimate.get("room") == 0:
-            # Your own limit on the week's calls is reached, so the button would start a run that makes none (#562).
-            detail = (f"The last 7 days reached your limit on Claude calls, so Run Claude now would make none until older "
-                      f"calls fall out of them, or you raise it under {calllimit.WHERE}. {does}")
+    capped = bool(not IS_EXAMPLE and not why and estimate and estimate.get("room") == 0)
+    if capped:
+        # Your own limit on the week's calls is reached, so a run would make none, and the item offers none (#562).
+        detail = (f"The last 7 days reached your limit on Claude calls, so a run would make none until older calls fall "
+                  f"out of them, or you raise it under {calllimit.WHERE}. Then a run judges {them} and writes drafts "
+                  "for the best.")
     plural = "posting" if count == 1 else "postings"
     return [{"rank": TODO_SETUP if why and not IS_EXAMPLE else TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar",
-             "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
+             "action": None if why or capped else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
 
 
 # Where a job the field report names has got to since, in its words (#547).
@@ -863,9 +875,11 @@ def build_state(conn, cfg) -> dict[str, Any]:
             # What fixes a blocked draft now, as its main button names it, so To do says the same (#533).
             job["blocked_fix"] = drafts.fix_now(conn, job, cfg)
     # Where each draft waiting to be written stands in the line a run takes, counting from 1, as `pyrite queue` has it,
-    # so Being tailored shows the run's own order. A job with no place says why: "stuck", "expired", "build",
+    # so Being tailored shows the run's own order. A job with no place says why: "edited", "stuck", "expired", "build",
     # "dealbreaker", "score" or "stretch".
-    line, left = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries)
+    in_line = [j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]]
+    edited = edited_by_hand(conn, in_line)
+    line, left = tailor_line(in_line, cfg, tries, edited=edited)
     place = {job["id"]: index for index, job in enumerate(line, start=1)}
     for job in jobs:
         job["queue_place"] = place.get(job["id"])
@@ -873,6 +887,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         # Whether a failed build was the converter's doing, so Being tailored doesn't send you to edit the draft.
         job["build_trouble"] = build_trouble(job)
 
+    booked = {row[0] for row in conn.execute("SELECT DISTINCT job_id FROM rounds")}
     applied =[j for j in jobs if j["applied_at"]]
     heard = [j for j in applied if j["response_at"]]
     # A rejection is hearing back, but it isn't progress, so replies and rejections are counted apart.
@@ -917,7 +932,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "ghosted": sum(j["status"] == "ghosted" and bool(j["applied_at"]) for j in jobs),
         "reply_rate": round(100 * len(replied) / len(applied)) if applied else None,
         "median_days_to_reply": statistics.median(days_to_reply) if days_to_reply else None,
-        "interviews": sum(bool(j["interview_at"]) for j in jobs),
+        # A job with a round booked counts, as Upcoming lists it, though its status may still say it replied (#558).
+        "interviews": sum(bool(j["interview_at"]) or j["id"] in booked for j in jobs),
         "offers": sum(bool(j["offer_at"]) for j in jobs),
         "accepted": sum(j["status"] == offers.ACCEPTED for j in jobs),
         "fresh": sum(j["is_new"] for j in radar),
@@ -970,8 +986,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     runs, waiting = tasks.latest(conn), tasks.waiting(conn)
     not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
     # What each Claude button would spend, from the postings waiting, the drafts in line, the limits and past runs (#552).
-    batch, _ = tailor_line([j for j in jobs if j["status"] in ("shortlisted", "needs_fix") and not j["applied_at"]], cfg, tries,
-                           stretch=True)
+    batch, _ = tailor_line(in_line, cfg, tries, stretch=True, edited=edited)
     spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line), batch=len(batch))
     orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
                     + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE])

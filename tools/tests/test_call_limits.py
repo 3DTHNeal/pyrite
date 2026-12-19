@@ -100,6 +100,33 @@ class DailyRun(Calls):
         self.assertTrue(again.startswith("Stopped at 1 Claude call, your limit for a run;"), again)
         self.assertNotIn("Nothing was waiting to be tailored", again)
 
+    def test_a_limit_reached_before_judging_says_only_what_waits(self):
+        # The run's one allowed call went to the skill-age lookup, so nothing was judged or written, and the report
+        # mustn't say there was nothing to judge (round 3's adversarial review, 4).
+        self.claude_says()
+
+        def research(conn, cfg, phrases, claude):
+            conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok, seconds) VALUES (NULL, ?, 'skills', 1, 5)", (stamp(0),))
+            conn.commit()
+        with mock.patch.object(daily.skillage, "enabled", return_value=True), \
+                mock.patch.object(daily.skillage, "waiting_to_research", return_value=["Rust"]), \
+                mock.patch.object(daily.skillage, "research", side_effect=research):
+            said = daily.run(self.conn, limited(per_run=1, tailor_per_day=0), claude="claude")
+        self.assertTrue(said.startswith("Stopped at 1 Claude call, your limit for a run; 3 postings to judge wait"), said)
+        self.assertNotIn("No new postings to judge", said)
+        self.assertNotIn("Nothing was waiting", said)
+
+    def test_a_draft_whose_retry_the_limit_cut_says_the_next_run_tries_it(self):
+        # Blocked on its first try, with the limit falling before the second: it's not an ordinary block, since the
+        # next run tries it again without your paying for a Refresh (round 3's QA, bug 9).
+        bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        self.claude_says(drafts=[bad, self.draft])
+        said = daily.run(self.conn, limited(per_run=2, triage_per_day=1, tailor_per_day=1), claude="claude")
+        self.assertNotIn("Blocked by the assay: Firm0", said)
+        self.assertIn("next run", said)
+        kinds = [row[0] for row in self.conn.execute("SELECT kind FROM events WHERE job_id = ?", (self.postings[0],))]
+        self.assertIn(daily.LIMIT_CUT, kinds)
+
     def test_a_draft_is_never_left_half_checked(self):
         # Judged (1), written and blocked by the assay (2): the limit falls between that check and a second try.
         bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
@@ -195,6 +222,9 @@ class JudgeItem(Calls):
             state = server.build_state(self.conn, limited(per_week=4))
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
         self.assertTrue(judge["detail"].startswith("The last 7 days reached your limit on Claude calls"), judge["detail"])
+        # With no button to start a run that would make none (round 3's QA, bug 10).
+        self.assertIsNone(judge["action"])
+        self.assertNotIn("Run Claude now", judge["detail"])
         self.assertEqual(state["spend"]["runs"]["claude"]["room"], 0)
         with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(tasks, "latest", return_value={}), \
                 mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(server, "IS_EXAMPLE", False):

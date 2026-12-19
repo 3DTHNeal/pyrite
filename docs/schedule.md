@@ -5,7 +5,8 @@
 ## The schedule
 
 ```text
-05:15  Pan timer         reads the job boards, filters and ranks, then checks mail for replies (no AI, no usage cost)
+05:15  Pan timer         reads the job boards, filters and ranks, then checks mail for replies (no AI, no usage cost,
+                         except a mail check through Gmail, which is a Claude Code run)
 07:00  Daily Claude run  judges new postings, tailors resumes, leaves a field report
 any    You               read each draft, apply on the company's site, log what comes back
 ```
@@ -122,4 +123,4 @@ Two limits under **Settings › Daily run › Limits on Claude calls**, both off
 
 They hold the daily run, whether the schedule, **Run Claude now** or `pyrite run` started it, and **Tailor these now**. `pyrite run --anyway` runs while the daily runs are paused, and still keeps to them. **Refresh resume** and the other buttons for one job ask you every time, so the limits don't hold them, though their calls count towards the week's.
 
-A run asks before each call, never in the middle of one, so it stops between steps: a draft it wrote has been checked, and one that passed keeps its warnings rather than spend a call clearing them. The field report then starts with why and what waits: "Stopped at 20 Claude calls, your limit for a run; 3 postings to judge and 2 drafts wait for the next run." A skipped run says "Skipped: the last 7 days made 52 Claude calls, over your limit of 50 a week, so this run made none", and what waits. Before you start a run, its question says when a limit would cut it short ("Your limit stops it at 20 Claude calls"), or that it would make none.
+A run asks before each call, never in the middle of one, so it stops between steps: a draft it wrote has been checked, and one that passed keeps its warnings rather than spend a call clearing them. The field report then starts with why and what waits: "Stopped at 20 Claude calls, your limit for a run; 3 postings to judge and 2 drafts wait for the next run." A skipped run says "Skipped: the last 7 days made 52 Claude calls, over your limit of 50 a week, so this run made none", and what waits. A draft the assay blocked on a try, whose next try the limit left for the next run, is named apart from the drafts that are simply blocked, and its timeline says so, since the next run tries it again without a Refresh. Before you start a run, its question says when a limit would cut it short ("Your limit stops it at 20 Claude calls"). Once the week's limit is reached, To do's **Judge** item says so and offers no **Run Claude now**, since the run would make none.
