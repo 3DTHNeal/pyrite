@@ -680,7 +680,7 @@ class InTheBrowser(Base):
             return asked
         asked = self.panel(look)
         self.assertEqual(len(asked), 1, asked)
-        self.assertIn("The rewrite replaces your edits", asked[0])
+        self.assertIn("so your edits won't be kept", asked[0])
 
     def test_a_line_to_confirm_is_the_main_buttons_fix_and_it_goes_there(self):
         self.assertFalse(self.draft(BLOCKED_RESUME)["ok"])

@@ -5111,14 +5111,16 @@ def _count_noun(sentence: str, end: int) -> str:
     return head if len(head) >= 3 and not head.isupper() or len(head) >= 2 and head.isupper() else ""
 
 
-def _labelled(sentence: str, start: int) -> bool:
+def _labelled(sentence: str, start: int, opening: int) -> bool:
     """Whether the number at `start` is part of a name, as a standard's or a model's is: right after a word in capitals
-    or with a digit in it, or a capitalized word that doesn't open the sentence ("ISO 26262", "the Model 3")."""
-    words = re.findall(r"[^\s]+", re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence[:start]))
-    if not words:
+    or with a digit in it, or a capitalized word that doesn't open the sentence ("ISO 26262", "the Model 3"). `opening`
+    is where the sentence's first word starts. Only the word before is read, so a long line costs no more per number."""
+    before = re.search(r"(\S+)\s*$", sentence[max(opening, start - 60):start])
+    if before is None:
         return False
-    word = words[-1].strip("\"'“”‘’(")
-    return bool(re.fullmatch(r"[A-Z][A-Z0-9-]+|\S*\d\S*", word) or (len(words) > 1 and re.fullmatch(r"[A-Z][a-z]+", word)))
+    word = before.group(1).strip("\"'“”‘’(")
+    first = max(opening, start - 60) + before.start(1) <= opening
+    return bool(re.fullmatch(r"[A-Z][A-Z0-9-]+|\S*\d\S*", word) or (not first and re.fullmatch(r"[A-Z][a-z]+", word)))
 
 
 @functools.lru_cache(maxsize=16)
@@ -5136,9 +5138,6 @@ def _source_counts(sources: str) -> tuple[tuple[str, frozenset[str], frozenset[s
     return tuple(found)
 
 
-
-
-
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
     """A warning for each number a draft gives that its sources give only beside other words, and for sole credit for
     an amount the sources say was shared, each quoting the source line, for the writer to judge (#568). Neither blocks:
@@ -5152,13 +5151,18 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
         for sentence in _sentences(row):
             quoted = " ".join(sentence.split())[:160]
             shared_here = SHARED.search(sentence)
+            opening = re.match(r"\s*(?:(?:[-*+]|\d+\.)\s+)?", sentence).end()  # type: ignore[union-attr]
+            # Each verb of sole credit, and where each clause breaks, read once, so each number finds its own by bisection.
+            verbs = list(SOLE_CREDIT.finditer(sentence))
+            verb_ends = [m.end() for m in verbs]
+            breaks = [m.start() for m in re.finditer(r"[;:]", sentence)]
             for q in number_quantities(sentence):
                 # A year counts nothing here, and a comma after a number ends the clause, not the number.
                 if q.kind != "number" or re.fullmatch(r"(?:19|20)\d\d", q.value):
                     continue
                 written = q.text.rstrip(",")
                 end = q.start + len(written)
-                if _labelled(sentence, q.start):
+                if _labelled(sentence, q.start, opening):
                     continue  # "ISO 26262 audits" and "the Model 3 robots" name a thing; they count nothing.
                 holding = [(line, stems) for line, values, stems in lines if q.value in values]
                 if not holding:
@@ -5171,10 +5175,12 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                         f"something else: {said}. If {written} {noun} is true, add it to your fact bank; if not, change "
                         "the line.")
                     continue
-                credit = [m for m in SOLE_CREDIT.finditer(sentence, 0, q.start)
-                          if not re.search(r"[;:]", sentence[m.end():q.start])]
+                # The last such verb before the number, in its clause.
+                k = bisect.bisect_right(verb_ends, q.start) - 1
+                split = bisect.bisect_left(breaks, q.start) - 1
+                credit = verbs[k] if k >= 0 and (split < 0 or breaks[split] < verbs[k].end()) else None
                 if credit and not shared_here and all(SHARED.search(line) for line, _stems in holding):
-                    verb = credit[-1].group(0)
+                    verb = credit.group(0)
                     warnings.append(
                         f"{label} gives you the credit for {written} in {quoted!r} ({verb!r}), but your sources say it "
                         f"was shared: {holding[0][0][:160]!r}. Say what your part was, as they do.")

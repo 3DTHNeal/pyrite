@@ -2385,7 +2385,8 @@ class NumbersAndCredit(unittest.TestCase):
                                         ("- Hired 4 engineers.", "4", False), ("Led 3 robot launches.", "3", False),
                                         ("A team of 7 engineers.", "7", False), ("Secured $450K.", "$450K", False)):
             with self.subTest(sentence):
-                self.assertEqual(checks._labelled(sentence, sentence.index(number)), named)
+                opening = 2 if sentence.startswith("- ") else 0
+                self.assertEqual(checks._labelled(sentence, sentence.index(number), opening), named)
 
     def test_a_title_held_with_a_count_still_passes(self):
         # A number counted the way the master resume counts it, where the fact bank says it differently.

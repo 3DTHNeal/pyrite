@@ -3760,7 +3760,7 @@ async function startRefresh(job, which, askEl) {
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
   // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
-  const edits = job.hand_edited ? `\n\nYou edited this draft by hand since Claude wrote it. The rewrite replaces your edits: they won't be in the new version.` : "";
+  const edits = job.hand_edited ? `\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept.` : "";
   const question = `${kind.question}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${spendSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
