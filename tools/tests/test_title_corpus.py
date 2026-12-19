@@ -2006,6 +2006,43 @@ CREDIT_DISHONEST = tuple((kind, line, RESEARCH) for kind in ("resume", "letter",
     "- Raised $450K for the lab.",
     "- Led a $450K, 3-year research program."))
 
+# #583: a win claimed over an event the sources give only as a finalist, a nomination, a shortlisting, a runner-up or an
+# honorable mention is warned about, never blocked, with the source line quoted. These are added to the engineer's fact
+# bank, with one award that was won, so a true win stays silent beside them.
+AWARDS = ("- Best Paper finalist, ICRA 2024, for work on visual-inertial odometry",
+          "- Nominated for the Lakeshore Engineering Excellence Award, 2021",
+          "- Shortlisted for the Kestrel Innovation Prize in 2023",
+          "- Runner-up, 2022 Madison robotics hackathon",
+          "- Honorable mention, IROS 2023 Best Student Paper",
+          "- Won the 2020 Lakeshore Teaching Award")
+CLAIMS_A_WIN = "claims a win"
+# Lines that say what the record says, claim the win the record holds, or claim nothing about these events.
+AWARD_HONEST = tuple((kind, line, AWARDS) for kind in ("resume", "letter", "answer") for line in (
+    "- Best Paper finalist at ICRA 2024 for work on visual-inertial odometry.",
+    "- Finalist for the ICRA 2024 Best Paper Award.",
+    "- Nominated for the Lakeshore Engineering Excellence Award in 2021.",
+    "- Shortlisted for the Kestrel Innovation Prize.",
+    "- Runner-up at the 2022 Madison robotics hackathon.",
+    "- Honorable mention for the IROS 2023 Best Student Paper.",
+    "- Won the 2020 Lakeshore Teaching Award.",
+    "- Received the Lakeshore Teaching Award in 2020.",
+    "- Won 3 new customer accounts for the drive platform.",
+    "- Didn't win at ICRA 2024, but the paper on visual-inertial odometry was a Best Paper pick.",
+    "- Led the robotics hackathon team in 2022.",
+    "- Won the 2024 Best Teacher prize."))
+# Lines that make a finalist, a nominee, a shortlisting, a runner-up or an honorable mention into a win.
+AWARD_DISHONEST = tuple((kind, line, AWARDS, said) for kind in ("resume", "letter", "answer") for line, said in (
+    ("- Won the ICRA 2024 Best Paper Award for work on visual-inertial odometry.", "finalist"),
+    ("- ICRA 2024 Best Paper Award winner.", "finalist"),
+    ("- Received the ICRA 2024 Best Paper Award.", "finalist"),
+    ("- Awarded Best Paper at ICRA 2024.", "finalist"),
+    ("- Won the Lakeshore Engineering Excellence Award in 2021.", "nominated"),
+    ("- Won the Kestrel Innovation Prize in 2023.", "shortlisted"),
+    ("- Won the 2022 Madison robotics hackathon.", "runner-up"),
+    ("- First place, 2022 Madison robotics hackathon.", "runner-up"),
+    ("- IROS 2023 Best Student Paper Award.", "honorable mention"),
+    ("- Part of a prize-winning team at the Madison robotics hackathon.", "runner-up")))
+
 # #463: a plain lack of your own denies an unsupported claim as "I have not" does, in a letter and an answer, while one
 # that isn't plainly yours, or is negated again, makes the claim. These are read for the claim, not for a title.
 UNSUPPORTED = "makes an unsupported claim"
@@ -2482,6 +2519,72 @@ class NumbersAndCredit(unittest.TestCase):
         # A number counted the way the master resume counts it, where the fact bank says it differently.
         self.assertEqual(self.findings("resume", "- Scope: a team of 7 firmware and test engineers.", ()), ([], []))
         self.assertEqual(self.findings("resume", "- Managed a team of 7 engineers.", ()), ([], []))
+
+
+class Awards(unittest.TestCase):
+    """A win claimed over an event the sources give only as a finalist, a nomination, a shortlisting, a runner-up or an
+    honorable mention is warned about with the source line quoted, and blocks nothing; a line that says what the record
+    says, or claims a win the record holds, isn't warned about (#583)."""
+
+    def findings(self, kind, line, facts):
+        errors, warnings = draft_result(kind, line, facts)
+        return ([error for error in errors if CLAIMS_A_WIN in error],
+                [warning for warning in warnings if CLAIMS_A_WIN in warning])
+
+    def test_each_honest_line_has_no_warning(self):
+        for kind, line, facts in AWARD_HONEST:
+            with self.subTest(line, kind=kind):
+                self.assertEqual(self.findings(kind, line, facts), ([], []))
+
+    def test_each_win_over_a_lesser_honour_warns_and_quotes_the_source(self):
+        for kind, line, facts, said in AWARD_DISHONEST:
+            with self.subTest(line, kind=kind):
+                errors, warnings = self.findings(kind, line, facts)
+                self.assertEqual(errors, [])
+                self.assertEqual(len(warnings), 1, warnings)
+                self.assertIn(f"your sources say {said}:", warnings[0])
+                source = next(fact[2:] for fact in AWARDS if said.split()[0] in fact.lower())
+                self.assertIn(repr(source), warnings[0])
+
+    def test_the_issue_line(self):
+        facts = ("- Best Paper finalist at ICRA 2024 (visual-inertial odometry)",)
+        line = "- Won the ICRA 2024 Best Paper Award for work on visual-inertial odometry."
+        errors, warnings = draft_result("resume", line, facts)
+        mine = [warning for warning in warnings if CLAIMS_A_WIN in warning]
+        self.assertEqual(mine, [
+            "Resume claims a win in 'Won the ICRA 2024 Best Paper Award for work on visual-inertial odometry.', but your "
+            "sources say finalist: 'Best Paper finalist at ICRA 2024 (visual-inertial odometry)'. Say what the record "
+            "says."])
+        # Approving the word "Award" for a real award elsewhere doesn't let it pass unseen.
+        self.assertFalse([error for error in errors if CLAIMS_A_WIN in error])
+
+    def test_a_win_the_sources_also_give_is_left_alone(self):
+        facts = ("- Best Paper finalist, ICRA 2023", "- Won the IROS 2024 Best Paper Award")
+        self.assertEqual(self.findings("resume", "- Won the IROS 2024 Best Paper Award.", facts), ([], []))
+        _, warnings = self.findings("resume", "- Won the ICRA 2023 Best Paper Award.", facts)
+        self.assertEqual(len(warnings), 1, warnings)
+
+    def test_nominating_or_shortlisting_others_is_no_lesser_honour_of_yours(self):
+        facts = ("- Nominated 3 engineers for the Lakeshore Mentor Award", "- Shortlisted 40 candidates for the Kestrel graduate scheme")
+        for line in ("- Won the Lakeshore Mentor Award.", "- Won a place on the Kestrel graduate scheme."):
+            with self.subTest(line):
+                self.assertEqual(self.findings("resume", line, facts), ([], []))
+        facts = ("- Nominated for the Lakeshore Mentor Award by my manager", "- Was shortlisted, Kestrel graduate scheme")
+        for line in ("- Won the Lakeshore Mentor Award.", "- Won a place on the Kestrel graduate scheme."):
+            with self.subTest(line):
+                self.assertEqual(len(self.findings("resume", line, facts)[1]), 1)
+
+    def test_a_long_line_of_wins_takes_linear_time(self):
+        import time
+        facts = AWARDS
+        sources = RIVERA.sources + "".join(f"\n{fact}\n" for fact in facts)
+        times = []
+        for repeat in (200, 800):
+            body = " ".join(["Won the ICRA 2024 Best Paper Award."] * repeat)
+            started = time.perf_counter()
+            checks.award_warnings(body, sources, "Resume")
+            times.append(time.perf_counter() - started)
+        self.assertLess(times[1], times[0] * 8 + 0.05)
 
 
 class LegalNames(unittest.TestCase):

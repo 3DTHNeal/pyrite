@@ -1536,6 +1536,7 @@ def check_text(
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
     warnings += count_warnings(measured, known_numbers, label)
+    warnings += award_warnings(body, sources, label)
     if where_out is not None and numbers_found:
         _note_numbers(where_out, label, numbers_found, measured, known_numbers, _row_map(kept, measured), given)
     errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
@@ -5229,6 +5230,99 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                     warnings.append(
                         f"{label} gives you the credit for {written} in {quoted!r} ({verb!r}), but your sources say it "
                         f"was shared: {_quoted_at(holding[0][0], q.value)!r}. Say what your part was, as they do.")
+    return list(dict.fromkeys(warnings))
+
+
+# #583: a win claimed over an event the sources give as less than a win, "Won the ICRA 2024 Best Paper Award" where the
+# fact bank says "Best Paper finalist, ICRA 2024", is warned about with the source line quoted, as sole credit for shared
+# funding is (#568). It never blocks: the record may hold the win in other words, and judging that is the writer's.
+# What a draft says that claims the win, and what a source says that is less than one.
+WIN = re.compile(r"\b(?:won|wins?|winning|winners?|awarded|awards?|prizes?|recipient|first[ -]place|1st[ -]place)\b", re.I)
+# "Nominated" and "shortlisted" only as said of you, "nominated for" or "was shortlisted", never as what you did to
+# others, "nominated 3 engineers" or "shortlisted 40 candidates".
+LESSER = re.compile(r"\b(?:semi-?finalists?|finalists?|nominees?|nominations?|runners?-up|honou?rable mentions?|"
+                    r"highly commended|(?:nominated|short-?listed|long-?listed)(?=\s+(?:for|as|to|in|at|by|among|twice)\b|"
+                    r"\s*(?:[,.;:()]|$)))", re.I)
+# A negative just before a win word, as in "didn't win" or "never won", read in the few characters before it.
+WIN_DENIED = re.compile(r"(?:\bnot|\bnever|\bno|n't|n’t)\W+(?:\w+\W+)?$", re.I)
+# The words an event is named by are a line's own: not those that join it to its sentence, nor what says how it went.
+AWARD_STOP = COUNT_STOP | {"work", "team", "received", "receive", "receiving", "got", "earned", "named", "honoured",
+                           "honored", "place", "nomination", "award", "awards", "won", "win", "wins", "winning",
+                           "winner", "winners", "awarded", "prize", "prizes", "recipient", "first", "1st", "not",
+                           "never", "didn't", "didn’t", "was", "part"}
+# How many of an event's words on each side of what the source calls it are read as its name.
+EVENT_WORDS = 4
+_EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
+
+
+def _event_words(text: str) -> list[str]:
+    """The words of a piece of text that could name an event, as stems: no number, and none of AWARD_STOP."""
+    return [_stem(word) for word in _EVENT_WORD.findall(text) if word.lower() not in AWARD_STOP
+            and not LESSER.fullmatch(word)]
+
+
+@functools.lru_cache(maxsize=16)
+def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str]], ...], tuple[frozenset[str], ...]]:
+    """What the sources say of honours: each clause that gives one as less than a win, as (the clause as quoted, what
+    it calls it, the words that name the event, up to EVENT_WORDS on each side, stopping at a win word or the clause's
+    end), and the words of each clause that claims a win and says nothing less. A clause is a sentence's part between
+    semicolons, so "finalist in 2023; won in 2024" is one of each."""
+    lesser: dict[str, tuple[str, str, frozenset[str]]] = {}
+    wins: list[frozenset[str]] = []
+    for row in sources.splitlines():
+        for sentence in _sentences(row):
+            for clause in sentence.split(";"):
+                said = LESSER.search(clause)
+                if said is None:
+                    if WIN.search(clause):
+                        wins.append(frozenset(_event_words(clause)))
+                    continue
+                before, after = clause[:said.start()], clause[said.end():]
+                # Read outward from what it's called, as far as a win word, which starts another event: "nominated for
+                # Engineer of the Year after winning 3 accounts".
+                stop = WIN.search(after)
+                after = after[:stop.start()] if stop else after
+                stops = list(WIN.finditer(before))
+                before = before[stops[-1].end():] if stops else before
+                words = frozenset(_event_words(before)[-EVENT_WORDS:] + _event_words(after)[:EVENT_WORDS])
+                quoted = re.sub(r"^[\s>*+-]*|\*\*", "", clause).strip().rstrip(" .")
+                key = " ".join(quoted.split()).casefold()
+                if words and key not in lesser:
+                    lesser[key] = (quoted, said.group(0).lower(), words)
+    return tuple(lesser.values()), tuple(wins)
+
+
+def award_warnings(body: str, sources: str, label: str) -> list[str]:
+    """A warning for each sentence that claims a win (won, winner, award, prize, first place) over an event the sources
+    give only as a finalist, a nomination, a shortlisting, a runner-up or an honorable mention, quoting the source line
+    (#583). The event is the same where the sentence shares at least two of the words that name it in the source, or
+    its one word, and no source clause that claims a win shares as many. A sentence that says the lesser honour itself,
+    or denies the win, isn't warned about. It never blocks."""
+    lesser, wins = _honours(sources)
+    if not lesser:
+        return []
+    warnings: list[str] = []
+    for row in body.splitlines():
+        if row.lstrip().startswith(("#", "= ", "@ ")):
+            continue
+        for sentence in _sentences(row):
+            if LESSER.search(sentence):
+                continue  # It says the lesser honour, as the record does, or names both.
+            claimed = [m for m in WIN.finditer(sentence)
+                       if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]
+            if not claimed:
+                continue
+            words = set(_event_words(sentence))
+            shared, best = 0, None
+            for honour in lesser:
+                count = len(words & honour[2])
+                if count >= min(2, len(honour[2])) and count > shared:
+                    shared, best = count, honour
+            if best is None or any(len(words & won) >= shared for won in wins):
+                continue
+            quoted = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", sentence).split())[:160]
+            warnings.append(f"{label} claims a win in {quoted!r}, but your sources say {best[1]}: {best[0]!r}. Say what "
+                            "the record says.")
     return list(dict.fromkeys(warnings))
 
 
