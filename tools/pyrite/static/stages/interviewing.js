@@ -211,7 +211,9 @@ function interviewingToHand(ctx, job, detail) {
 function interviewingBrief(ctx, job, detail) {
   const run = job.prep;
   if (run && run.state === "running") {
-    return interviewingBlock("Prep brief", h("p", {}, `Claude is writing it, started ${ago(run.at)}. It takes a few minutes, and it shows here once it passes the assay.`));
+    // Focus waits here while it's written, where Write the brief was, and then moves to Read the brief (r4 QA 1).
+    return interviewingBlock("Prep brief", h("p", { class: "interviewing-writing", "data-writing": String(job.id), tabindex: "-1" },
+      `Claude is writing it, started ${ago(run.at)}. It takes a few minutes, and it shows here once it passes the assay.`));
   }
   if (!detail) return interviewingBlock("Prep brief", h("p", { class: "muted" }, "Loading…"));
   const failed = run && run.state === "failed"
@@ -249,6 +251,7 @@ function interviewingPrepButton(job, again) {
     cls: again ? "btn" : "btn primary",
     ask: `Have Claude write an interview prep brief for ${job.company} from the posting, your resume and your fact bank?${spendLead("prep")}\n\nIt takes a few minutes and uses your Claude plan. The brief is kept only if it passes the assay.${keeps}${spendSaid("prep")}${sendsSaid("prep")}`,
     done: `Claude is writing the brief for ${job.company}. It shows here when it's done.`,
+    focus: `.interviewing-writing[data-writing="${job.id}"]`,
     title: why,
   });
   if (why) button.disabled = true;

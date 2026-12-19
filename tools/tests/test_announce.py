@@ -318,6 +318,44 @@ class PrepWritten(InTheBrowser):
         self.assertIn("Interview prep brief", focused["text"])
 
 
+class PrepFromInterviewing(InTheBrowser):
+    """r4 QA 1: Write the brief on the Interviewing page says it started and keeps focus on the note where the button
+    was, and when the brief is written, says so and puts focus on Read the brief, there on the page."""
+
+    def test_the_start_and_the_end_are_said_with_focus_kept_on_the_page(self):
+        (self.folder / "resume.md").write_text(RESUME, encoding="utf-8")
+        job = self.job("interviewing", applied_at=store.now(), next_action="Phone screen",
+                       next_action_date=(date.today() + timedelta(days=2)).isoformat())
+
+        def started(conn, job_id):
+            store.log_event(conn, job_id, prep.STARTED, "Writing")
+            conn.commit()
+
+        def look(page):
+            page.wait_for_selector("button:text-is('Write the brief')")
+            page.focus("button:text-is('Write the brief')")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('.interviewing-writing')",
+                                   timeout=10000)
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Claude is writing')")
+            began = self.said(page)
+            (self.folder / prep.BRIEF).write_text(support.BRIEF, encoding="utf-8")
+            store.log_event(self.conn, job, prep.DONE, "Wrote the brief.")
+            self.conn.commit()
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Interview prep brief written')",
+                                   timeout=20000)
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('.interviewing-read')",
+                                   timeout=10000)
+            return began, self.said(page), self.focused(page)
+
+        with mock.patch.object(prep, "start", side_effect=started):
+            began, said, focused = self.browse(look, "#pipeline/interviewing")
+        self.assertIn("Claude is writing the brief", began)
+        self.assertIn("Read the brief is here", said)
+        self.assertNotIn("Documents", said)
+        self.assertEqual(focused["text"], "Read the brief")
+
+
 class RunEnds(InTheBrowser):
     """#576: a run's end is said once, with what it made, and focus goes to the field report, not to whatever item
     took the Judge item's place."""

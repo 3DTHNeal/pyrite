@@ -2642,9 +2642,10 @@ function renderRuns() {
   }
   // The mark beside the title throws sparks while anything runs, and only glints now and then otherwise.
   $("mark").classList.toggle("working", running);
-  // While something is running, look again soon so its progress and its results show up.
+  // While something is running, look again soon so its progress and its results show up: a job's own run too, such as
+  // an interview prep brief started from the Interviewing page, whose end is said there (r4 QA 1).
   clearTimeout(runWatch);
-  if (running) runWatch = setTimeout(refresh, 5000);
+  if (running || (state.jobs || []).some(working)) runWatch = setTimeout(refresh, 5000);
   // A waiting run starts by itself, so look now and then for it to.
   else if (waits.length) runWatch = setTimeout(refresh, 15000);
 }
@@ -2804,9 +2805,42 @@ function prepEnded(job) {
     announce(`Interview prep for ${name} failed: ${result.detail}`);
     return;
   }
-  announce(`Interview prep brief written for ${name}. It's on Documents.`);
   briefsOpen.add(job.id);
-  if (openJobId === job.id) focusOnOpen = { id: job.id, selector: "#prep-brief .prep-brief-text summary" };
+  if (openJobId === job.id) {
+    announce(`Interview prep brief written for ${name}. It's on Documents.`);
+    focusOnOpen = { id: job.id, selector: "#prep-brief .prep-brief-text summary" };
+    return;
+  }
+  // On the Interviewing page, Read the brief is right there, where the note it was being written was (r4 QA 1). Focus
+  // moves to it only from that note, or from nowhere, never from something you've gone on to.
+  if (stageOnShow() === "interviewing") {
+    announce(`Interview prep brief written for ${name}. Read the brief is here, on this page.`);
+    const had = document.activeElement;
+    if (!had || had === document.body || had.matches(`.interviewing-writing[data-writing="${job.id}"]`)) {
+      focusWhenDrawn(`.interviewing-read[data-read="${job.id}"]`);
+    }
+    return;
+  }
+  announce(`Interview prep brief written for ${name}. It's on Documents.`);
+}
+
+// Focus on what `selector` finds once the page has drawn it, which may take a fetch, unless focus has gone on to
+// something else meanwhile. Gives up after a while.
+function focusWhenDrawn(selector, ms = 15000) {
+  const from = document.activeElement;
+  const until = Date.now() + ms;
+  const look = () => {
+    const now = document.activeElement;
+    if (now && now !== from && now !== document.body && !now.matches(".interviewing-writing")) return;
+    const found = document.querySelector(selector);
+    if (found && found.offsetParent !== null) {
+      found.scrollIntoView({ block: "nearest" });
+      found.focus();
+      return;
+    }
+    if (Date.now() < until) setTimeout(look, 150);
+  };
+  setTimeout(look, 0);
 }
 
 function render() {
