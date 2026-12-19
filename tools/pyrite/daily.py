@@ -411,6 +411,23 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     return " ".join(part for part in parts if part)
 
 
+def headline(judged: int, ready: int, blocked: int, not_written: int, why: str = "") -> str:
+    """The field report's result in a few words, for the dashboard to say when the run ends (#576): "judged 6 postings,
+    3 drafts ready, 1 blocked by the assay". `why` is what stopped it at your limit on Claude calls, said first, as the
+    report does. Each part only when it's there."""
+    parts = [f"judged {_count(judged, 'posting')}"] if judged else []
+    drafts = [f"{_count(ready, 'draft')} ready"] if ready else []
+    if blocked:
+        drafts.append(f"{blocked} blocked by the assay" if drafts else f"{_count(blocked, 'draft')} blocked by the assay")
+    if not_written:
+        drafts.append(f"{not_written} not written, since Claude failed" if drafts
+                      else f"{_count(not_written, 'draft')} not written, since Claude failed")
+    parts += drafts or (["no drafts written"] if judged else [])
+    if not parts:
+        return why or "nothing new to judge or tailor"
+    return f"{why}; {', '.join(parts)}" if why else ", ".join(parts)
+
+
 def _research_skills(conn, cfg: dict[str, Any], waiting: list[dict[str, Any]], claude: str, report) -> list[dict[str, Any]] | None:
     """Date the skills these postings ask years of that the table doesn't know, and queue again with what was learned.
     Returns None when there was nothing to look up. A failed lookup costs only itself: the run goes on without it."""
@@ -536,16 +553,19 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     named = {job_id: get_job(conn, job_id)["status"] for job_id in tried}
     if can_go:
         named[can_go[0]["id"]] = "ready"
-    save_briefing(conn, text, named, can_go[0]["id"] if can_go else None)
+    said = headline(sum(judged.values()), len(ready), len(blocked) + len(retrying), len(not_written), budget.why)
+    save_briefing(conn, text, named, can_go[0]["id"] if can_go else None, said)
     if errors and not worked:
         raise ClaudeFailed(text)  # Every Claude run failed, so the run did none of its work: it failed too, saying why.
     return text
 
 
-def save_briefing(conn, text: str, named: dict[int, str], first: int | None) -> None:
+def save_briefing(conn, text: str, named: dict[int, str], first: int | None, said: str = "") -> None:
     """Keep a field report with the jobs it names, each at the status it had, and the draft it says to send first, so
-    the page can tell when it's out of date: a job it names has moved, or To do's Send first is another (#547)."""
-    kept = json.dumps({"first": first, "jobs": {str(job_id): status for job_id, status in named.items()}})
+    the page can tell when it's out of date: a job it names has moved, or To do's Send first is another (#547). `said`
+    is its result in a few words, from headline(), which the page says when the run ends (#576)."""
+    kept = json.dumps({"first": first, "jobs": {str(job_id): status for job_id, status in named.items()},
+                       **({"said": said} if said else {})})
     conn.execute("INSERT INTO briefings (ts, body, named) VALUES (?, ?, ?)", (now(), text, kept))
     conn.commit()
 

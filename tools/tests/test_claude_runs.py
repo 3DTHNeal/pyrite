@@ -755,9 +755,10 @@ class RunClaudeNow(ClaudeRun):
         self.assertTrue(json.loads(row["check_result"])["ok"])
         self.assertIn("1 resume is ready", said)
         self.assertEqual(self.conn.execute("SELECT body FROM briefings ORDER BY id DESC").fetchone()[0], said)
-        # The jobs it names, as they stood, and its pick, so the page can tell when it's out of date (#547).
+        # The jobs it names, as they stood, and its pick, so the page can tell when it's out of date (#547), and what it
+        # made in a few words, which the page says when the run ends (#576).
         named = json.loads(self.conn.execute("SELECT named FROM briefings ORDER BY id DESC").fetchone()[0])
-        self.assertEqual(named, {"first": self.posting, "jobs": {str(self.posting): "ready"}})
+        self.assertEqual(named, {"first": self.posting, "jobs": {str(self.posting): "ready"}, "said": "judged 1 posting, 1 draft ready"})
         kinds = [r["kind"] for r in self.conn.execute("SELECT kind FROM claude_runs ORDER BY id")]
         self.assertEqual(kinds, ["triage", "tailor"])
 

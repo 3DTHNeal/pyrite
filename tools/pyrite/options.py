@@ -118,7 +118,8 @@ SECTIONS: tuple[dict[str, Any], ...] = (
           )},
      )},
     {"id": "dashboard", "label": "Dashboard", "status": None,
-     "intro": "What the to-do list reminds you of, and whether Pyrite looks for a newer copy of itself and installs it.",
+     "intro": "What the to-do list reminds you of, whether single letters are keys, and whether Pyrite looks for a "
+              "newer copy of itself and installs it.",
      "panels": (
          {"title": "Reminders", "hint": "",
           "fields": (
@@ -149,6 +150,14 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "When a scheduled run is overdue or failed, Claude calls keep failing, no job board can be read, "
                      "or the disk is nearly full. Once when it starts and once when it's fixed. It names only the part "
                      "of Pyrite, so it's on unless you turn it off.", default=True),
+          )},
+         {"title": "Keys", "hint": "",
+          "fields": (
+              _field("dashboard.letter_keys", "switch", "Single-letter keys",
+                     "J and K to move through a list, T and P to tailor or pass in a job's panel, / to search and ? for "
+                     "the list of keys. A screen reader uses letters to move around the page, and one passed through "
+                     "by mistake can pass a job, so turn these off if you use one. Ctrl+K, the arrow keys and Esc stay.",
+                     default=True),
           )},
          {"title": "Updates", "hint": "",
           "fields": (

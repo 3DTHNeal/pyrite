@@ -815,6 +815,9 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
         named = None
     if not isinstance(named, dict):
         return
+    # The run's result in a few words, said when it ends (daily.headline, #576).
+    if isinstance(named.get("said"), str):
+        briefing["said"] = named["said"]
     by_id = {job["id"]: job for job in jobs}
     said = set().union(*since.values())
     name = lambda job: f"{job['company']} ({job['title']})"  # As the report names each.
@@ -1060,6 +1063,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "work_search": worksearch.this_week(conn, cfg),
         # Whether the rail shows Work search at all: off for someone not claiming benefits (#553).
         "work_search_on": worksearch.on(cfg),
+        # Whether J, K, T, P, / and ? are keys, under Settings › Dashboard (#581). Off for a screen reader's own letters.
+        "letter_keys": cfg.get("dashboard", {}).get("letter_keys", True) is not False,
         "usage": claude_code.usage(conn),
         # What each Claude button would spend, said in its question, and Settings › Daily run's worst case (spend.py).
         "spend": spent,

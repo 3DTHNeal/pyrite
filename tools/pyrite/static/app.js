@@ -597,7 +597,8 @@ function renderBriefing() {
     changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
       : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
   const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
-  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), b.body);
+  // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), " ", b.body);
   const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
   return fill($("briefing"), h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
@@ -907,7 +908,8 @@ function renderStatus(error = "") {
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
   const paused = !error && !kept && state && state.paused;
   if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
-  $("status-text").textContent = text;
+  // Written only when it changes: it's a live region, and the same words written again are read again (#576).
+  if ($("status-text").textContent !== text) $("status-text").textContent = text;
   $("status-icon").src = `/static/icons/${busy === "sweep" ? "pan" : busy ? "anvil" : problems ? "tarnished" : "pan"}-24.png`;
   $("status").classList.toggle("problem", Boolean(problems) && !busy);
   $("status").title = problems ? "Something needs a look. Click for the details." : "Click for the details and the run buttons.";
@@ -1107,7 +1109,9 @@ function renderBoard() {
     const busy = Boolean(task && task.state === "running");
     // An empty column shrinks to its heading, so the columns with work in them get the room.
     return h("div", { class: `column${jobs.length || busy ? "" : " empty"}`, "data-column": COLUMNS.indexOf(col) },
-      h("h3", {}, stageIcon(STAGE_ICONS[col.statuses[0]]), h("span", { class: "column-title" }, col.title), h("span", { class: "column-count" }, jobs.length)),
+      h("h3", { tabindex: "-1" }, stageIcon(STAGE_ICONS[col.statuses[0]]), h("span", { class: "column-title" }, col.title),
+        // Read as "Ready to send, 5", not "Ready to send5", now that a run's end can put focus here (#576).
+        h("span", { class: "visually-hidden" }, ", "), h("span", { class: "column-count" }, jobs.length)),
       col.hint ? h("div", { class: "column-hint" }, col.hint) : null,
       col.batch && (jobs.length || busy) ? h("div", { class: "row" }, h("button", {
         id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
@@ -2724,8 +2728,91 @@ function renderHealth() {
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
 }
 
+// What the page says of the letter keys follows the setting (#581): Go to's help and the shortcuts named to a screen
+// reader. The buttons in a job's panel say theirs as it's drawn.
+function renderLetterKeys() {
+  const on = letterKeys();
+  $("palette-help").textContent = `↑ and ↓ choose, Enter goes, Esc closes.${on ? " With no box open, J and K move through the list on show." : ""}`;
+  if (on) $("help-keys").setAttribute("aria-keyshortcuts", "Shift+Slash");
+  else $("help-keys").removeAttribute("aria-keyshortcuts");
+  $("radar-search").title = on ? "Shortcut: /" : "";
+}
+
+// ---- What ended since the last look (#576, #577) ----
+// What was going at the last look: each run by kind, with its id, and each job's interview prep. A run or brief that's
+// gone from it since has ended, and that's said once, by the look that first sees it. A kept copy of an older page says
+// nothing, since what it shows going may have ended long ago, and the first look only notes what's going.
+let goingSeen = null;
+// Where focus goes in the panel when it's next drawn for this job, such as the brief that was just written.
+let focusOnOpen = null;
+
+// Where focus was before the page was drawn again: lost on the page itself, on the Judge item a run was started from,
+// or on a run's own button or the status line's details. Anywhere else is somewhere you went, and it stays there.
+function focusAtRun() {
+  const had = document.activeElement;
+  if (!had || had === document.body) return "lost";
+  if (had.closest("#orders li[data-key^='Judge|']")) return "judge";
+  if (Object.values(RUNS).some((run) => had.id === run.button) || $("status-pop").contains(had)) return "button";
+  return "";
+}
+
+function sayWhatEnded(focusWas) {
+  if (keptAt) return;
+  const tasks = state.tasks || {};
+  const going = {
+    runs: Object.fromEntries(Object.keys(RUNS).filter((kind) => tasks[kind] && tasks[kind].state === "running").map((kind) => [kind, tasks[kind].id])),
+    preps: new Set(state.jobs.filter(prepping).map((job) => job.id)),
+  };
+  const seen = goingSeen;
+  goingSeen = going;
+  if (!seen) return;
+  Object.keys(seen.runs).filter((kind) => !going.runs[kind] && tasks[kind]).forEach((kind) => runEnded(kind, tasks[kind], focusWas));
+  [...seen.preps].filter((id) => !going.preps.has(id)).forEach((id) => {
+    const job = state.jobs.find((j) => j.id === id);
+    if (job) prepEnded(job);
+  });
+}
+
+// A run's end in a line: what it made, or that it failed and why, as To do's Judge item and the status line say. Focus
+// that was on the Judge item, lost, or on the run's button goes to what the run made, not to whatever item took the
+// Judge item's place: the field report on To do, or Ready to send on the Pipeline.
+function runEnded(kind, task, focusWas) {
+  const run = RUNS[kind];
+  if (task.state === "failed") {
+    announce(`${run.name} ${task.stopped ? "was stopped" : "failed"}: ${task.detail}`);
+    return;
+  }
+  if (task.state !== "done") return;
+  const report = state.briefing;
+  const ours = kind === "claude" && report && task.started_at && toDate(report.ts) >= toDate(task.started_at);
+  if (kind === "claude") announce(`${run.name} finished${ours && report.said ? `: ${report.said}` : ""}. The field report is on To do.`);
+  else announce(`${run.name} finished: ${task.detail}`);
+  if (!focusWas) return;
+  const target = kind === "claude" && !$("view-todo").hidden && ours ? $("briefing")
+    : !$("view-pipeline").hidden ? $("board").querySelector(`.column[data-column="${COLUMNS.findIndex((c) => c.slug === "ready")}"] h3`) : null;
+  if (!target) return;
+  target.scrollIntoView({ block: "nearest" });
+  target.focus();
+}
+
+// An interview prep brief written, or not, said wherever you are; with its job's panel open, focus goes to the brief
+// once the panel is drawn with it (#577).
+function prepEnded(job) {
+  const result = job.prep || {};
+  const name = `${job.company}: ${job.title}`;
+  if (result.state === "failed") {
+    announce(`Interview prep for ${name} failed: ${result.detail}`);
+    return;
+  }
+  announce(`Interview prep brief written for ${name}. It's on Documents.`);
+  briefsOpen.add(job.id);
+  if (openJobId === job.id) focusOnOpen = { id: job.id, selector: "#prep-brief .prep-brief-text summary" };
+}
+
 function render() {
+  const focusWas = focusAtRun();
   $("demo-tag").hidden = !state.demo;
+  renderLetterKeys();
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
   // The to-do count shows in the browser tab, so a background tab says when something needs you, as the rail's does.
@@ -2744,6 +2831,7 @@ function render() {
   renderRadar();
   renderArchive();
   renderSources();
+  sayWhatEnded(focusWas);
 }
 
 // The last state the server sent, kept in this browser so the next load shows it at once while the server works out the
@@ -3056,9 +3144,13 @@ function actionButtons(job, noteEl) {
   const status = (s) => ({ action: "status", status: s });
   const heard = (kind) => ({ action: "heard_back", kind });
   // Tailor and Pass move on to the next job when it was opened from Prospects or To do, since that's what you'd click next there.
-  const triageButton = (label, action, cls = "btn", key = "") => h("button", {
-    class: cls, type: "button", title: key ? `Shortcut: ${key}` : null, onclick: () => triage(job, action, true, note()),
-  }, label);
+  // A button a letter stands for shows it, after its name, so the key does what you see (#565). Not while single-letter
+  // keys are off (#581).
+  const triageButton = (label, action, cls = "btn", key = "") => {
+    const keyed = key && letterKeys();
+    return h("button", { class: cls, type: "button", title: keyed ? `Shortcut: ${key}` : null, "data-key": keyed ? key : null,
+      "aria-keyshortcuts": keyed ? key : null, onclick: () => triage(job, action, true, note()) }, label);
+  };
   // For an application sent another way, such as through a referral or with a resume of your own.
   const appliedAnyway = h("button", { class: "btn", type: "button", onclick: () => showAppliedForm(job, noteEl) }, "I applied without a draft");
   switch (job.status) {
@@ -3070,7 +3162,7 @@ function actionButtons(job, noteEl) {
       // A blocked draft's main button is what fixes it now (#533). Putting it first for the next run is still there,
       // under More, for a draft to leave to the run.
       const retry = triageButton("Retry on the next run", "tailor_next", "btn", "T");
-      retry.title = "Puts it first in line for the next daily run, with a fresh set of tries. Shortcut: T";
+      retry.title = `Puts it first in line for the next daily run, with a fresh set of tries.${letterKeys() ? " Shortcut: T" : ""}`;
       const fix = blockedFixButton(job);
       return fix ? [fix, triageButton("Pass", "pass", "btn", "P"), retry, appliedAnyway]
         : [triageButton("Tailor this one first", "tailor_next", "btn primary", "T"), triageButton("Pass", "pass", "btn", "P"), appliedAnyway];
@@ -3271,6 +3363,35 @@ function toast(text, undo) {
   requestAnimationFrame(toastClear);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { box.hidden = true; }, 10000);
+}
+
+// ---- Saying what finished, for a screen reader (#576, #577, #578) ----
+// One polite region, #said, tells a screen reader each result in a line of words: a run that ended, a save's verdict,
+// a round added, the live check's verdict. Everything that finishes says it there, not in a live region of its own, so
+// two results never talk over each other and the last thing heard is never a stale "passes". `announce` says a new
+// result, even in the same words as the last, since it's a new one. What's worked out again on every check or look, as
+// the live check is, goes through `announceChange`, which says it only when its words for `key` have changed.
+const saidBefore = new Map();
+let saying = [];
+let sayTimer = null;
+
+function announce(text) {
+  if (!text) return;
+  // Results that land together, such as a run's end and the panel drawn again, are said together, in order.
+  saying.push(text);
+  $("said").textContent = "";
+  clearTimeout(sayTimer);
+  // Emptied, then filled a moment later, so words the same as last time's are still read as new.
+  sayTimer = setTimeout(() => {
+    $("said").textContent = saying.join(" ");
+    saying = [];
+  }, 150);
+}
+
+function announceChange(key, text) {
+  if (saidBefore.get(key) === text) return;
+  saidBefore.set(key, text);
+  announce(text);
 }
 
 function nextInList(id) {
@@ -3651,7 +3772,7 @@ function checkBlock(job) {
   const verdict = passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null);
   const blocks = verdict ? [verdict] : [];
   if (result.errors && result.errors.length) {
-    blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), blockedList(job, list),
+    blocks.push(h("div", { class: "callout bad verdict", tabindex: "-1" }, h("strong", {}, "The assay blocked this draft"), blockedList(job, list),
       notSourcedBlock(job), job.status === "needs_fix" ? recheckButton(job) : null));
   }
   const confirming = confirmLinesBlock(job);
@@ -3688,7 +3809,7 @@ function passedBlock(job) {
   const when = result.checked_at ? ` ${ago(result.checked_at)}` : "";
   const warned = (result.warnings || []).length;
   const lines = confirmedLines.get(job.id) || [];
-  return h("div", { class: "callout good passed", tabindex: "-1" },
+  return h("div", { class: "callout good passed verdict", tabindex: "-1" },
     // A pass with warnings says so in its first words, as the lists of drafts to send mark it (#582).
     h("strong", {}, warned ? `Passed, with ${warned === 1 ? "1 thing" : `${warned} things`} worth a look` : "The assay passed this draft"),
     h("p", {}, `Checked${when} against your fact bank, approved sources and [guard] rules, none of which has changed since, `
@@ -3843,6 +3964,7 @@ function confirmLinesBlock(job) {
       // A line that gives a title the record doesn't hold says which, and the record's, where the question is read
       // aloud, not only in the box above it (#580). Confirming stays your choice.
       const titled = titleQuestion(entry.titles || [], job.record_titles || []);
+      const question = `${titled}Confirm this line of ${DRAFT_FILES[entry.kind]} as honest, exactly as written?\n\n“${entry.stored}”\n\nIt goes into facts.md under “Confirmed lines”. Drafts may then use this line as it is past the title and role checks.${sits} Its numbers, terms and citations are still checked, and nothing else gains anything from it.`;
       if (!window.confirm(question)) {
         button.focus();
         return;
@@ -4077,6 +4199,8 @@ function goToLine(box, number) {
 // where to type (round 3's QA, bug 3). From another tab, Documents is opened first.
 async function openEditor(job, fromElsewhere = false) {
   editingDrafts.set(job.id, job.draft_hash || {});
+  // Opened anew, its verdict is said again, though it's the one said when it was last open.
+  saidBefore.delete(`draft-${job.id}`);
   if (fromElsewhere) pickDrawerTab("documents", false);
   await redrawInPlace(job.id);
   const box = $("drawer").querySelector("textarea.draft-edit");
@@ -4092,6 +4216,45 @@ async function redrawInPlace(id) {
   $("drawer").scrollTop = at;
 }
 
+// The verdict on file in a line, as Save and check says it (#577): passed, with what's worth a look, or blocked, with
+// each problem and where it sits, as the box it's focused on lists them.
+function verdictSaid(job) {
+  const result = job && job.check_result;
+  if (!result) return "The check didn't finish. Documents says why.";
+  const warned = (result.warnings || []).length ? ` ${plural(result.warnings.length, "thing")} worth a look.` : "";
+  if (!(result.errors || []).length) return `The assay passed this draft.${warned}`;
+  const at = (job.check_where || {}).errors || [];
+  const said = result.errors.map((error, i) => {
+    const lines = ((at[i] || {}).values || []).flatMap((value) => value.lines.map((line) => line.line));
+    const where = lines.length ? `, on ${at[i].file}, ${lines.length === 1 ? "line" : "lines"} ${[...new Set(lines)].join(", ")}` : "";
+    return sentence(`${error}${where}`);
+  });
+  const more = said.length > SAID_PROBLEMS ? ` And ${said.length - SAID_PROBLEMS} more, listed in the verdict.` : "";
+  return `The assay blocked this draft: ${plural(result.errors.length, "problem")}. ${said.slice(0, SAID_PROBLEMS).join(" ")}${more}${warned}`;
+}
+
+// The live check's verdict on the whole draft in one line, each document by name, as a screen reader is told it (#578):
+// "Resume: blocked, 1 problem. Line 6: Resume has numbers not in the fact bank: 5. Cover letter: passes." Each document
+// in the order the editor shows them, so a block is never followed by a pass that sounds like the last word on it.
+const DRAFT_NAMES = { resume: "Resume", letter: "Cover letter" };
+// A finding as a sentence: its own full stop kept, one added where it has none.
+const sentence = (text) => (/[.!?…]['"’”]*$/.test(text) ? text : `${text}.`);
+const SAID_PROBLEMS = 3;
+
+function draftCheckSaid(found) {
+  return Object.keys(DRAFT_FILES).filter((kind) => found[kind]).map((kind) => {
+    const result = found[kind];
+    const warned = (result.warnings || []).length ? ` ${plural(result.warnings.length, "thing")} worth a look.` : "";
+    if (!result.errors.length) return `${DRAFT_NAMES[kind]}: passes.${warned}`;
+    // Each finding once, at its line where the check placed it, then those it couldn't.
+    const placed = new Set(result.lines.flatMap((mark) => mark.errors));
+    const said = [...result.lines.map((mark) => sentence(`Line ${mark.line}: ${mark.errors.join("; ")}`)),
+      ...result.errors.filter((error) => !placed.has(error)).map(sentence)];
+    const more = said.length > SAID_PROBLEMS ? ` And ${said.length - SAID_PROBLEMS} more, listed under the box.` : "";
+    return `${DRAFT_NAMES[kind]}: blocked, ${plural(result.errors.length, "problem")}. ${said.slice(0, SAID_PROBLEMS).join(" ")}${more}${warned}`;
+  }).join(" ");
+}
+
 function draftEditor(job) {
   const text = job.draft_text;
   const boxes = {};
@@ -4101,7 +4264,8 @@ function draftEditor(job) {
     keepDraft(job.id, `${kind}Edit`, box, text[kind]);
     box.addEventListener("input", () => { clearTimeout(draftCheckTimer); draftCheckTimer = setTimeout(check, 600); });
     boxes[kind] = box;
-    verdicts[kind] = h("div", { class: "stack", "aria-live": "polite" }, h("p", { class: "muted" }, "Checking…"));
+    // Not a live region of its own: the verdict of the whole draft is said once, below, by announceChange (#578).
+    verdicts[kind] = h("div", { class: "stack" }, h("p", { class: "muted" }, "Checking…"));
     return h("div", { class: "stack" }, h("b", {}, DRAFT_FILES[kind]), box, verdicts[kind]);
   });
   const edits = () => Object.fromEntries(Object.entries(boxes).map(([kind, box]) => [kind, box.value]));
@@ -4119,16 +4283,24 @@ function draftEditor(job) {
         : h("p", { class: "profile-ok" }, "Passes the fact check as it stands. Saving builds it and checks the page count too."),
       found.warnings.length ? h("div", { class: "callout" }, h("strong", {}, "Worth a look"), h("ul", {}, found.warnings.map((w) => h("li", {}, w)))) : null);
   }
+  // A check that answers once this editor has left the page, saved, cancelled or drawn again, says nothing: what's said
+  // then is the save's verdict, or the new editor's own check.
+  const here = () => Object.values(boxes).some((box) => box.isConnected);
   async function check() {
     try {
       const found = await api(`/api/job/${job.id}/draft-check`, edits());
+      if (!here()) return;
       Object.entries(found).forEach(([kind, result]) => { if (verdicts[kind]) show(kind, result); });
+      announceChange(`draft-${job.id}`, draftCheckSaid(found));
     } catch (err) {
+      if (!here()) return;
       Object.values(verdicts).forEach((el) => fill(el, h("div", { class: "callout bad" }, h("strong", {}, "Couldn't check the edit"), h("p", {}, err.message))));
+      announceChange(`draft-${job.id}`, `Couldn't check the edit: ${err.message}`);
     }
   }
   const saves = Object.keys(boxes).map((kind) => `${kind}Edit`);
   const save = async () => {
+    clearTimeout(draftCheckTimer);
     const base = editingDrafts.get(job.id) || {};
     editingDrafts.delete(job.id);
     try {
@@ -4137,9 +4309,19 @@ function draftEditor(job) {
       editingDrafts.set(job.id, base);
       fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't save the draft"), h("p", {}, err.message)));
       $("refresh-error").scrollIntoView({ block: "nearest" });
+      announce(`Couldn't save the draft: ${err.message}`);
+      return;
     }
+    // The verdict is the point of saving, so focus goes to it and it's said in a line, as confirming a line does (#577).
+    const saved = state.jobs.find((j) => j.id === job.id);
+    const verdict = $("drawer").querySelector(".verdict");
+    if (verdict) {
+      verdict.scrollIntoView({ block: "nearest" });
+      verdict.focus();
+    }
+    announce(`Saved. ${verdictSaid(saved)}`);
   };
-  const cancel = () => { editingDrafts.delete(job.id); forgetDraft(job.id, saves); redrawInPlace(job.id); };
+  const cancel = () => { clearTimeout(draftCheckTimer); editingDrafts.delete(job.id); forgetDraft(job.id, saves); redrawInPlace(job.id); };
   check();
   return h("div", { class: "stack" }, h("h3", {}, "Edit the draft"),
     h("p", { class: "muted" }, "In the form docs/documents.md describes. The fact check runs as you type. Saving keeps your edit whatever the verdict, rebuilds the documents and checks them again; the file from before is kept as resume.previous.md or cover-letter.previous.md."),
@@ -4159,8 +4341,13 @@ async function startPrep(job) {
     await act(job.id, { action: "interview_prep" });
     const block = $("drawer").querySelector("#prep-brief");
     if (block) block.scrollIntoView({ block: "start" });
+    // Said, with focus on the note that it's being written, and said again when it's done (#577).
+    const going = $("drawer").querySelector("#prep-brief .prep-going");
+    if (going) going.focus();
+    announce("Claude is writing the interview prep brief. It takes a few minutes, and this says when it's done.");
   } catch (err) {
     fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, "Couldn't write the interview prep"), h("p", {}, err.message)));
+    announce(`Couldn't write the interview prep: ${err.message}`);
   }
 }
 
@@ -4189,7 +4376,7 @@ function prepBlock(job) {
   const result = job.prep;
   const detail = (result && result.detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
   const run = !result ? null : result.state === "running"
-    ? h("div", { class: "callout" }, h("strong", {}, "Claude is writing your interview prep"),
+    ? h("div", { class: "callout prep-going", tabindex: "-1" }, h("strong", {}, "Claude is writing your interview prep"),
       h("p", {}, `This usually takes a few minutes, and you can close this panel meanwhile. A brief is kept only if it passes the assay.${job.prep_md ? " The one below stays unless the new one passes." : ""}`))
     : result.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Last interview prep failed, ${ago(result.at)}`), detail)
       : null;
@@ -4438,6 +4625,13 @@ async function openJob(id, list, advance = false) {
   $("drawer").scrollTop = 0;
   // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it.
   if (!wasOpen || !$("drawer").contains(document.activeElement)) $("drawer").focus();
+  // What just finished for this job, such as a brief written, takes focus from the panel itself, never from a control.
+  const then = focusOnOpen && focusOnOpen.id === id ? $("drawer").querySelector(focusOnOpen.selector) : null;
+  if (focusOnOpen && focusOnOpen.id === id) focusOnOpen = null;
+  if (then && document.activeElement === $("drawer")) {
+    then.scrollIntoView({ block: "start" });
+    then.focus();
+  }
   return true;
 }
 
@@ -4452,12 +4646,15 @@ const roundWhen = (at) => (at.includes("T")
 
 // A form's error shown beside the form, so the panel doesn't jump to the top to say what's wrong. `saves` are the
 // draft fields the form's boxes keep, dropped once it goes through, as act() has them.
+// Answers whether it went through.
 async function actHere(job, body, errorEl, saves = []) {
   errorEl.textContent = "";
   try {
     await act(job.id, body, saves);
+    return true;
   } catch (err) {
     errorEl.textContent = err.message;
+    return false;
   }
 }
 
@@ -4479,7 +4676,7 @@ function roundsBlock(job) {
     const editor = h("div", { class: "stack", hidden: !(field in (drafts.get(job.id) || {})) }, notes, h("div", { class: "row" },
       h("button", { class: "btn small primary", type: "button", onclick: () => tryAct(job.id, { action: "update_round", id: r.id, fields: { notes: notes.value }, was: draftBase(job.id, field, r.notes || "") }, "Couldn't save the notes", [field]) }, "Save notes"),
       h("button", { class: "btn small", type: "button", onclick: () => { forgetDraft(job.id, [field]); notes.value = r.notes || ""; editor.hidden = true; } }, "Cancel")));
-    return h("li", { class: "round", "data-round": r.id },
+    return h("li", { class: "round", "data-round": r.id, tabindex: "-1" },
       h("div", { class: "row" }, h("strong", {}, kinds[r.kind] || "Interview"), h("span", {}, roundWhen(r.at)),
         r.with_whom ? h("span", { class: "muted" }, `with ${r.with_whom}`) : null),
       r.notes ? h("p", { class: "round-notes" }, r.notes) : null,
@@ -4496,8 +4693,27 @@ function roundsBlock(job) {
   const roundError = h("p", { class: "error", role: "alert" });
   const boxes = { roundDay: day, roundTime: time, roundKind: kind, roundWho: who };
   const begun = keepForm(job.id, boxes);
-  const add = () => actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
-    roundError, Object.keys(boxes));
+  // A day box left empty, or holding a part of a date, gives no value: said in the box's own terms, with focus on it,
+  // rather than as the server's YYYY-MM-DD (#577). Once added, the new round is said and takes focus.
+  const add = async () => {
+    if (!day.value) {
+      roundError.textContent = "Pick the round's day first: the day box is empty or holds only part of a date. The time can stay empty.";
+      day.focus();
+      return;
+    }
+    const had = new Set((job.rounds || []).map((r) => r.id));
+    const added = await actHere(job, { action: "add_round", fields: { at: time.value ? `${day.value}T${time.value}` : day.value, kind: kind.value, with_whom: who.value } },
+      roundError, Object.keys(boxes));
+    if (!added) {
+      $("drawer").querySelector(".add-round input[type=date]")?.focus();
+      return;
+    }
+    const round = [...$("drawer").querySelectorAll("li.round[data-round]")].find((li) => !had.has(Number(li.dataset.round)));
+    if (!round) return;
+    round.scrollIntoView({ block: "nearest" });
+    round.focus();
+    announce(`Round added: ${[...round.querySelector(".row").children].map((el) => el.textContent.trim()).join(", ")}.`);
+  };
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
     h("details", { class: "add-round", open: begun }, h("summary", {}, "Add a round"),
@@ -4614,8 +4830,12 @@ function markSeen(id) {
 }
 
 // J and K step through the list, T tailors and P passes, as long as you aren't typing in a box.
+// Whether single letters are keys: on unless Settings › Dashboard › Single-letter keys is off (#581), as for a screen
+// reader, which moves around the page by letters. Ctrl+K, the arrows, Enter and Esc aren't letters, so they stay.
+const letterKeys = () => !state || state.letter_keys !== false;
+
 function drawerKeys(e) {
-  if (!openJobId || keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (!letterKeys() || !openJobId || keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
   const key = e.key.toLowerCase();
   const at = nav.indexOf(openJobId);
   if ((key === "j" || key === "k") && at >= 0) {
@@ -4647,7 +4867,7 @@ const keysForList = (e) => !openJobId || (PINNED.matches && !$("drawer").contain
 
 function listKeys(e) {
   const key = e.key.toLowerCase();
-  if ((key !== "j" && key !== "k") || !keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
+  if ((key !== "j" && key !== "k") || !letterKeys() || !keysForList(e) || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
   const view = document.querySelector(".view:not([hidden])");
   const selector = view && LIST_ITEMS[view.id.replace("view-", "")];
   if (!selector) return false;
@@ -4694,11 +4914,11 @@ function paletteEntries() {
     const button = $(id);
     if (button && !button.hidden && !button.disabled) entries.push({ kind: "Action", label: button.textContent.trim(), where, go: () => button.click() });
   }
-  entries.push({ kind: "Action", label: "Keys", where: "Or press ?", go: openKeys });
+  entries.push({ kind: "Action", label: "Keys", where: letterKeys() ? "Or press ?" : "Help, what each key does", go: openKeys });
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
   entries.push({ kind: "Section", label: DOC_TITLES.privacy, where: "Help, privacy: what Pyrite sends where",
     go: () => { window.location.hash = "#help/privacy"; } });
-  entries.push({ kind: "Action", label: "Search prospects", where: "Or press /", go: () => { showTab("radar"); $("radar-search").focus(); } });
+  entries.push({ kind: "Action", label: "Search prospects", where: letterKeys() ? "Or press /" : "Prospects, its search box", go: () => { showTab("radar"); $("radar-search").focus(); } });
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
     kind: "Job", label: `${job.company}: ${job.title}`, where: statusName(job.status), also: `${job.status} ${job.location || ""}`,
@@ -4776,6 +4996,7 @@ function pageBehind() {
 function closeDrawer() {
   const closed = openJobId;
   openJobId = null;
+  focusOnOpen = null;
   $("drawer").hidden = true;
   placeDrawer();
   markOpenJob();
@@ -5620,10 +5841,10 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape" && !$("status-pop").hidden) {
     toggleStatus(false);
     $("status").focus();
-  } else if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+  } else if (e.key === "?" && letterKeys() && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     e.preventDefault();
     openKeys();
-  } else if (e.key === "/" && !openJobId && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+  } else if (e.key === "/" && letterKeys() && !openJobId && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
     e.preventDefault();
     showTab("radar");
     $("radar-search").focus();
