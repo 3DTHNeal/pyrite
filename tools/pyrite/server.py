@@ -436,9 +436,14 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             orders.append({"rank": TODO_URGENT, "kind": "Possible reply", "job_id": job["id"], "text": name,
                            "detail": f"{looks}. {reply['detail']}" if looks else reply["detail"],
                            "reply_kind": reply.get("kind", ""), "mail_text": reply.get("excerpt", "")})
-        if job["status"] in ("interviewing", "offer") and job["follow_up_due"]:
+        # A next step a round set is the round's own item, from interviews.round_orders, which knows whether the round
+        # is still ahead or over (#535), so it isn't said again here.
+        stepped = job["follow_up_due"] and not job.get("round_step")
+        if job["status"] in ("interviewing", "offer") and stepped:
             orders.append({"rank": TODO_URGENT, "kind": "Act now", "job_id": job["id"], "text": name,
                            "detail": job["next_action"] or "Next step is due"})
+        elif job["possible_reply"]:
+            pass  # Mail that may be its reply is read first, not chased, nor called unheard (#536). Dismissed, they're back.
         elif waiting_on_gone(job):
             orders.append({"rank": TODO_FIX, "kind": "Posting down", "job_id": job["id"], "text": name,
                            "detail": _gone_text(job, ghost_days)})
@@ -446,7 +451,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
             quiet = f"No reply in {job['days_since_applied']} days."
             orders.append({"rank": TODO_LATER, "kind": "Gone quiet", "job_id": job["id"], "text": name, "own": quiet,
                            "detail": f"{quiet} Mark it ghosted, or try one last nudge."})
-        elif job["status"] in ("applied", "responded") and job["follow_up_due"]:
+        elif job["status"] in ("applied", "responded") and stepped:
             when = f"Applied {_days(job['days_since_applied'])} ago." if job["days_since_applied"] is not None else ""
             orders.append({"rank": TODO_DUE, "kind": "Follow up", "job_id": job["id"], "text": name,
                            "detail": f"{when} {job['next_action']}".strip()})
@@ -544,7 +549,9 @@ INBOX_CAUSES = {
     "Finish setup": "What this workspace still needs before Pyrite can do its work. Each opens the section that fixes it.",
     "Possible scam": "Mail or postings with a scam's signs. Don't reply, click or pay until you've checked each one.",
     "Possible reply": "Mail that may answer one of your applications. Open each to read it and log what it says.",
-    "Act now": "Interviews and offers with a next step that's due.",
+    "Act now": "Interviews today, and interviews and offers with a next step that's due.",
+    "Upcoming": "Interviews in the next week. Each opens the job's Documents, where its prep brief is.",
+    "How it went": "Interviews that are over. Note what was asked and how it went while you remember: the next prep brief for that employer reads it.",
     "Wrap up": "What's still open after the offer you took.",
     "Follow up": "Applications due a follow-up note.",
     "Send": "Drafts that passed the assay. Read each through, then send it.",
@@ -667,6 +674,17 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
              "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
 
 
+def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
+    """What an interview's to-do item says of its prep brief: read it, it's being written, or how to have one (#535)."""
+    if (preps.get(row["job_id"]) or {}).get("state") == "running":
+        return "Its interview prep brief is being written."
+    if row["app_folder"] and (ROOT / row["app_folder"] / prep.BRIEF).is_file():
+        return "Read its interview prep brief, on Documents."
+    if row["status"] in prep.PREPPABLE:
+        return "No prep brief yet: Interview prep, on Documents, has Claude write one."
+    return ""
+
+
 def _run_settings(cfg) -> dict[str, Any]:
     run = cfg["run"]
     return {
@@ -696,7 +714,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
     reached = store.outreach(conn)
     rework = gaps.rework(conn, jobs, ROOT)
     closing = _closing_notes(conn)
+    stepped = interviews.round_steps(conn)
     for job in jobs:
+        job["round_step"] = job["id"] in stepped
         _attach_runs(job, replies, refreshes, preps, tries, scams)
         _attach_history(job, history, limit)
         job["seen"] = job["id"] in seen
@@ -738,7 +758,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
         "ready_recheck": sum(bool(j["changed_since_check"]) for j in sendable),
         "ready_closed": sum(j["status"] == "ready" and bool(j["posting_closed_at"]) for j in jobs),
         "awaiting": sum(j["status"] == "applied" for j in jobs),
-        "follow_ups": sum(j["status"] in ("applied", "responded") and j["follow_up_due"] for j in jobs),
+        # As To do lists them under Follow up: a round's own step, and a job with mail that may be its reply, aren't.
+        "follow_ups": sum(j["status"] in ("applied", "responded") and j["follow_up_due"] and not j["round_step"]
+                          and not j["possible_reply"] for j in jobs),
         "applied": len(applied),
         "applied_week": len(this_week),
         "heard": len(heard),
@@ -811,7 +833,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE))
                     + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                               bool(cfg.get("dashboard", {}).get("reach_out", True)))
-                    + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn),
+                    + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
+                    + interviews.round_orders(conn, prep_line=lambda row: _prep_line(row, preps)),
                     key=lambda order: order["rank"])
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
     # check again isn't, and is counted apart.

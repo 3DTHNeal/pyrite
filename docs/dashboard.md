@@ -63,8 +63,8 @@ The colours mean the same thing everywhere, on the to-do list's tags, on cards a
 |---|---|---|
 | Brass | Something to act on | The main button, the view you're on, the count of things to do, a key number that needs you |
 | Red | It stops you or is urgent | **Blocked**, **Failed assay**, **Possible ghost**, a deadline within two days |
-| Orange | Worth acting on soon | **Follow up**, **Work search**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days` |
-| Teal | Information | **New listing**, **Reach out**, **Gaps to answer**, **Your pick**, a preferred city or industry, **Rare near you** |
+| Orange | Worth acting on soon | **Follow up**, **Upcoming**, **Work search**, **Possible reply**, **Rework**, **Reposted** once, a deadline within `decide_days` |
+| Teal | Information | **New listing**, **Reach out**, **How it went**, **Gaps to answer**, **Your pick**, a preferred city or industry, **Rare near you** |
 | Green | Good news | **Send**, **New**, a strong or good fit |
 | Grey | For reference | A deadline still weeks away, **May be a repost** |
 
@@ -81,19 +81,21 @@ Each runs in the background, shows its progress in the status line while the cry
 
 ## The to-do list
 
-**To do** lists what needs you, most urgent first, and each item opens its job. What can't wait leads: a possible scam or reply, an interview's or offer's next step, and anything closing within two days. Then come the drafts to send, the morning's main action, then the postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then what needs fixing or a decision, and last what can wait, in the order of the table below. The key numbers beside its name each have a tooltip: **ready to send** counts what To do lists under **Send**, drafts whose pass still covers them and whose posting is still up, and its tooltip says how many more to check again and how many more came down. The Pipeline board still has every job at its stage.
+**To do** lists what needs you, most urgent first, and each item opens its job. What can't wait leads: a possible scam or reply, an interview today or an interview's or offer's next step, and anything closing within two days. Then come the drafts to send, the morning's main action, then the postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then what needs fixing or a decision, and last what can wait, in the order of the table below. The key numbers beside its name each have a tooltip: **ready to send** counts what To do lists under **Send**, drafts whose pass still covers them and whose posting is still up, and its tooltip says how many more to check again and how many more came down. The Pipeline board still has every job at its stage.
 
 | Item | When it shows |
 |---|---|
 | **Possible scam** | A posting you haven't sent has a scam's tells, or mail about hiring has them ([Reply detection](mail.md)) |
-| **Possible reply** | Mail that looks like a reply to an application, marked as a likely rejection or response, with **Read its text** to see its start. Only your buttons change its status |
-| **Act now** | You're interviewing or have an offer, and the date on its **Next step** has come |
+| **Possible reply** | Mail that looks like a reply to an application, marked as a likely rejection or response, with **Read its text** to see its start. Only your buttons change its status. Until you log what it says or dismiss it, the job isn't also listed under **Follow up**, **Posting down**, **Gone quiet** or **Reach out**, since the mail may be the answer |
+| **Act now** | An interview round is today and hasn't started yet, with its time and where its prep brief is. Or you're interviewing or have an offer, and the date on a **Next step** of your own has come |
+| **Upcoming** | An interview round in the next 7 days, with its day and time, kind and who it's with. It opens the job's **Documents**, where its interview prep brief is, or where **Interview prep** writes one |
 | **Send** | A draft passed the assay as it is now and its posting is still up. Every one, in the order to send them: those closing within `decide_days` first, soonest first, then strong fits before good and stretch, then by Priority. The first is tagged **Send first**, the draft the field report names |
 | **Check again** | A ready draft's files, or the sources and rules it was checked against, changed after the assay passed it ([The assay](assay.md)) |
 | **Judge** | Prospects has postings a Claude run would judge, as one item counting them, and no run is going or waiting its turn. It opens Prospects, and **Run Claude now** beside it starts a run as the status line's button does, asking first, since it uses your Claude plan. Where Claude can't run yet, it says why after **Finish setup**, with no button. After a run that failed, such as one Claude Code wasn't signed in for, it says what stopped it, to fix before pressing the button again. The demo has no button either |
 | **Finish setup** | Something in your workspace is still the example's or blank, the same findings as `pyrite doctor`. Or the boards list postings and your search has never kept one, with why they're left out |
 | **Wrap up** | You took an offer, and applications are still in play or drafts haven't been sent. It opens the Offer page ([When an offer comes](applying.md#when-an-offer-comes)) |
 | **Follow up** | You applied or heard back, and the date on its **Next step** has come, 7 days after applying unless you changed it (`follow_up_days`) |
+| **How it went** | An interview round is over, today or in the last two days, and has no notes yet. It opens the job at the round, whose **How it went** keeps what was asked and how it went for the next prep brief |
 | **Work search** | This week's [work search](work-search.md) is short of your state's rule in its last two days, or last week ended short, in the first two days of the next |
 | **Closing soon** | A prospect or a job being tailored closes within `decide_days`: tailor it or pass ([Deadlines](applying.md#deadlines-and-what-to-check-before-applying)) |
 | **Blocked** | The draft failed the assay. It says when the daily run has stopped retrying it, or leaves it to you because its documents couldn't be built |

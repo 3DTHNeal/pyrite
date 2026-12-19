@@ -664,6 +664,19 @@ function groupNames(orders) {
   return names.length < 3 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names[2]}`;
 }
 
+// An item's job, on the panel's tab the item names, such as Documents for an interview's prep brief (#535). One for a
+// round that's over brings that round's How it went into view.
+async function openOrder(o, sluiceIds) {
+  if (o.drawer) drawerTab = o.drawer;
+  const opened = await openJob(o.job_id, sluiceIds, true);
+  if (!opened || !o.round_id || o.kind !== "How it went") return;
+  const round = $("drawer").querySelector(`[data-round="${Number(o.round_id)}"]`);
+  const button = round && [...round.querySelectorAll("button")].find((b) => b.textContent === "How it went");
+  if (!button) return;
+  round.scrollIntoView({ block: "center" });
+  button.focus();
+}
+
 function renderOrders() {
   renderBriefing();
   const kindClass = (kind) => `kind kind-${kind.toLowerCase().replace(/\s+/g, "-")}`;
@@ -682,7 +695,7 @@ function renderOrders() {
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
         title: o.tab ? `Opens the ${railLabel(o.tab)} tab` : null,
-        onclick: () => (o.job_id ? openJob(o.job_id, sluiceIds, true) : o.tab ? showTab(o.tab, true) : null) },
+        onclick: () => (o.job_id ? openOrder(o, sluiceIds) : o.tab ? showTab(o.tab, true) : null) },
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.

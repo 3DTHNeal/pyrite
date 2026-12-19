@@ -13,10 +13,11 @@ Nothing here sends anything. A calendar file is a download for your own calendar
 scheduled runs, nothing else.
 """
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .store import ACTIVE, TODO_FIX, get_job, get_meta, log_event, now, set_meta
+from .store import ACTIVE, TODO_DUE, TODO_FIX, TODO_URGENT, get_job, get_meta, log_event, now, set_meta
 
 KINDS = {"phone_screen": "Phone screen", "recruiter": "Recruiter call", "hiring_manager": "Hiring manager", "technical": "Technical",
          "take_home": "Take-home", "panel": "Panel", "onsite": "Onsite", "final": "Final round", "other": "Interview"}
@@ -31,6 +32,10 @@ ROUND_MINUTES = 60
 PAUSE_KEY = "paused_until"
 FOREVER = "until-started"
 RESUMED_KEY = "runs_resumed_at"
+# A round this many days ahead or fewer is on the to-do list, to prepare for. One that's over asks how it went for this
+# many days after, unless its notes are written.
+UPCOMING_DAYS = 7
+HOW_IT_WENT_DAYS = 2
 
 
 
@@ -214,6 +219,64 @@ def earlier_rounds_text(conn, job) -> str:
         return ""
     lines = [f"- {row['at'][:10]}, {label(row)} ({row['title']}): {' '.join(row['notes'].split())}" for row in rows]
     return "\n".join(lines)
+
+
+def _over(at: str, now: datetime) -> bool:
+    """Whether a round has happened, as the work search record counts it (#528): a day gone by, or a time today that has
+    come. A round today with no time is still ahead, since it may be any time today."""
+    day = date.fromisoformat(at[:10])
+    if day != now.date():
+        return day < now.date()
+    return "T" in at and datetime.fromisoformat(at) <= now
+
+
+def _day_words(day: date, today: date) -> str:
+    """ "Today", "Tomorrow", "Yesterday", or the day as "Thu Dec 23". """
+    named = {0: "Today", 1: "Tomorrow", -1: "Yesterday"}.get((day - today).days)
+    return named or f"{day:%a %b} {day.day}"
+
+
+def round_orders(conn, now: datetime | None = None, prep_line: Callable[[Any], str] | None = None) -> list[dict[str, Any]]:
+    """To-do items for the rounds on jobs still going (#535). A round in the next UPCOMING_DAYS days is Upcoming, to
+    prepare for; one still ahead today is Act now; one that's over asks How it went, for HOW_IT_WENT_DAYS days, until
+    its notes are written, since the next prep brief for that employer reads them. Each opens the job on its Documents
+    tab, where the prep brief is, and `prep_line(job)` says what's there for it."""
+    now = now or datetime.now()
+    today = now.date()
+    first, last = today - timedelta(days=HOW_IT_WENT_DAYS), today + timedelta(days=UPCOMING_DAYS)
+    statuses = ", ".join("?" * len(ACTIVE))
+    rows = conn.execute(
+        f"""SELECT r.*, j.company, j.title, j.status, j.app_folder FROM rounds AS r JOIN jobs AS j ON j.id = r.job_id
+            WHERE j.status IN ({statuses}) AND substr(r.at, 1, 10) BETWEEN ? AND ? ORDER BY r.at, r.id""",
+        (*ACTIVE, first.isoformat(), last.isoformat())).fetchall()
+    found = []
+    for row in rows:
+        day = date.fromisoformat(row["at"][:10])
+        when = _day_words(day, today) + (f", {_clock(row['at'])}" if "T" in row["at"] else "")
+        if _over(row["at"], now):
+            if row["notes"]:
+                continue
+            found.append({"rank": TODO_DUE, "kind": "How it went", "job_id": row["job_id"], "round_id": row["id"], "drawer": "overview",
+                          "text": f"{row['company']}: {label(row)}",
+                          "own": f"{when}, over.",
+                          "detail": f"{when}, over. Note what was asked and how it went with How it went under Interviews, "
+                                    "while you remember: the next prep brief for this employer reads it."})
+            continue
+        line = prep_line(row) if prep_line else ""
+        found.append({"rank": TODO_URGENT if day == today else TODO_DUE, "kind": "Act now" if day == today else "Upcoming",
+                      "job_id": row["job_id"], "round_id": row["id"], "drawer": "documents",
+                      "text": f"{row['company']}: {label(row, clock=False)}", "detail": f"{when}. {line}".strip()})
+    return found
+
+
+def round_steps(conn) -> set[int]:
+    """The jobs whose next step is one a round set, which round_orders covers, so the next step's own Act now or Follow
+    up would only say it again, or call a round that's over due."""
+    steps: dict[int, set[str]] = {}
+    for row in conn.execute("SELECT * FROM rounds"):
+        steps.setdefault(row["job_id"], set()).add(label(row))
+    return {row["id"] for row in conn.execute("SELECT id, next_action FROM jobs WHERE next_action != ''")
+            if row["next_action"] in steps.get(row["id"], set())}
 
 
 # ---- People ----
