@@ -4170,18 +4170,24 @@ function draftEditor(job) {
         : h("p", { class: "profile-ok" }, "Passes the fact check as it stands. Saving builds it and checks the page count too."),
       found.warnings.length ? h("div", { class: "callout" }, h("strong", {}, "Worth a look"), h("ul", {}, found.warnings.map((w) => h("li", {}, w)))) : null);
   }
+  // A check that answers once this editor has left the page, saved, cancelled or drawn again, says nothing: what's said
+  // then is the save's verdict, or the new editor's own check.
+  const here = () => Object.values(boxes).some((box) => box.isConnected);
   async function check() {
     try {
       const found = await api(`/api/job/${job.id}/draft-check`, edits());
+      if (!here()) return;
       Object.entries(found).forEach(([kind, result]) => { if (verdicts[kind]) show(kind, result); });
       announceChange(`draft-${job.id}`, draftCheckSaid(found));
     } catch (err) {
+      if (!here()) return;
       Object.values(verdicts).forEach((el) => fill(el, h("div", { class: "callout bad" }, h("strong", {}, "Couldn't check the edit"), h("p", {}, err.message))));
       announceChange(`draft-${job.id}`, `Couldn't check the edit: ${err.message}`);
     }
   }
   const saves = Object.keys(boxes).map((kind) => `${kind}Edit`);
   const save = async () => {
+    clearTimeout(draftCheckTimer);
     const base = editingDrafts.get(job.id) || {};
     editingDrafts.delete(job.id);
     try {
@@ -4202,7 +4208,7 @@ function draftEditor(job) {
     }
     announce(`Saved. ${verdictSaid(saved)}`);
   };
-  const cancel = () => { editingDrafts.delete(job.id); forgetDraft(job.id, saves); redrawInPlace(job.id); };
+  const cancel = () => { clearTimeout(draftCheckTimer); editingDrafts.delete(job.id); forgetDraft(job.id, saves); redrawInPlace(job.id); };
   check();
   return h("div", { class: "stack" }, h("h3", {}, "Edit the draft"),
     h("p", { class: "muted" }, "In the form docs/documents.md describes. The fact check runs as you type. Saving keeps your edit whatever the verdict, rebuilds the documents and checks them again; the file from before is kept as resume.previous.md or cover-letter.previous.md."),

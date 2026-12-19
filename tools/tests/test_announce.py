@@ -164,8 +164,9 @@ class SaveAndCheck(InTheBrowser):
                 box.type(f"\n{line}")
             page.click("#drawer button:text-is('Save and check')")
             page.wait_for_function("() => document.activeElement && document.activeElement.classList.contains('verdict')", timeout=15000)
-            page.wait_for_function("() => document.getElementById('said').textContent.startsWith('Saved')")
-            return self.focused(page), self.said(page)
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Saved.')")
+            # From the save on: a check the editor asked for just before may be said with it, ahead of it.
+            return self.focused(page), "Saved." + self.said(page).partition("Saved.")[2]
         return self.browse(look, f"#job-{job}")
 
     def test_a_blocked_save_focuses_the_block_and_says_what_blocked_it(self):
