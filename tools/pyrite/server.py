@@ -73,6 +73,7 @@ from . import (
     spend,
     steps,
     store,
+    stretch,
     tasks,
     tracking,
     unenforced,
@@ -1141,6 +1142,10 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # Why it ranks here, as the page's own list has it (#548, #554): Score against Fit, and for a draft that can go,
     # what put it at its place in the order To do's Send items keep.
     job["fit_gap"] = fit_disagreement(job, cfg["run"])
+    # For a stretch, what it's missing and the fact bank's own lines to lead with, held to the fact bank as it is now;
+    # and in the Score's reasons, which keywords you listed the fact bank doesn't hold (#579). Neither number changes.
+    job["stretch_advice"] = stretch.advice(job, get_job(conn, job_id)["fit_advice"], cfg)
+    job["score_reasons"] = stretch.marked_reasons(job["score_reasons"], stretch.unheld_keywords(job, cfg))
     job["send_why"] = ""
     if job["status"] == "ready" and not job["posting_closed_at"] and not job["refreshing"] and not job["changed_since_check"]:
         running = {i for i, run in refresh.states(conn).items() if run and run.get("state") == "running"}

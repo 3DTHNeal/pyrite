@@ -3472,6 +3472,26 @@ function rankBlock(job) {
     h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${PRIORITY_MEANS}`));
 }
 
+// What a stretch is missing and what you could honestly say about it, from the judging run (#579). The quoted lines are
+// the fact bank's own, found there word for word when the page asked; Claude's own sentences passed the fact checks a
+// prep brief passes, and one that didn't isn't shown. Once it's sent, the gap and the lines are what to prepare for the
+// interview, so they stay, and only whether it's worth the try goes.
+function stretchBlock(job) {
+  const advice = job.stretch_advice;
+  if (!advice) return null;
+  const quote = (line) => `“${line}”`;
+  return h("div", { class: "stretch-advice" }, h("h3", {}, "What this stretch is missing"),
+    advice.gap ? h("p", {}, advice.gap) : null,
+    advice.unsupported.length ? h("p", {}, h("strong", {}, "Your fact bank lists it as unsupported"),
+      `: ${advice.unsupported.map(quote).join(", ")}. Don't claim it; say plainly you haven't done it.`) : null,
+    advice.lead_with.length ? h("div", {}, h("p", {}, h("strong", {}, "Lines of your fact bank to lead with"), ", word for word:"),
+      h("ul", {}, advice.lead_with.map((line) => h("li", {}, quote(line))))) : null,
+    advice.worth && NOT_SENT.includes(job.status) ? h("p", {}, h("strong", {}, "Worth the try?"), ` ${advice.worth}`) : null,
+    h("p", { class: "muted" }, "From Claude's judging run. The quoted lines are in your fact bank as written, and anything "
+      + "Claude wrote here passed the same fact checks as a prep brief." + (advice.held_back
+      ? " Some of what Claude wrote about the gap didn't pass them, so it isn't shown." : "")));
+}
+
 function beforeSendBlock(job) {
   if (job.status !== "ready") return null;
   const items = ["Read it through: you'll be asked about every line.", ...state.before_send];
@@ -4283,6 +4303,7 @@ async function openJob(id, list, advance = false) {
       beforeSendBlock(job),
       offerTermsBlock(job),
       h("dl", { class: "facts" }, facts.flatMap(([key, value]) => [h("dt", {}, key), h("dd", {}, value)])),
+      stretchBlock(job),
       rankBlock(job),
       h("div", {}, h("h3", {}, "Next step"), h("div", { class: "stack" }, nextText,
         h("div", { class: "row" }, nextDate, h("button", { class: "btn", type: "button",

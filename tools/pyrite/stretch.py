@@ -1,0 +1,142 @@
+"""What a stretch is missing, and what you could honestly say about it (#579).
+
+Most good targets of someone changing careers are stretches, and "worth one try" doesn't say whether to spend the try or
+what to say. So the judging run Pyrite already makes says, for a stretch, what the posting asks for that the fact bank
+doesn't hold, the lines under "Unsupported" that touches, up to three fact-bank lines closest to the gap and whether it's
+worth the try. No extra Claude call.
+
+None of it is shown on trust, and it's held to the fact bank as it is when the page asks, not when Claude judged: a
+quoted line must be a whole line of facts.md as written, outside "Do not use", "Unsupported", the contact details and
+"Confirmed lines", which are no source. An Unsupported line must be one. Claude's own sentences, the gap and whether
+it's worth it, pass the checks a prep brief passes (checks.check_brief): no claim the record doesn't hold unless it
+denies it, no number from neither the record nor the posting, no name under "Do not use", no link. One that fails isn't
+shown, and the page says something was held back.
+
+It also marks a keyword you listed under [scoring] that the fact bank doesn't hold, as "manage a team (not in your fact
+bank)", in Why it ranks here. Score is what you asked for, so its arithmetic doesn't change: this only shows which of its
+points your record doesn't back.
+"""
+import json
+import re
+from typing import Any
+
+from assay.factbank import claimable, uncommented, unsupported_claims, without_contact
+
+from . import checks
+from . import confirmed as confirmations
+from . import score as scoring
+from .store import ROOT, shorten
+
+FIELDS = ("gap", "unsupported", "lead_with", "worth")
+# A sentence or two each. Longer is a runaway reply, cut to fit.
+TEXT_LIMIT = 400
+# The lines it quotes from the fact bank, and the Unsupported lines it names.
+MOST_LINES = 3
+UNSAFE_TEXT = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
+BULLET = re.compile(r"^\s*[-*+•]\s+")
+BOLD = re.compile(r"\*\*(.+?)\*\*")
+NOT_HELD = "not in your fact bank"
+
+
+def _text(value: Any) -> str:
+    return shorten(UNSAFE_TEXT.sub(" ", value).strip(), TEXT_LIMIT) if isinstance(value, str) else ""
+
+
+def _lines(value: Any) -> list[str]:
+    lines = [_text(item) for item in value] if isinstance(value, list) else []
+    return list(dict.fromkeys(line for line in lines if line))[:MOST_LINES * 2]
+
+
+def from_reply(data: dict[str, Any]) -> dict[str, Any] | None:
+    """The advice in a judging run's verdict, as kept with the job: text as text, lists as lists of text, each cut to
+    size. None when it holds nothing. It's checked when it's shown, against the fact bank as it is then."""
+    advice = {"gap": _text(data.get("gap")), "unsupported": _lines(data.get("unsupported")),
+              "lead_with": _lines(data.get("lead_with")), "worth": _text(data.get("worth"))}
+    return advice if any(advice.values()) else None
+
+
+def _key(line: str) -> str:
+    """A fact line as it's matched: no bullet, bold or trailing full stop, spacing made single. Otherwise as written."""
+    return " ".join(BOLD.sub(r"\1", BULLET.sub("", line)).split()).rstrip(".").strip()
+
+
+def _shown(line: str) -> str:
+    return " ".join(BOLD.sub(r"\1", BULLET.sub("", line)).split())
+
+
+def material(facts: str) -> dict[str, str]:
+    """The fact bank's own lines a stretch may quote, by their key: each line it holds as true, without its id."""
+    held = claimable(without_contact(confirmations.without(facts)))
+    lines = (row for row in held.splitlines() if row.strip() and not row.lstrip().startswith("#"))
+    return {_key(row): _shown(row) for row in lines if _key(row)}
+
+
+def _facts() -> str:
+    try:
+        return (ROOT / checks.FACTS_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def advice(job: dict[str, Any], raw: str | None, cfg: dict[str, Any]) -> dict[str, Any] | None:
+    """What's shown of a stretch's advice, held to the fact bank as it is now; None when there's none to show.
+
+    `raw` is the job's kept advice, as from_reply() made it. `held_back` says that Claude wrote something about the gap
+    that didn't pass the fact checks, so it isn't shown."""
+    if job.get("fit") != "stretch" or not raw:
+        return None
+    try:
+        kept = json.loads(raw)
+    except ValueError:
+        return None
+    kept = from_reply(kept) if isinstance(kept, dict) else None
+    if not kept:
+        return None
+    facts = _facts()
+    lines = material(facts)
+    quotes = list(dict.fromkeys(lines[_key(line)] for line in kept["lead_with"] if _key(line) in lines))[:MOST_LINES]
+    listed = {_key(line): line for line in unsupported_claims(facts)}
+    unsupported = list(dict.fromkeys(listed[_key(line)] for line in kept["unsupported"] if _key(line) in listed))[:MOST_LINES]
+    sources = checks._read_sources(cfg)
+    said = {}
+    for name in ("gap", "worth"):
+        text = kept[name]
+        errors = checks.check_brief(text, cfg, sources, job.get("company") or "", job.get("title") or "",
+                                    job.get("description") or "")[0] if text else []
+        said[name] = "" if errors else text
+    held_back = any(kept[name] and not said[name] for name in ("gap", "worth"))
+    shown = {**said, "unsupported": unsupported, "lead_with": quotes}
+    if not any(shown.values()):
+        return None
+    return {**shown, "held_back": held_back}
+
+
+def unheld_keywords(job: dict[str, Any], cfg: dict[str, Any]) -> set[str]:
+    """The posting's words, as the Score's reason shows them, for each keyword you listed that it matches and the fact
+    bank doesn't hold anywhere it holds things as true. A keyword whose pattern won't compile matches nothing."""
+    body = f"{job.get('title') or ''}\n{job.get('description') or ''}"
+    held = claimable(without_contact(confirmations.without(uncommented(_facts()))))
+    words = set()
+    for pattern, _ in cfg.get("scoring", {}).get("keywords", []):
+        try:
+            found = re.search(pattern, body, re.I)
+            if found and not re.search(pattern, held, re.I):
+                words.add(scoring._matched_words(found))
+        except re.error:
+            continue
+    return words
+
+
+def marked_reasons(reasons: list[str], unheld: set[str]) -> list[str]:
+    """The Score's reasons with each listed keyword the fact bank doesn't hold marked so, and nothing else changed."""
+    if not unheld:
+        return reasons
+    lead = f"{scoring.KEYWORDS_SAID} "
+    out = []
+    for reason in reasons:
+        if isinstance(reason, str) and reason.startswith(lead) and ": " in reason:
+            points, _, words = reason.partition(": ")
+            reason = points + ": " + ", ".join(f"{word} ({NOT_HELD})" if word in unheld else word for word in words.split(", "))
+        out.append(reason)
+    return out
+

@@ -48,6 +48,17 @@ JOBS = [
     ("Sirius Cybernetics", "Staff Robotics Engineer", "Remote - US", "good",
      "Robot fleet software, a close match on test automation.", "applied", 40),
 ]
+# What the judging run said of a stretch's gap, and the example's own fact-bank lines to lead with, word for word
+# (stretch.py), as a stretch's verdict carries it.
+FIT_ADVICE: dict[str, dict[str, Any]] = {
+    "Tyrell Systems": {
+        "gap": "The record has no director-level work, such as leading managers or a whole software group, which this role is built around.",
+        "unsupported": [],
+        "lead_with": ["Managed a team of 7 firmware and test engineers (as manager, not as principal)",
+                      "Hired 4 engineers; 2 promoted", "Software lead on 3 robot launches"],
+        "worth": "Worth one try: the team you built is real, and the interview will turn on how you'd grow it.",
+    },
+}
 # Pay ranges, as boards write them, for the postings that give one. A job elsewhere with one shows Moving for it.
 COMP = {"Vandelay Motion": "$165,000 - $215,000 a year, plus equity", "Wonka Industries": "$150,000 - $172,000 a year"}
 # A next step of your own, as (what, days from today), for the jobs past applying, so each stage has a date to go by.
@@ -185,6 +196,8 @@ def _add_job(conn, cfg, row, index) -> int:
          json.dumps(verdict.reasons), verdict.track, found, fit, why, folder, json.dumps(files), COMP.get(company, "")),
     )
     job_id = cursor.lastrowid
+    if company in FIT_ADVICE:
+        conn.execute("UPDATE jobs SET fit_advice = ? WHERE id = ?", (json.dumps(FIT_ADVICE[company]), job_id))
     log_event(conn, job_id, "found", f"score {verdict.score}")
     # A posting that keeps coming back, to show the ghost-job warning. The rest are as dated.
     reposts, first_posted = (3, _stamp(140)) if company == GHOST else (0, found)
