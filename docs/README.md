@@ -20,6 +20,7 @@ How to set Pyrite up and use it day to day, and how each part of it works inside
 | [Applying and after](applying.md) | Deadlines, researching how an employer works, filling a Workday form, what **I applied** does, reaching out, postings that come down, interview prep, and offers |
 | [Work search for unemployment benefits](work-search.md) | The Work search tab: your state's weekly rule and looking it up with Claude, what counts by itself, logging the rest, short weeks on the to-do list, and saving the record as a spreadsheet |
 | [The AI usage review](ai-usage.md) | An evidence-based review of how you use AI: what it reads and never copies, its settings, how it's checked, why you can't edit it, hiding a line, and the jobs its fact lines are used for |
+| [Checking an agent's drafts](agents.md) | `pyrite mcp`: the assay as an MCP server an agent such as Claude Code calls while it drafts, its four tools, and what it never does |
 | [Your profile and facts](profile.md) | The Profile tab's sections, from your name and work history to the roles, places and companies you search for, **Rescore now**, History and **Put back**, the gaps your drafts keep raising, editing your facts as text, and the code a loosening change asks for |
 
 ## Running by itself
