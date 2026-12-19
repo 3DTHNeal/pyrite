@@ -4641,7 +4641,8 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
             continue
         on_headline = row.startswith("= ")
         allowed = known | headline if on_headline else set(known)
-        if role and (on_headline or kind in ("letter", "answer")):
+        whole_job = role is not None and (on_headline or kind in ("letter", "answer"))
+        if role is not None and whole_job:
             allowed.add(role)
         words = _Words(row)
         sentences: _Sentences | None = None
@@ -4650,6 +4651,9 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
         cursor = 0
         bounds: list[int] | None = None
         for phrase, key, before, start, end, several, sure in _claims(words, own, functools.partial(_held, known=allowed)):
+            whole = _whole_title_end(words.text, target, start, end) if whole_job else None
+            if whole is not None and _Clauses(words.text).applying(start, whole):
+                continue  # The job's own title in parts, written whole as the role applied for (#530).
             # "Firmware Director (Acting)" is "Acting Firmware Director" (#381), and needs no more than the record's
             # "Firmware Director" to understate it. "Principal Firmware Engineer, Senior" is "Senior Principal Firmware
             # Engineer", and "Lead, Firmware" is "Firmware Lead", "Lead Firmware" or "Lead of Firmware": raised, it's
@@ -5370,6 +5374,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
     # licences, it may instead belong to a line the record lists under one, as a licence held (#459).
     held = _held_roles(reference)
     roles = _record_roles(reference)
+    every = {key for keys in roles.values() for key in keys}
     dates = _record_dates(reference)
     employed = _employer_dates(reference)
     licences = _licences(reference)
@@ -5397,13 +5402,14 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
         if line.startswith(("@", "### ", "#### ")):
             continue
         quoted = line[:160]
-        paired = _mispaired(line, roles, target, own)
+        read, aim = _one_piece(line, target, every)
+        paired = _mispaired(read, roles, aim, own)
         if paired:
             (errors if paired[2] else notes).append(
                 f"{_DIFFER if paired[2] else _MAY_DIFFER}: {quoted!r} names {paired[0]!r} at {paired[1]!r}, which your "
                 f"record doesn't hold.{'' if paired[2] else _CHECK_PAIRING}")
             continue
-        elsewhere = _held_elsewhere(line, roles, company, target, sources or reference, own)
+        elsewhere = _held_elsewhere(read, roles, company, aim, sources or reference, own)
         if elsewhere:
             (errors if elsewhere[3] else notes).append(
                 f"{_DIFFER if elsewhere[3] else _MAY_DIFFER}: {quoted!r} names {elsewhere[0]!r} at {elsewhere[1]!r}, "
@@ -5411,7 +5417,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                 + (" Name a title only where your record holds it, and the job's own only as the role you're applying "
                    "for." if elsewhere[3] else _CHECK_PAIRING))
             continue
-        held_at = _job_title_held_at(line, roles, target, company, sources or reference)
+        held_at = _job_title_held_at(read, roles, aim, company, sources or reference)
         if held_at:
             phrase, name, what = held_at
             errors.append(f"{_DIFFER}: {quoted!r} names {phrase!r} at {name!r}, "
@@ -5419,7 +5425,7 @@ def role_errors(text: str, reference: str, company: str = "", target: str = "", 
                              f"which isn't an employer on your record{', but the company you are applying to' if what == 'applied' else ''}. "
                              "Name a title only where your record holds it, and the job's own only as the role you're applying for."))
             continue
-        aimed = _job_title_held(line, roles, target, own)
+        aimed = _job_title_held(read, roles, aim, own)
         if aimed and aimed[1]:
             errors.append(f"{_DIFFER}: {quoted!r} reads as holding {aimed[0]!r}, the job's own title, which your record "
                           f"doesn't hold. Name it only as the role you're applying for, as in \"applying for the {aimed[0]} "
@@ -6249,6 +6255,57 @@ OF_YOURS = re.compile(r"\s+of\s+yours\b", re.I)
 # Words that say you'd go back to the company applied to, so a title after it may be one you held there (#418).
 REJOINING = re.compile(r"\b(?:rejoin\w*|return(?:s|ed|ing)?\s+to|(?:come|coming|go|going|get|getting)\s+back|back\s+to|"
                        r"again)\b", re.I)
+
+
+# What stands between the parts of a job's own title written in parts: a comma, a slash, a dash, a colon or brackets.
+_PARTS_BETWEEN = r"[\s,/()\[\]\-‐‑–—:|]+"
+_IN_PARTS = re.compile(r"[,/()\[\]|:]|\s[-–—]\s")
+
+
+@functools.lru_cache(maxsize=64)
+def _in_parts(target: str) -> re.Pattern[str] | None:
+    """The job's own title, where it's a title and a field, team or place after a comma, a slash, a dash or in brackets,
+    as "Principal Engineer, AI Developer Tools" or "Nurse Manager (Surgical Division)", as a pattern for the whole of it
+    as a line read by _title_line writes it; None for a title in one piece, or one whose second part names a role or a
+    rank of its own. A line's titles end at a comma or a bracket, so the words before one were read on their own, as a
+    title no one holds, wherever a letter named the job (#530). Written whole, it's the job's, and is read as the job's
+    title in one piece is; its first part alone is read as before."""
+    if not _IN_PARTS.search(target):
+        return None
+    first, rest = (_title_line(part) for part in _IN_PARTS.split(target, maxsplit=1))
+    # Only a title and a field after it: where the rest names a role or a rank of its own, as "Firmware Engineer, Team
+    # Lead" or "Firmware Engineer, Senior", cutting it off would hide what it claims, so the line is read as before.
+    if not _spans(_Words(first)) or _spans(_Words(rest)) or any(
+            _title_word(word) in RANKS or _title_word(word) in RAISING for word in rest.split()):
+        return None
+    words = [word for word in re.split(_PARTS_BETWEEN, _title_line(target)) if word]
+    closed = r"(?:\s*[)\]])?" if re.search(r"[(\[]", target) else ""  # "(AI Developer Tools)", its bracket and all
+    return re.compile(r"(?<!\w)" + _PARTS_BETWEEN.join(_written_word(word) for word in words) + rf"(?!\w){closed}", re.I)
+
+
+def _one_piece(line: str, target: str, every: set[tuple[str, ...]]) -> tuple[str, str]:
+    """A line and the job's own title as the role checks read them: where the line writes the job's title in parts
+    whole, each time it does is cut to its first part, and so is the title, so "I hold the Principal Engineer, AI
+    Developer Tools title today" is read as a title in one piece would be, "I hold the Principal Engineer title today",
+    and is caught as that is. A line that doesn't write it whole, and a title in one piece, are read as they are (#530).
+    So is one whose first part the record holds (`every`, its titles), as "Firmware Engineer" of "Firmware Engineer,
+    Motion Control" for someone who held Senior Firmware Engineer: cut, it would read as a title they held."""
+    pattern = _in_parts(target) if target.strip() else None
+    if pattern is None or not pattern.search(line):
+        return line, target
+    first = _IN_PARTS.split(target, maxsplit=1)[0].strip()
+    if _held(_title_key(_title_line(first).split()), every):
+        return line, target
+    return pattern.sub(lambda whole: _IN_PARTS.split(whole.group(0), maxsplit=1)[0].rstrip(), line), first
+
+
+def _whole_title_end(text: str, target: str, start: int, end: int) -> int | None:
+    """Where the job's own title in parts ends, when text[start:end], a title in a line read by _title_line, is part of
+    it written whole; None otherwise, and always for a title in one piece (#530)."""
+    pattern = _in_parts(target) if target.strip() else None
+    if pattern is None:
+        return None
+    return next((whole.end() for whole in pattern.finditer(text) if whole.start() <= start and end <= whole.end()), None)
 
 
 def _job_title_held(line: str, roles: dict[str, list[tuple[str, ...]]], target: str,

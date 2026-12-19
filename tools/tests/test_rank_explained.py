@@ -10,6 +10,7 @@ import support  # noqa: F401  Points Pyrite at a throwaway workspace before it l
 from support import CFG, Base
 
 from pyrite import pipeline, server, store
+from pyrite import score as scoring
 
 
 def draft(name, fit, rank, score=None, soon=False, days=None, reasons=(), seen="2026-12-01"):
@@ -46,14 +47,24 @@ class SendReasons(unittest.TestCase):
          draft("Kestrel", "strong", 75, 75, reasons=["Posted 40 days ago -10", "Rare near you, 1 in 90 days +10"]),
          ["a priority of 80 to its 75", "This one's Score is lower, 70 to 75", "Preferred city Sunnydale +10",
           "Posted 40 days ago -10 at Kestrel"],
-         ["its priority is 80 to this one's 75", "Its Score is lower, 70 to 75", "Preferred city Sunnydale +10",
-          "Posted 40 days ago -10 here"],
-         ["Reposted", "Rare near you"]),
+         # #561: "Its Score" read as this job's. The behind job names the one ahead instead.
+         ["its priority is 80 to this one's 75", "Brightwater has the lower Score, 70 to this one's 75, but Preferred city "
+          "Sunnydale +10 and Posted 40 days ago -10 here put it ahead."],
+         ["Reposted", "Rare near you", "Its Score"]),
+        ("one point decides it", draft("Quill Robotics", "strong", 80, 70, reasons=["Preferred industry Robotics +10"]),
+         draft("Halcyon", "strong", 75, 75),
+         ["This one's Score is lower, 70 to 75, and what decides it is Preferred industry Robotics +10 here."],
+         ["After Quill Robotics: both strong fits, and its priority is 80 to this one's 75. Quill Robotics has the lower "
+          "Score, 70 to this one's 75, but Preferred industry Robotics +10 puts it ahead."], ["Its Score"]),
+        ("no points of its own to name", draft("Quill", "strong", 80, 70, reasons=["Posted 1 day ago +8"]),
+         draft("Halcyon", "strong", 75, 75, reasons=["Posted 1 day ago +8"]),
+         ["its priority points decide it"], ["Quill has the lower Score, 70 to this one's 75, but its priority points put it ahead."],
+         ["Its Score"]),
         # Points both drafts have decide nothing between them, so only the ones they don't share are named.
         ("shared points left out", draft("Quill", "strong", 88, 70, reasons=["Preferred industry Robotics +10", "Posted 1 day ago +8"]),
          draft("Halcyon", "strong", 85, 75, reasons=["Preferred industry Robotics +10", "Posted 40 days ago -10"]),
          ["what decides it is Posted 1 day ago +8 here and Posted 40 days ago -10 at Halcyon"],
-         ["what decides it is Posted 1 day ago +8 at Quill and Posted 40 days ago -10 here"], ["Preferred industry"]),
+         ["but Posted 1 day ago +8 and Posted 40 days ago -10 here put it ahead"], ["Preferred industry"]),
         ("same priority, higher score", draft("Kestrel", "good", 80, 78), draft("Brightwater", "good", 80, 72),
          ["same fit and priority", "a higher Score, 78 to 72"], ["same fit and priority", "a higher Score, 78 to 72"], []),
         ("a tie down to the row", draft("Older", "good", 70, seen="2026-12-01"), dict(draft("Newer", "good", 70, seen="2026-12-01"), id=99_999),
@@ -189,6 +200,21 @@ class OnThePage(Base):
         block = block[:block.index("\n}\n")]
         for said in ("Why it ranks here", "job.fit_gap", "job.send_why", "job.score_reasons", "job.freshness_reasons"):
             self.assertTrue(said in block, said)
+
+    def test_keyword_points_say_the_posting_asks_for_what_you_listed(self):
+        # #561: "skills +33: ..., manage a team" read as skills on your record. They're the posting's words that match
+        # the keywords you listed in search.toml, which is what Score measures.
+        verdict = scoring.evaluate("Principal Firmware Engineer", "Madison, WI", "", "Embedded firmware in C++.", CFG)
+        said = next(reason for reason in verdict.reasons if "embedded" in reason)
+        self.assertRegex(said, r"^asks for what you listed \+\d+: ")
+        self.assertNotIn("skills", " ".join(verdict.reasons))
+        # A reason stored in the old words, on a job a rescore leaves alone, reads in the new ones.
+        job = self.add(source_id="old", status="shortlisted", score_reasons='["local +15", "skills +33: embedded, manage a team"]')
+        self.assertEqual(store.job_dict(store.get_job(self.conn, job))["score_reasons"], ["local +15", "asks for what you listed +33: embedded, manage a team"])
+        self.assertEqual(next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)["score_reasons"][1],
+                         "asks for what you listed +33: embedded, manage a team")
+        # And postings scored in the old words are scored again by the next sweep.
+        self.assertGreater(scoring.VERSION, 7)
 
     def test_a_ready_card_names_its_priority_when_it_isnt_the_score(self):
         app = (server.STATIC / "app.js").read_text(encoding="utf-8")

@@ -3,10 +3,10 @@
 // letter and the assay passes them. So the page answers what this stage asks of you: what Claude writes next and in
 // what order, which drafts failed the fact check and why, and whether any posting closes before its turn comes.
 //
-// The order is the run's own: the server sends each job's place in the line pipeline.tailor_line() makes, your picks, then
-// any closing within decide_days, then strong fits before good, then by priority, or why it has none, such as a stretch
-// fit you haven't picked. A run writes the first tailor_per_day of that line, so the page lays it out a run at a
-// time. A run stopping at its time limit is the one thing it can't foresee, and it says so.
+// The order is the run's own: the server sends each job's place in the line pipeline.tailor_line() makes, your picks,
+// then postings you added, then any closing within decide_days, then strong fits before good, then by priority, or why
+// it has none, such as a stretch fit you haven't picked. A run writes the first tailor_per_day of that line, so the
+// page lays it out a run at a time. A run stopping at its time limit is the one thing it can't foresee, and it says so.
 
 // The daily run's schedule comes from the Settings tab's own endpoint and is kept a while, since it changes only when
 // you change it, and asking Task Scheduler takes a few seconds.
@@ -180,6 +180,7 @@ const tailoringRefreshing = (job) => Boolean(job.refresh && job.refresh.state ==
 function tailoringPills(job, risk) {
   const pills = [risk, deadlinePill(job)];
   if (job.priority) pills.push(pill("info", "Your pick", "You asked for this one first, so it goes ahead of every job you didn't pick"));
+  else pills.push(addedPill(job));
   if (job.fit) pills.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, 300)));
   pills.push(dealbreakerPill(job));
   if (job.status === "needs_fix") pills.push(pill("bad", "Failed assay", "The fact check blocked its draft. Failed the fact check says why."));
@@ -225,7 +226,7 @@ function tailoringHeldNote() {
 function tailoringLineSection(line, settings, next, risky) {
   const decide = settings && settings.decideDays !== null ? `within ${plural(settings.decideDays, "day")}` : "soon";
   const pace = line.perDay ? ` It writes up to ${line.perDay} a run, and postings it judges that morning join the line by the same rules, so a later place can slip.` : "";
-  const hint = `The daily run's order: your picks, then any closing ${decide}, then strong fits before good, then by priority.${pace}`;
+  const hint = `The daily run's order: your picks, then postings you added, then any closing ${decide}, then strong fits before good, then by priority.${pace}`;
   const row = (job) => {
     const at = line.place.get(job.id);
     return tailoringRow(job, { at, risk: risky.has(job.id) ? tailoringRiskPill(job, at, next, "its turn") : null });
@@ -323,7 +324,7 @@ function tailoringFixCard(job, ctx, line, settings, next) {
       stuck ? pill("bad", "Stopped retrying", `Failed ${plural(tries, "time")}. The daily run leaves it until you ask for it again.`)
         : limit ? pill("muted", `${tries} of ${limit} tries used`, "Failed fact checks since you last asked for it. The daily run stops retrying at the limit.") : null,
       deadlinePill(job),
-      job.priority ? pill("info", "Your pick", "You asked for this one first") : null,
+      job.priority ? pill("info", "Your pick", "You asked for this one first") : addedPill(job),
       job.rework ? pill("warn", "Rework", job.rework) : null,
       tailoringRefreshing(job) ? pill("info", "Refreshing resume") : null),
     h("p", {}, said),

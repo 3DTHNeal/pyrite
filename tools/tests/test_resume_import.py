@@ -54,6 +54,22 @@ EDUCATION
 B.S. Computer Science, University of Illinois, 2015
 """
 
+# An academic CV, whose titles name a lab or a department after a comma (#567).
+ACADEMIC = """Jules Ortega
+jules.ortega@example.org | (555) 010-0142 | Lakeview, ST
+
+EXPERIENCE
+Postdoctoral Researcher, Robot Perception Lab, Northfield University    2023 - Present
+- Built a factor-graph state estimator for field robots.
+
+Westbrook University | Westbrook, ST
+PhD Researcher, Department of Electrical Engineering    2018 - 2023
+- Thesis on visual-inertial localization.
+
+EDUCATION
+PhD, Electrical Engineering, Westbrook University, 2023
+"""
+
 MESSY_MARKDOWN = """# Jordan Lee
 = Senior Software Engineer
 @ Springfield, IL · (555) 010-0199 · jordan.lee@example.com · github.com/jlee-example
@@ -688,6 +704,47 @@ class FromTheDashboard(Tmp):
         saved = [entry for entry in profile.history() if entry["reason"] == "Imported from My resume.txt"]
         self.assertEqual(sorted(entry["key"] for entry in saved), ["facts", "letter", "resume"])
         self.assertEqual(len({entry["stamp"] for entry in saved}), 1)
+
+    def test_a_title_with_a_comma_fills_the_timeline_with_every_role(self):
+        # #567: a comma in one title used to leave the whole Timeline empty, since facts.md reads a comma as where the
+        # place starts unless the master resume already has the title. The resume being imported is that resume.
+        self.workspace()
+        found = self.read(ACADEMIC, "cv.txt")
+        self.assertFalse([note for note in found["notes"] if "wasn't filled in" in note], found["notes"])
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters",
+                              "reason": "Imported from cv.txt"})
+        view = {**profile.view(), **steps.view()}
+        self.assertEqual([(e["name"], [(r["title"], r["place"]) for r in e["roles"]]) for e in view["timeline"]["employers"]],
+                         [("Northfield University", [("Postdoctoral Researcher, Robot Perception Lab", "")]),
+                          ("Westbrook University", [("PhD Researcher, Department of Electrical Engineering", "Westbrook, ST")])])
+        # Interview me names the role whole too.
+        self.assertIn("Postdoctoral Researcher, Robot Perception Lab at Northfield University", view["interview"]["about"])
+        # Saving Work history as it opens changes nothing: it reads back as the import wrote it.
+        employers = [{"line": e["line"], "name": e["name"], "roles": [dict(r) for r in e["roles"]]}
+                     for e in view["timeline"]["employers"]]
+        self.assertEqual(steps.draft("history", {"employers": employers}, view["versions"])["changes"], {})
+
+    def test_a_role_that_wont_read_back_is_left_out_alone_and_named(self):
+        # Where drafts' headings come from another file, the imported resume's titles aren't the ones facts.md reads
+        # by, so a comma title can't be read back. That role is left out and named, and the others go in (#567).
+        self.workspace()
+        config = profile.read("config").replace("heading_source = 'profile/resume.md'", "heading_source = 'profile/headings.md'")
+        profile.write({"config": config}, profile.versions(), "test")
+        found = self.read(ACADEMIC, "cv.txt")
+        notes = " ".join(found["notes"])
+        # Both have a comma here, so both are named and neither goes in.
+        self.assertIn("“Postdoctoral Researcher, Robot Perception Lab” at Northfield University and “PhD Researcher, "
+                      "Department of Electrical Engineering” at Westbrook University were left out of the Timeline", notes)
+        self.assertIn("Add them in Work history after saving.", notes)
+        self.assertNotIn("Fills in the Timeline", notes)
+        self.assertNotIn("Researcher", found["changes"]["facts"])
+        # A role without one goes in.
+        found = self.read(ACADEMIC.replace("PhD Researcher, Department of Electrical Engineering", "PhD Researcher"), "cv.txt")
+        notes = " ".join(found["notes"])
+        self.assertIn("“Postdoctoral Researcher, Robot Perception Lab” at Northfield University", notes)
+        self.assertNotIn("PhD Researcher” at", notes)
+        self.assertIn("**Westbrook University,** PhD Researcher, Westbrook, ST, 2018 – 2023", found["changes"]["facts"])
+        self.assertNotIn("Northfield", found["changes"]["facts"])
 
     def test_it_writes_no_achievements_into_the_fact_bank(self):
         self.workspace()

@@ -58,17 +58,23 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
     return ranked
 
 
+def _yours(job: dict[str, Any]) -> bool:
+    """Whether you picked a job, or added its posting yourself: either way the boards' filters, its score, pay and
+    deadline, don't hold it back. Only a pick goes ahead of your dealbreakers and Claude's stretch (#539)."""
+    return bool(job["priority"] or job.get("added"))
+
+
 def _current(job: dict[str, Any]) -> bool:
-    """Not past a firm deadline, which the sweep passes on, unless you picked it."""
-    return bool(job["priority"] or not job["deadline_expired"])
+    """Not past a firm deadline, which the sweep passes on, unless you picked it or added it."""
+    return bool(_yours(job) or not job["deadline_expired"])
 
 
 def worth_judging(job: dict[str, Any]) -> bool:
     """Whether a run would judge this prospect, ranked as queue() ranks it: one whose firm deadline has passed waits for
     the sweep to pass on it, and one paying too little for the role to bother with, or with one of your dealbreakers,
-    isn't judged, unless you picked it. To do counts the same ones as waiting to be judged (#527)."""
+    isn't judged, unless you picked it, or added it for pay. To do counts the same ones as waiting to be judged (#527)."""
     return (job["status"] == "new" and not job["applied_at"] and _current(job)
-            and bool(job["priority"] or not job["pay_too_low"]) and not dealbreakers.holds(job))
+            and bool(_yours(job) or not job["pay_too_low"]) and not dealbreakers.holds(job))
 
 
 def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = False) -> dict[str, Any]:
@@ -78,11 +84,12 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
     last = discover.last_full_sweep(conn)
     ranked = _ranker(conn, cfg, last)
 
-    # Your own picks first, then any whose deadline leaves just enough time to tailor, then the best of the rest, of
+    # Your own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then the best of the rest, of
     # those worth_judging() keeps. Never a job you've sent, whatever its status says: a run would rewrite the folder
     # that's the record of it.
     prospects = list(map(ranked, conn.execute("SELECT * FROM jobs WHERE status = 'new' AND applied_at IS NULL")))
-    triage = sorted(filter(worth_judging, prospects), key=lambda j: (-j["priority"], not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
+    triage = sorted(filter(worth_judging, prospects),
+                    key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], -j["rank"]))[:limit or run_cfg["triage_per_day"]]
     held = [job["id"] for job in prospects if _current(job) and dealbreakers.holds(job)]
     waiting = map(ranked, conn.execute("SELECT * FROM jobs WHERE status IN ('shortlisted', 'needs_fix') AND applied_at IS NULL"))
     line, left = tailor_line(waiting, cfg, store.fix_attempts(conn), stretch=stretch)
@@ -102,13 +109,13 @@ TAILOR_FIT_ORDER = {"strong": 0, "good": 1}
 
 def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool = False) -> tuple[list[dict[str, Any]], dict[int, str]]:
     """Every draft waiting to be written, in the order a run writes them, from jobs ranked as queue() ranks them: your
-    own picks first, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
+    own picks first, then postings you added, then any whose deadline leaves just enough time to tailor, then strong fits before good, then the
     best of the rest. And why each of the others isn't in it, by id: "stuck", a draft that has failed the fact checker
     `fix_attempts` times, which takes no place until you ask for it again; "expired", a firm deadline that has passed,
     which waits for the sweep to pass on it; "build", a draft whose documents couldn't be built, which no rewrite fixes
     (#406), until you ask for it again after that failure (#428); "dealbreaker", one of yours under [dealbreakers];
     "score", under `tailor_min_score`; or "stretch", a stretch fit, which the daily run writes only once you pick it. A
-    job you picked is never left out for any of the last four.
+    job you picked is never left out for any of the last four, and one you added isn't for its deadline or score (#539).
     The daily run takes the first `tailor_per_day`, so every place it counts is one it writes. Tailor these now takes
     them all, and asks for the stretch fits too with `stretch`, in their place by the same order, but never one your
     dealbreakers hold back."""
@@ -121,17 +128,17 @@ def tailor_line(jobs, cfg: dict[str, Any], tries: dict[int, int], stretch: bool 
         elif build_failed(job) and not (job["priority"] and not tries.get(job["id"], 0)):
             # Picking a job doesn't exempt it: asking for it again after the failure does, which leaves no try since.
             left[job["id"]] = "build"
-        elif not job["priority"] and job["deadline_expired"]:
+        elif not _yours(job) and job["deadline_expired"]:
             left[job["id"]] = "expired"
         elif dealbreakers.holds(job):
             left[job["id"]] = "dealbreaker"
-        elif not job["priority"] and job["score"] < run_cfg["tailor_min_score"]:
+        elif not _yours(job) and job["score"] < run_cfg["tailor_min_score"]:
             left[job["id"]] = "score"
         elif not job["priority"] and job["fit"] == "stretch" and not stretch:
             left[job["id"]] = "stretch"
         else:
             line.append(job)
-    line.sort(key=lambda j: (-j["priority"], not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
+    line.sort(key=lambda j: (-j["priority"], not j.get("added"), not j["decide_soon"], TAILOR_FIT_ORDER.get(j["fit"], 2), -j["rank"]))
     return line, left
 
 
@@ -213,14 +220,18 @@ def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str
         score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
         if score_a >= score_b:
             return said
-        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them.
-        here, there = ("here", f"at {name(behind)}") if first else (f"at {name(ahead)}", "here")
+        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them. Said on the draft
+        # behind, the one ahead is the sentence's subject, so its own points need no "at" (#561).
+        here, there = ("here", f"at {name(behind)}") if first else ("", "here")
         # Only the points they don't share: one both drafts have decides nothing between them.
-        points = ([f"{reason} {here}" for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
+        points = ([f"{reason} {here}".rstrip() for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
                   + [f"{reason} {there}" for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
-        whose = "This one's" if first else "Its"
-        decides = f"what decides it is {_joined(points)}" if points else "its priority points decide it"
-        return f"{said} {whose} Score is lower, {score_a} to {score_b}, and {decides}."
+        if first:
+            decides = f"what decides it is {_joined(points)}" if points else "its priority points decide it"
+            return f"{said} This one's Score is lower, {score_a} to {score_b}, and {decides}."
+        # Named, not "Its", which read as this job's own Score (#561), and never made possessive.
+        puts = f"{_joined(points)} {'puts' if len(points) == 1 else 'put'}" if points else "its priority points put"
+        return f"{said} {name(ahead)} has the lower Score, {score_a} to this one's {score_b}, but {puts} it ahead."
     score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
     if score_a != score_b:
         return f"{lead}: same fit and priority, and {own} has a higher Score, {score_a} to {score_b}."

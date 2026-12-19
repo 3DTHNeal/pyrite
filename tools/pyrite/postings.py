@@ -91,7 +91,8 @@ class SameRole(ValueError):
 
 
 def add_manual_job(conn, cfg, company, title, url="", location="", description="", anyway=False) -> int:
-    """A posting you found yourself always goes in, whatever the filters think, at the front of the line. One already
+    """A posting you found yourself always goes in, whatever the filters think, judged ahead of the boards' postings,
+    and marked as added by you, which isn't a pick: a stretch you add waits for Tailor this one first (#539). One already
     tracked at the same link isn't added twice: that job's number comes back instead. Without a link, the same company,
     title, place and text is the same posting. Another link, place or text with a company and title already tracked
     raises SameRole unless `anyway`, since it may be the same job listed twice, or may be another opening."""
@@ -123,7 +124,7 @@ def add_manual_job(conn, cfg, company, title, url="", location="", description="
     cursor = conn.execute(
         f"""INSERT INTO jobs (id, source_key, source_id, company, title, location, location_kind, url, description, comp,
                first_seen, last_seen, score, score_reasons, track, flags, status, status_changed_at, priority)
-           VALUES ({store.NEW_JOB_ID}, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 1)""",
+           VALUES ({store.NEW_JOB_ID}, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, 0)""",
         (source_id, company, title, location, verdict.location_kind, url, description, find_comp(description, title), ts, ts,
          verdict.score, json.dumps(verdict.reasons), verdict.track or scoring.ADDED_TRACK,
          json.dumps(verdict.flags), ts),

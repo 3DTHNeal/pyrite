@@ -55,7 +55,7 @@ Both get the location kind `elsewhere`, the flag **Outside your area** and no po
 | Skills | each `keywords` pattern found in the title or description adds its weight once, up to `KEYWORD_CAP`, 40 |
 | Flags | each `flags` pattern found takes off its penalty and adds its label |
 
-The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `skills +40: embedded, firmware, c++`, which the job panel's Overview shows under **Why it ranks here**, on its **Score** line. The skills reason names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot.
+The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `asks for what you listed +40: embedded, firmware, c++`, which the job panel's Overview shows under **Why it ranks here**, on its **Score** line. That one is the posting asking for keywords you listed, not skills on your record, which is Fit's business, so it doesn't say skills; a reason stored as `skills +40: ...` by an older version is shown in these words (`score.said_now()`). It names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot.
 
 The code doesn't explain the particular numbers, but it guards against a limit nothing can reach: `reach()` works out the least and most a matching posting can score, and `pyrite doctor` holds that against `min_score` and `tailor_min_score`. That came from blank workspaces, which have no skill points, where the example's limits of 40 and 55 dropped a remote posting with exactly the title asked for. And since one bad pattern in `search.toml` would fail every posting, which looks like every board failing, `check_patterns()` stops a pan or rescore before it reads anything and names the setting.
 
@@ -129,11 +129,11 @@ A job that would make you move gets a separate comparison, [`relocate.py`](../to
 
 ## What Claude adds
 
-Everything above is plain code: the same posting and settings give the same answer. Claude comes in after it. [`pipeline.py`](../tools/pyrite/pipeline.py) `queue()` leaves out postings past a firm deadline, too low to bother, or with a dealbreaker, unless you picked them, sorts the rest by your picks, then deadlines within `decide_days`, then priority, and takes `triage_per_day`. Claude judges each against `facts.md` and `run-notes.md` ([`triage.md`](../tools/pyrite/triage.md)) and answers strong, good, stretch or skip, with one sentence.
+Everything above is plain code: the same posting and settings give the same answer. Claude comes in after it. [`pipeline.py`](../tools/pyrite/pipeline.py) `queue()` leaves out postings past a firm deadline, too low to bother, or with a dealbreaker, unless you picked them (or, for pay and deadlines, added them yourself), sorts the rest by your picks, then postings you added, then deadlines within `decide_days`, then priority, and takes `triage_per_day`. Claude judges each against `facts.md` and `run-notes.md` ([`triage.md`](../tools/pyrite/triage.md)) and answers strong, good, stretch or skip, with one sentence.
 
 It's also given Pyrite's markings, worded by the code rather than the board ([`daily.py`](../tools/pyrite/daily.py) `markings()`): the ghost mark, scam signs, pay, rarity, distance, skill ages, and the gaps named by recent applications that were turned down. Weighing a posting against those gaps is left to Claude because, as `outcomes.py` says, it "is a judgment of what it means": with a handful of rejections, the words they share most are boilerplate.
 
-The verdict's reach is narrow. Skip passes the job; anything else moves it to Being tailored; strong lifts the outside-your-area penalty; and `tailor_line()` writes your picks first, then deadlines within `decide_days`, then strong before good, then by priority, leaving stretch fits and anything under `tailor_min_score` until picked. The verdict never changes the score, so the code's floor holds whatever Claude thinks. [How Claude runs work](inside-claude-runs.md) and [What the daily run judges and tailors](schedule.md#what-the-daily-run-judges-and-tailors) have the rest.
+The verdict's reach is narrow. Skip passes the job; anything else moves it to Being tailored; strong lifts the outside-your-area penalty; and `tailor_line()` writes your picks first, then postings you added, then deadlines within `decide_days`, then strong before good, then by priority, leaving stretch fits and anything under `tailor_min_score` until picked. The verdict never changes the score, so the code's floor holds whatever Claude thinks. [How Claude runs work](inside-claude-runs.md) and [What the daily run judges and tailors](schedule.md#what-the-daily-run-judges-and-tailors) have the rest.
 
 ## When scores are worked out again
 
@@ -158,7 +158,7 @@ One fictional posting, scored with the example workspace's `search.toml` on Dece
 Embedded, controls and simulation title +25
 seniority +5
 local +15
-skills +40: embedded, firmware, simulation, pid, c++, python, robot, motion control
+asks for what you listed +40: embedded, firmware, simulation, pid, c++, python, robot, motion control
 = 85
 ```
 

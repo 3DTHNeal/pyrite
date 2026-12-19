@@ -980,6 +980,13 @@ const PRIORITY_MEANS = "Priority: the Score plus or minus points for how new the
 const priorityTitle = (job) => [PRIORITY_MEANS, [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
   .filter(Boolean).join("\n\n");
 
+// A posting you added yourself isn't a pick: only Tailor this one first makes one (#539). Said while it still waits for
+// a run, where it decides the order, and not once a draft is written, where every card would carry it.
+const ADDED_MEANS = "You added this posting yourself. A run judges it ahead of the boards' postings, and its Score, pay and "
+  + "deadline don't hold it back. A stretch fit still waits for Tailor this one first, as your dealbreakers do.";
+const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted", "needs_fix"].includes(job.status)
+  ? pill("muted", "Added by you", ADDED_MEANS) : null);
+
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
@@ -987,6 +994,7 @@ function cardMeta(job) {
   if (job.possible_reply) meta.push(pill("warn", "Possible reply"));
   if (job.scam_alert) meta.push(pill("bad", "Possible scam", `Mail naming this company looked like a scam: ${job.scam_alert.reasons.join("; ")}`));
   if (job.priority && !sent) meta.push(pill("info", "Your pick", "You asked for this one next"));
+  else if (!sent && addedPill(job)) meta.push(addedPill(job));
   if (job.score && !sent) meta.push(h("span", { class: "score", title: SCORE_MEANS }, `Score ${job.score}`));
   // Send goes by fit, then Priority, so a draft in line names its Priority where it isn't the Score: otherwise a Score 70
   // card above a Score 75 one has no visible reason (#548).
@@ -1277,7 +1285,9 @@ function renderRadar() {
       h("th", {}, h("span", { class: "visually-hidden" }, "Actions")))),
     h("tbody", {}, shown.length ? shown.map((j) => {
       const posted = daysAgo(j.age_days);
-      const postedOn = shortDate(j.first_posted_at || j.posted_at);
+      // One you added with no date of its own says the day you added it, marked as that, not the employer's (#539).
+      const added = !posted && j.added && j.first_seen ? `Added ${shortDate(j.first_seen)}` : "";
+      const postedOn = added ? "The day you added it. The posting's own date isn't known." : shortDate(j.first_posted_at || j.posted_at);
       return h("tr", { "data-id": j.id, class: j.seen ? "" : "unseen", onclick: () => openJob(j.id, ids, true) },
         tick(j),
         h("td", { class: "num" }, j.rank),
@@ -1287,12 +1297,12 @@ function renderRadar() {
         // cover them. Only one copy of each shows at a time.
         h("td", {}, h("button", { class: "linkish clamp", type: "button", title: j.seen ? null : "You haven't opened this one yet" }, j.title),
           h("span", { class: "fold-track muted" }, j.track),
-          h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : "Posting date unknown"),
+          h("span", { class: "fold-posted muted", title: postedOn }, posted ? `Posted ${posted}` : added || "Posting date unknown"),
           signals(j, "signals fold-signals")),
         h("td", {}, h("span", { class: "place", title: j.location || "" }, shortPlace(j.location)), milesTag(j)),
         h("td", { class: "col-track" }, j.track),
         payCell(j.comp),
-        h("td", { class: "col-posted nowrap", title: postedOn }, posted || "Unknown"),
+        h("td", { class: "col-posted nowrap", title: postedOn }, posted || added || "Unknown"),
         h("td", { class: "col-signals" }, signals(j, "signals")),
         h("td", { class: "row-actions" }, quick(j, "Tailor", "tailor_next", "btn small"), quick(j, "Pass", "pass", "btn small")));
     })
@@ -4121,7 +4131,7 @@ async function openJob(id, list, advance = false) {
   const href = safeHref(job.url);
 
   const facts = [["Status", statusName(job.status)], ["Location", job.location || "Not stated"], ["Pay", job.comp],
-    ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], ["Found", shortDate(job.first_seen)],
+    ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],
     ["Listed for", !job.first_posted_at || job.first_posted_at === job.posted_at ? (job.age_days === null ? "" : job.age_days === 0 ? "Posted today" : plural(job.age_days, "day")) : ""],
