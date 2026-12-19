@@ -299,6 +299,23 @@ class InTheBrowser(Folder, Base):
         self.assertIn("Keys", offered)
         self.assertIn("Help", helped)
 
+    def test_the_privacy_page_is_linked_by_its_title_and_go_to_finds_it(self):
+        # Round 3's QA, bug 14: the link read "docs/privacy.md", and Go to found nothing for "privacy".
+        def look(page):
+            return page.evaluate("""() => {
+                const box = document.createElement('p');
+                box.append(...withDocs("Help's page docs/privacy.md lists it all."));
+                const link = box.querySelector('a');
+                return { link: [link.textContent, link.getAttribute('href')],
+                         privacy: paletteMatch(paletteEntries(), 'privacy').map((e) => e.label),
+                         leaves: paletteMatch(paletteEntries(), 'what leaves').map((e) => e.label) };
+            }""")
+
+        found = self.browse(look)
+        self.assertEqual(found["link"], ["What leaves this computer", "#help/privacy"])
+        self.assertIn("What leaves this computer", found["privacy"])
+        self.assertIn("What leaves this computer", found["leaves"])
+
 
 if __name__ == "__main__":
     unittest.main()

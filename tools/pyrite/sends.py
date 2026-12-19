@@ -53,9 +53,16 @@ SENDS: dict[str, str] = {
     "culture": f"the employer's name, the job's title and the posting's link, and nothing about you. {WEB}",
     "localtax": f"the town or county you type, and nothing else about you: not your pay. {WEB}",
     "worksearch": f"your state's name, and nothing else about you. {WEB}",
+    # The board check's mail step, with Gmail as the source: a Claude Code run with the Gmail connector (mail.py).
+    "mail": ("the names of the companies you've applied to, and of any you listed with their mail domains, the domains "
+             "of employers and hiring systems whose mail it may read, and the day to search back to. It then reads your "
+             "recent mail through your Gmail connector, so the sender, subject, date and text of the mail it reads go to "
+             "Anthropic too"),
 }
+# Said only where the run can happen: the mail step runs Claude only with Gmail as the source.
+GMAIL_ONLY = frozenset({"mail"})
 # The runs that start in the workspace, so Claude Code carries what it finds there. The rest start in an empty folder.
-IN_WORKSPACE = frozenset({"claude", "tailor", "refresh", "refresh_letter", "redraft", "prep", "answers", "generic"})
+IN_WORKSPACE = frozenset({"claude", "tailor", "refresh", "refresh_letter", "redraft", "prep", "answers", "generic", "mail"})
 
 
 def _in_git(root: Path) -> bool:
@@ -76,7 +83,10 @@ def view(cfg: dict[str, Any], root: Path) -> dict[str, str]:
     """Each run's sentence, by its key, for this workspace and its settings."""
     extra = picked_up(root)
     found = {}
+    gmail = cfg.get("inbox", {}).get("source") == "gmail"
     for key, words in SENDS.items():
+        if key in GMAIL_ONLY and not gmail:
+            continue
         said = f"{LEAD}{words}."
         if key == "claude" and skillage.enabled(cfg):
             said += f" {SKILLS}."

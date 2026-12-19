@@ -6,6 +6,7 @@ import re
 import tempfile
 import unittest
 import unittest.mock as mock
+from datetime import UTC, datetime
 from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
@@ -54,6 +55,56 @@ class Words(unittest.TestCase):
         on = sends.view({**CFG, "skills": {"research": True}}, Path("/nowhere"))[tasks.CLAUDE]
         self.assertNotIn(sends.SKILLS, off)
         self.assertIn(sends.SKILLS, on)
+
+
+class TheMailCheck(ClaudeRun):
+    """Check boards now, and the morning pan, run Claude Code on your mail when Gmail is the source, so they say what
+    that sends, and the page says it too (round 3's adversarial review, 3a)."""
+
+    GMAIL = {**CFG, "inbox": {**CFG.get("inbox", {}), "source": "gmail"}}
+
+    def test_said_only_when_gmail_is_on(self):
+        self.assertNotIn("mail", sends.view({**CFG, "inbox": {"source": "imap"}}, Path("/nowhere")))
+        said = sends.view(self.GMAIL, Path("/nowhere"))["mail"]
+        self.assertTrue(said.startswith(sends.LEAD), said)
+        self.assertIn("Gmail", said)
+
+    def test_held_to_the_prompt(self):
+        from pyrite import mail
+        text = mail.prompt({"COMPANY-MARK": {"company-mark.example"}}, datetime.now(UTC))
+        self.assertIn("COMPANY-MARK", text)
+        self.assertIn("company-mark.example", text)
+        self.assertIn("the names of the companies you've applied to", sends.SENDS["mail"])
+        self.assertIn("mail domains", sends.SENDS["mail"])
+        # It starts in the workspace, so it says what Claude Code picks up there.
+        self.assertIn("mail", sends.IN_WORKSPACE)
+
+    def test_the_status_pop_up_says_it_beside_check_boards_now(self):
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn('sendsLine("mail")', app)
+        self.assertIn('id="sweep-sends"', (server.STATIC / "index.html").read_text(encoding="utf-8"))
+
+    def test_the_guide_no_longer_says_the_board_check_uses_no_ai(self):
+        page = (store.CODE_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")
+        line = next(line for line in page.splitlines() if line.startswith("- **Check boards now**"))
+        self.assertNotIn("It uses no AI.", line)
+        self.assertIn("Gmail", line)
+
+
+class EveryContact(unittest.TestCase):
+    """The page claims to list each outside contact, so it lists the ones that aren't Claude runs too (round 3's
+    adversarial review, 3b and 3c)."""
+
+    def test_a_link_you_add_and_the_census_place_list_are_listed(self):
+        page = " ".join(PAGE.read_text(encoding="utf-8").split())
+        self.assertIn("Adding a posting by its link", page)
+        self.assertIn("The site the link points to", page)
+        self.assertIn("Census Bureau's list of places", page)
+
+    def test_init_is_said_as_it_is(self):
+        page = " ".join(PAGE.read_text(encoding="utf-8").split())
+        self.assertNotIn("Making a workspace asks which you want", page)
+        self.assertIn("The dashboard's Make your workspace asks", page)
 
 
 class Workspace(unittest.TestCase):

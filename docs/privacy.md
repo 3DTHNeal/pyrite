@@ -1,6 +1,6 @@
 # What leaves this computer
 
-Pyrite has no server, account or telemetry. It sends nothing to its author. Everything it keeps stays in your workspace on your own computer. Some features do send data to outside services, and this page lists each one so you can decide which to turn on. Every Claude button says the same in its question before it starts, or in the line beside it when it doesn't ask.
+Pyrite has no server, account or telemetry. It sends nothing to its author. Everything it keeps stays in your workspace on your own computer. Some features do send data to outside services, and this page lists each one so you can decide which to turn on. Every Claude button says the same in its question before it starts, or in the line beside it when it doesn't ask, and so does **Check boards now** when it checks your mail through Gmail, which is a Claude run too.
 
 ## What stays on your computer
 
@@ -13,7 +13,8 @@ Your workspace (the folder `PYRITE_HOME` points to) holds:
 - `data/market/`: the official employment numbers downloaded for the Industries tab, and the research each industry's outlook found;
 - `data/culture/`: what the research on each employer you asked about found;
 - `data/prices/`: the regional price levels and the list of each metro area's principal cities that **Moving for it** compares with, as downloaded;
-- `data/local-taxes.json` and `data/skill-ages.json`: what the local tax and skill-age lookups found.
+- `data/local-taxes.json` and `data/skill-ages.json`: what the local tax and skill-age lookups found;
+- `data/places/`: the Census Bureau's list of places, and of ZIP code areas, that measures miles from home, as downloaded.
 
 Your pay now, filing status and housing, which **Moving for it** uses, are settings under `[relocation]` in your workspace's `search.toml`, and go nowhere.
 
@@ -25,9 +26,11 @@ The dashboard listens on localhost only. Nothing on it is reachable from another
 
 | Feature | Sent to | What's sent |
 |---|---|---|
-| Morning pan | Each job board you list | Ordinary requests for public job feeds. The board sees your IP address and Pyrite's user agent. Nothing about you is sent. |
+| Morning pan, and **Check boards now** | Each job board you list | Ordinary requests for public job feeds, and for a Workday site, the searches you set for it under **Companies to watch**. The board sees your IP address and Pyrite's user agent. Nothing else about you is sent. |
+| Morning pan, and a change to how far from home you'd travel | The US Census Bureau (www2.census.gov) | A request for the Census Bureau's list of places (its Gazetteer file), and of ZIP code areas when you gave a ZIP code, which measures miles from home. It's asked for once, when the list isn't in your workspace yet, and kept in `data/places/`. Nothing about you, not even your home town, is sent. The Census Bureau sees your IP address and Pyrite's user agent. |
+| Adding a posting by its link | The site the link points to | A request for that one page, as a browser's would be, so the site sees your IP address and Pyrite's user agent. Only a public address is asked for. Pasting the posting's text instead sends nothing. |
 | Claude runs: judging, drafting, refreshes, interview prep, answers, generic resumes, fact lines and the AI usage review | Anthropic, through Claude Code | What each run sends is in [Each Claude run](#each-claude-run) below. Anthropic's terms and privacy policy apply, under your own account. |
-| Gmail connector | Google and Anthropic, through Claude Code | Claude reads recent mail through your connected Gmail account and returns the sender, subject, date and a short snippet of each, and a little of the text of mail about hiring that comes from somewhere other than a known employer, applicant tracking system or job board, for the scam check. It's told the names of the companies you've applied to or listed under `[inbox.domains]`, so it knows which mail to read further. Pyrite stores only the matches. It runs with each board check once you choose Gmail under Settings › Mail, and starts in your workspace, as [Where a run starts](#where-a-run-starts) says. |
+| Gmail connector | Google and Anthropic, through Claude Code | Claude reads recent mail through your connected Gmail account and returns the sender, subject, date and a short snippet of each, and a little of the text of mail about hiring that comes from somewhere other than a known employer, applicant tracking system or job board, for the scam check. It's told the names of the companies you've applied to or listed under `[inbox.domains]`, so it knows which mail to read further. Pyrite stores only the matches. It runs with each board check, the morning pan's and **Check boards now**, once you choose Gmail under Settings › Mail, and starts in your workspace, as [Where a run starts](#where-a-run-starts) says. What it sends to Anthropic is in [Each Claude run](#each-claude-run). |
 | IMAP reply detection | Your mail provider | Your credentials, to sign in read-only. Message headers (sender, subject, date) are requested for recent mail, and the start of a message's text only when it matches a job you applied to. A short excerpt of a match, without its links, is kept for 30 days. |
 | Industries tab, official numbers | The US Bureau of Labor Statistics (data.bls.gov) | Requests for its public employment tables. The area codes asked for show the metro area and state you set under `[market]`. The BLS sees your IP address and Pyrite's user agent. |
 | Industries tab, outlook | Anthropic, through Claude Code, with web search and web fetch | See [Each Claude run](#each-claude-run). |
@@ -36,7 +39,7 @@ The dashboard listens on localhost only. Nothing on it is reachable from another
 | Local taxes at home, lookup | Anthropic, through Claude Code, with web search and web fetch | See [Each Claude run](#each-claude-run). |
 | Skill-age research | Anthropic, through Claude Code, with web search and web fetch | The skill names postings ask years of, as the postings wrote them. Nothing about you. Claude's searches and the pages it opens go to search providers and those sites. It's part of the daily run, and only with **Look up how long a skill has existed** on under Settings › Daily run. |
 | Workday autofill | The employer's Workday site | What your answer sheet and tailored documents say, typed into a browser window you watch. Nothing is submitted. |
-| Update available | GitHub, or wherever Pyrite's code folder was cloned from | A `git fetch` of `main`, once an hour while the dashboard is open, and the code itself when you click **Update and restart**. With **Install updates automatically** on, the fetch is once an hour while the dashboard runs, open or not, and the code comes without a click. GitHub sees your IP address. Nothing about you is sent. **Ask GitHub for a newer Pyrite** under Settings › Dashboard › Updates, or `check_updates = false` under `[dashboard]`, turns it off. Making a workspace asks which you want, and `pyrite doctor` says which is on. |
+| Update available | GitHub, or wherever Pyrite's code folder was cloned from | A `git fetch` of `main`, once an hour while the dashboard is open, and the code itself when you click **Update and restart**. With **Install updates automatically** on, the fetch is once an hour while the dashboard runs, open or not, and the code comes without a click. GitHub sees your IP address. Nothing about you is sent. **Ask GitHub for a newer Pyrite** under Settings › Dashboard › Updates, or `check_updates = false` under `[dashboard]`, turns it off. The dashboard's Make your workspace asks which you want; `pyrite init` says which is on, and `--no-update-check` turns it off from the start; and `pyrite doctor` says which is on. |
 | Building `.docx` and `.pdf` | LibreOffice or Word on your computer | Nothing leaves your computer. |
 
 ## Each Claude run
@@ -54,6 +57,7 @@ Each of these goes to Anthropic, through Claude Code signed in to your own accou
 | **Draft answers** | The questions you pasted, the posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's resume, cover letter and notes, and your AI usage review's lines when the posting asks for AI skills. |
 | Generic resume, **Write one** | Your fact bank, run notes, approved terms and the model documents your run notes name, the lean you chose, its own drafts so far, and your AI usage review's lines for a lean towards AI. The run can also open the files in its own folder. |
 | AI usage review, **Write the review** | The evidence Pyrite counted for it: each figure with the folder or repository it came from, as you named it, and never a prompt, a commit message or a file's text. |
+| **Check boards now**, and the morning pan, with Gmail as your mail | The names of the companies you've applied to, and of any you listed with their mail domains, the domains of employers and hiring systems whose mail it may read, and the day to search back to. It then reads your recent mail through your Gmail connector, so the sender, subject, date and text of the mail it reads go to Anthropic too. |
 | Import facts, **Draft facts from this** | The text you put in the box, and your fact bank. |
 | Interview, **Draft facts from my answers** | What you say the interview is about, your answers, and your fact bank. |
 | An industry's outlook, **Research with Claude** | The industry's name and codes, the metro area, state and country you set, the employers you follow in it, and the official numbers. It searches the web, so its searches and the pages it opens go to search providers and those sites. |

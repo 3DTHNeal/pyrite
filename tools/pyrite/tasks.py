@@ -488,7 +488,8 @@ def _sweep(conn, cfg: dict[str, Any], task_id: int) -> str:
         said += f" {stats['unmeasured']} Places were judged by name alone, and the next check tries again."
     if stats.get("rescored"):
         said += " " + discover.rescore_summary(stats["rescored"])
-    progress(conn, task_id, "Checking mail for replies")
+    gmail = cfg.get("inbox", {}).get("source", "imap") == mail.SOURCE
+    progress(conn, task_id, "Checking mail for replies" + (", through Claude Code and your Gmail connector" if gmail else ""))
     try:
         result = mail.check(conn, cfg)
     except Exception as err:  # Trouble reading mail never fails a sweep. It shows on the Sources tab instead.
