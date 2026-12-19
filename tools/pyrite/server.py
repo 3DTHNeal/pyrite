@@ -377,8 +377,11 @@ def _attach_runs(job: dict[str, Any], replies: dict[int, dict[str, Any]], refres
     job["refresh"] = refreshes.get(job["id"])
     job["prep"] = preps.get(job["id"])
     job["fix_attempts"] = tries.get(job["id"], 0)
-    if job["refresh"] and job["refresh"]["state"] == "running":
-        job["changed_since_check"] = []  # A refresh rewrites the draft in place and checks it when it's done.
+    # A refresh rewrites the draft in place and checks it when it's done, so it isn't one to check again meanwhile. Nor
+    # is it one to send: the pass on record covers a file the refresh is replacing.
+    job["refreshing"] = bool(job["refresh"] and job["refresh"]["state"] == "running")
+    if job["refreshing"]:
+        job["changed_since_check"] = []
 
 
 def _gone_text(job: dict[str, Any], ghost_days: int) -> str:
@@ -473,6 +476,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
     ready = send_order(j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"])
     for job in ready:
+        if job.get("refreshing"):
+            continue  # Its new verdict isn't in yet. The Ready to send page says to wait for it.
         # The short label, since the whole reason is in the job's panel.
         labels = job.get("blocker_labels") or {}
         label = labels.get(job["blockers"][0], job["blockers"][0]) if job["blockers"] else ""
@@ -718,8 +723,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
 
     sendable = [j for j in jobs if j["status"] == "ready" and not j["posting_closed_at"]]
     # Each draft's place in the order to send them, from 1, for the Ready to send column and its page. A posting that
-    # came down has none, since that draft can't go.
-    for line_at, job in enumerate(send_order(sendable), start=1):
+    # came down has none, since that draft can't go, and nor has one being refreshed until its new verdict is in.
+    for line_at, job in enumerate(send_order(j for j in sendable if not j["refreshing"]), start=1):
         job["send_place"] = line_at
     stats = {
         # Ready to send means it can go: a draft whose posting came down can't, though the funnel still has it there.

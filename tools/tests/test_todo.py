@@ -98,6 +98,22 @@ class SendOrder(Base):
         self.assertEqual([j["company"] for j in report], ["Older", "Newer"])
         self.assertEqual([(o["text"].split(":")[0], bool(o.get("first"))) for o in sends], [("Older", True), ("Newer", False)])
 
+    def test_a_draft_being_refreshed_isnt_one_to_send_until_its_new_verdict_is_in(self):
+        # A refresh rewrites the resume and checks it when it's done: until then the pass on record covers a file
+        # that's gone, so it's neither sent first, nor counted ready, nor shown as passed.
+        refreshing = self.ready("Halcyon", "strong", 90)
+        self.ready("Quill", "good", 70)
+        self.ready("Kestrel", "stretch", 60)
+        with mock.patch.object(server.refresh, "states", return_value={refreshing: {"state": "running"}}):
+            state = server.build_state(self.conn, CFG)
+        self.assertEqual([(o["text"].split(":")[0], bool(o.get("first"))) for o in self.sends(state)],
+                         [("Quill", True), ("Kestrel", False)])
+        self.assertEqual(state["stats"]["to_send"], 2)
+        self.assertTrue(next(j for j in state["jobs"] if j["id"] == refreshing)["refreshing"])
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        passed = app[app.index("function passedBlock"):app.index("function othersChecked")]
+        self.assertTrue("job.refreshing" in passed)  # The panel's passed box waits for the refresh's verdict too.
+
     def test_within_a_fit_the_higher_score_breaks_a_tie_in_rank(self):
         jobs = [{"id": 1, "fit": "strong", "rank": 80, "score": 70, "first_seen": "a", "decide_soon": False, "days_to_deadline": None},
                 {"id": 2, "fit": "strong", "rank": 80, "score": 75, "first_seen": "b", "decide_soon": False, "days_to_deadline": None}]

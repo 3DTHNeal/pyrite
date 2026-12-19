@@ -3251,11 +3251,12 @@ function checkBlock(job) {
 
 // The verdict on a draft that's ready to send, where a blocked one shows what blocked it (#306): only while the pass
 // still covers the files and the sources as they are now. Once either changes, Overview says to check it again instead.
-// A pass from before Pyrite recorded what it covered can't say that, so it shows nothing here.
+// A pass from before Pyrite recorded what it covered can't say that, so it shows nothing here, and nor does a draft
+// being refreshed, whose pass covers a file the refresh is replacing.
 function passedBlock(job) {
   const result = job.check_result;
   if (!result || !result.ok || !result.checked || !result.checked_sources || job.status !== "ready"
-    || (job.changed_since_check || []).length) return null;
+    || job.refreshing || (job.changed_since_check || []).length) return null;
   const when = result.checked_at ? ` ${ago(result.checked_at)}` : "";
   const warned = (result.warnings || []).length;
   const lines = confirmedLines.get(job.id) || [];

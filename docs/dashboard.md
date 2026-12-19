@@ -104,7 +104,7 @@ Each runs in the background, shows its progress in the status line while the cry
 | **Reach out** | Applications one to three days old with no note to the hiring manager logged, as one item |
 | **Gaps to answer** | A requirement has come up as a gap in three applications or more |
 
-Two or more items of one kind share a heading: the tag with how many there are, and what they have in common, said once. Each item under it keeps only its own words, such as when its posting closes. Click the heading to fold the group into one line naming its companies, and again to open it. A group of more than three starts folded, except **Send**, which starts open for all five it can list, and one you fold or open stays that way in this browser. A group of **Check again** items has **Check all again** beside its heading.
+Two or more items of one kind share a heading: the tag with how many there are, and what they have in common, said once. Each item under it keeps only its own words, such as when its posting closes. Click the heading to fold the group into one line naming its companies, and again to open it. A group of more than three starts folded, except **Send**, which lists every draft ready to send and starts open with up to five of them, and one you fold or open stays that way in this browser. A group of **Check again** items has **Check all again** beside its heading.
 
 The tag colours follow the table above. The field report from the last Claude run sits at the top, and folds away once you've applied or passed on anything since it was written.
 
