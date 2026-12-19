@@ -253,14 +253,54 @@ class NotJudgedYet(Base):
             item, _ = self.item()
         self.assertIn("judges the best 2 of them", item["detail"])
 
-    def test_it_goes_while_a_run_is_going_or_waiting_its_turn(self):
-        with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "running"}}):
-            self.assertIsNone(self.item()[0])
-        with mock.patch.object(tasks, "waiting", return_value={"claude": {"since": store.now(), "detail": "Waiting."}}):
-            self.assertIsNone(self.item()[0])
-        # A finished or failed run leaves the item where it was.
+    def test_while_a_run_is_going_it_stays_where_it_was_with_its_progress_and_no_button(self):
+        # #551: the place you pressed Run Claude now is where you look for what it's doing, so the item doesn't vanish.
+        started = datetime(2026, 12, 19, 15, 2, tzinfo=UTC)
+        run = {"state": "running", "started_at": started.isoformat(), "detail": "Judging posting 2 of 3: Posting1"}
+        with mock.patch.object(tasks, "latest", return_value={"claude": run}):
+            item, state = self.item()
+        clock = started.astimezone().strftime("%I:%M %p").lstrip("0")
+        self.assertEqual((item["kind"], item["text"], item["tab"], item["rank"]),
+                         ("Judge", f"Claude run going, started {clock}", "radar", store.TODO_JUDGE))
+        self.assertIsNone(item.get("action"))  # Nothing to press: the status line has Stop.
+        self.assertTrue(item["detail"].startswith("Judging posting 2 of 3: Posting1."), item["detail"])
+        self.assertIn("Send", item["detail"])  # Where what it writes shows up.
+        # It says what's going on, which needs no decision, so the badge doesn't count it.
+        self.assertTrue(item["busy"])
+        self.assertIsNone(item["badge"])
+        kinds = [g["kind"] for g in state["inbox"]]
+        self.assertLess(kinds.index("Judge"), kinds.index("Finish setup"))
+
+    def test_it_stays_once_the_run_has_judged_them_all_and_is_writing_drafts(self):
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted'")
+        run = {"state": "running", "started_at": store.now(), "detail": "Tailoring 1 of 3: Posting0, checking the draft"}
+        with mock.patch.object(tasks, "latest", return_value={"claude": run}):
+            item, _ = self.item()
+        self.assertIn("Tailoring 1 of 3", item["detail"])
+
+    def test_a_run_waiting_its_turn_says_so(self):
+        waiting = {"claude": {"since": store.now(), "detail": "The scheduled Claude run waits for the pan to finish."}}
+        with mock.patch.object(tasks, "waiting", return_value=waiting):
+            item, _ = self.item()
+        self.assertEqual(item["text"], "Claude run waiting its turn")
+        self.assertIn("waits for the pan to finish", item["detail"])
+        self.assertIsNone(item.get("action"))
+        self.assertTrue(item["busy"])
+
+    def test_when_the_run_ends_it_gives_way_to_what_the_run_made(self):
+        # A finished or failed run leaves the item as it was before, if anything is still waiting to be judged.
         with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed"}}):
-            self.assertIsNotNone(self.item()[0])
+            self.assertEqual(self.item()[0]["action"], "run-claude")
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted'")
+        with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "done", "detail": "Judged 3."}}):
+            self.assertIsNone(self.item()[0])
+
+    def test_the_page_keeps_focus_on_the_item_when_the_list_is_drawn_again(self):
+        # After Run Claude now, the list is drawn again: focus goes back to the same item, not to the page (C2-3).
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        orders = script[script.index("function renderOrders("):script.index("function runClaudeHere(")]
+        self.assertIn("orderKey(", orders)
+        self.assertIn("refocus(", orders)
 
     def test_after_a_run_that_failed_it_says_why_before_offering_it_again(self):
         # Signed out, the button fails the same way each time: the item says what stopped the last one.
@@ -409,6 +449,8 @@ class Rounds(Base):
         (folder / prep.BRIEF).write_text("# Prep\n", encoding="utf-8")
         item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Upcoming")
         self.assertIn("Read its interview prep brief", item["detail"])
+        # And it opens the brief itself, on Documents, not the top of the tab (#544).
+        self.assertEqual((item["drawer"], item["focus"]), ("documents", "prep"))
         self.assertIn("Upcoming", server.INBOX_CAUSES)
         self.assertIn("How it went", server.INBOX_CAUSES)
 
@@ -426,6 +468,19 @@ class Rounds(Base):
         lone = self.add(source_id="ln", company="Kestrel", title="Controls Engineer", status="applied", applied_at=store.now())
         self.assertFalse(server.job_detail(self.conn, lone, CFG)["can_prep"])
         self.assertIn("heard back", prep.refusal(self.conn, store.get_job(self.conn, lone)) or "")
+
+    def test_with_no_brief_it_opens_documents_at_interview_prep(self):
+        self.round(self.at(2))
+        item = next(o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Upcoming")
+        self.assertIsNone(item.get("focus"))
+
+    def test_the_page_opens_the_brief_an_item_names_and_documents_shows_it(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        opened = script[script.index("async function openOrder("):script.index("function renderOrders(")]
+        self.assertIn('o.focus === "prep"', opened)
+        block = script[script.index("function prepBlock("):]
+        self.assertIn("job.prep_md", block[:block.index("\n}\n")])
+        self.assertIn("job.prep_written", block[:block.index("\n}\n")])
 
     def test_the_page_opens_the_tab_an_item_names(self):
         # And Overview for one that names none, rather than whichever tab an earlier item left open (QA round 2).
@@ -471,3 +526,177 @@ class ReplyBeforeFollowUp(Base):
         store.log_event(self.conn, other, store.REPLY_DETECTED, "From Initech")
         orders = server.build_state(self.conn, CFG)["orders"]
         self.assertFalse([o for o in orders if o["kind"] == "Reach out"])
+
+
+class InterviewsAboveSetup(Base):
+    """#558: an interview this week, and a round that's just over, are the most time-bound things on the list, so they
+    sit right under Send, above Finish setup and Follow up. The day before a round, Upcoming comes first, above Send."""
+
+    def setUp(self):
+        super().setUp()
+        todos = [{"what": f"profile/file-{n}.md is still the fictional example's.", "fix": "Replace it."} for n in range(4)]
+        patcher = mock.patch.object(doctor, "workspace_todos", return_value=todos)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.today = date.today()
+        past = (self.today - timedelta(days=2)).isoformat()
+        self.add(source_id="due", company="Marlow", status="applied", applied_at=store.now(), next_action="Follow up",
+                 next_action_date=past)
+        for n, company in enumerate(("Kestrel", "Quill")):
+            self.add(source_id=f"r{n}", company=company, status="ready", fit="strong", score=80 - n)
+        self.job = self.add(source_id="bw", company="Brightwater", status="applied", applied_at=store.now())
+        store.set_status(self.conn, self.job, "interviewing")
+
+    def round(self, at, kind="phone_screen"):
+        interviews.add_round(self.conn, self.job, {"at": at, "kind": kind, "with_whom": "Dana"})
+
+    def kinds(self):
+        return [group["kind"] for group in server.build_state(self.conn, CFG)["inbox"]]
+
+    def test_a_round_three_days_out_and_one_over_today_come_right_after_send(self):
+        self.round(f"{(self.today + timedelta(days=3)).isoformat()}T10:00")
+        self.round(f"{self.today.isoformat()}T00:00", kind="technical")
+        kinds = self.kinds()
+        shown = [k for k in kinds if k in ("Send", "Upcoming", "How it went", "Finish setup", "Follow up")]
+        self.assertEqual(shown[0], "Send")
+        self.assertEqual(sorted(shown[1:3]), ["How it went", "Upcoming"])
+        self.assertEqual(shown[3:], ["Finish setup", "Follow up"])
+
+    def test_the_day_before_a_round_upcoming_comes_above_send(self):
+        self.round(f"{(self.today + timedelta(days=1)).isoformat()}T10:00")
+        kinds = self.kinds()
+        self.assertLess(kinds.index("Upcoming"), kinds.index("Send"))
+
+    def test_send_still_comes_before_a_round_days_away(self):
+        self.round(f"{(self.today + timedelta(days=5)).isoformat()}T10:00")
+        kinds = self.kinds()
+        self.assertLess(kinds.index("Send"), kinds.index("Upcoming"))
+        self.assertLess(kinds.index("Upcoming"), kinds.index("Finish setup"))
+
+    def test_every_item_is_still_in_the_lists_order_of_urgency(self):
+        self.round(f"{(self.today + timedelta(days=1)).isoformat()}T10:00")
+        self.round(f"{(self.today + timedelta(days=4)).isoformat()}T10:00", kind="onsite")
+        orders = server.build_state(self.conn, CFG)["orders"]
+        self.assertEqual([o["rank"] for o in orders], sorted(o["rank"] for o in orders))
+
+
+class Badge(Base):
+    """#559: the rail's To do number counts what needs a decision now. Once drafts exist, setup is told apart: a mark of
+    its own beside the number, still listed under Finish setup, rather than half the number for a week."""
+
+    def setUp(self):
+        super().setUp()
+        todos = [{"what": f"profile/file-{n}.md is still the fictional example's.", "fix": "Replace it."} for n in range(4)]
+        patcher = mock.patch.object(doctor, "workspace_todos", return_value=todos)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        past = (date.today() - timedelta(days=2)).isoformat()
+        self.add(source_id="due", company="Marlow", status="applied", applied_at=store.now(), next_action="Follow up",
+                 next_action_date=past)
+
+    def badges(self):
+        state = server.build_state(self.conn, CFG)
+        counted: dict[str, list[str]] = {}
+        for order in state["orders"]:
+            counted.setdefault(order["badge"] or "", []).append(order["kind"])
+        return counted, state
+
+    def test_with_drafts_the_number_counts_sends_and_follow_ups_and_setup_is_apart(self):
+        for n, company in enumerate(("Kestrel", "Quill", "Halcyon", "Brightwater")):
+            self.add(source_id=f"r{n}", company=company, status="ready", fit="strong", score=80 - n, ready_at=store.now())
+        counted, state = self.badges()
+        self.assertEqual(sorted(counted["now"]), ["Follow up", "Send", "Send", "Send", "Send"])
+        self.assertEqual(counted["setup"], ["Finish setup"] * 4)
+        # Still listed in full under Finish setup.
+        group = next(g for g in state["inbox"] if g["kind"] == "Finish setup")
+        self.assertEqual(len(group["orders"]), 4)
+
+    def test_a_blocked_first_draft_counts_as_a_draft(self):
+        self.add(source_id="b", company="Pemberton", status="needs_fix")
+        counted, _ = self.badges()
+        self.assertEqual(counted["setup"], ["Finish setup"] * 4)
+        self.assertIn("Blocked", counted["now"])
+
+    def test_before_any_draft_setup_counts_in_the_number(self):
+        counted, _ = self.badges()
+        self.assertEqual(sorted(counted["now"]), ["Finish setup"] * 4 + ["Follow up"])
+        self.assertNotIn("setup", counted)
+
+    def test_a_draft_sent_long_ago_still_counts_as_drafts_existing(self):
+        self.add(source_id="s", company="Fenwick", status="applied", applied_at=store.now(), ready_at=store.now())
+        self.assertEqual(self.badges()[0]["setup"], ["Finish setup"] * 4)
+
+    def test_the_rail_and_the_browser_tab_count_by_it(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        rail = script[script.index("function renderRail("):]
+        self.assertIn("todoCounts()", rail)
+        self.assertIn("todoCounts()", script[script.index("function render() {"):])
+        self.assertIn('id="count-todo-setup"', (server.STATIC / "index.html").read_text(encoding="utf-8"))
+
+
+class FieldReportOutOfDate(Base):
+    """#547: the field report names jobs as they stood when the run ended. When one it names changes state, such as a
+    blocked draft that Refresh fixed, or To do's Send first moves to another draft, the report says it's out of date
+    and names the current pick, so the report and the list never disagree unsaid."""
+
+    def setUp(self):
+        super().setUp()
+        self.bw = self.add(source_id="bw", company="Brightwater", title="Firmware Engineer", status="ready", fit="strong", score=80)
+        self.quill = self.add(source_id="q", company="Quill", title="Controls Engineer", status="ready", fit="good", score=70)
+        self.pem = self.add(source_id="pm", company="Pemberton", title="Robotics Engineer", status="needs_fix", fit="good", score=75)
+        daily.save_briefing(self.conn, "Send Brightwater (Firmware Engineer) first. Blocked by the assay: Pemberton.",
+                            {self.bw: "ready", self.quill: "ready", self.pem: "needs_fix"}, self.bw)
+        # Written a little while ago, so what's done in the test comes after it.
+        self.conn.execute("UPDATE briefings SET ts = ?", ((datetime.now(UTC) - timedelta(minutes=5)).isoformat(timespec="seconds"),))
+
+    def report(self):
+        return server.build_state(self.conn, CFG)["briefing"]
+
+    def test_as_written_it_isnt_out_of_date(self):
+        report = self.report()
+        self.assertEqual((report["since"], report["changed"], report["pick"]), ({}, [], None))
+        self.assertNotIn("named", report)  # What it was written against stays on the server.
+
+    def test_a_blocked_draft_fixed_since_is_named_with_where_it_is_now(self):
+        store.set_status(self.conn, self.pem, "ready")
+        self.assertEqual(self.report()["changed"], [{"name": "Pemberton (Robotics Engineer)", "now": "ready to send"}])
+        # Pemberton is a good fit, so the pick stays Brightwater's.
+        self.assertIsNone(self.report()["pick"])
+
+    def test_a_draft_blocked_since_is_named_too(self):
+        store.set_status(self.conn, self.quill, "needs_fix")
+        self.assertEqual(self.report()["changed"], [{"name": "Quill (Controls Engineer)", "now": "blocked by the assay"}])
+
+    def test_when_send_first_moves_the_report_names_the_current_pick(self):
+        soon = date.today() + timedelta(days=1)
+        self.conn.execute("UPDATE jobs SET description = ? WHERE id = ?", (f"Applications accepted until {spelled(soon)}.", self.quill))
+        report = self.report()
+        self.assertEqual(report["changed"], [])
+        self.assertEqual(report["pick"], {"was": "Brightwater (Firmware Engineer)", "now": "Quill (Controls Engineer)"})
+        # The same draft To do tags Send first.
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual((sends[0]["job_id"], sends[0].get("first")), (self.quill, True))
+
+    def test_applying_to_its_pick_is_said_once_and_the_pick_moves_on(self):
+        store.set_status(self.conn, self.bw, "applied")
+        report = self.report()
+        self.assertEqual(report["since"], {"applied": 1})
+        self.assertEqual(report["changed"], [])  # Said already, as applied.
+        self.assertEqual(report["pick"], {"was": "Brightwater (Firmware Engineer)", "now": "Quill (Controls Engineer)"})
+
+    def test_nothing_left_to_send_is_a_pick_of_none(self):
+        for job in (self.bw, self.quill):
+            store.set_status(self.conn, job, "applied")
+        self.assertEqual(self.report()["pick"], {"was": "Brightwater (Firmware Engineer)", "now": None})
+
+    def test_a_report_from_before_this_was_kept_says_only_what_it_did(self):
+        self.conn.execute("INSERT INTO briefings (ts, body) VALUES (?, 'An older report.')", (store.now(),))
+        store.set_status(self.conn, self.pem, "ready")
+        report = self.report()
+        self.assertEqual((report["changed"], report["pick"]), ([], None))
+
+    def test_the_page_says_what_changed_and_the_current_pick(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        shown = script[script.index("function renderBriefing("):script.index("// Checking again rebuilds")]
+        self.assertIn("b.changed", shown)
+        self.assertIn("b.pick", shown)

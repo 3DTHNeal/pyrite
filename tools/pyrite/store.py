@@ -163,10 +163,11 @@ REPLY_DISMISSED = "reply_dismissed"
 # Logged when you reach out about an application, such as a note to the hiring manager. It doesn't change the status.
 REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
-# scam or reply and an interview's or offer's next step, then anything closing within two days. Then the drafts to send,
-# the morning's main action, and postings waiting to be judged, then what setup still needs, then what's due, such as a
-# follow-up, then what needs fixing or a decision, and last what can wait.
-TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX, TODO_LATER = range(8)
+# scam or reply, an interview today or tomorrow and an interview's or offer's next step, then anything closing within
+# two days. Then the drafts to send, the morning's main action, then the week's interviews and the rounds just over
+# (#558), then postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then
+# what needs fixing or a decision, and last what can wait.
+TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_ROUND, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX, TODO_LATER = range(9)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -265,7 +266,8 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS briefings (
     id INTEGER PRIMARY KEY,
     ts TEXT NOT NULL,
-    body TEXT NOT NULL
+    body TEXT NOT NULL,
+    named TEXT
 );
 CREATE TABLE IF NOT EXISTS claude_runs (
     id INTEGER PRIMARY KEY,
@@ -713,18 +715,21 @@ def _migrate(conn) -> None:
     alert_columns = {row["name"] for row in conn.execute("PRAGMA table_info(mail_alerts)")}
     source_columns = {row["name"] for row in conn.execute("PRAGMA table_info(source_status)")}
     rejected_columns = {row["name"] for row in conn.execute("PRAGMA table_info(rejected)")}
+    briefing_columns = {row["name"] for row in conn.execute("PRAGMA table_info(briefings)")}
     # The sent copy's fingerprints, and the folder's as they were when you said its changes since were fine. Then a
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
     # scam warning's text. Then how many of a board's postings the filters leave out, by reason. Then an offer's terms,
     # as you wrote them down (offers.py). Then a closing date you set, and what Undo puts back (tracking.py). Then what a
     # posting left out was, so Profile can say what a change lets in. Then the process doing a run, and when it started (tasks.py).
     # Then the board's text of a job you added with your own, which tells the board's other listings of it (discover._link).
-    # Then what a run was asked for, such as the lean a generic resume takes (tasks.py).
+    # Then what a run was asked for, such as the lean a generic resume takes (tasks.py). Then the jobs a field report
+    # names, as they stood, and its pick to send first (daily.save_briefing).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("jobs", "closes_on", columns), ("jobs", "undo", columns), ("jobs", "board_text", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns), ("tasks", "args", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
+                                ("briefings", "named", briefing_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:
             try:

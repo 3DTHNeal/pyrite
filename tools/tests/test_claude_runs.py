@@ -244,6 +244,10 @@ class InterviewPrep(ClaudeRun):
         self.assertEqual(detail["prep_file"], f"{self.rel}/{prep.BRIEF}")
         self.assertIn(detail["prep_file"], detail["files"])
         self.assertEqual(server.resolve_file(detail["prep_file"]), self.brief.resolve())
+        # Documents shows the brief itself, and when it was written rather than when it was last looked at (#544).
+        self.assertEqual(detail["prep_md"], BRIEF)
+        done = self.conn.execute("SELECT ts FROM events WHERE job_id = ? AND kind = ?", (self.job, prep.DONE)).fetchone()[0]
+        self.assertEqual(detail["prep_written"], done)
         # Writing a brief is not an update from the employer.
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "interviewing")
 
@@ -257,15 +261,27 @@ class InterviewPrep(ClaudeRun):
         self.assertFalse(self.brief.exists())
         self.assertEqual(self.prep_state()["state"], "failed")
         self.assertIn("No brief was kept", self.prep_state()["detail"])
-        self.assertEqual(server.job_detail(self.conn, self.job, CFG)["prep_file"], "")
+        detail = server.job_detail(self.conn, self.job, CFG)
+        self.assertEqual((detail["prep_file"], detail["prep_md"], detail["prep_written"]), ("", "", None))
 
     def test_failed_redo_puts_the_earlier_brief_back(self):
         self.brief.write_text(BRIEF, encoding="utf-8")
+        store.log_event(self.conn, self.job, prep.DONE, "Wrote the brief.")
+        written = server.job_detail(self.conn, self.job, CFG)["prep_written"]
         bad = BRIEF + f"\n- Mention {CONFIDENTIAL}.\n"
         self.claude(bad, bad, bad)
         self.assertFalse(self.run_prep())
         self.assertEqual(self.brief.read_text(encoding="utf-8"), BRIEF)
         self.assertIn("earlier brief", self.prep_state()["detail"])
+        # Documents still shows the earlier brief, dated when it was written, not when the redo failed (#544).
+        detail = server.job_detail(self.conn, self.job, CFG)
+        self.assertEqual((detail["prep_md"], detail["prep_written"]), (BRIEF, written))
+
+    def test_a_brief_no_run_wrote_is_dated_by_its_file(self):
+        self.brief.write_text(BRIEF, encoding="utf-8")
+        detail = server.job_detail(self.conn, self.job, CFG)
+        self.assertEqual(detail["prep_md"], BRIEF)
+        self.assertTrue(detail["prep_written"].endswith("+00:00"), detail["prep_written"])
 
     def test_fixed_on_a_later_try(self):
         blocked = BRIEF + "\n- Say you led 137 engineers.\n"
@@ -739,6 +755,9 @@ class RunClaudeNow(ClaudeRun):
         self.assertTrue(json.loads(row["check_result"])["ok"])
         self.assertIn("1 resume is ready", said)
         self.assertEqual(self.conn.execute("SELECT body FROM briefings ORDER BY id DESC").fetchone()[0], said)
+        # The jobs it names, as they stood, and its pick, so the page can tell when it's out of date (#547).
+        named = json.loads(self.conn.execute("SELECT named FROM briefings ORDER BY id DESC").fetchone()[0])
+        self.assertEqual(named, {"first": self.posting, "jobs": {str(self.posting): "ready"}})
         kinds = [r["kind"] for r in self.conn.execute("SELECT kind FROM claude_runs ORDER BY id")]
         self.assertEqual(kinds, ["triage", "tailor"])
 

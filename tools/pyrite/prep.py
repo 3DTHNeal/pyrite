@@ -7,6 +7,7 @@ an earlier brief stays. State lives in the job's events.
 """
 import json
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,19 @@ INSTRUCTIONS = Path(__file__).parent / "interview_prep.md"
 def states(conn) -> dict[int, dict[str, Any]]:
     """Each job's latest interview prep run, by job id."""
     return claude_code.latest(conn, STATE_NAMES, STALE_MINUTES, "The run stopped without finishing, so no new brief was kept.")
+
+
+def written(conn, job_id: int, brief: Path) -> str | None:
+    """When the brief on file was written, in UTC: by the last run that kept one, or, for a brief no run wrote, such as
+    one put there by hand, when the file last changed. A failed redo puts the earlier brief back, so it's dated by the
+    run that wrote it, not by the failure (#544)."""
+    row = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, DONE)).fetchone()
+    if row and row[0]:
+        return row[0]
+    try:
+        return datetime.fromtimestamp(brief.stat().st_mtime, UTC).isoformat(timespec="seconds")
+    except OSError:
+        return None
 
 
 def no_resume(job) -> str:

@@ -692,14 +692,26 @@ def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | N
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
                  why: str | None, estimate: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """One to-do item for the postings a Claude run would judge, while none is going or waiting its turn (#527), so the
-    morning's first step isn't only inside the status line. It opens Prospects, and its Run Claude now presses the status
-    line's, which asks first. Where Claude can't run yet, `why` says why, and the item says it after what setup still
-    needs, with no button. After a run that failed, it says what stopped it, which the button would only meet again.
-    `estimate` is the run's calls, low and high, as spend.estimates has them (#552)."""
+    """One to-do item for the postings a Claude run would judge (#527), so the morning's first step isn't only inside
+    the status line. It opens Prospects, and its Run Claude now presses the status line's, which asks first. Where
+    Claude can't run yet, `why` says why, and the item says it after what setup still needs, with no button. After a run
+    that failed, it says what stopped it, which the button would only meet again. `estimate` is the run's calls, low and
+    high, as spend.estimates has them (#552).
+
+    While a Claude run is going or waiting its turn, the item stays where it was, saying when it started and what it's
+    doing, with no button (#551): that's where you look once you've pressed it. It needs no decision, so it's `busy`,
+    which the badge doesn't count. When the run ends it gives way to what the run made."""
     last = runs.get(tasks.CLAUDE) or {}
-    if last.get("state") == "running" or tasks.CLAUDE in waiting:
-        return []
+    after = "What it writes shows under Send when it's done, and the field report says what it did."
+    if last.get("state") == "running":
+        doing = (last.get("detail") or "").strip().rstrip(".")
+        started = datetime.fromisoformat(last["started_at"]).astimezone() if last.get("started_at") else None
+        clock = f", started {started.strftime('%I:%M %p').lstrip('0')}" if started else ""
+        return [{"rank": TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar", "busy": True,
+                 "text": f"Claude run going{clock}", "detail": f"{doing}. {after}" if doing else after}]
+    if tasks.CLAUDE in waiting:
+        return [{"rank": TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar", "busy": True,
+                 "text": "Claude run waiting its turn", "detail": f"{waiting[tasks.CLAUDE]['detail']} {after}"}]
     count = sum(map(worth_judging, jobs))
     if not count:
         return []
@@ -721,6 +733,67 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     plural = "posting" if count == 1 else "postings"
     return [{"rank": TODO_SETUP if why and not IS_EXAMPLE else TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar",
              "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
+
+
+# Where a job the field report names has got to since, in its words (#547).
+REPORT_NOW = {"ready": "ready to send", "needs_fix": "blocked by the assay", "shortlisted": "back in line to be tailored",
+              "new": "back among prospects"}
+
+
+def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], orders: list[dict[str, Any]]) -> None:
+    """Say how far the field report is out of date. It names jobs as they stood when it was written, so `since` counts
+    what you've applied to and passed on since; a pass you undid or reopened doesn't count, since the job is where the
+    report left it, and applying can't be undone. `changed` names any other job it names whose state has moved, such
+    as a blocked draft Refresh fixed, and `pick` the draft To do now says to send first, where it isn't the report's
+    (#547). A report from before it kept what it named says only `since`."""
+    moved_on = conn.execute(
+        """SELECT e.kind, e.job_id FROM events e JOIN jobs j ON j.id = e.job_id
+           WHERE e.ts > ? AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed'))""", (briefing["ts"],)).fetchall()
+    since: dict[str, set[int]] = {}
+    for kind, job_id in moved_on:
+        since.setdefault(kind, set()).add(job_id)
+    briefing["since"] = {kind: len(ids) for kind, ids in since.items()}
+    briefing["changed"], briefing["pick"] = [], None
+    try:
+        named = json.loads(briefing.pop("named", None) or "null")
+    except ValueError:
+        named = None
+    if not isinstance(named, dict):
+        return
+    by_id = {job["id"]: job for job in jobs}
+    said = set().union(*since.values())
+    name = lambda job: f"{job['company']} ({job['title']})"  # As the report names each.
+    for key, was in (named.get("jobs") or {}).items():
+        job = by_id.get(int(key))
+        if job and job["status"] != was and job["id"] not in said:
+            briefing["changed"].append({"name": name(job), "now": REPORT_NOW.get(job["status"], words.status_name(job["status"]).lower())})
+    first = named.get("first")
+    sends = [order["job_id"] for order in orders if order["kind"] == "Send"]
+    now = sends[0] if sends else None
+    if now != first and (first or now):
+        briefing["pick"] = {"was": name(by_id[first]) if first in by_id else None, "now": name(by_id[now]) if now in by_id else None}
+
+
+def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:
+    """Mark how the rail's To do badge counts each item (#559): "now" in its number, which is what needs a decision now,
+    "setup" in a mark of its own beside it, or None for an item that only says what's going on, such as a run under
+    way. Setup is told apart once any draft exists: before the first, finishing it is what there is to do, so it's
+    counted in the number. Every item stays on the list either way."""
+    drafted = any(job["ready_at"] or job["status"] in ("ready", "needs_fix") for job in jobs)
+    for order in orders:
+        order["badge"] = None if order.get("busy") else "setup" if drafted and order["kind"] == "Finish setup" else "now"
+
+
+def _round_orders(conn, preps: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The interview rounds' to-do items. One coming up whose job has a prep brief opens the brief itself, on
+    Documents, rather than the top of the tab (#544)."""
+    found = interviews.round_orders(conn, prep_line=lambda row: _prep_line(row, preps))
+    folders = {row["id"]: row["app_folder"] for row in conn.execute("SELECT id, app_folder FROM jobs WHERE app_folder != ''")}
+    for order in found:
+        folder = folders.get(order["job_id"])
+        if order["kind"] in ("Upcoming", "Act now") and folder and (ROOT / folder / prep.BRIEF).is_file():
+            order["focus"] = "prep"
+    return found
 
 
 def _prep_line(row, preps: dict[int, dict[str, Any]]) -> str:
@@ -854,13 +927,6 @@ def build_state(conn, cfg) -> dict[str, Any]:
     closed = [{"label": label, "count": at(status)} for status, label in closed_labels.items() if at(status)]
     brief = conn.execute("SELECT * FROM briefings ORDER BY id DESC LIMIT 1").fetchone()
     briefing = dict(brief) if brief else None
-    if briefing:
-        # The report names jobs as they stood when it was written, so say how much has moved since. A pass you undid
-        # or reopened doesn't count: the job is where the report left it. Applying can't be undone.
-        briefing["since"] = {kind: count for kind, count in conn.execute(
-            """SELECT e.kind, COUNT(DISTINCT e.job_id) FROM events e JOIN jobs j ON j.id = e.job_id
-               WHERE e.ts > ? AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed')) GROUP BY e.kind""",
-            (briefing["ts"],))}
     # The boards search.toml watches now, and the inbox, as `pyrite queue` and the briefing report them.
     source_rows = discover.watched_status(conn, cfg, demo=IS_EXAMPLE)
     # How many of each board's postings the filters leave out, and why in words, in place of the JSON it's kept as.
@@ -898,8 +964,11 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                               bool(cfg.get("dashboard", {}).get("reach_out", True)))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
-                    + interviews.round_orders(conn, prep_line=lambda row: _prep_line(row, preps)),
+                    + _round_orders(conn, preps),
                     key=lambda order: order["rank"])
+    _badges(orders, jobs)
+    if briefing:
+        _report_moved(conn, briefing, jobs, orders)
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
     # check again isn't, and is counted apart.
     stats["to_send"] = sum(order["kind"] == "Send" for order in orders)
@@ -1094,6 +1163,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     )]
     job["notes_md"] = ""
     job["prep_file"] = ""
+    # The brief itself, for Documents to show beside the button that writes it, and when it was written (#544).
+    job["prep_md"] = ""
+    job["prep_written"] = None
     job["fill_sheet"] = ""
     job["can_fill"] = False
     if job["app_folder"]:
@@ -1103,6 +1175,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
             job["notes_md"] = path.read_text(encoding="utf-8")
         if (folder / prep.BRIEF).exists():
             job["prep_file"] = f"{job['app_folder']}/{prep.BRIEF}"
+            job["prep_md"] = (folder / prep.BRIEF).read_text(encoding="utf-8", errors="replace")
+            job["prep_written"] = prep.written(conn, job_id, folder / prep.BRIEF)
         if (folder / fill.SHEET).exists():
             job["fill_sheet"] = f"{job['app_folder']}/{fill.SHEET}"
         # The sheet is for filling the form, so a sent job doesn't get a new one.

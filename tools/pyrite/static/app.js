@@ -570,14 +570,23 @@ function renderKpis() {
 }
 
 // The report names jobs as they stood when it was written. Once you've applied or passed since, fold it away and say so.
+// The field report, which names jobs as they stood when the run ended. Once a job it names has moved on, or To do's
+// Send first is another draft, it folds away under what's changed and the draft to send first now (#547), so the
+// report and the list below never disagree without saying so.
 function renderBriefing() {
   const b = state.briefing;
   if (!b) return fill($("briefing"));
   const since = b.since || {};
   const moved = [since.applied ? `applied to ${plural(since.applied, "job")}` : "", since.passed ? `passed on ${since.passed}` : ""].filter(Boolean);
-  if (!moved.length) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), b.body);
+  const changed = b.changed || [];
+  const parts = [moved.length ? `since then you ${moved.join(" and ")}` : "",
+    changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
+      : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
+  const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), b.body);
+  const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
   return fill($("briefing"), h("details", { class: "stale-report" },
-    h("summary", {}, `Field report from ${ago(b.ts)} is out of date: since then you ${moved.join(" and ")}. The list below is current.`),
+    h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, b.body)));
 }
 
@@ -666,10 +675,21 @@ function groupNames(orders) {
 
 // An item's job, on the panel's tab the item names, such as Documents for an interview's prep brief (#535) or for
 // where a blocked draft's fix is (#533), and otherwise Overview, where most items' actions are, rather than whichever
-// tab an earlier item left open. One for a round that's over brings that round's How it went into view.
+// tab an earlier item left open. One for a round that's over brings that round's How it went into view, and one for a
+// round coming up whose brief is written opens the brief.
 async function openOrder(o, sluiceIds) {
   drawerTab = o.drawer || "overview";
+  // An interview with a prep brief opens the brief itself, unfolded, on Documents (#544).
+  if (o.focus === "prep" && o.job_id) briefsOpen.add(o.job_id);
   const opened = await openJob(o.job_id, sluiceIds, true);
+  if (opened && o.focus === "prep") {
+    const summary = $("drawer").querySelector("#prep-brief .prep-brief-text summary");
+    if (summary) {
+      summary.scrollIntoView({ block: "start" });
+      summary.focus();
+    }
+    return;
+  }
   if (!opened || !o.round_id || o.kind !== "How it went") return;
   const round = $("drawer").querySelector(`[data-round="${Number(o.round_id)}"]`);
   const button = round && [...round.querySelectorAll("button")].find((b) => b.textContent === "How it went");
@@ -678,8 +698,35 @@ async function openOrder(o, sluiceIds) {
   button.focus();
 }
 
+// An item on To do, the same from one drawing of the list to the next, so focus can find it again.
+const orderKey = (o) => [o.kind, o.job_id || "", o.round_id || "", o.alert_id || "", o.tab || ""].join("|");
+
+// Where focus was in the list before it's drawn again, as the item's key, its place and the control's words.
+function focusInOrders() {
+  const had = document.activeElement;
+  const li = had && $("orders").contains(had) ? had.closest("li[data-key]") : null;
+  if (!li) return null;
+  const all = [...$("orders").querySelectorAll("li[data-key]")];
+  return { key: li.dataset.key, index: all.indexOf(li), main: had.classList.contains("order"), label: had.textContent };
+}
+
+// Put focus back where it was once the list is drawn again (#551): on the same control of the same item, such as Run
+// Claude now's item, now saying the run is going; on that item's own line where the control is gone; or, where the
+// item itself is gone, on the one that took its place. Never left on the page itself.
+function refocus(was) {
+  if (!was) return;
+  const all = [...$("orders").querySelectorAll("li[data-key]")];
+  const li = all.find((el) => el.dataset.key === was.key) || all[Math.min(was.index, all.length - 1)];
+  if (!li) return;
+  const controls = [...li.querySelectorAll("button, summary, a[href]")].filter((el) => !el.closest(".group-items") || li.closest(".group-items"));
+  const same = !was.main && controls.find((el) => !el.classList.contains("order") && !el.disabled && el.textContent === was.label);
+  const target = same || li.querySelector(".order") || controls[0];
+  if (target) target.focus();
+}
+
 function renderOrders() {
   renderBriefing();
+  const was = focusInOrders();
   const kindClass = (kind) => `kind kind-${kind.toLowerCase().replace(/\s+/g, "-")}`;
   const groups = inboxGroups();
   const sluiceIds = inboxJobIds();
@@ -691,7 +738,7 @@ function renderOrders() {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
     const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
-    return h("li", {},
+    return h("li", { "data-key": orderKey(o) },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
@@ -714,7 +761,7 @@ function renderOrders() {
     const folded = folds[group.kind] ?? group.orders.length > (group.open_up_to || INBOX_OPEN_UP_TO);
     const id = `inbox-group-${index}`;
     const recheck = group.action === "recheck" && !state.demo ? group.orders.map((o) => o.job_id) : [];
-    return h("li", { class: `order-group${folded ? " folded" : ""}` },
+    return h("li", { class: `order-group${folded ? " folded" : ""}`, "data-key": `group|${group.kind}` },
       h("div", { class: "group-head" },
         h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind,
           title: folded ? "Shows each of them" : "Folds them into this line", onclick: () => foldGroup(group.kind, !folded) },
@@ -729,6 +776,7 @@ function renderOrders() {
   const leftovers = items.length && !(state.guide && state.guide.active) && groups.every((g) => g.kind === "Finish setup");
   fill($("orders"), !items.length ? firstSteps() || emptyState("mark", "Nothing needs you right now.", "li")
     : leftovers ? [...items, firstSteps(true)].filter(Boolean) : items);
+  refocus(was);
 }
 
 // Run Claude now beside the postings waiting to be judged (#527). It presses the status line's own button, so it asks
@@ -749,8 +797,6 @@ function firstSteps(after = false) {
     return button && !button.disabled ? h("button", { class: "btn small", type: "button", onclick: () => button.click() }, label) : null;
   };
   const kept = state.jobs.filter((j) => j.status === "new").length;
-  // While a Claude run goes, To do has no Judge item and Run Claude now can't be pressed, so this says what's happening.
-  const judging = ((state.tasks || {}).claude || {}).state === "running";
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
   const unread = state.last_run && !state.last_run.stats.postings
     ? state.sources.filter((s) => s.last_error && !isMail(s)).length : 0;
@@ -758,10 +804,6 @@ function firstSteps(after = false) {
     ? [`${after ? "" : "Nothing needs you yet. "}The boards haven't been checked, so there are no postings to look at. Check the boards `
       + "now reads every company you watch and keeps the postings that fit, as the morning run will each day.",
     press("run-sweep", "Check the boards now")]
-    : kept && judging
-      ? [`Prospects has ${plural(kept, "posting")}, and Claude is judging them now. Each draft it writes shows under Ready `
-        + "to send, and here when it needs you.",
-      h("button", { class: "btn small", type: "button", onclick: () => showTab("radar") }, "Open Prospects")]
     : kept
       ? [`Prospects has ${plural(kept, "posting")}. Run Claude now judges ${kept === 1 ? "it" : "them"} and writes `
         + "drafts for the best, or the morning run will. Tailor on one writes it first. Each draft shows under Ready to "
@@ -780,6 +822,14 @@ function firstSteps(after = false) {
       h("small", { class: "muted" }, guide, " in Help says what comes after.")));
 }
 
+// What the To do badge counts, as the server marks each item (#559): `now`, what needs a decision now, in its number,
+// and `setup`, what Finish setup still lists once drafts exist, in a mark of its own beside it. An item that only says
+// what's going on, such as a run under way, counts in neither. A copy of the page from before the marks counts all.
+function todoCounts() {
+  const badge = (o) => (o.badge === undefined ? "now" : o.badge);
+  return { now: state.orders.filter((o) => badge(o) === "now").length, setup: state.orders.filter((o) => badge(o) === "setup").length };
+}
+
 // The rail's counts, and each pipeline stage under Pipeline with how many jobs are at it now, each counted once. A
 // stage opens its own page.
 function renderRail() {
@@ -789,7 +839,14 @@ function renderRail() {
     el.className = `rail-count${tone ? ` ${tone}` : ""}`;
     el.title = why || "";
   };
-  count("count-todo", state.orders.length, "hot", "Things that need you");
+  const todo = todoCounts();
+  const setupSaid = todo.setup ? `${plural(todo.setup, "setup item")} under Finish setup` : "";
+  count("count-todo", todo.now, "hot", setupSaid ? `${todo.now === 1 ? "1 thing that needs" : `${todo.now} things that need`} you now, and ${setupSaid}` : "Things that need you");
+  // Setup apart: a dot beside the number, named for a screen reader as for the pointer.
+  const setupMark = $("count-todo-setup");
+  setupMark.hidden = !todo.setup;
+  setupMark.title = todo.setup ? (todo.now ? `And ${setupSaid}` : `Nothing needs you now but ${setupSaid}`) : "";
+  fill(setupMark, todo.setup ? h("span", { class: "visually-hidden" }, `, and ${setupSaid}`) : null);
   count("count-radar", state.stats.to_triage, "", `${state.stats.fresh} new, ${plural(state.stats.possible_ghosts, "possible ghost")}`);
   const closed = (state.closed || []).reduce((sum, c) => sum + c.count, 0);
   count("count-archive", closed, "", closedLine());
@@ -2618,8 +2675,9 @@ function render() {
   $("demo-tag").hidden = !state.demo;
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
-  // The to-do count shows in the browser tab, so a background tab says when something needs you.
-  document.title = state.orders.length ? `(${state.orders.length}) Pyrite` : "Pyrite";
+  // The to-do count shows in the browser tab, so a background tab says when something needs you, as the rail's does.
+  const todo = todoCounts().now;
+  document.title = todo ? `(${todo}) Pyrite` : "Pyrite";
   renderSweep();
   renderRuns();
   renderHealth();
@@ -3970,19 +4028,39 @@ function prepButton(job) {
     prepping(job) ? "Writing interview prep…" : job.prep_file ? "Redo interview prep" : "Interview prep");
 }
 
+// A day and time as people say it here, with the year only when it isn't this one: "Dec 19, 10:02 AM".
+function dayAndTime(iso) {
+  const when = toDate(iso);
+  const year = when.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return when.toLocaleString(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit" });
+}
+
+// The briefs opened on Documents in this page, by job, so the panel drawn again keeps one open where you left it.
+const briefsOpen = new Set();
+
+// Interview prep on Documents (#544): a run going or failed, then the brief itself, folded under a line that says when
+// it was written, with the assay's notes on it, as the draft's text is under The draft. The interview's item on To do
+// opens it here.
 function prepBlock(job) {
   const result = job.prep;
-  if (!result) return null;
-  const detail = (result.detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
-  if (result.state === "running") {
-    return h("div", { class: "callout" }, h("strong", {}, "Claude is writing your interview prep"),
-      h("p", {}, "This usually takes a few minutes, and you can close this panel meanwhile. A brief is kept only if it passes the assay."));
-  }
-  if (result.state === "failed") {
-    return h("div", { class: "callout bad" }, h("strong", {}, `Last interview prep failed, ${ago(result.at)}`), detail);
-  }
-  return h("div", { class: "callout" }, h("strong", {}, `Interview prep written ${ago(result.at)}`), detail,
-    h("p", { class: "muted" }, "Read it against what you remember. The assay catches invented numbers and terms, not a true fact framed misleadingly."));
+  const detail = (result && result.detail || "").split("\n").filter(Boolean).map((line) => h("p", {}, line));
+  const run = !result ? null : result.state === "running"
+    ? h("div", { class: "callout" }, h("strong", {}, "Claude is writing your interview prep"),
+      h("p", {}, `This usually takes a few minutes, and you can close this panel meanwhile. A brief is kept only if it passes the assay.${job.prep_md ? " The one below stays unless the new one passes." : ""}`))
+    : result.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Last interview prep failed, ${ago(result.at)}`), detail)
+      : null;
+  if (!job.prep_md) return run;
+  const text = h("details", { class: "draft-text prep-brief-text" },
+    h("summary", {}, job.prep_written ? `Interview prep brief, written ${dayAndTime(job.prep_written)}` : "Interview prep brief"),
+    h("div", { class: "prose markdown" }, markdown(job.prep_md)));
+  text.open = briefsOpen.has(job.id);
+  text.addEventListener("toggle", () => (text.open ? briefsOpen.add(job.id) : briefsOpen.delete(job.id)));
+  // What the run that wrote it said, such as what the assay asks you to look at, read before the brief. Not after a
+  // failed redo: that's said above, and the brief below is the earlier one.
+  const notes = result && result.state === "done" && detail.length ? h("div", { class: "callout" }, detail) : null;
+  return h("div", { id: "prep-brief" }, run, h("h3", {}, "Interview prep"), notes, text,
+    h("p", { class: "muted" }, "Read it against what you remember. The assay catches invented numbers and terms, not a true fact framed misleadingly."),
+    h("div", { class: "row" }, fileLink(job.prep_file, "Open the file", "btn small")));
 }
 
 // What the web says about how the employer works, which every job there shares, and where to read reviews yourself.

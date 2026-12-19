@@ -433,9 +433,11 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     not_written: list[str] = []
     unsure: list[str] = []
     written: set[int] = set()
+    tried: list[int] = []  # Each job the report names as ready, blocked or not written.
     for index, job in enumerate(drafts, start=1):
         if time.monotonic() > deadline:
             break
+        tried.append(job["id"])
         name = f"{job['company']} ({job['title']})"
         doing = f"Tailoring {index} of {len(drafts)}: {job['company']}"
         report(doing)
@@ -465,11 +467,21 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     from . import spend  # Here, since spend reads this module's limits.
 
     text = f"{text} {spend.run_said(conn, began)}"
-    conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (now(), text))
-    conn.commit()
+    named = {job_id: get_job(conn, job_id)["status"] for job_id in tried}
+    if can_go:
+        named[can_go[0]["id"]] = "ready"
+    save_briefing(conn, text, named, can_go[0]["id"] if can_go else None)
     if errors and not worked:
         raise ClaudeFailed(text)  # Every Claude run failed, so the run did none of its work: it failed too, saying why.
     return text
+
+
+def save_briefing(conn, text: str, named: dict[int, str], first: int | None) -> None:
+    """Keep a field report with the jobs it names, each at the status it had, and the draft it says to send first, so
+    the page can tell when it's out of date: a job it names has moved, or To do's Send first is another (#547)."""
+    kept = json.dumps({"first": first, "jobs": {str(job_id): status for job_id, status in named.items()}})
+    conn.execute("INSERT INTO briefings (ts, body, named) VALUES (?, ?, ?)", (now(), text, kept))
+    conn.commit()
 
 
 BATCH_LIMIT = 1000  # a batch takes everything that's waiting, not the daily share
