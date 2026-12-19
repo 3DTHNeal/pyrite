@@ -8,7 +8,7 @@
 
 Only a browser that holds Pyrite's key gets anything from the dashboard. Without it, the page loads but says how to get the key, and nothing is shown or changed. That keeps out other programs and other people's accounts on this computer, and any web page a research run is steered to.
 
-The launchers and `pyrite open` hand your browser the key the first time they open the page, and the browser keeps it for about a year, so a bookmark to <http://127.0.0.1:8787> works after that. `pyrite serve` prints the link with the key in it.
+The launchers and `pyrite open` hand your browser the key the first time they open the page, and the browser keeps it for about a year, so a bookmark to <http://127.0.0.1:8787> works after that. `pyrite serve` prints the link with the key in it. `pyrite demo` prints its link too, and opens it in your browser unless you add `--no-browser`; the locked page reminds you to open that link if you started the demo.
 
 For a phone or another computer that reaches the dashboard by a name under `allowed_hosts`, run `pyrite key` here. Open the link it prints once on that device, with the name it reaches this computer by in place of `127.0.0.1`. Keep that link to yourself, because whoever has it can use the dashboard. If it gets out, `pyrite key --new` makes a new key, and every browser then needs the launcher or the new link again. The key is kept in `~/.config/pyrite/dashboard-key`, outside your workspace, so no Claude run can read it.
 

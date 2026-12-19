@@ -1,3 +1,4 @@
 ### Fixed
 
 - Work search counts an interview on the day of its round, once that day has come, not on the day the job moved to **Interviewing**. A round still to come isn't counted, each day with rounds counts once, a **Take-home** round counts as a skills test, and an interview you logged by hand on the same day takes the round's place rather than counting twice. A job in Interviewing with no round is listed on the tab so you can add the round's day. Weeks you saved or claimed before this may count differently now: check them against the tab before you claim again.
+- `pyrite demo` opens the dashboard in your browser with its key, as `pyrite open` does, and still prints the link; `--no-browser` only prints it. The README's **Try it** says to open that link rather than the bare address, and to look under the Globex card's **Documents** tab for the assay's verdict. The locked page, when it's the demo, says to open the link the demo printed.

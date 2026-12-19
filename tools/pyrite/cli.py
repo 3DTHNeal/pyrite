@@ -1348,7 +1348,7 @@ def cmd_demo(args):
     conn = connect()
     print(demo.load(conn, load_config()))
     conn.close()
-    serve(args.port)
+    serve(args.port, open_browser=not args.no_browser)
 
 
 @_with_db
@@ -1901,6 +1901,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("demo", "serve the fictional example, without touching your own data")
     # Checked here, before the demo reloads the example's database for a server that couldn't start.
     p.add_argument("--port", type=PORT, default=8788, help="the port to serve it on (8788), apart from your own dashboard's")
+    p.add_argument("--no-browser", action="store_true", help="only print the link with the key, without opening it in the browser")
     p.set_defaults(func=cmd_demo)
 
     p = command("help", "explain one command, or list them all")

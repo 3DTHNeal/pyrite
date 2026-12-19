@@ -26,7 +26,7 @@ Python 3.11 or newer, no install needed. Where `python` is older or missing, use
 python tools/pyrite.py demo
 ```
 
-Then open <http://127.0.0.1:8788>, and leave the window you ran it in open: closing it, or Ctrl+C, stops the dashboard. The demo is a fictional candidate, Alex Rivera, applying to made-up companies. Open the Globex Automation card to see the assay's verdict on a bad draft.
+It opens the dashboard in your browser. If the browser doesn't open, open the link it prints, the one ending in `?key=…`: the dashboard answers only a browser that has its key, so the bare address shows a locked page. Leave the window you ran it in open: closing it, or Ctrl+C, stops the dashboard. `--no-browser` only prints the link. The demo is a fictional candidate, Alex Rivera, applying to made-up companies. Open the Globex Automation card, then its **Documents** tab, to see the assay's verdict on a bad draft.
 
 ## See the assay stop a bad draft
 

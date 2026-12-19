@@ -18,6 +18,7 @@ import threading
 import time
 import tomllib
 import traceback
+import webbrowser
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import date, datetime
@@ -1271,9 +1272,11 @@ class Handler(BaseHTTPRequestHandler):
         return dashkey.matches(morsel.value if morsel else None)
 
     def _key_needed(self) -> None:
+        # The demo is started from a terminal, which printed its own keyed link: `pyrite open` is for a workspace.
+        demo = " Started with `pyrite demo`? Open the link it printed, which carries the key." if IS_EXAMPLE else ""
         self._json({"error": "This browser doesn't have Pyrite's key yet, so nothing can be shown or changed. Open Pyrite "
-                             "from its launcher, or run `pyrite open`. On another device, open the link `pyrite key` prints.",
-                    "key_needed": True}, 401)
+                             "from its launcher, or run `pyrite open`. On another device, open the link `pyrite key` prints."
+                             + demo, "key_needed": True, "demo": IS_EXAMPLE}, 401)
 
     def _take_key(self) -> bool:
         """The launcher's link, /?key=…: keep the key in a cookie the page's scripts can't read, and send the browser on
@@ -2242,14 +2245,21 @@ def make_server(port: int) -> DashboardServer:
                          f"If Pyrite is already running, open http://127.0.0.1:{port}. Otherwise pick another port with --port.") from None
 
 
-def serve(port: int = 8787) -> None:
+def serve(port: int = 8787, open_browser: bool = False) -> None:
+    """Serve the dashboard until Ctrl+C. The link with the key is printed, and with `open_browser`, as `pyrite demo`
+    asks, opened in the browser too, once the port is taken so the page's first request is answered."""
     # First, as the code it notes is what this process has just loaded.
     update.remember_start()
     connect().close()
     server = make_server(port)
     STATE.warm()
-    print(f"Pyrite: {dashkey.link(launch.url(port))}\nOpen that in your browser. The dashboard runs while this window is "
-          "open, and Ctrl+C stops it.", flush=True)
+    link = dashkey.link(launch.url(port))
+    # Spelled out first, since a backslash can't go inside an f-string's braces before Python 3.12.
+    first = "It should open in your browser now. If it doesn't, open" if open_browser else "Open"
+    print(f"Pyrite: {link}\n{first} that link in your browser: it carries the dashboard's key. The dashboard runs while "
+          "this window is open, and Ctrl+C stops it.", flush=True)
+    if open_browser:
+        webbrowser.open(link)
     stop = threading.Event()
     if not IS_EXAMPLE:
         threading.Thread(target=_auto_updates, args=(server, stop), name="pyrite-auto-update", daemon=True).start()
