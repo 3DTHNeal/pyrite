@@ -55,7 +55,8 @@ DATE_LINE = re.compile(
 DRAFTER_VERSION = "3"
 # Pyrite's own rules on top of the assay package: titles, roles, a letter's company and requisition. Bump this whenever
 # a change here could turn a pass into a block or back. A pass records it with the package's version, so a ready draft
-# passed by an older checker shows as changed until it's checked again. 2 checks titles and the company applied to,
+# passed by an older checker shows as changed until it's checked again, and so does the example's AI usage review until
+# tools/seal_example_review.py seals it again. 2 checks titles and the company applied to,
 # 3 binds each number to the fact a sentence cites, once the fact bank gives its facts ids, and 4 reads a draft's notes
 # and citations in the order the builder takes them out, checks titles in headings, and holds a letter's roles, and
 # role lines set apart by commas or dashes, to the record. 5 approves only the titles the sources claim for the
