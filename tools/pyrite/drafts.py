@@ -63,11 +63,27 @@ def blocked_fix(job) -> str:
     return "resume"
 
 
+# The Claude runs that write a draft's files: the daily run's tailoring and polishing, and each rewrite.
+WRITERS = ("tailor", *(kind.usage for kind in refresh.KINDS.values()))
+
+
+def hand_edited(conn, job_id: int) -> bool:
+    """Whether the draft was edited on the dashboard since Claude last wrote it, so a rewrite, which starts again from
+    the posting and the fact bank, would throw the edit away (#569). A Claude run that failed wrote nothing."""
+    edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
+    if not edited:
+        return False
+    wrote = conn.execute(f"SELECT MAX(ts) FROM claude_runs WHERE job_id = ? AND ok = 1 AND kind IN ({', '.join('?' * len(WRITERS))})",
+                         (job_id, *WRITERS)).fetchone()[0]
+    return wrote is None or edited >= wrote
+
+
 def panel_fix(job) -> str | None:
     """The fix a blocked draft's panel names on its main button, from blocked_fix() and what the panel can do: "confirm"
     when every finding is one a line it offers to confirm would clear (#417), so the question is whether that line is
-    true; "edit" when the fix is a rewrite but none can run here; None for a draft that isn't blocked, or that has
-    nothing to fix with, which keeps Tailor this one first."""
+    true; "edit" when the fix is a rewrite but none can run here, or the draft was edited by hand since Claude wrote it,
+    which a rewrite would throw away (#569); None for a draft that isn't blocked, or that has nothing to fix with, which
+    keeps Tailor this one first."""
     if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
         return None
     errors = {error.replace(checks.ELSEWHERE, "") for error in (job["check_result"] or {}).get("errors") or []}
@@ -81,6 +97,8 @@ def panel_fix(job) -> str | None:
         fix = "resume" if any(error.startswith(checks.DRAFT_LABELS[FILES["resume"]]) for error in errors) else "letter"
     if fix == "letter" and not job.get("can_refresh_letter"):
         fix = "resume"
+    if fix in ("resume", "letter") and job.get("hand_edited") and job.get("can_edit"):
+        return "edit"
     if fix == "resume" and not job.get("can_refresh"):
         return "edit" if job.get("can_edit") else None
     return fix
@@ -93,7 +111,7 @@ def fix_now(conn, job, cfg: dict[str, Any]) -> str | None:
     if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
         return None
     can_refresh = job["status"] in refresh.REFRESHABLE and not job["applied_at"]
-    view = {**job, "can_refresh": can_refresh, "can_edit": refusal(conn, job) is None,
+    view = {**job, "can_refresh": can_refresh, "can_edit": refusal(conn, job) is None, "hand_edited": hand_edited(conn, job["id"]),
             "can_refresh_letter": can_refresh and texts(job)["letter"] is not None, "confirmable": {}}
     if blocked_fix(job) == "confirm":
         view["confirmable"] = _confirmable_now(conn, job, cfg)

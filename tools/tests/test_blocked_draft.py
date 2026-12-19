@@ -303,6 +303,8 @@ class PassedOnARetry(ClaudeRun):
 
 # A resume line the title and role checks block, and that's true: one the panel offers to confirm (#417).
 HONEST = "- Firmware lead on 3 robot launches."
+# A true sum, which blocks since the fact bank gives only its parts (#569).
+MENTORED = "- Mentored 5 graduate researchers (3 PhD, 2 MSc) through their theses."
 BLOCKED_RESUME = RESUME.replace("- Software lead on 3 robot launches.", HONEST, 1)
 
 
@@ -463,6 +465,36 @@ class BlockedJob(ClaudeRun):
         self.assertIn("Claude is rewriting it now", item["detail"])
         self.assertNotIn("fixes it now", item["detail"])
 
+    def test_a_hand_edited_draft_blocked_for_a_number_is_fixed_by_editing_not_refreshing(self):
+        # A rewrite would throw the edit away, so the main button is Edit, and To do says so (#569).
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")
+        self.assertEqual(self.detail()["blocked_fix"], "resume")
+        self.assertFalse(self.detail()["hand_edited"])
+        report = drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{MENTORED}\n"})
+        self.assertIn("Resume has numbers not in the fact bank: 5", report["errors"])
+        job = self.detail()
+        self.assertTrue(job["hand_edited"])
+        self.assertEqual(job["blocked_fix"], "edit")
+        self.assertIn(server.BLOCKED_FIX_WORDS["edit"], self.todo()["detail"])
+        self.assertNotIn("Refresh resume", self.todo()["detail"])
+        # Once Claude has rewritten it since, it's Claude's draft again, and a rewrite is the fix.
+        self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok) VALUES (?, ?, 'refresh', 1)",
+                          (self.job, "9999-01-01T00:00:00+00:00"))
+        self.conn.commit()
+        self.assertFalse(self.detail()["hand_edited"])
+        self.assertEqual(self.detail()["blocked_fix"], "resume")
+        # A Claude run that failed rewrote nothing.
+        self.conn.execute("DELETE FROM claude_runs")
+        self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok) VALUES (?, ?, 'tailor', 0)",
+                          (self.job, "9999-01-01T00:00:00+00:00"))
+        self.conn.commit()
+        self.assertEqual(self.detail()["blocked_fix"], "edit")
+
+    def test_a_hand_edited_draft_blocked_only_for_a_title_still_offers_the_line(self):
+        self.blocked(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")  # A draft of Claude's, before the edit.
+        drafts.save(self.conn, CFG, self.job, {"resume": BLOCKED_RESUME})
+        self.assertEqual(self.detail()["blocked_fix"], "confirm")
+
     def test_the_groups_note_says_how_to_fix_one_now(self):
         cause = server.INBOX_CAUSES["Blocked"]
         self.assertIn("fix", cause)
@@ -599,6 +631,56 @@ class InTheBrowser(Base):
         self.assertEqual(len(asked), 1, asked)
         self.assertIn("rewrite this resume", asked[0])
         self.assertIn("resume.previous.md", asked[0])
+
+    def hand_edited(self) -> None:
+        """A draft of Claude's blocked for a number, then edited by hand and blocked for another (#569)."""
+        self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")["ok"])
+        report = drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{MENTORED}\n"})
+        self.assertIn("Resume has numbers not in the fact bank: 5", report["errors"])
+
+    def test_a_hand_edited_draft_blocked_for_a_number_is_fixed_by_editing(self):
+        self.hand_edited()
+        primary, more = self.panel(self.buttons, "Overview")
+        self.assertEqual(primary, "Edit the draft")
+        self.assertIn("Retry on the next run", more)
+
+    def test_a_number_block_says_the_two_honest_fixes_and_adds_the_line_as_a_fact(self):
+        self.hand_edited()
+
+        def look(page):
+            said = page.locator("#drawer .callout.bad .not-sourced").inner_text()
+            page.click("#drawer .not-sourced button:text-is('Add it to your fact bank')")
+            page.wait_for_selector("#profile-view .profile-fact input")
+            added = page.locator("#profile-view .profile-fact input").evaluate_all("(inputs) => inputs.map((i) => i.value)")
+            focused = page.evaluate("() => document.activeElement && document.activeElement.value")
+            return said, added, focused, page.locator("#profile-view .callout.info[role=status]").inner_text()
+        said, added, focused, note = self.panel(look)
+        self.assertIn("If it's true, add it to your fact bank", said)
+        self.assertIn("write the line as your fact bank does", said)
+        self.assertIn("can't clear a number or a term", said)
+        self.assertIn("throw away your edit", said)
+        self.assertEqual(added.count(MENTORED[2:]), 1, added)
+        self.assertEqual(focused, MENTORED[2:])
+        self.assertIn("Change it to say only what's true", note)
+
+    def test_a_draft_of_claudes_blocked_for_a_number_says_the_fixes_without_the_edit(self):
+        self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n- Ran 12 services.\n")["ok"])
+        said = self.panel(lambda page: page.locator("#drawer .not-sourced").inner_text())
+        self.assertIn("If it's true, add it to your fact bank", said)
+        self.assertNotIn("throw away your edit", said)
+
+    def test_refresh_on_a_hand_edited_draft_says_it_replaces_the_edits(self):
+        self.hand_edited()
+
+        def look(page):
+            asked = []
+            page.on("dialog", lambda dialog: asked.append(dialog.message) or dialog.dismiss())
+            page.click("#drawer button:text-is('Refresh resume')")
+            page.wait_for_timeout(200)
+            return asked
+        asked = self.panel(look)
+        self.assertEqual(len(asked), 1, asked)
+        self.assertIn("The rewrite replaces your edits", asked[0])
 
     def test_a_line_to_confirm_is_the_main_buttons_fix_and_it_goes_there(self):
         self.assertFalse(self.draft(BLOCKED_RESUME)["ok"])

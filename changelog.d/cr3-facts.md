@@ -1,6 +1,7 @@
 ### Changed
 
 - **An employer named without its legal suffix is that employer.** With your record naming an employer by its legal name, such as "NB Robotics Corporation", a line such as "Principal firmware engineer at NB Robotics" or "... at NB Robotics Corp." no longer blocks as "isn't an employer on your record". It's held to the titles and dates you held there, as the full name is. A name that goes on after it ("NB Robotics Labs", "NB Robotics of Canada"), a different suffix ("NB Robotics Ltd"), or a short name two employers on record share still blocks. Drafts passed before show as passed by an older assay until checked again (#508).
+- **A blocked draft you edited by hand isn't sent to Refresh resume.** Its main button, and To do, name **Edit the draft**, since a rewrite starts again from your fact bank and your edit wouldn't be in it, and **Refresh resume** asks first with "The rewrite replaces your edits". A block for a number or term now names the two honest ways past it: **Add it to your fact bank**, which opens Profile › Achievements with the line written in as a fact for you to make true and save, or writing the line as your fact bank does, such as "3 PhD students and 2 MSc theses" rather than "5 researchers". The number still needs your fact bank (#569).
 
 ### Added
 

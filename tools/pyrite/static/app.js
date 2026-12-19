@@ -3472,6 +3472,35 @@ function blockedList(job, list) {
   }));
 }
 
+// A finding that a number or a term isn't in your sources, which only a fact can clear: no line confirmed as honest does.
+const NOT_SOURCED = / (?:has numbers|has percentages|spells out numbers|claims a multiple) not in the fact bank| names terms not in your approved sources| repeats terms from the posting/;
+
+// The two honest ways past a number or term the sources don't have (#569): add it as a fact if it's true, or write the
+// line as the fact bank does. The button opens Profile › Achievements with the first such line written in as a fact,
+// for you to make true and save. A rewrite starts again from the fact bank, so it isn't offered as the way here.
+function notSourcedBlock(job) {
+  const errors = (job.check_result && job.check_result.errors) || [];
+  const first = errors.findIndex((error) => NOT_SOURCED.test(error));
+  if (job.status !== "needs_fix" || first < 0) return null;
+  const at = ((job.check_where || {}).errors || [])[first];
+  const flagged = at && (at.values || [])[0] && at.values[0].lines[0];
+  const line = flagged ? flagged.text.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "") : "";
+  const add = h("button", { class: "btn small", type: "button", onclick: () => {
+    profileFactToAdd = line;
+    closeDrawer();
+    showTab("profile/achievements", true);
+  } }, "Add it to your fact bank");
+  return h("div", { class: "not-sourced" },
+    h("p", {}, "A number or term has to be in your fact bank as written, so a sum, a rounded figure or a new word blocks "
+      + "even when it's true. Two honest ways past it:"),
+    h("ul", {},
+      h("li", {}, "If it's true, add it to your fact bank as a fact line, then Check again. ", add),
+      h("li", {}, "Or write the line as your fact bank does, giving its parts as your facts give them, such as “3 PhD "
+        + "students and 2 MSc theses” rather than “5 researchers”.")),
+    h("p", { class: "muted" }, "Confirming a line as honest covers only titles and roles, so it can't clear a number or a term."
+      + (job.hand_edited ? " Refresh resume would rewrite the draft from the fact bank and throw away your edit." : "")));
+}
+
 function checkBlock(job) {
   const result = job.check_result;
   if (!result) return null;
@@ -3482,7 +3511,7 @@ function checkBlock(job) {
   const blocks = verdict ? [verdict] : [];
   if (result.errors && result.errors.length) {
     blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), blockedList(job, list),
-      job.status === "needs_fix" ? recheckButton(job) : null));
+      notSourcedBlock(job), job.status === "needs_fix" ? recheckButton(job) : null));
   }
   const confirming = confirmLinesBlock(job);
   if (confirming) blocks.push(confirming);
@@ -3730,7 +3759,9 @@ async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
-  const question = `${kind.question}${said}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${spendSaid(kind.spend)}`;
+  // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
+  const edits = job.hand_edited ? `\n\nYou edited this draft by hand since Claude wrote it. The rewrite replaces your edits: they won't be in the new version.` : "";
+  const question = `${kind.question}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay. ${kind.kept}${spendSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
