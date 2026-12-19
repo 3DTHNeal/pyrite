@@ -2775,6 +2775,7 @@ function sayWhatEnded(focusWas) {
   const going = {
     runs: Object.fromEntries(Object.keys(RUNS).filter((kind) => tasks[kind] && tasks[kind].state === "running").map((kind) => [kind, tasks[kind].id])),
     preps: new Set(state.jobs.filter(prepping).map((job) => job.id)),
+    refreshes: new Set(state.jobs.filter(refreshing).map((job) => job.id)),
   };
   const seen = goingSeen;
   goingSeen = going;
@@ -2784,6 +2785,19 @@ function sayWhatEnded(focusWas) {
     const job = state.jobs.find((j) => j.id === id);
     if (job) prepEnded(job);
   });
+  [...(seen.refreshes || [])].filter((id) => !going.refreshes.has(id)).forEach((id) => {
+    const job = state.jobs.find((j) => j.id === id);
+    if (job) refreshEnded(job);
+  });
+}
+
+// A rewrite's end said wherever you are, kept or not, with what it said (r4 QA 13).
+const REWRITE_NAMES = { resume: "Refresh resume", letter: "Refresh cover letter", again: "Draft again" };
+function refreshEnded(job) {
+  const run = job.refresh || {};
+  if (!["done", "failed"].includes(run.state)) return;
+  const label = REWRITE_NAMES[run.which] || "The rewrite";
+  announce(`${label} for ${job.company}: ${job.title} ${run.state === "failed" ? "failed" : "finished"}. ${run.detail || ""}`.trim());
 }
 
 // A run's end in a line: what it made, or that it failed and why, as To do's Judge item and the status line say. Focus

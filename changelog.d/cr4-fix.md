@@ -6,3 +6,4 @@
 - **Undo** in the message after a change, such as after **P** passes on a job, now redraws the open panel, so it no longer goes on showing **Passed** and **Undo pass**, says what was undone, and puts focus on the panel's title rather than nowhere.
 - Saving a Settings panel by keyboard keeps focus on its "Saved", rather than dropping it when Save turns grey, and a screen reader no longer hears the connection checks and the run estimate read again after every save.
 - With **Single-letter keys** off, **Previous** and **Next** no longer say they have the shortcuts K and J.
+- When **Refresh resume**, **Refresh cover letter** or **Draft again** ends, a screen reader is told, with what it did, and the job's timeline names it **Rewrite finished**, not **Rewrite kept**, since one that left the document as it was kept nothing.

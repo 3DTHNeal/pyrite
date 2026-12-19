@@ -405,6 +405,30 @@ class SettingsSave(InTheBrowser):
         self.assertEqual([text for text in said if text not in ("Saving…", "Saved")], [], said)
 
 
+class RefreshEnds(InTheBrowser):
+    """r4 QA 13: a rewrite's end is said, what it did included, as the other runs' ends are."""
+
+    def test_a_letter_refresh_ending_is_said(self):
+        from pyrite import refresh
+        job = self.drafted()
+        store.log_event(self.conn, job, refresh.KINDS[refresh.LETTER_KIND].started, "")
+        self.conn.commit()
+
+        def look(page):
+            page.wait_for_selector("#drawer:not([hidden]) .job-number")
+            page.wait_for_timeout(500)
+            store.log_event(self.conn, job, refresh.DONE, "Claude left the cover letter as it was.")
+            self.conn.commit()
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Refresh cover letter')",
+                                   timeout=20000)
+            return self.said(page)
+
+        said = self.browse(look, f"#job-{job}")
+        self.assertIn("finished. Claude left the cover letter as it was.", said)
+        from pyrite import words
+        self.assertNotIn("kept", words.event_name(refresh.DONE))
+
+
 class RunEnds(InTheBrowser):
     """#576: a run's end is said once, with what it made, and focus goes to the field report, not to whatever item
     took the Judge item's place."""
