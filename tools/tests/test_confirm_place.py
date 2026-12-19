@@ -94,6 +94,25 @@ class TheCheck(unittest.TestCase):
                 # And it's offered there, to confirm where it now sits.
                 self.assertEqual([entry["text"] for entry in offered(draft, facts)], [HONEST])
 
+    def test_the_same_line_under_two_roles_is_offered_at_the_one_still_blocked(self):
+        """Confirmed under one role, the same words under another are still blocked there, and the panel offers that
+        row, at its place, rather than the one confirmed already (r4 adversarial 3)."""
+        rows = BLOCKED.split("\n")
+        at = next(i for i, row in enumerate(rows) if row.startswith("#### Senior Firmware Engineer"))
+        twice = "\n".join(rows[:at + 1] + [HONEST] + rows[at + 1:])
+        first = offered(twice)
+        self.assertEqual([entry["text"] for entry in first], [HONEST, HONEST])
+        self.assertEqual({entry["where"] for entry in first},
+                         {PLACE, "resume, Experience › Northbridge Robotics › Senior Firmware Engineer"})
+        facts = confirmed.add(FACTS, HONEST, first[0]["where"])
+        self.assertTrue(check(twice, facts))
+        left = offered(twice, facts)
+        self.assertEqual([(entry["line"], entry["where"]) for entry in left], [(first[1]["line"], first[1]["where"])])
+        # And confirming it there is accepted, and the draft then passes.
+        facts = confirmed.add(facts, HONEST, left[0]["where"])
+        self.assertEqual(check(twice, facts), [])
+        self.assertEqual(offered(twice, facts), [])
+
     def test_one_confirmed_before_places_were_kept_passes_anywhere(self):
         facts = confirmed.add(FACTS, HONEST)
         self.assertEqual(check(moved(BLOCKED, "#### Senior Firmware Engineer"), facts), [])

@@ -656,6 +656,14 @@ class Action(Dashboard):
         self.assertEqual(status, 200)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
 
+    def test_the_line_asked_for_is_the_one_at_the_place_asked_for(self):
+        """The same words may stand under two roles, each its own line to confirm, so the request says where (#433)."""
+        status, data = self.call("/api/facts/confirm-line", {**self.body(), "where": "resume, Summary"})
+        self.assertEqual(status, 400)
+        self.assertIn("nothing to confirm", data["error"])
+        where = "resume, Experience › Northbridge Robotics › Firmware Engineering Manager"
+        self.assertEqual(self.call("/api/facts/confirm-line", {**self.body(), "where": where})[0], 428)
+
     def test_a_stale_page_is_refused_before_any_code_is_sent(self):
         body = {**self.body(), "based_on": {"facts": "0" * 16}}
         status, data = self.call("/api/facts/confirm-line", body)

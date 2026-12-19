@@ -2508,7 +2508,11 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         except store.JobNotFound as err:
             raise ValueError(str(err)) from None
         offered = drafts.confirmable(job, cfg).get(kind, [])
-        entry = next((found for found in offered if found["text"] == line.strip()), None)
+        # The same words may stand at two places, each its own line to confirm (#433): the one asked for, by its place
+        # when the request names one.
+        where = body.get("where")
+        entry = next((found for found in offered if found["text"] == line.strip()
+                      and (not isinstance(where, str) or found.get("where") == where)), None)
         if entry is None:
             raise ValueError(f"That line isn't blocked for a title or a role in {drafts.FILES[kind]} now, so there's "
                              "nothing to confirm. Reload the job to see where its draft stands.")

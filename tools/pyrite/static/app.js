@@ -3973,7 +3973,8 @@ function confirmLinesBlock(job) {
         button.focus();
         return;
       }
-      const body = { job: job.id, kind: entry.kind, line: entry.text, based_on: { facts: job.facts_version } };
+      // Where it sits too, since the same words under two roles are two lines to confirm (#433).
+      const body = { job: job.id, kind: entry.kind, line: entry.text, where: entry.where, based_on: { facts: job.facts_version } };
       // The server checks the draft again once the line is in (#525), which rebuilds its documents when it passes, so
       // the button says so while it waits. Then the panel is drawn from the new verdict.
       const said = button.textContent;

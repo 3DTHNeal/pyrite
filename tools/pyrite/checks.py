@@ -7642,14 +7642,21 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
     for name, text in drafts.items():
         rows = text.split("\n")
         everything = judged(name, text, frozenset())[0]
+        # Each row's place, so the same words under two roles are two candidates, each confirmed where it sits, and a
+        # row confirmed already is skipped for the one still blocked (#433, r4 adversarial 3). check_text reads places
+        # with notes taken out, so they're read the same way here.
+        spots = confirmations.places(COMMENT.sub("", text), "letter" if name.startswith("cover-letter") else "resume")
+        # By the key a confirmation at that place is held by, as check_text compares it.
         candidates: dict[str, int] = {}
         pointed: dict[int, list[str]] = {}  # What each line's findings quote, for the lines no check of their own reads.
         for mark in locate(text, everything):
             pointed.setdefault(mark["line"], []).extend(mark["errors"])
             row = rows[mark["line"] - 1]
             line_key = confirmations.key(row)
-            if line_key and line_key not in confirmed and line_key not in candidates:
-                candidates[line_key] = mark["line"]
+            spot = spots[mark["line"] - 1] if mark["line"] - 1 < len(spots) else ""
+            held = confirmations.placed(spot, line_key)
+            if line_key and not confirmations.covers(confirmed, line_key, spot) and held not in candidates:
+                candidates[held] = mark["line"]
         if not candidates:
             continue
         # Read with every candidate confirmed, so a finding left over is no candidate's, however many there are.
@@ -7712,7 +7719,6 @@ def confirmable(drafts: dict[str, str], cfg: dict[str, Any], sources: str, headi
             listed.append(entry(number, row, own_findings, [error for error in left if error not in gone], None))
         if listed:
             # Where each sits, which a confirmation from the panel is tied to (#433).
-            spots = confirmations.places(text, "letter" if name.startswith("cover-letter") else "resume")
             found[name] = [{**item, "where": spots[item["line"] - 1]} for item in listed]
     return found
 
