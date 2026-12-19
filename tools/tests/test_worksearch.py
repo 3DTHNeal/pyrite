@@ -380,6 +380,8 @@ class InterviewRounds(Base):
         worksearch.remove(self.conn, first["id"])  # One taken off doesn't count, so it's no clash either.
         worksearch.add(self.conn, body, today=THURSDAY)
         self.assertEqual(len([i for i in worksearch.activities(self.conn, THURSDAY) if i["kind"] == "interview"]), 2)
+        with self.assertRaisesRegex(ValueError, "already logged an interview"):  # Nor can putting the first back.
+            worksearch.remove(self.conn, first["id"], undo=True)
 
     def interviews_at(self, now):
         return [(item["id"], item["kind"], item["day"]) for item in worksearch.activities(self.conn, now.date(), now=now)

@@ -440,6 +440,10 @@ def remove(conn, row: Any, undo: bool = False) -> None:
         raise ValueError(f"There's no activity {text or 'without a number'} on the record. Give the number of one you logged, "
                          "or the name of one Pyrite counted as the record shows it, such as applied-12.")
     number = _row_id(row)
+    if undo:
+        kept = conn.execute(f"SELECT day, kind, employer FROM {TABLE} WHERE id = ? AND removed_at IS NOT NULL", (number,)).fetchone()
+        if kept:
+            _logged_twice(conn, dict(kept), number)  # One logged since in its place would count twice.
     changed = conn.execute(
         f"UPDATE {TABLE} SET removed_at = ? WHERE id = ? AND removed_at IS {'NOT ' if undo else ''}NULL",
         (None if undo else store.now(), number))
