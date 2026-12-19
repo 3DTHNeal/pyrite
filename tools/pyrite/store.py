@@ -1087,6 +1087,32 @@ def fix_attempts(conn) -> dict[int, int]:
     return {row["job_id"]: row["tries"] for row in rows}
 
 
+# Where one of the assay's findings ends in a needs_fix event's detail, which joins them with "; ": before the next
+# one's opening capital. A finding may hold "; " itself, inside a line it quotes.
+NEXT_FINDING = re.compile(r"; (?=[A-Z])")
+FINDINGS_KEPT = 500
+
+
+def passed_after(conn, job_id: int) -> dict[str, Any] | None:
+    """For a draft whose latest pass came after the assay blocked it, how many blocked tries there were since the pass
+    before it, if any, and what the first was blocked for (#524): {"blocked": n, "first": its first finding}. None
+    for a draft that passed first time."""
+    rows = conn.execute("SELECT kind, detail FROM events WHERE job_id = ? AND kind IN ('ready', 'needs_fix') ORDER BY id",
+                        (job_id,)).fetchall()
+    if not rows or rows[-1]["kind"] != "ready":
+        return None
+    blocked = []
+    for row in reversed(rows[:-1]):
+        if row["kind"] == "ready":
+            break
+        blocked.append(row["detail"] or "")
+    if not blocked:
+        return None
+    first = NEXT_FINDING.split(blocked[-1], maxsplit=1)[0]
+    # The event keeps the first FINDINGS_KEPT characters of the findings, so one as long as that was cut short.
+    return {"blocked": len(blocked), "first": first + "…" if len(first) >= FINDINGS_KEPT else first}
+
+
 def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, Any]:
     data = dict(row)
     data.pop("undo", None)  # Only Undo reads it.

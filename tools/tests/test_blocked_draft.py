@@ -3,12 +3,15 @@ the lines it's on (#531), the fix named on the job's main button and on To do (#
 says what the earlier tries were blocked for (#524). Nothing here changes a verdict: it only points."""
 import contextlib
 import io
+import shutil
+import threading
 import unittest
 import unittest.mock as mock
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support
-from support import CFG, ClaudeRun
+from support import CFG, RESUME, WORKSPACE, Base, ClaudeRun
 
 from pyrite import checks, cli, pipeline, server, store, words
 
@@ -113,6 +116,113 @@ class PanelAndCommand(ClaudeRun):
                 contextlib.suppress(SystemExit), mock.patch.object(cli, "_as_json", return_value=False):
             cli.main(["check", str(self.job)])
         self.assertIn(f"12: resume.md line {self.at}", out.getvalue())
+
+
+FIRST = "Resume makes an unsupported claim: '- Led IEC 62304 compliance; cut audit findings by 70%.'"
+SECOND = "Resume has numbers not in the fact bank: 62304"
+
+
+class PassedOnARetry(ClaudeRun):
+    """A ready draft that passed after the assay blocked a try at it says what the first try was blocked for (#524)."""
+
+    def history(self, *events: tuple[str, str]) -> dict | None:
+        for kind, detail in events:
+            store.log_event(self.conn, self.job, kind, detail)
+        self.conn.commit()
+        return server.job_detail(self.conn, self.job, CFG)["passed_after"]
+
+    def test_a_pass_after_blocked_tries_names_the_first_ones_reason(self):
+        found = self.history(("shortlisted", "Triage strong"), ("needs_fix", f"{FIRST}; {SECOND}"),
+                             ("needs_fix", SECOND), ("ready", "Tailored and passed the assay"))
+        # The first reason whole, its own semicolon kept: the next one starts with a draft's name.
+        self.assertEqual(found, {"blocked": 2, "first": FIRST})
+
+    def test_a_pass_first_time_says_nothing_extra(self):
+        self.assertIsNone(self.history(("shortlisted", "Triage strong"), ("ready", "Tailored and passed the assay")))
+
+    def test_only_the_tries_since_the_last_pass_count(self):
+        found = self.history(("needs_fix", FIRST), ("ready", "Tailored and passed the assay"),
+                             ("needs_fix", SECOND), ("ready", "Tailored and passed the assay"))
+        self.assertEqual(found, {"blocked": 1, "first": SECOND})
+        # Checked again and passed again, with no block between: nothing to say about this pass.
+        self.assertIsNone(self.history(("ready", "Tailored and passed the assay")))
+
+    def test_only_a_ready_draft_says_it(self):
+        self.history(("needs_fix", FIRST), ("ready", "Tailored and passed the assay"))
+        self.conn.execute("UPDATE jobs SET status = 'needs_fix' WHERE id = ?", (self.job,))
+        self.assertIsNone(server.job_detail(self.conn, self.job, CFG)["passed_after"])
+
+
+class InTheBrowser(Base):
+    """The job's panel, as the dashboard draws it, for a draft in the suite's workspace. Skips without Playwright."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = WORKSPACE / "applications" / f"blocked-{id(self)}"
+        self.folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        (self.folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
+                        mock.patch.object(pipeline, "_build", return_value=""),
+                        mock.patch.object(server, "update_state", return_value={"available": False, "off": True})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.job = self.add(status="shortlisted", app_folder=self.folder.relative_to(WORKSPACE).as_posix(),
+                            company=support.LETTER_ROLE[0], title=support.LETTER_ROLE[1], description="A posting.")
+        self.conn.commit()
+
+    def draft(self, resume: str) -> dict:
+        (self.folder / "resume.md").write_text(resume, encoding="utf-8")
+        report = pipeline.finish_job(self.conn, CFG, self.job)
+        self.conn.commit()
+        return report
+
+    def panel(self, look, tab: str = "Documents", width: int = 1920, height: int = 1080):
+        """Runs `look(page)` on the job's panel, open at `tab`, and returns what it gives back."""
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with sync_playwright() as pw:
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": width, "height": height})
+                    page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/#job-{self.job}")
+                    page.wait_for_selector("#drawer:not([hidden]) .job-number")
+                    page.click(f"#drawer [role=tab]:text-is('{tab}')")
+                    return look(page)
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_each_flagged_number_and_term_shows_its_line(self):
+        line = "- Ran the team's Kubernetes deployment for 12 services."
+        rows = RESUME.rstrip("\n").split("\n")
+        self.assertFalse(self.draft("\n".join([*rows, line]) + "\n")["ok"])
+        said = self.panel(lambda page: page.locator("#drawer .callout.bad .flagged-lines").all_inner_texts())
+        at = len(rows) + 1
+        self.assertIn(f"12 is on resume.md, line {at}: {line}", "\n".join(said))
+        self.assertIn(f"Kubernetes is on resume.md, line {at}: {line}", "\n".join(said))
+
+    def test_a_draft_that_passed_on_a_retry_says_what_the_first_was_blocked_for(self):
+        store.log_event(self.conn, self.job, "needs_fix", f"{FIRST}; {SECOND}")
+        self.assertTrue(self.draft(RESUME)["ok"])
+        said = self.panel(lambda page: page.locator("#drawer .callout.passed").inner_text())
+        self.assertIn(f"Passed on the 2nd try. The 1st was blocked for: {FIRST}. Read the same part", said)
+
+    def test_a_draft_that_passed_first_time_shows_nothing_extra(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        said = self.panel(lambda page: (page.locator("#drawer .callout.passed").inner_text(),
+                                        page.locator("#drawer .passed-retried").count()))
+        self.assertIn("The assay passed this draft", said[0])
+        self.assertEqual(said[1], 0)
 
 
 if __name__ == "__main__":

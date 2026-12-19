@@ -3302,7 +3302,21 @@ function passedBlock(job) {
     h("p", {}, `Checked${when} against your fact bank, approved sources and [guard] rules, none of which has changed since, `
       + `and nothing in it was blocked.${warned ? " Read what's under Worth a look before you send it." : ""}`),
     lines.length ? h("p", {}, `It passed when checked again after you confirmed ${lines.map((line) => `“${line}”`).join(" and ")} as honest. `
-      + othersChecked(confirmedOthers.get(job.id))) : null);
+      + othersChecked(confirmedOthers.get(job.id))) : null,
+    retriedNote(job));
+}
+
+// 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st.
+const ordinal = (n) => `${n}${[11, 12, 13].includes(n % 100) ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
+
+// A draft that passed after the assay blocked a try at it, with what the first was blocked for (#524): the clearest sign
+// the check caught something, and where to read closest. One that passed first time says nothing here.
+function retriedNote(job) {
+  const after = job.passed_after;
+  if (!after || !after.blocked) return null;
+  const stop = /[.!?…]$/.test(after.first) ? "" : ".";
+  return h("p", { class: "passed-retried" }, `Passed on the ${ordinal(after.blocked + 1)} try. The 1st was blocked for: `
+    + `${after.first}${stop} Read the same part of this draft closely before you send it.`);
 }
 
 // What checking the other ready drafts again after a confirmation found, as the server answered (recheck_ready).

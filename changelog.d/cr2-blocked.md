@@ -1,3 +1,4 @@
 ### Changed
 
 - **A block for numbers or terms says which line they're on.** Under Documents, each number and term a finding lists, such as "Resume has numbers not in the fact bank: 12, 62304", shows the line of the draft it's on, with its line number, as an unsupported claim already quotes its line. `pyrite check` puts each one on its line too. A number is found by its value, so the 12 of a finding isn't the 2012 of a date. The verdict itself doesn't change (#531).
+- **A draft that passed on a retry says what the first try was blocked for.** Under Documents, beside **The assay passed this draft**, a draft the assay blocked before it passed says which try passed and what the first was blocked for, such as an unsupported claim it quoted, so you know which part to read closest before sending. A draft that passed first time shows nothing extra (#524).

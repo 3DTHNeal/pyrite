@@ -399,7 +399,7 @@ def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str
         pass  # Still blocked, for what the new verdict says, with no try used.
     elif status in ("new", "shortlisted", "needs_fix", "ready"):
         # Ready means the draft on disk passes. One that was ready and no longer passes isn't.
-        set_status(conn, job_id, "needs_fix", "; ".join(report["errors"])[:500])
+        set_status(conn, job_id, "needs_fix", "; ".join(report["errors"])[:store.FINDINGS_KEPT])
     conn.commit()
 
 

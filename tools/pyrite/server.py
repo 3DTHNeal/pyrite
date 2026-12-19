@@ -948,6 +948,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     _attach_history(job, _applied_by_company(conn), cfg.get("dashboard", {}).get("max_per_company", DEFAULT_MAX_PER_COMPANY))
     job["seen"] = bool(conn.execute("SELECT 1 FROM events WHERE job_id = ? AND kind = ?", (job_id, SEEN)).fetchone())
     job["can_unpass"] = job["status"] == "passed" and _status_before_pass(conn, job_id) is not None
+    # A ready draft that passed after blocked tries says what the first was blocked for, beside its pass (#524).
+    job["passed_after"] = store.passed_after(conn, job_id) if job["status"] == "ready" else None
     job["reached_out"] = job_id in store.outreach(conn)
     job["can_reach_out"] = bool(job["applied_at"]) and job["status"] in store.ACTIVE
     # What Edit, Remove and Back a stage offer (tracking.py).
