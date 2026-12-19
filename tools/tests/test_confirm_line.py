@@ -959,6 +959,23 @@ class AfterConfirming(Dashboard):
         self.assertEqual(self.status(self.other), "needs_fix")
         self.assertFalse(self.result(self.other)["ok"])
 
+    def test_a_profile_save_that_changes_facts_md_says_so_and_names_what_it_blocked(self):
+        # The page reloads its state on facts_changed, so To do stops calling the drafts ready at once, and says which
+        # an addition moved to Blocked, rather than leaving them under Send until the next poll.
+        facts = self.facts.replace("## Contact\n", "## Contact\n@ Chicago, IL · (555) 010-9999 · alex@example.com\n", 1)
+        data = self.save_facts(facts)
+        self.assertTrue(data["facts_changed"])
+        self.assertEqual(data["rechecked"], {"checked": 1, "dropped": [self.other]})
+        edited = facts.replace("- Hired 4 engineers; 2 promoted", "- Hired 5 engineers; 2 promoted", 1)
+        data = self.save_facts(edited)
+        self.assertTrue(data["facts_changed"])
+        self.assertNotIn("rechecked", data)
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        api = app[app.index("async function api("):app.index("// The status each kind of reply")]
+        self.assertTrue("facts_changed" in api and "factsSaved(" in api)
+        said = app[app.index("function factsSaved("):]
+        self.assertTrue("under Blocked" in said[:2000])
+
     def test_an_edit_or_a_removal_in_facts_md_still_marks_ready_drafts_changed(self):
         edited = self.facts.replace("- Hired 4 engineers; 2 promoted", "- Hired 5 engineers; 2 promoted", 1)
         removed = edited.replace("- Hired 5 engineers; 2 promoted\n", "", 1)

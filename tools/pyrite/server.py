@@ -497,7 +497,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                 continue
             orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Check again", "job_id": job["id"], "action": "recheck",
                            "text": f"{job['company']}: {job['title']}", "own": joined(_deadline_text(job), first),
-                           "detail": joined(_deadline_text(job), "Its files changed after the assay passed it, so check it again before you send.", first)})
+                           "detail": joined(_deadline_text(job), f"{', '.join(job['changed_since_check'])} changed after the assay passed it, "
+                                                         "so check it again before you send.", first)})
             continue
         detail = (joined(_deadline_text(job), first, _history_text(job)) or shorten(job["fit_reason"] or "", ORDER_REASON)
                   or job["notes"] or "Read it through, then send.")
@@ -547,7 +548,7 @@ INBOX_CAUSES = {
     "Wrap up": "What's still open after the offer you took.",
     "Follow up": "Applications due a follow-up note.",
     "Send": "Drafts that passed the assay. Read each through, then send it.",
-    "Check again": "Their files changed after the assay passed them, so check each again before you send it.",
+    "Check again": "What the assay read changed after it passed them, a draft or your fact bank, so check each again before you send it.",
     "Closing soon": "Postings that close before the next runs could get to them. Decide on each now: Tailor this one first, or pass.",
     "Blocked": "Drafts that failed the assay. The next run retries each, up to its limit.",
     "Posting down": "Postings you applied to that have come down.",
@@ -641,8 +642,9 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     """One to-do item for the postings a Claude run would judge, while none is going or waiting its turn (#527), so the
     morning's first step isn't only inside the status line. It opens Prospects, and its Run Claude now presses the status
     line's, which asks first. Where Claude can't run yet, `why` says why, and the item says it after what setup still
-    needs, with no button."""
-    if (runs.get(tasks.CLAUDE) or {}).get("state") == "running" or tasks.CLAUDE in waiting:
+    needs, with no button. After a run that failed, it says what stopped it, which the button would only meet again."""
+    last = runs.get(tasks.CLAUDE) or {}
+    if last.get("state") == "running" or tasks.CLAUDE in waiting:
         return []
     count = sum(map(worth_judging, jobs))
     if not count:
@@ -654,8 +656,12 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         detail = f"In your own workspace, {does} The demo doesn't run Claude."
     elif why:
         detail = f"{does} It can't start yet: {why}"
+    elif last.get("state") == "failed" and last.get("detail") and not last.get("stopped"):
+        # Such as Claude Code signed out, which the button would only meet again. Once it's fixed, it's the way to retry.
+        detail = f"The last run failed, so fix this first: {last['detail'].strip()}"
     else:
-        detail = f"{does} It can take a while and uses your Claude plan. Each draft still has to pass the assay."
+        # The cost first: on a narrow window the item shows only two lines of this.
+        detail = f"Uses your Claude plan and can take a while. {does} Each draft still has to pass the assay."
     plural = "posting" if count == 1 else "postings"
     return [{"rank": TODO_SETUP if why and not IS_EXAMPLE else TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar",
              "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
@@ -1593,8 +1599,12 @@ class Handler(BaseHTTPRequestHandler):
             before = _facts_bytes()
             try:
                 done = PROFILE_WRITES[path](body)
+                if not isinstance(done, dict) or _facts_bytes() == before:
+                    return self._json(done)
+                # facts.md changed, so the page reloads its state at once: a ready draft may now be one to check again,
+                # or blocked, which `rechecked` names when the save only added lines.
                 rechecked = recheck_ready(before)
-                return self._json({**done, "rechecked": rechecked} if rechecked is not None and isinstance(done, dict) else done)
+                return self._json({**done, "facts_changed": True, **({"rechecked": rechecked} if rechecked is not None else {})})
             except confirm.CodeNeeded as err:
                 # 428 Precondition Required: the page asks for the code that was just sent, then sends the change again.
                 return self._json(err.payload, 428)

@@ -839,6 +839,10 @@ class InTheBrowser(Tmp):
                 read = page.inner_text(".profile-import")
                 page.click(".profile-import button:has-text('Save these')")
                 page.wait_for_function("() => !document.querySelector('.profile-import')")
+                # What to do next is in view, not above it where the preview was scrolled to (#529).
+                page.wait_for_selector(".profile-imported")
+                offer = page.evaluate("() => { const box = document.querySelector('.profile-imported').getBoundingClientRect(); "
+                                      "return [box.top, window.innerHeight]; }")
                 shown = page.inner_text(".profile-main")
             finally:
                 browser.close()
@@ -850,6 +854,8 @@ class InTheBrowser(Tmp):
         self.assertEqual(profile.read("resume"), MESSY_MARKDOWN)
         self.assertIn("Initech", profile.read("facts"))
         self.assertNotIn("Start from the resume you have", shown)
+        self.assertIn("Draft fact lines from this resume", shown)
+        self.assertTrue(0 <= offer[0] < offer[1], offer)
 
 
 if __name__ == "__main__":

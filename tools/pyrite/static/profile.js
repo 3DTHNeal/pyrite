@@ -968,6 +968,7 @@ function profileImporter() {
       profileJustImported = { file: found.read.file, text: found.read.text.replace(/^[=@] /gm, "") };
       toast("Saved. The files as they were before are in History.");
       renderProfile();
+      profileShowImported();
     };
     save.addEventListener("click", async () => {
       // Saving draws the section again, as any save does, so edits not yet saved there would go.
@@ -1019,7 +1020,7 @@ function profileImportedOffer(step) {
     if (at) profileGo(at);
     else renderProfile();
   };
-  return h("section", { class: "panel profile-import", "aria-label": "Next: your achievements" },
+  return h("section", { class: "panel profile-imported", "aria-label": "Next: your achievements" },
     h("h3", {}, `${done.file} is saved. Next, your achievements`),
     h("p", {}, "Drafts may only claim what's in your facts, and the resume's achievements aren't there yet. Draft fact lines "
       + "from this resume: Claude reads it, with no tools, and suggests lines; you keep, edit or drop each one. "
@@ -1029,6 +1030,16 @@ function profileImportedOffer(step) {
       h("button", { class: "btn", type: "button", onclick: () => go("achievements") }, "Write them by hand"),
       h("button", { class: "btn", type: "button", onclick: () => go("") }, "Not now")),
     h("p", { class: "muted" }, "Drafting is one Claude run, counted on the Claude usage panel. The resume is put in the box on Import facts for you to start it."));
+}
+
+// The offer, brought into view once it's drawn: the page was scrolled down the preview to Save these, which would leave
+// it above the window, with Open Achievements, the path it replaces, in sight instead. Its first button takes the focus.
+function profileShowImported() {
+  const offer = document.querySelector(".profile-imported");
+  if (!offer) return;
+  offer.scrollIntoView({ block: "start" });
+  const first = offer.querySelector("button");
+  if (first) first.focus({ preventScroll: true });
 }
 
 function renderProfileStep(root, step) {

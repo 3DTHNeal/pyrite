@@ -114,6 +114,23 @@ class SendOrder(Base):
         passed = app[app.index("function passedBlock"):app.index("function othersChecked")]
         self.assertTrue("job.refreshing" in passed)  # The panel's passed box waits for the refresh's verdict too.
 
+    def test_check_again_names_what_changed_rather_than_saying_files(self):
+        # A change to the fact bank alone isn't a change to the draft's files, and saying so sends you looking for one.
+        job = self.ready("Halcyon", "strong", 90)
+        with mock.patch.object(server, "_changed_since_check", return_value=["profile/facts.md"]):
+            state = server.build_state(self.conn, CFG)
+        item = next(o for o in state["orders"] if o["job_id"] == job)
+        self.assertEqual(item["kind"], "Check again")
+        self.assertIn("profile/facts.md changed after the assay passed it", item["detail"])
+        self.assertNotIn("files", server.INBOX_CAUSES["Check again"])
+
+    def test_documents_says_a_changed_draft_needs_checking_where_the_verdict_goes(self):
+        # Documents is where the verdict is (#306): a draft whose pass no longer covers it says so there too, rather
+        # than showing no verdict at all.
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        check = app[app.index("function checkBlock("):app.index("function passedBlock(")]
+        self.assertTrue("changedBlock(job)" in check)
+
     def test_within_a_fit_the_higher_score_breaks_a_tie_in_rank(self):
         jobs = [{"id": 1, "fit": "strong", "rank": 80, "score": 70, "first_seen": "a", "decide_soon": False, "days_to_deadline": None},
                 {"id": 2, "fit": "strong", "rank": 80, "score": 75, "first_seen": "b", "decide_soon": False, "days_to_deadline": None}]
@@ -221,7 +238,8 @@ class NotJudgedYet(Base):
         self.assertEqual((item["text"], item["action"], item["tab"], item["rank"]),
                          ("3 postings not judged yet", "run-claude", "radar", store.TODO_JUDGE))
         self.assertIn("Run Claude now judges them", item["detail"])
-        self.assertIn("uses your Claude plan", item["detail"])
+        # The cost leads, so a narrow window's two lines of it still say what pressing it spends.
+        self.assertTrue(item["detail"].startswith("Uses your Claude plan and can take a while."), item["detail"])
         self.assertIn("still has to pass the assay", item["detail"])
         # Above what setup still needs, since judging is what the morning is waiting on.
         kinds = [g["kind"] for g in state["inbox"]]
@@ -241,6 +259,17 @@ class NotJudgedYet(Base):
         # A finished or failed run leaves the item where it was.
         with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed"}}):
             self.assertIsNotNone(self.item()[0])
+
+    def test_after_a_run_that_failed_it_says_why_before_offering_it_again(self):
+        # Signed out, the button fails the same way each time: the item says what stopped the last one.
+        said = "Claude Code isn't signed in for background use. Run this once in a terminal: claude setup-token"
+        with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed", "detail": said}}):
+            item = self.item()[0]
+        self.assertIn(f"The last run failed, so fix this first: {said}", item["detail"])
+        self.assertNotIn("Uses your Claude plan", item["detail"])
+        self.assertEqual(item["action"], "run-claude")  # Once that's fixed, it's the way to try again.
+        with mock.patch.object(tasks, "latest", return_value={"claude": {"state": "failed", "detail": "", "stopped": True}}):
+            self.assertIn("Uses your Claude plan", self.item()[0]["detail"])  # One you stopped says nothing went wrong.
 
     def test_it_goes_once_theyre_judged(self):
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE source_id = 'p0'")

@@ -310,7 +310,21 @@ async function api(path, body) {
     throw err;
   }
   if (body) changesMade += 1;
+  // A save that changed facts.md can change what's ready to send, so the state is read again now, not at the next poll.
+  if (body && data && data.facts_changed) factsSaved(path, data.rechecked);
   return data;
+}
+
+// After a save that changed facts.md: read the state again, and say which ready drafts the change moved to Blocked,
+// once the state can name them. Confirming a line says so in its own panel, so it's left to that.
+async function factsSaved(path, rechecked) {
+  await refresh();
+  const dropped = (rechecked && rechecked.dropped) || [];
+  if (!dropped.length || path === "/api/facts/confirm-line") return;
+  const names = dropped.map((id) => ((state && state.jobs.find((job) => job.id === id)) || {}).company || "one draft");
+  const one = names.length === 1;
+  toast(`Saved. With that change to your fact bank, ${one ? `the ${names[0]} draft` : `${names.length} ready drafts (${names.join(", ")})`} `
+    + `no longer ${one ? "passes" : "pass"} the assay, so ${one ? "it's" : "they're"} under Blocked on To do now.`);
 }
 
 // The status each kind of reply moves a job to, as HEARD_BACK in server.py has it.
@@ -950,7 +964,7 @@ function cardMeta(job) {
   if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
   if (job.status === "needs_fix") meta.push(pill("bad", "Failed assay"));
-  if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", "Its files changed after the assay passed it"));
+  if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", `${job.changed_since_check.join(", ")} changed after the assay passed it`));
   if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${job.changed_after_sending.join(", ")} no longer match the sent copy`));
   if (job.posting_closed_at) meta.push(pill("bad", "Posting down"));
   if (job.follow_up_due) meta.push(pill("warn", job.next_action === "Follow up" ? "Follow up" : "Next step due", job.next_action));
@@ -3222,7 +3236,8 @@ function checkBlock(job) {
   const result = job.check_result;
   if (!result) return null;
   const list = (items) => h("ul", {}, items.map((item) => h("li", {}, item)));
-  const blocks = [passedBlock(job)];
+  // A ready draft whose pass no longer covers it says so here too, where its verdict would be.
+  const blocks = [passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null)];
   if (result.errors && result.errors.length) {
     blocks.push(h("div", { class: "callout bad" }, h("strong", {}, "The assay blocked this draft"), list(result.errors),
       job.status === "needs_fix" ? recheckButton(job) : null));
@@ -3250,7 +3265,8 @@ function checkBlock(job) {
 }
 
 // The verdict on a draft that's ready to send, where a blocked one shows what blocked it (#306): only while the pass
-// still covers the files and the sources as they are now. Once either changes, Overview says to check it again instead.
+// still covers the files and the sources as they are now. Once either changes, Overview and checkBlock() say to check it
+// again instead.
 // A pass from before Pyrite recorded what it covered can't say that, so it shows nothing here, and nor does a draft
 // being refreshed, whose pass covers a file the refresh is replacing.
 function passedBlock(job) {

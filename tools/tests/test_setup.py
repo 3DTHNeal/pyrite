@@ -318,6 +318,13 @@ class NoCodesWhileSettingUp(unittest.TestCase):
         self.assertIn("Draft fact lines from this resume", script)
         self.assertIn("Nothing goes into facts.md until you keep it and save", script)
         self.assertNotIn("Every claim still goes into your facts by hand", script)
+        # It's brought into view: the preview above it was scrolled down to Save these, which left the offer above the
+        # window and Open Achievements, the path it replaces, in sight.
+        at = script.index("profileJustImported = { file")
+        saved = script[at:script.index("\n    };", at)]
+        self.assertTrue("profileShowImported()" in saved)
+        shown = script[script.index("function profileShowImported("):]
+        self.assertTrue("scrollIntoView" in shown[:800] and ".profile-imported" in shown[:800])
 
     def test_setup_finished_by_hand_is_still_said_once_the_page_opens(self):
         # #374: the dashboard's first build, as it starts, can be what sees the files finished, before any page asks.
