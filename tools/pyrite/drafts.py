@@ -57,6 +57,14 @@ def blocked_fix(job) -> str:
         return "recheck"
     if errors and set(errors) <= set(result.get("title_role") or []):
         return "confirm"
+    # Which document each finding is about, by where the check found it, so a letter's PDF too long is the letter's
+    # (r4 adversarial 2). A verdict from before the check said so is read by the findings' label.
+    documents = result.get("documents")
+    if isinstance(documents, dict):
+        theirs = set((documents.get(FILES["letter"]) or {}).get("errors") or [])
+        if errors and all(error in theirs or error.startswith(f"Build failed: {FILES['letter']}: ") for error in errors):
+            return "letter"
+        return "resume"
     letter = (f"{checks.DRAFT_LABELS[FILES['letter']]} ", f"Build failed: {FILES['letter']}: ")
     if errors and all(error.startswith(letter) for error in errors):
         return "letter"
@@ -98,7 +106,7 @@ def panel_fix(job) -> str | None:
     fix = blocked_fix(job)
     if fix == "confirm":
         # Blocked for titles and roles only, but for no line the panel offers, such as a bare title: a rewrite, then.
-        fix = "resume" if any(error.startswith(checks.DRAFT_LABELS[FILES["resume"]]) for error in errors) else "letter"
+        fix = "resume" if refresh.resume_findings(job["check_result"]) else "letter"
     if fix == "letter" and not job.get("can_refresh_letter"):
         fix = "resume"
     if fix in ("resume", "letter") and job.get("hand_edited") and job.get("can_edit"):
@@ -283,7 +291,8 @@ def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[s
         conn.rollback()
         raise
     conn.commit()
-    report = finish_job(conn, cfg, job_id)
+    # Your edit is no try at the draft, so a block uses none of the daily run's tries, which leaves an edited draft to you.
+    report = finish_job(conn, cfg, job_id, count_try=False)
     conn.commit()
     return report
 

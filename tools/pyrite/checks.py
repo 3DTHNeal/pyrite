@@ -7984,12 +7984,17 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
     blocked_terms: list[str] = []
     claimed: dict[str, list[str]] = {}
     placed: dict[str, dict[str, Any]] = {}
-    for found_errors, found_warnings in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
-                                                     source_key, source_id, terms_out=blocked_terms,
-                                                     confirmed=frozenset(confirmed), claims_out=claimed,
-                                                     where_out=placed).values():
+    # Which document each finding is about, by where it was found rather than how it's worded (r4 adversarial 2): a
+    # letter's PDF that runs too long is the letter's, though its finding opens with the file's name.
+    documents: dict[str, dict[str, list[str]]] = {name: {"errors": [], "warnings": []} for name in DRAFT_LABELS}
+    for name, (found_errors, found_warnings) in check_drafts(drafts, cfg, sources, heading_source, company, title, posting,
+                                                             source_key, source_id, terms_out=blocked_terms,
+                                                             confirmed=frozenset(confirmed), claims_out=claimed,
+                                                             where_out=placed).items():
         errors += found_errors
         warnings += found_warnings
+        documents[name]["errors"] += found_errors
+        documents[name]["warnings"] += found_warnings
     # Which of the errors are title and role findings, which a line confirmed as honest can clear (#417), so To do can
     # say when that's the way out without reading every line again (#533). Only a pointer: the verdict is the errors.
     title_role = [error for error in dict.fromkeys(error for said in claimed.values() for error in said) if error in errors]
@@ -8020,6 +8025,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             if LETTER_DOCUMENT in path.name and "cover-letter.md" not in drafts:
                 errors.append(f"{path.name} was built from a cover-letter.md that isn't here any more, so the assay can't "
                               "vouch for it. Delete it, or put the letter back.")
+                documents["cover-letter.md"]["errors"].append(errors[-1])
 
     guard = cfg["guard"]
     for pdf in sorted(folder.glob("*.pdf")):
@@ -8032,6 +8038,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
             warnings.append(f"Couldn't read the page count of {pdf.name}.")
         elif pages > limit:
             errors.append(f"{pdf.name} is {pages} pages; the limit is {limit}.")
+            documents["cover-letter.md" if is_letter else "resume.md"]["errors"].append(errors[-1])
 
     drafter = drafter_versions(folder)
     sent = sent_copies(folder)
@@ -8040,6 +8047,7 @@ def check_application(folder: Path, cfg: dict[str, Any], company: str, title: st
 
     overlap = keyword_overlap(resume, description, cfg) if description else None
     report = {"ok": not errors, "errors": errors, "warnings": warnings, "overlap": overlap, "drafter": drafter,
+              "documents": documents,
               # Where each number and term a finding lists stood when checked, for flagged_where (#531).
               "where": {finding: at for finding, at in placed.items() if finding in errors or finding in warnings}}
     if blocked_terms:

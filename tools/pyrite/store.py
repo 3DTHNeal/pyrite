@@ -1101,15 +1101,26 @@ def possible_replies(conn) -> dict[int, dict[str, Any]]:
 
 
 def fix_attempts(conn) -> dict[int, int]:
-    """How many times each blocked draft has failed the fact checker since you last asked for it, by job."""
+    """How many times each blocked draft has failed the fact checker since you last asked for it, by job.
+
+    A block that took a ready draft out of Ready is no try at writing it: the draft passed, and what blocked it was a
+    check of it again, after a hand edit, a refresh or a change to your sources (r4 adversarial 2, QA 4). Only the
+    blocks after that one count, each a draft written again that failed."""
     rows = conn.execute(
-        """SELECT e.job_id, COUNT(*) AS tries FROM events AS e JOIN jobs AS j ON j.id = e.job_id
-           WHERE j.status = 'needs_fix' AND e.kind = 'needs_fix' AND e.id > COALESCE(
+        """SELECT e.job_id, e.kind FROM events AS e JOIN jobs AS j ON j.id = e.job_id
+           WHERE j.status = 'needs_fix' AND e.kind IN ('needs_fix', 'ready', 'shortlisted', 'new', ?) AND e.id > COALESCE(
                (SELECT MAX(id) FROM events WHERE job_id = e.job_id AND kind = ?), 0)
-           GROUP BY e.job_id""",
-        (TAILOR_REQUESTED,),
+           ORDER BY e.id""",
+        (TAILOR_REQUESTED, TAILOR_REQUESTED),
     ).fetchall()
-    return {row["job_id"]: row["tries"] for row in rows}
+    tries: dict[int, int] = {}
+    before: dict[int, str] = {}
+    for row in rows:
+        job_id, kind = row["job_id"], row["kind"]
+        if kind == "needs_fix" and before.get(job_id) != "ready":
+            tries[job_id] = tries.get(job_id, 0) + 1
+        before[job_id] = kind
+    return {job_id: count for job_id, count in tries.items() if count}
 
 
 # Where one of the assay's findings ends in a needs_fix event's detail, which joins them with "; ": before the next

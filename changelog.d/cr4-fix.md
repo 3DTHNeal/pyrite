@@ -1,0 +1,4 @@
+### Fixed
+
+- **Refresh cover letter** on a ready draft no longer leaves it blocked: a new letter whose PDF runs past the page limit is sent back for another try, as its other findings are, and when no try passes the draft that passed goes back with its documents, still ready. The panel no longer says such a draft is blocked for its resume, nor names **Refresh resume** for a letter that's too long, and a resume that no longer passes is said as that.
+- **Save and check** on your own edit, and any check that takes a ready draft out of Ready, no longer counts as one of the daily run's tries at the job.
