@@ -632,3 +632,71 @@ class Badge(Base):
         self.assertIn("todoCounts()", rail)
         self.assertIn("todoCounts()", script[script.index("function render() {"):])
         self.assertIn('id="count-todo-setup"', (server.STATIC / "index.html").read_text(encoding="utf-8"))
+
+
+class FieldReportOutOfDate(Base):
+    """#547: the field report names jobs as they stood when the run ended. When one it names changes state, such as a
+    blocked draft that Refresh fixed, or To do's Send first moves to another draft, the report says it's out of date
+    and names the current pick, so the report and the list never disagree unsaid."""
+
+    def setUp(self):
+        super().setUp()
+        self.bw = self.add(source_id="bw", company="Brightwater", title="Firmware Engineer", status="ready", fit="strong", score=80)
+        self.quill = self.add(source_id="q", company="Quill", title="Controls Engineer", status="ready", fit="good", score=70)
+        self.pem = self.add(source_id="pm", company="Pemberton", title="Robotics Engineer", status="needs_fix", fit="good", score=75)
+        daily.save_briefing(self.conn, "Send Brightwater (Firmware Engineer) first. Blocked by the assay: Pemberton.",
+                            {self.bw: "ready", self.quill: "ready", self.pem: "needs_fix"}, self.bw)
+        # Written a little while ago, so what's done in the test comes after it.
+        self.conn.execute("UPDATE briefings SET ts = ?", ((datetime.now(UTC) - timedelta(minutes=5)).isoformat(timespec="seconds"),))
+
+    def report(self):
+        return server.build_state(self.conn, CFG)["briefing"]
+
+    def test_as_written_it_isnt_out_of_date(self):
+        report = self.report()
+        self.assertEqual((report["since"], report["changed"], report["pick"]), ({}, [], None))
+        self.assertNotIn("named", report)  # What it was written against stays on the server.
+
+    def test_a_blocked_draft_fixed_since_is_named_with_where_it_is_now(self):
+        store.set_status(self.conn, self.pem, "ready")
+        self.assertEqual(self.report()["changed"], [{"name": "Pemberton (Robotics Engineer)", "now": "ready to send"}])
+        # Pemberton is a good fit, so the pick stays Brightwater's.
+        self.assertIsNone(self.report()["pick"])
+
+    def test_a_draft_blocked_since_is_named_too(self):
+        store.set_status(self.conn, self.quill, "needs_fix")
+        self.assertEqual(self.report()["changed"], [{"name": "Quill (Controls Engineer)", "now": "blocked by the assay"}])
+
+    def test_when_send_first_moves_the_report_names_the_current_pick(self):
+        soon = date.today() + timedelta(days=1)
+        self.conn.execute("UPDATE jobs SET description = ? WHERE id = ?", (f"Applications accepted until {spelled(soon)}.", self.quill))
+        report = self.report()
+        self.assertEqual(report["changed"], [])
+        self.assertEqual(report["pick"], {"was": "Brightwater (Firmware Engineer)", "now": "Quill (Controls Engineer)"})
+        # The same draft To do tags Send first.
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual((sends[0]["job_id"], sends[0].get("first")), (self.quill, True))
+
+    def test_applying_to_its_pick_is_said_once_and_the_pick_moves_on(self):
+        store.set_status(self.conn, self.bw, "applied")
+        report = self.report()
+        self.assertEqual(report["since"], {"applied": 1})
+        self.assertEqual(report["changed"], [])  # Said already, as applied.
+        self.assertEqual(report["pick"], {"was": "Brightwater (Firmware Engineer)", "now": "Quill (Controls Engineer)"})
+
+    def test_nothing_left_to_send_is_a_pick_of_none(self):
+        for job in (self.bw, self.quill):
+            store.set_status(self.conn, job, "applied")
+        self.assertEqual(self.report()["pick"], {"was": "Brightwater (Firmware Engineer)", "now": None})
+
+    def test_a_report_from_before_this_was_kept_says_only_what_it_did(self):
+        self.conn.execute("INSERT INTO briefings (ts, body) VALUES (?, 'An older report.')", (store.now(),))
+        store.set_status(self.conn, self.pem, "ready")
+        report = self.report()
+        self.assertEqual((report["changed"], report["pick"]), ([], None))
+
+    def test_the_page_says_what_changed_and_the_current_pick(self):
+        script = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        shown = script[script.index("function renderBriefing("):script.index("// Checking again rebuilds")]
+        self.assertIn("b.changed", shown)
+        self.assertIn("b.pick", shown)

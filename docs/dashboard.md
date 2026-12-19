@@ -112,7 +112,7 @@ The number beside **To do** in the rail, and in the browser tab's title, counts 
 
 Two or more items of one kind share a heading: the tag with how many there are, and what they have in common, said once. Each item under it keeps only its own words, such as when its posting closes. Click the heading to fold the group into one line naming its companies, and again to open it. A group of more than three starts folded, except **Send**, which lists every draft ready to send and starts open with up to five of them, and one you fold or open stays that way in this browser. A group of **Check again** items has **Check all again** beside its heading.
 
-The tag colours follow the table above. The field report from the last Claude run sits at the top, and folds away once you've applied or passed on anything since it was written.
+The tag colours follow the table above. The field report from the last Claude run sits at the top. It names jobs as they stood when the run ended, so it folds away under a line saying it's out of date once you've applied or passed on anything since, once a job it names has moved on, such as a blocked draft that **Refresh resume** fixed, or once **Send first** on To do is a different draft from the one it names, which that line then names.
 
 ## The stage pages
 

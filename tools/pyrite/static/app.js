@@ -570,14 +570,23 @@ function renderKpis() {
 }
 
 // The report names jobs as they stood when it was written. Once you've applied or passed since, fold it away and say so.
+// The field report, which names jobs as they stood when the run ended. Once a job it names has moved on, or To do's
+// Send first is another draft, it folds away under what's changed and the draft to send first now (#547), so the
+// report and the list below never disagree without saying so.
 function renderBriefing() {
   const b = state.briefing;
   if (!b) return fill($("briefing"));
   const since = b.since || {};
   const moved = [since.applied ? `applied to ${plural(since.applied, "job")}` : "", since.passed ? `passed on ${since.passed}` : ""].filter(Boolean);
-  if (!moved.length) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), b.body);
+  const changed = b.changed || [];
+  const parts = [moved.length ? `since then you ${moved.join(" and ")}` : "",
+    changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
+      : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
+  const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), b.body);
+  const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
   return fill($("briefing"), h("details", { class: "stale-report" },
-    h("summary", {}, `Field report from ${ago(b.ts)} is out of date: since then you ${moved.join(" and ")}. The list below is current.`),
+    h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, b.body)));
 }
 

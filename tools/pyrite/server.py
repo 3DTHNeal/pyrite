@@ -735,6 +735,45 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
              "action": None if why else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
 
 
+# Where a job the field report names has got to since, in its words (#547).
+REPORT_NOW = {"ready": "ready to send", "needs_fix": "blocked by the assay", "shortlisted": "back in line to be tailored",
+              "new": "back among prospects"}
+
+
+def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], orders: list[dict[str, Any]]) -> None:
+    """Say how far the field report is out of date. It names jobs as they stood when it was written, so `since` counts
+    what you've applied to and passed on since; a pass you undid or reopened doesn't count, since the job is where the
+    report left it, and applying can't be undone. `changed` names any other job it names whose state has moved, such
+    as a blocked draft Refresh fixed, and `pick` the draft To do now says to send first, where it isn't the report's
+    (#547). A report from before it kept what it named says only `since`."""
+    moved_on = conn.execute(
+        """SELECT e.kind, e.job_id FROM events e JOIN jobs j ON j.id = e.job_id
+           WHERE e.ts > ? AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed'))""", (briefing["ts"],)).fetchall()
+    since: dict[str, set[int]] = {}
+    for kind, job_id in moved_on:
+        since.setdefault(kind, set()).add(job_id)
+    briefing["since"] = {kind: len(ids) for kind, ids in since.items()}
+    briefing["changed"], briefing["pick"] = [], None
+    try:
+        named = json.loads(briefing.pop("named", None) or "null")
+    except ValueError:
+        named = None
+    if not isinstance(named, dict):
+        return
+    by_id = {job["id"]: job for job in jobs}
+    said = set().union(*since.values())
+    name = lambda job: f"{job['company']} ({job['title']})"  # noqa: E731  As the report names each.
+    for key, was in (named.get("jobs") or {}).items():
+        job = by_id.get(int(key))
+        if job and job["status"] != was and job["id"] not in said:
+            briefing["changed"].append({"name": name(job), "now": REPORT_NOW.get(job["status"], words.status_name(job["status"]).lower())})
+    first = named.get("first")
+    sends = [order["job_id"] for order in orders if order["kind"] == "Send"]
+    now = sends[0] if sends else None
+    if now != first and (first or now):
+        briefing["pick"] = {"was": name(by_id[first]) if first in by_id else None, "now": name(by_id[now]) if now in by_id else None}
+
+
 def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:
     """Mark how the rail's To do badge counts each item (#559): "now" in its number, which is what needs a decision now,
     "setup" in a mark of its own beside it, or None for an item that only says what's going on, such as a run under
@@ -888,13 +927,6 @@ def build_state(conn, cfg) -> dict[str, Any]:
     closed = [{"label": label, "count": at(status)} for status, label in closed_labels.items() if at(status)]
     brief = conn.execute("SELECT * FROM briefings ORDER BY id DESC LIMIT 1").fetchone()
     briefing = dict(brief) if brief else None
-    if briefing:
-        # The report names jobs as they stood when it was written, so say how much has moved since. A pass you undid
-        # or reopened doesn't count: the job is where the report left it. Applying can't be undone.
-        briefing["since"] = {kind: count for kind, count in conn.execute(
-            """SELECT e.kind, COUNT(DISTINCT e.job_id) FROM events e JOIN jobs j ON j.id = e.job_id
-               WHERE e.ts > ? AND (e.kind = 'applied' OR (e.kind = 'passed' AND j.status = 'passed')) GROUP BY e.kind""",
-            (briefing["ts"],))}
     # The boards search.toml watches now, and the inbox, as `pyrite queue` and the briefing report them.
     source_rows = discover.watched_status(conn, cfg, demo=IS_EXAMPLE)
     # How many of each board's postings the filters leave out, and why in words, in place of the JSON it's kept as.
@@ -935,6 +967,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     + _round_orders(conn, preps),
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
+    if briefing:
+        _report_moved(conn, briefing, jobs, orders)
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
     # check again isn't, and is counted apart.
     stats["to_send"] = sum(order["kind"] == "Send" for order in orders)
