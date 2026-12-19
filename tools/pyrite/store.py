@@ -647,6 +647,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         conn.executescript(SCHEMA)
         _migrate(conn)
         _stamp_scoring(conn)
+        _unpick_added(conn)
     except sqlite3.DatabaseError as err:
         conn.close()
         if busy(err):
@@ -670,6 +671,23 @@ def get_meta(conn, key: str) -> str | None:
 
 def set_meta(conn, key: str, value: str) -> None:
     conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+# Set once an older database's postings added by hand are no longer picks unless you picked them (#539).
+ADDED_UNPICKED = "added_unpicked"
+
+
+def _unpick_added(conn) -> None:
+    """Earlier versions made every posting you added a pick, so each said "Your pick" and a stretch among them was
+    drafted. Once, take that back from each one you never asked for with Tailor this one first, whose request is on its
+    timeline. Those you did ask for stay picks."""
+    if get_meta(conn, ADDED_UNPICKED) is not None:
+        return
+    conn.execute("""UPDATE jobs SET priority = 0 WHERE source_key = 'manual' AND priority != 0
+                    AND NOT EXISTS (SELECT 1 FROM events WHERE events.job_id = jobs.id AND events.kind = ?)""",
+                 (TAILOR_REQUESTED,))
+    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (ADDED_UNPICKED, "1"))
+    conn.commit()
 
 
 def _stamp_scoring(conn) -> None:
@@ -1147,6 +1165,9 @@ def job_dict(row: sqlite3.Row, include_description: bool = False) -> dict[str, A
         data.pop("description", None)
     for key in ("score_reasons", "flags", "files"):
         data[key] = json.loads(data.get(key) or "[]")
+    # A posting you added yourself, which is labelled so, judged ahead of the boards' postings and kept whatever their
+    # filters think. It isn't a pick: that's `priority`, which only Tailor this one first sets (#539).
+    data["added"] = data.get("source_key") == "manual"
     if data["score_reasons"]:
         from . import score  # Here, since score's own imports read this module.
 

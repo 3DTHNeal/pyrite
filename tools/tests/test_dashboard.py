@@ -21,7 +21,7 @@ from pathlib import Path
 import support
 from support import CFG, MODEL, Base
 
-from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store
+from pyrite import checks, claude_code, cli, demo, discover, doctor, interviews, pay, pipeline, postings, refresh, server, store, words
 from pyrite import score as scoring
 
 # The example watches no company, since its own are made up (#447), so tests of a board's line watch a fictional one.
@@ -930,6 +930,85 @@ class TailoringLine(Base):
                          {picked: (1, None), good: (2, None), stretch: (None, "stretch"), low: (None, "score")})
         # Tailor these now writes it after the fits a run writes first, as the line had it before it was left out.
         self.assertEqual([job["id"] for job in pipeline.queue(self.conn, CFG, limit=100, stretch=True)["to_tailor"]], [picked, good, stretch])
+
+
+class AddedByYou(Base):
+    """#539: a posting you add yourself is "Added by you", not "Your pick". It's judged ahead of the postings the boards
+    found, and the board filters don't hold it back, as before. But a pick is only what you put first, with Tailor this
+    one first, so a stretch you added waits for that, as any stretch does, and so does one your dealbreakers hold."""
+
+    def added(self, title="Firmware Lead", **fields):
+        job = server.add_manual_job(self.conn, CFG, "Initech", title, "", "Madison, WI", "Builds sensors.")
+        if fields:
+            self.conn.execute(f"UPDATE jobs SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?", (*fields.values(), job))
+        return job
+
+    def test_adding_a_posting_isnt_picking_it(self):
+        job = self.added()
+        row = store.get_job(self.conn, job)
+        self.assertEqual(row["priority"], 0)
+        shown = next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)
+        self.assertEqual((shown["added"], shown["priority"]), (True, 0))
+        board = self.add(source_id="b", status="new")
+        self.assertFalse(next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == board)["added"])
+
+    def test_its_judged_after_your_picks_and_before_the_boards_postings(self):
+        board = self.add(source_id="b", status="new", score=99, description="Firmware.")
+        picked = self.add(source_id="p", status="new", score=50, priority=1, description="Firmware.")
+        added = self.added(score=10)
+        self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_triage"]], [picked, added, board])
+
+    def test_a_stretch_you_added_waits_for_your_pick(self):
+        stretch = self.added(status="shortlisted", fit="stretch", score=95)
+        good = self.add(source_id="g", status="shortlisted", score=70, fit="good")
+        queued = pipeline.queue(self.conn, CFG, limit=100)
+        self.assertEqual([j["id"] for j in queued["to_tailor"]], [good])
+        shown = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
+        self.assertEqual(shown[stretch]["queue_skip"], "stretch")
+        # Tailor this one first picks it, and it goes first.
+        server.apply_action(self.conn, stretch, {"action": "tailor_next"}, CFG)
+        self.assertEqual([j["id"] for j in pipeline.queue(self.conn, CFG, limit=100)["to_tailor"]], [stretch, good])
+
+    def test_the_board_filters_still_dont_hold_it_back(self):
+        low = self.added(status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 30)
+        board_low = self.add(source_id="l", status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 1)
+        good = self.add(source_id="g", status="shortlisted", score=70, fit="good")
+        queued = pipeline.queue(self.conn, CFG, limit=100)
+        # Ahead of a board's posting of the same fit, as it's judged ahead, and the score floor doesn't leave it out.
+        self.assertEqual([j["id"] for j in queued["to_tailor"]], [low, good])
+        self.assertNotIn(board_low, [j["id"] for j in queued["to_tailor"]])
+
+    def test_an_older_database_unpicks_what_was_only_added(self):
+        only_added = self.added()
+        picked = self.added("Controls Lead")
+        self.conn.execute("UPDATE jobs SET priority = 1 WHERE id IN (?, ?)", (only_added, picked))
+        store.log_event(self.conn, picked, store.TAILOR_REQUESTED, "You asked for this one next")
+        board_pick = self.add(source_id="b", status="new", priority=1)
+        self.conn.execute("DELETE FROM meta WHERE key = ?", (store.ADDED_UNPICKED,))
+        store._unpick_added(self.conn)  # As opening it does, once.
+        self.assertEqual({row["id"]: row["priority"] for row in self.conn.execute("SELECT id, priority FROM jobs")},
+                         {only_added: 0, picked: 1, board_pick: 1})
+        self.conn.execute("UPDATE jobs SET priority = 1 WHERE id = ?", (only_added,))
+        store._unpick_added(self.conn)
+        self.assertEqual(store.get_job(self.conn, only_added)["priority"], 1)
+
+    def test_the_page_says_added_by_you_and_keeps_your_pick_for_picks(self):
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        tailoring = (server.STATIC / "stages" / "tailoring.js").read_text(encoding="utf-8")
+        self.assertTrue('"Added by you"' in app and "job.added" in app[app.index("const addedPill"):][:200])
+        meta = app[app.index("function cardMeta("):app.index("const sendPlace")]
+        self.assertTrue("addedPill(job)" in meta and "addedPill(job)" in tailoring)
+        # Posted says the day it was added when the posting's own date isn't known, marked as that.
+        prospects = app[app.index('h("td", { class: "col-posted nowrap"') - 2000:app.index('h("td", { class: "col-posted nowrap"') + 200]
+        self.assertTrue("Added ${" in prospects)
+
+    def test_the_queue_and_a_job_say_added_by_you(self):
+        job = self.added(status="shortlisted", fit="good", score=70)
+        line = words._queue_line(pipeline.queue(self.conn, CFG, limit=100)["to_tailor"][0])
+        self.assertIn("added by you", line)
+        self.assertNotIn("your pick", line)
+        server.apply_action(self.conn, job, {"action": "tailor_next"}, CFG)
+        self.assertIn("your pick", words._queue_line(pipeline.queue(self.conn, CFG, limit=100)["to_tailor"][0]))
 
 
 class StagePageFiles(unittest.TestCase):

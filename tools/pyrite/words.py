@@ -114,6 +114,8 @@ def _queue_line(job: dict[str, Any]) -> str:
         said.append("posted today" if age == 0 else "posted yesterday" if age == 1 else f"posted {plural(age, 'day')} ago")
     if job.get("priority"):
         said.append("your pick")
+    elif job.get("added"):
+        said.append("added by you")
     if job.get("fit"):
         said.append(f"fit {job['fit']}")
     if job.get("is_new") and job.get("age_days") is None:
@@ -207,6 +209,8 @@ def job(data: dict[str, Any], description: str = "", events: list[dict[str, Any]
         said.append(f"track {plain(data['track'])}")
     if data.get("priority"):
         said.append("your pick")
+    elif data.get("added") and str(data.get("track") or "").lower() != "added by you":
+        said.append("added by you")  # Unless its track says so already, as one no role type takes does.
     lines.append(f"{', '.join(said)}.")
     if data.get("fit"):
         reason = f": {plain(data['fit_reason'])}" if data.get("fit_reason") else "."
