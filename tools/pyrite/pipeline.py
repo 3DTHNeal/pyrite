@@ -326,7 +326,10 @@ def collect_files(folder: Path) -> list[str]:
     return [p.relative_to(store.ROOT).as_posix() for p in wanted]
 
 
-def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False) -> dict[str, Any]:
+def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True) -> dict[str, Any]:
+    """Check a job's draft with the full assay and build it if it passes, recording the verdict. With `count_try` False,
+    a draft already blocked that still fails stays blocked without its failure counting as one of the daily run's tries,
+    as when you confirm one of its lines as honest: that's no attempt at the draft."""
     job = get_job(conn, job_id)
     folder = store.ROOT / job["app_folder"]
 
@@ -372,13 +375,14 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             # Page counts only exist once the PDFs do.
             report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                               job["source_key"], job["source_id"])
-    _keep_verdict(conn, job_id, job["status"], folder, report)
+    _keep_verdict(conn, job_id, job["status"], folder, report, count_try)
     return report
 
 
-def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str, Any]) -> None:
+def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str, Any], count_try: bool = True) -> None:
     """Record a check's verdict on a job that was at `status`, with when it was made, and move the job to match: a pass
-    makes a draft ready, and a draft that was ready and no longer passes isn't."""
+    makes a draft ready, and a draft that was ready and no longer passes isn't. A blocked draft that fails again logs
+    one more failed try (store.fix_attempts), unless `count_try` is False."""
     # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
     # every verdict when it was made.
     report["checked_at"] = store.now()
@@ -391,6 +395,8 @@ def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str
     if report["ok"]:
         if status in ("new", "shortlisted", "needs_fix"):
             set_status(conn, job_id, "ready", "Tailored and passed the assay")
+    elif status == "needs_fix" and not count_try:
+        pass  # Still blocked, for what the new verdict says, with no try used.
     elif status in ("new", "shortlisted", "needs_fix", "ready"):
         # Ready means the draft on disk passes. One that was ready and no longer passes isn't.
         set_status(conn, job_id, "needs_fix", "; ".join(report["errors"])[:500])

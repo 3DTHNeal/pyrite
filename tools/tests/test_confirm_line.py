@@ -909,6 +909,18 @@ class AfterConfirming(Dashboard):
         offered_now = self.call(f"/api/job/{self.job}")[1]["confirmable"]["resume"]
         self.assertEqual([entry["text"] for entry in offered_now if not entry.get("refused")], [self.SECOND])
 
+    def test_confirming_a_line_of_a_draft_still_blocked_uses_none_of_the_daily_runs_tries(self):
+        # Confirming is saying a line is honest, not a try at the draft: ten lines confirmed mustn't use up the retries.
+        (self.folder / "resume.md").write_text(BLOCKED_RESUME.replace(
+            "- Cut motion-controller boot time from 42 s to 9 s.", self.SECOND, 1), encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        before = store.fix_attempts(self.conn).get(self.job, 0)
+        self.assertFalse(self.confirm_line()["check"]["ok"])
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), before)
+        # The verdict it recorded is the new one, blocked only for what's left.
+        self.assertTrue(all(HONEST[2:] not in error for error in self.result(self.job)["errors"]))
+
     def test_other_ready_drafts_are_checked_again_quietly_and_stay_ready(self):
         before = self.result(self.other)
         data = self.confirm_line()

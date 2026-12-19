@@ -2218,7 +2218,9 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         check = None
         # A resume being refreshed is checked by that run when it's done, as Check again says.
         if job["status"] in RECHECKABLE and (refresh.states(conn).get(job_id) or {}).get("state") != "running":
-            report = finish_job(conn, cfg, job_id)
+            # Confirming a line is no try at the draft, so a draft still blocked for another line uses none of the
+            # daily run's tries, which Check again's do.
+            report = finish_job(conn, cfg, job_id, count_try=False)
             check = {"ok": report["ok"], "errors": report["errors"]}
     return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")), "check": check}
 
