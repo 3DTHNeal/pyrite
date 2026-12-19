@@ -70,7 +70,7 @@
   <section id="view-todo" class="view">
     <div class="view-head"><h2>To do</h2><p id="kpis" class="stat-line" aria-label="Key numbers"></p></div>
     <div class="panel orders">
-      <div id="briefing" class="briefing"></div>
+      <div id="briefing" class="briefing" tabindex="-1"></div>
       <ol id="orders" class="order-list"></ol>
     </div>
   </section>
@@ -208,6 +208,10 @@
 <aside id="drawer" class="drawer" hidden role="dialog" aria-modal="true" aria-label="Job details" tabindex="-1"></aside>
 <div id="scrim" class="scrim" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<!-- What just finished, in words, for a screen reader: a run, a save's verdict, a round added. announce() in app.js is
+     the only thing that writes here, and only when what it says has changed. Outside the panel, which leaves it out of
+     what the panel makes inert. -->
+<div id="said" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <!-- ? lists the keys, from the guide's own table of them. -->
 <dialog id="keys-dialog" class="dialog" aria-labelledby="keys-title">

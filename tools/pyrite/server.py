@@ -786,6 +786,9 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
         named = None
     if not isinstance(named, dict):
         return
+    # The run's result in a few words, said when it ends (daily.headline, #576).
+    if isinstance(named.get("said"), str):
+        briefing["said"] = named["said"]
     by_id = {job["id"]: job for job in jobs}
     said = set().union(*since.values())
     name = lambda job: f"{job['company']} ({job['title']})"  # As the report names each.

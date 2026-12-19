@@ -1,0 +1,327 @@
+"""What a screen reader is told when something finishes (customer review round 4): the live fact check as one result
+for the whole draft (#578), Save and check, Add round and Interview prep saying their result and putting focus on it
+(#577), and a Claude run's end said once, with focus on what it made (#576). One shared region says each
+result, and what's worked out again as you type only when it has changed."""
+import threading
+import unittest
+import unittest.mock as mock
+from datetime import date, timedelta
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import support
+from support import CFG, LETTER, RESUME, WORKSPACE, Base
+
+from pyrite import daily, pipeline, prep, server, store
+
+assert support  # imported first, for the throwaway workspace
+
+# A line the assay blocks, for a number and a term the fact bank doesn't hold.
+BLOCKED_LINE = "- Ran the team's Kubernetes deployment for 12 services."
+
+# Every polite or assertive region's words as a screen reader would be handed them, each time they change to
+# something non-empty, once `window.saidLog` is set to a list.
+LISTEN = """() => {
+  const regions = () => [...document.querySelectorAll("[aria-live]:not([aria-live=off]), [role=status], [role=alert], [role=log]")];
+  new MutationObserver((changes) => {
+    if (!window.saidLog) return;
+    const touched = new Set();
+    for (const change of changes) {
+      const node = change.target.nodeType === 3 ? change.target.parentElement : change.target;
+      const region = regions().find((r) => r.contains(node));
+      if (region) touched.add(region);
+    }
+    for (const region of touched) {
+      const text = region.textContent.replace(/\\s+/g, " ").trim();
+      if (text && !region.closest("[hidden]")) window.saidLog.push(text);
+    }
+  }).observe(document, { subtree: true, childList: true, characterData: true });
+}"""
+
+
+class InTheBrowser(Base):
+    """A job of the suite's workspace, and the dashboard on it in Chromium. Skips without Playwright."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = WORKSPACE / "applications" / f"announce-{id(self)}"
+        self.folder.mkdir(parents=True)
+        self.addCleanup(__import__("shutil").rmtree, self.folder, True)
+        (self.folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        self.cfg = CFG
+        for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
+                        mock.patch.object(pipeline, "_build", return_value=""),
+                        mock.patch.object(server, "load_config", side_effect=lambda: self.cfg),
+                        mock.patch.object(server, "update_state", return_value={"available": False, "off": True})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def job(self, status: str = "shortlisted", **kw) -> int:
+        job = self.add(status=status, app_folder=self.folder.relative_to(WORKSPACE).as_posix(),
+                       company=support.LETTER_ROLE[0], title=support.LETTER_ROLE[1], description="A posting.", **kw)
+        self.conn.commit()
+        return job
+
+    def drafted(self) -> int:
+        """A draft that passed, a resume and a letter, so the editor has both."""
+        job = self.job()
+        (self.folder / "resume.md").write_text(RESUME, encoding="utf-8")
+        (self.folder / "cover-letter.md").write_text(LETTER, encoding="utf-8")
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, job)["ok"])
+        self.conn.commit()
+        return job
+
+    def browse(self, look, address: str, width: int = 1400, height: int = 900):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with sync_playwright() as pw:
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": width, "height": height})
+                    page.on("dialog", lambda dialog: dialog.accept())
+                    page.add_init_script(f"({LISTEN})()")
+                    page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{address}")
+                    return look(page)
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    @staticmethod
+    def open_panel(page, tab: str) -> None:
+        page.wait_for_selector("#drawer:not([hidden]) .job-number")
+        page.click(f"#drawer [role=tab]:text-is('{tab}')")
+
+    @staticmethod
+    def said(page) -> str:
+        return page.evaluate("() => document.getElementById('said').textContent")
+
+    @staticmethod
+    def focused(page) -> dict:
+        return page.evaluate("""() => { const el = document.activeElement;
+          return { tag: el.tagName, id: el.id, cls: el.className, text: (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 200),
+                   label: el.getAttribute("aria-label") || "" }; }""")
+
+
+class LiveCheck(InTheBrowser):
+    """#578: while you type, one region says the whole draft's verdict, each document by name, and only when it
+    changes. The two verdict boxes under the editors are no longer live regions of their own."""
+
+    def test_typing_a_blocked_line_is_said_once_and_names_the_resume(self):
+        job = self.drafted()
+
+        def look(page):
+            self.open_panel(page, "Documents")
+            page.click("#job-panel-documents button:text-is('Edit')")
+            box = page.locator("#drawer textarea.draft-edit").first
+            page.wait_for_selector("#drawer .profile-ok:has-text('Passes the fact check')")
+            page.wait_for_timeout(300)
+            boxes_live = page.locator("#drawer .draft-edit ~ [aria-live], #drawer .draft-edit ~ [role=status]").count()
+            page.evaluate("() => { window.saidLog = []; }")
+            box.press("Control+End")
+            box.type(f"\n{BLOCKED_LINE}")
+            page.wait_for_selector("#drawer .callout.bad:has-text('The assay would block this')")
+            page.wait_for_function("() => window.saidLog.length")
+            page.wait_for_timeout(800)  # Anything more said after it, such as the letter's pass.
+            first = page.evaluate("() => [...window.saidLog]")
+            # A change that doesn't change the verdict isn't said again.
+            box.type(" ")
+            page.wait_for_timeout(1500)
+            return boxes_live, first, page.evaluate("() => [...window.saidLog]")
+
+        boxes_live, first, after = self.browse(look, f"#job-{job}")
+        self.assertEqual(boxes_live, 0)
+        self.assertEqual(len(first), 1, first)
+        said = first[0]
+        self.assertTrue(said.startswith("Resume: blocked"), said)
+        self.assertIn("12", said)
+        self.assertIn("Kubernetes", said)
+        self.assertRegex(said, r"[Ll]ine \d+")
+        self.assertTrue(said.endswith("Cover letter: passes."), said)
+        self.assertEqual(after, first)
+
+
+class SaveAndCheck(InTheBrowser):
+    """#577: Save and check puts focus on the verdict and says it in one line."""
+
+    def save(self, line: str | None):
+        job = self.drafted()
+
+        def look(page):
+            self.open_panel(page, "Documents")
+            page.click("#job-panel-documents button:text-is('Edit')")
+            box = page.locator("#drawer textarea.draft-edit").first
+            if line:
+                box.press("Control+End")
+                box.type(f"\n{line}")
+            page.click("#drawer button:text-is('Save and check')")
+            page.wait_for_function("() => document.activeElement && document.activeElement.classList.contains('verdict')", timeout=15000)
+            page.wait_for_function("() => document.getElementById('said').textContent.startsWith('Saved')")
+            return self.focused(page), self.said(page)
+        return self.browse(look, f"#job-{job}")
+
+    def test_a_blocked_save_focuses_the_block_and_says_what_blocked_it(self):
+        focused, said = self.save(BLOCKED_LINE)
+        self.assertIn("The assay blocked this draft", focused["text"])
+        self.assertRegex(said, r"^Saved\. The assay blocked this draft: \d+ problems?\.")
+        self.assertIn("12", said)
+        self.assertRegex(said, r"resume\.md, line \d+")
+
+    def test_a_passing_save_focuses_the_pass(self):
+        focused, said = self.save(None)
+        self.assertIn("The assay passed this draft", focused["text"])
+        self.assertTrue(said.startswith("Saved. The assay passed this draft."), said)
+
+
+class AddRound(InTheBrowser):
+    """#577: Add round says the round was added and puts focus on it, and an empty day says so in the picker's own
+    terms, with focus on the day."""
+
+    def test_an_empty_day_then_a_round(self):
+        job = self.job("interviewing", applied_at=store.now())
+        day = (date.today() + timedelta(days=3)).isoformat()
+
+        def look(page):
+            self.open_panel(page, "Overview")
+            page.click("#drawer details.add-round summary")
+            page.click("#drawer button:text-is('Add round')")
+            page.wait_for_function("() => document.querySelector('#drawer .add-round .error').textContent")
+            error = page.text_content("#drawer .add-round .error")
+            empty = self.focused(page)
+            page.fill("#drawer input[aria-label=\"Round's day\"]", day)
+            kind = page.evaluate("() => document.querySelector('#drawer .add-round select').selectedOptions[0].text")
+            page.click("#drawer button:text-is('Add round')")
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('li.round')")
+            page.wait_for_function("() => document.getElementById('said').textContent")
+            return error, empty, self.focused(page), self.said(page), kind
+
+        error, empty, added, said, kind = self.browse(look, f"#job-{job}")
+        self.assertIn("Pick the round's day first", error)
+        self.assertNotIn("YYYY", error)
+        self.assertEqual(empty["label"], "Round's day")
+        self.assertEqual(added["tag"], "LI")
+        self.assertTrue(said.startswith("Round added:"), said)
+        self.assertIn(kind, said)
+        self.assertIn(kind, added["text"])
+
+
+class PrepWritten(InTheBrowser):
+    """#577: when an interview prep brief is written, it's said, and focus goes to the brief."""
+
+    def test_the_brief_written_is_said_and_focused(self):
+        (self.folder / "resume.md").write_text(RESUME, encoding="utf-8")
+        job = self.job("interviewing", applied_at=store.now())
+        store.log_event(self.conn, job, prep.STARTED, "Writing")
+        self.conn.commit()
+
+        def look(page):
+            self.open_panel(page, "Documents")
+            page.wait_for_selector("#drawer #prep-brief:has-text('Claude is writing your interview prep')")
+            page.focus("#job-tab-documents")
+            (self.folder / prep.BRIEF).write_text(support.BRIEF, encoding="utf-8")
+            store.log_event(self.conn, job, prep.DONE, "Wrote the brief.")
+            self.conn.commit()
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Interview prep brief written')",
+                                   timeout=20000)
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('#prep-brief summary')")
+            return self.said(page), self.focused(page)
+
+        said, focused = self.browse(look, f"#job-{job}")
+        self.assertIn(support.LETTER_ROLE[0], said)
+        self.assertIn("Interview prep brief", focused["text"])
+
+
+class RunEnds(InTheBrowser):
+    """#576: a run's end is said once, with what it made, and focus goes to the field report, not to whatever item
+    took the Judge item's place."""
+
+    def running(self, kind: str) -> int:
+        ts = store.now()
+        task = self.conn.execute("INSERT INTO tasks (kind, started_at, updated_at, detail) VALUES (?, ?, ?, 'Judging')",
+                                 (kind, ts, ts)).lastrowid
+        self.conn.commit()
+        return task
+
+    def finish(self, task: int, detail: str) -> None:
+        ts = store.now()
+        self.conn.execute("UPDATE tasks SET finished_at = ?, updated_at = ?, ok = 1, detail = ? WHERE id = ?", (ts, ts, detail, task))
+        self.conn.commit()
+
+    def test_a_claude_run_ending_is_said_and_focus_goes_to_the_field_report(self):
+        self.job("new")
+        task = self.running("claude")
+        body = "Judged 1 new posting: 1 strong, 0 good, 0 a stretch and 0 skipped. 1 resume is ready: Acme."
+
+        def look(page):
+            page.wait_for_selector("#orders li[data-key^='Judge|'] .order")
+            page.focus("#orders li[data-key^='Judge|'] .order")
+            page.evaluate("() => { window.saidLog = []; }")
+            self.finish(task, body)
+            daily.save_briefing(self.conn, body, {}, None, said="judged 1 posting, 1 draft ready")
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Claude run finished')", timeout=20000)
+            page.wait_for_timeout(5500)  # The next look, which mustn't say it again.
+            return self.said(page), self.focused(page), page.evaluate("() => window.saidLog.filter((s) => s.includes('finished'))")
+
+        said, focused, log = self.browse(look, "#todo")
+        self.assertEqual(said, "Claude run finished: judged 1 posting, 1 draft ready. The field report is on To do.")
+        self.assertEqual(focused["id"], "briefing")
+        self.assertEqual(len(log), 1, log)
+
+    def test_a_tailoring_batch_ending_on_the_pipeline_focuses_ready_to_send(self):
+        self.job("shortlisted")
+        task = self.running("tailor")
+
+        def look(page):
+            page.wait_for_selector("#board .column")
+            page.evaluate("() => document.activeElement.blur()")
+            self.finish(task, "Tailored 1 of 1 waiting draft: 1 ready. Used 2 Claude calls.")
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('finished')", timeout=20000)
+            return self.said(page), self.focused(page)
+
+        said, focused = self.browse(look, "#pipeline")
+        self.assertEqual(said, "Tailoring batch finished: Tailored 1 of 1 waiting draft: 1 ready. Used 2 Claude calls.")
+        self.assertIn("Ready to send", focused["text"])
+
+
+class Headline(unittest.TestCase):
+    """The field report's result in one short line, for the run's end to say (#576). Phrase family: each part only
+    when it's there."""
+
+    def test_each_part_only_when_there(self):
+        cases = [
+            ((6, 3, 1, 0, ""), "judged 6 postings, 3 drafts ready, 1 blocked by the assay"),
+            ((1, 1, 0, 0, ""), "judged 1 posting, 1 draft ready"),
+            ((0, 0, 2, 0, ""), "2 drafts blocked by the assay"),
+            ((0, 0, 0, 1, ""), "1 draft not written, since Claude failed"),
+            ((4, 0, 0, 0, ""), "judged 4 postings, no drafts written"),
+            ((0, 0, 0, 0, ""), "nothing new to judge or tailor"),
+            ((2, 1, 0, 0, "Stopped at 20 Claude calls, your limit a run"),
+             "Stopped at 20 Claude calls, your limit a run; judged 2 postings, 1 draft ready"),
+        ]
+        for args, said in cases:
+            with self.subTest(args=args):
+                self.assertEqual(daily.headline(*args), said)
+
+
+
+class HeadlineKept(Base):
+    def test_the_dashboards_state_has_the_reports_headline(self):
+        conn = self.conn
+        daily.save_briefing(conn, "Judged 1 new posting.", {}, None, said="judged 1 posting, no drafts written")
+        self.assertEqual(server.build_state(conn, CFG)["briefing"]["said"], "judged 1 posting, no drafts written")
+        # One from before it was kept says none, and the page says only that the run finished.
+        conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (store.now(), "Old report."))
+        conn.commit()
+        self.assertIsNone(server.build_state(conn, CFG)["briefing"].get("said"))
+
+
+if __name__ == "__main__":
+    unittest.main()
