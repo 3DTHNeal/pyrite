@@ -46,6 +46,22 @@ profileStep("achievements", {
 
     const list = h("div", { class: "stack" });
     let focus = null;
+    // A line from a blocked draft, sent here to be made a fact (#569): added at the end of the first section, with focus,
+    // for you to make true and save.
+    let added = null;
+    if (profileFactToAdd && !off) {
+      let section = form.sections[0];
+      if (!section) {
+        section = { line: null, title: "Achievements", items: [], under: {} };
+        form.sections.push(section);
+      }
+      focus = { line: null, text: profileFactToAdd };
+      section.items.push(focus);
+      added = h("div", { class: "callout info", role: "status" },
+        `The line from the blocked draft is added at the end of ${section.title || "the first section"}. Change it to say `
+        + "only what's true, then Save, and Check again on the job.");
+    }
+    profileFactToAdd = "";
     const draw = () => {
       fill(list, form.sections.map((section, si) => {
         const title = h("input", { type: "text", value: section.title, "aria-label": "Section title", class: "profile-employer-name", disabled: off });
@@ -164,6 +180,7 @@ profileStep("achievements", {
     return {
       main: h("div", { class: "stack profile-form" },
         h("p", { class: "muted" }, "Numbers stay as measured. One fact to a line, grouped however suits you. Do not use and Unsupported are under Off limits."),
+        added,
         idsBox,
         builder,
         list,

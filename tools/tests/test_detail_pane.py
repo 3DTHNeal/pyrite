@@ -370,18 +370,20 @@ class AfterTheReply(Browsing):
             page.select_option("#drawer .add-round select", "onsite")
             page.fill("#drawer .add-round input[placeholder^='With whom']", "the firmware team")
             page.click("#drawer .add-round button:text-is('Add round')")
-            page.wait_for_selector("#drawer .round")
-            page.click("#drawer .round button:text-is('How it went')")
-            page.fill("#drawer .round textarea", "Asked about bootloaders.")
-            page.click("#drawer .round button:text-is('Save notes')")
-            page.wait_for_selector("#drawer .round-notes")
+            # The demo's job already has a round it held (#528), so these find the one added here by who it's with.
+            added = "#drawer .round:has-text('the firmware team')"
+            page.wait_for_selector(added)
+            page.click(f"{added} button:text-is('How it went')")
+            page.fill(f"{added} textarea", "Asked about bootloaders.")
+            page.click(f"{added} button:text-is('Save notes')")
+            page.wait_for_selector(f"{added} .round-notes")
             page.click("#drawer .add-person summary")
             page.fill("#drawer .add-person input[placeholder=Name]", "Ana Ruiz")
             page.select_option("#drawer .add-person select", "outside_recruiter")
             page.fill("#drawer .add-person input[type=email]", "ana@talent.example")
             page.click("#drawer .add-person button:text-is('Add person')")
             page.wait_for_selector("#drawer .people li")
-            href = page.get_attribute("#drawer .round a:text-is('Calendar')", "href")
+            href = page.get_attribute(f"{added} a:text-is('Calendar')", "href")
             ics = page.evaluate("(href) => fetch(href).then((r) => r.text())", href)
             return page.input_value("#drawer input[aria-label='Next step']"), ics
 
@@ -389,7 +391,8 @@ class AfterTheReply(Browsing):
         self.assertEqual(step, "Onsite with the firmware team, 2:30 PM")
         self.assertIn("DTSTART:20990105T143000", ics)
         from pyrite import interviews
-        self.assertEqual(interviews.rounds(self.conn, job)[0]["notes"], "Asked about bootloaders.")
+        added = [r for r in interviews.rounds(self.conn, job) if r["with_whom"] == "the firmware team"]
+        self.assertEqual([r["notes"] for r in added], ["Asked about bootloaders."])
         self.assertEqual(interviews.addresses(self.conn)[store.get_job(self.conn, job)["company"].lower()], {"ana@talent.example"})
 
     def test_settings_pause_the_daily_runs_and_start_them_again(self):

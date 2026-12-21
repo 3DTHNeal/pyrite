@@ -54,6 +54,22 @@ EDUCATION
 B.S. Computer Science, University of Illinois, 2015
 """
 
+# An academic CV, whose titles name a lab or a department after a comma (#567).
+ACADEMIC = """Jules Ortega
+jules.ortega@example.org | (555) 010-0142 | Lakeview, ST
+
+EXPERIENCE
+Postdoctoral Researcher, Robot Perception Lab, Northfield University    2023 - Present
+- Built a factor-graph state estimator for field robots.
+
+Westbrook University | Westbrook, ST
+PhD Researcher, Department of Electrical Engineering    2018 - 2023
+- Thesis on visual-inertial localization.
+
+EDUCATION
+PhD, Electrical Engineering, Westbrook University, 2023
+"""
+
 MESSY_MARKDOWN = """# Jordan Lee
 = Senior Software Engineer
 @ Springfield, IL · (555) 010-0199 · jordan.lee@example.com · github.com/jlee-example
@@ -187,6 +203,24 @@ class Layouts(Tmp):
         self.assertTrue(self.experience("Acme, Inc., Staff Engineer, 2019 - 2021").startswith("### Acme, Inc.\n#### Staff Engineer |"))
         # Two capitals that aren't a state stay with the title.
         self.assertTrue(self.experience("Senior Engineer II, Acme, 2019 - 2021").startswith("### Acme\n#### Senior Engineer II |"))
+
+    def test_a_title_with_brackets_keeps_its_closing_bracket(self):
+        # "Software Engineer (Test Systems" was left with its bracket open, which every draft then had to copy (round 3's
+        # QA, bug 12).
+        found = self.experience("Harbor Point Instruments, Verona, WI", "Software Engineer (Test Systems), Jan 2016 - May 2019")
+        self.assertIn("#### Software Engineer (Test Systems) | Verona, WI | Jan 2016 – May 2019", found)
+        found = self.experience("Harbor Point Instruments", "Software Engineer [Test Systems] | Jan 2016 - May 2019")
+        self.assertIn("#### Software Engineer [Test Systems] |", found)
+
+    def test_a_title_and_its_lab_under_the_employers_line_is_kept_whole(self):
+        # "Title, Lab, dates" under the employer's own line: the lab is the title's, as in the form #567 reads, not
+        # something to leave out (round 3's QA, bug 12).
+        found = self.experience("Northfield University, Madison, WI",
+                                "Postdoctoral Researcher, Robot Perception Lab, Sep 2022 - Aug 2026")
+        self.assertIn("### Northfield University\n#### Postdoctoral Researcher, Robot Perception Lab | Madison, WI | "
+                      "Sep 2022 – Aug 2026", found)
+        found = self.experience("Lakemont Automation, Middleton, WI", "Senior Engineer, Motion Control, Jun 2019 - Aug 2022")
+        self.assertIn("#### Senior Engineer, Motion Control | Middleton, WI | Jun 2019 – Aug 2022", found)
 
     def test_every_line_is_in_the_draft_or_named_in_a_note(self):
         for line in ("Lakeshore Instruments, Analyst, Milwaukee, WI, Aug 2012 - Jun 2017", "Madison, WI, 2015 - 2017",
@@ -689,6 +723,47 @@ class FromTheDashboard(Tmp):
         self.assertEqual(sorted(entry["key"] for entry in saved), ["facts", "letter", "resume"])
         self.assertEqual(len({entry["stamp"] for entry in saved}), 1)
 
+    def test_a_title_with_a_comma_fills_the_timeline_with_every_role(self):
+        # #567: a comma in one title used to leave the whole Timeline empty, since facts.md reads a comma as where the
+        # place starts unless the master resume already has the title. The resume being imported is that resume.
+        self.workspace()
+        found = self.read(ACADEMIC, "cv.txt")
+        self.assertFalse([note for note in found["notes"] if "wasn't filled in" in note], found["notes"])
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters",
+                              "reason": "Imported from cv.txt"})
+        view = {**profile.view(), **steps.view()}
+        self.assertEqual([(e["name"], [(r["title"], r["place"]) for r in e["roles"]]) for e in view["timeline"]["employers"]],
+                         [("Northfield University", [("Postdoctoral Researcher, Robot Perception Lab", "")]),
+                          ("Westbrook University", [("PhD Researcher, Department of Electrical Engineering", "Westbrook, ST")])])
+        # Interview me names the role whole too.
+        self.assertIn("Postdoctoral Researcher, Robot Perception Lab at Northfield University", view["interview"]["about"])
+        # Saving Work history as it opens changes nothing: it reads back as the import wrote it.
+        employers = [{"line": e["line"], "name": e["name"], "roles": [dict(r) for r in e["roles"]]}
+                     for e in view["timeline"]["employers"]]
+        self.assertEqual(steps.draft("history", {"employers": employers}, view["versions"])["changes"], {})
+
+    def test_a_role_that_wont_read_back_is_left_out_alone_and_named(self):
+        # Where drafts' headings come from another file, the imported resume's titles aren't the ones facts.md reads
+        # by, so a comma title can't be read back. That role is left out and named, and the others go in (#567).
+        self.workspace()
+        config = profile.read("config").replace("heading_source = 'profile/resume.md'", "heading_source = 'profile/headings.md'")
+        profile.write({"config": config}, profile.versions(), "test")
+        found = self.read(ACADEMIC, "cv.txt")
+        notes = " ".join(found["notes"])
+        # Both have a comma here, so both are named and neither goes in.
+        self.assertIn("“Postdoctoral Researcher, Robot Perception Lab” at Northfield University and “PhD Researcher, "
+                      "Department of Electrical Engineering” at Westbrook University were left out of the Timeline", notes)
+        self.assertIn("Add them in Work history after saving.", notes)
+        self.assertNotIn("Fills in the Timeline", notes)
+        self.assertNotIn("Researcher", found["changes"]["facts"])
+        # A role without one goes in.
+        found = self.read(ACADEMIC.replace("PhD Researcher, Department of Electrical Engineering", "PhD Researcher"), "cv.txt")
+        notes = " ".join(found["notes"])
+        self.assertIn("“Postdoctoral Researcher, Robot Perception Lab” at Northfield University", notes)
+        self.assertNotIn("PhD Researcher” at", notes)
+        self.assertIn("**Westbrook University,** PhD Researcher, Westbrook, ST, 2018 – 2023", found["changes"]["facts"])
+        self.assertNotIn("Northfield", found["changes"]["facts"])
+
     def test_it_writes_no_achievements_into_the_fact_bank(self):
         self.workspace()
         facts = self.read()["changes"]["facts"]
@@ -839,10 +914,30 @@ class InTheBrowser(Tmp):
                 read = page.inner_text(".profile-import")
                 page.click(".profile-import button:has-text('Save these')")
                 page.wait_for_function("() => !document.querySelector('.profile-import')")
+                # What to do next is in view, not above it where the preview was scrolled to (#529).
+                page.wait_for_selector(".profile-imported")
+                offer = page.evaluate("() => { const box = document.querySelector('.profile-imported').getBoundingClientRect(); "
+                                      "return [box.top, window.innerHeight]; }")
                 shown = page.inner_text(".profile-main")
+                # A reload keeps the offer, and Import facts opens with the resume in its box (#550).
+                page.reload()
+                page.wait_for_selector(".profile-imported")
+                page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/#profile/import_facts")
+                page.wait_for_selector("textarea[aria-label='A resume or letter to import']")
+                boxed = page.input_value("textarea[aria-label='A resume or letter to import']")
+                # Not now puts it away, past another reload.
+                page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/#profile/history")
+                page.click(".profile-imported button:has-text('Not now')")
+                page.wait_for_function("() => !document.querySelector('.profile-imported')")
+                page.reload()
+                page.wait_for_selector(".profile-main")
+                page.wait_for_timeout(300)
+                after = page.inner_text(".profile-main")
             finally:
                 browser.close()
         self.assertEqual(errors, [])
+        self.assertIn("Senior Software Engineer", boxed)
+        self.assertNotIn("Draft fact lines from this resume", after)
         self.assertIn("What Pyrite read from Jordan Lee resume.txt", read)
         self.assertIn("Senior Software Engineer", read)
         self.assertIn("Senior Software Engineer\n\nSpringfield, IL · (555) 010-0199", read)  # Headline and contact line, each its own.
@@ -850,6 +945,8 @@ class InTheBrowser(Tmp):
         self.assertEqual(profile.read("resume"), MESSY_MARKDOWN)
         self.assertIn("Initech", profile.read("facts"))
         self.assertNotIn("Start from the resume you have", shown)
+        self.assertIn("Draft fact lines from this resume", shown)
+        self.assertTrue(0 <= offer[0] < offer[1], offer)
 
 
 if __name__ == "__main__":

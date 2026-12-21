@@ -8,16 +8,16 @@ can't be edited at all.
 import hashlib
 from typing import Any
 
-from . import checks, refresh, tasks
+from . import checks, handedit, refresh, tasks
 from .daily import TAILORING
-from .pipeline import finish_job
+from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
 
 FILES = {"resume": "resume.md", "letter": "cover-letter.md"}
 # The copy kept of each file from before a save, as Refresh resume keeps resume.previous.md.
 PREVIOUS = {"resume": "resume.previous.md", "letter": "cover-letter.previous.md"}
 EDITABLE = ("ready", "needs_fix")
-EDITED = "draft_edited"
+EDITED = handedit.EDITED
 # A two-page resume is a few thousand characters. Anything near this was pasted into the wrong box.
 MAX_DOCUMENT = 100_000
 
@@ -33,6 +33,139 @@ def texts(job) -> dict[str, str | None]:
         if path.exists():
             found[kind] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     return found
+
+
+def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> dict[str, list[dict[str, Any] | None]]:
+    """Where each number and term the last verdict lists stands in the documents as they are now, for its errors and
+    its warnings in order (#531): checks.flagged_where, from the lines the verdict noted, held to `found`, the documents
+    by kind as texts() gives them."""
+    documents = {FILES[kind]: text for kind, text in found.items() if text is not None}
+    result = result or {}
+    return {key: checks.flagged_where(result.get(key) or [], documents, result.get("where")) for key in ("errors", "warnings")}
+
+
+def blocked_fix(job) -> str:
+    """What fixes a blocked draft now, read from its last verdict, so its main button and To do's Blocked item name that
+    rather than a run that would most likely be blocked again (#533): "recheck" when no rewrite of the text can fix what
+    blocked it, such as a converter that failed or a document under an older name, so the fix is outside the draft and
+    Check again follows it; "confirm" when it was blocked only for titles and roles, which a line confirmed as honest can
+    clear, if it's true; "letter" when only the cover letter was blocked; otherwise "resume". A build that failed on a
+    line of a draft is that draft's to fix, as the daily run reads it (#428)."""
+    result = job["check_result"] or {}
+    errors = result.get("errors") or []
+    if result.get("old_names") or any(error.startswith("Build failed") and not DRAFT_LINE.match(error) for error in errors):
+        return "recheck"
+    if errors and set(errors) <= set(result.get("title_role") or []):
+        return "confirm"
+    # Which document each finding is about, by where the check found it, so a letter's PDF too long is the letter's
+    # (r4 adversarial 2). A verdict from before the check said so is read by the findings' label.
+    documents = result.get("documents")
+    if isinstance(documents, dict):
+        theirs = set((documents.get(FILES["letter"]) or {}).get("errors") or [])
+        if errors and all(error in theirs or error.startswith(f"Build failed: {FILES['letter']}: ") for error in errors):
+            return "letter"
+        return "resume"
+    letter = (f"{checks.DRAFT_LABELS[FILES['letter']]} ", f"Build failed: {FILES['letter']}: ")
+    if errors and all(error.startswith(letter) for error in errors):
+        return "letter"
+    return "resume"
+
+
+# The Claude runs that write a draft's files: the daily run's tailoring and polishing, and each rewrite.
+WRITERS = ("tailor", *(kind.usage for kind in refresh.KINDS.values()))
+
+
+def hand_edited(conn, job_id: int) -> bool:
+    """Whether the draft still holds an edit you made on the dashboard, so a rewrite, which starts again from the
+    posting and the fact bank, would throw the edit away (#569): a file is still as you saved it (handedit). A save
+    made before saves kept a digest is read by time, against the last Claude run that could have written the draft."""
+    edited = conn.execute("SELECT MAX(ts) FROM events WHERE job_id = ? AND kind = ?", (job_id, EDITED)).fetchone()[0]
+    if not edited:
+        return False
+    kept = handedit.edited(conn, get_job(conn, job_id))
+    if kept is not None:
+        return bool(kept)
+    wrote = conn.execute(f"SELECT MAX(ts) FROM claude_runs WHERE job_id = ? AND ok = 1 AND kind IN ({', '.join('?' * len(WRITERS))})",
+                         (job_id, *WRITERS)).fetchone()[0]
+    return wrote is None or edited >= wrote
+
+
+def panel_fix(job) -> str | None:
+    """The fix a blocked draft's panel names on its main button, from blocked_fix() and what the panel can do: "confirm"
+    when every finding is one a line it offers to confirm would clear (#417), so the question is whether that line is
+    true; "edit" when the fix is a rewrite but none can run here, or the draft was edited by hand since Claude wrote it,
+    which a rewrite would throw away (#569); None for a draft that isn't blocked, or that has nothing to fix with, which
+    keeps Tailor this one first."""
+    if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
+        return None
+    errors = {error.replace(checks.ELSEWHERE, "") for error in (job["check_result"] or {}).get("errors") or []}
+    offered = [entry for lines in (job.get("confirmable") or {}).values() for entry in lines
+               if not entry.get("refused") and not entry.get("later")]
+    if errors and offered and errors <= {error for entry in offered for error in entry["errors"]}:
+        return "confirm"
+    fix = blocked_fix(job)
+    if fix == "confirm":
+        # Blocked for titles and roles only, but for no line the panel offers, such as a bare title: a rewrite, then.
+        fix = "resume" if refresh.resume_findings(job["check_result"]) else "letter"
+    if fix == "letter" and not job.get("can_refresh_letter"):
+        fix = "resume"
+    if fix in ("resume", "letter") and job.get("hand_edited") and job.get("can_edit"):
+        return "edit"
+    if fix == "resume" and not job.get("can_refresh"):
+        return "edit" if job.get("can_edit") else None
+    return fix
+
+
+def fix_now(conn, job, cfg: dict[str, Any]) -> str | None:
+    """panel_fix() for a job as the dashboard's state has it, so To do names the fix the job's main button does (#533):
+    what the panel reads to choose it, worked out as the panel works it out. The lines it could confirm are read only
+    when the verdict could be cleared by one, since that checks the draft again."""
+    if job["status"] != "needs_fix" or job["applied_at"] or not job["app_folder"]:
+        return None
+    can_refresh = job["status"] in refresh.REFRESHABLE and not job["applied_at"]
+    view = {**job, "can_refresh": can_refresh, "can_edit": refusal(conn, job) is None, "hand_edited": hand_edited(conn, job["id"]),
+            "can_refresh_letter": can_refresh and texts(job)["letter"] is not None, "confirmable": {}}
+    if blocked_fix(job) == "confirm":
+        view["confirmable"] = _confirmable_now(conn, job, cfg)
+    return panel_fix(view)
+
+
+# The lines each blocked job's panel would offer to confirm, by job, with what they were read from, since reading them
+# checks the draft again and the dashboard's state is built every minute, and every few seconds while a run goes.
+_OFFERED: dict[int, tuple[tuple[Any, ...], dict[str, list[dict[str, Any]]]]] = {}
+
+
+def _confirmable_now(conn, job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """confirmable(), read again only when the verdict, the drafts or a source has changed since it was last read."""
+    files = [ROOT / job["app_folder"] / name for name in FILES.values()]
+    files += [ROOT / rel for rel in cfg["guard"]["approved_sources"]] + [ROOT / str(cfg["guard"].get("heading_source") or "")]
+
+    def stamp(path):
+        try:
+            found = path.stat()
+        except OSError:
+            return None
+        return found.st_mtime_ns, found.st_size
+    key = (str(ROOT), str((job["check_result"] or {}).get("checked_at")), job["company"], job["title"],
+           *(stamp(path) for path in files))
+    kept = _OFFERED.get(job["id"])
+    if kept is None or kept[0] != key:
+        kept = (key, confirmable(get_job(conn, job["id"]), cfg))
+        _OFFERED[job["id"]] = kept
+    return kept[1]
+
+
+def covered_by(job) -> list[dict[str, Any] | None]:
+    """For each error of the last verdict, in order, the line the panel offers to confirm that would clear it, as
+    {"kind", "line", "text": as it would be stored}, or None, so the verdict can point to that line rather than say its finding twice (#532)."""
+    lines: dict[str, dict[str, Any]] = {}
+    for kind, entries in (job.get("confirmable") or {}).items():
+        for entry in entries:
+            if entry.get("refused") or entry.get("later"):
+                continue
+            for error in entry["errors"]:
+                lines.setdefault(error, {"kind": kind, "line": entry["line"], "text": entry["stored"]})
+    return [lines.get(error.replace(checks.ELSEWHERE, "")) for error in (job["check_result"] or {}).get("errors") or []]
 
 
 def hashes(found: dict[str, str | None]) -> dict[str, str]:
@@ -87,8 +220,9 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
     called = checks.review_called_for(job["title"], posting)
     sources, heading_source, _ = checks._sealed_sources(cfg, ai=called)
+    where: dict[str, Any] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
-                                job["company"], job["title"], posting, job["source_key"], job["source_id"])
+                                job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where)
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))
@@ -100,7 +234,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
 
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
-        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors)]
+        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where)]
         result[kind] = {"errors": here(errors), "warnings": warnings, "lines": lines}
     return result
 
@@ -123,7 +257,9 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                job["company"], job["title"], posting, job["source_key"], job["source_id"],
                                frozenset(confirmed))
-    return {kind: found[name] for kind, name in FILES.items() if name in found}
+    # Each line with the titles it gives that the record doesn't hold, so confirming it names them (#580).
+    return {kind: [{**entry, "titles": checks.titles_claimed(entry["errors"])} for entry in found[name]]
+            for kind, name in FILES.items() if name in found}
 
 
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
@@ -150,11 +286,13 @@ def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[s
         changed = _write(job, given)
         if changed:
             log_event(conn, job_id, EDITED, f"You edited {' and '.join(changed)} on the dashboard.")
+            handedit.remember(conn, job, changed)
     except Exception:
         conn.rollback()
         raise
     conn.commit()
-    report = finish_job(conn, cfg, job_id)
+    # Your edit is no try at the draft, so a block uses none of the daily run's tries, which leaves an edited draft to you.
+    report = finish_job(conn, cfg, job_id, count_try=False)
     conn.commit()
     return report
 

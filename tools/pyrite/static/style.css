@@ -91,6 +91,9 @@ h1 { display: flex; align-items: center; font: 700 18px/1.2 var(--mono); letter-
 .rail-count:empty { display: none; }
 .rail-count.hot { color: var(--on-accent); background: linear-gradient(var(--brass-hi), var(--brass)); border-radius: 999px; padding: 0 7px; }
 .rail-count.bad { color: var(--bad); }
+/* Setup still to finish once drafts exist (#559): a dot beside To do's number rather than part of it. */
+.rail-setup { position: relative; flex: none; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--ink-3); }
+.rail-setup[hidden] { display: none; }
 /* Each stage of the pipeline under its name: a click opens its own page, which is lit like a view. */
 .rail-stages { display: flex; flex-direction: column; gap: 1px; margin: 0 0 4px; }
 .rail-stage { padding: 4px 10px 4px 22px; font-size: 13px; font-weight: 500; }
@@ -149,7 +152,7 @@ main > * { min-width: 0; }
 .view-head h2 { font-size: 20px; letter-spacing: -.01em; }
 .stat-line { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-3); font-size: 13px; }
 .stat-line .stat { white-space: nowrap; }
-.stat-line .stat b { font: 650 14px var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; margin-right: 4px; }
+.stat-line .stat b { font: 650 14px var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
 .stat-line .stat.hot b { color: var(--accent-ink); }
 /* The tiles the Industries tab shows. A tile that wants you lights a brass edge along its top. */
 .kpi { position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 13px; min-width: 0; box-shadow: var(--shadow); }
@@ -183,7 +186,7 @@ div.order:hover { background: transparent; }
 .order-list li { display: flex; align-items: flex-start; gap: 8px; }
 .order-list .order { flex: 1; }
 .order-list .dismiss { flex: none; font-size: 12px; padding: 4px 8px; margin-top: 6px; }
-.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search { --tone: var(--warn); }
+.kind-follow-up, .kind-gone-quiet, .kind-possible-reply, .kind-posting-down, .kind-rework, .kind-work-search, .kind-upcoming { --tone: var(--warn); }
 .kind-send, .kind-wrap-up { --tone: var(--good); }
 .kind-check-again, .kind-closing-soon { --tone: var(--bad); }
 .order-list .order-batch { justify-content: flex-end; }
@@ -191,7 +194,7 @@ div.order:hover { background: transparent; }
 .order-list .order-group { display: block; }
 .group-head { display: flex; align-items: flex-start; gap: 8px; }
 .group-toggle { grid-template-columns: 124px minmax(0, 1fr) 14px; }
-.group-count { margin-left: 6px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); }
+.group-count { margin-left: 2px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); }
 .group-toggle .what { font-weight: 500; color: var(--ink-2); }
 .order-group.folded .group-toggle .what { font-weight: 600; color: var(--ink); }
 .group-chevron { width: 8px; height: 8px; margin-top: 7px; border-right: 2px solid var(--ink-3); border-bottom: 2px solid var(--ink-3); transform: rotate(45deg); }
@@ -203,7 +206,7 @@ div.order:hover { background: transparent; }
 .stale-report { color: var(--ink-3); }
 .stale-report summary { cursor: pointer; font-size: 13px; }
 .stale-report p { margin-top: 6px; color: var(--ink-2); }
-.kind-new-listing, .kind-reach-out, .kind-gaps-to-answer { --tone: var(--info); }
+.kind-new-listing, .kind-reach-out, .kind-gaps-to-answer, .kind-judge, .kind-how-it-went { --tone: var(--info); }
 .empty { color: var(--ink-3); padding: 8px 2px; }
 /* An empty list or table shows the icon of what would be there, faded, over a line saying why it's empty. */
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 12px; color: var(--ink-3); text-align: center; font-size: 13px; }
@@ -373,6 +376,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .callout { border-left: 3px solid var(--warn); background: var(--surface-2); padding: 8px 12px; font-size: 13px; border-radius: 0 4px 4px 0; overflow-wrap: anywhere; }
 .callout.bad { border-left-color: var(--bad); }
+/* Why it ranks here, on a job's Overview (#548, #554): the facts' size, a line apart. */
+.rank-why { font-size: 13px; }
+.rank-why p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.rank-why .callout { margin-bottom: 8px; }
 .callout ul { margin: 4px 0 0; padding-left: 18px; }
 .reply-detail { margin: 4px 0; overflow-wrap: anywhere; font-weight: 600; }
 .reply-actions { margin-top: 6px; }
@@ -422,6 +429,9 @@ textarea { width: 100%; resize: vertical; }
 .palette-open { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; color: var(--ink-2); }
 .palette-open svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .palette-open kbd, .palette-help kbd { font: 600 11px/1.4 var(--mono); padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--ink-3); background: var(--surface-2); }
+/* A button a letter stands for shows it after its name (#565). The "/ ''" leaves it out of the name a screen reader
+   hears, which aria-keyshortcuts gives instead. */
+.btn[data-key]::after { content: attr(data-key) / ""; margin-left: 7px; padding: 0 4px; font: 600 10px/1.4 var(--mono); border: 1px solid var(--line-strong); border-radius: 4px; color: var(--ink-3); background: var(--surface-2); vertical-align: 1px; }
 .dialog.palette { padding: 0; margin: 12vh auto auto; width: min(620px, calc(100vw - 32px)); }
 .palette-box { padding: 12px; }
 .palette-box input { width: 100%; font-size: 16px; padding: 9px 12px; }
@@ -469,6 +479,10 @@ textarea { width: 100%; resize: vertical; }
 @media (max-width: 640px) {
   main { padding: 14px 16px 48px; }
   .order { grid-template-columns: 76px minmax(0, 1fr); }
+  /* An item's button, such as Run Claude now, goes under its words, which then have the width to be read. */
+  .order-list li { flex-wrap: wrap; }
+  .order-list li > .order { flex-basis: 100%; }
+  .order-list li > .dismiss { margin: 0 0 6px 98px; }
   .group-toggle { grid-template-columns: 76px minmax(0, 1fr) 14px; }
   .group-items { padding-left: 24px; }
   #radar-search, #archive-search { width: 100%; }
@@ -568,6 +582,8 @@ textarea { width: 100%; resize: vertical; }
 .work-found { margin: 4px 0 8px; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
 .work-week > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
 .work-week > summary .industry-name { font-weight: 700; font-size: 14px; }
+#work-undated { margin: 0 0 12px; }
+#work-undated ul { margin: 4px 0 0; }
 .work-week[open] > summary { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* Wide enough that words stay whole: a narrow window scrolls the table rather than breaking "Phone" into letters. */
 .work-week .grid { min-width: 820px; }
@@ -865,8 +881,10 @@ textarea { width: 100%; resize: vertical; }
 }
 
 /* Start from the resume you have, above Work history and Master resume while they're empty, and atop setup. */
-.profile-import { display: grid; gap: 10px; margin-bottom: 16px; }
-.profile-import h3 { margin: 0; font-size: 15px; }
+.profile-import, .profile-imported { display: grid; gap: 10px; margin-bottom: 16px; }
+/* Brought into view under the top bar, which stays over the page. */
+.profile-imported { scroll-margin-top: 72px; }
+.profile-import h3, .profile-imported h3 { margin: 0; font-size: 15px; }
 .profile-import-read.prose { max-height: 420px; background: var(--surface); border: 1px solid var(--line); }
 
 /* Setup done's list of what makes Pyrite run by itself, and To do's first steps while nothing has a draft yet. */
@@ -924,10 +942,23 @@ textarea { width: 100%; resize: vertical; }
 /* The notice a browser without Pyrite's key gets, over everything, since nothing else on the page can work. */
 .key-needed { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .key-needed .panel { max-width: 34rem; }
+.key-needed .panel p + p { margin-top: 10px; }
 /* A blocked line you can confirm as honest (#417): quoted as it would go into facts.md, so it's read before it's confirmed. */
 .confirm-list { margin: 8px 0 0; padding-left: 0; list-style: none; display: grid; gap: 12px; }
 .confirm-line-text { margin: 4px 0; padding: 8px 10px; border-left: 3px solid var(--line-strong); background: var(--surface-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* What confirming does, in three points under the lines, the rest folded (#532). */
+.confirm-lead { margin: 12px 0 0; }
+.callout ul.confirm-points { margin: 2px 0 0; }
+.confirm-more, .confirm-why { margin-top: 6px; }
+.confirm-more > summary, .confirm-why > summary { cursor: pointer; color: var(--ink-2); width: max-content; max-width: 100%; }
+.confirm-more > p, .confirm-why > ul { margin-top: 4px; }
+
+/* Each number and term a finding lists, under it, with the line it's on (#531). */
+ul.flagged-lines, .callout ul.flagged-lines { margin: 2px 0 4px; padding-left: 0; list-style: none; color: var(--ink-2); overflow-wrap: anywhere; }
+.flagged-lines > li { padding-left: 12px; border-left: 2px solid var(--line-strong); }
+.flagged-lines > li + li { margin-top: 2px; }
 
 /* Profile › Generic resume: each one made is set apart from the next. */
 .generic-made { list-style: none; margin: 0; padding: 0; }

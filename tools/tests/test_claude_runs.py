@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import support
 from support import BRIEF, CFG, CONFIDENTIAL, LETTER, MODEL, RESUME, Base, ClaudeRun
 
-from pyrite import claude_code, cli, daily, discover, inbox, launch, pipeline, prep, refresh, server, store, tasks
+from pyrite import claude_code, cli, daily, discover, inbox, launch, pipeline, prep, refresh, server, store, tasks, words
 
 
 class RefreshResume(ClaudeRun):
@@ -93,6 +93,16 @@ class RefreshResume(ClaudeRun):
         self.assertEqual(len(calls), 2)
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
+
+    def test_a_polish_that_fails_is_put_back_and_no_try(self):
+        dashed = self.draft + "\n- Cut the build — and the wait.\n"
+        self.claude(dashed, self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+        # The rewrite passed first time: the polish it threw away isn't a try of the draft that's back (#524).
+        self.assertIsNone(store.passed_after(self.conn, self.job))
+        self.assertTrue(any(row["kind"] == "polished" for row in self.conn.execute("SELECT kind FROM events WHERE job_id = ?", (self.job,))))
 
     def test_a_polish_that_adds_a_title_to_check_keeps_the_rewrite_that_passed(self):
         # adv-warnings: as in the daily run, a polish may not add a title warning the rewrite didn't have.
@@ -234,6 +244,10 @@ class InterviewPrep(ClaudeRun):
         self.assertEqual(detail["prep_file"], f"{self.rel}/{prep.BRIEF}")
         self.assertIn(detail["prep_file"], detail["files"])
         self.assertEqual(server.resolve_file(detail["prep_file"]), self.brief.resolve())
+        # Documents shows the brief itself, and when it was written rather than when it was last looked at (#544).
+        self.assertEqual(detail["prep_md"], BRIEF)
+        done = self.conn.execute("SELECT ts FROM events WHERE job_id = ? AND kind = ?", (self.job, prep.DONE)).fetchone()[0]
+        self.assertEqual(detail["prep_written"], done)
         # Writing a brief is not an update from the employer.
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "interviewing")
 
@@ -247,15 +261,27 @@ class InterviewPrep(ClaudeRun):
         self.assertFalse(self.brief.exists())
         self.assertEqual(self.prep_state()["state"], "failed")
         self.assertIn("No brief was kept", self.prep_state()["detail"])
-        self.assertEqual(server.job_detail(self.conn, self.job, CFG)["prep_file"], "")
+        detail = server.job_detail(self.conn, self.job, CFG)
+        self.assertEqual((detail["prep_file"], detail["prep_md"], detail["prep_written"]), ("", "", None))
 
     def test_failed_redo_puts_the_earlier_brief_back(self):
         self.brief.write_text(BRIEF, encoding="utf-8")
+        store.log_event(self.conn, self.job, prep.DONE, "Wrote the brief.")
+        written = server.job_detail(self.conn, self.job, CFG)["prep_written"]
         bad = BRIEF + f"\n- Mention {CONFIDENTIAL}.\n"
         self.claude(bad, bad, bad)
         self.assertFalse(self.run_prep())
         self.assertEqual(self.brief.read_text(encoding="utf-8"), BRIEF)
         self.assertIn("earlier brief", self.prep_state()["detail"])
+        # Documents still shows the earlier brief, dated when it was written, not when the redo failed (#544).
+        detail = server.job_detail(self.conn, self.job, CFG)
+        self.assertEqual((detail["prep_md"], detail["prep_written"]), (BRIEF, written))
+
+    def test_a_brief_no_run_wrote_is_dated_by_its_file(self):
+        self.brief.write_text(BRIEF, encoding="utf-8")
+        detail = server.job_detail(self.conn, self.job, CFG)
+        self.assertEqual(detail["prep_md"], BRIEF)
+        self.assertTrue(detail["prep_written"].endswith("+00:00"), detail["prep_written"])
 
     def test_fixed_on_a_later_try(self):
         blocked = BRIEF + "\n- Say you led 137 engineers.\n"
@@ -729,6 +755,10 @@ class RunClaudeNow(ClaudeRun):
         self.assertTrue(json.loads(row["check_result"])["ok"])
         self.assertIn("1 resume is ready", said)
         self.assertEqual(self.conn.execute("SELECT body FROM briefings ORDER BY id DESC").fetchone()[0], said)
+        # The jobs it names, as they stood, and its pick, so the page can tell when it's out of date (#547), and what it
+        # made in a few words, which the page says when the run ends (#576).
+        named = json.loads(self.conn.execute("SELECT named FROM briefings ORDER BY id DESC").fetchone()[0])
+        self.assertEqual(named, {"first": self.posting, "jobs": {str(self.posting): "ready"}, "said": "judged 1 posting, 1 draft ready"})
         kinds = [r["kind"] for r in self.conn.execute("SELECT kind FROM claude_runs ORDER BY id")]
         self.assertEqual(kinds, ["triage", "tailor"])
 
@@ -796,6 +826,31 @@ class RunClaudeNow(ClaudeRun):
         self.assertIn(bad.strip(), second.split(f"### `{folder}/resume.md`")[1])
         self.assertNotIn(f"### `{folder}/cover-letter.md`", second)  # The stand-in never wrote one.
         self.assertIn("confidential term", second)
+
+    def test_the_field_report_ends_with_what_the_run_spent(self):
+        # #555: the report is where the morning checks a run's cost. Each call is counted, and an older one isn't the run's.
+        self.conn.execute("INSERT INTO claude_runs (ts, kind, ok, seconds, input_tokens, output_tokens) VALUES (?, 'refresh', 1, 30, 9000, 500)",
+                          (store.now(),))
+        self.claude_says(verdict=json.dumps({"type": "result", "result": '{"fit": "strong", "reason": "Firmware is the core of it."}',
+                                             "usage": {"input_tokens": 6000, "output_tokens": 800}}))
+        said = self.run_it()
+        self.assertTrue(said.endswith("Used 2 Claude calls, under a minute, about 7k tokens; in the last 7 days, 3 Claude calls, "
+                                      "under a minute, about 16k tokens."), said)
+        self.assertEqual(self.conn.execute("SELECT body FROM briefings ORDER BY id DESC").fetchone()[0], said)
+
+    def test_a_retry_says_on_the_timeline_it_was_another_claude_call(self):
+        bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        self.claude_says(drafts=[bad, self.draft])
+        self.run_it()
+        events = [(r["kind"], r["detail"]) for r in self.conn.execute("SELECT kind, detail FROM events WHERE job_id = ? ORDER BY id",
+                                                                       (self.posting,))]
+        kinds = [kind for kind, _ in events]
+        # The blocked first try, then the retry's own line, then the draft that passed.
+        self.assertEqual(kinds[kinds.index("needs_fix"):][:2], ["needs_fix", daily.RETRIED])
+        self.assertIn("Try 2 of 3", dict(events)[daily.RETRIED])
+        self.assertIn("one more Claude call", dict(events)[daily.RETRIED])
+        self.assertEqual(kinds.count(daily.RETRIED), 1)  # The first try isn't a retry.
+        self.assertEqual(words.event_name(daily.RETRIED), "Asked Claude again")
 
     def test_a_posting_that_tries_to_close_the_fence_stays_inside_it(self):
         job = self.add(source_id="inj", status="shortlisted", score=90, title="Engineer",
@@ -922,6 +977,8 @@ class RunClaudeNow(ClaudeRun):
         self.run_it()
         row = self.row()
         self.assertEqual(row["status"], "ready")
+        # It passed on its first try: the polish it threw away isn't a try of the draft that's back (#524).
+        self.assertIsNone(store.passed_after(self.conn, self.posting))
         self.assertEqual((self.root / row["app_folder"] / "resume.md").read_text(encoding="utf-8"), dashed)
         report = json.loads(row["check_result"])
         self.assertTrue(report["ok"])
@@ -958,6 +1015,40 @@ class RunClaudeNow(ClaudeRun):
     def test_the_briefing_says_nothing_of_titles_when_there_are_none(self):
         self.claude_says()
         self.assertNotIn("Before sending", self.run_it())
+
+    def test_send_first_is_picked_from_every_ready_draft_not_only_this_runs(self):
+        # #526: the second run's report said to send its own stretch first, ahead of a strong draft still waiting.
+        self.claude_says()
+        self.assertIn(f"Send {self.posting_name()} first.", self.run_it())
+        strong = self.posting_name()
+        # A posting you picked is written even as a stretch, as one added by hand is.
+        self.posting = self.add(source_id="later", company="Fenwick", title="Director of Embedded Software", score=95,
+                                priority=1, description="We need a director.")
+        self.conn.commit()
+        self.claude_says(verdict='{"fit": "stretch", "reason": "A level above anything on the record."}')
+        said = self.run_it()
+        self.assertEqual(self.row()["status"], "ready")
+        self.assertIn(f"1 resume is ready: {self.posting_name()}.", said)
+        self.assertIn(f"Send {strong} first", said)
+        self.assertIn("from an earlier run", said)
+        self.assertIn("Firmware is the core of it.", said)  # Its own reason, not the stretch's.
+        self.assertNotIn("A level above", said)
+        # And To do marks the same draft at the top of Send.
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual((sends[0]["text"], sends[0].get("first")), ("Acme: Principal Firmware Engineer", True))
+
+    def test_send_first_leaves_out_a_draft_that_needs_checking_again(self):
+        # A draft whose files changed since its pass is under Check again, not Send, so the report doesn't name it.
+        self.claude_says()
+        self.run_it()
+        old = self.posting_name()
+        (self.root / self.row()["app_folder"] / "resume.md").write_text(self.draft + "\n- An edit.\n", encoding="utf-8")
+        self.posting = self.add(source_id="later", company="Fenwick", title="Embedded Engineer", score=60, description="Embedded.")
+        self.conn.commit()
+        self.claude_says(verdict='{"fit": "good", "reason": "Embedded work."}')
+        said = self.run_it()
+        self.assertIn(f"Send {self.posting_name()} first.", said)
+        self.assertNotIn(f"Send {old}", said)
 
     def test_a_rewrite_after_a_block_is_told_of_the_title_warnings_too(self):
         self.claude_says(drafts=[self.draft + self.UNSURE + f"- Built {CONFIDENTIAL} tooling.\n", self.draft])
@@ -1460,11 +1551,12 @@ class RunsYouStart(Base):
         self.add(source_id="ready", status="ready", fit="good", score=70, title="Already written")
         self.conn.commit()
         tailored = []
-        with mock.patch.object(daily, "tailor", side_effect=lambda conn, cfg, job_id, claude, deadline, say: tailored.append(job_id) or True), \
+        with mock.patch.object(daily, "tailor", side_effect=lambda conn, cfg, job_id, claude, deadline, say, *budget: tailored.append(job_id) or True), \
                 mock.patch.object(daily, "find_claude", return_value="claude"):
             said = daily.tailor_batch(self.conn, CFG)
         self.assertEqual(sorted(tailored), sorted([good, stretch]))
-        self.assertEqual(said, "Tailored 2 of 2 waiting drafts: 2 ready.")
+        # What the batch spent, from the usage table: the stand-in here makes no Claude call (#555).
+        self.assertEqual(said, "Tailored 2 of 2 waiting drafts: 2 ready. Used no Claude calls.")
 
     def test_a_batch_and_a_claude_run_never_write_drafts_at_the_same_time(self):
         tasks.begin(self.conn, tasks.CLAUDE)

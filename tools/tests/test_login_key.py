@@ -4,6 +4,7 @@ or a page a research run was steered to, can't read the search or change it."""
 import contextlib
 import io
 import json
+import socket
 import stat
 import sys
 import tempfile
@@ -107,6 +108,17 @@ class Requests(unittest.TestCase):
                 self.assertEqual(self.call(path, headers=self.cookie("wrong"))[0], 401)
         self.assertEqual(self.call("/api/alive", headers=self.cookie())[0], 200)
 
+    def test_the_demo_s_locked_page_points_to_the_link_the_demo_printed(self):
+        # `pyrite open` and `pyrite key` are for a workspace: someone who ran the demo needs its own keyed link.
+        with mock.patch.object(server, "IS_EXAMPLE", True):
+            said = json.loads(self.call("/api/state")[1])
+        self.assertTrue(said["demo"])
+        self.assertIn("Started with `pyrite demo`? Open the link it printed", said["error"])
+        with mock.patch.object(server, "IS_EXAMPLE", False):
+            said = json.loads(self.call("/api/state")[1])
+        self.assertFalse(said["demo"])
+        self.assertNotIn("pyrite demo", said["error"])
+
     def test_a_change_needs_the_key(self):
         status, _, _ = self.call("/api/jobs", "POST", {"Content-Type": "application/json"}, b"{}")
         self.assertEqual(status, 401)
@@ -164,6 +176,68 @@ class FrontEnds(unittest.TestCase):
         text = (server.STATIC / "app.js").read_text(encoding="utf-8")
         self.assertIn("key_needed", text)
         self.assertIn("pyrite open", text)
+        self.assertIn("Started with ", text)  # The demo's own line, shown when the server says it's the demo.
+
+    def serve_demo(self, *argv):
+        """`pyrite demo` as far as its server starting: what it printed and what it opened in the browser."""
+        opened: list[str] = []
+        fake = mock.MagicMock()
+        asked = threading.Event()
+
+        def serving():
+            asked.wait(1)  # The browser is opened beside the server, not before it, so give it a moment.
+            raise KeyboardInterrupt
+        fake.serve_forever.side_effect = serving
+
+        def browse(link):
+            opened.append(link)
+            asked.set()
+        with mock.patch.object(cli.demo, "load", return_value="Loaded."), mock.patch.object(server, "make_server", return_value=fake), \
+                mock.patch.object(server, "connect"), mock.patch.object(server.update, "remember_start"), \
+                mock.patch.object(server.STATE, "warm"), mock.patch.object(cli, "connect"), \
+                mock.patch.object(cli, "load_config", return_value={}), mock.patch.object(cli.store, "IS_EXAMPLE", True), \
+                mock.patch.object(server.webbrowser, "open", side_effect=browse), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.main(["demo", "--port", "8799", *argv])
+        return out.getvalue(), opened
+
+    def test_the_demo_opens_its_keyed_link_in_the_browser_and_prints_it(self):
+        link = f"http://127.0.0.1:8799/?key={dashkey.get()}"
+        out, opened = self.serve_demo()
+        self.assertEqual(opened, [link])
+        self.assertIn(link, out)
+        out, opened = self.serve_demo("--no-browser")
+        self.assertEqual(opened, [])
+        self.assertIn(link, out)
+
+    def test_a_browser_that_waits_for_the_page_gets_it(self):
+        # A console browser, or one named in BROWSER, runs until it's closed, so the server must already be answering
+        # while it waits: opened before serving, each would wait for the other for good.
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        made: list[server.DashboardServer] = []
+        answered: list[int] = []
+        real = server.make_server
+
+        def make(at):
+            made.append(real(at))
+            return made[0]
+
+        def browse(link):
+            try:
+                with urllib.request.urlopen(link, timeout=3) as reply:
+                    answered.append(reply.status)
+            finally:
+                made[0].shutdown()
+        with mock.patch.object(server, "make_server", side_effect=make), mock.patch.object(server.STATE, "warm"), \
+                mock.patch.object(server, "IS_EXAMPLE", True), mock.patch.object(server.update, "remember_start"), \
+                mock.patch.object(server.webbrowser, "open", side_effect=browse), contextlib.redirect_stdout(io.StringIO()):
+            runner = threading.Thread(target=server.serve, args=(port, True), daemon=True)
+            runner.start()
+            runner.join(10)
+        self.assertFalse(runner.is_alive(), "the server never stopped: the browser was still waiting for it")
+        self.assertEqual(answered, [200])
 
 
 if __name__ == "__main__":

@@ -25,24 +25,18 @@ function readyGroups(jobs) {
   return { send: up.filter((job) => !changed(job)).sort(readyOrder), recheck: up.filter(changed).sort(readyOrder), down };
 }
 
-// Those inside decide_days or just past a floor date first, the one closing soonest first among them, so a deadline is
-// never lost behind a better-scored draft. The rest go by priority, as the to-do list's Send items do. A floor date
-// gone by counts as today: it may close any day, which is no later than a deadline of today.
-function readyOrder(a, b) {
-  if (Boolean(a.decide_soon) !== Boolean(b.decide_soon)) return a.decide_soon ? -1 : 1;
-  if (a.decide_soon) {
-    const days = Math.max(a.days_to_deadline, 0) - Math.max(b.days_to_deadline, 0);
-    if (days) return days;
-  }
-  return b.rank - a.rank;
-}
+// In the server's order to send them (pipeline.send_order), which the to-do list's Send items and the field report's
+// "send first" share: those inside decide_days or just past a floor date first, the one closing soonest first among
+// them, so a deadline is never lost behind a better fit. Then strong fits before good before stretch, then priority.
+const readyPlace = (job) => job.send_place || Number.MAX_SAFE_INTEGER;
+const readyOrder = (a, b) => readyPlace(a) - readyPlace(b);
 
 // What the In line list says of its order. Only drafts closing within decide_days go by date, so it says so, rather
 // than promising every deadline in order. Without the state's settings yet, it says "soon".
 function readyLineNote() {
   const days = state && state.run ? state.run.decide_days : null;
   const within = Number.isFinite(days) ? `within ${days} ${days === 1 ? "day" : "days"}` : "soon";
-  return `Closing ${within} first, then by priority. Click one to put it on the desk.`;
+  return `Closing ${within} first, then strong fits before good and stretch, then by priority. Click one to put it on the desk.`;
 }
 
 // When a draft closes, as the reason it's sent first. A floor to come, such as a priority date, isn't when it closes.
@@ -107,7 +101,7 @@ function readyHolds(job) {
 // which also count what you've sent there below your limit.
 function readyHoldPills(job) {
   const rest = readyHolds(job).filter((hold) => !hold.kind).map((hold) => pill(hold.tone, hold.label, hold.text));
-  return [deadlinePill(job), blockerPill(job), ...historyPills(job), ...rest].filter(Boolean);
+  return [worthLookPill(job.worth_a_look), deadlinePill(job), blockerPill(job), ...historyPills(job), ...rest].filter(Boolean);
 }
 
 // The one resume and one letter to upload, in the format the posting's site takes, as the job panel picks them.
@@ -279,12 +273,19 @@ function readyDesk(ctx, job) {
 // Why the draft on the desk is the one to send next, or where it stands in line if you picked another.
 function readyWhy(ctx, job, send) {
   if (job.id !== send[0].id) {
-    return [`Number ${send.indexOf(job) + 1} in line, which puts ${send[0].company} first. `,
+    // What put it there, against the one just ahead (#548), as its panel says.
+    return [`Number ${send.indexOf(job) + 1} in line, which puts ${send[0].company} first. ${job.send_why ? `${job.send_why} ` : ""}`,
       h("button", { class: "linkish ready-back", type: "button", onclick: () => readyChoose(ctx, send[0]) }, `Back to ${send[0].company}`)];
   }
   if (send.length === 1) return job.decide_soon ? `The only draft that can go now, and ${readyDue(job)}.` : "The only draft that can go now.";
   if (job.decide_soon) return `First because ${readyDue(job)}.`;
-  return "First on priority: none of the others closes soon.";
+  // Past the deadlines, the fit leads, then priority among drafts of the same fit, then the Score. None of the others
+  // closes soon, or it would be first.
+  // The numbers that decided it, against the second in line, follow (#548).
+  const against = job.send_why ? ` ${job.send_why}` : "";
+  if (!job.fit) return `First in line, and none of the others closes soon.${against}`;
+  if (send.slice(1).some((other) => other.fit === job.fit)) return `First of the ${job.fit} fits, and none of the others closes soon.${against}`;
+  return `First as the best fit here, ${job.fit}, and none of the others closes soon.`;
 }
 
 // Checking again rebuilds the documents, which takes up to a minute each, so it goes one at a time and says how far
@@ -411,7 +412,7 @@ stagePage("ready", {
     const list = all.length < 2 ? [] : [
       send.length ? stageSection("In line", readyLineNote(),
         h("ol", { class: "ready-list" }, send.map((job, i) => pick(job, { position: i + 1, pills: readyHoldPills(job) })))) : null,
-      recheck.length ? stageSection("Check again first", "Their files changed after the assay passed them.",
+      recheck.length ? stageSection("Check again first", "What the assay read changed after it passed them, a draft, your fact bank or the assay itself after an update.",
         h("ul", { class: "ready-list" }, recheck.map((job) => pick(job, { pills: [pill("bad", "Changed since checked", `Changed: ${job.changed_since_check.join(", ")}`), deadlinePill(job)] })))) : null,
       down.length ? stageSection("Posting down", "These can't be sent.",
         h("ul", { class: "ready-list" }, down.map((job) => pick(job, { pills: [pill("bad", "Posting down", `No longer listed around ${shortDate(job.posting_closed_at)}`)] })))) : null,

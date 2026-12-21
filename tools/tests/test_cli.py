@@ -236,7 +236,7 @@ class WordsOrJson(Base):
         self.assertEqual(json.loads(data), report)
 
     def test_usage_and_rescore_say_it_in_a_sentence(self):
-        self.assertEqual(self.command("usage", terminal=True), "Pyrite hasn't started any Claude runs yet.\n")
+        self.assertEqual(self.command("usage", terminal=True), "Pyrite hasn't made any Claude calls yet.\n")
         self.assertIn("week", json.loads(self.command("usage")))
         self.assertEqual(self.command("rescore", terminal=True),
                          "Applied your filters again to 0 prospects. Kept 0 with new scores, dropped 0 that no longer pass.\n")
@@ -293,8 +293,8 @@ class Words(unittest.TestCase):
     def test_usage_totals_each_kind(self):
         totals = {"runs": 3, "failed": 1, "minutes": 12.5, "input_tokens": 120000, "output_tokens": 5000, "cost_usd": 0.42}
         said = words.usage({"week": totals, "all": totals, "kinds": [{"label": "Judging postings", **totals}]})
-        self.assertIn("  Last 7 days: 3 runs, 1 failed, 12.5 minutes, 120,000 tokens in and 5,000 out, $0.42", said)
-        self.assertIn("  Judging postings: 3 runs", said)
+        self.assertIn("  Last 7 days: 3 Claude calls, 1 failed, 12.5 minutes, 120,000 tokens in and 5,000 out, $0.42", said)
+        self.assertIn("  Judging postings: 3 Claude calls", said)
 
 
 def _docx(path: Path, version: str) -> None:

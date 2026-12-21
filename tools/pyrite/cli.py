@@ -143,7 +143,7 @@ def cmd_queue(args, conn):
     cfg = load_config()
     found = pipeline.queue(conn, cfg, args.limit)
     keep = ("id", "company", "title", "location", "location_kind", "score", "rank", "promoted", "age_days", "reposts", "redates",
-            "is_new", "ghost_risk", "ghost_reason", "unconfirmed", "scam_signs", "track", "flags", "fit", "priority", "status", "comp", "url",
+            "is_new", "ghost_risk", "ghost_reason", "unconfirmed", "scam_signs", "track", "flags", "fit", "priority", "added", "status", "comp", "url",
             "deadline", "days_to_deadline", "decide_soon", "pay_low", "pay_high", "pay_too_low", "pay_signs", "rare", "rare_reason", "impossible_asks",
             "turned_down", "turned_down_reason", "dealbreakers")
     trim = lambda job: {k: job[k] for k in keep}
@@ -217,13 +217,15 @@ def cmd_folder(args, conn):
 @_with_db
 def cmd_finish(args, conn):
     """Build the documents, run the fact checker, and only then mark a job ready."""
-    if not get_job(conn, args.id)["app_folder"]:
+    folder = get_job(conn, args.id)["app_folder"]
+    if not folder:
         sys.exit("No application folder. Run `pyrite folder <id>` first.")
     report = pipeline.finish_job(conn, load_config(), args.id, say_building=True)
     if _as_json(args):
         _print_json(report)
     else:
-        print(words.check(report))
+        # Each number and term a finding lists, on its line, as `check` says it (#531).
+        print(words.check(report, *_flagged_where(ROOT / folder, report)))
         if report["ok"] and get_job(conn, args.id)["status"] == "ready":
             print(f"Job {args.id} is ready to send.")
     _overlap_note(report)
@@ -609,10 +611,11 @@ def cmd_gaps(args):
 PAUSED_BACKUP_DAYS = 7
 
 
-def _held(args, conn=None, pan: bool = False) -> bool:
+def _held(args, conn=None, pan: bool = False, limits: bool = False) -> bool:
     """Whether the daily runs are paused, from Settings › Daily run, which is what the schedule's own call runs into.
     `--anyway` runs regardless, as the dashboard's buttons do. A held pan still makes the day's backup, as one that ran
-    would, so a long pause doesn't leave the workspace without a recent copy."""
+    would, so a long pause doesn't leave the workspace without a recent copy. `limits` says the run is one your limits on
+    Claude calls hold, which --anyway doesn't lift (#562)."""
     from . import backup, interviews
 
     if getattr(args, "anyway", False):
@@ -628,7 +631,8 @@ def _held(args, conn=None, pan: bool = False) -> bool:
     if hasattr(args, "json") and _as_json(args):
         _print_json({"paused": held})  # Still one document a script can parse.
     else:
-        print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once.")
+        print(f"The daily runs are paused {until}, so nothing ran. Settings › Daily run starts them again, and --anyway runs this once."
+              + (" Your Claude call limits still hold with --anyway." if limits else ""))
     if pan:
         try:
             # Nothing changes much while paused, so a copy a week: daily ones of the same would push out those from before.
@@ -648,7 +652,7 @@ def cmd_sweep(args):
 
 def cmd_run(args):
     """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
-    if not _held(args):
+    if not _held(args, limits=True):
         _run_task("claude", wait=True)
 
 
@@ -814,24 +818,36 @@ def cmd_check(args):
             with checks.judged_in(store.EXAMPLE_ROOT):
                 report = checks.check_application(folder, store.read_config(store.EXAMPLE_ROOT / "profile" / "search.toml"),
                                                   company, title, names=False)
-            return _check_said(args, report)
+            return _check_said(args, report, folder)
     # A generic resume has no posting, so its lean says whether the AI usage review's lines are called for, as
     # `pyrite generic` reads it when it finishes the folder, so both give the same verdict.
     from . import generic
     lean = generic.folder_leans_to_ai(folder) if not posting else None
     report = checks.check_application(folder, cfg, company, title, **posting, names=names, ai=lean)
-    _check_said(args, report)
+    _check_said(args, report, folder)
 
 
-def _check_said(args, report: dict[str, Any]) -> None:
-    """`check`'s verdict: in words on a terminal and JSON elsewhere, with the note on copied wording, and exit 1 if blocked."""
+def _check_said(args, report: dict[str, Any], folder: Path | None = None) -> None:
+    """`check`'s verdict: in words on a terminal and JSON elsewhere, with the note on copied wording, and exit 1 if blocked.
+    With the folder, each number and term an error lists is put on its line, in words only (#531)."""
     if _as_json(args):
         _print_json(report)
     else:
-        print(words.check(report))
+        print(words.check(report, *(_flagged_where(folder, report) if folder else (None, None))))
     _overlap_note(report)
     if not report["ok"]:
         sys.exit(1)
+
+
+def _flagged_where(folder: Path, report: dict[str, Any]) -> tuple[list[dict[str, Any] | None], list[dict[str, Any] | None]]:
+    """Where each number and term the report's errors list, then its warnings, stands in the folder's drafts (#531)."""
+    documents = {}
+    for name in checks.DRAFT_LABELS:
+        path = folder / name
+        if path.is_file():
+            documents[name] = path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
+    return (checks.flagged_where(report["errors"], documents, report.get("where")),
+            checks.flagged_where(report["warnings"], documents, report.get("where")))
 
 
 def cmd_fill(args):
@@ -1078,6 +1094,9 @@ def cmd_worksearch(args, conn):
         _print_json(found)
         return
     rule = found["rule"]
+    if not found["on"]:
+        print("Work search is off in this workspace, so the dashboard hides it and the to-do list counts no weeks. "
+              "Settings, Work search turns it on, as claiming = true under [work_search] does. Nothing logged is deleted.\n")
     if rule["per_week"] is None:
         print("No rule is set, so weeks aren't counted against one. `pyrite worksearch rules` looks yours up with Claude, "
               "or set per_week under [work_search] in search.toml.")
@@ -1089,6 +1108,18 @@ def cmd_worksearch(args, conn):
     for week in found["weeks"][:args.weeks]:
         print()
         print("\n".join(_week_text(week, rule)))
+    _print_undated(found["undated"])
+
+
+def _print_undated(jobs: list[dict[str, Any]]) -> None:
+    """Jobs moved to Interviewing with no round on record, whose interview isn't counted until its day is."""
+    if not jobs:
+        return
+    print()
+    print("Interviewing, with no round on record, so no interview is counted for these yet. An interview counts on its "
+          "round's day: add the round on the job, or log the interview here.")
+    for job in jobs:
+        print(f"  job {job['job_id']}: {words.plain(job['employer'])}, {words.plain(job['position'])}")
 
 
 @_with_db
@@ -1290,7 +1321,8 @@ def cmd_mcp(args):
 def cmd_init(args):
     """Make a new workspace from the example's profile, and point this copy of Pyrite at it."""
     try:
-        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git, use=args.use)
+        told = workspace.create(args.folder, args.name, blank=args.blank, git=args.git, use=args.use,
+                                check_updates=False if args.no_update_check else None)
     except workspace.Refused as err:
         sys.exit(str(err))
     for line in told:
@@ -1342,7 +1374,7 @@ def cmd_demo(args):
     conn = connect()
     print(demo.load(conn, load_config()))
     conn.close()
-    serve(args.port)
+    serve(args.port, open_browser=not args.no_browser)
 
 
 @_with_db
@@ -1695,7 +1727,8 @@ def build_parser() -> argparse.ArgumentParser:
             description="Judge postings from your workspace, draft applications for the best matches, and write a field report. "
                         "Run the sweep first and have Claude Code installed and signed in.",
             epilog="See docs/schedule.md for the daily run and its settings.")
-    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused")
+    p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused. "
+                                                         "Your Claude call limits still hold: change them there")
     p.set_defaults(func=cmd_run)
 
     p = command("generic", "write a generic resume for no particular posting, optionally leaning towards a strength",
@@ -1875,6 +1908,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                       "Never adds a remote. On the workspace in use, does only this")
     p.add_argument("--use", action="store_true", help="for a folder that's already a workspace: point Pyrite at it, "
                                                       "as making one does, instead of making it")
+    p.add_argument("--no-update-check", action="store_true",
+                   help="never ask GitHub for a newer Pyrite: writes check_updates = false. Otherwise the dashboard asks "
+                        "once an hour, and Settings › Dashboard › Updates turns it off")
     p.set_defaults(func=cmd_init)
     p = command("import-resume", "draft your master resume in Pyrite's form from a .docx, .pdf or .txt resume, "
                                              "for you to correct. Prints it unless you --save it")
@@ -1900,6 +1936,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("demo", "serve the fictional example, without touching your own data")
     # Checked here, before the demo reloads the example's database for a server that couldn't start.
     p.add_argument("--port", type=PORT, default=8788, help="the port to serve it on (8788), apart from your own dashboard's")
+    p.add_argument("--no-browser", action="store_true", help="only print the link with the key, without opening it in the browser")
     p.set_defaults(func=cmd_demo)
 
     p = command("help", "explain one command, or list them all")

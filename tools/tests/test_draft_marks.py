@@ -1,0 +1,201 @@
+"""What a draft's lists and questions say of it, from customer review round 4: a ready draft with warnings is marked
+wherever drafts to send are listed (#582), Refresh cover letter on a draft blocked for its resume says first that a
+letter can't clear it (#573), and confirming a line that gives a title names the title and the record's titles, with
+saying it as the work offered first (#580). Nothing here changes a verdict or what can be sent."""
+import shutil
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import support
+from support import CFG, CONFIDENTIAL, LETTER, RESUME, WORKSPACE, Base
+
+from pyrite import pipeline, server, store
+
+assert support  # imported first, for the throwaway workspace
+
+# A line that passes with one warning, and the line the example's facts hold only as "Firmware lead" on launches.
+WARNED = "- Cut motion-controller boot time from 42 s to 9 s \u2014 on every board.\n"
+TITLED = "- Firmware lead on 3 robot launches."
+
+
+class Browser(Base):
+    """Jobs with drafts in the suite's workspace, and the dashboard drawn in Chromium. Skips without Playwright."""
+
+    def setUp(self):
+        super().setUp()
+        for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"),
+                        mock.patch.object(pipeline, "_build", return_value=""),
+                        mock.patch.object(server, "update_state", return_value={"available": False, "off": True})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def job(self, name: str, resume: str, letter: str | None = None, status: str = "shortlisted") -> int:
+        """A job whose draft is `resume` (and `letter`), checked as finish checks it."""
+        folder = WORKSPACE / "applications" / f"marks-{name}-{id(self)}"
+        folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "notes.md").write_text("Notes.\n", encoding="utf-8")
+        (folder / "resume.md").write_text(resume, encoding="utf-8")
+        if letter is not None:
+            (folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        job = self.add(status=status, app_folder=folder.relative_to(WORKSPACE).as_posix(), company=name, source_id=name,
+                       title=support.LETTER_ROLE[1], description="A posting.")
+        self.conn.commit()
+        pipeline.finish_job(self.conn, CFG, job)
+        self.conn.commit()
+        return job
+
+    def page(self, look, address: str = "", width: int = 1600, height: int = 1000):
+        """Runs `look(page, dialogs)` on the dashboard at `address`, and returns what it gives back. Every confirm() is
+        recorded in `dialogs` and answered Cancel, so nothing it asks is done."""
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with sync_playwright() as pw:
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": width, "height": height})
+                    dialogs: list[str] = []
+
+                    def answer(dialog):
+                        dialogs.append(dialog.message)
+                        dialog.dismiss()
+                    page.on("dialog", answer)
+                    page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{address}")
+                    page.wait_for_selector("#orders li")
+                    return look(page, dialogs)
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def drawer(self, page, job: int, tab: str = "Documents"):
+        page.evaluate(f"location.hash = '#job-{job}'")
+        page.wait_for_selector("#drawer:not([hidden]) .job-number")
+        page.click(f"#drawer [role=tab]:text-is('{tab}')")
+
+
+class WarnedDrafts(Browser):
+    """A ready draft with warnings carries a Worth a look mark on To do, on Pipeline's Ready to send and in the header
+    count's tooltip, and its panel's verdict says so; a clean one carries none (#582)."""
+
+    def setUp(self):
+        super().setUp()
+        self.warned = self.job("Brightwater Motion", RESUME + WARNED)
+        self.clean = self.job("Halcyon Instruments", RESUME)
+        for job in (self.warned, self.clean):
+            self.assertEqual(store.get_job(self.conn, job)["status"], "ready")
+
+    def test_the_state_counts_and_marks_the_warned_draft(self):
+        state = server.build_state(self.conn, CFG)
+        sends = {order["job_id"]: order for order in state["orders"] if order["kind"] == "Send"}
+        self.assertEqual(sends[self.warned]["worth_a_look"], 1)
+        self.assertEqual(sends[self.clean]["worth_a_look"], 0)
+        self.assertEqual(state["stats"]["to_send_warned"], 1)
+        group = next(group for group in state["inbox"] if group["kind"] == "Send")
+        self.assertIn("1 of them has something worth a look", group["cause"])
+        jobs = {job["id"]: job for job in state["jobs"]}
+        self.assertEqual((jobs[self.warned]["worth_a_look"], jobs[self.clean]["worth_a_look"]), (1, 0))
+
+    def test_the_words_for_who_has_something_worth_a_look(self):
+        for warned, of, said in ((1, 1, "It has"), (2, 2, "Both have"), (3, 3, "All 3 have"), (1, 4, "1 of them has"),
+                                 (2, 4, "2 of them have")):
+            self.assertEqual(server._warned_words(warned, of), said)
+
+    def test_to_do_pipeline_the_header_and_the_panel_mark_it(self):
+        def look(page, dialogs):
+            items = {text.split("\n")[0]: text for text in page.locator("#orders .group-items li").all_inner_texts()}
+            cause = page.locator("#orders .order-group:has(.kind-send) .group-toggle").inner_text()
+            tooltip = page.locator("#kpis .stat:has-text('ready to send')").get_attribute("title")
+            page.click("nav >> text=Pipeline")
+            column = page.locator(".column:has(.column-title:text-is('Ready to send'))")
+            cards = {name: column.locator(f"button.card:has-text('{name}')").inner_text()
+                     for name in ("Brightwater Motion", "Halcyon Instruments")}
+            label = column.locator("button.card:has-text('Brightwater Motion') .worth-a-look").text_content()
+            self.drawer(page, self.warned)
+            verdict = page.locator("#drawer .callout.passed strong").inner_text()
+            self.drawer(page, self.clean)
+            clean = page.locator("#drawer .callout.passed strong").inner_text()
+            return items, cause, tooltip, cards, label, verdict, clean
+        items, cause, tooltip, cards, label, verdict, clean = self.page(look)
+        warned = next(text for text in items.values() if text.startswith("Brightwater Motion"))
+        unwarned = next(text for text in items.values() if text.startswith("Halcyon Instruments"))
+        self.assertIn("Worth a look: 1", warned)
+        self.assertNotIn("Worth a look", unwarned)
+        self.assertIn("1 of them has something worth a look", cause)
+        self.assertIn("1 of them has something worth a look in its panel", tooltip)
+        self.assertIn("Worth a look: 1", cards["Brightwater Motion"])
+        self.assertNotIn("Worth a look", cards["Halcyon Instruments"])
+        self.assertEqual(label, "Worth a look: 1 warning from the assay")
+        self.assertEqual(verdict, "Passed, with 1 thing worth a look")
+        self.assertEqual(clean, "The assay passed this draft")
+
+    def test_a_lone_warned_draft_is_marked_on_its_own_line(self):
+        self.conn.execute("UPDATE jobs SET status = 'passed' WHERE id = ?", (self.clean,))
+        self.conn.commit()
+        said = self.page(lambda page, dialogs: (page.locator("#orders li:has-text('Brightwater Motion')").inner_text(),
+                                                page.locator("#kpis .stat:has-text('ready to send')").get_attribute("title")))
+        self.assertIn("Worth a look: 1", said[0])
+        self.assertIn("It has something worth a look in its panel", said[1])
+
+
+class LetterOnABlockedResume(Browser):
+    """Refresh cover letter on a draft blocked for its resume asks with that first, and the main button stays on the
+    resume's fix (#573)."""
+
+    def test_the_question_says_the_resume_blocks_it_first(self):
+        job = self.job("Pemberton Labs", RESUME + f"\n- Built {CONFIDENTIAL} tooling.\n", LETTER)
+        self.assertEqual(store.get_job(self.conn, job)["status"], "needs_fix")
+
+        def look(page, dialogs):
+            self.drawer(page, job)
+            page.click("#drawer button:text-is('Refresh cover letter')")
+            page.click("#drawer button:text-is('Refresh resume')")
+            self.drawer(page, job, "Overview")
+            return dialogs, page.locator("#drawer .job-actions .btn.primary").inner_text()
+        dialogs, primary = self.page(look)
+        self.assertTrue(dialogs[0].startswith("The resume is blocked, so this draft can't pass until the resume is fixed: "
+                                              "Refresh resume or Edit the draft does that."), dialogs[0])
+        self.assertIn("doesn't count against the daily run's tries", dialogs[0])
+        self.assertTrue(dialogs[1].startswith("Have Claude rewrite this resume"), dialogs[1])
+        self.assertEqual(primary, "Refresh resume")
+
+
+class TitleConfirm(Browser):
+    """Confirming a line that gives a title names the title and the record's titles, and saying it as the work, in the
+    editor, is offered before it (#580). The choice stays yours."""
+
+    def test_the_question_names_the_title_and_the_records_titles(self):
+        job = self.job("Kestrel Controls", RESUME.replace("- Software lead on 3 robot launches.", TITLED, 1))
+        self.assertEqual(store.get_job(self.conn, job)["status"], "needs_fix")
+
+        def look(page, dialogs):
+            self.drawer(page, job)
+            item = page.locator("#drawer .confirm-list li").first
+            note = item.locator(".confirm-as-work").inner_text()
+            buttons = item.locator(".row button").all_inner_texts()
+            item.locator("button:text-is('This line is honest')").click()
+            item.locator("button:text-is('Edit the draft')").click()
+            page.wait_for_selector("#drawer textarea.draft-edit")
+            focused = page.evaluate("document.activeElement.classList.contains('draft-edit')")
+            return note, buttons, dialogs, focused
+        note, buttons, dialogs, focused = self.page(look)
+        self.assertEqual(note, "This line calls you a Firmware lead, a title your record doesn't hold. If you didn't hold "
+                               "it, say it as the work you did, as in “Firmware work on 3 robot launches”.")
+        self.assertEqual(buttons, ["Edit the draft", "This line is honest"])
+        self.assertTrue(dialogs[0].startswith(
+            "This line calls you a Firmware lead. Your record's titles are Principal Firmware Engineer, Firmware "
+            "Engineering Manager, Senior Firmware Engineer and Embedded Software Engineer. Confirm only if you held this "
+            "title.\n\nConfirm this line of resume.md as honest, exactly as written?"), dialogs[0])
+        self.assertTrue(focused)
+        # Cancelled, so nothing was confirmed.
+        self.assertEqual(store.get_job(self.conn, job)["status"], "needs_fix")

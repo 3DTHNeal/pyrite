@@ -3,10 +3,10 @@
 // letter and the assay passes them. So the page answers what this stage asks of you: what Claude writes next and in
 // what order, which drafts failed the fact check and why, and whether any posting closes before its turn comes.
 //
-// The order is the run's own: the server sends each job's place in the line pipeline.tailor_line() makes, your picks, then
-// any closing within decide_days, then strong fits before good, then by priority, or why it has none, such as a stretch
-// fit you haven't picked. A run writes the first tailor_per_day of that line, so the page lays it out a run at a
-// time. A run stopping at its time limit is the one thing it can't foresee, and it says so.
+// The order is the run's own: the server sends each job's place in the line pipeline.tailor_line() makes, your picks,
+// then postings you added, then any closing within decide_days, then strong fits before good, then by priority, or why
+// it has none, such as a stretch fit you haven't picked. A run writes the first tailor_per_day of that line, so the
+// page lays it out a run at a time. A run stopping at its time limit is the one thing it can't foresee, and it says so.
 
 // The daily run's schedule comes from the Settings tab's own endpoint and is kept a while, since it changes only when
 // you change it, and asking Task Scheduler takes a few seconds.
@@ -180,6 +180,7 @@ const tailoringRefreshing = (job) => Boolean(job.refresh && job.refresh.state ==
 function tailoringPills(job, risk) {
   const pills = [risk, deadlinePill(job)];
   if (job.priority) pills.push(pill("info", "Your pick", "You asked for this one first, so it goes ahead of every job you didn't pick"));
+  else pills.push(addedPill(job));
   if (job.fit) pills.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, 300)));
   pills.push(dealbreakerPill(job));
   if (job.status === "needs_fix") pills.push(pill("bad", "Failed assay", "The fact check blocked its draft. Failed the fact check says why."));
@@ -225,7 +226,7 @@ function tailoringHeldNote() {
 function tailoringLineSection(line, settings, next, risky) {
   const decide = settings && settings.decideDays !== null ? `within ${plural(settings.decideDays, "day")}` : "soon";
   const pace = line.perDay ? ` It writes up to ${line.perDay} a run, and postings it judges that morning join the line by the same rules, so a later place can slip.` : "";
-  const hint = `The daily run's order: your picks, then any closing ${decide}, then strong fits before good, then by priority.${pace}`;
+  const hint = `The daily run's order: your picks, then postings you added, then any closing ${decide}, then strong fits before good, then by priority.${pace}`;
   const row = (job) => {
     const at = line.place.get(job.id);
     return tailoringRow(job, { at, risk: risky.has(job.id) ? tailoringRiskPill(job, at, next, "its turn") : null });
@@ -270,6 +271,8 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   const result = job.check_result || {};
   const errors = result.errors || [];
   const warnings = result.warnings || [];
+  // Where each number and term a finding lists stands in the draft, as the job's panel shows it (#531).
+  const where = { errors: [], warnings: [], ...(job.check_where || {}) };
   const memo = ctx.memo;
   const allErrors = memo.allErrors || (memo.allErrors = new Set());
   const openWarnings = memo.openWarnings || (memo.openWarnings = new Set());
@@ -292,13 +295,13 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   const shown = allErrors.has(job.id) ? errors : errors.slice(0, TAILORING_ERRORS_SHOWN);
   const findings = errors.length ? [
     h("p", { class: "tailoring-found" }, `What the assay found: ${plural(errors.length, "problem")}`),
-    h("ul", { class: "tailoring-errors" }, shown.map((error) => h("li", {}, error))),
+    h("ul", { class: "tailoring-errors" }, shown.map((error, i) => h("li", {}, error, flaggedLines(where.errors[i])))),
     errors.length > TAILORING_ERRORS_SHOWN
       ? tailoringToggle(allErrors, job.id, "errors", allErrors.has(job.id) ? "Show fewer" : `Show ${errors.length - TAILORING_ERRORS_SHOWN} more`) : null,
   ] : [h("p", { class: "muted" }, "The assay's findings aren't on record. Check again reads them afresh.")];
   const warned = warnings.length ? [
     tailoringToggle(openWarnings, job.id, "warnings", `${openWarnings.has(job.id) ? "Hide" : "Show"} ${plural(warnings.length, "warning")}, which don't block it`),
-    openWarnings.has(job.id) ? h("ul", { class: "tailoring-warnings" }, warnings.map((warning) => h("li", {}, warning))) : null,
+    openWarnings.has(job.id) ? h("ul", { class: "tailoring-warnings" }, warnings.map((warning, i) => h("li", {}, warning, flaggedLines(where.warnings[i])))) : null,
   ] : [];
   const overlap = result.overlap && result.overlap.pct !== null && result.overlap.pct !== undefined
     ? h("p", { class: "muted" }, `The resume uses ${result.overlap.pct}% of the posting's skill terms.`,
@@ -315,18 +318,25 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     : files.length ? h("p", { class: "tailoring-hand" }, "To fix it yourself, edit ",
       files.flatMap((link, index) => (index ? [" and ", link] : [link])), ` in ${job.app_folder}, then Check again.`) : null;
 
+  // Every finding is on a line it offers to confirm, so the question is whether that line is true, which costs nothing,
+  // before a rewrite that costs Claude calls (#433). The panel has the lines and their buttons.
+  const confirmOnly = job.blocked_fix === "confirm" ? h("p", { class: "callout" },
+    "Every finding here is on a line you could confirm as honest, if it's true as written where it sits. Look at it before you spend a refresh: ",
+    h("button", { class: "btn small", type: "button", onclick: () => openJob(job.id).then(() => goToFix(job, "#drawer .confirm-lines button[data-line]")) },
+      "See the line to confirm")) : null;
   return h("article", { class: `panel tailoring-fix${stuck ? " stuck" : ""}` },
     h("h4", {}, stageOpen(job, { class: "tailoring-open" }, h("span", { class: "tailoring-co" }, job.company), h("span", { class: "tailoring-ti" }, job.title))),
     h("div", { class: "tailoring-meta" },
       stuck ? pill("bad", "Stopped retrying", `Failed ${plural(tries, "time")}. The daily run leaves it until you ask for it again.`)
         : limit ? pill("muted", `${tries} of ${limit} tries used`, "Failed fact checks since you last asked for it. The daily run stops retrying at the limit.") : null,
       deadlinePill(job),
-      job.priority ? pill("info", "Your pick", "You asked for this one first") : null,
+      job.priority ? pill("info", "Your pick", "You asked for this one first") : addedPill(job),
       job.rework ? pill("warn", "Rework", job.rework) : null,
       tailoringRefreshing(job) ? pill("info", "Refreshing resume") : null),
     h("p", {}, said),
     job.rework ? h("p", { class: "callout" }, job.rework) : null,
     refreshFailed,
+    confirmOnly,
     findings,
     warned,
     overlap,
@@ -341,7 +351,7 @@ function tailoringRefresh(job, detail) {
   const busy = tailoringRefreshing(job);
   const button = stageAct(job, busy ? "Refreshing resume…" : "Refresh resume", { action: "refresh_resume" }, {
     cls: "btn small", done: `Claude is rewriting the resume for ${job.company}. It replaces the draft only if it passes.`,
-    ask: "Have Claude rewrite this resume from the posting and your fact bank?\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.",
+    ask: `Have Claude rewrite this resume from the posting and your fact bank?${spendLead("refresh")}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.${spendSaid("refresh")}${sendsSaid("refresh")}`,
     title: inDemo() ? DEMO_NO_RUNS : "Claude rewrites the resume now, told what the assay found, up to three tries. Uses your Claude plan." });
   button.disabled = busy || inDemo() || !detail;
   return tailoringNamed(button, job);

@@ -153,10 +153,12 @@ class PanelWords204(Dashboard):
         self.assertEqual(alone, "The offer came today.")
 
     def test_a_week_past_its_rule_says_how_many_and_how_many_were_needed(self):
-        line = self.js("""() => [weekLine({ count: 5, needed: 4, contacts: 5, contacts_needed: 2, others: 0, others_needed: 1 }),
-                                 weekLine({ count: 3, needed: 4, contacts: 1, contacts_needed: 2, others: 0, others_needed: 0 })]""")
+        # Only a week held to the rule, once the first day of a claim is set, says what it needed (#553).
+        line = self.js("""() => [weekLine({ judged: true, count: 5, needed: 4, contacts: 5, contacts_needed: 2, others: 0, others_needed: 1 }),
+                                 weekLine({ judged: true, count: 3, needed: 4, contacts: 1, contacts_needed: 2, others: 0, others_needed: 0 }),
+                                 weekLine({ judged: false, count: 3, needed: 4, contacts: 1, contacts_needed: 2, others: 0, others_needed: 0 })]""")
         self.assertEqual(line, ["5 activities (4 needed), 5 with employers (2 needed), 0 of 1 not with employers",
-                                "3 of 4 activities, 1 of 2 with employers"])
+                                "3 of 4 activities, 1 of 2 with employers", "3 activities"])
 
     def test_the_drafter_is_named_only_when_its_older(self):
         current = checks.DRAFTER_VERSION

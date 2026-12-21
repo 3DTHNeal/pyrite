@@ -91,6 +91,18 @@ class EditDraft(ClaudeRun):
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), bad)
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
 
+    def test_a_blocked_edit_uses_none_of_the_daily_runs_tries(self):
+        """A hand edit is no try at the draft, whether it blocks a ready draft or one already blocked (r4 QA 4)."""
+        from pyrite import pipeline
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])  # Ready by passing, as a run leaves it.
+        bad = self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n"
+        drafts.save(self.conn, CFG, self.job, {"resume": bad})
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), 0)
+        drafts.save(self.conn, CFG, self.job, {"resume": bad + f"\n- Ran {CONFIDENTIAL} audits.\n"})
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), 0)
+
     def test_an_edit_begun_on_an_older_draft_is_refused(self):
         base = self.detail()["draft_hash"]["resume"]
         (self.folder / "resume.md").write_text(self.draft + "\n- Claude rewrote this.\n", encoding="utf-8")
@@ -280,6 +292,180 @@ class RefreshKinds(ClaudeRun):
             parser.parse_args(["refresh", "3", "--letter", "--again"])
 
 
+
+class LetterOnABlockedResume(ClaudeRun):
+    """Refresh cover letter on a draft blocked for its resume (#573): the letter is judged on the letter, so a new letter
+    with no finding of its own is kept after one call, and the draft stays blocked for its resume; the letter's own
+    findings are all a retry is told; and none of its tries count toward the daily run's tries at the job."""
+
+    BAD = f"\n- Built {CONFIDENTIAL} tooling.\n"
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*support.LETTER_ROLE, self.job))
+        (self.folder / "cover-letter.md").write_text(LETTER, encoding="utf-8")
+        (self.folder / "resume.md").write_text(self.draft + self.BAD, encoding="utf-8")
+        self.conn.commit()
+        from pyrite import pipeline
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        self.tries = store.fix_attempts(self.conn).get(self.job, 0)
+        self.writes = "cover-letter.md"
+
+    def start(self):
+        refresh.begin(self.conn, self.job, refresh.LETTER_KIND)
+        return refresh.run(self.conn, CFG, self.job, claude="claude")
+
+    def test_a_clean_letter_is_kept_after_one_call_and_the_resume_still_blocks(self):
+        letter = LETTER.replace("I would welcome a conversation about the role.", "I would like to talk about the role.")
+        self.claude(letter, letter, letter)
+        self.assertTrue(self.start())
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), letter)
+        job = store.get_job(self.conn, self.job)
+        self.assertEqual(job["status"], "needs_fix")
+        detail = refresh.states(self.conn)[self.job]["detail"]
+        self.assertIn("still blocked for its resume", detail)
+        self.assertIn("Refresh resume", detail)
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), self.tries)
+
+    def test_a_retry_is_told_only_the_letters_own_findings(self):
+        bad = LETTER + f"\nI built {CONFIDENTIAL}.\n"
+        good = LETTER.replace("I would welcome a conversation about the role.", "I would like to talk about the role.")
+        self.claude(bad, good)
+        self.assertTrue(self.start())
+        self.assertEqual(len(self.prompts), 2)
+        feedback = self.prompts[1].split("The fact checker blocked your last draft")[1]
+        self.assertIn("Cover letter", feedback)
+        self.assertNotIn("Resume ", feedback)
+
+    def test_a_failed_letter_refresh_counts_no_try_and_says_so(self):
+        bad = LETTER + f"\nI built {CONFIDENTIAL}.\n"
+        self.claude(bad, bad, bad)
+        self.assertFalse(self.start())
+        self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), LETTER)
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), self.tries)
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+        self.assertIn("doesn't count", refresh.states(self.conn)[self.job]["detail"])
+
+    def test_the_panel_says_the_resume_blocks_the_letter(self):
+        job = server.job_detail(self.conn, self.job, CFG)
+        self.assertTrue(job["resume_blocks"])
+        self.assertEqual(job["blocked_fix"], "resume")
+        (self.folder / "resume.md").write_text(self.draft, encoding="utf-8")
+        (self.folder / "cover-letter.md").write_text(LETTER + f"\nI built {CONFIDENTIAL}.\n", encoding="utf-8")
+        from pyrite import pipeline
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        self.assertFalse(server.job_detail(self.conn, self.job, CFG)["resume_blocks"])
+
+    def test_putting_back_a_failed_resume_refresh_counts_no_extra_try(self):
+        self.writes = "resume.md"
+        bad = self.draft + f"\n- Ran {CONFIDENTIAL} audits.\n"  # Not the draft on file, so it's put back and checked.
+        self.claude(bad, bad, bad)
+        refresh.begin(self.conn, self.job, refresh.RESUME_KIND)
+        self.assertFalse(refresh.run(self.conn, CFG, self.job, claude="claude"))
+        # Each of the three tries at the resume counts, as before; checking the draft that was put back isn't a fourth.
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), self.tries + 3)
+
+
+class LetterOnAReadyDraft(ClaudeRun):
+    """Refresh cover letter on a draft that's ready (r4 adversarial 2): a finding of the new letter's own is the letter's
+    by which document it's about, not by how it's worded, so a letter built too long or one that won't build is told to
+    the retry, and when no try passes the draft that passed goes back. A ready draft never ends up blocked by it, is
+    never said to be blocked for its resume, and uses none of the daily run's tries."""
+
+    writes = "cover-letter.md"
+    LONG = "LONG"
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET company = ?, title = ? WHERE id = ?", (*support.LETTER_ROLE, self.job))
+        (self.folder / "cover-letter.md").write_text(LETTER, encoding="utf-8")
+        self.conn.commit()
+
+        def build(resume, name, author, paper, letter=None):
+            # The letter's PDF, as many pages long as the letter says: three for one with LONG in it.
+            if letter:
+                text = letter[0].read_text(encoding="utf-8")
+                if "BROKEN" in text:
+                    raise subprocess.CalledProcessError(1, "build", stderr="The letter's table won't lay out.")
+                (self.folder / f"{letter[1]}.pdf").write_text("3" if self.LONG in text else "1", encoding="utf-8")
+            return ""
+        self.build.side_effect = build
+        patcher = mock.patch.object(checks, "_pages", side_effect=lambda pdf: int(pdf.read_text(encoding="utf-8")))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        from pyrite import pipeline
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE id = ?", (self.job,))
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, self.job)["ok"])  # Ready by passing, as a run leaves it.
+        self.conn.commit()
+
+    def start(self):
+        refresh.begin(self.conn, self.job, refresh.LETTER_KIND)
+        return refresh.run(self.conn, CFG, self.job, claude="claude")
+
+    def long(self, n):
+        return LETTER.replace("I would welcome a conversation about the role.",
+                              f"I would welcome a conversation about the role.{' Truly' * n} {self.LONG}.")
+
+    def test_a_letter_built_too_long_is_retried_and_the_ready_draft_goes_back(self):
+        self.claude(self.long(1), self.long(2), self.long(3))
+        self.assertFalse(self.start())
+        self.assertEqual(len(self.prompts), 3)
+        self.assertIn("is 3 pages", self.prompts[1].split("The fact checker blocked your last draft")[1])
+        self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), LETTER)
+        job = store.get_job(self.conn, self.job)
+        self.assertEqual(job["status"], "ready", (job["check_result"], refresh.states(self.conn)[self.job]["detail"]))
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), 0)
+        detail = refresh.states(self.conn)[self.job]["detail"]
+        self.assertNotIn("its resume", detail)
+        self.assertIn("doesn't count", detail)
+
+    def test_a_letter_that_wont_build_puts_the_ready_draft_back(self):
+        # A build that fails is no fact-check finding a retry could fix, so the run stops there, and the draft that
+        # passed goes back, built again, still ready.
+        self.claude(LETTER + "\nBROKEN\n")
+        self.assertFalse(self.start())
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), LETTER)
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "ready")
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), 0)
+        detail = refresh.states(self.conn)[self.job]["detail"]
+        self.assertIn("Build failed", detail)
+        self.assertNotIn("its resume", detail)
+
+    def test_a_resume_that_no_longer_passes_is_said_and_counts_no_try(self):
+        # The resume passed when the draft was made ready, and since fails, as after a change to the sources: a new
+        # letter can't fix that, so the run says so plainly rather than keep the letter as the resume's to fix.
+        with open(self.folder / "resume.md", "a", encoding="utf-8") as resume:
+            resume.write(f"\n- Built {CONFIDENTIAL} tooling.\n")
+        good = LETTER.replace("I would welcome a conversation about the role.", "I would like to talk about the role.")
+        self.claude(good)
+        self.assertFalse(self.start())
+        self.assertEqual(len(self.prompts), 1)
+        detail = refresh.states(self.conn)[self.job]["detail"]
+        self.assertIn("the resume no longer passes", detail)
+        self.assertNotIn(refresh.STILL_BLOCKED, detail)
+        self.assertEqual((self.folder / "cover-letter.md").read_text(encoding="utf-8"), LETTER)
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), 0)
+
+    def test_the_verdict_says_which_document_each_finding_is_about(self):
+        (self.folder / "cover-letter.md").write_text(self.long(1), encoding="utf-8")
+        from pyrite import pipeline
+        report = pipeline.finish_job(self.conn, CFG, self.job, count_try=False)
+        self.assertFalse(report["ok"])
+        page = next(error for error in report["errors"] if "pages" in error)
+        self.assertFalse(page.startswith("Cover letter"))
+        self.assertIn(page, report["documents"]["cover-letter.md"]["errors"])
+        self.assertEqual(report["documents"]["resume.md"]["errors"], [])
+        self.assertEqual(refresh.letter_findings(report), [page])
+        self.assertEqual(store.fix_attempts(self.conn).get(self.job, 0), 0)
+        # So the fix To do and the main button name is the letter's, not Refresh resume.
+        self.assertEqual(drafts.blocked_fix(store.job_dict(store.get_job(self.conn, self.job))), "letter")
+        self.assertFalse(refresh.resume_blocks(store.get_job(self.conn, self.job)))
+
+
 class Locate(unittest.TestCase):
     def test_quoted_text_and_listed_terms_find_their_lines(self):
         text = "# Name\nLed Bluebird work.\nCut defects by 83%.\nUsed Kubernetes and Rust.\n"
@@ -287,7 +473,14 @@ class Locate(unittest.TestCase):
                   "Resume has percentages not in the fact bank: 83%",
                   "Resume names terms not in your approved sources: Kubernetes, Rust. Remove them, or add them.",
                   "Resume is missing the Skills section."]
+        # A finding that lists numbers or terms is placed only where the check noted it, never by searching for it.
         marks = {m["line"]: m["errors"] for m in checks.locate(text, errors)}
+        self.assertEqual(sorted(marks), [2])
+        noted = {errors[1]: {"file": "resume.md", "values": {"83%": [{"line": 3, "text": "Cut defects by 83%."}]}},
+                 errors[2]: {"file": "resume.md", "values": {"Kubernetes": [{"line": 4, "text": "Used Kubernetes and Rust."}],
+                                                             "Rust": [{"line": 4, "text": "Used Kubernetes and Rust."}],
+                                                             "Go": [{"line": 9, "text": "Not here any more."}]}}}
+        marks = {m["line"]: m["errors"] for m in checks.locate(text, errors, noted)}
         self.assertEqual(sorted(marks), [2, 3, 4])
         self.assertEqual(marks[4], [errors[2]])
 

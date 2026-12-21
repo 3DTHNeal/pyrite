@@ -98,6 +98,21 @@ class Rounds(Dated):
         self.assertEqual(interviews.earlier_rounds_text(self.conn, store.get_job(self.conn, self.add(source_id="4", company="Initech"))), "")
 
 
+class CountedAsInterviews(Dated):
+    def test_a_job_with_a_round_booked_counts_as_an_interview(self):
+        # Booked after Got a reply, the job's status says replied, but To do's header counts the interview as Upcoming
+        # does (round 3's QA, bug 13).
+        job = self.add()
+        store.set_status(self.conn, job, "applied")
+        store.set_status(self.conn, job, "responded")
+        self.conn.commit()
+        self.assertEqual(server.build_state(self.conn, CFG)["stats"]["interviews"], 0)
+        interviews.add_round(self.conn, job, {"at": f"{SOON}T14:30", "kind": "phone_screen"})
+        interviews.add_round(self.conn, job, {"at": f"{LATER}T09:00", "kind": "onsite"})
+        self.conn.commit()
+        self.assertEqual(server.build_state(self.conn, CFG)["stats"]["interviews"], 1)
+
+
 class People(Dated):
     def setUp(self):
         super().setUp()

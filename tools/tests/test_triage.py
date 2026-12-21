@@ -758,7 +758,8 @@ class Sluice(Base):
         old = (date.today() - timedelta(days=40)).isoformat()
         self.add(source_id="a", title="Old but closing", posted_at=old, description=f"Expected to close on {spelled(soon)}.")
         orders = server.build_state(self.conn, CFG)["orders"]
-        self.assertEqual([o["kind"] for o in orders], ["Closing soon"])
+        # Not a New listing. It's also counted under Judge, with the rest waiting for a run (#527).
+        self.assertEqual([o["kind"] for o in orders if o["kind"] != "Judge"], ["Closing soon"])
 
     def test_a_second_listing_of_a_job_you_sent_is_pointed_out(self):
         yesterday = (date.today() - timedelta(days=1)).isoformat()

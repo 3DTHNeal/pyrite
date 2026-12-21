@@ -26,7 +26,7 @@ Python 3.11 or newer, no install needed. Where `python` is older or missing, use
 python tools/pyrite.py demo
 ```
 
-Then open <http://127.0.0.1:8788>, and leave the window you ran it in open: closing it, or Ctrl+C, stops the dashboard. The demo is a fictional candidate, Alex Rivera, applying to made-up companies. Open the Globex Automation card to see the assay's verdict on a bad draft.
+It opens the dashboard in your browser. If the browser doesn't open, open the link it prints, the one ending in `?key=…`: the dashboard answers only a browser that has its key, so the bare address shows a locked page. Leave the window you ran it in open: closing it, or Ctrl+C, stops the dashboard. `--no-browser` only prints the link. The demo is a fictional candidate, Alex Rivera, applying to made-up companies. Open the Globex Automation card, then its **Documents** tab, to see the assay's verdict on a bad draft.
 
 ## See the assay stop a bad draft
 
@@ -36,7 +36,7 @@ Then open <http://127.0.0.1:8788>, and leave the window you ran it in open: clos
 python tools/pyrite.py check example/applications/2026-11-globex-automation-staff-firmware-engineer --company "Globex Automation" --title "Staff Firmware Engineer"
 ```
 
-It prints its verdict, starting with these errors, then five warnings about roles the draft left out:
+It prints its verdict, starting with these errors, each number and term it lists put on its line, then five warnings about roles the draft left out:
 
 ```text
 The assay blocked this draft: 11 problems to fix.
@@ -46,10 +46,17 @@ The assay blocked this draft: 11 problems to fix.
   - Resume makes an unsupported claim: '- Reproduced field failures in simulation by replaying robot logs.'
   - Resume contains a link or domain that isn't yours: '- Managed a team of 40 engineers. Details at alex-portfolio.example.io.'
   - Resume has an unfilled placeholder: '[X]'
-  - Resume gives a title your record doesn't hold: 'Staff-level firmware engineer'. Use a title from your role headings, or one with words left out.
+  - Resume gives a title your record doesn't hold: 'Staff-level firmware engineer'. Use a title from your role headings, or one with words left out. If it's someone else's, say whose, as in reported to or worked with the Staff-level firmware engineer. If you held it, your fact bank has to say so, as in Served as Staff-level firmware engineer.
   - Resume has percentages not in the fact bank: 83%
+      83%: resume.md line 14: - Reduced field defect rates by 83%.
   - Resume has numbers not in the fact bank: 2015, 26262, 40
-  - Resume names terms not in your approved sources: Kubernetes, VP, ISO. Remove them, or add them to profile/approved-terms.txt if they're true.
+      2015: resume.md line 12: #### VP of Engineering | Madison, WI | Jan 2015 – Oct 2026
+      26262: resume.md line 13: - Led ISO 26262 safety certification for the fleet.
+      40: resume.md line 17: - Managed a team of 40 engineers. Details at alex-portfolio.example.io.
+  - Resume names terms not in your approved sources: Kubernetes, VP, ISO. Remove them, or add them to profile/approved-terms.txt if they're true. Approving VP lets a draft name the VP of Engineering, not call you one: a title is yours only where your sources say you held it.
+      Kubernetes: resume.md line 8: - **Firmware:** C++, FreeRTOS, CAN, Kubernetes
+      VP: resume.md line 12: #### VP of Engineering | Madison, WI | Jan 2015 – Oct 2026
+      ISO: resume.md line 13: - Led ISO 26262 safety certification for the fleet.
   - Employer, title or dates differ from your record: '#### VP of Engineering | Madison, WI | Jan 2015 – Oct 2026'
 ```
 
@@ -194,4 +201,4 @@ I built this with [Claude Code](https://claude.com/claude-code), which also does
 
 ## License
 
-[MIT](LICENSE). Running Pyrite also means agreeing to the [end-user license agreement](EULA.md). It takes none of the MIT rights away, and says what you're responsible for: the truth of what you send, and following the terms of the job boards and services Pyrite connects to. [PRIVACY.md](PRIVACY.md) lists what data goes to which service, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the separately licensed software Pyrite uses.
+[MIT](LICENSE). Running Pyrite also means agreeing to the [end-user license agreement](EULA.md). It takes none of the MIT rights away, and says what you're responsible for: the truth of what you send, and following the terms of the job boards and services Pyrite connects to. [What leaves this computer](docs/privacy.md) lists what data goes to which service, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the separately licensed software Pyrite uses.

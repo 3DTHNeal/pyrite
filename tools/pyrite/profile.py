@@ -55,11 +55,6 @@ STEPS: tuple[dict[str, Any], ...] = (
      "meanwhile": "By hand: the Timeline in profile/facts.md, and the same employer and role headings in your master resume.",
      "why": "Every draft must use these employers, titles and dates word for word. A draft that changes one is blocked.",
      "writes": ("facts.md › Timeline", "resume.md › employer and role headings", "search.toml › [guard] expected_on_resume")},
-    {"id": "achievements", "group": "About you", "label": "Achievements", "required": True, "fallback": "facts",
-     "files": ("facts", "run_notes"),
-     "meanwhile": "By hand: the themed sections of profile/facts.md, one fact to a line.",
-     "why": "Drafts may only claim what's here. A strong list is the biggest single thing you can do for draft quality.",
-     "writes": ("facts.md › your themed sections", "run-notes.md › emphasis and wording rules")},
     {"id": "import_facts", "group": "About you", "label": "Import facts", "required": False, "fallback": None,
      "files": ("facts",),
      "meanwhile": "By hand: copy what you can back up from your old resumes and letters into the themed sections of "
@@ -67,6 +62,11 @@ STEPS: tuple[dict[str, Any], ...] = (
      "why": "Claude drafts fact lines from resumes and letters you already have. You keep, edit or drop each one, and "
             "nothing is saved until you save.",
      "writes": ("facts.md › the sections you choose",)},
+    {"id": "achievements", "group": "About you", "label": "Achievements", "required": True, "fallback": "facts",
+     "files": ("facts", "run_notes"),
+     "meanwhile": "By hand: the themed sections of profile/facts.md, one fact to a line.",
+     "why": "Drafts may only claim what's here. A strong list is the biggest single thing you can do for draft quality.",
+     "writes": ("facts.md › your themed sections", "run-notes.md › emphasis and wording rules")},
     {"id": "interview", "group": "About you", "label": "Interview me", "required": False, "fallback": None,
      "files": ("facts",),
      "meanwhile": "By hand: answer the questions for one role in a text editor and turn each answer into a line of "
@@ -206,13 +206,23 @@ def versions() -> dict[str, str]:
     return {key: version(read(key)) for key in FILES}
 
 
-def known_titles(cfg: dict[str, Any]) -> tuple[str, ...]:
-    """Job titles from the resume every draft's headings must match, which settle where a title with a comma ends."""
+def known_titles(cfg: dict[str, Any], texts: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Job titles from the resume every draft's headings must match, which settle where a title with a comma ends:
+    "Postdoctoral Researcher, Robot Perception Lab" is one title where that resume heads a role with it. With `texts`,
+    the profile's files as they will be once saved, where that resume is the master resume, its titles are those of
+    texts["resume"], so a change read back before saving is read as it will be after (#567)."""
     source = cfg.get("guard", {}).get("heading_source", "")
+    if texts is not None and source == FILES["resume"] and "resume" in texts:
+        return titles_in(texts["resume"])
     path = store.ROOT / source if source else None
     if not path or not path.is_file():
         return ()
-    return tuple(dict.fromkeys(m.group(1).strip() for m in ROLE_HEADING.finditer(path.read_text(encoding="utf-8"))))
+    return titles_in(path.read_text(encoding="utf-8"))
+
+
+def titles_in(text: str) -> tuple[str, ...]:
+    """The job titles a resume heads its roles with, its #### headings' first parts, once each."""
+    return tuple(dict.fromkeys(m.group(1).strip() for m in ROLE_HEADING.finditer(text)))
 
 
 def _terms(text: str) -> list[str]:
@@ -551,7 +561,8 @@ def hub(texts: dict[str, str], cfg: dict[str, Any] | None, employers, sections: 
                         "detail": "Once every required section is set, a change that lets drafts say more, such as "
                                   "approving a term, asks for a code sent to this computer's notifications.", "step": None})
     return {"steps": steps, "needs": waiting, "setting_up": setting_up,
-            "guide": guide(steps, setting_up, finished=was_setting_up and not setting_up),
+            "guide": guide(steps, setting_up, finished=was_setting_up and not setting_up,
+                           resume_written=not doctor.unwritten(texts.get("resume", ""))),
             "by_itself": by_itself(cfg, summaries)}
 
 
@@ -572,17 +583,24 @@ def by_itself(cfg: dict[str, Any] | None, summaries: dict[str, tuple[bool, str]]
     ]
 
 
-def guide(steps: list[dict[str, Any]], setting_up: bool, finished: bool = False) -> dict[str, Any]:
+def guide(steps: list[dict[str, Any]], setting_up: bool, finished: bool = False, resume_written: bool = False) -> dict[str, Any]:
     """How far the guided setup has got, worked out from each section's state, so it's the files that say what's done
     and leaving part way loses nothing. It's `active` while a new workspace is being set up, and `finished` only in
     the answer that ended it, so the page can say so once."""
     required = [step for step in steps if step["required"]]
     left = [step["id"] for step in required if step["status"] != "set"]
+    # The section setup opens next, which is the next required one, but for one case (#529): with no achievements yet
+    # and a master resume written to draft them from, as after a resume is imported, Import facts comes first. It
+    # drafts fact lines from that resume for you to keep, edit or drop, which beats retyping each one, and is still
+    # optional. The master needn't be set: a missing letter leaves Master resume needing you, and the resume is there.
+    first = left[0] if left else None
+    if first == "achievements" and resume_written:
+        first = "import_facts"
     # Once ended, it says so, and when, for a while after too, so a page that didn't see the answer that ended it, as
     # when the last sections were finished in the files, still says setup is done (#374).
     at = None if setting_up else workspace.setup_finished_at()
     return {"active": setting_up, "finished": finished or bool(at), "finished_at": at, "required": len(required),
-            "set": len(required) - len(left), "left": left, "next": left[0] if left else None}
+            "set": len(required) - len(left), "left": left, "next": left[0] if left else None, "first": first}
 
 
 def progress() -> dict[str, Any] | None:

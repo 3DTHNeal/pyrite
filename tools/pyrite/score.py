@@ -14,13 +14,23 @@ from . import nearby, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 7
+VERSION = 8
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
 LEVEL_POINTS = {"top": 10, "mid": 5}
 PLACE_POINTS = {"local": 15, "remote": 10, "unknown": 3}
 KEYWORD_CAP = 40
+# What the points for the keywords under [scoring] say: the posting asks for what you listed. They were "skills", which
+# read as skills on your record (#561). A reason stored in the old words is said in these, by said_now().
+KEYWORDS_SAID = "asks for what you listed"
+_KEYWORDS_WAS = re.compile(r"^skills (?=[+-]?\d+(?::|$))")
+
+
+def said_now(reason: str) -> str:
+    """A score reason as this version words it, for one stored by an older one on a job no rescore reaches."""
+    return _KEYWORDS_WAS.sub(f"{KEYWORDS_SAID} ", reason)
+
 
 FOREIGN = re.compile(
     r"\b(canada|canadian|toronto|vancouver,?\s*(bc|british)|montreal|ontario|(?<!new\s)mexico|brazil|argentina|colombia|"
@@ -845,7 +855,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
     keyword_points = min(keyword_points, KEYWORD_CAP)
     score += keyword_points
     if hits:
-        reasons.append(f"skills +{keyword_points}: " + ", ".join(hits[:8]))
+        reasons.append(f"{KEYWORDS_SAID} +{keyword_points}: " + ", ".join(hits[:8]))
 
     flags = [ELSEWHERE_FLAG] if kind == ELSEWHERE else []
     for label, pattern, penalty in cfg["scoring"]["flags"]:

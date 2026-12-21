@@ -66,9 +66,10 @@ PLACES_MISSING_SINCE = "places_missing_since"
 LEFT_OUT_SETTINGS = "left_out_settings"
 # Events Pyrite logs on a prospect by itself, which say nothing about whether you've acted on it. "seen" is the
 # dashboard's marker for a prospect you've opened, and opening one isn't deciding about it. "triage_failed" and
-# "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours.
+# "tailor_failed" are daily's for a Claude call that failed on it, which is Pyrite's doing, not yours, and so is
+# "limit_cut", a try your limit left for the next run.
 UNPROMPTED_EVENTS = ("found", "linked", "reposted", "redated", "posting_down", "posting_up", "seen", REPLY_DETECTED,
-                     "triage_failed", "tailor_failed")
+                     "triage_failed", "tailor_failed", "limit_cut")
 
 
 def dedupe_key(company: str, title: str, description: str) -> str:

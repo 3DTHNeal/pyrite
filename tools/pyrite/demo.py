@@ -48,6 +48,17 @@ JOBS = [
     ("Sirius Cybernetics", "Staff Robotics Engineer", "Remote - US", "good",
      "Robot fleet software, a close match on test automation.", "applied", 40),
 ]
+# What the judging run said of a stretch's gap, and the example's own fact-bank lines to lead with, word for word
+# (stretch.py), as a stretch's verdict carries it.
+FIT_ADVICE: dict[str, dict[str, Any]] = {
+    "Tyrell Systems": {
+        "gap": "The record has no director-level work, such as leading managers or a whole software group, which this role is built around.",
+        "unsupported": [],
+        "lead_with": ["Managed a team of 7 firmware and test engineers (as manager, not as principal)",
+                      "Hired 4 engineers; 2 promoted", "Software lead on 3 robot launches"],
+        "worth": "Worth one try: the team you built is real, and the interview will turn on how you'd grow it.",
+    },
+}
 # Pay ranges, as boards write them, for the postings that give one. A job elsewhere with one shows Moving for it.
 COMP = {"Vandelay Motion": "$165,000 - $215,000 a year, plus equity", "Wonka Industries": "$150,000 - $172,000 a year"}
 # A next step of your own, as (what, days from today), for the jobs past applying, so each stage has a date to go by.
@@ -55,6 +66,12 @@ NEXT_STEPS = {
     "Contoso Machines": ("Panel interview with the simulation team", 2),
     "Tyrell Systems": ("Phone screen with the recruiter", 4),
     "Wonka Industries": ("Answer the offer", 6),
+}
+# Interview rounds already held, as (kind, who it was with, days ago, time), after the job moved to Interviewing and
+# before any offer. The work search record counts an interview on its round's day, so these are the demo's interviews.
+ROUNDS = {
+    "Contoso Machines": [("phone_screen", "the recruiter", 6, "10:00")],
+    "Wonka Industries": [("technical", "the controls team", 9, "14:00"), ("onsite", "the plant manager", 7, "09:30")],
 }
 # What an offer came with, as written on the Offer page, with its dates as days from today. Its answer-by date is the
 # day of its next step above, as saving the terms would set it.
@@ -123,7 +140,7 @@ LEFT_OUT = {
     "workday:contoso": {"title": 146, "location": 46, "score": 3},
 }
 # Work search done outside Pyrite, as (days ago, kind, employer or event, position, how, contact, result, note), so the
-# Work search tab has weeks to count. Applications and interviews on the jobs above count by themselves.
+# Work search tab has weeks to count. Applications and interview rounds on the jobs above count by themselves.
 WORK_SEARCH = [
     (1, "job_fair", "County tech job fair", "", "In person", "Exhibition hall", "Talked to 4 employers", ""),
     (3, "contact", "Wayne Aerospace", "Senior Embedded Software Engineer", "Phone", "Front desk, (555) 010-0188", "Sent to the hiring manager", ""),
@@ -144,8 +161,8 @@ def _stamp(days_ago: float) -> str:
 
 
 def _clear(conn) -> None:
-    for table in ("events", "reply_mail", "listings", "claude_runs", "tasks", "jobs", "rejected", "source_status", "runs", "briefings",
-                  "work_search"):
+    for table in ("events", "reply_mail", "listings", "claude_runs", "tasks", "rounds", "people", "jobs", "rejected", "source_status",
+                  "runs", "briefings", "work_search", "work_search_off"):
         conn.execute(f"DELETE FROM {table}")
 
 
@@ -179,6 +196,8 @@ def _add_job(conn, cfg, row, index) -> int:
          json.dumps(verdict.reasons), verdict.track, found, fit, why, folder, json.dumps(files), COMP.get(company, "")),
     )
     job_id = cursor.lastrowid
+    if company in FIT_ADVICE:
+        conn.execute("UPDATE jobs SET fit_advice = ? WHERE id = ?", (json.dumps(FIT_ADVICE[company]), job_id))
     log_event(conn, job_id, "found", f"score {verdict.score}")
     # A posting that keeps coming back, to show the ghost-job warning. The rest are as dated.
     reposts, first_posted = (3, _stamp(140)) if company == GHOST else (0, found)
@@ -219,6 +238,11 @@ def load(conn, cfg: dict[str, Any]) -> str:
     for company, (text, days) in NEXT_STEPS.items():
         due = (datetime.now().astimezone() + timedelta(days=days)).date().isoformat()
         conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (text, due, ids[company]))
+    for company, held in ROUNDS.items():
+        for kind, with_whom, days, clock in held:
+            day = (datetime.now().astimezone() - timedelta(days=days)).date().isoformat()
+            conn.execute("INSERT INTO rounds (job_id, at, kind, with_whom, notes, created_at) VALUES (?, ?, ?, ?, '', ?)",
+                         (ids[company], f"{day}T{clock}", kind, with_whom, _stamp(days)))
     for company, terms in OFFER_TERMS.items():
         dates = {key: (datetime.now().astimezone() + timedelta(days=terms[key])).date().isoformat() for key in ("start", "answer_by")}
         conn.execute("UPDATE jobs SET offer_terms = ? WHERE id = ?", (json.dumps({**terms, **dates}), ids[company]))

@@ -57,7 +57,7 @@ profileStep("generic", {
         profileField("Lean towards", choose, "A section of your facts or a track from your run notes leads the top third. "
           + "The rest of your record stays, shorter."),
         shown,
-        h("div", { class: "part-actions" }, go, why ? h("span", { class: "muted" }, why) : null),
+        h("div", { class: "part-actions" }, go, h("span", { class: "muted" }, why || [`Uses your Claude plan. ${spendShort("generic")}`, " ", sendsLine("generic")])),
         data.run ? h("p", { class: data.run.state === "failed" ? "error" : "muted" }, data.run.detail || "") : null,
         changeAnswers(data, error),
         error);

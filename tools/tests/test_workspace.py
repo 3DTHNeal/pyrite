@@ -970,6 +970,7 @@ class Init(unittest.TestCase):
         # Home, the miles from it and the weekly work search numbers are the person's own, shown as comments to fill in.
         del example["location"]["home"], example["location"]["radius_miles"]
         del example["work_search"]["per_week"], example["work_search"]["employer_contacts"]
+        example["work_search"]["claiming"] = False  # Work search starts off in a new workspace (#553).
         self.assertEqual(cfg, example)
         text = (profile / "search.toml").read_text(encoding="utf-8")
         self.assertIn("# [[track]]", text)  # The form is shown where they go.
@@ -1391,3 +1392,29 @@ class Generalized(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkSearchSwitch(unittest.TestCase):
+    """#553: a new workspace starts with Work search off, since plenty of people search while employed. One made before
+    the switch, which has no claiming key, keeps it on, so nobody claiming finds their record gone."""
+
+    setUp, init, cfg = Init.setUp, Init.init, Init.cfg
+
+    def test_a_new_workspace_starts_with_work_search_off_from_the_example_or_blank(self):
+        from pyrite import worksearch
+        self.init("--name", "Sam Doe")
+        self.assertIs(self.cfg()["work_search"]["claiming"], False)
+        self.assertFalse(worksearch.on(self.cfg()))
+        # It takes the place of the example's commented line, so the comment saying what it does stays beside it.
+        self.assertRegex((self.folder / "profile" / "search.toml").read_text(encoding="utf-8"), r"(?m)^claiming = false +# ")
+        self.folder = self.base / "blank"
+        self.init("--name", "Sam Doe", "--blank")
+        self.assertIs(self.cfg()["work_search"]["claiming"], False)
+
+    def test_the_example_and_a_workspace_from_before_the_switch_keep_it_on(self):
+        from pyrite import worksearch
+        with (store.EXAMPLE_ROOT / "profile" / "search.toml").open("rb") as handle:
+            example = tomllib.load(handle)
+        self.assertNotIn("claiming", example["work_search"])
+        self.assertTrue(worksearch.on(example))
+        self.assertIn("# claiming = ", (store.EXAMPLE_ROOT / "profile" / "search.toml").read_text(encoding="utf-8"))
