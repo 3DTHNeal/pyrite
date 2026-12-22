@@ -5796,12 +5796,13 @@ TERM_LIST = re.compile(rf"{_TERM}(?:\s*(?:[,/&]\s*(?:(?:or|nor|and)\s+)?|\b(?:or
 LIST_ENDS = re.compile(r"\W*(?:$|[.,;:!?)]|\b(?:(?:for|in|on|at|with|before|either|yet|so|but|which)\b|"
                        r"(?:experience|work|tools?|clusters?|models?)\s*(?:$|[.,;:!?)])))", re.I)
 _USED = (r"(?:used?|using|touch(?:ed)?|tried|try|had|have|held|hold|known|know|knew|done|do|ran|run|built|build|wrote|written|write|"
-         r"shipped|ship|deployed|deploy|learned|learnt|led|made|managed|owned|worked|work|set\s+up|supported|maintained|designed)")
+         r"shipped|ship|deployed|deploy|learned|learnt|led|made|managed|owned|worked|work|set\s+up|supported|maintained|designed)(?!\s+to\b)")
 _NEVER = r"(?:\b(?:not|never)\b|n['’]t\b|\byet\s+to\b)"
 _HOW = r"(?:\s+(?:yet|ever|really|actually|personally|formally|directly|professionally))*"
 # What may stand between a negative and a term it denies: "haven't used Simulink", "don't claim Simulink". "Don't
 # undersell Simulink" and "never stopped using Simulink" deny nothing.
 NEGATIVE_WORD = re.compile(rf"{_NEVER}|\b(?:no|without)\b", re.I)
+HAD_WITHOUT = re.compile(r"\s+(?:the|a|an|my|our|we|they)\b", re.I)  # "Without Simulink the plant model would have slipped" says it was there.
 AFTER_NEGATIVE = re.compile(rf"{_HOW}\s*(?:{_USED}\b|(?:claim|say|imply|mention|name|list|show|include|suggest|any|an?|the|to|with|in|on|for)\b)"
                             r"(?!.*\benough\b)", re.I)
 # What denies a term after it: "Simulink, which you haven't used", read with "you" as "I".
@@ -5819,7 +5820,7 @@ OUTAGE = re.compile(r"\s+(?:outages?|downtime|loss(?:es)?|regressions?|failures?
 # "the posting asks for Simulink", "Simulink experience", "Simulink in production".
 NAMES_BEFORE_IT = re.compile(
     r"\W*(?:\d+\W+)?(?:(?:gaps?|missing|not\s+held|on|about|for|re|(?:if|when|where)\s+(?:they|asked|you['’]re\s+asked)\b[^.;,]{0,20}\b(?:about|for|on)|"
-    r"(?:(?:the|this)\s+(?:posting|role|job|team|ad)|they|it)\s+(?:(?:also|may|might|will|could)\s+)*(?:asks?|wants?|needs?|requires?|lists?|mentions?|names?|"
+    r"(?:(?:the|this)\s+(?:posting|role|job|team|ad)|they(?:['’]ll)?|it)\s+(?:(?:also|may|might|will|could|probably|likely)\s+)*(?:asks?|wants?|needs?|requires?|lists?|mentions?|names?|"
     r"expects?|prefers?|uses?|runs?|calls?)\b(?:\s+(?:for|on|about|someone|you|to|know|have|with|in|of|a|an|the|some|strong|deep|solid|hands-on|"
     r"experience|knowledge|production))*)\W*)?(?:(?:direct|hands-on|formal|embedded|production|professional)\s+)?", re.I)
 NAMES_AFTER_IT = re.compile(
@@ -5831,7 +5832,8 @@ NAMES_AFTER_IT = re.compile(
     r"\s*(?P<end>$|[.,:;!?(–—-])")
 # What says a thing isn't held, in the line that names it.
 GAP_SAID = re.compile(
-    rf"(?:\bnot|n['’]t)\s+(?:in|on|part\s+of)\s+(?:(?:the|your|my)\s+)?(?:record|fact\s+bank|resume|facts)\b|\b(?:neither|silent|absent|unfamiliar|instead|closest|nearest|lack(?:s|ing)?|missing|plainly|"
+    rf"(?:\bnot|n['’]t)\s+(?:in|on|part\s+of)\s+(?:(?:the|your|my)\s+)?(?:record|fact\s+bank|resume|facts)\b|\b(?:neither|silent|absent|unfamiliar|instead(?!\s+of)|(?:closest|nearest)\s+(?:\w+\s+){{0,3}}is|(?<!nothing\s)(?:lack(?:s|ing)?|missing)|"
+    rf"plainly|be\s+plain|"
     rf"none(?=\s*(?:$|[.,;:!)]|(?:on|in|to|yet|of\s+it)\b))|nothing\s+(?:in|on|like)|not\s+(?:something|anything)|learning\s+it|"
     rf"honest(?:ly)?)\b|\bno\s+(?:\w+\s+)?(?:experience|exposure|background|record|work|evidence|mention|history)\b|"
     rf"{_NEVER}{_HOW}\s+(?:{_USED}|say|show|mention|cover|include|name|list|claim)\b|\bin\s+(?:its|their)\s+place\b|"
@@ -5839,7 +5841,7 @@ GAP_SAID = re.compile(
     rf"\b(?:is|are|remains?|be)\s+(?:(?:a|an|the|one|your|my)\s+)?(?:\w+\s+){{0,2}}?gaps?\b|^\W*(?:(?:a|an|the|one)\s+)?(?:\w+\s+)?gap\b", re.I)
 # What says in the same line that it's held after all: "you ran it", "your clusters cover this", "no gap here".
 NO_GAP_AFTER_ALL = re.compile(
-    rf"(?<!if )(?<!whether )\b(?:you|I)(?:['’](?:ve|re)|\s+(?:have|had|are|did|do|can))?\s+(?:(?!not\b|never\b)\w+ly\s+)?(?!(?:have|had|did|do)\b){_USED}\s+"
+    rf"(?<!if )(?<!whether )\b(?:you|I)(?:['’](?:ve|re)|\s+(?:have|had|are|did|do|can))?\s+(?:(?!not\b|never\b)\w+ly\s+)?{_USED}\s+"
     rf"(?:(?:with|on)\s+)?(?:it|this|them|those|both|the\s+clusters)\b|"
     rf"\b(?:cover|offset|fill|clos|meet|answer)(?:s|e|es|ed)?\s+(?:it|this|that|the\s+gap)\b|"
     rf"\b(?:no|not|n['’]t)\s+(?:(?:really|a|an|any|the)\s+){{0,2}}(?:gap|problem|issue|concern|trouble)\b|"
@@ -5869,6 +5871,8 @@ def _denied_term(before: str, after: str, disclaimers: list[str]) -> bool:
     if not (right_after or _disclaimed(before, after, disclaimers)) or USED_BEFORE.search(after) or OUTAGE.match(after):
         return False
     if _affirmed(f"{before}it{after}", len(before), len(before) + 2, disclaimers):
+        return False
+    if re.search(r"\bwithout\s+(?:\w+\s+)?$", before, re.I) and HAD_WITHOUT.match(after):
         return False
     if _disclaimed(before, "", disclaimers):
         clause = claims.CLAUSE_BREAK.split(before)[-1]

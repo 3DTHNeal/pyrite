@@ -670,6 +670,10 @@ class BriefChecker(unittest.TestCase):
         "- The posting asks for CUDA, which you know well.",
         "- **CUDA**\n  - You ran it at Northbridge for the whole fleet.",
         "**CUDA**\n\nYou ran it at Northbridge.",
+        "- **CUDA:** used in the vision stack. Nothing missing.",
+        "- **CUDA:** lead with the vision stack instead of the motor work.",
+        "- **CUDA:** the closest match on your record, with kernels in production.",
+        "- **CUDA:** you don't have to worry, you have it.",
         "- None.\n\n**Questions to expect**\n\n- CUDA.",
         "- None.\n\n**Questions to expect:**\n\n- Walk through your CUDA clusters.",
     )
@@ -700,6 +704,7 @@ class BriefChecker(unittest.TestCase):
         "- Don't claim CUDA.",
         "- If they ask about CUDA, say you haven't used it.",
         "- They ask for CUDA.",
+        "- They'll probably ask about CUDA. Be plain: you haven't used it.",
         "- They ask for CUDA; you haven't used it.",
         "- The posting lists CUDA. You have no experience with it, so say you'd learn it.",
         "- CUDA is listed as a plus. You've never used it.",
@@ -718,6 +723,7 @@ class BriefChecker(unittest.TestCase):
         "- You haven't used CUDA since Northbridge.",
         "- You haven't used CUDA in years.",
         "- There's nothing in CUDA you haven't done.",
+        "- Without CUDA the vision stack would have failed, and you wrote it.",
         "- You ran CUDA at Northbridge, and you haven't told them that.",
         "- You know CUDA, so say so. You haven't used OpenCL.",
     )
