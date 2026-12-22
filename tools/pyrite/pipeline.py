@@ -541,6 +541,7 @@ def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str
     )
     # The result above is replaced by the next check, so what it blocked is logged where a retry can't overwrite it.
     blocked.record(conn, job_id, report)
+    keep_facts(conn, (report.get("checked_sources") or {}).get(checks.FACTS_FILE))
     if report["ok"]:
         if status in ("new", "shortlisted", "needs_fix"):
             set_status(conn, job_id, "ready", "Tailored and passed the assay")
@@ -552,14 +553,41 @@ def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str
     conn.commit()
 
 
+# In `meta`, the text of each fact bank an unsent draft's pass was made against, by its hash, so an edit to facts.md made
+# outside the dashboard can be told from lines only added to it (recheck.py).
+FACTS_CHECKED = "facts_checked:"
+
+
+def keep_facts(conn, digest: str | None) -> None:
+    """Keep facts.md's text, if it's still the one with this hash, and drop those no pass is of any more."""
+    if digest and facts_checked(conn, digest) is None:
+        try:
+            text = (checks.ROOT / checks.FACTS_FILE).read_bytes()
+            if seal.digest(text) == digest:
+                store.set_meta(conn, FACTS_CHECKED + digest, text.decode("utf-8"))
+        except (OSError, UnicodeDecodeError):
+            pass
+    kept = {key for (key,) in conn.execute("SELECT key FROM meta WHERE key LIKE ?", (FACTS_CHECKED + "%",))}
+    if len(kept) > 1:
+        used = {(json.loads(result).get("checked_sources") or {}).get(checks.FACTS_FILE) for (result,) in
+                conn.execute("SELECT check_result FROM jobs WHERE applied_at IS NULL AND check_result != ''")}
+        conn.executemany("DELETE FROM meta WHERE key = ?", [(key,) for key in kept if key.removeprefix(FACTS_CHECKED) not in used])
+
+
+def facts_checked(conn, digest: str) -> bytes | None:
+    text = store.get_meta(conn, FACTS_CHECKED + digest)
+    return text.encode("utf-8") if text is not None else None
+
+
 def added_only(before: bytes | None, after: bytes | None) -> bool:
-    """Whether `after` is `before` with lines added and none changed or taken out, line endings aside. A file that
+    """Whether `after` is `before` with lines added and none changed or taken out, line endings and the byte-order mark
+    some editors add aside. A file that
     wasn't there had no lines; one that isn't there now, or isn't UTF-8 text, wasn't only added to."""
     if after is None:
         return False
     try:
-        old = before.decode("utf-8").splitlines() if before is not None else []
-        new = after.decode("utf-8").splitlines()
+        old = before.decode("utf-8-sig").splitlines() if before is not None else []
+        new = after.decode("utf-8-sig").splitlines()
     except UnicodeDecodeError:
         return False
     # Each old line found in the new text in order, each new line used once: the old text is a subsequence of the new.

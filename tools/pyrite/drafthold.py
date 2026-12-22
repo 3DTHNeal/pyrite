@@ -15,7 +15,7 @@ from typing import Any
 from . import launch
 from .store import get_meta, now
 
-RUN, REWRITE = "run", "rewrite"
+RUN, REWRITE, CHECK = "run", "rewrite", "check"
 KEY = "draft_hold:"
 # For a process that couldn't say when it started, whose id may be another's by now: longer than any run's time limit.
 UNSURE = timedelta(hours=3)

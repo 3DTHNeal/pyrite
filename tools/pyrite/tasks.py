@@ -1,9 +1,10 @@
 """Runs you start yourself, from the dashboard or the command line: a sweep, the Claude run, a tailoring batch, a
-generic resume or the AI usage review.
+generic resume, the AI usage review, or a check of drafts again.
 
 Each runs in its own process, one of each kind at a time, and reports its progress through the
 `tasks` table so the dashboard can show it. The Claude run, the tailoring batch, a generic resume
-and the AI usage review all have Claude write, so only one of those goes at a time.
+and the AI usage review all have Claude write, so only one of those goes at a time. A check of drafts (recheck.py)
+takes turns with the two that write applications.
 """
 import hashlib
 import json
@@ -19,19 +20,22 @@ from . import backup, claude_code, confirm, confirmed, discover, doctor, launch,
 from .claude_code import find_claude, sign_in_help
 from .store import IS_EXAMPLE, ROOT, ConfigError, log_event, now, read_config
 
-SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE = "sweep", "claude", "tailor", "generic", "ai_usage"
-LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume", AI_USAGE: "AI usage review"}
+SWEEP, CLAUDE, TAILOR, GENERIC, AI_USAGE, CHECK = "sweep", "claude", "tailor", "generic", "ai_usage", "check"
+LABELS = {SWEEP: "pan", CLAUDE: "Claude run", TAILOR: "tailoring batch", GENERIC: "generic resume", AI_USAGE: "AI usage review",
+          CHECK: "check of your drafts"}
 WRITERS = (CLAUDE, TAILOR, GENERIC, AI_USAGE)  # all have Claude write, so they take turns
 # The writers that write from your fact bank, so can't start while it's the example's or blank. The AI usage review
 # writes from the evidence alone, and writes under profile/, so it only takes turns with them.
 FROM_FACTS = (CLAUDE, TAILOR, GENERIC)
+DRAFTERS = (CLAUDE, TAILOR, CHECK)  # all write or judge the drafts under applications/, so they take turns too
 # With no word from a run for this long, when its worker's process can't be told apart from another, it must have
 # died, for instance when the PC restarted.
 # The Claude run and the tailoring batch say what they're doing before every step, and the longest step is one Claude
 # run or one build of the documents (five minutes at most), so their limit is that step with room to spare. A limit
 # for a whole job would let a long tailoring job look dead while it still writes, and a second writer start beside it.
 STEP_MINUTES = claude_code.ASK_MINUTES + 10
-STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES, GENERIC: STEP_MINUTES, AI_USAGE: STEP_MINUTES}
+STALE_MINUTES = {SWEEP: 60, CLAUDE: STEP_MINUTES, TAILOR: STEP_MINUTES, GENERIC: STEP_MINUTES, AI_USAGE: STEP_MINUTES,
+                 CHECK: STEP_MINUTES}
 # How long `pyrite run`, as the daily run's timer starts it, waits for a pan or a tailoring batch before it gives up for
 # the day, and how often it looks. A pan takes minutes; a long tailoring batch can take an hour or more.
 WAIT_MINUTES = 120
@@ -41,6 +45,7 @@ WAIT_SECONDS = 30
 PAN_GRACE_MINUTES = 15
 DIED = "The run stopped without finishing."
 STOPPED = "The run was stopped before it finished, and so was the Claude run it had going."
+CHECK_STOPPED = "It was stopped before it finished."
 
 
 def _minutes_since(iso: str) -> float:
@@ -117,7 +122,7 @@ def latest(conn) -> dict[str, dict[str, Any]]:
             state, detail = "failed", DIED
         found[row["kind"]] = {"id": row["id"], "state": state, "started_at": row["started_at"],
                               "finished_at": row["finished_at"], "detail": detail, "problem": _problem(row),
-                              "cleared_at": row["cleared_at"], "stopped": state == "failed" and detail == STOPPED}
+                              "cleared_at": row["cleared_at"], "stopped": state == "failed" and detail in (STOPPED, CHECK_STOPPED)}
     return found
 
 
@@ -212,6 +217,8 @@ def not_ready(kind: str) -> str | None:
             return "The demo doesn't run Claude. In your own workspace, this writes every draft waiting under Being tailored."
         if kind == GENERIC:
             return "The demo doesn't run Claude. In your own workspace, this writes a generic resume."
+        if kind == CHECK:
+            return "The demo doesn't rebuild documents."
         if kind == AI_USAGE:
             return "The demo doesn't run Claude. In your own workspace, this reviews how you use AI from the evidence you gather."
         return "The demo doesn't run Claude. In your own workspace, this judges new postings and tailors resumes."
@@ -232,6 +239,11 @@ def not_ready(kind: str) -> str | None:
     return None
 
 
+def _turns_with(kind: str) -> list[str]:
+    """The kinds of run this one never goes beside, in the order they're looked for."""
+    return [other for other in LABELS if other != kind and any(kind in group and other in group for group in (WRITERS, DRAFTERS))]
+
+
 def refusal(conn, kind: str) -> str | None:
     """Why this run can't start right now, if there's a reason."""
     if kind not in LABELS:
@@ -242,13 +254,14 @@ def refusal(conn, kind: str) -> str | None:
     running ={name for name, run in latest(conn).items() if run["state"] == "running"}
     if kind in running or (kind == SWEEP and _scheduled_sweep_running(conn)):
         return f"A {LABELS[kind]} is already going."
-    if kind in WRITERS:
-        for other in WRITERS:
-            if other != kind and other in running:
-                if {kind, other} - {CLAUDE, TAILOR}:
-                    return (f"A {LABELS[other]} is already going, and only one run that has Claude write goes at a time. "
-                            "Start this once it's done.")
-                return f"A {LABELS[other]} is already going, and both write drafts, so this waits for it."
+    for other in _turns_with(kind):
+        if other in running:
+            if CHECK in (kind, other):
+                return f"A {LABELS[other]} is already going. {'Check these again' if kind == CHECK else 'Start this'} once it's done."
+            if {kind, other} - {CLAUDE, TAILOR}:
+                return (f"A {LABELS[other]} is already going, and only one run that has Claude write goes at a time. "
+                        "Start this once it's done.")
+            return f"A {LABELS[other]} is already going, and both write drafts, so this waits for it."
     return None
 
 
@@ -265,8 +278,8 @@ def in_the_way(conn, kind: str) -> str | None:
     if kind not in WRITERS:
         return None
     running = {name for name, run in latest(conn).items() if run["state"] == "running"}
-    for other in WRITERS:
-        if other != kind and other in running:
+    for other in _turns_with(kind):
+        if other in running:
             return LABELS[other]
     if SWEEP in running or _scheduled_sweep_running(conn):
         return LABELS[SWEEP]
@@ -444,13 +457,13 @@ def _finish(conn, task_id: int, ok: bool, detail: str, problem: dict[str, Any] |
 
 def start(conn, kind: str, args: str | None = None) -> None:
     """The dashboard buttons: check it can work, then run in the background so the page doesn't wait. `args` is a
-    generic resume's lean, checked against your record before anything starts."""
+    generic resume's lean, checked against your record before anything starts, or which drafts to check (recheck.py)."""
     if kind == GENERIC:
         from . import generic
 
         generic.leaning(args)  # Raises ValueError for a lean that isn't there.
         args = args or ""
-    else:
+    elif kind != CHECK:
         args = None
     problem = refusal(conn, kind)
     if problem:
@@ -534,6 +547,10 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
             from . import aiusage_review
 
             said = aiusage_review.run(conn, cfg, lambda text: progress(conn, task_id, text))
+        elif kind == CHECK:
+            from . import recheck
+
+            said = recheck.run(conn, cfg, lambda text: progress(conn, task_id, text), row["args"])
         else:
             from . import daily  # Here, because daily needs pipeline, and through it much of the package.
 
@@ -555,7 +572,7 @@ def run(conn, cfg: dict[str, Any], task_id: int) -> bool:
         return False
     except (KeyboardInterrupt, SystemExit):  # Stopped, by Ctrl+C or a signal: run_process has ended Claude already.
         conn.rollback()
-        _finish(conn, task_id, False, STOPPED)
+        _finish(conn, task_id, False, CHECK_STOPPED if kind == CHECK else STOPPED)
         raise
     _finish(conn, task_id, True, said)
     notices.after_task(conn, cfg, kind, ok=True)

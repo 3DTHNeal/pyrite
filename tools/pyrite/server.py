@@ -65,6 +65,7 @@ from . import (
     pay,
     prep,
     profile,
+    recheck,
     refresh,
     relocate,
     resumeimport,
@@ -190,7 +191,7 @@ REPLY_LOOKS = {"rejection": "Looks like a rejection", "response": "Looks like a 
 # What the dashboard's own buttons set. Ready and needs_fix come only from the fact checker, and accepted only from an
 # offer, with the accept action.
 USER_STATUSES = ("applied", "passed", "ghosted", "withdrawn")
-RECHECKABLE = ("ready", "needs_fix")
+RECHECKABLE = recheck.RECHECKABLE
 # The buttons that have Claude rewrite a draft, and which kind of rewrite each is.
 REFRESH_ACTIONS = {"refresh_resume": refresh.RESUME_KIND, "refresh_letter": refresh.LETTER_KIND, "draft_again": refresh.AGAIN_KIND}
 # Logged the first time you open a prospect, so the Prospects tab can show what you haven't looked at yet.
@@ -1201,7 +1202,13 @@ class SharedState:
 
 def _state_now() -> dict[str, Any]:
     with closing(connect()) as conn:
-        return build_state(conn, load_config())
+        cfg = load_config()
+        try:
+            recheck.after_an_outside_edit(conn, cfg)
+        except Exception:  # The page never goes without its state for it: the drafts stay marked for Check all.
+            conn.rollback()
+            traceback.print_exc()
+        return build_state(conn, cfg)
 
 
 STATE = SharedState(_state_now)
@@ -1950,6 +1957,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(link.read(_text(body, "url", "The link", MAX_LINK)))
             if path == "/api/run":
                 kind = str(body.get("kind") or "")
+                if kind == tasks.CHECK:
+                    recheck.start(conn, body.get("ids"))
+                    return self._json({"ok": True}, 202)
                 lean = body.get("lean")
                 if kind == tasks.GENERIC and lean is not None and not isinstance(lean, str):
                     raise ValueError("Say which lean to take by its key, or none for a balanced resume.")
