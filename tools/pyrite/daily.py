@@ -15,7 +15,7 @@ from typing import Any
 
 from . import aiusage, calllimit, checks, claude_code, confirm, culture, discover, outcomes, signals, skillage, stretch
 from .claude_code import ClaudeFailed, find_claude
-from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue, ready_to_send
+from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue, read_first, ready_to_send, worth_a_look
 from .store import ROOT, get_job, log_event, now, shorten
 
 FITS = ("strong", "good", "stretch", "skip")
@@ -358,13 +358,14 @@ def first_failure(errors: list[str]) -> str:
 
 
 def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: list[str], failing: list[str],
-             send_first: tuple[str, str, bool] | None, not_judged: int = 0, not_written: list[str] | None = None,
+             send_first: tuple[str, str, bool, int] | None, not_judged: int = 0, not_written: list[str] | None = None,
              errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0,
              edited: list[str] | None = None, held_back: int = 0, retrying: list[str] | None = None) -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
-    run wrote it), so it names the top of To do's Send list, or None when nothing can go (#526). `not_judged` is how
+    run wrote it, how many things worth a look it has, #602), so it names the top of To do's Send list, or None when
+    nothing can go (#526). `not_judged` is how
     many of the `unjudged` Claude failed on, and `not_written` the drafts it failed on, with `errors` what it said each
     time. `unsure` are the ready drafts with a title warning to read before sending. `held` is how many drafts your
     limit on Claude calls left for the next run, which the run's first sentence counts (#562), and `held_back` how many
@@ -383,8 +384,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
         parts.append(f"{_count(unjudged, 'posting')} couldn't be judged{why} and {'is' if unjudged == 1 else 'are'} still on the radar.")
     send = ""
     if send_first:
-        name, reason, earlier = send_first
-        send = (f"Send {name} first{', a draft from an earlier run that is still waiting' if earlier else ''}."
+        name, reason, earlier, warned = send_first
+        send = (f"Send {name} first{' ' if warned else ''}{read_first(warned)}{', a draft from an earlier run that is still waiting' if earlier else ''}."
                 + (f" {reason}" if reason else ""))
     if ready:
         parts.append(f"{_count(len(ready), 'resume is', 'resumes are')} ready: {', '.join(ready)}.")
@@ -540,7 +541,8 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     # Picked from every draft that can go, by the order To do lists them in, so a strong draft from yesterday still
     # leads a stretch written today, and the report and the list name the same one.
     can_go = ready_to_send(conn, cfg)
-    first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written) if can_go else None
+    first = (f"{can_go[0]['company']} ({can_go[0]['title']})", can_go[0]["fit_reason"] or "", can_go[0]["id"] not in written,
+             worth_a_look(can_go[0])) if can_go else None
     edited = [f"{job['company']} ({job['title']})" for job in map(functools.partial(get_job, conn), found["edited"])]
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
                     not_judged, not_written, errors, unsure, not_reached + budget.cut, edited, held_back, retrying)

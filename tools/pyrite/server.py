@@ -91,11 +91,13 @@ from .pipeline import (
     edited_by_hand,
     finish_job,
     fit_disagreement,
+    read_first,
     ready_to_send,
     recheck_after_facts,
     send_order,
     send_reasons,
     tailor_line,
+    worth_a_look,
     worth_judging,
 )
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
@@ -476,14 +478,6 @@ def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
     return {"rank": TODO_LATER, "kind": "Reach out", "job_id": first["id"], "text": f"{first['company']}: {first['title']}", "detail": detail}
 
 
-def worth_a_look(job: dict[str, Any]) -> int:
-    """How many of the assay's warnings a ready draft has, as its panel lists under Worth a look: what a list of drafts to
-    send marks it with, so a warned draft doesn't look like any other (#582). Nothing about passing changes."""
-    if job["status"] != "ready":
-        return 0
-    return len((job.get("check_result") or {}).get("warnings") or [])
-
-
 def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (), ghost_days: int = 0,
             reach_out: bool = True) -> list[dict[str, Any]]:
     """Today's to-do list, most urgent first. `reach_out` False leaves out the reminders to write to hiring managers."""
@@ -576,7 +570,8 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                        "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job)})
     sends = [order for order in orders if order["kind"] == "Send"]
     if len(sends) > 1:
-        sends[0]["first"] = True  # The one to send first, which the field report names too. One alone is no choice.
+        # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.
+        sends[0].update(first=True, read_first=read_first(sends[0]["worth_a_look"]))
     listed = {o["job_id"] for o in orders}
     # Within [run] decide_days, so there's time to tailor before it closes. A prospect not yet judged needs that first.
     # One of your dealbreakers has already decided, unless you picked the job anyway.
@@ -830,6 +825,8 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
     now = sends[0] if sends else None
     if now != first and (first or now):
         briefing["pick"] = {"was": name(by_id[first]) if first in by_id else None, "now": name(by_id[now]) if now in by_id else None}
+        if now in by_id and (read := read_first(worth_a_look(by_id[now]))):
+            briefing["pick"]["read_first"] = read  # The report sends you to it, so it says what to read first (#602).
 
 
 def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:

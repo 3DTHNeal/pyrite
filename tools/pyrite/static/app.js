@@ -597,7 +597,7 @@ function renderBriefing() {
   const parts = [moved.length ? `since then you ${moved.join(" and ")}` : "",
     changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
       : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
-  const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
+  const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.read_first ? ` ${b.pick.read_first}` : ""}${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
   // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
   if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), " ", b.body);
   const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
@@ -763,7 +763,7 @@ function renderOrders() {
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
-        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", SEND_FIRST)] : null,
+        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", SEND_FIRST), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
           o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,

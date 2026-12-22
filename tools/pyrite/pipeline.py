@@ -265,6 +265,20 @@ def send_reasons(ordered: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return ordered
 
 
+def worth_a_look(job: dict[str, Any]) -> int:
+    """How many of the assay's warnings a ready draft has, as its panel lists under Worth a look: what a list of drafts to
+    send marks it with, so a warned draft doesn't look like any other (#582). Nothing about passing changes."""
+    if job["status"] != "ready":
+        return 0
+    return len((job.get("check_result") or {}).get("warnings") or [])
+
+
+def read_first(warned: int) -> str:
+    """What the draft to send first says beside its name when the assay left warnings on it (#602), the same on To do and
+    in the field report. The warnings don't change the order, since one can be a false alarm. Empty with none."""
+    return f"(read its {warned} thing{'' if warned == 1 else 's'} worth a look first)" if warned else ""
+
+
 def fit_disagreement(job: dict[str, Any], run_cfg: dict[str, Any]) -> str:
     """One line when Score and Fit fall far apart (#554), naming Claude's reason; empty when they don't. Score measures
     the posting against what you asked for in search.toml, Fit is Claude's read of your record against the posting, so

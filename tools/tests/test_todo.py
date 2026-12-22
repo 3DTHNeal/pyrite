@@ -142,12 +142,12 @@ class FieldReport(unittest.TestCase):
     NOTHING = dict.fromkeys(daily.FITS, 0)
 
     def test_a_run_that_wrote_nothing_still_names_the_draft_waiting_to_go_first(self):
-        said = daily.briefing(self.NOTHING, 0, [], [], [], ("Brightwater (Firmware Engineer)", "Motor control is the core.", True))
+        said = daily.briefing(self.NOTHING, 0, [], [], [], ("Brightwater (Firmware Engineer)", "Motor control is the core.", True, 0))
         self.assertEqual(said, "No new postings to judge. Nothing was waiting to be tailored. Send Brightwater (Firmware "
                                "Engineer) first, a draft from an earlier run that is still waiting. Motor control is the core.")
 
     def test_one_of_todays_drafts_is_named_after_the_list_of_them(self):
-        said = daily.briefing({**self.NOTHING, "strong": 1}, 0, ["Quill (Engineer)"], [], [], ("Quill (Engineer)", "", False))
+        said = daily.briefing({**self.NOTHING, "strong": 1}, 0, ["Quill (Engineer)"], [], [], ("Quill (Engineer)", "", False, 0))
         self.assertEqual(said, "Judged 1 new posting: 1 strong, 0 good, 0 a stretch and 0 skipped. 1 resume is ready: "
                                "Quill (Engineer). Send Quill (Engineer) first.")
 

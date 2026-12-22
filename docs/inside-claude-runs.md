@@ -105,7 +105,7 @@ Interview prep and application answers follow the same shape: no tools, three tr
 
 ## The field report
 
-The morning's summary, the briefing in code and the field report on To do, is written by `briefing()` from counts the run kept. No model writes it, so no posting can word it. It says how the postings were judged, which drafts are ready, which to send first (picked from every draft that can go, an earlier run's included, by the order To do's **Send** items follow, so the two name the same one), which ready drafts have a title warning to read before sending, which were blocked or failed, which sources are failing, and the first error.
+The morning's summary, the briefing in code and the field report on To do, is written by `briefing()` from counts the run kept. No model writes it, so no posting can word it. It says how the postings were judged, which drafts are ready, which to send first (picked from every draft that can go, an earlier run's included, by the order To do's **Send** items follow, so the two name the same one, with how many things worth a look it has to read first), which ready drafts have a title warning to read before sending, which were blocked or failed, which sources are failing, and the first error.
 
 ## One run at a time
 

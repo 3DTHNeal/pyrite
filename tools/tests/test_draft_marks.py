@@ -1,7 +1,7 @@
 """What a draft's lists and questions say of it, from customer review round 4: a ready draft with warnings is marked
 wherever drafts to send are listed (#582), Refresh cover letter on a draft blocked for its resume says first that a
 letter can't clear it (#573), and confirming a line that gives a title names the title and the record's titles, with
-saying it as the work offered first (#580). Nothing here changes a verdict or what can be sent."""
+saying it as the work offered first (#580). The draft to send first says so when it has warnings (#602). Nothing here changes a verdict or what can be sent."""
 import shutil
 import threading
 from http.server import ThreadingHTTPServer
@@ -11,7 +11,7 @@ from unittest import mock
 import support
 from support import CFG, CONFIDENTIAL, LETTER, RESUME, WORKSPACE, Base
 
-from pyrite import pipeline, server, store
+from pyrite import daily, pipeline, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -146,6 +146,60 @@ class WarnedDrafts(Browser):
                                                 page.locator("#kpis .stat:has-text('ready to send')").get_attribute("title")))
         self.assertIn("Worth a look: 1", said[0])
         self.assertIn("It has something worth a look in its panel", said[1])
+
+
+class SendFirstOnAWarnedDraft(Browser):
+    """When the draft to send first has warnings, whatever names it says to read them first: To do's Send first tag and
+    the field report, as written and once it's out of date (#602). The order is still fit, then your priority, since a
+    warning can be a false alarm."""
+
+    def setUp(self):
+        super().setUp()
+        self.warned = self.job("Quill Robotics", RESUME + WARNED)
+        self.clean = self.job("Brightwater Motion", RESUME)
+        self.fits("strong", "good")
+
+    def fits(self, warned: str, clean: str) -> None:
+        for job, fit in ((self.warned, warned), (self.clean, clean)):
+            self.conn.execute("UPDATE jobs SET fit = ? WHERE id = ?", (fit, job))
+        self.conn.commit()
+
+    def test_the_words_count_what_there_is_to_read(self):
+        for warned, said in ((0, ""), (1, "(read its 1 thing worth a look first)"), (3, "(read its 3 things worth a look first)")):
+            with self.subTest(warned=warned):
+                self.assertEqual(pipeline.read_first(warned), said)
+
+    def test_the_tag_says_it_and_the_order_stays(self):
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual([(o["job_id"], bool(o.get("first")), o.get("read_first")) for o in sends],
+                         [(self.warned, True, "(read its 1 thing worth a look first)"), (self.clean, False, None)])
+        # A warned draft further down has its own tag, and the clean one to send first has nothing to read.
+        self.fits("good", "strong")
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual([(o["job_id"], o.get("read_first")) for o in sends], [(self.clean, ""), (self.warned, None)])
+
+    def test_the_run_says_it_when_it_writes_the_report(self):
+        nothing = dict.fromkeys(daily.FITS, 0)
+        said = daily.briefing(nothing, 0, ["Quill (Engineer)"], [], [], ("Quill (Engineer)", "Motor control is the core.", False, 1))
+        self.assertIn("Send Quill (Engineer) first (read its 1 thing worth a look first). Motor control is the core.", said)
+        said = daily.briefing(nothing, 0, [], [], [], ("Quill (Engineer)", "", True, 2))
+        self.assertIn("Send Quill (Engineer) first (read its 2 things worth a look first), a draft from an earlier run that is "
+                      "still waiting.", said)
+        # And a real run, with nothing to judge or write, counts them off the draft itself.
+        self.assertRegex(daily.run(self.conn, CFG, claude="claude"), r"Send Quill Robotics \(.+\) first \(read its 1 thing worth a look first\), a draft")
+
+    def test_a_report_out_of_date_says_it_of_the_new_pick_and_the_page_shows_both(self):
+        daily.save_briefing(self.conn, "Send Brightwater Motion first.", {self.clean: "ready"}, self.clean)
+        pick = server.build_state(self.conn, CFG)["briefing"]["pick"]
+        self.assertEqual(pick["read_first"], "(read its 1 thing worth a look first)")
+        report, item = self.page(lambda page, dialogs: (page.locator("#briefing summary").inner_text(),
+                                                        page.locator("#orders .group-items li").first.inner_text()))
+        self.assertRegex(report, r"Send Quill Robotics \(.+\) first now \(read its 1 thing worth a look first\), not Brightwater Motion \(")
+        self.assertRegex(item, r"Send first\s+\(read its 1 thing worth a look first\)")
+        # The other way round, the pick is clean and nothing is said of reading.
+        self.fits("good", "strong")
+        daily.save_briefing(self.conn, "Send Quill Robotics first.", {self.warned: "ready"}, self.warned)
+        self.assertNotIn("read_first", server.build_state(self.conn, CFG)["briefing"]["pick"])
 
 
 class LetterOnABlockedResume(Browser):
