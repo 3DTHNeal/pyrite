@@ -163,7 +163,7 @@ class OnTheDashboard(Spend):
         self.assertTrue("function spendSaid(" in app)
         questions = app[app.index("const RUN_QUESTIONS"):app.index("// A writing run stops when")]
         self.assertTrue("spendSaid(" in questions)
-        for path, key in (("app.js", '"prep"'), ("app.js", '"answers"'), ("stages/tailoring.js", '"refresh"'),
+        for path, key in (("app.js", '"prep"'), ("app.js", '"answers"'), ("stages/tailoring.js", "kind.spend"),
                           ("stages/interviewing.js", '"prep"'), ("stages/replied.js", '"prep"')):
             with self.subTest(path=path, key=key):
                 self.assertTrue(f"spendSaid({key}" in (static / path).read_text(encoding="utf-8"))

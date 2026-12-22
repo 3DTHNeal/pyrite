@@ -771,7 +771,8 @@ class PageScripts(unittest.TestCase):
     def test_every_script_the_page_loads_is_served_and_every_section_file_is_loaded(self):
         page = server.page().decode()
         loaded = re.findall(r'<script src="([^"]+)"', page)
-        self.assertEqual(loaded[0], "/static/profile.js")  # Each section registers itself with profile.js.
+        # focus.js has no needs of its own, and each section registers itself with profile.js.
+        self.assertEqual(loaded[:2], ["/static/focus.js", "/static/profile.js"])
         self.assertEqual(loaded[-1], "/static/app.js")  # app.js starts the page, so everything else loads first.
         self.assertTrue(all(src in server.STATIC_FILES for src in loaded), loaded)
         sections = {f"/static/profile/{path.name}" for path in (server.STATIC / "profile").glob("*.js")}
