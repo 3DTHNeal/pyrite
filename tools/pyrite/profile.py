@@ -105,7 +105,7 @@ STEPS: tuple[dict[str, Any], ...] = (
      "why": "For each kind of role you want, what its postings ask for and how much of your fact bank speaks to it. "
             "A thin spot that's true of you is worth a fact.",
      "writes": ()},
-    {"id": "masters", "group": "About you", "label": "Master resume", "required": True, "fallback": None,
+    {"id": "masters", "group": "About you", "label": "Master resume and letter", "required": True, "fallback": None,
      "files": ("resume", "letter"),
      "meanwhile": "By hand: profile/resume.md and profile/cover-letter.md in any text editor.",
      "why": "Your master resume and letter. Every draft starts from these, and they must pass the fact check first.",
@@ -540,7 +540,8 @@ def setup_todos(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
         todos = [{"what": title, "title": title, "fix": detail, "detail": detail, "step": "import_facts"},
                  *(todo for todo in todos if todo.get("id") != doctor.NO_FACTS)]
     rank = {"bad": 0, "warn": 1, "info": 2}
-    return sorted(todos, key=lambda todo: rank.get(todo.get("severity", "warn"), 1))
+    # Run notes are optional, so they open a tab with no section waiting on them, and come after what a draft needs.
+    return sorted(todos, key=lambda todo: (rank.get(todo.get("severity", "warn"), 1), not todo.get("step") and bool(todo.get("tab"))))
 
 
 def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusable: str = "") -> list[dict[str, Any]]:
@@ -559,7 +560,7 @@ def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusabl
             # A finding's own words for the dashboard where it has them, naming sections rather than files.
             found.append({"severity": todo.get("severity", "warn"), "title": todo.get("title", todo["what"]),
                           "detail": todo.get("detail", todo["fix"]), "step": step,
-                          **({"action": todo["action"]} if todo.get("action") else {})})
+                          **{key: todo[key] for key in ("action", "tab") if todo.get(key)}})
     if unread:
         found.append({"severity": "info", "title": f"{util.plural(len(unread), 'line')} in the Timeline in facts.md "
                                                    f"{'reads' if len(unread) == 1 else 'read'} as neither an employer nor a labeled line.",

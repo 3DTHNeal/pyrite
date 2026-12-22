@@ -546,7 +546,8 @@ function profileStatusPill(step) {
 function profileNeeds() {
   const items = profileData.needs;
   const list = items.length ? items.map((item) => {
-    const step = profileSection(item.step);
+    // `tab` is where an optional one is written, without that section waiting on it.
+    const step = profileSection(item.step || String(item.tab || "").replace(/^profile\//, ""));
     // The import's card is right above, with what this would say and the button this presses.
     const here = item.action === "pick-resume";
     return h("li", { class: `profile-need ${item.severity}` },

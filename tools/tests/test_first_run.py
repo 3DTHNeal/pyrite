@@ -2,6 +2,8 @@
 Roles you want takes skills in plain words, and Setup done names what makes Pyrite run by itself."""
 import base64
 import itertools
+import re
+import shutil
 import tempfile
 import threading
 import unittest
@@ -170,6 +172,66 @@ class FirstRun(unittest.TestCase):
         self.assertIn("Nothing here yet.", shown["pipeline"])
         self.assertIn("No postings left to look at.", none_left)
         self.assertIn("No prospects match.", filtered)
+
+    FILE_ONLY = re.compile(r"\bin (?:a|the) (?:text editor|terminal|file)\b|\btext editor\b")
+
+    def test_everything_that_needs_you_opens_its_section_or_says_its_only_in_a_file(self):
+        # #538: a to-do with no button, or one that opens a section named for something else, is a dead end.
+        self.health_check()
+        example = store.EXAMPLE_ROOT / "profile"
+
+        def left():
+            return [n for n in profile.view()["needs"] if "need no code" not in n["title"]]
+
+        def check():
+            for need in left():
+                with self.subTest(title=need["title"]):
+                    target = need["step"] or (need.get("tab") or "").removeprefix("profile/")
+                    if target:
+                        self.assertIn(target, profile.STEP_IDS)
+                    else:
+                        self.assertRegex(need["detail"], self.FILE_ONLY)
+
+        check()
+        found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x"})
+        check()
+        titles = {need["title"]: need for need in left()}
+        self.assertEqual(titles["Your run notes are still empty."]["tab"], "profile/roles")
+        letter = next(need for title, need in titles.items() if "cover letter" in title)
+        label = next(step["label"] for step in profile.STEPS if step["id"] == letter["step"])
+        self.assertIn("letter", label)
+        self.assertIn(f"Write it in {label}.", letter["detail"])
+        # What only a file holds, all at once.
+        for name in ("workday-paste.md", "seed.toml"):
+            shutil.copy(example / name, self.root / "profile" / name)
+        config = tomledit.set_value(profile.read("config"), "dashboard", "allowed_hosts",
+                                    ["workstation", "workstation.example-tailnet.ts.net"])
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+        check()
+        said = " ".join(need["title"] for need in left())
+        for what in ("Workday answers", "before Pyrite", "allowed_hosts"):
+            self.assertIn(what, said)
+        (self.root / "profile" / "seed.toml").write_text("not toml [", encoding="utf-8")
+        (self.root / "profile" / "search.toml").write_text(config.replace("allowed_hosts = [", "allowed_hosts = 'x' # ["), encoding="utf-8")
+        check()
+        (self.root / "profile" / "seed.toml").write_text('[[application]]\ncompany = "Acme"\ntitle = "x"\nfolder = "applications/gone"\n', encoding="utf-8")
+        check()
+        self.assertIn("applications/gone", " ".join(need["title"] for need in left()))
+
+    def test_the_run_notes_item_has_a_button(self):
+        self.health_check()
+        for rel in ("facts.md", "resume.md", "cover-letter.md"):
+            path = self.root / "profile" / rel
+            path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+
+        def look(page, base):
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-need")
+            page.click(".profile-need:has-text('run notes') button:has-text('Open Roles you want')")
+            page.wait_for_function("() => location.hash === '#profile/roles'")
+
+        self.browse(look)
 
     UNTOUCHED = {"import_facts", "interview", "offlimits", "skills", "blocked", "gaps", "coverage", "generic", "ai_usage"}
 

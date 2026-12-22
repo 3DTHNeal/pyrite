@@ -2463,7 +2463,7 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
         made = steps.import_review(text, body.get("based_on"), name)
         if problems:
             made["notes"].append(f"It still has {doctor._and(problems)}, which the assay needs. Add "
-                                 f"{'them' if len(problems) > 1 else 'it'} in Master resume after saving.")
+                                 f"{'them' if len(problems) > 1 else 'it'} in Master resume and letter after saving.")
         return made
 
     names = []
