@@ -16,7 +16,7 @@ A workspace made before there was a switch has no `claiming` line, and keeps Wor
 
 ## The rule
 
-The rule is `[work_search]` in `search.toml`, which the tab's **Your state's rule** panel sets:
+The rule is `[work_search]` in `search.toml`, which the tab's **Your state's rule** panel sets. Once a weekly number and the first day of your claim are saved, the panel is one line, and **Change** opens it and the lookup again:
 
 ```toml
 [work_search]

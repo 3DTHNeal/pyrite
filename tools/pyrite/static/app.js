@@ -5671,6 +5671,8 @@ let workWatch = null;
 let workEditing = null;
 let workRemoved = null;
 const workOpen = new Set();
+// Whether you've opened the rule's form with Change, once there's a rule and a claim for it to fold to one line (#663).
+let workRuleOpen = false;
 
 async function loadWorkSearch() {
   if (workLoading) return;
@@ -5760,6 +5762,16 @@ function workUndated(data) {
 // The rule the weeks are counted against, as you can set it by hand.
 function workRulePanel(data) {
   const r = data.rule;
+  const saved = r.per_week !== null && Boolean(r.claim_start);
+  const fold = (open) => {
+    workRuleOpen = open;
+    renderWorkSearch();
+    (open ? $("work-rule-panel").querySelector("select:enabled, button:enabled") : $("work-rule-change"))?.focus();
+  };
+  // Open while a lookup runs, and after it for what it found.
+  const looking = data.research.state === "running";
+  if (looking) workRuleOpen = true;
+  if (saved && !workRuleOpen) return workRuleLine(data, () => fold(true));
   const off = !data.editable;
   const error = h("p", { class: "error", role: "alert" });
   const number = (value, label) => h("input", { type: "number", min: "0", max: "30", step: "1", inputmode: "numeric", value: value ?? "", disabled: off, "aria-label": label });
@@ -5779,7 +5791,9 @@ function workRulePanel(data) {
     try {
       await api("/api/work-search/rule", { version: data.version, state: state.value, per_week: whole(perWeek),
         employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
+      workRuleOpen = false;
       await workSearchChanged();
+      $("work-rule-change")?.focus();
     } catch (err) {
       error.textContent = err.message;
       save.disabled = false;
@@ -5787,7 +5801,7 @@ function workRulePanel(data) {
   } }, "Save the rule");
   const from = { home: "from home under Where you'll work", market: "from the area under Where you'll work", work_search: "" }[r.state_from] || "";
   const source = r.source && safeHref(r.source);
-  return h("div", { class: "panel" },
+  return h("div", { class: "panel", id: "work-rule-panel" },
     h("h2", {}, "Your state's rule"),
     r.per_week === null
       ? h("p", {}, "No weekly number is set yet, so the weeks below aren't counted against one. Set it here, or look up your state's with Claude.")
@@ -5804,8 +5818,18 @@ function workRulePanel(data) {
       field("Not with employers", others, "How many must be something else, such as a workshop or a skills test. Blank if the rest can be anything."),
       field("Week starts on", starts),
       field("First day of your claim", claim)),
-    h("div", { class: "part-actions" }, save), error,
+    h("div", { class: "part-actions" }, save, saved && !looking ? h("button", { class: "btn", type: "button", onclick: () => fold(false) }, "Cancel") : null), error,
     workResearch(data));
+}
+
+// The same rule on one line, so what you use each week comes first.
+function workRuleLine(data, change) {
+  const r = data.rule;
+  const ends = data.weekdays[(data.weekdays.indexOf(r.week_starts) + 6) % 7];
+  return h("section", { class: "panel", "aria-label": "Your state's rule" }, h("p", { id: "work-rule-line" },
+    h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
+    `, ${capitalized(r.week_starts)} to ${capitalized(ends)}${r.state ? `, ${r.state}` : ""}. Claim began ${shortDate(r.claim_start)}. `,
+    h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")));
 }
 
 // Claude's lookup of the rule, with every point linked to the page it came from.
@@ -5996,7 +6020,7 @@ function renderWorkSearch() {
     } }, "Undo")) : null;
   fill($("worksearch-view"),
     h("div", { class: "settings-intro" },
-      h("p", { class: "muted" }, "Unemployment benefits ask you to look for work each week, and to keep a record of it. Pyrite counts what it already knows, you log the rest, and each week is held against your state's rule. Pyrite never files anything with the state or claims a week for you."),
+      h("p", { class: "muted" }, "Pyrite counts what it already knows and you log the rest. It never files anything with the state."),
       h("a", { class: "btn", href: "/api/work-search.csv", download: "" }, "Save as a spreadsheet")),
     undo,
     workTiles(data),
