@@ -426,7 +426,10 @@ class Hub(Profile):
         self.assertEqual(self.section("history")["summary"], "4 roles at 2 employers")
         self.assertEqual(self.section("masters")["summary"], "Resume and letter written")
         # Tools check depends on this computer, and Workspace and backup on a copy no test has made yet.
-        self.assertEqual({s["status"] for s in steps if s["id"] not in ("tools", "workspace")}, {"set"})
+        # Nor has it a job yet, which these four are about, so none of them is set (#537).
+        waiting = {"blocked", "gaps", "coverage", "generic"}
+        self.assertEqual({s["id"]: s["status"] for s in steps if s["id"] in waiting}, dict.fromkeys(waiting, "not_set"))
+        self.assertEqual({s["status"] for s in steps if s["id"] not in ("tools", "workspace", *waiting)}, {"set"})
         self.assertEqual((self.section("workspace")["status"], self.section("workspace")["summary"]), ("not_set", "No backup here yet"))
 
     def test_a_section_with_nothing_in_it_is_not_set(self):

@@ -15,10 +15,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import support
 from support import CODE_ROOT
 
 import build_resume
-from pyrite import cli, profile, resumeimport, server, steps, store, workspace
+from pyrite import cli, doctor, profile, resumeimport, server, steps, store, workspace
 
 EXAMPLE = CODE_ROOT / "example" / "profile" / "resume.md"
 HAVE_DOCX = importlib.util.find_spec("docx") is not None
@@ -574,10 +575,17 @@ class Command(Tmp):
         # The example's fact bank has a contact line and a timeline already, so neither was touched.
         self.assertNotIn("Filled in", out)
 
+    def test_a_name_unlike_the_workspaces_is_said_with_both(self):
+        self.blank_workspace()
+        out, _ = self.run_cli(str(self.write("r.txt", MESSY.replace("JORDAN LEE", "Jordan A. Lee"))), "--save")
+        self.assertIn("It opens with Jordan A. Lee, and your name in Pyrite is Jordan Lee", out)
+        self.assertNotIn("It still has", out)
+
     def blank_workspace(self):
         root = self.dir / "blank"
         workspace._make_blank(root / "profile", "Jordan Lee")
-        for patcher in (mock.patch.object(store, "ROOT", root), mock.patch.object(store, "IS_EXAMPLE", False)):
+        for patcher in (mock.patch.object(store, "ROOT", root), mock.patch.object(store, "IS_EXAMPLE", False),
+                        mock.patch.object(store, "CONFIG_PATH", root / "profile" / "search.toml")):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -675,7 +683,7 @@ class Command(Tmp):
 
 
 class FromTheDashboard(Tmp):
-    """Start from the resume you have: the file travels inside JSON, is read on this computer and not kept, and what it
+    """Start with your resume: the file travels inside JSON, is read on this computer and not kept, and what it
     read is shown with the diff of every file it would change before anything is written."""
 
     def workspace(self, blank=True):
@@ -684,7 +692,8 @@ class FromTheDashboard(Tmp):
             workspace._make_blank(root / "profile", "Jordan Lee")
         else:
             shutil.copytree(CODE_ROOT / "example" / "profile", root / "profile")
-        for patcher in (mock.patch.object(store, "ROOT", root), mock.patch.object(store, "IS_EXAMPLE", False)):
+        for patcher in (mock.patch.object(store, "ROOT", root), mock.patch.object(store, "IS_EXAMPLE", False),
+                        mock.patch.object(store, "CONFIG_PATH", root / "profile" / "search.toml")):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -702,7 +711,7 @@ class FromTheDashboard(Tmp):
         found = self.read()
         self.assertEqual(found["read"]["text"], MESSY_MARKDOWN)
         self.assertEqual(found["read"]["file"], "My resume.txt")
-        self.assertTrue(any("The name was in capitals" in note for note in found["read"]["notes"]))
+        self.assertFalse(any("The name was in capitals" in note for note in found["read"]["notes"]))  # It's yours, as you spell it.
         self.assertEqual(set(found["changes"]), {"resume", "facts", "letter"})
         self.assertEqual([d["path"] for d in found["diffs"]], ["profile/resume.md", "profile/facts.md", "profile/cover-letter.md"])
         self.assertIn("Fills in the Contact line of profile/facts.md", " ".join(found["notes"]))
@@ -778,6 +787,66 @@ class FromTheDashboard(Tmp):
         # So Name and contact has nothing left to propose after it.
         view = {**profile.view(), **steps.view()}
         self.assertEqual(steps.draft("basics", {}, view["versions"])["changes"], {})
+
+    def test_a_name_unlike_the_workspaces_is_offered_both_ways_and_each_passes(self):
+        # #610: the import looked fine, and then no draft could pass, since every one must open with the workspace's name.
+        for typed, theirs in (("Jordan A. Lee", "Jordan A. Lee"), ("JORDAN A. LEE", "Jordan A. Lee"),
+                              ("Jordan Lee, PhD", "Jordan Lee, PhD"), ("Jordán Lee", "Jordán Lee")):
+            for pick, name in ((0, theirs), (1, "Jordan Lee")):
+                with self.subTest(typed=typed, name=name):
+                    self.workspace()
+                    found = self.read(MESSY.replace("JORDAN LEE", typed))
+                    # The resume's own first, since it's the same person's name as they write it on paper.
+                    self.assertEqual([(c["name"], c["whose"]) for c in found["names"]], [(theirs, "resume"), ("Jordan Lee", "workspace")])
+                    self.assertEqual(any("The name was in capitals" in note for note in found["read"]["notes"]), typed.isupper())
+                    self.assertEqual(found["changes"], found["names"][0]["changes"])
+                    choice = found["names"][pick]
+                    self.assertFalse([note for note in choice["notes"] if "It still has" in note], choice["notes"])
+                    self.assertTrue(choice["text"].startswith(f"# {name}\n"), choice["text"][:60])
+                    server._save_profile({"changes": choice["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x"})
+                    self.assertEqual(profile.view()["basics"]["name"], name)
+                    contact = next(row for row in profile.read("resume").splitlines() if row.startswith("@ "))
+                    for kind in ("resume", "letter"):
+                        self.assertEqual(doctor.master_problems(profile.read(kind), kind, name, contact), [], kind)
+                    self.assertEqual(steps.draft("basics", {}, profile.versions())["changes"], {})
+                    shutil.rmtree(self.dir / "ws")
+
+    def test_a_first_line_that_isnt_a_name_like_yours_starts_on_yours(self):
+        for line in ("Curriculum Vitae", "Curriculum Vitae of Jordan Lee", "Senior Software Engineer"):
+            with self.subTest(line=line):
+                self.workspace()
+                found = self.read(MESSY.replace("JORDAN LEE", line))
+                self.assertEqual([c["whose"] for c in found["names"]], ["workspace", "resume"])
+                self.assertIn("# Jordan Lee\n", found["changes"]["resume"])
+                self.assertNotIn("config", found["changes"])
+                shutil.rmtree(self.dir / "ws")
+
+    def test_the_same_name_asks_nothing(self):
+        self.workspace()
+        for typed in ("JORDAN LEE", "Jordan Lee", "jordan  lee"):
+            with self.subTest(typed=typed):
+                found = self.read(MESSY.replace("JORDAN LEE", typed))
+                self.assertEqual(found["names"], [])
+                self.assertEqual(found["changes"]["resume"].splitlines()[0], "# Jordan Lee")
+
+    def test_a_name_already_imported_wrong_is_mended_from_name_and_contact(self):
+        # A workspace the old import left stuck: its to-do opens the section that mends it, whichever name you want.
+        for wanted in ("Jordan Lee", "Jordan A. Lee"):
+            with self.subTest(wanted=wanted):
+                self.workspace()
+                text = MESSY_MARKDOWN.replace("# Jordan Lee", "# Jordan A. Lee", 1)
+                profile.write({"resume": text}, profile.versions(), "x")
+                todo = next(t for t in support.WORKSPACE_TODOS(store.ROOT, store.load_config()) if t.get("severity") == "bad")
+                self.assertEqual(todo["step"], "basics")
+                self.assertIn("“Jordan A. Lee”", todo["title"])
+                self.assertIn("“Jordan Lee”", todo["title"])
+                edits = {} if wanted == "Jordan Lee" else {"name": wanted}
+                drafted = steps.draft("basics", edits, profile.versions())
+                self.assertFalse([note for note in drafted["notes"] if "wasn't changed" in note], drafted["notes"])
+                profile.write(drafted["changes"], profile.versions(), "x")
+                self.assertEqual(profile.read("resume").splitlines()[0], f"# {wanted}")
+                self.assertEqual(profile.view()["basics"]["name"], wanted)
+                shutil.rmtree(self.dir / "ws")
 
     def test_a_long_or_odd_name_is_only_for_show(self):
         self.workspace()
@@ -944,7 +1013,7 @@ class InTheBrowser(Tmp):
         self.assertIn("What changes in your files: resume.md, facts.md, cover-letter.md", read)
         self.assertEqual(profile.read("resume"), MESSY_MARKDOWN)
         self.assertIn("Initech", profile.read("facts"))
-        self.assertNotIn("Start from the resume you have", shown)
+        self.assertNotIn("Start with your resume", shown)
         self.assertIn("Draft fact lines from this resume", shown)
         self.assertTrue(0 <= offer[0] < offer[1], offer)
 

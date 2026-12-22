@@ -712,20 +712,14 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     demo is the example on purpose, so it has none."""
     if IS_EXAMPLE:
         return []
-    # A resume you imported whose fact lines you haven't drafted, written or put off yet (#550): first, since it's the
-    # quickest way to the achievements setup asks for next.
-    offer = resumeimport.offer()
-    offered = [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None,
-                "text": f"{offer['file']} is saved. Next, draft fact lines from it",
-                "detail": "Import facts has the resume in its box: Claude suggests lines and you keep, edit or drop each one. "
-                          "Or write them by hand under Achievements, or put this away with Not now on Profile.",
-                "tab": "profile/import_facts"}] if offer else []
     # Each opens the Profile section that fixes it, where there is one, and otherwise the tab that does. A note ("info"),
     # such as a workspace other accounts can open, is for Profile's Needs you, not something setup must finish.
-    return offered + [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
+    return [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
              "detail": todo.get("detail", todo["fix"]),
-             "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
-            for todo in doctor.workspace_todos(ROOT, cfg) if todo.get("severity") != "info"]
+             # Picking a resume has its own button there, and the item itself opens Profile, where the same card is first.
+             **({"tab": "profile", "action": todo["action"]} if todo.get("action") else
+                {"tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")})}
+            for todo in profile.setup_todos(cfg) if todo.get("severity") != "info"]
 
 
 def _nothing_kept_order(jobs: list[dict[str, Any]], last_run: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -2087,6 +2081,8 @@ class Handler(BaseHTTPRequestHandler):
     def _update(self, cfg: dict[str, Any], switch: bool) -> None:
         """Update Pyrite's code to GitHub's main, then restart on it once the page has heard what happened. `switch`
         says the page offered to switch the code folder to main, so a folder on another branch may be."""
+        if IS_EXAMPLE:
+            raise ValueError("This is the demo, which doesn't ask GitHub. Update with `git pull`, then start it again.")
         # The page hides the button then, but `check_updates = false` promises GitHub is never asked, so this keeps it.
         if not updates_on(cfg):
             raise ValueError("check_updates = false under [dashboard], so Pyrite doesn't ask GitHub. Update with "
@@ -2094,7 +2090,7 @@ class Handler(BaseHTTPRequestHandler):
         running = _going()
         if running:
             raise ValueError(f"A {running} is going, and updating the code under it could break it. Update once it's done.")
-        done = update.apply(demo=IS_EXAMPLE, switch=switch)
+        done = update.apply(switch=switch)
         restart = getattr(self.server, "restart_soon", None)
         self._json({**done, "restarting": restart is not None, "server": SERVER_ID})
         if restart:
@@ -2167,15 +2163,18 @@ def _going() -> str | None:
 
 def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
     """What the Update available button needs: whether GitHub's main is ahead of this copy, and anything stopping the
-    update. `check_updates = false` under [dashboard] means GitHub is never asked.
+    update. `check_updates = false` under [dashboard] means GitHub is never asked. Nor is it in the demo, which is also
+    what shows while you've no workspace yet, before setup has asked whether Pyrite may (#587).
 
     `moved` says the code folder has changed since this dashboard started, which only a restart picks up, with why
     that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too."""
     since = update.moved()
     moved = {**since, "why_not": RESTART_DEMO if IS_EXAMPLE else None} if since else None
+    if IS_EXAMPLE:
+        return {"available": False, "demo": True, "moved": moved}
     if not updates_on(cfg):
         return {"available": False, "off": True, "moved": moved}
-    found = {**update.check(demo=IS_EXAMPLE), "moved": moved}
+    found = {**update.check(), "moved": moved}
     if found.get("available") and not found.get("why_not"):
         running = _going()
         if running:
@@ -2470,7 +2469,7 @@ def _resume_offer(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
-    """Start from the resume you have: read a .docx, PDF or .txt resume, as `pyrite import-resume` does, with no AI,
+    """Start with your resume: read a .docx, PDF or .txt resume, as `pyrite import-resume` does, with no AI,
     and say what it read and what a save would change. The file's bytes arrive base64 inside the JSON, since the server
     takes nothing else, and are written to a folder of their own only while they're read. Nothing is kept or saved:
     accepting it is an ordinary save of the changes it returns."""
@@ -2494,19 +2493,36 @@ def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
     file = re.split(r"[\\/]", name)[-1].strip()[-120:] or "resume"
     suffix = Path(file).suffix.lower()
     stored = f"resume{suffix}" if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix) else "resume"
-    cfg = load_config()
+    ours = str(load_config().get("candidate", {}).get("name", "")).strip()
     with tempfile.TemporaryDirectory(prefix=IMPORT_PREFIX, ignore_cleanup_errors=True) as folder:
         path = Path(folder) / stored
         path.write_bytes(raw)
         try:
-            found = resumeimport.draft(path, str(cfg.get("candidate", {}).get("name", "")).strip())
+            found = resumeimport.draft(path, ours)
         except resumeimport.Refused as err:
             raise ValueError(str(err).replace(str(path), file).replace(stored, file)) from None
-    review = steps.import_review(found.text, body.get("based_on"))
-    if found.problems:
-        review["notes"].append(f"It still has {doctor._and(found.problems)}, which the assay needs. Add "
-                               f"{'them' if len(found.problems) > 1 else 'it'} in Master resume after saving.")
-    return {"read": {"file": file, "text": found.text, "notes": found.notes, "problems": found.problems}, **review}
+    # A resume headed with another form of your name could be saved, and then no draft from it could pass, so the page
+    # asks which name goes on your documents, with what a save would change for each (#610).
+    theirs = doctor.other_name(found.text, ours)
+    text = resumeimport.with_name(found.text, ours) if theirs else found.text
+    problems = doctor.master_problems(text, "resume", ours)
+
+    def review(name: str = "") -> dict[str, Any]:
+        made = steps.import_review(text, body.get("based_on"), name)
+        if problems:
+            made["notes"].append(f"It still has {doctor._and(problems)}, which the assay needs. Add "
+                                 f"{'them' if len(problems) > 1 else 'it'} in Master resume and letter after saving.")
+        return made
+
+    names = []
+    if theirs:
+        names = [{"name": theirs, "whose": "resume", "text": resumeimport.with_name(text, theirs), **review(theirs)},
+                 {"name": ours, "whose": "workspace", "text": text, **review()}]
+        if not resumeimport.likely_same(theirs, ours):
+            names.reverse()
+        text = names[0]["text"]
+    first = {key: value for key, value in names[0].items() if key not in ("name", "whose", "text")} if names else review()
+    return {"read": {"file": file, "text": text, "notes": found.notes, "problems": problems}, "names": names, **first}
 
 
 def _draft_profile(body: dict[str, Any]) -> dict[str, Any]:

@@ -57,10 +57,10 @@ profileStep("masters", {
         profileField("Headline", headline, "The line under your name. Drafts may change it for each job."),
         form.blocks.map((block, index) => {
           const next = form.blocks[index + 1];
-          const label = h(block.level === 2 ? "b" : "span", { class: `profile-head level${block.level}` }, block.heading);
+          const label = h(block.level === 2 ? "b" : "span", { class: `profile-head level${block.level}` }, plainHeading(block.heading));
           // A heading whose text is only the headings under it, such as Experience.
           if (!block.text && next && next.level > block.level) return h("div", { class: "profile-block" }, label);
-          return h("div", { class: "profile-block" }, label, area(block.text, `Text under ${block.heading}`, (v) => { block.text = v; }));
+          return h("div", { class: "profile-block" }, label, area(block.text, `Text under ${plainHeading(block.heading)}`, (v) => { block.text = v; }));
         }),
         h("div", { class: "row" }, h("small", { class: "muted" }, "Headings come from Work history, and the name and contact line from Name and contact."),
           go("history", "Work history"), go("basics", "Name and contact")));

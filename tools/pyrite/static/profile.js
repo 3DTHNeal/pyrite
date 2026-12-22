@@ -456,9 +456,13 @@ function profileRailCount(guide) {
 }
 
 const profileSection = (id) => (profileData ? profileData.steps.find((s) => s.id === id) : null);
-const profileBeside = (step, by) => {
+// Setup's way through: the required section before this one, and the next one not set yet, going round to any left
+// behind. The optional ones are open to you any time, and none is on the way to a first draft (#537).
+const profileBefore = (step) => profileData.steps.slice(0, profileData.steps.findIndex((s) => s.id === step.id))
+  .filter((s) => s.required).pop() || null;
+const profileNext = (step) => {
   const at = profileData.steps.findIndex((s) => s.id === step.id);
-  return at < 0 ? null : profileData.steps[at + by] || null;
+  return [...profileData.steps.slice(at + 1), ...profileData.steps.slice(0, at)].find((s) => s.required && s.status !== "set") || null;
 };
 const profileCount = (count, one, many) => `${count} ${count === 1 ? one : many || `${one}s`}`;
 const profileWhen = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -530,24 +534,33 @@ function renderProfile() {
 
 // ---- The hub ----
 
+// An optional section you haven't used is "optional", not "not set", which reads as something left undone (#537).
+const profileStatus = (step) => (step.status === "not_set" && !step.required ? ["", "optional"]
+  : PROFILE_STATUS[step.status] || ["", step.status]);
+
 function profileStatusPill(step) {
-  const [tone, label] = PROFILE_STATUS[step.status] || ["", step.status];
+  const [tone, label] = profileStatus(step);
   return pill(step.status === "not_set" && step.required ? "warn" : tone, label);
 }
 
 function profileNeeds() {
   const items = profileData.needs;
   const list = items.length ? items.map((item) => {
-    const step = profileSection(item.step);
+    // `tab` is where an optional one is written, without that section waiting on it.
+    const step = profileSection(item.step || String(item.tab || "").replace(/^profile\//, ""));
+    // The import's card is right above, with what this would say and the button this presses.
+    const here = item.action === "pick-resume";
     return h("li", { class: `profile-need ${item.severity}` },
       h("span", { class: "visually-hidden" }, item.severity === "bad" ? "Important: " : ""),
-      h("div", {}, h("b", {}, item.title), h("small", {}, withCode(item.detail))),
-      step ? h("button", { class: `btn small${item.severity === "bad" ? " primary" : ""}`, type: "button", onclick: () => profileOpen(step) },
+      h("div", {}, h("b", {}, item.title), here ? null : h("small", {}, withCode(item.detail))),
+      here ? h("button", { class: "btn small", type: "button", onclick: profilePickResume }, "Pick a resume…")
+      : step ? h("button", { class: `btn small${item.severity === "bad" ? " primary" : ""}`, type: "button", onclick: () => profileOpen(step) },
         profileOpenLabel(step)) : null);
   }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, "Nothing needs you."),
     h("small", {}, "Pyrite lists things here when setup isn't finished or a file can't be read as it should.")))];
   return h("section", { class: "panel profile-needs", "aria-label": "Needs you" },
-    h("h2", {}, `Needs you · ${items.length}`), h("ul", {}, list),
+    // A note asks for nothing, so it's listed and not counted, as To do doesn't (#537).
+    h("h2", {}, `Needs you · ${items.filter((item) => item.severity !== "info").length}`), h("ul", {}, list),
     h("p", { class: "muted profile-needs-note" }, "The same health check as ", h("code", {}, "pyrite doctor"),
       ", made again each time this tab opens."));
 }
@@ -563,13 +576,28 @@ function profileOpen(step) {
   else profileGo(step.id);
 }
 
+// Until the required sections are set, they come first, and the rest fold away until you want them (#537).
+let profileOptionalOpen = false;
 function profileCards() {
+  if (!profileGuiding()) return profileGroups(profileData.steps);
+  const more = h("details", { class: "profile-optional", open: profileOptionalOpen }, h("summary", {}, "Optional, any time"),
+    h("div", { class: "profile-groups" }, profileGroups(profileData.steps.filter((step) => !step.required)),
+      profileData.work_search_on === false ? h("p", {}, "Claiming unemployment? ",
+        inWords("Turn on Work search", () => showTab("settings/work_search"))) : null));
+  more.addEventListener("toggle", () => { profileOptionalOpen = more.open; });
+  return [...profileGroups(profileData.steps.filter((step) => step.required)), more];
+}
+
+function profileGroups(steps) {
   const groups = [];
-  for (const step of profileData.steps) {
+  for (const step of steps) {
     let group = groups.find((g) => g.name === step.group);
     if (!group) groups.push(group = { name: step.group, steps: [] });
     group.steps.push(step);
   }
+  const foot = (step) => (step.settings ? `On the Settings tab, under ${step.settings} →`
+    : step.changed ? `Changed ${profileWhen(step.changed)}`
+      : step.required && !profileGuiding() ? "Required" : "");
   return groups.map((group) => h("section", { class: "profile-group", "aria-label": group.name },
     h("h3", {}, group.name),
     h("div", { class: "profile-cards" }, group.steps.map((step) => h("button", {
@@ -577,8 +605,7 @@ function profileCards() {
     },
     h("span", { class: "top" }, h("b", {}, step.label), profileStatusPill(step)),
     h("span", { class: "sum" }, step.summary),
-    h("small", {}, step.settings ? `On the Settings tab, under ${step.settings} →`
-      : step.changed ? `Changed ${profileWhen(step.changed)}` : step.required ? "Required" : "Optional"))))));
+    foot(step) ? h("small", {}, foot(step)) : null)))));
 }
 
 // Several files saved together share a stamp, so they show as one save.
@@ -735,27 +762,30 @@ function profileSetupPanel() {
   // Usually the next required section. With a resume in and no achievements, Import facts comes first, as it drafts
   // them from that resume, and Achievements stays a button away for anyone who'd rather write them.
   const next = profileSection(guide.first || guide.next) || profileData.steps.find((s) => s.status !== "set");
+  // The card above has the page's one gold button while there's a resume to pick or to draft facts from (#634).
+  const offered = Boolean(profileData.resume_offer);
+  const picking = !offered && Boolean(profileData.import_offered);
   const instead = guide.first && guide.next && guide.first !== guide.next ? profileSection(guide.next) : null;
   return h("section", { class: "panel profile-setup", "aria-label": "Setup" },
     h("div", { class: "profile-setup-head" }, h("h2", {}, "Setting up"), h("span", { class: "muted" }, profileProgressLine(guide))),
     profileProgress(guide),
-    h("p", {}, "Setup goes through the sections below in order, and the required ones are marked. Each says why it matters "
-      + "and what it writes. Leave whenever you like: what's done is read from your files, so setup picks up where they are."),
-    next ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => profileGo(next.id) },
-      guide.set ? `Continue setup: ${next.label}` : `Start setup: ${next.label}`),
+    h("p", {}, "Leave whenever you like, and carry on later."),
+    next && !offered ? h("div", { class: "row" }, h("button", { class: `btn${picking ? "" : " primary"}`, type: "button", onclick: () => profileGo(next.id) },
+      picking ? `By hand instead: ${next.label}` : `Continue setup: ${next.label}`),
       instead ? h("button", { class: "btn", type: "button", onclick: () => profileGo(instead.id) }, `${instead.label} by hand`) : null) : null);
 }
 
 function renderProfileHub(root) {
+  // What to do next goes first: Setup done once it is, else the resume to pick or to draft facts from, then the progress.
+  const setup = profileSetupPanel();
+  const resume = profileImportedOffer(null) || (profileGuiding() && profileData.editable && profileData.import_offered ? profileImporter() : null);
   fill(root,
     h("div", { class: "profile-top" },
       h("div", {}, h("h2", {}, "Profile"),
         h("p", { class: "muted" }, profileData.editable
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
-    profileSetupPanel(),
-    profileImportedOffer(null),
-    profileGuiding() && profileData.editable && profileData.import_offered ? profileImporter() : null,
+    ...(profileDone ? [setup, resume] : [resume, setup]),
     profileNeeds(),
     h("div", { class: "profile-groups" }, profileCards()),
     profileHistory());
@@ -789,7 +819,8 @@ function profileRail(current) {
         "aria-current": step.id === current.id ? "step" : null, onclick: () => profileGo(step.id),
       }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", {}, step.label),
       guiding && !step.required ? h("span", { class: "opt" }, "optional") : null,
-      h("span", { class: "visually-hidden" }, `, ${PROFILE_STATUS[step.status] ? PROFILE_STATUS[step.status][1] : step.status}`))))))));
+      guiding && profileStatus(step)[1] === "optional" ? null
+        : h("span", { class: "visually-hidden" }, `, ${profileStatus(step)[1]}`))))))));
 }
 
 // A section whose editor isn't built yet: what it holds now, and where to change it until then.
@@ -849,16 +880,17 @@ function profileFoot(step, built) {
   return foot;
 }
 
-// The footer while setting up: back to the section before, and one button on to the next that saves first when
-// there's something to save. An optional section not set yet can be skipped. A required one can be left too, since
+// The footer while setting up: back to the required section before, and one button on to the next one that saves first
+// when there's something to save. An optional section not set yet can be skipped. A required one can be left too, since
 // setup comes back to it, but it can't be finished without it.
 function profileSetupFoot(step, built) {
   const foot = h("div", { class: "profile-foot" });
   const status = h("span", { class: "profile-dirty", "aria-live": "polite" });
   const error = h("p", { class: "error", role: "alert" });
-  const before = profileBeside(step, -1);
-  const after = profileBeside(step, 1);
-  const onward = () => (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !after ? "" : after.id));
+  const before = profileBefore(step);
+  const after = profileNext(step);
+  // Asked again once pressed, since a save may have set the next one too, as a name typed once does.
+  const onward = () => (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !profileNext(step) ? "" : profileNext(step).id));
   const back = h("button", { class: "btn", type: "button", onclick: () => profileGo(before ? before.id : "") },
     before ? `← ${before.label}` : "← Profile");
   const discard = h("button", { class: "btn", type: "button", onclick: () => { profilePending = null; renderProfile(); } }, "Discard");
@@ -873,7 +905,7 @@ function profileSetupFoot(step, built) {
     discard.hidden = !count && !typing;
     go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
       : count || typing ? (profileData.editable ? (after ? "Save and continue" : "Save and finish") : "Saving is off in the demo")
-      : skip ? "Skip for now" : after ? "Continue" : "Finish";
+      : skip ? "Skip for now" : after || step.status !== "set" ? "Continue" : "Finish";
     go.classList.toggle("primary", Boolean(count || typing) || !skip);
     go.disabled = Boolean(count || typing) && !profileData.editable;
   };
@@ -945,33 +977,53 @@ async function profileSave(step, foot, button, error, then) {
   }
 }
 
-// Start from the resume you have: a .docx, PDF or .txt resume read on this computer, with no AI, into Name and contact,
+// Start with your resume: a .docx, PDF or .txt resume read on this computer, with no AI, into Name and contact,
 // Work history and Master resume. It shows what it read, with the lines it wasn't sure of, and each file's diff, and
 // saves only when you say so, as one save that History keeps. It writes no achievements into facts.md.
 const PROFILE_IMPORT_MAX = 5_000_000;  // As server.py's MAX_RESUME.
+const PROFILE_IMPORT_TYPES = ".docx,.pdf,.txt";
 const PROFILE_IMPORTS = ["history", "masters"];  // The sections that offer it while they're empty.
 
 // Only while there's nothing to start from: Work history with no employer, or a master resume with nothing written.
 const profileImportOffered = (step) => profileData.editable && PROFILE_IMPORTS.includes(step.id)
   && (step.id === "history" ? !profileData.timeline.employers.length : Boolean(profileData.resume_unwritten));
 
+// Pick a resume… pressed somewhere else, as on To do: the same file picker, then Profile, whose card reads the file.
+// The picker stays in the page, since To do is drawn again under it once a minute.
+let profilePicked = null;
+let profilePicker = null;
+function profilePickResume() {
+  if (!profilePicker) {
+    profilePicker = h("input", { type: "file", accept: PROFILE_IMPORT_TYPES, hidden: true });
+    profilePicker.addEventListener("change", () => {
+      profilePicked = profilePicker.files[0] || null;
+      profilePicker.value = "";
+      if (profilePicked) showTab("profile");
+    });
+    document.body.append(profilePicker);
+  }
+  profilePicker.click();
+}
+
 function profileImporter() {
-  const box = h("section", { class: "panel profile-import", "aria-label": "Start from the resume you have", "aria-live": "polite" });
-  const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt", hidden: true });
+  const box = h("section", { class: "panel profile-import", "aria-label": "Start with your resume" });
+  const picker = h("input", { type: "file", accept: PROFILE_IMPORT_TYPES, hidden: true });
   const start = () => fill(box,
-    h("h3", {}, "Start from the resume you have"),
-    h("p", { class: "muted" }, "Pick your resume as a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, "
-      + "and shows what it found before anything is saved. The file itself isn't kept."),
+    h("h3", {}, "Start with your resume"),
+    h("p", { class: "muted" }, "Pick a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, and shows "
+      + "what it found before anything is saved. The file isn't kept."),
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => picker.click() }, "Pick a resume…")),
     picker);
-  const failed = (message) => {
+  // Drawn again over what had the focus, so the focus goes to its button rather than the top of the page.
+  const again = () => {
     start();
+    box.querySelector("button").focus();
+  };
+  const failed = (message) => {
+    again();
     box.append(h("p", { class: "error", role: "alert" }, message));
   };
-  picker.addEventListener("change", () => {
-    const file = picker.files && picker.files[0];
-    picker.value = "";
-    if (!file) return;
+  const open = (file) => {
     if (file.size > PROFILE_IMPORT_MAX) {
       failed(`${file.name} is too big to be a resume: the most Pyrite reads is ${PROFILE_IMPORT_MAX / 1_000_000} MB.`);
       return;
@@ -989,15 +1041,42 @@ function profileImporter() {
       }
     };
     reader.readAsDataURL(file);
+  };
+  picker.addEventListener("change", () => {
+    const file = picker.files && picker.files[0];
+    picker.value = "";
+    if (file) open(file);
   });
-  const show = (found) => {
+  // The preview is a page of its own, so it isn't read out: one line says what was read, and the focus goes to its heading.
+  const show = (read) => {
+    draw(read, read.names.length ? read.names[0] : { ...read, text: read.read.text });
+    const rows = (read.read.text.split(/^## /m).find((part) => part.startsWith("Experience")) || "").split("\n");
+    const many = (mark, what) => profileCount(rows.filter((row) => row.startsWith(mark)).length, what);
+    announce(`Read ${read.read.file}: ${many("#### ", "job")}, ${many("- ", "bullet")}. Review it below.`);
+    box.querySelector("h3").focus();
+  };
+  // Which name goes on your documents, when the resume's isn't the one Pyrite has: every draft must open with it, so
+  // saving writes the one picked everywhere (#610).
+  const askName = (read, found) => (!read.names.length ? null : h("fieldset", { class: "profile-import-name" },
+    h("legend", {}, "Which name goes on your documents?"),
+    read.names.map((choice) => {
+      const radio = h("input", { type: "radio", name: "import-name", checked: choice === found });
+      radio.addEventListener("change", () => {
+        draw(read, choice);
+        box.querySelector("fieldset input:checked").focus();
+      });
+      return h("label", { class: "profile-choice" }, radio, h("span", {}, choice.name, " ",
+        h("small", { class: "muted" }, choice.whose === "resume" ? "as on the resume" : "as Pyrite has it")));
+    })));
+  // `read` is the server's answer, and `found` what a save would write: with the name picked, where there's a choice.
+  const draw = ({ read, names }, found) => {
     const error = h("p", { class: "error", role: "alert" });
     const save = h("button", { class: "btn primary", type: "button", disabled: !found.count }, "Save these");
-    const actions = h("div", { class: "row" }, save, h("button", { class: "btn", type: "button", onclick: start }, "Not now"));
+    const actions = h("div", { class: "row" }, save, h("button", { class: "btn", type: "button", onclick: again }, "Not now"));
     // The resume's claims aren't facts yet, so the next thing offered is drafting them from it (#529). The server keeps
     // the offer, with the text read, once the save goes through, so it lasts until you answer it (#550).
-    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${found.read.file}`,
-      imported: { file: found.read.file, text: found.read.text.replace(/^[=@] /gm, "") } };
+    const body = { changes: found.changes, based_on: profileData.versions, step: "masters", reason: `Imported from ${read.file}`,
+      imported: { file: read.file, text: found.text.replace(/^[=@] /gm, "") } };
     const saved = (data) => {
       profileTake(data);
       profilePending = null;
@@ -1024,20 +1103,24 @@ function profileImporter() {
         }
       }
     });
-    const read = found.read;
     fill(box,
-      h("h3", {}, `What Pyrite read from ${read.file}`),
-      h("div", { class: "prose markdown profile-import-read" }, markdown(read.text.replace(/^= (.+)$/m, "*$1*\n").replace(/^@ (.+)$/m, "$1\n"), { below: 2 })),
+      h("h3", { tabindex: "-1" }, `What Pyrite read from ${read.file}`),
+      askName({ read, names }, found),
+      h("div", { class: "prose markdown profile-import-read" }, markdown(found.text.replace(/^= (.+)$/m, "*$1*\n").replace(/^@ (.+)$/m, "$1\n"), { below: 2 })),
       read.notes.length ? h("div", { class: "callout warn" }, h("b", {}, "Check these lines, which it wasn't sure of"),
         h("ul", {}, read.notes.map((note) => h("li", {}, note)))) : null,
-      found.count ? h("p", {}, "Saving puts it in Master resume, and fills in Name and contact and Work history where "
-        + "they're empty. Its achievements don't go into your facts from here: once it's saved, Import facts can draft "
-        + "fact lines from it for you to keep, edit or drop.")
+      found.count ? h("p", {}, "Saving makes it your master resume, and fills in Name and contact and Work history where "
+        + "they're empty. Turning its achievements into facts comes next.")
         : h("p", { class: "muted" }, "Your files already say all of this, so there's nothing to save."),
       profileReview(found, null),
       actions, error);
   };
   start();
+  if (profilePicked) {
+    const file = profilePicked;
+    profilePicked = null;
+    open(file);
+  }
   return box;
 }
 

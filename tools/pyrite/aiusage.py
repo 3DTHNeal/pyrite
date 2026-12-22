@@ -952,11 +952,15 @@ def doctor_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
     return [{**todo, "severity": "info", "step": "ai_usage"} for todo in found]
 
 
+# What summary() says before there's anything of yours for a review to be about.
+NO_EVIDENCE = "No evidence gathered yet"
+
+
 def summary(cfg: dict[str, Any]) -> str:
     """The Profile tab's one line on where the review stands."""
     now = state(cfg)
     if now["status"] == "none":
-        return "No evidence gathered yet" if "gathered yet" in (now["evidence"]["problem"] or "") else "Evidence gathered, no review yet"
+        return NO_EVIDENCE if "gathered yet" in (now["evidence"]["problem"] or "") else "Evidence gathered, no review yet"
     if now["status"] == "broken":
         return "Changed by hand, so not used"
     if now["status"] == "stale":

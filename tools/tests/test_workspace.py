@@ -1015,7 +1015,9 @@ class Init(unittest.TestCase):
         whats = [todo["what"] for todo in todos]
         self.assertIn("profile/facts.md, run-notes.md, resume.md and cover-letter.md are still blank.", whats)
         blank = next(todo for todo in todos if "still blank" in todo["what"])
-        self.assertEqual((blank["step"], blank["tab"]), ("basics", "profile/basics"))
+        # It leads with the one step that fills most of setup (#634).
+        self.assertIs(blank, todos[0])
+        self.assertEqual((blank["title"], blank["step"], blank["action"]), ("Start with your resume", "masters", "pick-resume"))
         self.assertIn("profile/search.toml lists no roles under [[track]], so a pan keeps no postings.", whats)
         self.assertIn("profile/search.toml watches no companies, so a pan reads no job boards.", whats)
         # Named as blank, so not again as masters the assay can't read, or as the example's.
@@ -1025,6 +1027,17 @@ class Init(unittest.TestCase):
         self.assertIn("profile/run-notes.md", doctor.still_blank(self.folder))
         notes.write_text(notes.read_text(encoding="utf-8").replace("- **Who:**", "- **Who:** Sam Doe, open to remote roles."), encoding="utf-8")
         self.assertNotIn("profile/run-notes.md", doctor.still_blank(self.folder))
+
+    def test_once_theres_a_resume_or_facts_starting_with_one_isnt_the_step(self):
+        for rel, said in (("facts.md", "master resume"), ("resume.md", "facts")):
+            with self.subTest(rel=rel):
+                self.init("--name", "Sam Doe", "--blank")
+                path = self.folder / "profile" / rel
+                path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+                todos = WORKSPACE_TODOS(self.folder, self.cfg())
+                self.assertFalse([todo for todo in todos if todo.get("action") == "pick-resume"])
+                self.assertTrue([todo for todo in todos if said in todo.get("title", "") and "empty" in todo["title"]])
+                shutil.rmtree(self.folder)
 
     def test_a_blank_file_with_a_plural_name_is_said_to_be_empty_in_good_grammar(self):
         self.init("--name", "Sam Doe", "--blank")

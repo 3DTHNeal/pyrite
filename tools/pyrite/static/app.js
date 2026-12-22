@@ -162,6 +162,9 @@ const MD_TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 // `opts.below` is how many levels the file's headings start under, 3 by default, as the job panel has an h3 over the
 // notes, and `opts.link` is as mdInline's. Each heading carries its address in data-heading.
+// A resume's heading as it reads: a field with nothing in it, as a role with no place has, goes with its separator.
+const plainHeading = (text) => text.replace(/\|\s+(?=\|)/g, "").replace(/\s*\|\s*$/, "");
+
 function markdown(text, opts = {}) {
   const below = opts.below ?? 3;
   const inline = (part) => mdInline(part, opts);
@@ -175,7 +178,7 @@ function markdown(text, opts = {}) {
     if (!line.trim()) { i += 1; continue; }
     const heading = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (heading) {
-      blocks.push(h(`h${Math.min(6, heading[1].length + below)}`, { "data-heading": headingSlug(heading[2]) }, inline(heading[2])));
+      blocks.push(h(`h${Math.min(6, heading[1].length + below)}`, { "data-heading": headingSlug(heading[2]) }, inline(plainHeading(heading[2]))));
       i += 1;
     } else if (/^```/.test(line)) {
       const code = [];
@@ -848,7 +851,8 @@ function renderOrders() {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
     const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
-    return h("li", { "data-key": orderKey(o), class: o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
+    return h("li", { "data-key": orderKey(o), class: o.action === "pick-resume" ? "whole-reason reason-open"
+        : o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
@@ -866,7 +870,8 @@ function renderOrders() {
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       o.action === "gap_seen" && !state.demo ? h("button", { class: "btn dismiss", type: "button", title: "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
-      o.action === "run-claude" && !state.demo ? runClaudeHere() : null);
+      o.action === "run-claude" && !state.demo ? runClaudeHere() : null,
+      o.action === "pick-resume" ? h("button", { class: "btn primary dismiss", type: "button", onclick: profilePickResume }, "Pick a resume…") : null);
   };
   const items = groups.map((group, index) => {
     if (group.orders.length === 1) return item(group.orders[0], false);
@@ -1233,7 +1238,15 @@ const columnOrder = (col, jobs) => (col.statuses.includes("applied")
   ? [...jobs].sort((a, b) => (a.applied_at || "").localeCompare(b.applied_at || ""))
   : col.statuses.includes("ready") ? [...jobs].sort((a, b) => sendPlace(a) - sendPlace(b)) : jobs);
 
+// A word in a sentence that does something here, as a link would.
+const inWords = (text, onclick) => h("button", { class: "linkish", type: "button", onclick }, text);
+
 function renderBoard() {
+  if (!state.jobs.some((j) => COLUMNS.some((col) => col.statuses.includes(j.status))) && ((state.tasks || {}).tailor || {}).state !== "running") {
+    fill($("board"), emptyState("pan", [`Nothing here ${state.jobs.some((j) => j.status !== "new") ? "now" : "yet"}. A job appears once Claude judges it a fit or you pick it on `,
+      inWords("Prospects", () => showTab("radar")), "."]));
+    return;
+  }
   const batchWhy = tailorWhy();
   const batchHeld = batchWhy ? "" : runHeld("tailor");
   fill($("board"), COLUMNS.map((col) => {
@@ -1405,6 +1418,15 @@ function showAllProspects() {
   renderRadar();
 }
 
+// What Prospects says with nothing to list: that there's nothing yet and what fills it, that you've been through them
+// all, or that what you've set hides them (#634).
+function noProspects(prospects, out) {
+  if (prospects.length) return out.length ? "Your filters hide every posting here." : "No prospects match.";
+  if (state.jobs.length) return "No postings left to look at. The next board check adds any new ones.";
+  return ["No postings yet. ", inWords("Add one", () => $("add-open").click()), ", or ",
+    inWords("choose companies", () => showTab("profile/companies")), " to watch and check their boards."];
+}
+
 function renderRadar() {
   const tracks = [...new Set(state.jobs.map((j) => j.track).filter(Boolean))].sort();
   const trackSel = $("radar-track");
@@ -1517,7 +1539,9 @@ function renderRadar() {
         h("td", { class: "col-signals" }, signals(j, "signals")),
         h("td", { class: "row-actions" }, quick(j, "Tailor", "tailor_next", "btn small"), quick(j, "Pass", "pass", "btn small")));
     })
-      : h("tr", {}, emptyState("pan", out.length ? "Your filters hide every posting here." : "No prospects match.", "td", { colspan: 11 }))));
+      : h("tr", {}, emptyState("pan", noProspects(prospects, out), "td", { colspan: 11 }))));
+  const none = !prospects.length;
+  document.querySelectorAll("#view-radar :is(.filters, .radar-limits, .radar-note, thead)").forEach((el) => { el.hidden = none; });
   fitRadar();
 }
 
@@ -6062,7 +6086,7 @@ function helpLink(href, from) {
 function helpUpdates() {
   const info = updateInfo;
   if (!info) return null;
-  const said = info.off ? "Checking GitHub for updates is off, under Settings › Dashboard."
+  const said = info.demo ? "The demo doesn't ask GitHub for a newer Pyrite." : info.off ? "Checking GitHub for updates is off, under Settings › Dashboard."
     : info.error ? `Pyrite can't check for updates. ${info.error}`
       : info.available && info.why_not ? `A newer Pyrite is on GitHub, but it can't be brought in from here yet. ${info.why_not}`
         : info.available ? "A newer Pyrite is on GitHub: Update available, at the top, brings it in."

@@ -1,15 +1,39 @@
 """The first run in a new workspace, in the browser: To do says what happens next, Where you'll work offers your town,
 Roles you want takes skills in plain words, and Setup done names what makes Pyrite run by itself."""
+import base64
 import itertools
+import re
+import shutil
 import tempfile
 import threading
 import unittest
 import unittest.mock as mock
 from pathlib import Path
 
-import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
+import support  # Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, profile, server, store, workspace
+from pyrite import doctor, profile, server, store, tomledit, update, workspace
+
+# A resume headed with another form of the workspace's name, and a role with no place.
+CV = """Jordan A. Lee
+Springfield, IL | jordan.lee@example.com
+
+EXPERIENCE
+Northfield University
+Postdoctoral Researcher, Robot Perception Lab    2023 - Present
+- Built a state estimator for field robots.
+- Wrote the lab's calibration tool.
+
+Westbrook Labs | Westbrook, IL
+Research Engineer    2018 - 2023
+- Ran the motion capture room.
+
+EDUCATION
+PhD, Electrical Engineering, Westbrook University, 2023
+"""
+
+
+UPDATE_STATE = server.update_state
 
 
 class FirstRun(unittest.TestCase):
@@ -60,6 +84,346 @@ class FirstRun(unittest.TestCase):
                 browser.close()
         self.assertEqual(errors, [])
         return found
+
+    def health_check(self):
+        """The real health check, which support.py quiets for the other tests."""
+        patcher = mock.patch.object(doctor, "workspace_todos", support.WORKSPACE_TODOS)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_to_do_starts_with_your_resume_and_picks_it_there(self):
+        # #634: four files' names and a heading on another page came first, where one step fills most of setup.
+        self.health_check()
+
+        def look(page, base):
+            page.goto(f"{base}/")
+            page.wait_for_selector("#orders .group-items li")
+            first = page.inner_text("#orders .group-items li")
+            gold = page.locator("#view-todo .btn.primary:visible").all_inner_texts()
+            with page.expect_file_chooser() as chooser:
+                page.click("#orders button:has-text('Pick a resume…')")
+            page.evaluate("() => refresh()")  # The list is drawn again under an open file picker, once a minute.
+            page.wait_for_timeout(300)
+            chooser.value.set_files(files=[{"name": "cv.txt", "mimeType": "text/plain", "buffer": CV.encode()}])
+            page.wait_for_selector(".profile-import-read")
+            page.wait_for_timeout(500)
+            return first, gold, page.evaluate("() => [location.hash, document.activeElement.textContent]"), page.is_visible(".profile-import-read")
+
+        first, gold, at, shown = self.browse(look)
+        self.assertIn("Start with your resume", first)
+        self.assertIn("fills in your contact details, work history and master resume", first)
+        self.assertEqual(gold, ["Pick a resume…"])
+        self.assertEqual(at, ["#profile", "What Pyrite read from cv.txt"])
+        self.assertTrue(shown)
+
+    def test_profile_leads_with_one_gold_button(self):
+        self.health_check()
+
+        def look(page, base):
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-import")
+            gold = lambda: page.locator("#profile-view .btn.primary:visible").all_inner_texts()
+            order = "() => [...document.querySelectorAll('#profile-view section.panel')].map((s) => s.className.replace('panel ', ''))"
+            before, sections, words = gold(), page.evaluate(order), page.inner_text("#profile-view")
+            with page.expect_file_chooser():
+                page.click(".profile-needs button:has-text('Pick a resume…')")
+            self.import_resume(page, base, CV)
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-imported")
+            return before, sections, words, gold(), page.evaluate(order)
+
+        before, sections, words, after, then = self.browse(look)
+        self.assertEqual(before, ["Pick a resume…"])
+        self.assertEqual(sections[:3], ["profile-import", "profile-setup", "profile-needs"])
+        self.assertEqual(words.count("with no AI"), 1)
+        self.assertEqual(after, ["Draft fact lines from this resume"])
+        self.assertEqual(then[:3], ["profile-imported", "profile-setup", "profile-needs"])
+
+    def test_empty_prospects_and_pipeline_say_what_fills_them(self):
+        def look(page, base):
+            shown = {}
+            for tab, box in (("radar", "#view-radar"), ("pipeline", "#board")):
+                page.goto(f"{base}/#{tab}")
+                page.wait_for_function("() => state && state.jobs")
+                page.wait_for_selector(f"{box} .empty-state")
+                shown[tab] = page.inner_text(box)
+            page.goto(f"{base}/#radar")
+            page.click("#radar button:has-text('Add one')")
+            adding = page.is_visible("#add-dialog[open]")
+            page.keyboard.press("Escape")
+            page.click("#radar button:has-text('Choose companies')")
+            page.wait_for_function("() => location.hash === '#profile/companies'")
+            page.goto(f"{base}/#pipeline")
+            page.click("#board button:has-text('Prospects')")
+            page.wait_for_function("() => location.hash === '#radar'")
+            # Postings there are, with none left to look at or a filter hiding them, are other things to say.
+            said = page.evaluate("""() => {
+                const draw = (jobs, find) => { state.jobs = jobs; $("radar-search").value = find; renderRadar(); return $("radar").innerText; };
+                const job = { id: 1, status: "passed", company: "Acme", title: "Engineer", promoted: [], rank: 1, score: 1 };
+                return [draw([job], ""), draw([{ ...job, status: "new" }], "zebra")];
+            }""")
+            return shown, adding, said
+
+        shown, adding, (none_left, filtered) = self.browse(look)
+        self.assertIn("No postings yet.", shown["radar"])
+        self.assertNotIn("No prospects match", shown["radar"])
+        self.assertNotIn("Priority", shown["radar"])  # Nothing to sort or explain yet.
+        self.assertTrue(adding)
+        self.assertIn("Nothing here yet.", shown["pipeline"])
+        self.assertIn("No postings left to look at.", none_left)
+        self.assertIn("No prospects match.", filtered)
+
+    FILE_ONLY = re.compile(r"\bin (?:a|the) (?:text editor|terminal|file)\b|\btext editor\b")
+
+    def test_everything_that_needs_you_opens_its_section_or_says_its_only_in_a_file(self):
+        # #538: a to-do with no button, or one that opens a section named for something else, is a dead end.
+        self.health_check()
+        example = store.EXAMPLE_ROOT / "profile"
+
+        def left():
+            return [n for n in profile.view()["needs"] if "need no code" not in n["title"]]
+
+        def check():
+            for need in left():
+                with self.subTest(title=need["title"]):
+                    target = need["step"] or (need.get("tab") or "").removeprefix("profile/")
+                    if target:
+                        self.assertIn(target, profile.STEP_IDS)
+                    else:
+                        self.assertRegex(need["detail"], self.FILE_ONLY)
+
+        check()
+        found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x"})
+        check()
+        titles = {need["title"]: need for need in left()}
+        self.assertEqual(titles["Your run notes are still empty."]["tab"], "profile/roles")
+        letter = next(need for title, need in titles.items() if "cover letter" in title)
+        label = next(step["label"] for step in profile.STEPS if step["id"] == letter["step"])
+        self.assertIn("letter", label)
+        self.assertIn(f"Write it in {label}.", letter["detail"])
+        # What only a file holds, all at once.
+        for name in ("workday-paste.md", "seed.toml"):
+            shutil.copy(example / name, self.root / "profile" / name)
+        config = tomledit.set_value(profile.read("config"), "dashboard", "allowed_hosts",
+                                    ["workstation", "workstation.example-tailnet.ts.net"])
+        (self.root / "profile" / "search.toml").write_text(config, encoding="utf-8")
+        check()
+        said = " ".join(need["title"] for need in left())
+        for what in ("Workday answers", "before Pyrite", "allowed_hosts"):
+            self.assertIn(what, said)
+        (self.root / "profile" / "seed.toml").write_text("not toml [", encoding="utf-8")
+        (self.root / "profile" / "search.toml").write_text(config.replace("allowed_hosts = [", "allowed_hosts = 'x' # ["), encoding="utf-8")
+        check()
+        (self.root / "profile" / "seed.toml").write_text('[[application]]\ncompany = "Acme"\ntitle = "x"\nfolder = "applications/gone"\n', encoding="utf-8")
+        check()
+        self.assertIn("applications/gone", " ".join(need["title"] for need in left()))
+
+    def test_the_run_notes_item_has_a_button(self):
+        self.health_check()
+        for rel in ("facts.md", "resume.md", "cover-letter.md"):
+            path = self.root / "profile" / rel
+            path.write_text(path.read_text(encoding="utf-8") + "\n- Something of mine.\n", encoding="utf-8")
+
+        def look(page, base):
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-need")
+            page.click(".profile-need:has-text('run notes') button:has-text('Open Roles you want')")
+            page.wait_for_function("() => location.hash === '#profile/roles'")
+
+        self.browse(look)
+
+    UNTOUCHED = {"import_facts", "interview", "offlimits", "skills", "blocked", "gaps", "coverage", "generic", "ai_usage"}
+
+    def test_nothing_optional_is_set_until_its_been_used(self):
+        # #537: green means done, so an untouched section that says "set" is one people skip.
+        status = {step["id"]: step["status"] for step in profile.view()["steps"]}
+        self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, set())
+        self.facts("## Achievements\n", "## Achievements\n- Cut nightly batch time from 6 hours to 2 hours.\n")
+        status = {step["id"]: step["status"] for step in profile.view()["steps"]}
+        self.assertEqual({step for step in self.UNTOUCHED if status[step] == "set"}, {"import_facts", "interview"})
+
+    def test_a_board_checked_by_hand_is_named_not_counted(self):
+        def said(boards, watch=None):
+            cfg = {"manual_check": [{"name": name, "url": "https://example.com"} for name in boards], "watch": watch or {}}
+            return profile._companies_said(cfg)
+        self.assertEqual(said(["LinkedIn"]), "None watched yet, LinkedIn (check by hand)")
+        self.assertEqual(said([]), "None watched yet")
+        self.assertEqual(said(["LinkedIn", "Indeed", "Acme"], {"greenhouse": {"a": "A", "b": "B"}}), "2 watched, 3 to check by hand")
+
+    def test_to_do_and_profile_count_the_same(self):
+        # #537: To do said 3 and Profile 4, and with an imported resume's offer standing To do had one of its own.
+        self.health_check()
+
+        def both():
+            needs = [n for n in profile.view()["needs"] if n["severity"] != "info"]
+            orders = server._setup_orders(store.load_config())
+            self.assertEqual([o["text"] for o in orders], [n["title"] for n in needs])
+            return [o["text"] for o in orders]
+
+        self.assertEqual(both()[0], "Start with your resume")
+        missing = [{"severity": "bad", "what": "Nothing here builds documents.", "fix": "Install one.", "step": "tools"}]
+        with mock.patch.object(doctor, "program_todos", return_value=missing):
+            self.assertEqual(both()[0], "Nothing here builds documents.")
+        found = server._import_resume({"name": "cv.txt", "data": base64.b64encode(CV.encode()).decode(), "based_on": profile.versions()})
+        server._save_profile({"changes": found["changes"], "based_on": profile.versions(), "step": "masters", "reason": "x",
+                              "imported": {"file": "cv.txt", "text": "x"}})
+        texts = both()
+        self.assertEqual(texts[0], "cv.txt is saved. Next, draft fact lines from it")
+        self.assertFalse([text for text in texts if "no achievements yet" in text], texts)  # The same step, said once.
+        server._resume_offer({"answer": "not_now"})
+        self.assertTrue([text for text in both() if "no achievements yet" in text])
+
+    def test_until_setup_is_done_the_required_sections_come_first_and_the_rest_fold(self):
+        self.health_check()
+        config = tomledit.set_value(profile.read("config"), "work_search", "claiming", False)  # As `pyrite init` leaves it.
+        profile.write({"config": config}, profile.versions(), "test")
+
+        def look(page, base):
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-optional")
+            shown = page.locator(".profile-card:visible b").all_inner_texts()
+            needs = page.inner_text(".profile-needs h2")
+            badge = page.inner_text("#count-todo")
+            page.click(".profile-optional > summary")
+            folded = page.locator(".profile-optional .profile-card").all_inner_texts()
+            page.click(".profile-optional button:has-text('Turn on Work search')")
+            page.wait_for_function("() => location.hash === '#settings/work_search'")
+            page.evaluate("() => { profileData.guide.active = false; showTab('profile'); }")
+            workspace.finish_setup()
+            page.reload()
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-card")
+            return shown, needs, badge, folded, page.locator(".profile-optional").count(), page.locator(".profile-card:visible").count()
+
+        shown, needs, badge, folded, later, cards = self.browse(look)
+        required = [step["label"] for step in profile.STEPS if step["required"]]
+        self.assertEqual(shown, required)
+        self.assertEqual((needs.split("·")[1].strip(), badge), ("3", "3"))
+        self.assertEqual(len(folded), len(profile.STEPS) - len(required))
+        self.assertFalse([card for card in folded if "\nset" in card and not card.startswith(("Tools check", "Schedule"))], folded)
+        self.assertTrue([card for card in folded if card.startswith("Import facts") and "optional" in card.lower()])
+        self.assertEqual((later, cards), (0, len(profile.STEPS)))
+
+    def test_setup_moves_on_to_the_next_section_a_draft_needs(self):
+        self.health_check()
+
+        def look(page, base):
+            seen = []
+            page.goto(f"{base}/#profile/basics")
+            for _ in range(8):
+                page.wait_for_selector(".profile-foot .btn.primary")
+                page.wait_for_load_state("networkidle")
+                page.wait_for_timeout(300)
+                at = page.evaluate("location.hash.split('/')[1] || ''")
+                if not at or at in seen:
+                    break
+                seen.append(at)
+                page.click(".profile-foot button:has-text('Continue')")
+                page.wait_for_function("(was) => !location.hash.endsWith(was)", arg=at)
+            page.goto(f"{base}/#profile/skills")
+            page.click(".profile-foot button:has-text('Skip for now')")
+            page.wait_for_function("() => !location.hash.endsWith('skills')")
+            return seen, page.evaluate("location.hash")
+
+        seen, after_optional = self.browse(look)
+        # Where you'll work is set from the start, so it isn't on the way.
+        self.assertEqual(seen, ["basics", "history", "achievements", "masters", "roles", "companies"])
+        self.assertEqual(after_optional, "#profile/masters")
+
+    def test_with_no_workspace_yet_nothing_asks_github(self):
+        # #587: the form asks whether Pyrite may ask GitHub, so nothing does until it's answered. Making the workspace
+        # restarts the dashboard, whose settings then hold the answer.
+        asked = []
+
+        def look(page, base):
+            page.goto(f"{base}/")
+            page.wait_for_selector("#setup-dialog[open]")
+            page.wait_for_load_state("networkidle")
+            page.evaluate("() => checkUpdate()")
+            return page.is_visible("#update-open"), page.evaluate("() => helpUpdates().textContent")
+
+        with mock.patch.object(server, "update_state", UPDATE_STATE), mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(store, "NEEDS_SETUP", True), \
+                mock.patch.object(update, "moved", return_value=None), \
+                mock.patch.object(update, "check", side_effect=lambda *a, **k: asked.append(k) or {"available": True, "behind": 3, "why_not": "x"}):
+            offered, said = self.browse(look)
+        self.assertEqual((asked, offered), ([], False))
+        self.assertEqual(said, "The demo doesn't ask GitHub for a newer Pyrite.")
+
+    def import_resume(self, page, base, text, name="cv.txt"):
+        """Pick a resume on Profile, as with Pick a resume…, and wait for what it read."""
+        page.goto(f"{base}/#profile")
+        page.wait_for_selector(".profile-import button")
+        page.evaluate("() => { window.saidAll = []; new MutationObserver(() => { const t = $('said').textContent; "
+                      "if (t) saidAll.push(t); }).observe($('said'), { childList: true, characterData: true, subtree: true }); }")
+        page.set_input_files(".profile-import input[type=file]", files=[{"name": name, "mimeType": "text/plain", "buffer": text.encode()}])
+        page.wait_for_selector(".profile-import-read")
+
+    def test_an_import_asks_which_name_and_the_pick_is_what_is_saved(self):
+        # #610: a resume headed with a middle initial was saved without a word, and then no draft could pass.
+        def look(page, base):
+            self.import_resume(page, base, CV)
+            asked = page.inner_text(".profile-import fieldset")
+            picked = page.locator(".profile-import fieldset input:checked").evaluate("(el) => el.parentElement.textContent")
+            before = page.inner_text(".profile-import")
+            page.get_by_role("radio", name="Jordan Lee").check()
+            files = page.inner_text(".profile-import .profile-changes summary")
+            heading = page.inner_text(".profile-import-read h3")
+            focused = page.evaluate("() => document.activeElement.type")
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-imported")
+            return asked, picked, before, files, heading, focused
+
+        asked, picked, before, files, heading, focused = self.browse(look)
+        self.assertIn("Which name goes on your documents?", asked)
+        self.assertIn("Jordan A. Lee", picked)
+        self.assertIn("search.toml", before)
+        self.assertNotIn("search.toml", files)  # Keeping yours changes only the resume's line.
+        self.assertEqual((heading, focused), ("Jordan Lee", "radio"))
+        self.assertEqual(profile.read("resume").splitlines()[0], "# Jordan Lee")
+        self.assertFalse([t for t in support.WORKSPACE_TODOS(self.root, store.load_config()) if t.get("severity") == "bad"])
+
+    def test_a_long_file_name_wraps_on_a_phone(self):
+        # The name is one word to the browser, in the preview, the saved card and Needs you.
+        def look(page, base):
+            page.set_viewport_size({"width": 390, "height": 844})
+            wide = "() => document.documentElement.scrollWidth"
+            self.import_resume(page, base, CV, name="resume_" * 20 + ".txt")
+            preview = page.evaluate(wide)
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-imported")
+            page.wait_for_selector(".profile-need:has-text('resume_')")
+            return preview, page.evaluate(wide)
+
+        self.assertEqual(self.browse(look), (390, 390))
+
+    def test_an_import_says_one_line_puts_you_on_the_preview_and_leaves_no_stray_separator(self):
+        # #590, #594.
+        def look(page, base):
+            self.import_resume(page, base, CV)
+            page.wait_for_timeout(400)
+            said = page.evaluate("() => saidAll")
+            live = page.evaluate("() => Boolean(document.querySelector('.profile-import-read').closest('[aria-live], [role=status], [role=alert]'))")
+            focused = page.evaluate("() => [document.activeElement.tagName, document.activeElement.textContent]")
+            read = page.inner_text(".profile-import-read")
+            page.click(".profile-import button:has-text('Not now')")
+            back = page.evaluate("() => document.activeElement.textContent")
+            self.import_resume(page, base, CV)
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-imported")
+            page.goto(f"{base}/#profile/masters")
+            page.wait_for_selector(".profile-block")
+            return said, live, focused, read, back, page.inner_text(".profile-form")
+
+        said, live, focused, read, back, form = self.browse(look)
+        self.assertEqual(said, ["Read cv.txt: 2 jobs, 3 bullets. Review it below."])
+        self.assertFalse(live)
+        self.assertEqual(focused, ["H3", "What Pyrite read from cv.txt"])
+        self.assertEqual(back, "Pick a resume…")
+        for shown in (read, form):
+            self.assertIn("Postdoctoral Researcher, Robot Perception Lab | 2023 – Present", shown)
+            self.assertNotRegex(shown, r"\|\s*\|")
 
     def test_an_empty_to_do_says_what_happens_next(self):
         def look(page, base):

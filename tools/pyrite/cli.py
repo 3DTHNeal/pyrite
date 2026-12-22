@@ -1422,9 +1422,14 @@ def cmd_import_resume(args):
     except resumeimport.Refused as err:
         sys.exit(str(err))
     told = [f"Check: {note}" for note in found.notes]
-    if found.problems:
-        told.append(f"It still has {doctor._and(found.problems)}, which the assay needs. "
-                    f"Add {'them' if len(found.problems) > 1 else 'it'} before drafting from it.")
+    other = "" if store.IS_EXAMPLE else doctor.other_name(found.text, name)
+    problems = [problem for problem in found.problems if not other or problem != f"no '# {name}' line"]
+    if other:
+        told.append(f"It opens with {other}, and your name in Pyrite is {name}. No draft passes until they match, letter "
+                    "for letter: change its first line, or [candidate] name in profile/search.toml.")
+    if problems:
+        told.append(f"It still has {doctor._and(problems)}, which the assay needs. "
+                    f"Add {'them' if len(problems) > 1 else 'it'} before drafting from it.")
     told.append("Every claim in it must also be in profile/facts.md, or the assay blocks drafts that use it.")
     if not args.save:
         print(found.text, end="")

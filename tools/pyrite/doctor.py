@@ -167,6 +167,10 @@ def still_blank(root: Path) -> list[str]:
     return blank
 
 
+# The finding that there are no achievements yet, for what stands in for it: an imported resume's own next step.
+NO_FACTS = "no-facts"
+
+
 def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """What a fact bank that's been started still lacks before a draft can be written from it, as a to-do, or None.
     A contact line or one employer makes facts.md no longer blank, but with no achievements Claude has nothing to
@@ -181,7 +185,7 @@ def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     if not any(item.level == 0 for section in doc.sections() if section.kind == "facts" for item in doc.items(section)):
         return {"what": "profile/facts.md has no achievements yet, so Claude has nothing to write a resume from.",
                 "fix": "Add what you did and what came of it, one fact to a line, under Achievements on the Profile tab or "
-                       "in the file. Drafts may only claim what's there.", "step": "achievements",
+                       "in the file. Drafts may only claim what's there.", "step": "achievements", "id": NO_FACTS,
                 "title": "You have no achievements yet, so Claude has nothing to write a resume from.",
                 "detail": "Add what you did and what came of it in Achievements, one to a line. Drafts may only claim what's there."}
     heading = str(cfg.get("guard", {}).get("heading_source", "") or "")
@@ -194,10 +198,10 @@ def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
                 "detail": "Start from the resume you have in Master resume, or write your own there."}
     if heading and heading in waiting and heading in BLANK_FILES:
         return {"what": f"{heading} is still blank, so every draft's employers, titles and dates would be blocked.",
-                "fix": "Fill in Master resume on the Profile tab, or have `pyrite import-resume <file>` draft it from the "
+                "fix": "Fill in Master resume and letter on the Profile tab, or have `pyrite import-resume <file>` draft it from the "
                        ".docx, PDF or .txt one you have.", "step": "masters",
                 "title": "Your master resume is empty, so every draft's employers, titles and dates would be blocked.",
-                "detail": "Start from the resume you have in Master resume, or fill it in there."}
+                "detail": "Start from the resume you have in Master resume and letter, or fill it in there."}
     return None
 
 
@@ -254,19 +258,25 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         # The section that starts the first of them, or with only the optional run notes, the tab that writes them.
         step = next((BLANK_FILES[rel] for rel in blank if BLANK_FILES[rel]), None)
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in blank]
-        todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.",
-                      "title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
-                      "detail": "Claude writes from them, and the assay checks every draft against them. Setup fills them in "
-                                "a section at a time" + (", and Start from the resume you have reads the one you have into "
-                                                          "Name and contact, Work history and Master resume." if
-                                                          "profile/resume.md" in blank else "."),
-                      "fix": _blank_fix(blank),
-                      **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]}),
-                      **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
+        shown = {"title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
+                 "detail": "Optional. Roles you want fills in a line of them." if not step else
+                           "Claude writes from them, and the assay checks every draft against them."
+                           + (" Or start with the resume you have, in Master resume and letter." if "profile/resume.md" in blank else ""),
+                 **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]})}
+        if {"profile/facts.md", "profile/resume.md"} <= set(blank):
+            # Nothing of yours yet, so the one step that fills most of setup is what to do, rather than four files' names
+            # (#634). `action` has the page offer the file picker itself.
+            shown = {"title": "Start with your resume", "step": "masters", "action": "pick-resume",
+                     "detail": "Pick a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, and fills in "
+                               "your contact details, work history and master resume."}
+        todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.", "fix": _blank_fix(blank), **shown})
     for rel, fix in OPTIONAL_FILES.items():
         mine = _text(root / rel)
         if mine is not None and mine == _text(EXAMPLE_ROOT / rel):
-            todos.append({"what": f"{rel} is still the fictional example's.", "fix": fix})
+            todos.append({"what": f"{rel} is still the fictional example's.", "fix": fix,
+                          "title": "Your Workday answers are still the fictional example's.",
+                          "detail": f"They're only in the file {rel}. Type your own in a text editor, or delete it if you "
+                                    "don't fill in Workday forms from Pyrite."})
     unwritten = not_written_yet(root, cfg)
     # A blank master resume is named with the blank files above, so only the fact bank's own gap is added here.
     if unwritten and unwritten["step"] == "achievements":
@@ -317,13 +327,19 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         # A single string would match any piece of it, so the dashboard answers to none of these until it's a list.
         todos.append({"what": "allowed_hosts under [dashboard] in profile/search.toml isn't a list of names, so the dashboard "
                               "ignores it and answers only on this computer.",
-                      "fix": "Write it as a list, such as allowed_hosts = ['workstation'], or remove it."})
+                      "fix": "Write it as a list, such as allowed_hosts = ['workstation'], or remove it.",
+                      "title": "allowed_hosts isn't a list of names, so the dashboard answers only on this computer.",
+                      "detail": "It's changed only in the file, profile/search.toml, on purpose. Write it as a list there, "
+                                "such as allowed_hosts = ['workstation'], or remove it."})
         named = []
     hosts = set(named)
     leftover = sorted(hosts & set(example.get("dashboard", {}).get("allowed_hosts", [])))
     if leftover:
         todos.append({"what": f"allowed_hosts under [dashboard] still lists the example's {', '.join(leftover)}.",
-                      "fix": "Remove them. The dashboard has no login, so it should answer only to names you use."})
+                      "fix": "Remove them. The dashboard has no login, so it should answer only to names you use.",
+                      "title": f"allowed_hosts still lists the example's {', '.join(leftover)}.",
+                      "detail": "It's changed only in the file, profile/search.toml, on purpose: the dashboard has no login, so "
+                                "it should answer only to names you use. Remove them there."})
     left = example_settings_left(cfg, example)
     if left:
         todos.append({"what": f"profile/search.toml still has the example's {left}.",
@@ -508,7 +524,7 @@ def _backspace_todos(root: Path) -> list[dict[str, Any]]:
     return [{"what": f"{_and(where)} in profile/search.toml {'has' if len(where) == 1 else 'have'} \\b in double quotes, "
                      "which TOML reads as a backspace. Pyrite reads it as the \\b you wrote, which in a pattern is a word boundary.",
              "fix": "Nothing needs to change. To make it plain to anything else that reads the file, write \\\\b inside "
-                    "the double quotes, as in \"n't\\\\b\".", "severity": "info",
+                    "the double quotes, as in \"n't\\\\b\", in a text editor.", "severity": "info",
              **({"step": "offlimits"} if where[0].startswith("[guard]") else {})}]
 
 
@@ -531,6 +547,13 @@ def master_problems(text: str, kind: str, name: str = "", contact: str | None = 
         if not any(row.startswith("### ") for row in lines):
             problems.append("no '### Employer | dates' heading")
     return problems
+
+
+def other_name(text: str, name: str) -> str:
+    """The name a resume or letter opens with, when it isn't `name`, letter for letter, or "". Every draft must open
+    with [candidate] name, so one of the two has to change before a draft can pass (#610)."""
+    first = next((row[2:].strip() for row in text.splitlines() if row.startswith("# ")), "")
+    return first if name and first != name else ""
 
 
 def unwritten(text: str) -> bool:
@@ -562,27 +585,41 @@ def _master_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
         if text is None or text == _text(EXAMPLE_ROOT / rel) or rel in same:
             continue  # Missing, still the example's or still blank, and each is named already.
         problems = master_problems(text, kind, name, contact)
+        called = "resume" if kind == "resume" else "cover letter"
+        other = other_name(text, name) if f"no '# {name}' line" in problems else ""
+        if other:
+            # Named apart from the rest, since Name and contact mends it whichever of the two names is right (#610).
+            problems.remove(f"no '# {name}' line")
+            todos.append({"what": f"{rel} opens with \"{other}\", and [candidate] name in profile/search.toml is \"{name}\", "
+                                  f"so no {kind} drafted from it can pass the assay.",
+                          "fix": "Make the two the same, letter for letter: the one you want at the top of your documents.",
+                          "step": "basics", "severity": "bad",
+                          "title": f"Your master {called} opens with “{other}”, but your name here is “{name}”, so no {kind} "
+                                   "drafted from it can pass the assay.",
+                          "detail": "Put the one you want in Name and contact. Saving it writes it in both."})
         if problems:
             todos.append({"what": f"{rel} has {_and(problems)}, so no {kind} drafted from it can pass the assay.",
-                          "fix": f"Every {kind} is checked against it. {FORMAT_DOCS}", "step": "masters", "severity": "bad",
-                          "title": f"Your master {'resume' if kind == 'resume' else 'cover letter'} has {_and(problems)}, so "
+                          "fix": f"Every {kind} is checked against it. {FORMAT_DOCS}", "severity": "bad",
+                          # The section that writes what's missing, where one section does.
+                          "step": "basics" if all("'# " in p or "'@ '" in p for p in problems) else "masters",
+                          "title": f"Your master {called} has {_and(problems)}, so "
                                    f"no {kind} drafted from it can pass the assay.",
                           "detail": "Name and contact writes the name and contact line, and Work history the employer "
                                     f"headings. {FORMAT_DOCS}"})
         elif kind == "resume" and unwritten(text):
             todos.append({"what": f"{rel} has its headings and nothing under them, so every draft starts from an empty resume.",
-                          "fix": "Write the summary and each role's bullets under Master resume on the Profile tab, or have "
+                          "fix": "Write the summary and each role's bullets under Master resume and letter on the Profile tab, or have "
                                  "`pyrite import-resume <file>` draft it from the .docx, PDF or .txt one you have.",
                           "step": "masters",
                           "title": "Your master resume has its headings and nothing under them, so every draft starts empty.",
-                          "detail": "Write the summary and each role's bullets in Master resume, or start from the resume you have there."})
+                          "detail": "Write the summary and each role's bullets in Master resume and letter, or start from the resume you have there."})
         elif kind == "letter" and unwritten(text) and letters_wanted(cfg):
             todos.append({"what": f"{rel} has no letter after the contact line, so every cover letter starts from nothing.",
-                          "fix": "Write it under Master resume on the Profile tab. With cover_letters = false under [run] "
+                          "fix": "Write it under Master resume and letter on the Profile tab. With cover_letters = false under [run] "
                                  "in profile/search.toml, no letter is written and this isn't needed.",
                           "step": "masters",
                           "title": "Your master cover letter has nothing after the contact line, so every letter starts from nothing.",
-                          "detail": "Write it in Master resume. If you don't want cover letters, turn them off under "
+                          "detail": "Write it in Master resume and letter. If you don't want cover letters, turn them off under "
                                     "Settings › Daily run, and this isn't needed."})
     return todos
 
@@ -640,14 +677,17 @@ def _seed_todos(root: Path) -> list[dict[str, Any]]:
         return []
     if seed_still_example(root):
         return [{"what": "profile/seed.toml is still the fictional example's.",
-                 "fix": "List the applications you made before Pyrite there, or delete it. `pyrite seed` imports it."}]
+                 "fix": "List the applications you made before Pyrite there, or delete it. `pyrite seed` imports it.",
+                 "title": "The applications you made before Pyrite are still the fictional example's.",
+                 "detail": "They're only in the file profile/seed.toml. List yours there in a text editor, or delete it."}]
     try:
         with path.open("rb") as handle:
             seeds = tomllib.load(handle).get("application", [])
     except (OSError, tomllib.TOMLDecodeError) as err:
-        return [{"what": "profile/seed.toml can't be read.", "fix": str(err)}]
+        return [{"what": "profile/seed.toml can't be read.", "fix": str(err), "detail": f"{err}. Fix it in a text editor."}]
     return [{"what": f"profile/seed.toml names the folder {seed['folder']}, which isn't in your workspace.",
-             "fix": "Fix its path, or remove `folder` from that entry. `pyrite seed` skips it until then."}
+             "fix": "Fix its path, or remove `folder` from that entry. `pyrite seed` skips it until then.",
+             "detail": "Fix its path in a text editor, or remove `folder` from that entry. `pyrite seed` skips it until then."}
             for seed in seeds if seed.get("folder") and not (root / seed["folder"]).is_dir()]
 
 
