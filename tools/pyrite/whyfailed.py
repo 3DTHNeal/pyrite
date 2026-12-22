@@ -33,6 +33,7 @@ RATE = re.compile(r"\b429\b|rate_limit_error", re.I)
 # When Claude Code says a plan's limit lifts: "resets 3pm (America/Chicago)", "will reset at 3pm", or seconds after a bar.
 RESETS = re.compile(r"\bresets?\s+(?:at\s+)?((?:[A-Z][a-z]{2,8}\.?\s+)?(?:\d{1,2},?\s+)?(?:at\s+)?\d{1,2}(?::\d\d)?\s*[ap]m\b(?:\s*\([\w/+-]+\))?)")
 RESETS_STAMP = re.compile(r"limit reached\|(\d{10})\b", re.I)
+NO_USE = "Claude answered, but not with what was asked for. Run it again."
 AGAIN = "Run it again later, or leave it: the next run picks up what's waiting."
 
 
@@ -74,6 +75,16 @@ def _said(name: str, message: str) -> tuple[str, str]:
         "slow": ("Claude took too long to answer", AGAIN),
         "offline": ("Claude couldn't be reached", "Check your internet connection, then run it again."),
     }.get(name, ("Claude stopped with an error", "Run it again later. If it fails the same way, the details have what Claude said."))
+
+
+# The half of a step that's about the next daily run, which picks up nothing a run on one job left.
+NEXT_RUN = ", or leave it: the next run picks up what's waiting"
+
+
+def one_call(message: str) -> str:
+    """A failed call's cause and the step that fits it, for one that was no daily run's or batch's (#618)."""
+    why, following = _said(cause(message), message)
+    return f"{why}. {'Run it again later.' if cause(message) == 'other' else following.replace(NEXT_RUN, '')}"
 
 
 def outcome(message: str, at: datetime, worked: bool = False, name: str = "The run") -> dict[str, Any]:

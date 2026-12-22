@@ -88,7 +88,7 @@ def model_problem(name: str, conn=None) -> str | None:
     message, result = _read_result(out.stdout or out.stderr or "")
     failed = bool(out.returncode or result.get("is_error"))
     if conn is not None:
-        record(conn, None, "model", result, time.monotonic() - began, ok=not failed)
+        record(conn, None, "model", result, time.monotonic() - began, ok=not failed, said=message)
     if failed and NO_SUCH_MODEL.search(f"{message}\n{out.stderr or ''}"):
         return f"Claude Code doesn't know a model called “{name}”, or your plan can't use it."
     return None
@@ -604,16 +604,18 @@ def cut_short(output: str | bytes | None) -> dict[str, Any]:
     return {"usage": {key: sum(_count(each.get(key)) or 0 for each in used.values()) for key in (*INPUT_KEYS, "output_tokens")}}
 
 
-def record(conn, job_id: int | None, kind: str, result: dict[str, Any], seconds: float, ok: bool) -> int:
-    """Keep what one run used, and return its row. Committed straight away, so a run that fails and rolls back is still counted."""
+def record(conn, job_id: int | None, kind: str, result: dict[str, Any], seconds: float, ok: bool, said: str = "") -> int:
+    """Keep what one run used, and return its row. `said` is what Claude Code said of one that failed, kept only as its
+    cause and the step that fits it, since it can quote a posting. Committed straight away, so a run that fails and rolls back is still counted."""
     raw_usage = result.get("usage")
     usage = raw_usage if isinstance(raw_usage, dict) else {}
     tokens_in = [count for count in (_count(usage.get(key)) for key in INPUT_KEYS) if count is not None]
     row = conn.execute(
-        """INSERT INTO claude_runs (job_id, ts, kind, ok, seconds, turns, input_tokens, output_tokens, cost_usd)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO claude_runs (job_id, ts, kind, ok, seconds, turns, input_tokens, output_tokens, cost_usd, why)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (job_id, now(), kind, int(ok), round(seconds, 1), _count(result.get("num_turns")),
-         sum(tokens_in) if tokens_in else None, _count(usage.get("output_tokens")), _count(result.get("total_cost_usd"))),
+         sum(tokens_in) if tokens_in else None, _count(usage.get("output_tokens")), _count(result.get("total_cost_usd")),
+         whyfailed.one_call(said) if said and not ok else None),
     ).lastrowid
     conn.commit()
     return row
@@ -634,7 +636,7 @@ def mark_failed(conn, answer: str) -> None:
     """
     run_id = getattr(answer, "run_id", None)
     if run_id is not None:
-        conn.execute("UPDATE claude_runs SET ok = 0 WHERE id = ?", (run_id,))
+        conn.execute("UPDATE claude_runs SET ok = 0, why = ? WHERE id = ?", (whyfailed.NO_USE, run_id))
         conn.commit()
 
 
@@ -691,15 +693,17 @@ def ask(conn, job_id: int | None, kind: str, cmd: list[str], text: str, cwd: Pat
     try:
         out = run_process(cmd, input=text, cwd=cwd, timeout=seconds, env=env)
     except subprocess.TimeoutExpired as err:
-        record(conn, job_id, kind, cut_short(err.stdout), time.monotonic() - began, ok=False)
-        raise ClaudeFailed(f"Claude hadn't finished after {limit_minutes} minutes.") from err
+        slow = f"Claude hadn't finished after {limit_minutes} minutes."
+        record(conn, job_id, kind, cut_short(err.stdout), time.monotonic() - began, ok=False, said=slow)
+        raise ClaudeFailed(slow) from err
     except OSError as err:
         raise ClaudeFailed(f"Couldn't run Claude Code: {err}") from err
     message, result = _read_result(out.stdout or out.stderr or "")
     failed = bool(out.returncode or result.get("is_error"))
-    run_id = record(conn, job_id, kind, result, time.monotonic() - began, ok=not failed)
+    said = failure(cmd, message or (out.stderr or "").strip(), out.returncode) if failed else ""
+    run_id = record(conn, job_id, kind, result, time.monotonic() - began, ok=not failed, said=said)
     if failed:
-        raise ClaudeFailed(failure(cmd, message or (out.stderr or "").strip(), out.returncode))
+        raise ClaudeFailed(said)
     answer = Answer(message)
     answer.run_id = run_id
     answer.init = startup(out.stdout or "")

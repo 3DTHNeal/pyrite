@@ -144,7 +144,7 @@ Your limits on Claude calls (`calllimit.py`, [Your limits on Claude calls](sched
 
 ## Usage and cost
 
-`claude_code.record()` writes every run Pyrite starts to the `claude_runs` table: job, kind, whether it worked, seconds, turns, input tokens (cache reads and writes included), output tokens and Claude Code's cost estimate. Each row is committed at once, so a run that fails and rolls back is still counted. A run killed for time has no cost, since Claude Code reports one only at the end, and its tokens are counted (`cut_short()`) only for a `stream-json` run such as web research or mail: a judging or writing run prints nothing until it ends. `usage()` sums the last 7 days and all time, by kind, and counts the runs with no cost, which the dashboard marks with a **+**.
+`claude_code.record()` writes every run Pyrite starts to the `claude_runs` table: job, kind, whether it worked, seconds, turns, input tokens (cache reads and writes included), output tokens and Claude Code's cost estimate, and for one that failed, its cause and the step that fits it (`whyfailed.one_call()`), never what Claude Code said, which can quote a posting. Each row is committed at once, so a run that fails and rolls back is still counted. A run killed for time has no cost, since Claude Code reports one only at the end, and its tokens are counted (`cut_short()`) only for a `stream-json` run such as web research or mail: a judging or writing run prints nothing until it ends. `usage()` sums the last 7 days and all time, by kind, and counts the runs with no cost, which the dashboard marks with a **+**.
 
 ## A worked example
 

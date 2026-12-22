@@ -2810,15 +2810,15 @@ function healthCheck(id) {
 
 // Pyrite's own health, in the status pop-up: a line for each check that warns or fails. A failure counts as a problem
 // on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice, nor
-// are the calls to Claude that failed it (#600).
+// are the calls to Claude that failed it (#600). Calls that failed since, or for one job, are another's to say (#618).
 function renderHealth() {
-  const saidAbove = Object.keys(RUNS).some((kind) => {
+  const saidAbove = (check) => Object.keys(RUNS).some((kind) => {
     const task = (state.tasks || {})[kind];
-    return task && task.state === "failed" && claudeFailed(task);
+    return task && task.state === "failed" && claudeFailed(task) && task.id === check.task;
   });
   const checks = ((state.health && state.health.checks) || []).filter((check) =>
     ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed")
-    && !(check.id === "claude" && saidAbove));
+    && !(check.id === "claude" && saidAbove(check)));
   const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));

@@ -8,7 +8,7 @@ import unittest.mock as mock
 from datetime import datetime
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
-from support import CFG, ClaudeRun
+from support import CFG, ClaudeRun, OnThePage
 
 from pyrite import claude_code, daily, health, server, store, tasks, whyfailed
 
@@ -114,6 +114,13 @@ class FailedRun(ClaudeRun):
         with mock.patch.object(daily, "find_claude", return_value="claude"):
             ok = tasks.run(self.conn, CFG, task)
         return ok, tasks.latest(self.conn)[kind]
+
+    def one_job(self, times, said):
+        """That many Claude calls for one job, each failing as `said`."""
+        self.claude_says(said)
+        for _ in range(times):
+            with self.assertRaises(claude_code.ClaudeFailed):
+                claude_code.ask(self.conn, self.job, "refresh", ["claude"], "Hi", self.root, 600, 10)
 
     def state(self):
         with mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(server, "IS_EXAMPLE", False):
@@ -247,19 +254,84 @@ class HealthHint(FailedRun):
                 self.assertIn(wants, check["detail"])
                 self.assertNotIn(never, check["detail"])
 
+    def health(self):
+        return next(c for c in health.report(self.conn, CFG)["checks"] if c["id"] == "claude")
 
-class OnThePage(unittest.TestCase):
-    def test_the_page_folds_the_detail_and_the_pop_up_doesnt_repeat_it(self):
-        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
-        report = app[app.index("function renderBriefing("):app.index("// Checking again rebuilds the documents")]
-        self.assertIn("b.failed", report)
-        self.assertIn("failed-report", report)
-        self.assertIn("refillFold(", report)  # An open fold stays open when the page draws itself again.
-        runs = app[app.index("function renderRuns("):app.index("// Each run's question and what it does")]
-        self.assertIn("failedSaid(task)", runs)
-        self.assertIn("saidAbove", app[app.index("function renderHealth("):app.index("function renderLetterKeys(")])
-        ended = app[app.index("function runEnded("):app.index("// An interview prep brief written")]
-        self.assertIn("failedSaid(task)", ended)
+    def test_a_runs_own_failures_name_it_and_later_ones_dont(self):
+        # The pop-up says a failed run's own calls once, with the run, so it needs to know whose they are (#618).
+        self.claude_says(self.OVERLOADED)
+        _, last = self.run_it()
+        self.assertEqual(self.health()["task"], last["id"])
+        self.one_job(3, self.OVERLOADED)
+        check = self.health()
+        self.assertIsNone(check["task"])
+        self.assertEqual(check["state"], health.FAIL)
+
+    def test_a_call_for_one_job_says_its_own_cause(self):
+        # Each after nothing else, and a step for a run on one job: no next daily run picks it up (#618).
+        for said, wants, never in (
+                (self.OVERLOADED, "The last 3 calls to Claude failed: Claude was overloaded. Run it again later.", "signed in"),
+                ("Unable to connect to API (ENOTFOUND)", "Claude couldn't be reached. Check your internet connection", "signed in"),
+                ("5-hour limit reached ∙ resets 3pm", "Claude says it resets 3pm. Run it again after that.", "next run"),
+                (SIGNED_OUT, "isn't signed in. Sign in, then run it again.", "overloaded"),
+                ("Something odd", "Claude stopped with an error.", "signed in")):
+            with self.subTest(said):
+                self.conn.execute("DELETE FROM claude_runs")
+                self.one_job(3, said)
+                detail = self.health()["detail"]
+                self.assertIn(wants, detail)
+                self.assertNotIn(never, detail)
+                self.assertNotIn("next run", detail)
+
+    def test_an_answer_that_was_no_use_isnt_put_down_to_a_sign_in(self):
+        self.claude_says({"result": "Sorry, no."})
+        for _ in range(3):
+            claude_code.mark_failed(self.conn, claude_code.ask(self.conn, self.job, "refresh", ["claude"], "Hi", self.root, 600, 10))
+        self.assertIn("Claude answered, but not with what was asked for.", self.health()["detail"])
+        self.assertNotIn("signed in", self.health()["detail"])
+
+    def test_calls_from_before_the_cause_was_kept_still_say_where_to_look(self):
+        self.one_job(3, self.OVERLOADED)
+        self.conn.execute("UPDATE claude_runs SET why = NULL")
+        self.assertIn("Settings › Claude Code says whether it's signed in", self.health()["detail"])
+
+
+class FailedOnThePage(OnThePage, FailedRun):
+    def failed_page(self, look):
+        self.claude_says(self.OVERLOADED)
+        self.run_it()
+        return self.on_page(look, "#orders")
+
+    def test_an_open_detail_stays_open_as_the_page_draws_itself_again(self):
+        def look(page, dialogs):
+            page.wait_for_selector("#briefing .failed-report summary")
+            shut = page.is_hidden("#briefing details p")
+            page.click("#briefing .failed-report summary")
+            page.evaluate("async () => { document.querySelector('#briefing summary').dataset.old = '1'; await refresh(); }")
+            page.wait_for_selector("#briefing summary:not([data-old])")
+            return (page.text_content("#briefing strong"), shut, page.is_visible("#briefing details p"),
+                    page.evaluate("document.activeElement === document.querySelector('#briefing summary')"))
+        line, shut, still_open, focused = self.failed_page(look)
+        self.assertRegex(line, r"^The run failed at .*M: Claude was overloaded\. Nothing was lost\.$")
+        self.assertTrue(shut)
+        self.assertTrue(still_open)
+        self.assertTrue(focused)
+
+    def test_the_pop_up_says_a_runs_own_failures_once_and_later_ones_too(self):
+        def look(page, dialogs):
+            page.click("#status")
+            page.wait_for_selector("#status-pop:not([hidden])")
+            own = page.text_content("#runs"), page.text_content("#health"), page.text_content("#status")
+            self.one_job(3, self.OVERLOADED)
+            page.evaluate("refresh()")
+            page.wait_for_function("() => document.getElementById('health').textContent.includes('Claude calls')")
+            return own, (page.text_content("#runs"), page.text_content("#health"), page.text_content("#status"))
+        (runs, checks, status), (_, later, later_status) = self.failed_page(look)
+        self.assertEqual(runs.count("Claude was overloaded"), 1)
+        self.assertNotIn("Claude calls", checks)
+        self.assertIn("calls to Claude failed: Claude was overloaded. Run it again later.", later)
+        self.assertNotIn("signed in", later)
+        self.assertNotEqual(status, later_status)  # It counts as a problem of its own.
 
 
 if __name__ == "__main__":
