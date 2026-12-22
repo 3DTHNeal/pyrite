@@ -33,6 +33,7 @@ RATE = re.compile(r"\b429\b|rate_limit_error", re.I)
 # When Claude Code says a plan's limit lifts: "resets 3pm (America/Chicago)", "will reset at 3pm", or seconds after a bar.
 RESETS = re.compile(r"\bresets?\s+(?:at\s+)?((?:[A-Z][a-z]{2,8}\.?\s+)?(?:\d{1,2},?\s+)?(?:at\s+)?\d{1,2}(?::\d\d)?\s*[ap]m\b(?:\s*\([\w/+-]+\))?)")
 RESETS_STAMP = re.compile(r"limit reached\|(\d{10})\b", re.I)
+NO_USE = "Claude answered, but not with what was asked for. Run it again."
 AGAIN = "Run it again later, or leave it: the next run picks up what's waiting."
 
 
@@ -76,6 +77,16 @@ def _said(name: str, message: str) -> tuple[str, str]:
     }.get(name, ("Claude stopped with an error", "Run it again later. If it fails the same way, the details have what Claude said."))
 
 
+# The half of a step that's about the next daily run, which picks up nothing a run on one job left.
+NEXT_RUN = ", or leave it: the next run picks up what's waiting"
+
+
+def one_call(message: str) -> str:
+    """A failed call's cause and the step that fits it, for one that was no daily run's or batch's (#618)."""
+    why, following = _said(cause(message), message)
+    return f"{why}. {'Run it again later.' if cause(message) == 'other' else following.replace(NEXT_RUN, '')}"
+
+
 def outcome(message: str, at: datetime, worked: bool = False, name: str = "The run") -> dict[str, Any]:
     """A failed run in the words each place says it in: `line` opens the field report, and To do and the status line,
     which say when for themselves, use `why`, `kept` and `next`. `at` is when it failed, on this computer's clock.
@@ -85,6 +96,16 @@ def outcome(message: str, at: datetime, worked: bool = False, name: str = "The r
     kept = "What it did before that is kept." if worked else "Nothing was lost."
     return {"kind": KIND, "cause": found, "why": why, "kept": kept, "next": following,
             "line": f"{name} failed at {clock(at)}: {why}. {kept}"}
+
+
+def lost(count: int, of: int, what: str, done: str, errors: list[str]) -> dict[str, str]:
+    """What Claude's failures cost a run that did the rest of its work (#622): `line` opens its report and `next` is the
+    step. The cause is the one that stopped most of them, or the latest of those tied, which is what the step meets."""
+    causes = [cause(message) for message in errors]
+    message = max(reversed(errors), key=lambda said: causes.count(cause(said)))
+    why, following = _said(cause(message), message)
+    many = f"{count} {what}{'' if count == 1 else 's'}" if count == of else f"{count} of {of} {what}s"
+    return {"line": f"{many} couldn't be {done}: {why}.", "next": following, "cause": cause(message)}
 
 
 def short(problem: dict[str, Any]) -> str:

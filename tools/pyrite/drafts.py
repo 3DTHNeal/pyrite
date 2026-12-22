@@ -243,8 +243,11 @@ def refusal(conn, job) -> str | None:
         return "Only a draft you haven't sent can be edited. Once sent, its documents are the record of what went out."
     if not job["app_folder"] or not (ROOT / job["app_folder"] / FILES["resume"]).exists():
         return "There's no draft to edit yet. Use Tailor this one first."
-    if (refresh.states(conn).get(job["id"]) or {}).get("state") == "running":
+    if refresh.rewriting(conn, job["id"]):
         return "Claude is rewriting this draft (a refresh is running), so it can't be edited until that's done."
+    held = refresh.run_writing(conn, job["id"], "Edit it")
+    if held:
+        return held
     running = [kind for kind, run in tasks.latest(conn).items() if kind in tasks.FROM_FACTS and run["state"] == "running"]
     if running and job["status"] in TAILORING:
         return "The daily run may be rewriting this draft now. Edit it once that run is done."

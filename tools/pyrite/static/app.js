@@ -619,11 +619,14 @@ function renderBriefing() {
         b.failed.detail ? h("details", {}, h("summary", {}, `What the run did${parts.length || pick ? `. Out of date: ${why}.${pick}` : ""}`),
           h("p", {}, b.failed.detail)) : null));
   }
+  // What a run lost to Claude's failures is marked above the rest of its report, out of date or not (#622).
+  const lost = b.lost ? h("div", { class: "callout bad failed-report lost-report" }, h("strong", {}, b.lost.line), h("p", {}, b.lost.next)) : null;
+  const body = b.lost ? b.lost.detail : b.body;
   // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
-  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), " ", b.body);
-  return fill($("briefing"), h("details", { class: "stale-report" },
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), ...(lost ? [lost] : [" "]), body);
+  return fill($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
-    h("p", {}, b.body)));
+    h("p", {}, body)));
 }
 
 // Checking again rebuilds the documents, which can take a minute each, so it runs one at a time and says how far it's got.
@@ -2810,15 +2813,15 @@ function healthCheck(id) {
 
 // Pyrite's own health, in the status pop-up: a line for each check that warns or fails. A failure counts as a problem
 // on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice, nor
-// are the calls to Claude that failed it (#600).
+// are the calls to Claude that failed it (#600). Calls that failed since, or for one job, are another's to say (#618).
 function renderHealth() {
-  const saidAbove = Object.keys(RUNS).some((kind) => {
+  const saidAbove = (check) => Object.keys(RUNS).some((kind) => {
     const task = (state.tasks || {})[kind];
-    return task && task.state === "failed" && claudeFailed(task);
+    return task && task.state === "failed" && claudeFailed(task) && task.id === check.task;
   });
   const checks = ((state.health && state.health.checks) || []).filter((check) =>
     ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed")
-    && !(check.id === "claude" && saidAbove));
+    && !(check.id === "claude" && saidAbove(check)));
   const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
@@ -4283,6 +4286,7 @@ const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resum
 // Why a rewrite waits: a run that's going may be writing this blocked draft now, so the two would write over each other
 // (#261). The server refuses it too (refresh.waits); this says so before asking to spend your Claude plan.
 function rewriteWaits(job) {
+  if (job.rewrite_waits) return job.rewrite_waits;
   const tasks = state.tasks || {};
   const run = job.status !== "needs_fix" ? null : tasks.claude && tasks.claude.state === "running" ? "daily run"
     : tasks.tailor && tasks.tailor.state === "running" ? "tailoring batch" : null;

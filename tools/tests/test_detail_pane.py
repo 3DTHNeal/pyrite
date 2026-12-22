@@ -43,6 +43,16 @@ class Browsing(Base):
             httpd.shutdown()
             httpd.server_close()
 
+    def until(self, page, jobs, *statuses):
+        """Their statuses once the server has them, or as they stand after ten seconds. What the page shows can be from
+        before the click it's waiting on, when the machine is busy (#620)."""
+        for _ in range(200):
+            found = [store.get_job(self.conn, int(job))["status"] for job in jobs]
+            if set(found) <= set(statuses):
+                break
+            page.wait_for_timeout(50)
+        return found
+
     def job_at(self, status: str) -> int:
         return self.conn.execute("SELECT id FROM jobs WHERE status = ? ORDER BY id LIMIT 1", (status,)).fetchone()[0]
 
@@ -224,7 +234,7 @@ class AppliedWithoutADraftInThePanel(Browsing):
             said, status = page.text_content("#toast"), store.get_job(self.conn, job)["status"]
             page.click("#toast button:text-is('Undo')")
             page.wait_for_function("() => document.getElementById('toast').hidden")
-            page.wait_for_timeout(300)
+            self.until(page, [job], "withdrawn")
             return said, status, page.text_content("#drawer .job-number")
 
         said, status, number = self.browse(look)
@@ -252,9 +262,10 @@ class PuttingItRight(Browsing):
             self.open(page, base, job)
             page.click("#drawer .job-actions button:text-is('Got a reply')")
             page.wait_for_selector("#toast:not([hidden]) button:text-is('Undo')")
+            page.wait_for_selector("#drawer .job-actions button:text-is('Interview')")
             page.click("#toast button:text-is('Undo')")
             page.wait_for_selector("#drawer .job-actions button:text-is('Got a reply')")
-            undone = store.get_job(self.conn, job)["status"]
+            [undone] = self.until(page, [job], "applied")
             page.click("#drawer .job-actions button:text-is('Got a reply')")
             page.wait_for_selector("#drawer .job-actions button:text-is('Interview')")
             self.more(page, "Back a stage")
@@ -315,10 +326,12 @@ class ManyProspects(Browsing):
             count = page.text_content("#radar-bulk strong")
             page.click("#radar-bulk button:text-is('Pass on these')")
             page.wait_for_selector("#toast:not([hidden]) button:text-is('Undo')")
-            passed = [store.get_job(self.conn, int(i))["status"] for i in ticked]
+            passed = self.until(page, ticked, "passed")
+            # Gone from the page before Undo, or the wait for them to be back is over before Undo has done anything.
+            page.wait_for_function("(ids) => !ids.some((id) => document.querySelector(`#radar tr[data-id='${id}']`))", arg=ticked)
             page.click("#toast button:text-is('Undo')")
             page.wait_for_function("(ids) => ids.every((id) => document.querySelector(`#radar tr[data-id='${id}']`))", arg=ticked)
-            back = [store.get_job(self.conn, int(i))["status"] for i in ticked]
+            back = self.until(page, ticked, "new")
             page.locator("#radar thead th.tick input").check()
             all_ticked = page.text_content("#radar-bulk strong")
             return bar_hidden, drawer_shut, count, passed, back, all_ticked

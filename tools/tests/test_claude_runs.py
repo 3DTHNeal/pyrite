@@ -1337,7 +1337,8 @@ class RunClaudeNow(ClaudeRun):
         said = self.briefing_left()
         self.assertNotIn("Nothing was waiting to be tailored", said)
         self.assertIn("Couldn't tailor Acme (Principal Firmware Engineer), since Claude failed.", said)
-        self.assertIn(self.OVERLOADED, said)
+        # The report opens with the cause (#622), and the timeline keeps what Claude said, whole.
+        self.assertTrue(said.startswith("1 draft couldn't be written: Claude was overloaded."), said)
         self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["detail"], said)
         self.assertIn(self.OVERLOADED, self.events("tailor_failed")[0])
 

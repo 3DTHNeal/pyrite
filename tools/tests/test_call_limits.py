@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
-from support import CFG, CONFIDENTIAL, ClaudeRun
+from support import CFG, CONFIDENTIAL, ClaudeRun, OnThePage
 
 from pyrite import calllimit, claude_code, cli, daily, options, spend, store, tasks
 
@@ -296,7 +296,7 @@ class OneJobQuestions(Calls):
         self.assertIn("You're past your weekly limit of 2 (3 so far)", found["outlook"]["short"])
 
 
-class RunButtons(Calls):
+class RunButtons(OnThePage, Calls):
     def test_the_state_says_why_a_run_would_make_none_and_until_when(self):
         self.earlier_calls(4)
         lifts = (datetime.now(UTC) + timedelta(days=4)).astimezone()
@@ -308,18 +308,48 @@ class RunButtons(Calls):
         self.assertEqual(spend.estimates(self.conn, limited(per_week=5), judge=2)["held"], "")
         self.assertEqual(spend.estimates(self.conn, CFG, judge=2)["held"], "")
 
-    def test_the_buttons_say_so_and_ask_nothing(self):
-        from pyrite import server
-        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
-        start = app[app.index("async function startRun("):app.index("// One of Pyrite's own health checks")]
-        self.assertLess(start.index("runHeld(kind)"), start.index("window.confirm("))
-        runs = app[app.index("function renderRuns("):app.index("// Each run's question and what it does")]
-        self.assertIn("runHeld(kind)", runs)
-        self.assertIn("aria-disabled", runs)  # Not disabled: it stays in the tab order, to say why.
-        board = app[app.index("function renderBoard("):app.index("// ---- Radar ----")]
-        self.assertIn('runHeld("tailor")', board)
-        stage = (server.STATIC / "stages" / "tailoring.js").read_text(encoding="utf-8")
-        self.assertIn('runHeld("tailor")', stage[stage.index("function tailoringBatchButton("):])
+    def buttons(self, cfg):
+        """Each button that starts a writing run, by where it is: its words, whether it says it's off, and what pressing
+        it does, as the toast it shows and the questions asked."""
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong' WHERE id = ?", (self.postings[0],))
+        self.conn.commit()
+
+        def look(page, dialogs):
+            found = {}
+            for name, where, button in (("status", "#orders", "#run-claude"), ("board", "#pipeline", "#run-tailor"),
+                                        ("stage", "#pipeline/tailoring", "#stage-page button.primary:has-text('Tailor these now')")):
+                page.goto(page.url.split("#")[0] + where)
+                if name == "status":
+                    page.click("#status")
+                page.wait_for_selector(button)
+                page.evaluate("document.getElementById('toast').hidden = true")
+                off, words = page.get_attribute(button, "aria-disabled"), page.text_content(button)
+                before = len(dialogs)
+                page.locator(button).evaluate("(b) => { b.focus(); b.click(); }")  # A press, whatever covers it.
+                page.wait_for_timeout(150)
+                toast = "" if page.is_hidden("#toast") else page.text_content("#toast")
+                found[name] = (words, off, toast, dialogs[before:])
+            return found
+        return self.on_page(look, cfg=cfg, accept=False)
+
+    def test_past_the_limit_every_one_says_so_and_asks_nothing(self):
+        self.earlier_calls(4)
+        cfg = limited(per_week=3)
+        why = spend.estimates(self.conn, cfg, judge=2)["held"]
+        for name, (words, off, toast, dialogs) in self.buttons(cfg).items():
+            with self.subTest(name):
+                self.assertTrue(words.endswith(" now (limit reached)"), words)
+                self.assertEqual(off, "true")  # Not disabled: it stays in the tab order, to say why.
+                self.assertIn(why, toast)
+                self.assertEqual(dialogs, [])
+        self.assertEqual(self.started, [])
+
+    def test_under_it_every_one_asks(self):
+        for name, (words, off, _, dialogs) in self.buttons(limited(per_week=30)).items():
+            with self.subTest(name):
+                self.assertNotIn("limit reached", words)
+                self.assertIsNone(off)
+                self.assertEqual(len(dialogs), 1)
 
 
 class Doctor(ClaudeRun):
@@ -349,8 +379,9 @@ class JudgeItem(Calls):
                 mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(server, "IS_EXAMPLE", False):
             state = server.build_state(self.conn, limited(per_week=4))
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
-        # About when it lifts comes first, since a narrow window shows two lines (#586).
-        self.assertRegex(judge["detail"], r"^No run until about \w{3} \w{3} \d+: the last 7 days reached your limit on Claude calls")
+        # About when it lifts comes first, since a narrow window shows two lines (#586), then why and the way out (#640).
+        self.assertRegex(judge["detail"], r"^No runs until about \w{3} \w{3} \d+: you've reached your weekly limit on Claude calls "
+                                          r"\(4 of 4\)\. To start sooner, raise it in Settings › Daily run\.$")
         # With no button to start a run that would make none (round 3's QA, bug 10).
         self.assertIsNone(judge["action"])
         self.assertNotIn("Run Claude now", judge["detail"])

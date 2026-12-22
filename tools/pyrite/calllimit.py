@@ -69,6 +69,14 @@ def held(conn, cfg: dict[str, Any]) -> str:
             if when else "")
 
 
+def judge_said(conn, cfg: dict[str, Any]) -> str:
+    """To do's Judge item while the week's limit holds (#586, #640): when, why and the way out. "" when it doesn't. When
+    comes first, since a narrow window shows only two lines of it."""
+    when = until(conn, cfg)
+    return (f"No runs {when}: you've reached your weekly limit on Claude calls ({week_used(conn)} of {limits(cfg)[1]}). "
+            f"To start sooner, raise it in {WHERE}." if when else "")
+
+
 def passing(conn, cfg: dict[str, Any], high: int, run: str) -> str:
     """For the question of a run the limits don't hold, such as Refresh resume, whose calls still count: that the week's
     limit is passed, or could be by a run of up to `high` calls (#586). `run` is what to call it: "one-job run"."""

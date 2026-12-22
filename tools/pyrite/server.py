@@ -43,6 +43,7 @@ from . import (
     dealbreakers,
     discover,
     doctor,
+    drafthold,
     drafts,
     facts,
     factsuggest,
@@ -745,12 +746,12 @@ JUDGE_SENDS = f"{sends.LEAD}{sends.BRIEF[tasks.CLAUDE]}. Help › {sends.TITLE} 
 
 
 def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str, Any], waiting: dict[str, Any],
-                 why: str | None, estimate: dict[str, Any] | None = None, until: str = "") -> list[dict[str, Any]]:
+                 why: str | None, estimate: dict[str, Any] | None = None, limit: str = "") -> list[dict[str, Any]]:
     """One to-do item for the postings a Claude run would judge (#527), so the morning's first step isn't only inside
     the status line. It opens Prospects, and its Run Claude now presses the status line's, which asks first. Where
     Claude can't run yet, `why` says why, and the item says it after what setup still needs, with no button. After a run
     that failed, it says what stopped it, which the button would only meet again. `estimate` is the run's calls, low and
-    high, as spend.estimates has them (#552), and `until` about when a weekly limit you've reached lifts (#586).
+    high, as spend.estimates has them (#552), and `limit` what to say while a weekly limit you've reached holds runs (#586).
 
     While a Claude run is going or waiting its turn, the item stays where it was, saying when it started and what it's
     doing, with no button (#551): that's where you look once you've pressed it. It needs no decision, so it's `busy`,
@@ -793,10 +794,7 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
     capped = bool(not IS_EXAMPLE and not why and estimate and estimate.get("room") == 0)
     if capped:
         # Your own limit on the week's calls is reached, so a run would make none, and the item offers none (#562).
-        # When comes first, since a narrow window shows only two lines of this (#586).
-        detail = (f"No run {until or 'for now'}: the last 7 days reached your limit on Claude calls, so one would make none. "
-                  f"Older calls fall out of them, or raise it under {calllimit.WHERE}. Then a run judges {them} and "
-                  "writes drafts for the best.")
+        detail = limit
     plural = "posting" if count == 1 else "postings"
     return [{"rank": TODO_SETUP if why and not IS_EXAMPLE else TODO_JUDGE, "kind": "Judge", "job_id": None, "tab": "radar",
              "action": None if why or capped else "run-claude", "text": f"{count} {plural} not judged yet", "detail": detail}]
@@ -807,14 +805,15 @@ REPORT_NOW = {"ready": "ready to send", "needs_fix": "blocked by the assay", "sh
               "new": "back among prospects"}
 
 
-def _report_failed(briefing: dict[str, Any]) -> dict[str, Any] | None:
-    """A failed run's report in its parts, as daily.save_briefing kept them (#600), or None for any other."""
+def _report_part(briefing: dict[str, Any], part: str) -> dict[str, Any] | None:
+    """A report in its parts, as daily.save_briefing kept them: "failed" for a failed run's (#600), "lost" for one that
+    lost some of its work to Claude (#622), or None for any other."""
     try:
         named = json.loads(briefing.get("named") or "null")
     except ValueError:
         return None
-    failed = named.get("failed") if isinstance(named, dict) else None
-    return failed if isinstance(failed, dict) and failed.get("line") else None
+    found = named.get(part) if isinstance(named, dict) else None
+    return found if isinstance(found, dict) and found.get("line") else None
 
 
 def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], orders: list[dict[str, Any]]) -> None:
@@ -1047,7 +1046,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line), batch=len(batch))
     orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
                     + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
-                                   calllimit.until(conn, cfg))
+                                   calllimit.judge_said(conn, cfg))
                     + _orders(jobs, cfg["run"].get("fix_attempts", DEFAULT_FIX_ATTEMPTS), alerts, ghost_after_days(cfg),
                               bool(cfg.get("dashboard", {}).get("reach_out", True)))
                     + _gaps_order(gaps.view(conn, ROOT)) + worksearch.reminders(conn, cfg) + interviews.orders(conn)
@@ -1055,8 +1054,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     if briefing:
-        if failed := _report_failed(briefing):
-            briefing["failed"] = failed
+        for part in ("failed", "lost"):
+            if found := _report_part(briefing, part):
+                briefing[part] = found
         _report_moved(conn, briefing, jobs, orders)
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
     # check again isn't, and is counted apart.
@@ -1238,6 +1238,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["draft_text"] = drafts.texts(job)
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
+    # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).
+    job["rewrite_waits"] = refresh.run_writing(conn, job_id, "Rewrite it") or ""
     # Edited on the dashboard since Claude last wrote it, so a rewrite would throw the edit away (#569).
     job["hand_edited"] = drafts.hand_edited(conn, job_id)
     # Which line each number and term the verdict lists is on, in the documents as they are now (#531).
@@ -1430,8 +1432,11 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             raise ValueError("The demo doesn't rebuild documents.")
         if job["status"] not in RECHECKABLE or not job["app_folder"]:
             raise ValueError("Only a draft you haven't sent can be checked again.")
-        if (refresh.states(conn).get(job_id) or {}).get("state") == "running":
+        if refresh.rewriting(conn, job_id):
             raise ValueError("This resume is being refreshed, and that run checks it when it's done.")
+        held = refresh.run_writing(conn, job_id, "Check it again")
+        if held:
+            raise ValueError(held)
         finish_job(conn, cfg, job_id)
     elif action == "fill_sheet":
         if IS_EXAMPLE:
@@ -2558,8 +2563,8 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
                                                   f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
         conn.commit()
         check = None
-        # A resume being refreshed is checked by that run when it's done, as Check again says.
-        if job["status"] in RECHECKABLE and (refresh.states(conn).get(job_id) or {}).get("state") != "running":
+        # A draft being written is checked by that run when it's done, as Check again says.
+        if job["status"] in RECHECKABLE and not refresh.rewriting(conn, job_id) and not drafthold.holder(conn, job_id):
             # Confirming a line is no try at the draft, so a draft still blocked for another line uses none of the
             # daily run's tries, which Check again's do.
             report = finish_job(conn, cfg, job_id, count_try=False)

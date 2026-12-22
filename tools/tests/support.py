@@ -348,4 +348,47 @@ class ClaudeRun(Base):
         self.addCleanup(patcher.stop)
 
 
+class OnThePage:
+    """For a ClaudeRun test that opens the dashboard on its workspace in Chromium, as a person would, so the page's own
+    code is what's tested. Skips without Playwright. Nothing it presses starts a run: what it asked for is in `started`."""
+
+    def on_page(self, look, where="", cfg=None, accept=True):
+        """What `look(page, dialogs)` returns, on the page at `where`, such as "#pipeline". `dialogs` gathers each
+        question asked. `cfg` stands in for search.toml."""
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        from pyrite import tasks
+        self.started = []
+        self.conn.commit()
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            with (mock.patch.object(store, "DB_PATH", self.root / "t.db"), mock.patch.object(server, "load_config", return_value=cfg or CFG),
+                  mock.patch.object(server, "update_state", return_value={"available": False, "off": True}),
+                  mock.patch.object(tasks, "not_ready", return_value=None),
+                  mock.patch.object(tasks, "start", side_effect=lambda conn, kind, args=None: self.started.append(kind)),
+                  mock.patch.object(refresh, "start", side_effect=lambda conn, job, which, ask=None: self.started.append(which)),
+                  sync_playwright() as pw):
+                if not Path(pw.chromium.executable_path).exists():
+                    self.skipTest("Playwright's Chromium isn't installed")
+                browser = pw.chromium.launch(headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1400, "height": 1000})
+                    dialogs = []
+                    page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.accept() if accept else dialog.dismiss()))
+                    page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/{where}")
+                    page.wait_for_function("() => typeof state !== 'undefined' && state && state.jobs")
+                    return look(page, dialogs)
+                finally:
+                    browser.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
 BRIEF = "# Interview prep: Acme, Staff Firmware Engineer\n\n## The role in two sentences\n\nThey need someone to own firmware quality.\n"

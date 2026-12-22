@@ -281,7 +281,8 @@ CREATE TABLE IF NOT EXISTS claude_runs (
     turns INTEGER,
     input_tokens INTEGER,
     output_tokens INTEGER,
-    cost_usd REAL
+    cost_usd REAL,
+    why TEXT
 );
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY,
@@ -717,6 +718,7 @@ def _migrate(conn) -> None:
     alert_columns = {row["name"] for row in conn.execute("PRAGMA table_info(mail_alerts)")}
     source_columns = {row["name"] for row in conn.execute("PRAGMA table_info(source_status)")}
     rejected_columns = {row["name"] for row in conn.execute("PRAGMA table_info(rejected)")}
+    call_columns = {row["name"] for row in conn.execute("PRAGMA table_info(claude_runs)")}
     briefing_columns = {row["name"] for row in conn.execute("PRAGMA table_info(briefings)")}
     # The sent copy's fingerprints, and the folder's as they were when you said its changes since were fine. Then a
     # failed run's problem in a form the dashboard can act on, and when you said it was yours. Then the start of a
@@ -726,14 +728,14 @@ def _migrate(conn) -> None:
     # Then the board's text of a job you added with your own, which tells the board's other listings of it (discover._link).
     # Then what a run was asked for, such as the lean a generic resume takes (tasks.py). Then the jobs a field report
     # names, as they stood, and its pick to send first (daily.save_briefing). Then what a stretch's judging run said of
-    # its gap and the honest material for it (stretch.py).
+    # its gap and the honest material for it (stretch.py). Then why a call to Claude failed (health.py).
     for table, column, have in (("jobs", "sent_files", columns), ("jobs", "sent_ack", columns), ("jobs", "offer_terms", columns),
                                 ("jobs", "closes_on", columns), ("jobs", "undo", columns), ("jobs", "board_text", columns),
                                 ("jobs", "fit_advice", columns),
                                 ("tasks", "problem", task_columns), ("tasks", "cleared_at", task_columns),
                                 ("tasks", "pid", task_columns), ("tasks", "pid_started", task_columns), ("tasks", "args", task_columns),
                                 ("mail_alerts", "excerpt", alert_columns), ("source_status", "left_out", source_columns),
-                                ("briefings", "named", briefing_columns),
+                                ("briefings", "named", briefing_columns), ("claude_runs", "why", call_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:
             try:

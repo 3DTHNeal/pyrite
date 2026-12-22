@@ -210,17 +210,22 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
 
 
-def _why_failing(conn, ts: str) -> str:
-    """The cause and next step of the failed run whose call at `ts` this was, so an overloaded Claude isn't put down to
-    a sign-in (#600). "" for a run on one job, whose own panel says why."""
-    row = conn.execute("SELECT problem FROM tasks WHERE ok = 0 AND started_at <= ? AND finished_at >= ? AND problem IS NOT NULL "
-                       "ORDER BY id DESC LIMIT 1", (ts, ts)).fetchone()
-    problem = json.loads(row["problem"]) if row else {}
-    return whyfailed.short(problem) if problem.get("kind") == whyfailed.KIND else ""
+def _why_failing(conn, call: sqlite3.Row) -> tuple[str, int | None]:
+    """The cause and next step of a failed call, so an overloaded Claude isn't put down to a sign-in (#600), and the failed
+    daily run or batch that made it, by its id in `tasks`, or None for any other call, even one while a run went (#618)."""
+    from .daily import RUN_KINDS  # Here, since the daily run ends by asking this module for a report.
+
+    if call["kind"] in RUN_KINDS:
+        row = conn.execute("SELECT id, problem FROM tasks WHERE ok = 0 AND started_at <= ? AND finished_at >= ? AND problem IS NOT "
+                           "NULL ORDER BY id DESC LIMIT 1", (call["ts"], call["ts"])).fetchone()
+        problem = json.loads(row["problem"]) if row else {}
+        if problem.get("kind") == whyfailed.KIND:
+            return whyfailed.short(problem), row["id"]
+    return call["why"] or "", None
 
 
 def _claude(conn, now: datetime) -> dict[str, Any]:
-    rows = conn.execute("SELECT ts, ok FROM claude_runs WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 20",
+    rows = conn.execute("SELECT ts, ok, kind, why FROM claude_runs WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 20",
                         (_iso(now - CLAUDE_WINDOW),)).fetchall()
     failing = 0
     for row in rows:
@@ -230,13 +235,13 @@ def _claude(conn, now: datetime) -> dict[str, Any]:
     if not rows:
         # Nothing to judge by, which isn't the same as working again: a problem stays open until a call works.
         return _found("claude", "Claude calls", OFF, "No calls in the last three days.", UNCHECKED)
-    known = _why_failing(conn, rows[0]["ts"]) if failing else ""
-    if failing >= CLAUDE_FAILS:
-        return _found("claude", "Claude calls", FAIL, f"The last {failing} calls to Claude failed" + (
-            f": {known}" if known else ". Settings › Claude Code says whether it's signed in."), "failing")
     if failing:
-        return _found("claude", "Claude calls", WARN, f"The last {'call' if failing == 1 else f'{failing} calls'} to "
-                                                      f"Claude failed{f': {known}' if known else '.'}", "failing")
+        known, task = _why_failing(conn, rows[0])
+        if failing >= CLAUDE_FAILS:
+            return {**_found("claude", "Claude calls", FAIL, f"The last {failing} calls to Claude failed" + (
+                f": {known}" if known else ". Settings › Claude Code says whether it's signed in."), "failing"), "task": task}
+        return {**_found("claude", "Claude calls", WARN, f"The last {'call' if failing == 1 else f'{failing} calls'} to "
+                                                      f"Claude failed{f': {known}' if known else '.'}", "failing"), "task": task}
     return _found("claude", "Claude calls", OK, f"The last call worked, {_when(_at(rows[0]['ts']), now)}.")
 
 

@@ -12,7 +12,7 @@ from typing import Any
 
 from assay import seal
 
-from . import blocked, checks, dealbreakers, discover, handedit, score, signals, store
+from . import blocked, checks, dealbreakers, discover, drafthold, handedit, score, signals, store
 from .store import CODE_ROOT, get_job, job_dict, log_event, set_status
 
 # The dashboard runs under pythonw, with no console of its own, so a console program it starts would open a window
@@ -590,6 +590,8 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None) -> dict
     found: dict[str, Any] = {"checked": 0, "dropped": []}
     rows = conn.execute("SELECT * FROM jobs WHERE status = 'ready' AND applied_at IS NULL AND app_folder IS NOT NULL").fetchall()
     for row in rows:
+        if drafthold.holder(conn, row["id"]):
+            continue  # Being written now, and judged by that run when it's done (#616).
         result = json.loads(row["check_result"]) if row["check_result"] else {}
         checked, recorded = result.get("checked"), result.get("checked_sources")
         if not result.get("ok") or not checked or not recorded or recorded.get(checks.FACTS_FILE) != was:
