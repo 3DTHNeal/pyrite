@@ -3257,8 +3257,54 @@ const fillButton = (job) => (job.can_fill
 async function recheck(job) {
   if (!(await tryAct(job.id, { action: "recheck" }, "Couldn't check this draft")) || openJobId !== job.id) return;
   goToFix(job, "#drawer .verdict");
-  const said = verdictSaid(state.jobs.find((j) => j.id === job.id));
-  announce(`Checked again. ${job.status === "needs_fix" ? said.replace("The assay blocked this draft", "Still blocked") : said}`);
+  announce(`Checked again. ${checkedSaid(job.id, job.status)}`);
+}
+
+// What a check again found, for a job that was at `status` before it.
+function checkedSaid(id, status) {
+  const said = verdictSaid(state.jobs.find((j) => j.id === id));
+  return status === "needs_fix" ? said.replace("The assay blocked this draft", "Still blocked") : said;
+}
+
+// What a job's panel says where its verdict goes while the draft is checked again by itself, by job.
+const checkingAgain = new Map();
+
+// Back to a blocked draft once its lines are in the fact bank (#662). Checking it again is free and the only next step,
+// so it runs by itself, and the panel says so rather than showing the old verdict, which still asked for those lines.
+// It uses none of the daily run's tries, since you changed your facts and not the draft. `saved` says whether a save
+// just brought you here, or the fact bank had the lines already.
+async function backToVerdict(id, saved) {
+  const { status } = state.jobs.find((j) => j.id === id) || {};
+  const waits = "#drawer .verdict";
+  checkingAgain.set(id, `${saved ? "Saved to your fact bank. " : ""}Checking the draft again…`);
+  await openAtVerdict(id);
+  let refused = "";
+  try {
+    await holdButtons($("drawer"), () => jobAction(id, { action: "recheck", by_itself: true }));
+  } catch (err) {
+    refused = err.message;
+  } finally {
+    checkingAgain.delete(id);
+  }
+  await refresh();
+  // Closed, or gone on to another tab or job meanwhile: it's still said, and nothing pulls you back.
+  const here = openJobId === id;
+  if (here && (document.activeElement === document.body || document.activeElement.matches(waits))) await openAtVerdict(id);
+  else if (here) await redrawInPlace(id);
+  if (refused) {
+    const what = `${saved ? "Saved to your fact bank, but the draft wasn't checked" : "Couldn't check this draft"}`;
+    announce(`${what}: ${refused}`);
+    if (!here) return toast(`${what}: ${refused}`, null, false);
+    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, refused)));
+    $("refresh-error").scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const job = state.jobs.find((j) => j.id === id);
+  const lead = `${saved ? "Saved to your fact bank and checked" : "Checked"} again${here || !job ? "" : `: ${job.company}, ${job.title}`}.`;
+  const verdict = checkedSaid(id, status);
+  announce(`${lead} ${verdict}`);
+  // On the page, only how it went: what still blocks it is in the panel.
+  toast(`${lead} ${verdict.split(". ")[0].replace(/\.$/, "")}.`, null, false);
 }
 
 const recheckButton = (job) => (job.can_recheck
@@ -3338,7 +3384,7 @@ function blockedFixButton(job) {
     onclick: () => fix.run(job) }, rewriting ? rewriteOf(job).running : fix.label(job));
 }
 
-// A job's panel opened at its verdict, with focus on it, for a check that just ran or a fix made somewhere else.
+// A job's panel opened at its verdict, with focus on it, for a check that just ran.
 async function openAtVerdict(id) {
   if (!(await openJob(id))) return;
   goToFix(null, "#drawer .verdict");
@@ -3592,8 +3638,10 @@ function toastClear() {
 // says why in its place.
 // Undone, the open panel is drawn again, so it doesn't go on showing what was undone, it's said, and focus, which was on
 // the toast's Undo, goes to the panel's title, or back where it was before (r4 QA 2).
-function toast(text, undo) {
+// `heard` is false for one that announce() says too, so a screen reader hears it once.
+function toast(text, undo, heard = true) {
   const box = $("toast");
+  box.setAttribute("aria-live", heard ? "polite" : "off");
   const before = document.activeElement;
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
     box.hidden = true;
@@ -4048,7 +4096,7 @@ function notSourcedBlock(job) {
     mixed && rewrite || !offered.length ? null : rewrite ? `If ${isnt} true, ${rewrite} rewrites ${them(several)} from your fact bank.`
       : offered.some((line) => line.facts.length) ? "If your fact is right, change the line to match it."
         : `If ${mixed ? `${lineNames(offered)} ${several ? "aren't" : "isn't"}` : isnt} true, take ${them(several)} out of the draft.`,
-    offered.length ? `If ${mixed ? `${lineNames(offered)} ${several ? "are" : "is"}` : its} true, add ${them(several)} to your fact bank, then Check again.` : null,
+    offered.length ? `If ${mixed ? `${lineNames(offered)} ${several ? "are" : "is"}` : its} true, add ${them(several)} to your fact bank.` : null,
   ].filter(Boolean);
   const add = offered.length ? h("button", { class: "btn", type: "button", onclick: () => {
     profileFactsToAdd = lines;
@@ -4069,6 +4117,7 @@ function notSourcedBlock(job) {
 }
 
 function checkBlock(job) {
+  if (checkingAgain.has(job.id)) return verdictBox("verdict", checkingAgain.get(job.id));
   const result = job.check_result;
   if (!result) return null;
   const where = job.check_where || {};

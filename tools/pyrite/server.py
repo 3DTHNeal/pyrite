@@ -1456,7 +1456,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         held = refresh.run_writing(conn, job_id, "Check it again")
         if held:
             raise ValueError(held)
-        finish_job(conn, cfg, job_id)
+        # One the page runs by itself, once a blocked line is in the fact bank, is no try at the draft (#662).
+        finish_job(conn, cfg, job_id, count_try=not body.get("by_itself"))
     elif action == "fill_sheet":
         if IS_EXAMPLE:
             raise ValueError("The demo doesn't write fill sheets.")

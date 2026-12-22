@@ -432,14 +432,14 @@ class BlockedLines(BlockedPanel):
         self.blocked(self.NUMBER)
         ways, quoted = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .blocked-line").first.inner_text()))
         self.assertEqual(ways[0], "If it isn't true, Refresh resume rewrites it from your fact bank.")
-        self.assertEqual(ways[1:], ["If it's true, add it to your fact bank, then Check again."])
+        self.assertEqual(ways[1:], ["If it's true, add it to your fact bank."])
         self.assertIn("Your facts say: Mentored 3 junior firmware engineers", quoted)
 
     def test_on_a_draft_you_edited_it_offers_the_line_not_a_rewrite(self):
         self.assertTrue(self.draft(RESUME)["ok"])
         drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{self.NUMBER}\n"})
         ways = self.panel(lambda page, dialogs: self.ways(page))
-        self.assertEqual(ways, ["If your fact is right, change the line to match it.", "If it's true, add it to your fact bank, then Check again."])
+        self.assertEqual(ways, ["If your fact is right, change the line to match it.", "If it's true, add it to your fact bank."])
         self.assertFalse(any("rewrites it" in way for way in ways), ways)
 
     def test_a_term_gets_no_sum_example(self):
@@ -510,7 +510,7 @@ class BlockedLines(BlockedPanel):
         def look(page, dialogs):
             return self.ways(page), self.add_facts(page)
         ways, seen = self.panel(look)
-        self.assertIn(f"If line {at + 1} is true, add it to your fact bank, then Check again.", ways)
+        self.assertIn(f"If line {at + 1} is true, add it to your fact bank.", ways)
         self.assertIn(f"Refresh resume rewrites the lines from your fact bank. Line {at} goes against your record, so it has to change.", ways)
         self.assertFalse(any("Best Paper Prize" in value for facts in seen["sections"].values() for value in facts), seen["sections"])
         self.assertIn(self.NUMBER[2:], seen["sections"]["Research and teaching"])
@@ -659,10 +659,16 @@ class SavedFromABlockedDraft(BlockedPanel):
         page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
         page.click(".profile-foot button.primary")
 
-    def back(self, page) -> str:
-        page.wait_for_selector("#drawer:not([hidden]) .callout.bad.verdict")
+    def back(self, page) -> list:
+        """Waits for the check that runs by itself on the way back, and says where that left you: the tab, whether focus is
+        on the verdict, the address, the toast and what a screen reader was told."""
+        page.wait_for_function("() => document.getElementById('said').textContent.match(/checked again/i)")
         return page.evaluate("""() => [document.querySelector("#drawer [role=tab][aria-selected=true]").textContent,
-          document.activeElement.matches("#drawer .callout.bad.verdict"), location.hash, document.getElementById("toast").innerText]""")
+          document.activeElement.matches("#drawer .verdict"), location.hash, document.getElementById("toast").innerText,
+          document.getElementById("said").textContent]""")
+
+    def tries(self) -> int:
+        return self.detail()["fix_attempts"]
 
     def test_two_facts_that_disagree_are_asked_about_once(self):
         self.blocked(self.NUMBER)
@@ -673,18 +679,114 @@ class SavedFromABlockedDraft(BlockedPanel):
             page.wait_for_timeout(300)
             return dialogs, page.evaluate("() => [document.activeElement.value, document.querySelector('.profile-foot button.primary').disabled]")
         asked, (focus, off) = self.panel(kept, accept=False)
+        # The facts' own full stops aren't printed beside the question's (#662).
         self.assertEqual(asked, ["Your fact bank would say both “Mentored 3 junior firmware engineers” and “Mentored 5 junior firmware "
-                                 "engineers.”. Drafts could then use either. Save both?"])
+                                 "engineers”. Drafts could then use either. Save both?"])
         self.assertEqual((focus, off), (self.NUMBER[2:], False))
         self.assertEqual(self.facts.read_bytes(), before)
 
         def saved(page, dialogs):
             self.save(page)
             return self.back(page), dialogs
-        (tab, focused, at, toast), asked = self.panel(saved)
+        (tab, focused, at, toast, said), asked = self.panel(saved)
         self.assertEqual(len(asked), 1, asked)
         self.assertEqual((tab, focused, at), ("Documents", True, f"#job-{self.job}"))
-        self.assertIn("Check again", toast)
+        self.assertEqual(said, "Saved to your fact bank and checked again. The assay passed this draft.")
+        self.assertNotIn("Check again", toast)
+        self.assertIn(self.NUMBER, self.facts.read_text(encoding="utf-8"))
+
+    def test_going_back_checks_the_draft_and_shows_the_pass(self):
+        # The old red box, still asking for the lines just added, was what came back (#662).
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.save(page)
+            self.back(page)
+            return page.locator("#drawer .verdict").all_inner_texts(), page.locator("#drawer .not-sourced").count()
+        verdicts, ways = self.panel(look)
+        self.assertEqual((len(verdicts), ways), (1, 0), verdicts)
+        self.assertTrue(verdicts[0].startswith("The assay passed this draft"), verdicts)
+        self.assertEqual(self.detail()["status"], "ready")
+
+    def test_a_draft_still_blocked_says_for_what_and_uses_no_try(self):
+        self.blocked(self.NUMBER, "- Ran 77 rigs.")
+        before = self.tries()
+
+        def look(page, dialogs):
+            # Only the first is kept, so the draft stays blocked for the other.
+            self.add_facts(page)
+            page.locator("#profile-view .profile-fact:has(textarea) button[aria-label='Remove Ran 77 rigs.']").click()
+            page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
+            page.click(".profile-foot button.primary")
+            return self.back(page)
+        tab, focused, _at, _toast, said = self.panel(look)
+        self.assertEqual((tab, focused), ("Documents", True))
+        self.assertTrue(said.startswith("Saved to your fact bank and checked again. Still blocked: 1 problem in the resume. "
+                                        "Resume has numbers not in the fact bank: 77"), said)
+        self.assertEqual(self.tries(), before)
+
+    def test_while_it_checks_the_panel_says_so_rather_than_the_old_verdict(self):
+        self.blocked(self.NUMBER)
+        go = threading.Event()
+        finish = pipeline.finish_job
+
+        def slow(*args, **kw):
+            go.wait(20)
+            return finish(*args, **kw)
+
+        def look(page, dialogs):
+            self.save(page)
+            page.wait_for_selector("#drawer:not([hidden]) .verdict")
+            page.wait_for_function("() => document.activeElement.matches('#drawer .verdict')")
+            during = page.locator("#drawer .verdict").all_inner_texts(), page.locator("#drawer .not-sourced").count()
+            go.set()
+            return during, self.back(page)[1]
+        with mock.patch.object(server, "finish_job", side_effect=slow):
+            try:
+                (verdicts, ways), focused = self.panel(look)
+            finally:
+                go.set()
+        self.assertEqual((verdicts, ways), (["Saved to your fact bank. Checking the draft again…"], 0))
+        self.assertTrue(focused)
+
+    def test_leaving_while_it_checks_isnt_pulled_back(self):
+        self.blocked(self.NUMBER)
+        go = threading.Event()
+        finish = pipeline.finish_job
+
+        def slow(*args, **kw):
+            go.wait(20)
+            return finish(*args, **kw)
+
+        def look(page, dialogs):
+            self.save(page)
+            page.wait_for_function("() => document.activeElement.matches('#drawer .verdict')")
+            page.keyboard.press("Escape")
+            go.set()
+            page.wait_for_function("() => document.getElementById('said').textContent.match(/checked again/i)")
+            return page.locator("#drawer").is_visible(), page.evaluate("() => document.getElementById('said').textContent")
+        with mock.patch.object(server, "finish_job", side_effect=slow):
+            try:
+                shown, said = self.panel(look)
+            finally:
+                go.set()
+        self.assertFalse(shown)
+        self.assertIn(support.LETTER_ROLE[0], said)
+
+    def test_a_check_that_was_refused_says_why_and_keeps_the_save(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            page.route("**/action", lambda route: route.fulfill(status=400, content_type="application/json", body='{"error": "Not now."}'))
+            self.save(page)
+            page.wait_for_function("() => document.getElementById('refresh-error')?.textContent")
+            page.wait_for_function("() => document.activeElement.matches('#drawer .verdict')")
+            return page.locator("#refresh-error").inner_text(), page.locator("#drawer .verdict").first.inner_text()
+        error, verdict = self.panel(look)
+        self.assertIn("Saved to your fact bank, but the draft wasn't checked", error)
+        self.assertIn("Not now.", error)
+        # The old verdict stands, with its way to check again.
+        self.assertIn("The assay blocked this draft", verdict)
         self.assertIn(self.NUMBER, self.facts.read_text(encoding="utf-8"))
 
     def test_nothing_is_asked_where_nothing_disagrees(self):
@@ -741,8 +843,11 @@ class SavedFromABlockedDraft(BlockedPanel):
         def look(page, dialogs):
             self.add_facts(page)
             page.click(".profile-foot button:text-is('Go back to the job')")
-            return self.back(page)[0], dialogs
-        self.assertEqual(self.panel(look), ("Documents", []))
+            return self.back(page), dialogs
+        (tab, focused, _at, _toast, said), asked = self.panel(look)
+        self.assertEqual((tab, focused, asked), ("Documents", True, []))
+        # Nothing was saved just now, so it doesn't say so.
+        self.assertEqual(said, "Checked again. The assay passed this draft.")
 
 
 class ConfirmSaid(Panel):

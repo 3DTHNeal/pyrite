@@ -812,9 +812,9 @@ function profileFallback(step) {
 // The job whose blocked lines this section was opened to add, while it's open for them.
 const profileFrom = (step) => (profileMemo.step === step.id && profileMemo.from) || null;
 
-function profileBackToJob(from) {
+function profileBackToJob(from, saved = false) {
   showTab(from.tab.replace(/^#/, ""));
-  openAtVerdict(from.job);
+  backToVerdict(from.job, saved);
 }
 
 function profileFoot(step, built) {
@@ -917,8 +917,9 @@ async function profileSave(step, foot, button, error, then) {
   const saved = (data) => {
     profileTake(data);
     profilePending = null;
-    toast(from ? "Saved to your fact bank. Check again reads the draft against it." : "Saved. The files as they were before are in History.");
-    if (from) profileBackToJob(from);
+    // Going back to a job checks its draft, and says both once it has (#662).
+    if (!from) toast("Saved. The files as they were before are in History.");
+    if (from) profileBackToJob(from, true);
     else if (then) then();
     else renderProfile();
   };
