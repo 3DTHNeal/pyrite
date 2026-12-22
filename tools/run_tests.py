@@ -271,12 +271,12 @@ def run(chosen: list[str], jobs: int, coverage: bool, scratch: Path, started: fl
             say(f"  {test}")
     if bad or apart:
         say(apart or f"FAILED: {len(bad)} of {len(done)} processes. The output of each is above.")
-        return 1
+    combined = 0
     if coverage:
         # Named one by one: given the folder, combine looks only for files named as the result will be.
         data = [str(path) for path in sorted(scratch.glob("coverage.*"))]
-        return subprocess.run([sys.executable, "-m", "coverage", "combine", "--quiet", *data], cwd=ROOT).returncode
-    return 0
+        combined = subprocess.run([sys.executable, "-m", "coverage", "combine", "--quiet", *data], cwd=ROOT).returncode
+    return 1 if bad or apart else combined
 
 
 if __name__ == "__main__":

@@ -201,7 +201,11 @@ class Coverage(Runner):
         data = self.folder / ".coverage"
         with mock.patch.dict("os.environ", {"COVERAGE_FILE": str(data)}):
             code, said = self.ran("--coverage", split={"test_a": 2})
-        self.assertEqual(code, 0, said)
+            self.assertEqual(code, 0, said)
+            data.unlink()
+            self.write("test_bad.py", "import nothing_here\n")  # A failed run's data is kept too.
+            code, said = self.ran("--coverage", split={"test_a": 2})
+            self.assertEqual(code, 1, said)
         measured = coverage.CoverageData(str(data))
         measured.read()
         self.assertIn(str(CODE_ROOT / "tools" / "run_tests.py"), measured.measured_files())

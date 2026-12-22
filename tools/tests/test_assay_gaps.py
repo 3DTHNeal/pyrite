@@ -1,5 +1,6 @@
 """Two gaps the probe found, closed by decision (#78): a job title put together from words the sources use, and the
 company being applied to approving its own name as a skill. docs/assay.md records the decisions."""
+import functools
 import re
 import time
 import tomllib
@@ -614,14 +615,14 @@ class TitleOwnership(unittest.TestCase):
 
     def test_a_long_line_is_read_in_linear_time(self):
         # #369: each title is placed by the words near it, so a long line costs what its length does. Read
-        # quadratically, the draft alone took over 20 seconds.
-        import time
+        # quadratically, the draft alone took over 20 seconds. The longer read here is a 150,000-character draft line and
+        # a 285,000-character fact.
+        def read(unit, size):
+            checks.title_errors("- " + unit * (size // len(unit)), SOURCES, CFG["guard"], "Resume")
+            checks.known_titles(f"{SOURCES}\n- {unit * (size * 19 // 10 // len(unit))}\n")
         for unit in ("2 were promoted to Staff Engineer and the VP of Engineering, ", "Staff Engineer. "):
             with self.subTest(unit):
-                start = time.process_time()
-                checks.title_errors("- " + unit * (150_000 // len(unit)), SOURCES, CFG["guard"], "Resume")
-                checks.known_titles(f"{SOURCES}\n- {unit * (285_000 // len(unit))}\n")
-                self.assertLess(time.process_time() - start, 10)
+                assert_linear(self, functools.partial(read, unit), 37_500)
 
     def test_a_long_letter_or_answer_line_is_read_in_linear_time(self):
         # #385: a letter's or an answer's roles are paired with employers, read for the application and for dates by
