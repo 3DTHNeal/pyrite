@@ -254,6 +254,7 @@ class OnThePage(unittest.TestCase):
         report = app[app.index("function renderBriefing("):app.index("// Checking again rebuilds the documents")]
         self.assertIn("b.failed", report)
         self.assertIn("failed-report", report)
+        self.assertIn("refillFold(", report)  # An open fold stays open when the page draws itself again.
         runs = app[app.index("function renderRuns("):app.index("// Each run's question and what it does")]
         self.assertIn("failedSaid(task)", runs)
         self.assertIn("saidAbove", app[app.index("function renderHealth("):app.index("function renderLetterKeys(")])

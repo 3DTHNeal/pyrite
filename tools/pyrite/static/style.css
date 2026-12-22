@@ -139,7 +139,7 @@ h1 { display: flex; align-items: center; font: 700 18px/1.2 var(--mono); letter-
 .sweep .alert { color: var(--bad); font-weight: 600; }
 .runs { margin: 0; }
 .runs:empty { display: none; }
-.runs summary { cursor: pointer; }
+.runs summary { margin-top: 4px; cursor: pointer; }
 .runs details p { margin: 4px 0; }
 .runs .run-answers { margin: 8px 0 2px; }
 .health .caution { color: var(--warn); }

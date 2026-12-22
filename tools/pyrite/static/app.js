@@ -584,6 +584,18 @@ function renderKpis() {
       s.accepted ? `${s.accepted} accepted` : ""].filter(Boolean).join(", ")));
 }
 
+// Fill a box that may hold a fold, keeping it open, and focus on it, since the page draws itself again every few seconds
+// while a run goes (#600).
+function refillFold(box, ...parts) {
+  const was = box.querySelector("details");
+  const open = Boolean(was && was.open);
+  const focused = Boolean(was && was.querySelector("summary") === document.activeElement);
+  fill(box, ...parts);
+  const now = box.querySelector("details");
+  if (now && open) now.open = true;
+  if (now && focused) now.querySelector("summary").focus({ preventScroll: true });
+}
+
 // The report names jobs as they stood when it was written. Once you've applied or passed since, fold it away and say so.
 // The field report, which names jobs as they stood when the run ended. Once a job it names has moved on, or To do's
 // Send first is another draft, it folds away under what's changed and the draft to send first now (#547), so the
@@ -602,7 +614,7 @@ function renderBriefing() {
   // A run that failed leads with one marked line and the step that fits its cause. The long detail is folded, and said
   // nowhere else (#600).
   if (b.failed) {
-    return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`),
+    return refillFold($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`),
       h("div", { class: "callout bad failed-report" }, h("strong", {}, b.failed.line), h("p", {}, b.failed.next),
         b.failed.detail ? h("details", {}, h("summary", {}, `What the run did${parts.length || pick ? `. Out of date: ${why}.${pick}` : ""}`),
           h("p", {}, b.failed.detail)) : null));
@@ -2673,7 +2685,7 @@ function renderRuns() {
       lines.push(h("span", {}, `${run.name} finished ${ago(ended)}. ${kind === "claude" ? "Its field report is on the To do page." : task.detail}`));
     }
   }
-  fill($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
+  refillFold($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
   // With Gmail as your mail, Check boards now starts a Claude run on it, so what that sends is said beside it (#542).
   const sweepSends = $("sweep-sends");
   if (sweepSends) {
