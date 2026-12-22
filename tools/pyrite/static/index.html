@@ -14,6 +14,7 @@
 <body>
 <!-- Hidden by style.css. Without the server the stylesheet can't load, so only then does this show. -->
 <p class="not-served">This is only the dashboard's template, so it can't load any data. <a href="http://127.0.0.1:8787/">Open Pyrite at http://127.0.0.1:8787</a></p>
+<button id="skip" class="skip btn" type="button">Skip to main content</button>
 <div class="shell">
 <!-- The rail names every view, with a count where one helps, so the page needs no key numbers or tab bar above the work. -->
 <nav class="rail" aria-label="Views">
@@ -230,9 +231,9 @@
   </div>
 </dialog>
 
-<dialog id="add-dialog" class="dialog">
+<dialog id="add-dialog" class="dialog" aria-labelledby="add-dialog-title">
   <form id="add-form">
-  <h2>Add a posting</h2>
+  <h2 id="add-dialog-title">Add a posting</h2>
   <p class="muted">For anything the watchlist misses, such as a LinkedIn or referral lead. It goes to the front of the next run. Paste its link and Pyrite reads the posting into the boxes you've left empty. Check what it found, or paste the description yourself, so the resume can be tailored to it.</p>
   <label>Link <input id="add-url" type="url" maxlength="2000" placeholder="https://"></label>
   <p id="add-read" class="muted" role="status" aria-live="polite"></p>
@@ -262,7 +263,7 @@
   </form>
 </dialog>
 
-<dialog id="update-dialog" class="dialog">
+<dialog id="update-dialog" class="dialog" aria-labelledby="update-title">
   <h2 id="update-title">Update Pyrite</h2>
   <p id="update-summary"></p>
   <ul id="update-changes" class="update-changes"></ul>
@@ -276,9 +277,9 @@
 </dialog>
 
 <!-- Opens by itself while nothing names a workspace. Behind it is the demo, to look around in first. -->
-<dialog id="setup-dialog" class="dialog">
+<dialog id="setup-dialog" class="dialog" aria-labelledby="setup-title">
   <form id="setup-form">
-  <h2>Make your workspace</h2>
+  <h2 id="setup-title">Make your workspace</h2>
   <p>Your resumes, fact bank and the jobs Pyrite tracks live in a private folder of their own on this computer. Pyrite's code folder never holds them, so nothing personal can be published from it.</p>
   <label>Your name <input id="setup-name" required maxlength="200" autocomplete="name"></label>
   <small class="muted">As it goes at the top of your resume. Every draft is checked for it.</small>

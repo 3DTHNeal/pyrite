@@ -839,12 +839,16 @@ function renderOrders() {
     const folded = folds[group.kind] ?? group.orders.length > (group.open_up_to || INBOX_OPEN_UP_TO);
     const id = `inbox-group-${index}`;
     const recheck = group.action === "recheck" && !state.demo ? group.orders.map((o) => o.job_id) : [];
+    const count = String(group.orders.length);
+    const what = folded ? groupNames(group.orders) : group.cause || `${count} of these`;
+    // Its name keeps the count apart from the words beside it, and says it once: "Send, 2: Drafts that passed…" (#591).
+    const named = `${group.kind}, ${what.startsWith(`${count} `) ? "" : `${count}: `}${sentence(what)}${folded && group.cause ? ` ${group.cause}` : ""}`;
     return h("li", { class: `order-group${folded ? " folded" : ""}`, "data-key": `group|${group.kind}` },
       h("div", { class: "group-head" },
-        h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind,
+        h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind, "aria-label": named,
           title: folded ? "Shows each of them" : "Folds them into this line", onclick: () => foldGroup(group.kind, !folded) },
-          h("span", { class: kindClass(group.kind) }, group.kind, " ", h("span", { class: "group-count" }, String(group.orders.length))),
-          h("span", {}, h("span", { class: "what" }, folded ? groupNames(group.orders) : group.cause || `${group.orders.length} of these`),
+          h("span", { class: kindClass(group.kind) }, group.kind, " ", h("span", { class: "group-count" }, count)),
+          h("span", {}, h("span", { class: "what" }, what),
             folded && group.cause ? h("span", { class: "why" }, group.cause) : null),
           h("span", { class: "group-chevron", "aria-hidden": "true" })),
         recheck.length ? checkButton(recheck, `Check all ${recheck.length} again`) : null),
@@ -910,6 +914,11 @@ function todoCounts() {
   return { now: state.orders.filter((o) => badge(o) === "now").length, setup: state.orders.filter((o) => badge(o) === "setup").length };
 }
 
+// A rail button named by its view, with what's counted beside it, if anything.
+function railNamed(button, counted) {
+  button.setAttribute("aria-label", [button.querySelector(".rail-label").textContent, counted].filter(Boolean).join(", "));
+}
+
 // The rail's counts, and each pipeline stage under Pipeline with how many jobs are at it now, each counted once. A
 // stage opens its own page.
 function renderRail() {
@@ -918,6 +927,8 @@ function renderRail() {
     el.textContent = value ? value.toLocaleString() : "";
     el.className = `rail-count${tone ? ` ${tone}` : ""}`;
     el.title = why || "";
+    // Named as "Prospects, 12", since the two run together in the button's own words.
+    railNamed(el.closest("button"), el.textContent);
   };
   const todo = todoCounts();
   const setupSaid = todo.setup ? `${plural(todo.setup, "setup item")} under Finish setup` : "";
@@ -926,7 +937,7 @@ function renderRail() {
   const setupMark = $("count-todo-setup");
   setupMark.hidden = !todo.setup;
   setupMark.title = todo.setup ? (todo.now ? `And ${setupSaid}` : `Nothing needs you now but ${setupSaid}`) : "";
-  fill(setupMark, todo.setup ? h("span", { class: "visually-hidden" }, `, and ${setupSaid}`) : null);
+  if (todo.setup) railNamed(setupMark.closest("button"), `${todo.now ? `${todo.now.toLocaleString()}, and ` : ""}${setupSaid}`);
   count("count-radar", state.stats.to_triage, "", `${state.stats.fresh} new, ${plural(state.stats.possible_ghosts, "possible ghost")}`);
   const closed = (state.closed || []).reduce((sum, c) => sum + c.count, 0);
   count("count-archive", closed, "", closedLine());
@@ -943,7 +954,7 @@ function renderRail() {
   // The funnel's first stage is Prospects, which has its own place in the rail. The rest line up with the board's columns.
   const stages = state.funnel.filter((f) => f.stage !== "Prospects");
   fill($("rail-stages"), stages.map((f, index) => h("button", {
-    class: `rail-stage${f.count ? "" : " none"}`, type: "button", title: `${f.stage}: ${f.count}`, "data-stage": COLUMNS[index].slug,
+    class: `rail-stage${f.count ? "" : " none"}`, type: "button", title: `${f.stage}: ${f.count}`, "aria-label": `${f.stage}, ${f.count.toLocaleString()}`, "data-stage": COLUMNS[index].slug,
     "aria-current": stageOnShow() === COLUMNS[index].slug ? "page" : null,
     onclick: () => showTab(`pipeline/${COLUMNS[index].slug}`) },
   stageIcon(f.icon), h("span", { class: "rail-label" }, f.stage), h("span", { class: "rail-count" }, f.count.toLocaleString()))));
@@ -954,6 +965,8 @@ const stageOnShow = () => ($("view-stage").hidden ? "" : stageAt);
 
 // The top bar's one line of status: what's running, else when the boards were last read and how many things are wrong.
 // The paragraphs it sums up, and the run buttons, open from it.
+let statusSaid = "";  // What it last said, without how long ago.
+
 function renderStatus(error = "") {
   const tasks = state ? state.tasks || {} : {};
   const busy = Object.keys(RUNS).find((kind) => tasks[kind] && tasks[kind].state === "running");
@@ -972,8 +985,14 @@ function renderStatus(error = "") {
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
   const paused = !error && !kept && state && state.paused;
   if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
-  // Written only when it changes: it's a live region, and the same words written again are read again (#576).
-  if ($("status-text").textContent !== text) $("status-text").textContent = text;
+  // Written only when it changes: it's a live region, and the same words written again are read again (#576). How long
+  // ago the boards were read changes by the minute and is no news, so that alone is written without being said (#591).
+  if ($("status-text").textContent !== text) {
+    const news = text.replace(/ (?:just now|yesterday|\d+[mhd] ago)/, "");
+    $("status-text").setAttribute("aria-live", news === statusSaid ? "off" : "polite");
+    statusSaid = news;
+    $("status-text").textContent = text;
+  }
   $("status-icon").src = `/static/icons/${busy === "sweep" ? "pan" : busy ? "anvil" : problems ? "tarnished" : "pan"}-24.png`;
   $("status").classList.toggle("problem", Boolean(problems) && !busy);
   $("status").title = problems ? "Something needs a look. Click for the details." : "Click for the details and the run buttons.";
@@ -3028,9 +3047,7 @@ function render() {
   renderLetterKeys();
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
-  // The to-do count shows in the browser tab, so a background tab says when something needs you, as the rail's does.
-  const todo = todoCounts().now;
-  document.title = todo ? `(${todo}) Pyrite` : "Pyrite";
+  renderTitle();
   renderSweep();
   renderRuns();
   renderHealth();
@@ -3045,6 +3062,16 @@ function render() {
   renderArchive();
   renderSources();
   sayWhatEnded(focusWas);
+}
+
+// The browser tab names the view, then the app, which index.html names (#591). The to-do count is in it whichever view is
+// on show, so a background tab says when something needs you, as the rail does.
+const APP_NAME = document.title;
+function renderTitle() {
+  const tab = tabs.find((t) => t.hasAttribute("aria-current")) || tabs[0];
+  const view = stageOnShow() ? stageColumn(stageAt).title : tab.querySelector(".rail-label").textContent;
+  const todo = state ? todoCounts().now : 0;
+  document.title = `${!todo ? view : tab === tabs[0] ? `${view} (${todo})` : `(${todo}) ${view}`} · ${APP_NAME}`;
 }
 
 // The last state the server sent, kept in this browser so the next load shows it at once while the server works out the
@@ -4219,7 +4246,9 @@ function othersChecked(rechecked) {
 let verdictIds = 0;
 function verdictBox(kind, heading, ...rest) {
   const id = `verdict-${++verdictIds}`;
-  return h("div", { class: `callout ${kind}`, role: "group", "aria-labelledby": id, tabindex: "-1" }, h("strong", { id }, heading), ...rest);
+  // Its first line is a heading too, so moving by headings finds the verdict (#591).
+  return h("div", { class: `callout ${kind}`, role: "group", "aria-labelledby": id, tabindex: "-1" },
+    h("strong", { id, role: "heading", "aria-level": "3" }, heading), ...rest);
 }
 
 // The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what happened,
@@ -5077,6 +5106,7 @@ async function openJob(id, list, advance = false) {
     jobActions(job, noteEl),
     ...drawerTabs(id, blocks),
   );
+  $("drawer").setAttribute("aria-label", `${job.title}, ${job.company}`);
   $("drawer").hidden = false;
   placeDrawer();
   markOpenJob();
@@ -5178,7 +5208,7 @@ function roundsBlock(job) {
   };
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
-    h("details", { class: "add-round", open: begun }, h("summary", {}, "Add a round"),
+    h("details", { class: "add-round", "aria-label": "Add a round", open: begun }, h("summary", {}, "Add a round"),
       h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
         h("div", { class: "row" }, day, time, kind), who,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
@@ -5272,7 +5302,7 @@ function jobActions(job, noteEl) {
   const buttons = actionButtons(job, noteEl);
   const shown = buttons.filter((b, i) => i === 0 || (NOT_SENT.includes(job.status) && b.textContent === "Pass"));
   const rest = [...buttons.filter((b) => !shown.includes(b)), ...fixButtons(job)];
-  const more = rest.length ? h("details", { class: "more" }, h("summary", { class: "btn" }, "More"),
+  const more = rest.length ? h("details", { class: "more", "aria-label": "More actions" }, h("summary", { class: "btn" }, "More"),
     h("div", { class: "more-menu" }, rest)) : null;
   return h("div", { class: "stack job-actions" }, noteEl, h("div", { class: "row" }, shown, more),
     h("div", { class: "callout applied-form", hidden: true }),
@@ -5449,7 +5479,7 @@ function paletteGo(index) {
 
 // What the job panel covers while it's open.
 function pageBehind() {
-  return [document.querySelector(".rail"), document.querySelector(".topbar"), document.querySelector("main")].filter(Boolean);
+  return [$("skip"), document.querySelector(".rail"), document.querySelector(".topbar"), document.querySelector("main")].filter(Boolean);
 }
 
 function closeDrawer() {
@@ -6207,6 +6237,7 @@ function showTab(name, focus = false) {
   else if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
   // Settings loads when you come to it, not on each move between its sections, and never over edits you haven't saved.
   if (tab.dataset.tab === "settings" && !dirtyParts.size && (arriving || !settings)) loadSettings();
+  renderTitle();
   if (tab.dataset.tab === "industries") loadIndustries();
   if (tab.dataset.tab === "worksearch") loadWorkSearch();
 }
@@ -6236,6 +6267,8 @@ document.querySelector(".rail-nav").addEventListener("keydown", (e) => {
   shown[(to + shown.length) % shown.length].focus();
 });
 $("status").addEventListener("click", () => toggleStatus());
+// Past the rail and the top bar to the view on show. A button, since the address is what names the view.
+$("skip").addEventListener("click", () => { const heading = focusHeading(focusScope(null)); if (heading) focusPut(heading); });
 // The status details close on Escape or a click anywhere else, as a menu would.
 document.addEventListener("click", (e) => { if (!$("status-pop").hidden && !e.target.closest(".status-wrap")) toggleStatus(false); });
 // #job-56 opens job 56's panel over the tab you're on. Anything else is a tab.
