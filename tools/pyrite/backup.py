@@ -202,8 +202,8 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     """Put a copy from data/backups back as data/pyrite.db: {"restored": name, "saved_first": the copy made first, or
     None, "set_aside": where a database that wouldn't open went, or ""}.
 
-    Only a copy in data/backups, by its own name. Refused while a run is going, since it would write over what the run
-    writes. The database as it stands is copied first, so putting one back can itself be undone. The chosen copy is read
+    Only a copy in data/backups, by its own name. Refused while a run or a rewrite is going, since it would write over what
+    that writes. The database as it stands is copied first, so putting one back can itself be undone. The chosen copy is read
     before that, so the copy made first can't push it out. SQLite's backup writes it into the open database, under its
     lock, so the dashboard and anything else with it open see it at once.
 
@@ -217,6 +217,8 @@ def restore(root: Path, name: str) -> dict[str, Any]:
     copy = _folder(root) / name
     if not copy.is_file():
         raise ValueError(f"There's no {name} in {FOLDER.as_posix()}.")
+    from . import drafthold  # Here, as in _put_back.
+
     database = root / "data" / "pyrite.db"
     chosen = sqlite3.connect(":memory:")
     try:
@@ -224,6 +226,8 @@ def restore(root: Path, name: str) -> dict[str, Any]:
             raise ValueError(f"{name} can't be put back: it isn't a whole Pyrite database. Nothing was changed.")
         with closing(sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)) as source:
             source.backup(chosen)
+        # A copy made while the dashboard checked a draft says it still does, for as long as the dashboard is up (#652).
+        drafthold.forget(chosen, drafthold.CHECK)
         if database.is_file() and not _is_pyrite_database(database):
             aside = _set_aside(database)
             with closing(sqlite3.connect(database)) as target:
@@ -251,14 +255,16 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
     lets go and the other takes hold moves the file's change counter, so the backup stops then, before it has changed
     anything. A write that's still going holds it off for WAIT seconds, and then the backup is given up, rather than
     waiting for ever, as SQLite's backup otherwise would."""
-    from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
+    from . import refresh, tasks  # Here, since they reach much of Pyrite and backup is reached early.
 
     database = root / "data" / "pyrite.db"
     with closing(store.connect(database)) as conn:
-        running = tasks.going(conn)
+        running, writing = tasks.going(conn), refresh.going(conn)
         wal = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
     if running:
         raise ValueError(f"The {running} is going, so nothing was put back. Try again once it has finished.")
+    if writing:
+        raise ValueError(f"{writing}, so nothing was put back. Try again once it's done.")
     saved: dict[str, Any] = {}
     started: list[bool] = []
     counted: list[int] = []
@@ -266,9 +272,11 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
     def going_now() -> None:
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=WAIT)) as conn:
             conn.row_factory = sqlite3.Row
-            running = tasks.going(conn)  # Asked again, in case one started since.
+            running, writing = tasks.going(conn), refresh.going(conn)  # Asked again, in case one started since.
         if running:
             raise ValueError(f"The {running} started, so nothing was put back. Try again once it has finished.")
+        if writing:
+            raise ValueError(f"{writing}, so nothing was put back. Try again once it's done.")
 
     def held(status: int, remaining: int, pages: int) -> None:
         if started:

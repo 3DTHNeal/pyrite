@@ -17,7 +17,7 @@ from pathlib import Path
 
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
 
-from pyrite import backup, cli, discover, launch, profile, server, store, tasks
+from pyrite import backup, cli, discover, drafthold, launch, profile, refresh, server, store, tasks
 
 
 class Workspace(unittest.TestCase):
@@ -152,6 +152,64 @@ class PutBack(Workspace):
             with self.assertRaisesRegex(ValueError, "started"):
                 backup.restore(self.root, old["name"])
         self.assertEqual(self.ids(), ["1", "2"])
+
+    def draft(self, conn):
+        """The job "1" as a ready draft with a folder, on a workspace of its own."""
+        conn.execute("UPDATE jobs SET status = 'ready', app_folder = 'applications/acme' WHERE source_id = '1'")
+        conn.commit()
+        job = conn.execute("SELECT * FROM jobs WHERE source_id = '1'").fetchone()
+        return job["id"], job["company"]
+
+    def test_refused_while_a_draft_is_rewritten_or_checked_and_names_it(self):
+        # Put back, the older database has no hold on the draft, so a run would take it too (#652).
+        old = backup.make(self.root)
+        with closing(store.connect()) as conn:
+            job, company = self.draft(conn)
+            for which, kind in refresh.KINDS.items():
+                with self.subTest(which):
+                    store.log_event(conn, job, kind.started, "")  # Asked for, and its worker not yet at the draft.
+                    conn.commit()
+                    with self.assertRaises(ValueError) as refused:
+                        backup.restore(self.root, old["name"])
+                    self.assertEqual(str(refused.exception), f"{kind.label} is rewriting the {company} draft, so nothing "
+                                                             "was put back. Try again once it's done.")
+                    with drafthold.holding(conn, job, drafthold.REWRITE), self.assertRaisesRegex(ValueError, kind.label):
+                        backup.restore(self.root, old["name"])
+                    store.log_event(conn, job, refresh.DONE, "")
+                    conn.commit()
+            for by, says in ((drafthold.CHECK, f"The {company} draft is being checked"), (drafthold.RUN, f"A run is writing the {company} draft")):
+                with self.subTest(by), drafthold.holding(conn, job, by), self.assertRaisesRegex(ValueError, says):
+                    backup.restore(self.root, old["name"])
+            self.assertEqual(conn.execute("SELECT status FROM jobs WHERE id = ?", (job,)).fetchone()[0], "ready")
+        backup.restore(self.root, old["name"])  # Nothing going, so it goes back.
+
+    def test_a_rewrite_that_starts_after_the_first_check_is_caught_by_the_second(self):
+        old = backup.make(self.root)
+        with closing(store.connect()) as conn:
+            job, _ = self.draft(conn)
+        real, looks = refresh.going, []
+
+        def going(conn):
+            looks.append(1)
+            if len(looks) == 1:
+                with closing(store.connect()) as other:
+                    store.log_event(other, job, refresh.STARTED, "")
+                    other.commit()
+                return None
+            return real(conn)
+        with mock.patch.object(refresh, "going", side_effect=going), self.assertRaisesRegex(ValueError, "Refresh resume is rewriting"):
+            backup.restore(self.root, old["name"])
+        self.assertEqual(len(looks), 2)
+
+    def test_a_copy_made_during_a_check_holds_no_draft_once_its_put_back(self):
+        # The check ran in the dashboard, which is still going, so its note would hold the draft until a restart.
+        with closing(store.connect()) as conn:
+            job, _ = self.draft(conn)
+            with drafthold.holding(conn, job, drafthold.CHECK):
+                old = backup.make(self.root)
+        backup.restore(self.root, old["name"])
+        with closing(store.connect()) as conn:
+            self.assertIsNone(drafthold.holder(conn, job))
 
     def test_a_locked_database_is_never_set_aside(self):
         # A run writing in a database that isn't yet in WAL mode keeps Pyrite from even opening it (#277).
