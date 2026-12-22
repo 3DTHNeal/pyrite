@@ -197,6 +197,22 @@ class IApplied(Panel):
         self.assertIn("today anyway?", asked[0])
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
 
+    def test_the_ready_to_send_desks_button_asks_the_same(self):
+        self.confirm(HONEST)
+        self.assertTrue(self.draft(CONFIRMABLE_RESUME.rstrip("\n") + "\n" + WARNED)["ok"])
+
+        def look(page, dialogs):
+            page.click("#drawer .job-actions .btn.primary")
+            page.click("#drawer button:text-is('Close')")
+            page.evaluate("() => { location.hash = '#pipeline/ready'; }")
+            page.locator("button:visible:text-is('I applied')").first.click()
+            page.wait_for_timeout(200)
+            return dialogs
+        asked = self.panel(look, "Overview", accept=False)
+        self.assertEqual(len(asked), 2, asked)
+        self.assertIn("a line you confirmed as honest", asked[1])
+        self.assertEqual(asked[0], asked[1])
+
 
 FACTS = """# Fact bank
 

@@ -267,6 +267,9 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["stale_sign_off"] = _stale_sign_off(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
     # And a contact line from before a change, which Check again can't pass for the same reason (#429).
     job["stale_contact"] = checks.stale_contacts(ROOT / job["app_folder"], cfg) if job["changed_since_check"] else {}
+    # The lines you confirmed as honest that a ready draft holds, which I applied's question names, here and on the
+    # Ready desk (#596).
+    job["confirmed_in_draft"] = drafts.confirmed_in(job, cfg)
     # Once sent, the documents are a record, not a draft: nothing rebuilds or refreshes them.
     job["frozen"] = bool(job["applied_at"])
     if job["frozen"]:
@@ -1230,8 +1233,6 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
     job["confirm_covers"] = drafts.covered_by(job)
-    # The lines you confirmed as honest that a ready draft holds, which I applied's question names (#596).
-    job["confirmed_in_draft"] = drafts.confirmed_in(job, cfg)
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
     job["answers_run"] = answers.states(conn).get(job_id)
