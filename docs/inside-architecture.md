@@ -63,7 +63,13 @@ The status list is in `STATUSES`, from `new` through `accepted` and the closed o
 
 ### Schema changes
 
-There's no migration framework and no schema version number. Every `connect()` runs `SCHEMA`, whose `CREATE TABLE IF NOT EXISTS` makes any table that's missing, and then `_migrate()`, which reads each table's columns and adds what an older database lacks with `ALTER TABLE ... ADD COLUMN`. Two processes can open an old database at the same moment, such as a pan and the dashboard, so a "duplicate column" error is read as the other one having got there first. The one larger change, adding repost tracking and back-filling `listings` from what `jobs` already knew, runs inside `BEGIN IMMEDIATE` and checks again once it holds the lock. Fix-ups to old data, such as `_mark_cut_reasons()`, are written to find nothing the second time. So you can update Pyrite and keep your database: the first command after the update brings it up to date. Scoring is versioned separately, through `scoring_version` in `meta` (`_stamp_scoring()`), so a change to how postings are scored rescores the prospects on the next pan.
+The database keeps its version in `PRAGMA user_version`. `MIGRATIONS` in `store.py` lists the steps that bring it up to date, each a function numbered by the version it brings the database to, and `DB_VERSION` is the last one. Every `connect()` reads the version. An up-to-date database is only opened. One that's behind takes the steps it hasn't had in one transaction under `BEGIN IMMEDIATE`, so a step that fails, or a computer that stops, leaves it as it was, and of two processes that open it at once, one does the work. The look stays in `connect()`, not only at start, because **Put back** can place an older database under an open dashboard.
+
+Version 0 is a new file, or a database from before versions were kept. The first step serves both: it runs `SCHEMA`, whose `CREATE TABLE IF NOT EXISTS` makes any table that's missing, then adds the columns an older one lacks. Every later change is a step of its own at the end of the list, never an edit to `SCHEMA` or to a step people have run. `test_migrations.py` takes databases that older releases made through all of it.
+
+A database newer than the code is refused before anything in it changes (`Newer`), since this code could misread it. The message says to update, or to put back a backup from before. If the code in Pyrite's folder is new enough, as when an update landed under an open dashboard, it says to press **Restart to update** instead. Updating, restarting and Put back work on a newer database too, since they're the ways out. A release from before versions were kept can't tell, and opens it.
+
+Scoring is versioned separately, through `scoring_version` in `meta` (`_stamp_scoring()`), so a change to how postings are scored rescores the prospects on the next pan.
 
 ### Why a job's number is never reused
 

@@ -631,7 +631,7 @@ class OlderDatabase(unittest.TestCase):
             conn.commit()
             for statement in ("DROP TABLE listings", "ALTER TABLE jobs DROP COLUMN reposts", "ALTER TABLE jobs DROP COLUMN redates",
                               "ALTER TABLE jobs DROP COLUMN first_posted_at", "ALTER TABLE jobs DROP COLUMN last_reposted_at",
-                              "ALTER TABLE source_status DROP COLUMN tracked_since"):
+                              "ALTER TABLE source_status DROP COLUMN tracked_since", "PRAGMA user_version = 0"):
                 conn.execute(statement)
             conn.commit()
             conn.close()
@@ -655,6 +655,7 @@ class OlderDatabase(unittest.TestCase):
                                 VALUES ('greenhouse:a', ?, 'A', 'T', 'x', 'x', ?)""", (source_id, reason))
             conn.execute("ALTER TABLE jobs DROP COLUMN sent_files")
             conn.execute("ALTER TABLE jobs DROP COLUMN sent_ack")
+            conn.execute("PRAGMA user_version = 0")
             conn.commit()
             conn.close()
             for _ in range(2):  # Marked once: the second connection finds nothing left to mark.
@@ -671,6 +672,7 @@ class OlderDatabase(unittest.TestCase):
             conn.execute("INSERT INTO tasks (kind, started_at, updated_at, finished_at, ok, detail) VALUES ('tailor', 'x', 'x', 'x', 0, 'Stopped.')")
             conn.execute("ALTER TABLE tasks DROP COLUMN problem")
             conn.execute("ALTER TABLE tasks DROP COLUMN cleared_at")
+            conn.execute("PRAGMA user_version = 0")
             conn.commit()
             conn.close()
             conn = store.connect(path)

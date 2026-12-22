@@ -1695,6 +1695,9 @@ class Handler(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 self._json({"error": "The database couldn't do that. The details are in the window the dashboard is "
                                      "running in."}, 500)
+        except store.Unusable as err:
+            # Its words say what to do. `newer` has the page look for the restart they ask for (#246).
+            self._json({"error": str(err), "newer": isinstance(err, store.Newer)}, 500)
         except ConnectionError:
             pass  # The browser went away mid-answer.
         except Exception:
@@ -1931,6 +1934,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(err)}, 409)
             except ValueError as err:
                 return self._json({"error": str(err)}, 400)
+        if path in ("/api/update", "/api/restart"):
+            # Before the database is opened, since either may be what it needs: newer code has moved it on (#246).
+            try:
+                return self._restart() if path == "/api/restart" else self._update(load_config(), body.get("switch") is True)
+            except ValueError as err:
+                return self._json({"error": str(err)}, 400)
         conn = connect()
         cfg = load_config()
         try:
@@ -1979,10 +1988,6 @@ class Handler(BaseHTTPRequestHandler):
                     tasks.start(conn, kind, tasks.args_of(conn, task_id) if kind == tasks.GENERIC else None)
                     return self._json({"ok": True, "started": kind}, 202)
                 return self._json({"ok": True})
-            if path == "/api/update":
-                return self._update(conn, cfg, body.get("switch") is True)
-            if path == "/api/restart":
-                return self._restart()
             if path == "/api/industries/outlook":
                 outlook.start(cfg, str(body.get("name") or ""))
                 return self._json({"ok": True}, 202)
@@ -2039,14 +2044,14 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
-    def _update(self, conn, cfg: dict[str, Any], switch: bool) -> None:
+    def _update(self, cfg: dict[str, Any], switch: bool) -> None:
         """Update Pyrite's code to GitHub's main, then restart on it once the page has heard what happened. `switch`
         says the page offered to switch the code folder to main, so a folder on another branch may be."""
         # The page hides the button then, but `check_updates = false` promises GitHub is never asked, so this keeps it.
         if not updates_on(cfg):
             raise ValueError("check_updates = false under [dashboard], so Pyrite doesn't ask GitHub. Update with "
                              "`git pull` instead.")
-        running = tasks.going(conn)
+        running = _going()
         if running:
             raise ValueError(f"A {running} is going, and updating the code under it could break it. Update once it's done.")
         done = update.apply(demo=IS_EXAMPLE, switch=switch)
@@ -2113,6 +2118,13 @@ def updates_on(cfg: dict[str, Any]) -> bool:
     return cfg.get("dashboard", {}).get("check_updates", True) is not False
 
 
+def _going() -> str | None:
+    """The run going now, by its label, which an update waits for. Asked of a database newer than this code too, since
+    an update is what that needs."""
+    with closing(connect(newer_ok=True)) as conn:
+        return tasks.going(conn)
+
+
 def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
     """What the Update available button needs: whether GitHub's main is ahead of this copy, and anything stopping the
     update. `check_updates = false` under [dashboard] means GitHub is never asked.
@@ -2125,11 +2137,7 @@ def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
         return {"available": False, "off": True, "moved": moved}
     found = {**update.check(demo=IS_EXAMPLE), "moved": moved}
     if found.get("available") and not found.get("why_not"):
-        conn = connect()
-        try:
-            running = tasks.going(conn)
-        finally:
-            conn.close()
+        running = _going()
         if running:
             found["why_not"] = f"A {running} is going, and updating the code under it could break it. Update once it's done."
     return found

@@ -778,6 +778,8 @@ class Discovery(Base):
         self.conn.execute("CREATE TABLE rejected (source_key TEXT NOT NULL, source_id TEXT NOT NULL, reason TEXT, "
                           "ts TEXT NOT NULL, PRIMARY KEY (source_key, source_id))")
         self.conn.execute("INSERT INTO rejected VALUES ('greenhouse:acme', '9', 'title', '2026-01-01')")
+        self.conn.commit()
+        self.conn.execute("PRAGMA user_version = 0")
         store._migrate(self.conn)
         self.assertLessEqual({"company", "title", "location", "workplace", "listed"},
                              {row["name"] for row in self.conn.execute("PRAGMA table_info(rejected)")})
@@ -813,6 +815,7 @@ class Discovery(Base):
         path = Path(self.tmp.name) / "older.db"
         older = store.connect(path)
         older.execute("ALTER TABLE source_status DROP COLUMN left_out")
+        older.execute("PRAGMA user_version = 0")
         older.commit()
         older.close()
         newer = store.connect(path)

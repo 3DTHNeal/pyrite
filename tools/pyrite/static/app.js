@@ -3110,6 +3110,8 @@ async function refresh() {
     const said = err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message;
     $("sweep").textContent = said;
     renderStatus(said);
+    // Newer code has moved the database on, so the button that restarts onto it is looked for now, not in an hour (#246).
+    if (err.data && err.data.newer) checkUpdate();
   }
 }
 
