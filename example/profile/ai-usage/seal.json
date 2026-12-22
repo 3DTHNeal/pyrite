@@ -7,8 +7,8 @@
  "review": {
   "review.md": "fa6c8f1aedea894d4a0c905a0e305a4aedb5e680cb83c1d39f3d85380018f24a",
   "evidence.md": "da7def6229328f53aefab1dc8dedab34ad4eb81a441e61fd992f1c8ba9c48507",
-  "rules": "99f7cd24d87446a90ddeab4a3c6ba82e026b621f04f223a16fc63be05380b4df",
-  "checker": "1.9.0 + pyrite 15",
+  "rules": "6c95fa8f246554bb431db39ae2aad954dbe8de5a5065d14dc6d6a81961288145",
+  "checker": "1.9.0 + pyrite 16",
   "written": "2026-11-30T09:30:00+00:00",
   "dropped": 0
  }

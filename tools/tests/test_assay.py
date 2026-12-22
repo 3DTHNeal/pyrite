@@ -890,6 +890,43 @@ class Evasion(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(confidential(f"I shipped {name} on time."))
 
+    def test_a_confidential_name_run_into_a_number_is_still_the_name(self):
+        # "SkyLift900" and "Bluebird2" were only terms to approve, and approving one let the name out (#482). SkyLift and
+        # Bluebird have patterns under [guard] here; Nightjar, Hawk-Eye and Falcon9 are only listed in the fact bank.
+        facts = (store.ROOT / "profile" / "facts.md").read_text(encoding="utf-8")
+        listed = facts.replace("## Do not use\n", "## Do not use\n- Codename Nightjar\n- Codename Hawk-Eye\n- Codename Falcon9\n")
+        approved = ("SkyLift900", "Bluebird2", "Nightjar2", "NightjarV2", "Nightjar_v2", "Hawk-Eye3", "Falcon90", "Nightjars7")
+
+        def read(rel):
+            text = listed if rel == "profile/facts.md" else (store.ROOT / rel).read_text(encoding="utf-8")
+            return text + "\n" + "\n".join(approved) + "\n" if rel.endswith("approved-terms.txt") else text
+
+        blocked = checks.blocked_patterns(CFG, read)
+        sources = SOURCES + "\n" + "\n".join(approved)
+
+        def confidential(line, kind):
+            if kind == "brief":
+                with mock.patch.object(checks, "blocked_patterns", return_value=blocked):
+                    errors, _ = checks.check_brief(f"{BRIEF}\n{line}\n", CFG, sources, "Acme", "Staff Firmware Engineer")
+            else:
+                draft = {"resume": f"{RESUME}\n- {line}\n", "letter": f"{LETTER.rstrip()}\n\n{line}\n", "answer": line}[kind]
+                role = LETTER_ROLE if kind == "letter" else ("Acme", "Principal Engineer")
+                errors, _ = checks.check_text(draft, kind, CFG, sources, *role, blocked=blocked)
+            return [error for error in errors if "uses a confidential term" in error]
+
+        for name in ("SkyLift900", "skylift900", "Sky-Lift900", "Bluebird2", "Bluebirds2", "Bluebird2b", "Bluebird_2", "bluebird_v2",
+                     "2Bluebird", "Nightjar2", "night-jar2", "Nightjars7", "Nightjar_v2", "my_nightjar", "Hawk-Eye3", "HawkEye3",
+                     "Falcon9", "Falcon9_beta", "hive2"):
+            for kind in ("resume", "letter", "answer", "brief"):
+                with self.subTest(name=name, kind=kind):
+                    self.assertEqual(len(confidential(f"I shipped the {name} on time.", kind)), 1)
+        # What it's run into is part of the name found, so nothing of it is judged again as a number or a term.
+        self.assertIn("'SkyLift900'", confidential("I shipped the SkyLift900 on time.", "resume")[0])
+        # A longer word isn't the name, and neither is a name that ends in a number with more digits after it.
+        for word in ("Nightjarring", "bluebirding", "achiever", "archived", "Falcon90", "Falcon91x", "8017"):
+            with self.subTest(word=word):
+                self.assertEqual(confidential(f"I shipped the {word} on time.", "resume"), [])
+
     def test_praise_shaped_like_a_denial_denies_nothing(self):
         for line in ("- No stranger to ISO 26262.", "- Not new to ISO 26262 audits.", "- I have no shortage of ISO 26262 experience.",
                      "- Never far from ISO 26262 work.", "- Without question the team's ISO 26262 lead.",

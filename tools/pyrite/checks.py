@@ -119,7 +119,11 @@ DRAFTER_VERSION = "3"
 # 15: that short name is the employer only where what follows it can't make another name (an allow-list, read in the
 # line itself), a claim that a job title in parts is yours ("..., the one I hold today") is caught as one in one piece
 # is, and a bracket after a held title naming the job whole is no employer (#508, #530).
-CHECKS_VERSION = "15"
+# 16: a name under "Do not use" run into a number or an underscore, "SkyLift900" or "bluebird_v2", is the name, whatever
+# terms are approved (#482), and a line that gives an amount or a count beside a title is more than a bare title, so one
+# you confirmed counts (#570).
+# After changing this, run tools/seal_example_review.py.
+CHECKS_VERSION = "16"
 CHECKER_VERSION = f"{ASSAY_VERSION} + pyrite {CHECKS_VERSION}"
 # The name the checker is kept under in a pass's record of its sources. It reads as a sentence where the dashboard
 # lists what changed: "the assay changed after it passed".
@@ -453,9 +457,29 @@ def listed_terms(cfg: dict[str, Any], read: Callable[[str], str] | None = None) 
 def blocked_patterns(cfg: dict[str, Any], read: Callable[[str], str] | None = None) -> list[tuple[str, str]]:
     """Every pattern a draft must not match, each with where it comes from: "" for forbidden under [guard], or the
     file whose "Do not use" section names it."""
-    return ([(flexible(pattern), "") for pattern in cfg.get("guard", {}).get("forbidden", [])]
-            + [(listed_name(term) if PLAIN_NAME.fullmatch(term) else widen(pattern), rel)
+    return ([(run_on(pattern, flexible(pattern)), "") for pattern in cfg.get("guard", {}).get("forbidden", [])]
+            + [(listed_name(term) if PLAIN_NAME.fullmatch(term) else run_on(pattern, widen(pattern)), rel)
                for term, pattern, rel in listed_terms(cfg, read)[0]])
+
+
+# A pattern that's a name and nothing more: plain words, or what term_pattern() writes for them, as in "\bhives?\b" or
+# "\bSky[\s-]?Lift\b". Any other regular expression is taken as written.
+NAME_PATTERN = re.compile(r"(?P<edge>\\b)?[A-Za-z0-9]+(?:(?: |\[\\s-\]\?)[A-Za-z0-9]+)*?(?P<plural>s\?)?(?(edge)\\b)")
+
+
+def run_on(pattern: str, written: str) -> str:
+    """`written`, the pattern a draft is searched with for `pattern`, also matching the name run into a number or an
+    underscore: "SkyLift900", "Bluebird2", "bluebird_v2", "my_bluebird". A digit is part of a word to a regular
+    expression, so \\b misses these, and the name was only a term to approve (#482). What follows the name is part of the
+    match, so none of it is judged again. A name that ends in a digit isn't one with more digits after it: "Falcon90"
+    isn't Falcon9. The assay's own names.flexible() should do this upstream."""
+    name = NAME_PATTERN.fullmatch(pattern)
+    if name is None or not (written.startswith(r"\b") and written.endswith(r"\b")):
+        return written
+    bare = pattern.replace(r"\b", "").removesuffix("s?" if name.group("plural") else "")
+    start = r"(?<![^\W\d_])" if bare[0].isalpha() else r"\b"
+    joined = "_" if bare[-1].isdigit() else r"[\d_]"
+    return start + written[2:-2] + rf"(?:{joined}\w*|\b)"
 
 
 # Words of their own that a space can split a one-word name into, as "her on" splits Heron, "not able" and "no table"
@@ -471,12 +495,12 @@ TIGHT_JOIN = JOIN.replace(r"\s", "")
 def listed_name(term: str) -> str:
     """The pattern for a one-word name listed under "Do not use", as `flexible` writes it: in any case, as a plural,
     with digits for letters and split anywhere by what can join a name, but by a space only where neither side is a
-    word of its own, so "night jar" is Nightjar while "her on" isn't Heron (#464)."""
+    word of its own, so "night jar" is Nightjar while "her on" isn't Heron (#464), and run into a number (#482)."""
     lower = term.lower()
     body = respelled(term[0], True) + "".join(
         (JOIN if lower[:at] not in SPLIT_WORDS and lower[at:] not in SPLIT_WORDS else TIGHT_JOIN) + respelled(letter, False)
         for at, letter in enumerate(term[1:], start=1))
-    return rf"\b{body}{'s?' if term[-1].isalpha() and term[-1].lower() != 's' else ''}\b"
+    return run_on(term, rf"\b{body}{'s?' if term[-1].isalpha() and term[-1].lower() != 's' else ''}\b")
 
 
 def with_listed(guard: dict[str, Any], cfg: dict[str, Any], read: Callable[[str], str] | None = None) -> dict[str, Any]:
