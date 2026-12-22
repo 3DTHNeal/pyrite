@@ -5511,7 +5511,8 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
 # fact bank says "Best Paper finalist, ICRA 2024", is warned about with the source line quoted, as sole credit for shared
 # funding is (#568). It never blocks: the record may hold the win in other words, and judging that is the writer's.
 # What a draft says that claims the win, and what a source says that is less than one.
-WIN = re.compile(r"\b(?:won|wins?|winning|winners?|awarded|awards?|prizes?|recipient|first[ -]place|1st[ -]place)\b", re.I)
+WIN = re.compile(r"\b(?:won|wins?|winning|winners?|awarded|awards?|prizes?|recipient|first[ -]place|1st[ -]place|champions?|"
+                 r"victor(?:y|ious)|(?:placed|came|finished|took|ranked)\s+(?:in\s+)?(?:first|1st|(?:the\s+)?top\s+(?:spot|place|honou?rs)))\b", re.I)
 # "Nominated" and "shortlisted" only as said of you, "nominated for" or "was shortlisted", never as what you did to
 # others, "nominated 3 engineers" or "shortlisted 40 candidates".
 LESSER = re.compile(r"\b(?:semi-?finalists?|finalists?|nominees?|nominations?|runners?-up|honou?rable mentions?|"
@@ -5523,7 +5524,34 @@ WIN_DENIED = re.compile(r"(?:\bnot|\bnever|\bno|n't|n’t)\W+(?:\w+\W+)?$", re.I
 AWARD_STOP = COUNT_STOP | {"work", "team", "received", "receive", "receiving", "got", "earned", "named", "honoured",
                            "honored", "place", "nomination", "award", "awards", "won", "win", "wins", "winning",
                            "winner", "winners", "awarded", "prize", "prizes", "recipient", "first", "1st", "not",
-                           "never", "didn't", "didn’t", "was", "part"}
+                           "never", "didn't", "didn’t", "was", "part", "champion", "champions", "victory", "took", "came",
+                           "placed", "finished"}
+# #603: an honour is claimed by naming it, whatever the verb: "Took Best Paper at ICRA", "Best Paper, ICRA 2024". What
+# names one: "Best Student Paper", "Engineer of the Year", "the Osprey Fellowship", "Lakeshore Excellence Award".
+HONOUR = re.compile(r"\b(?P<best>best)(?:[ -][a-z][\w'’]*){1,3}|\b[a-z][\w'’-]*\s+of\s+the\s+(?:year|month|quarter|decade)\b|"
+                    r"(?-i:\b(?:[A-Z][\w'’-]*\s+){1,5}(?:Fellowship|Scholarship|Medal|Trophy|(?P<award>Awards?|Prize))\b)", re.I)
+# What an honour's name goes on to that leaves it an honour; any other word in lowercase makes it another thing, as
+# "Best Paper session" or "the best paper towels", and so do these in capitals.
+HONOUR_GOES_ON = COUNT_STOP | {"honor", "honors", "honour", "honours", "recognition", "title", "distinction", "home", "twice"}
+HONOUR_ASIDE = re.compile(r"(?:sessions?|tracks?|shortlists?|lists?|candidates?|committees?|jury|juries|panels?|categor(?:y|ies)|"
+                          r"contests?|competitions?|nominat\w+|chairs?|judges?|judging|review\w*|ceremon(?:y|ies))", re.I)
+# What says, before an honour, that it was only sought, was someone else's to win, or was missed.
+NOT_WON = re.compile(
+    r"\b(?:up|considered|eligible|appl(?:y|ied|ying)|entered|submitted|compet(?:e|ed|ing)|contend(?:er|ers|ed|ing)?|vied|vying|"
+    r"ran|running|candidates?|recommended|put\s+forward|nominat\w+|short-?list\w*|long-?list\w*)\b[^.;]{0,40}\bfor\b[^.;]{0,30}$|"
+    r"\b(?:judg(?:ed|ing)|chair(?:ed|ing)?|on\s+the\s+(?:jury|panel|committee)|sponsor(?:ed|ing)?|cit(?:ed|ing)|reproduc(?:ed|ing)|extend(?:ed|ing)|"
+    r"announc(?:ed|ing)|organi[sz](?:ed|ing)|present(?:ed|ing)\s+the|nearly|almost|narrowly|miss(?:ed|ing)?|lost|among|"
+    r"one\s+of|(?:close|short|shy)\s+(?:to|of)|built\s+on|based\s+on)\b[^.;]{0,60}$|"
+    r"(?:\bnot|\bnever|\bno|\bwithout|n't|n’t)\W+(?:[\w'’-]+\W+){0,3}$", re.I)
+NOT_WON_REACH = 120
+# A placing below first, which claims no win: "took second place", "won 3rd prize".
+LOWER_PLACE = re.compile(r"\b(?:second|third|fourth|2nd|3rd|4th)[ -](?:place|prize)\b|\b(?:silver|bronze)\s+medal|"
+                         r"\b(?:placed|came|finished|ranked)\s+(?:in\s+)?(?:second|third|fourth|2nd|3rd|4th)\b", re.I)
+# A contest taken is a contest won, as in "took the 2022 Madison robotics hackathon".
+TOOK_CONTEST = re.compile(
+    r"\b(?:took|taken|taking|claimed|captured|clinched|swept)\s+(?:(?!(?:to|in|at|for|from|on|part|place|with|over)\b)"
+    r"[\w'’-]+\s+){0,7}?(?:hackathon|competition|contest|challenge|tournament|championship|olympiad|cup|league|title|trophy)\b"
+    r"(?!\s+(?!(?:in|at|for|with|and|by|twice|outright)\b)[a-z])", re.I)
 # How many of an event's words on each side of what the source calls it are read as its name.
 EVENT_WORDS = 4
 _EVENT_WORD = re.compile(r"[A-Za-z][\w'’-]*")
@@ -5558,20 +5586,56 @@ def _named_by(found: frozenset[str]) -> frozenset[str]:
     return frozenset(word for word in found if not word.startswith("#"))
 
 
+def _honour_sought(sentence: str, start: int, end: int) -> bool:
+    """Whether an honour named at sentence[start:end] was only sought, judged or missed there, or is part of the name of
+    something else, as in "the Best Paper session"."""
+    before = sentence[max(0, start - NOT_WON_REACH):start]
+    if NOT_WON.search(before):
+        return True
+    if sentence.startswith("best", start) and re.search(r"\b(?:my|our|his|her|their)\s+$", before, re.I):
+        return True  # "My best paper on odometry" names no honour, as "Best Paper" does.
+    after = re.match(r"[\s-]+([A-Za-z][\w'’]*)", sentence[end:end + 40])
+    word = after.group(1) if after else ""
+    return bool(word) and (bool(HONOUR_ASIDE.fullmatch(word)) or word.islower() and word not in HONOUR_GOES_ON
+                           and not WIN.fullmatch(word))
+
+
+def _honour_name(clause: str) -> str:
+    """A pattern for the honour a clause of the sources names, as a draft may write it with or without "Award", or ""."""
+    for found in HONOUR.finditer(clause):
+        words = re.split(r"[\s-]+", found.group(0))
+        if found.group("best"):
+            words = list(itertools.takewhile(lambda word: word.lower() not in COUNT_STOP and not LESSER.fullmatch(word)
+                                             and not WIN.fullmatch(word), words))
+        elif found.group("award"):
+            words = words[:-1]
+            if len(words) < 3:
+                continue  # "Kestrel Innovation" without its "Prize" may name anything of Kestrel's.
+        if len(words) > 1:
+            award = r"(?:[\s-]+(?:awards?|prize))?" if found.group("award") else ""
+            return r"\b" + r"[\s-]+".join(re.escape(word) for word in words) + award + r"\b"
+    return ""
+
+
+def _claims_a_win(clause: str) -> bool:
+    """Whether a clause of the sources claims a win: in so many words, or by naming an honour."""
+    return bool(WIN.search(clause)) or any(not _honour_sought(clause, m.start(), m.end()) for m in HONOUR.finditer(clause))
+
+
 @functools.lru_cache(maxsize=16)
-def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str]], ...], tuple[frozenset[str], ...]]:
+def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str], str], ...], tuple[frozenset[str], ...]]:
     """What the sources say of honours: each clause that gives one as less than a win, as (the clause as quoted, what
     it calls it, the words that name the event, up to EVENT_WORDS on each side, stopping at a win word or the clause's
-    end), and the words of each clause that claims a win and says nothing less. A clause is a sentence's part between
+    end, and a pattern for the honour it names), and the words of each clause that claims a win and says nothing less. A clause is a sentence's part between
     semicolons, so "finalist in 2023; won in 2024" is one of each."""
-    lesser: dict[str, tuple[str, str, frozenset[str]]] = {}
+    lesser: dict[str, tuple[str, str, frozenset[str], str]] = {}
     wins: list[frozenset[str]] = []
     for row in sources.splitlines():
         for sentence in _sentences(row):
             for clause in sentence.split(";"):
                 said = LESSER.search(clause)
                 if said is None:
-                    if WIN.search(clause):
+                    if _claims_a_win(clause):
                         # Its years ride along, marked so no word can be one (round 4's QA, bug 5).
                         wins.append(frozenset(_event_words(clause)) | {f"#{year}" for year in _event_years(clause)})
                     continue
@@ -5586,14 +5650,15 @@ def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str]], ...],
                 quoted = re.sub(r"^[\s>*+-]*|\*\*", "", clause).strip().rstrip(" .")
                 key = " ".join(quoted.split()).casefold()
                 if words and key not in lesser:
-                    lesser[key] = (quoted, said.group(0).lower(), words | {f"#{year}" for year in _event_years(clause)})
+                    lesser[key] = (quoted, said.group(0).lower(), words | {f"#{year}" for year in _event_years(clause)},
+                                   _honour_name(clause))
     return tuple(lesser.values()), tuple(wins)
 
 
 def award_warnings(body: str, sources: str, label: str) -> list[str]:
-    """A warning for each sentence that claims a win (won, winner, award, prize, first place) over an event the sources
-    give only as a finalist, a nomination, a shortlisting, a runner-up or an honorable mention, quoting the source line
-    (#583). The event is the same where the sentence shares at least two of the words that name it in the source, or
+    """A warning for each sentence that claims a win (won, winner, award, prize, first place), or names the honour with
+    any verb or none ("Took Best Paper at ICRA", #603), over an event the sources give only as a finalist, a nomination,
+    a shortlisting, a runner-up or an honorable mention, quoting the source line (#583). The event is the same where the sentence shares at least two of the words that name it in the source, or
     its one word, and no source clause that claims a win shares as many. A sentence that says the lesser honour itself,
     or denies the win, isn't warned about. It never blocks."""
     lesser, wins = _honours(sources)
@@ -5604,12 +5669,15 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
         if row.lstrip().startswith(("#", "= ", "@ ")):
             continue
         for sentence in _sentences(row):
-            if LESSER.search(sentence):
+            if LESSER.search(sentence) or LOWER_PLACE.search(sentence):
                 continue  # It says the lesser honour, as the record does, or names both.
-            claimed = [m for m in WIN.finditer(sentence)
-                       if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]
-            if not claimed:
+            wins_said = list(WIN.finditer(sentence))
+            undenied = [m for m in wins_said if not WIN_DENIED.search(sentence, max(0, m.start() - 24), m.start())]
+            if wins_said and not undenied:
                 continue
+            claimed = (any(not (re.match(r"award|prize", m.group(0), re.I) and m.group(0).lower() != "awarded"
+                                and _honour_sought(sentence, m.start(), m.end())) for m in undenied)
+                       or bool(TOOK_CONTEST.search(sentence)))
             words = set(_event_words(sentence))
             # The year a line names says which of a series of events it is, as "runner-up in 2018" beside "won in
             # 2017": an honour or a win of another year isn't this one (round 4's QA, bug 5).
@@ -5617,6 +5685,9 @@ def award_warnings(body: str, sources: str, label: str) -> list[str]:
             shared, best = 0, None
             for honour in lesser:
                 if _other_year(years, _marked_years(honour[2])):
+                    continue
+                if not claimed and not (honour[3] and any(not _honour_sought(sentence, m.start(), m.end())
+                                                          for m in re.finditer(honour[3], sentence, re.I))):
                     continue
                 count = len(words & _named_by(honour[2]))
                 if count >= min(2, len(_named_by(honour[2]))) and count > shared:

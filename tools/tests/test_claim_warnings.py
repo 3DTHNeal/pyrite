@@ -136,5 +136,121 @@ class MeasuredElsewhere(unittest.TestCase):
                 self.assertLess(times[1], times[0] * 8 + 0.05)
 
 
+class WinsOverALesserHonour(unittest.TestCase):
+    """#603: a line that names an honour the sources call a finalist, nominee, shortlisting or runner-up claims it won,
+    whatever the verb, unless the line says otherwise."""
+
+    RECORD = """- Best Paper finalist, ICRA 2024, for work on visual-inertial odometry
+- Nominated for the Lakeshore Engineering Excellence Award, 2021
+- Shortlisted for Engineer of the Year, Kestrel Institute, 2023
+- Runner-up, 2022 Madison robotics hackathon
+- Finalist for the Osprey Fellowship, 2019
+- Received Best Poster at IROS 2022
+- Wrote the odometry paper presented at ICRA 2024
+"""
+    # (the line, what the sources call it)
+    CLAIMED = (
+        *((f"- {verb} Best Paper at ICRA 2024.", "finalist") for verb in (
+            "Took", "Received", "Earned", "Was awarded", "Awarded", "Recipient of", "Won", "Got", "Secured", "Claimed", "Landed",
+            "Took home", "Honored with", "Named", "Picked up", "Given", "Recognized with", "Presented with")),
+        ("- Best Paper, ICRA 2024.", "finalist"),
+        ("- ICRA 2024 Best Paper for work on visual-inertial odometry.", "finalist"),
+        ("- Wrote the visual-inertial odometry paper that took best paper at ICRA.", "finalist"),
+        ("- My odometry work received Best-Paper honors at ICRA 2024.", "finalist"),
+        ("- Earned the 2021 Lakeshore Engineering Excellence honor.", "nominated"),
+        ("- Named Engineer of the Year by the Kestrel Institute in 2023.", "shortlisted"),
+        ("- Engineer of the Year, Kestrel Institute, 2023.", "shortlisted"),
+        ("- Took the 2022 Madison robotics hackathon.", "runner-up"),
+        ("- Placed first at the 2022 Madison robotics hackathon.", "runner-up"),
+        ("- Champion, 2022 Madison robotics hackathon.", "runner-up"),
+        ("- Came first in the Madison robotics hackathon.", "runner-up"),
+        ("- Took top honors at the 2022 Madison robotics hackathon.", "runner-up"),
+        ("The ICRA 2024 committee gave my odometry work Best Paper.", "finalist"),
+        ("- Held an Osprey Fellowship.", "finalist"),
+    )
+    TRUE = (
+        "- Best Paper finalist, ICRA 2024.",
+        "- Finalist for Best Paper at ICRA 2024.",
+        "- Named a Best Paper finalist at ICRA 2024.",
+        "- Took a Best Paper nomination at ICRA 2024.",
+        "- Received a nomination for the Lakeshore Engineering Excellence Award.",
+        "- Earned a place on the Best Paper shortlist at ICRA 2024.",
+        "- Up for Best Paper at ICRA 2024.",
+        "- Considered for Best Paper at ICRA 2024.",
+        "- One of 4 Best Paper candidates at ICRA 2024.",
+        "- In the running for Engineer of the Year, 2023.",
+        "- Didn't take Best Paper at ICRA 2024.",
+        "- Narrowly missed Best Paper at ICRA 2024.",
+        "- Presented the odometry paper at ICRA 2024.",
+        "- Had a paper on visual-inertial odometry accepted at ICRA 2024.",
+        "- Published at ICRA 2024 on visual-inertial odometry.",
+        "- Took part in the 2022 Madison robotics hackathon.",
+        "- Took a team to the 2022 Madison robotics hackathon.",
+        "- Took second place at the 2022 Madison robotics hackathon.",
+        "- Won second place at the 2022 Madison robotics hackathon.",
+        "- Built a line-following robot at the 2022 Madison robotics hackathon.",
+        "- Judged Best Paper at ICRA 2024.",
+        "- Served on the ICRA Best Paper committee.",
+        "- Reviewed papers for the Best Paper session at ICRA 2024.",
+        "- Received Best Poster at IROS 2022.",
+        "- Won Best Poster at IROS 2022.",
+        "- Received the travel grant for ICRA 2024.",
+        "- Lakeshore engineering lead for 3 years.",
+        "- Applied for the Osprey Fellowship.",
+        "- Judged entries for the Lakeshore Engineering Excellence Award.",
+        "- Served on the Lakeshore Engineering Excellence Award committee.",
+        "- Mentored the engineer who runs the Kestrel Institute's year two course.",
+        "- Got the best paper towels for the lab.",
+        "My best paper on visual-inertial odometry was presented at ICRA 2024.",
+        "- Came close to Best Paper at ICRA 2024.",
+    )
+
+    def found(self, line, sources=None):
+        return checks.award_warnings(line, self.RECORD if sources is None else sources, "Resume")
+
+    def test_a_win_claimed_with_any_verb_warns_and_quotes_the_finalist_line(self):
+        for line, called in self.CLAIMED:
+            with self.subTest(line):
+                warnings = self.found(line)
+                self.assertEqual(len(warnings), 1, warnings)
+                self.assertIn("claims a win in", warnings[0])
+                self.assertIn(f"your sources say {called}: ", warnings[0])
+
+    def test_a_line_that_says_what_the_record_does_has_no_warning(self):
+        for line in self.TRUE:
+            with self.subTest(line):
+                self.assertEqual(self.found(line), [])
+
+    def test_every_source_line_said_again_has_no_warning(self):
+        for row in self.RECORD.splitlines():
+            with self.subTest(row):
+                self.assertEqual(self.found(row), [])
+
+    def test_a_win_the_sources_hold_in_any_words_is_left_alone(self):
+        for won in ("- Took Best Paper at IROS 2022", "- Best Paper, IROS 2022", "- Received Best Paper at IROS"):
+            with self.subTest(won):
+                self.assertEqual(self.found("- Received Best Paper at IROS.", self.RECORD + won + "\n"), [])
+
+    def test_it_never_blocks_a_draft(self):
+        facts = ("- Best Paper finalist, ICRA 2024",)
+        for kind in ("resume", "letter", "answer"):
+            with self.subTest(kind=kind):
+                errors, warnings = corpus.draft_result(kind, "- Took Best Paper at ICRA 2024.", facts)
+                self.assertFalse([error for error in errors if "win" in error], errors)
+                self.assertEqual(len([warning for warning in warnings if "claims a win" in warning]), 1, warnings)
+
+    def test_a_long_line_takes_linear_time(self):
+        for piece in ("Took Best Paper at ICRA 2024, ", "best ", "Best Paper ", "took the ", "Engineer of the ", "first Lakeshore "):
+            with self.subTest(piece):
+                times = []
+                for size in (30_000, 120_000):
+                    line = piece * (size // len(piece))
+                    self.found("Took Best Paper.")
+                    started = time.perf_counter()
+                    self.found(line)
+                    times.append(time.perf_counter() - started)
+                self.assertLess(times[1], times[0] * 8 + 0.05)
+
+
 if __name__ == "__main__":
     unittest.main()
