@@ -1,3 +1,7 @@
+### Added
+
+- **Go to** (Ctrl+K) finds every panel on Settings, such as Pause, Notifications or Local taxes at home, and every page of the guide. With nothing typed it lists only the views and actions (#664).
+
 ### Changed
 
 - A flag you made a dealbreaker is said once on a job's Overview: **Before you apply** and **Held back by your dealbreakers** are one box, the dealbreakers first. Settings › Dealbreakers no longer shows the flags' count under whichever flag came last (#665).

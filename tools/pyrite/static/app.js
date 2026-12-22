@@ -2646,14 +2646,37 @@ function renderSettings() {
   loadSettingsStatus();
 }
 
+// The panel Go to sent you to, by its heading, until Settings has loaded: arriving draws it again (#664).
+let settingsWanted = "";
+let settingsLoading = false;
+
+function openSetting(tab, title) {
+  settingsWanted = title;
+  showTab(tab);
+  settingsJump();
+}
+
+function settingsJump() {
+  const heading = settingsWanted && [...document.querySelectorAll("#settings-form .settings-section:not([hidden]) h2")].find((el) => el.textContent === settingsWanted);
+  if (!settingsLoading) settingsWanted = "";
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.scrollIntoView({ block: "start" });
+  heading.focus({ preventScroll: true });
+}
+
 async function loadSettings() {
+  settingsLoading = true;
   try {
     settings = await api("/api/settings");
     renderSettings();
     $("settings-error").textContent = "";
   } catch (err) {
     $("settings-error").textContent = err.message;
+  } finally {
+    settingsLoading = false;
   }
+  settingsJump();
 }
 
 function reloadSettings() {
@@ -5301,8 +5324,8 @@ function listKeys(e) {
 }
 
 // ---- Go to ----
-// Ctrl+K, or ⌘K on a Mac, opens a box that finds a job, a view, a section of Profile or Settings, or one of the top
-// bar's actions by a few letters of its name, and goes there.
+// Ctrl+K, or ⌘K on a Mac, opens a box that finds a job, a view, a section of Profile, a setting, a page of the guide or
+// one of the top bar's actions by a few letters of its name, and goes there.
 
 const ON_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const PALETTE_SHOWN = 40;
@@ -5324,7 +5347,11 @@ function paletteEntries() {
   const entries = tabs.map((tab) => ({ kind: "View", label: tab.querySelector(".rail-label").textContent, go: () => showTab(tabTarget(tab)) }));
   state.funnel.filter((f) => f.stage !== "Prospects").forEach((f, index) => entries.push({
     kind: "View", label: f.stage, where: `Pipeline, ${plural(f.count, "job")}`, go: () => showTab(`pipeline/${COLUMNS[index].slug}`) }));
-  (state.places || []).forEach((p) => entries.push({ kind: "Section", label: p.label, where: p.where, go: () => showTab(p.tab) }));
+  for (const p of state.places || []) {
+    const guide = p.tab.startsWith("help/");
+    entries.push({ kind: p.panel ? "Setting" : guide ? "Guide" : "Section", label: p.label, where: p.where, also: p.also,
+      go: p.panel ? () => openSetting(p.tab, p.label) : guide ? () => { window.location.hash = `#${p.tab}`; } : () => showTab(p.tab) });
+  }
   const actions = [["add-open"], ["run-sweep", "Reads the job boards and checks mail"], ["run-claude", "Judges new postings and tailors the best"],
     ["update-open"], ["setup-open"]];
   for (const [id, where] of actions) {
@@ -5333,8 +5360,6 @@ function paletteEntries() {
   }
   entries.push({ kind: "Action", label: "Keys", where: letterKeys() ? "Or press ?" : "Help, what each key does", go: openKeys });
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
-  entries.push({ kind: "Section", label: DOC_TITLES.privacy, where: "Help, privacy: what Pyrite sends where",
-    go: () => { window.location.hash = "#help/privacy"; } });
   entries.push({ kind: "Action", label: "Search prospects", where: letterKeys() ? "Or press /" : "Prospects, its search box", go: () => { showTab("radar"); $("radar-search").focus(); } });
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
@@ -5344,12 +5369,12 @@ function paletteEntries() {
 }
 
 // Every word typed has to start a word of the entry's name or where it is, in any order: for a job, that's its stage,
-// its status and its place. One that starts the name itself counts for most. With nothing typed, the views, sections
-// and actions show, and jobs wait for a search.
+// its status and its place. One that starts the name itself counts for most. With nothing typed, the views and
+// actions show, and the rest waits for a search.
 function paletteMatch(entries, query) {
   const words = searchText(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return entries.filter((e) => e.kind !== "Job");
-  const order = { View: 0, Section: 1, Action: 2, Job: 3 };
+  if (!words.length) return entries.filter((e) => e.kind === "View" || e.kind === "Action");
+  const order = { View: 0, Section: 1, Action: 2, Setting: 3, Guide: 4, Job: 5 };
   const scored = [];
   entries.forEach((entry, index) => {
     const name = searchText(entry.label);
@@ -5371,7 +5396,8 @@ function renderPalette() {
     onclick: () => paletteGo(index) },
   h("span", { class: `palette-kind kind-${entry.kind.toLowerCase()}` }, entry.kind),
   h("span", { class: "palette-label" }, entry.label),
-  entry.where ? h("span", { class: "palette-where" }, entry.where) : null))
+  entry.where ? h("span", { class: "palette-where" }, entry.where) : null)).concat(query.trim() ? []
+    : h("li", { class: "palette-none" }, "Type to find a job, a setting or a page of the guide."))
     : h("li", { class: "palette-none" }, `Nothing goes by “${query.trim()}”.`));
   markPalette();
 }
