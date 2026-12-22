@@ -165,9 +165,11 @@ REACHED_OUT = "reached_out"
 # Where each kind of to-do item sits on To do, as its "rank", most urgent first (#534). What can't wait leads: a possible
 # scam or reply, an interview today or tomorrow and an interview's or offer's next step, then anything closing within
 # two days. Then the drafts to send, the morning's main action, then the week's interviews and the rounds just over
-# (#558), then postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then
-# what needs fixing or a decision, and last what can wait.
-TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_ROUND, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX, TODO_LATER = range(9)
+# (#558), then blocked drafts, which one edit can make today's to send, and what closes within `decide_days` (#589),
+# then postings waiting to be judged, then what setup still needs, then what's due, such as a follow-up, then what else
+# needs fixing or a decision, and last what can wait.
+(TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_ROUND, TODO_BLOCKED, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX,
+ TODO_LATER) = range(10)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (

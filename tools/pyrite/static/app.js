@@ -609,7 +609,7 @@ function renderBriefing() {
   const parts = [moved.length ? `since then you ${moved.join(" and ")}` : "",
     changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
       : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
-  const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
+  const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.read_first ? ` ${b.pick.read_first}` : ""}${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
   const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
   // A run that failed leads with one marked line and the step that fits its cause. The long detail is folded, and said
   // nowhere else (#600).
@@ -664,7 +664,13 @@ function railLabel(address) {
 }
 
 // What the Send first tag on To do means, as pipeline.send_order puts them.
-const SEND_FIRST = "The one to send first of the drafts that can go: a deadline within days leads, then strong fits before good and stretch, then priority.";
+const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then strong fits before good and stretch, then priority.`;
+
+// How close a deadline has to be to go first in the order to send, as it's set now, and where to change it (#607).
+function closeDeadline() {
+  const days = state && state.run ? state.run.decide_days : null;
+  return `a deadline ${Number.isFinite(days) ? `within ${plural(days, "day")}` : "close by"} (Settings › Dashboard › Closing soon within)`;
+}
 
 // A group you fold or open stays that way in this browser. Storage can be switched off, so a failed read or write is
 // ignored and each group starts as it would.
@@ -760,6 +766,20 @@ function refocus(was) {
   if (target) target.focus();
 }
 
+// The Send items whose whole reason you opened on a narrow window, by job, so a refresh doesn't cut them again (#609).
+const reasonsOpen = new Set();
+
+// Shows the whole of what put a draft at its place, in place. A narrow window cuts it to two lines; a wide one never
+// does, and hides this.
+function wholeReason(o) {
+  const label = () => (reasonsOpen.has(o.job_id) ? "Less" : "Full reason");
+  return h("button", { class: "linkish reason-toggle", type: "button", title: `What put ${o.text} at its place`, onclick: (e) => {
+    if (!reasonsOpen.delete(o.job_id)) reasonsOpen.add(o.job_id);
+    e.currentTarget.textContent = label();
+    e.currentTarget.closest("li").classList.toggle("reason-open", reasonsOpen.has(o.job_id));
+  } }, label());
+}
+
 function renderOrders() {
   renderBriefing();
   const was = focusInOrders();
@@ -774,7 +794,7 @@ function renderOrders() {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
     const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
-    return h("li", { "data-key": orderKey(o) },
+    return h("li", { "data-key": orderKey(o), class: o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
@@ -783,11 +803,12 @@ function renderOrders() {
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
-        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", SEND_FIRST)] : null,
+        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", sendFirstMeans()), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
           o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.mail_text ? mailFold(o.mail_text) : null,
+      o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       o.action === "gap_seen" && !state.demo ? h("button", { class: "btn dismiss", type: "button", title: "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
@@ -1071,10 +1092,11 @@ const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPi
 // What each number measures, said once for the card, its title and the job panel (#554).
 const SCORE_MEANS = "Score: how well the posting matches what you asked for in search.toml, out of 100.";
 const FIT_MEANS = "Fit: Claude's read of your record against the posting.";
-const PRIORITY_MEANS = "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts. Drafts ready to send go by a close deadline, then fit, then priority.";
+const priorityMeans = () => "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts. "
+  + `Of the drafts ready to send, ${closeDeadline()} goes first, then the best fit, then the highest priority.`;
 
 // A Priority's tooltip: what it is, its arithmetic, and what it decided in the order to send (#548).
-const priorityTitle = (job) => [PRIORITY_MEANS, [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
+const priorityTitle = (job) => [priorityMeans(), [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
   .filter(Boolean).join("\n\n");
 
 // A posting you added yourself isn't a pick: only Tailor this one first makes one (#539). Said while it still waits for
@@ -3746,7 +3768,7 @@ function rankBlock(job) {
     reasons.length ? line(`Score ${job.score}`, reasons.join(" · ")) : null,
     points.length ? line(`Priority ${job.rank}`, [`Score ${job.score}`, ...points].join(" · ")) : null,
     job.send_why ? line("In line to send", job.send_why) : null,
-    h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${PRIORITY_MEANS}`));
+    h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${priorityMeans()}`));
 }
 
 // What a stretch is missing and what you could honestly say about it, from the judging run (#579). The quoted lines are

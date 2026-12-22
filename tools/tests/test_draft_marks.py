@@ -1,9 +1,10 @@
 """What a draft's lists and questions say of it, from customer review round 4: a ready draft with warnings is marked
 wherever drafts to send are listed (#582), Refresh cover letter on a draft blocked for its resume says first that a
 letter can't clear it (#573), and confirming a line that gives a title names the title and the record's titles, with
-saying it as the work offered first (#580). Nothing here changes a verdict or what can be sent."""
+saying it as the work offered first (#580). The draft to send first says so when it has warnings (#602). Nothing here changes a verdict or what can be sent."""
 import shutil
 import threading
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -11,7 +12,7 @@ from unittest import mock
 import support
 from support import CFG, CONFIDENTIAL, LETTER, RESUME, WORKSPACE, Base
 
-from pyrite import pipeline, server, store
+from pyrite import daily, options, pipeline, server, signals, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -146,6 +147,144 @@ class WarnedDrafts(Browser):
                                                 page.locator("#kpis .stat:has-text('ready to send')").get_attribute("title")))
         self.assertIn("Worth a look: 1", said[0])
         self.assertIn("It has something worth a look in its panel", said[1])
+
+
+class SendFirstOnAWarnedDraft(Browser):
+    """When the draft to send first has warnings, whatever names it says to read them first: To do's Send first tag and
+    the field report, as written and once it's out of date (#602). The order is still fit, then your priority, since a
+    warning can be a false alarm."""
+
+    def setUp(self):
+        super().setUp()
+        self.warned = self.job("Quill Robotics", RESUME + WARNED)
+        self.clean = self.job("Brightwater Motion", RESUME)
+        self.fits("strong", "good")
+
+    def fits(self, warned: str, clean: str) -> None:
+        for job, fit in ((self.warned, warned), (self.clean, clean)):
+            self.conn.execute("UPDATE jobs SET fit = ? WHERE id = ?", (fit, job))
+        self.conn.commit()
+
+    def test_the_words_count_what_there_is_to_read(self):
+        for warned, said in ((0, ""), (1, "(read its 1 thing worth a look first)"), (3, "(read its 3 things worth a look first)")):
+            with self.subTest(warned=warned):
+                self.assertEqual(pipeline.read_first(warned), said)
+
+    def test_the_tag_says_it_and_the_order_stays(self):
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual([(o["job_id"], bool(o.get("first")), o.get("read_first")) for o in sends],
+                         [(self.warned, True, "(read its 1 thing worth a look first)"), (self.clean, False, None)])
+        # A warned draft further down has its own tag, and the clean one to send first has nothing to read.
+        self.fits("good", "strong")
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual([(o["job_id"], o.get("read_first")) for o in sends], [(self.clean, ""), (self.warned, None)])
+
+    def test_the_run_says_it_when_it_writes_the_report(self):
+        nothing = dict.fromkeys(daily.FITS, 0)
+        said = daily.briefing(nothing, 0, ["Quill (Engineer)"], [], [], ("Quill (Engineer)", "Motor control is the core.", False, 1))
+        self.assertIn("Send Quill (Engineer) first (read its 1 thing worth a look first). Motor control is the core.", said)
+        said = daily.briefing(nothing, 0, [], [], [], ("Quill (Engineer)", "", True, 2))
+        self.assertIn("Send Quill (Engineer) first (read its 2 things worth a look first), a draft from an earlier run that is "
+                      "still waiting.", said)
+        # And a real run, with nothing to judge or write, counts them off the draft itself.
+        self.assertRegex(daily.run(self.conn, CFG, claude="claude"), r"Send Quill Robotics \(.+\) first \(read its 1 thing worth a look first\), a draft")
+
+    def test_a_report_out_of_date_says_it_of_the_new_pick_and_the_page_shows_both(self):
+        daily.save_briefing(self.conn, "Send Brightwater Motion first.", {self.clean: "ready"}, self.clean)
+        pick = server.build_state(self.conn, CFG)["briefing"]["pick"]
+        self.assertEqual(pick["read_first"], "(read its 1 thing worth a look first)")
+        report, item = self.page(lambda page, dialogs: (page.locator("#briefing summary").inner_text(),
+                                                        page.locator("#orders .group-items li").first.inner_text()))
+        self.assertRegex(report, r"Send Quill Robotics \(.+\) first now \(read its 1 thing worth a look first\), not Brightwater Motion \(")
+        self.assertRegex(item, r"Send first\s+\(read its 1 thing worth a look first\)")
+        # The other way round, the pick is clean and nothing is said of reading.
+        self.fits("good", "strong")
+        daily.save_briefing(self.conn, "Send Quill Robotics first.", {self.warned: "ready"}, self.warned)
+        self.assertNotIn("read_first", server.build_state(self.conn, CFG)["briefing"]["pick"])
+
+
+class WholeReason(Browser):
+    """What put a draft at its place isn't cut off (#609): whole on a wide window, and on a phone's one press away, which
+    a refresh of the list doesn't undo."""
+
+    def setUp(self):
+        super().setUp()
+        self.quill, self.halcyon = self.job("Quill Robotics", RESUME), self.job("Halcyon Instruments", RESUME)
+        for job, score, place in ((self.quill, 70, "Sunnydale"), (self.halcyon, 75, "")):
+            self.conn.execute("UPDATE jobs SET fit = 'strong', score = ?, location = ?, fit_reason = ? WHERE id = ?",
+                              (score, place, "Motor-control firmware and test automation are the core of both the job and the "
+                                             "record, down to the same field bus and the same bench.", job))
+        self.conn.commit()
+
+    CUT = "els => els.map(el => el.scrollHeight > el.clientHeight + 1)"
+    WHY = "#orders .group-items .why"
+
+    def test_a_wide_window_shows_it_all_with_nothing_to_press(self):
+        for width in (1280, 900):
+            with self.subTest(width=width):
+                cut, said, more = self.page(lambda page, dialogs: (
+                    page.locator(self.WHY).evaluate_all(self.CUT), page.locator(self.WHY).last.inner_text(),
+                    page.locator("#orders button:text-is('Full reason')").first.is_visible()), width=width, height=800)
+                self.assertEqual((cut, more), ([False, False], False))
+                self.assertRegex(said, r"Priority: Quill Robotics \d+, Halcyon Instruments \d+\. Score: Quill Robotics 70, Halcyon Instruments 75\.")
+                self.assertIn("Preferred city Sunnydale +10 (Quill Robotics)", said)
+
+    def test_a_phone_shows_it_in_one_press_that_a_refresh_keeps(self):
+        def look(page, dialogs):
+            before = page.locator(self.WHY).evaluate_all(self.CUT)
+            page.locator("#orders button:text-is('Full reason')").last.click()
+            after = page.locator(self.WHY).evaluate_all(self.CUT)
+            page.evaluate("refresh()")
+            page.wait_for_timeout(300)
+            focused = page.evaluate("document.activeElement.textContent")
+            kept = page.locator(self.WHY).evaluate_all(self.CUT)
+            wide = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.locator("#orders button:text-is('Less')").click()
+            return before, after, kept, focused, wide, page.locator(self.WHY).evaluate_all(self.CUT), page.locator("#drawer").is_visible()
+        before, after, kept, focused, wide, closed, drawer = self.page(look, width=390, height=844)
+        self.assertEqual((before, after, kept, closed), ([True, True], [True, False], [True, False], [True, True]))
+        self.assertEqual(focused, "Less")
+        self.assertTrue(wide)
+        self.assertFalse(drawer)  # The reason opens in place, not the job.
+
+
+class CloseDeadline(Browser):
+    """The order to send says how close a deadline has to be to go first, and where that's set (#607), as it's set now."""
+
+    def setUp(self):
+        super().setUp()
+        self.quill, self.halcyon = self.job("Quill Robotics", RESUME), self.job("Halcyon Instruments", RESUME)
+
+    def test_the_window_and_its_setting_are_named(self):
+        # The setting's own names, so a label that moves or changes fails here rather than sending you to nothing.
+        section, field = next((section["label"], field["label"]) for section in options.SECTIONS for panel in section["panels"]
+                              for field in panel["fields"] if field["id"] == "run.decide_days")
+        for days, within in ((5, "5 days"), (1, "1 day")):
+            with self.subTest(days=days), mock.patch.object(signals, "decide_days", return_value=days):
+                def look(page, dialogs):
+                    first = page.locator("#orders .pill:text-is('Send first')").get_attribute("title")
+                    self.drawer(page, self.quill, "Overview")
+                    return first, page.locator("#drawer .rank-why").inner_text()
+                said = f"a deadline within {within} (Settings › {section} › {field}) goes first, then"
+                for shown in self.page(look):
+                    self.assertIn(said, shown)
+
+    def test_help_and_the_setting_say_it_too(self):
+        text = (store.CODE_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")
+        self.assertIn("a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first", text)
+        hint = next(field["hint"] for section in options.SECTIONS for panel in section["panels"] for field in panel["fields"]
+                    if field["id"] == "run.decide_days")
+        self.assertIn("a draft ready to send goes first", hint)
+
+    def test_a_dated_draft_outside_the_window_shows_its_date(self):
+        # It doesn't lead, and its line says the date, so you can tell the order has seen it.
+        on = date.today() + timedelta(days=11)
+        self.conn.execute("UPDATE jobs SET description = ? WHERE id = ?",
+                          (f"Applications accepted until {on:%B} {on.day}, {on.year}.", self.halcyon))
+        self.conn.commit()
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual([o["job_id"] for o in sends], [self.quill, self.halcyon])
+        self.assertTrue(sends[1]["detail"].startswith(f"Apply by {on:%b} {on.day}, in 11 days. After Quill Robotics"), sends[1]["detail"])
 
 
 class LetterOnABlockedResume(Browser):

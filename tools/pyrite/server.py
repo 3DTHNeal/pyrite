@@ -92,11 +92,13 @@ from .pipeline import (
     edited_by_hand,
     finish_job,
     fit_disagreement,
+    read_first,
     ready_to_send,
     recheck_after_facts,
     send_order,
     send_reasons,
     tailor_line,
+    worth_a_look,
     worth_judging,
 )
 from .postings import SameRole, add_manual_job, add_posting, safe_url, tracked_by_role, tracked_by_url  # noqa: F401
@@ -108,6 +110,7 @@ from .store import (
     ROOT,
     STATUSES,
     TAILOR_REQUESTED,
+    TODO_BLOCKED,
     TODO_CLOSING,
     TODO_DUE,
     TODO_FIX,
@@ -480,17 +483,17 @@ def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
     return {"rank": TODO_LATER, "kind": "Reach out", "job_id": first["id"], "text": f"{first['company']}: {first['title']}", "detail": detail}
 
 
-def worth_a_look(job: dict[str, Any]) -> int:
-    """How many of the assay's warnings a ready draft has, as its panel lists under Worth a look: what a list of drafts to
-    send marks it with, so a warned draft doesn't look like any other (#582). Nothing about passing changes."""
-    if job["status"] != "ready":
-        return 0
-    return len((job.get("check_result") or {}).get("warnings") or [])
-
-
 def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (), ghost_days: int = 0,
             reach_out: bool = True) -> list[dict[str, Any]]:
     """Today's to-do list, most urgent first. `reach_out` False leaves out the reminders to write to hiring managers."""
+    def soon(job):
+        """Urgent: closing within SOON days, or a floor date already past."""
+        days = job["days_to_deadline"]
+        return bool(job.get("decide_soon")) and days is not None and days <= SOON
+
+    def joined(*parts):
+        return " ".join(part for part in parts if part)
+
     orders = []
     reach: list[dict[str, Any]] = []
     for alert in alerts:
@@ -533,16 +536,12 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
             reach.append(job)
         elif job["status"] == "needs_fix":
-            orders.append({"rank": TODO_FIX, "kind": "Blocked", "job_id": job["id"], "text": name, "drawer": "documents",
-                           **_blocked_words(job, fix_limit)})
-    def soon(job):
-        """Urgent: closing within SOON days, or a floor date already past."""
-        days = job["days_to_deadline"]
-        return bool(job.get("decide_soon")) and days is not None and days <= SOON
-
-    def joined(*parts):
-        return " ".join(part for part in parts if part)
-
+            # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
+            # so a deadline that's close leads it, as it would lead Closing soon, unless a dealbreaker holds it back.
+            closes = _deadline_text(job) if job.get("decide_soon") and not dealbreakers.holds(job) else ""
+            orders.append({"rank": TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
+                           "text": name, "drawer": "documents",
+                           **{key: joined(closes, said) for key, said in _blocked_words(job, fix_limit).items()}})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
@@ -577,10 +576,12 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         # What put it at its place among the Send items, so an order that isn't by Score isn't a mystery (#548).
         detail = joined(detail, job.get("send_why", ""))
         orders.append({"rank": TODO_CLOSING if soon(job) else TODO_SEND, "kind": "Send", "job_id": job["id"],
-                       "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job)})
+                       "text": f"{job['company']}: {job['title']}", "detail": detail, "worth_a_look": worth_a_look(job),
+                       "whole": bool(job.get("send_why"))})  # Its reason is shown whole, not cut to two lines (#609).
     sends = [order for order in orders if order["kind"] == "Send"]
     if len(sends) > 1:
-        sends[0]["first"] = True  # The one to send first, which the field report names too. One alone is no choice.
+        # The one to send first, which the field report names too, and what to read before it goes. One alone is no choice.
+        sends[0].update(first=True, read_first=read_first(sends[0]["worth_a_look"]))
     listed = {o["job_id"] for o in orders}
     # Within [run] decide_days, so there's time to tailor before it closes. A prospect not yet judged needs that first.
     # One of your dealbreakers has already decided, unless you picked the job anyway.
@@ -589,7 +590,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                      key=lambda j: (max(j["days_to_deadline"], 0), -j["rank"]))
     for job in closing[:5]:
         decide = "Tailor it now or pass." if job["status"] != "new" else "Decide now: use Tailor this one first, or pass."
-        orders.append({"rank": TODO_CLOSING if soon(job) else TODO_FIX, "kind": "Closing soon", "job_id": job["id"],
+        orders.append({"rank": TODO_CLOSING if soon(job) else TODO_BLOCKED, "kind": "Closing soon", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}",
                        "own": joined(_deadline_text(job), _history_text(job)), "detail": joined(_deadline_text(job), _history_text(job), decide)})
         listed.add(job["id"])
@@ -848,6 +849,8 @@ def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], or
     now = sends[0] if sends else None
     if now != first and (first or now):
         briefing["pick"] = {"was": name(by_id[first]) if first in by_id else None, "now": name(by_id[now]) if now in by_id else None}
+        if now in by_id and (read := read_first(worth_a_look(by_id[now]))):
+            briefing["pick"]["read_first"] = read  # The report sends you to it, so it says what to read first (#602).
 
 
 def _badges(orders: list[dict[str, Any]], jobs: list[dict[str, Any]]) -> None:

@@ -23,78 +23,79 @@ class SendReasons(unittest.TestCase):
     one against the one just ahead. A family of cases, each key of send_order in turn, as both places see it."""
 
     CASES = [
-        # (ahead, behind, words the first must say, words the second must say, words neither may say)
+        # (what decides it, ahead, behind, what both say after "Ahead of …" or "After …": the same words, naming both)
         ("closes soon", draft("Fenwick", "stretch", 40, soon=True, days=2), draft("Quill", "strong", 90),
-         ["Ahead of Quill", "closes in 2 days"], ["After Fenwick", "which closes in 2 days"], ["Priority", "Score"]),
+         "Fenwick closes in 2 days."),
         ("closes sooner", draft("Fenwick", "good", 60, soon=True, days=1), draft("Quill", "strong", 90, soon=True, days=3),
-         ["Ahead of Quill", "closes sooner, tomorrow"], ["After Fenwick", "which closes sooner, tomorrow"], ["Priority"]),
-        ("closes today", draft("Fenwick", "good", 60, soon=True, days=0), draft("Quill", "strong", 90),
-         ["closes today"], ["which closes today"], []),
-        ("better fit", draft("Brightwater", "strong", 60), draft("Halcyon", "good", 95),
-         ["Ahead of Halcyon", "a strong fit, where Halcyon is good"], ["After Brightwater", "a strong fit, where this one is good"], ["Priority"]),
-        ("unjudged last", draft("Halcyon", "stretch", 30), draft("Pemberton", None, 99),
-         ["a stretch fit, where Pemberton has no fit yet"], ["a stretch fit, where this one has no fit yet"], []),
-        ("stretch named as one", draft("Halcyon", "strong", 75), draft("Kestrel", "stretch", 83),
-         ["a strong fit, where Kestrel is a stretch"], ["a strong fit, where this one is a stretch"], ["is stretch"]),
+         "Fenwick closes tomorrow; Quill closes in 3 days."),
+        ("closes today", draft("Fenwick", "good", 60, soon=True, days=0), draft("Quill", "strong", 90), "Fenwick closes today."),
+        ("a floor date just past", dict(draft("Fenwick", "good", 60, soon=True, days=-2), deadline_firm=False),
+         draft("Quill", "strong", 90, soon=True, days=3), "Fenwick is past its date, so may close any day; Quill closes in 3 days."),
+        ("better fit", draft("Brightwater", "strong", 60), draft("Halcyon", "good", 95), "Brightwater is a strong fit, Halcyon is a good fit."),
+        ("unjudged last", draft("Halcyon", "stretch", 30), draft("Pemberton", None, 99), "Halcyon is a stretch, Pemberton has no fit yet."),
+        ("stretch named as one", draft("Halcyon", "strong", 75), draft("Kestrel", "stretch", 83), "Halcyon is a strong fit, Kestrel is a stretch."),
+        ("a pick judged skip", draft("Quill", "good", 50), draft("Skipped", "skip", 99), "Quill is a good fit, Claude said skip Skipped."),
+        # A skip goes with the unjudged, so priority decides between them.
         ("a skip goes with the unjudged", draft("Unjudged", None, 90), draft("Skipped", "skip", 80),
-         ["neither a strong, good or stretch fit", "a priority of 90 to its 80"], ["its priority is 90 to this one's 80"], ["a  fit", "where"]),
-        ("a pick judged skip", draft("Quill", "good", 50), draft("Skipped", "skip", 99),
-         ["a good fit, where Claude said skip Skipped"], ["a good fit, where Claude said skip this one"], []),
+         "Unjudged has no fit yet, Claude said skip Skipped. Priority: Unjudged 90, Skipped 80."),
         ("priority, scores agree", draft("Brightwater", "strong", 90, 85), draft("Halcyon", "strong", 80, 80),
-         ["Ahead of Halcyon: both strong fits, and a priority of 90 to its 80."], ["After Brightwater: both strong fits, and its priority is 90 to this one's 80."],
-         ["Score is lower"]),
+         "both strong fits. Priority: Brightwater 90, Halcyon 80."),
+        ("two stretches", draft("Kestrel", "stretch", 90), draft("Fenwick", "stretch", 80), "both a stretch. Priority: Kestrel 90, Fenwick 80."),
+        ("two skips", draft("Kestrel", "skip", 90), draft("Fenwick", "skip", 80), "Claude said skip both. Priority: Kestrel 90, Fenwick 80."),
+        ("two unjudged", draft("Kestrel", None, 90), draft("Fenwick", None, 80), "neither has a fit yet. Priority: Kestrel 90, Fenwick 80."),
+        # The points that decide it are named with their job, since either job's can.
         ("priority over a higher score", draft("Brightwater", "strong", 80, 70, reasons=["Preferred city Sunnydale +10", "Reposted 1, re-dated 0 -15"]),
          draft("Kestrel", "strong", 75, 75, reasons=["Posted 40 days ago -10", "Rare near you, 1 in 90 days +10"]),
-         ["a priority of 80 to its 75", "This one's Score is lower, 70 to 75", "Preferred city Sunnydale +10",
-          "Posted 40 days ago -10 at Kestrel"],
-         # #561: "Its Score" read as this job's. The behind job names the one ahead instead.
-         ["its priority is 80 to this one's 75", "Brightwater has the lower Score, 70 to this one's 75, but Preferred city "
-          "Sunnydale +10 and Posted 40 days ago -10 here put it ahead."],
-         ["Reposted", "Rare near you", "Its Score"]),
+         "both strong fits. Priority: Brightwater 80, Kestrel 75. Score: Brightwater 70, Kestrel 75. "
+         "What decides it: Preferred city Sunnydale +10 (Brightwater) and Posted 40 days ago -10 (Kestrel)."),
         ("one point decides it", draft("Quill Robotics", "strong", 80, 70, reasons=["Preferred industry Robotics +10"]),
-         draft("Halcyon", "strong", 75, 75),
-         ["This one's Score is lower, 70 to 75, and what decides it is Preferred industry Robotics +10 here."],
-         ["After Quill Robotics: both strong fits, and its priority is 80 to this one's 75. Quill Robotics has the lower "
-          "Score, 70 to this one's 75, but Preferred industry Robotics +10 puts it ahead."], ["Its Score"]),
+         draft("Halcyon Instruments", "strong", 75, 75),
+         "both strong fits. Priority: Quill Robotics 80, Halcyon Instruments 75. Score: Quill Robotics 70, "
+         "Halcyon Instruments 75. What decides it: Preferred industry Robotics +10 (Quill Robotics)."),
         ("no points of its own to name", draft("Quill", "strong", 80, 70, reasons=["Posted 1 day ago +8"]),
          draft("Halcyon", "strong", 75, 75, reasons=["Posted 1 day ago +8"]),
-         ["its priority points decide it"], ["Quill has the lower Score, 70 to this one's 75, but its priority points put it ahead."],
-         ["Its Score"]),
+         "both strong fits. Priority: Quill 80, Halcyon 75. Score: Quill 70, Halcyon 75. "
+         "What decides it: the points Priority adds to the Score."),
         # Points both drafts have decide nothing between them, so only the ones they don't share are named.
         ("shared points left out", draft("Quill", "strong", 88, 70, reasons=["Preferred industry Robotics +10", "Posted 1 day ago +8"]),
          draft("Halcyon", "strong", 85, 75, reasons=["Preferred industry Robotics +10", "Posted 40 days ago -10"]),
-         ["what decides it is Posted 1 day ago +8 here and Posted 40 days ago -10 at Halcyon"],
-         ["but Posted 1 day ago +8 and Posted 40 days ago -10 here put it ahead"], ["Preferred industry"]),
+         "both strong fits. Priority: Quill 88, Halcyon 85. Score: Quill 70, Halcyon 75. "
+         "What decides it: Posted 1 day ago +8 (Quill) and Posted 40 days ago -10 (Halcyon)."),
         ("same priority, higher score", draft("Kestrel", "good", 80, 78), draft("Brightwater", "good", 80, 72),
-         ["same fit and priority", "a higher Score, 78 to 72"], ["same fit and priority", "a higher Score, 78 to 72"], []),
+         "same fit and priority. Score: Kestrel 78, Brightwater 72."),
         ("a tie down to the row", draft("Older", "good", 70, seen="2026-12-01"), dict(draft("Newer", "good", 70, seen="2026-12-01"), id=99_999),
-         ["this one was added first"], ["Older was added first"], ["waited"]),
+         "same fit, priority and Score. Older was added first."),
         ("a full tie", draft("Older", "good", 70, seen="2026-12-01"), draft("Newer", "good", 70, seen="2026-12-10"),
-         ["same fit, priority and Score", "this one has waited longer"], ["same fit, priority and Score", "Older has waited longer"], []),
+         "same fit, priority and Score. Older has waited longer."),
     ]
 
     def test_each_key_of_the_order_is_named_from_both_places(self):
-        for name, ahead, behind, first_says, second_says, never in self.CASES:
+        # #609: each comparison names both jobs, so nobody works out which one "its" and "this one's" are, and it reads
+        # the same through a browser's translation. The first in line and the one behind it say the same.
+        for name, ahead, behind, said in self.CASES:
             with self.subTest(name):
                 ordered = pipeline.send_order([dict(behind), dict(ahead)])
                 self.assertEqual([j["company"] for j in ordered], [ahead["company"], behind["company"]])
                 pipeline.send_reasons(ordered)
-                for words in first_says:
-                    self.assertIn(words, ordered[0]["send_why"])
-                for words in second_says:
-                    self.assertIn(words, ordered[1]["send_why"])
-                for words in never:
-                    self.assertNotIn(words, ordered[0]["send_why"] + ordered[1]["send_why"])
-                # A name is never made possessive, which reads badly after one ending in s ("Quill Robotics's").
-                for job in (ahead, behind):
-                    self.assertNotIn(f"{job['company']}'s", ordered[0]["send_why"] + ordered[1]["send_why"])
+                self.assertEqual(ordered[0]["send_why"], f"Ahead of {behind['company']}: {said}")
+                self.assertEqual(ordered[1]["send_why"], f"After {ahead['company']}: {said}")
+                # Nor is a name made possessive, which reads badly after one ending in s ("Quill Robotics's").
+                self.assertNotRegex(said, r"(?i)\bthis one|'s\b|\bits (?:priority|score|\d)")
 
     def test_two_drafts_at_one_employer_are_told_apart_by_title(self):
         ordered = pipeline.send_order([dict(draft("Acme", "good", 80), title="Firmware Engineer"),
                                        dict(draft("Acme", "strong", 70), id=1, title="Controls Engineer")])
         pipeline.send_reasons(ordered)
-        self.assertTrue(ordered[0]["send_why"].startswith("Ahead of Firmware Engineer at Acme:"))
-        self.assertTrue(ordered[1]["send_why"].startswith("After Controls Engineer at Acme:"))
+        said = "Controls Engineer at Acme is a strong fit, Firmware Engineer at Acme is a good fit."
+        self.assertEqual(ordered[0]["send_why"], f"Ahead of Firmware Engineer at Acme: {said}")
+        self.assertEqual(ordered[1]["send_why"], f"After Controls Engineer at Acme: {said}")
+
+    def test_two_listings_of_one_title_are_told_apart_by_number(self):
+        # The same title in two cities: with "this one" gone, the names alone would say "Acme 80, Acme 70".
+        ordered = pipeline.send_order([dict(draft("Acme", "good", rank), id=job, title="Firmware Engineer") for job, rank in ((7, 80), (9, 70))])
+        pipeline.send_reasons(ordered)
+        self.assertEqual(ordered[1]["send_why"], "After Firmware Engineer at Acme (job 7): both good fits. Priority: Firmware Engineer "
+                                                 "at Acme (job 7) 80, Firmware Engineer at Acme (job 9) 70.")
 
     def test_one_draft_alone_has_no_place_to_explain(self):
         alone = [draft("Quill", "strong", 90)]
@@ -105,7 +106,7 @@ class SendReasons(unittest.TestCase):
         ordered = pipeline.send_order([draft("C", "good", 50), draft("A", "strong", 90), draft("B", "strong", 80)])
         pipeline.send_reasons(ordered)
         self.assertTrue(ordered[1]["send_why"].startswith("After A:"))
-        self.assertTrue(ordered[2]["send_why"].startswith("After B: a strong fit, where this one is good"))
+        self.assertTrue(ordered[2]["send_why"].startswith("After B: B is a strong fit, C is a good fit."))
 
 
 class FitDisagreement(unittest.TestCase):
@@ -155,7 +156,7 @@ class OnThePage(Base):
         state = server.build_state(self.conn, CFG)
         jobs = {j["company"]: j for j in state["jobs"]}
         self.assertEqual([jobs["Brightwater"]["send_place"], jobs["Kestrel"]["send_place"]], [1, 2])
-        self.assertIn("This one's Score is lower, 70 to 75", jobs["Brightwater"]["send_why"])
+        self.assertIn("Score: Brightwater 70, Kestrel 75", jobs["Brightwater"]["send_why"])
         self.assertIn("Preferred city Sunnydale +10", jobs["Brightwater"]["send_why"])
         self.assertIn("After Brightwater", jobs["Kestrel"]["send_why"])
         sends = {o["text"].split(":")[0]: o for o in state["orders"] if o["kind"] == "Send"}

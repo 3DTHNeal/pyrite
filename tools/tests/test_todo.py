@@ -142,12 +142,12 @@ class FieldReport(unittest.TestCase):
     NOTHING = dict.fromkeys(daily.FITS, 0)
 
     def test_a_run_that_wrote_nothing_still_names_the_draft_waiting_to_go_first(self):
-        said = daily.briefing(self.NOTHING, 0, [], [], [], ("Brightwater (Firmware Engineer)", "Motor control is the core.", True))
+        said = daily.briefing(self.NOTHING, 0, [], [], [], ("Brightwater (Firmware Engineer)", "Motor control is the core.", True, 0))
         self.assertEqual(said, "No new postings to judge. Nothing was waiting to be tailored. Send Brightwater (Firmware "
                                "Engineer) first, a draft from an earlier run that is still waiting. Motor control is the core.")
 
     def test_one_of_todays_drafts_is_named_after_the_list_of_them(self):
-        said = daily.briefing({**self.NOTHING, "strong": 1}, 0, ["Quill (Engineer)"], [], [], ("Quill (Engineer)", "", False))
+        said = daily.briefing({**self.NOTHING, "strong": 1}, 0, ["Quill (Engineer)"], [], [], ("Quill (Engineer)", "", False, 0))
         self.assertEqual(said, "Judged 1 new posting: 1 strong, 0 good, 0 a stretch and 0 skipped. 1 resume is ready: "
                                "Quill (Engineer). Send Quill (Engineer) first.")
 
@@ -188,6 +188,29 @@ class GroupOrder(Base):
         kinds = self.kinds()
         self.assertEqual(kinds[:3], ["Act now", "Closing soon", "Send"])
         self.assertLess(kinds.index("Send"), kinds.index("Finish setup"))
+
+    def test_blocked_and_closing_soon_come_right_after_send_and_the_interviews(self):
+        # #589: one edit makes a blocked draft one to send today, so it isn't last, below setup and follow-ups.
+        today = date.today()
+        self.add(source_id="blocked", company="Pemberton", status="needs_fix", fit="good", score=75)
+        self.add(source_id="closing", company="Fenwick", status="shortlisted",
+                 description=f"Applications accepted until {spelled(today + timedelta(days=4))}.")
+        self.add(source_id="new", company="Marlow Labs", status="new", score=60)
+        talk = self.add(source_id="talk", company="Halcyon Labs", status="responded", applied_at=store.now())
+        interviews.add_round(self.conn, talk, {"at": f"{today + timedelta(days=4)}T10:00", "kind": "phone_screen"})
+        kinds = [kind for kind in self.kinds() if kind != "New listing"]
+        self.assertEqual(kinds, ["Send", "Upcoming", "Blocked", "Closing soon", "Judge", "Finish setup", "Follow up"])
+
+    def test_a_blocked_draft_that_closes_within_two_days_leads_and_says_when(self):
+        # Like anything else that closes that soon. It's on the list once, as Blocked, so Closing soon never said its date.
+        tomorrow = date.today() + timedelta(days=1)
+        self.add(source_id="blocked", company="Pemberton", status="needs_fix", fit="good", score=75,
+                 description=f"Applications accepted until {spelled(tomorrow)}.")
+        state = server.build_state(self.conn, CFG)
+        self.assertEqual([g["kind"] for g in state["inbox"]][:2], ["Blocked", "Send"])
+        item = next(o for o in state["orders"] if o["kind"] == "Blocked")
+        self.assertTrue(item["detail"].startswith("Apply by tomorrow"), item["detail"])
+        self.assertTrue(item["own"].startswith("Apply by tomorrow"), item["own"])
 
     def test_with_nothing_ready_setup_still_comes_first(self):
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE status = 'ready'")

@@ -131,7 +131,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
                      "0 turns it off.", default=discover.DEFAULT_GHOST_AFTER_DOWN_DAYS,
                      unset=str(discover.DEFAULT_GHOST_AFTER_DOWN_DAYS), min=0, max=365),
               _field("run.decide_days", "number", "Closing soon within",
-                     "Days before a deadline. The job goes on the to-do list, and the run does it first.",
+                     "Days before a deadline. The job goes on the to-do list, the run does it first, and a draft ready to send goes first.",
                      default=deadline.DECIDE_DAYS, unset=str(deadline.DECIDE_DAYS), min=1, max=60),
               _field("dashboard.reach_out", "switch", "Remind me to reach out after applying",
                      "One to-do item, a day to three after you apply, to write to the hiring manager.", default=True),
