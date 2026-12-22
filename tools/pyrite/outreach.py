@@ -505,6 +505,7 @@ def _write(conn, cfg: dict[str, Any], job_id: int, claude: str | None) -> str:
 
 def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bool:
     """Draft the note. Returns whether nothing went wrong: even when something did, there's most often a note."""
+    claude_code.note_process(conn, job_id, STARTED)
     try:
         job = get_job(conn, job_id)
         write_posting(ROOT / job["app_folder"], job, overwrite=False)
