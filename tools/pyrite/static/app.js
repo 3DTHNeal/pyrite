@@ -3801,6 +3801,11 @@ function replyBlock(job) {
 // (#531). The lines are the ones the check flagged it on, held to the documents as they are now; a finding that quotes
 // its line has none, and one the server can't place for certain says so rather than guess.
 const FLAGGED_LINES_SHOWN = 3;
+// The fact a blocked number most likely contradicts, under it (#584): as what your facts say when it's about the same
+// thing, and only as the nearest line when all the two share is what they count.
+const nearFact = (fact) => (fact ? h("div", { class: "near-fact" },
+  fact.close ? "Your facts say: " : "The nearest line in your fact bank: ", h("q", {}, fact.text)) : null);
+
 function flaggedLines(at) {
   if (!at || !((at.values || []).length || (at.unplaced || []).length)) return null;
   const unplaced = (at.unplaced || []).length
@@ -3810,7 +3815,7 @@ function flaggedLines(at) {
     const more = value.lines.length - shown.length;
     return h("li", {}, h("strong", {}, value.value), ` is on ${at.file}, ${value.lines.length === 1 ? "line" : "lines"} `,
       shown.map((line, i) => [i ? ", " : "", `${line.line}: `, h("q", {}, line.text)]),
-      more ? ` and ${plural(more, "more line")}` : "");
+      more ? ` and ${plural(more, "more line")}` : "", nearFact(value.fact));
   }), unplaced);
 }
 
@@ -3836,28 +3841,39 @@ function blockedList(job, list) {
 // A finding that a number or a term isn't in your sources, which only a fact can clear: no line confirmed as honest does.
 const NOT_SOURCED = / (?:has numbers|has percentages|spells out numbers|claims a multiple) not in the fact bank| names terms not in your approved sources| repeats terms from the posting/;
 
-// The two honest ways past a number or term the sources don't have (#569): add it as a fact if it's true, or write the
-// line as the fact bank does. The button opens Profile › Achievements with the first such line written in as a fact,
-// for you to make true and save. A rewrite starts again from the fact bank, so it isn't offered as the way here.
+// Which of those are about a number, which a sum can cause, rather than a term.
+const NOT_SOURCED_NUMBER = / not in the fact bank/;
+
+// The honest ways past a number or term the sources don't have (#569). A line Claude wrote and you haven't edited is
+// most likely Claude's invention, so its rewrite comes first, and adding it as a fact second; one you wrote is yours to
+// change or to add (#584). The button opens Profile › Achievements with the blocked lines written in as facts, for you
+// to make true and save.
 function notSourcedBlock(job) {
-  const errors = (job.check_result && job.check_result.errors) || [];
-  const first = errors.findIndex((error) => NOT_SOURCED.test(error));
-  if (job.status !== "needs_fix" || first < 0) return null;
-  const at = ((job.check_where || {}).errors || [])[first];
-  const flagged = at && (at.values || [])[0] && at.values[0].lines[0];
-  const line = flagged ? flagged.text.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "") : "";
+  const errors = ((job.check_result && job.check_result.errors) || []).filter((error) => NOT_SOURCED.test(error));
+  if (job.status !== "needs_fix" || !errors.length) return null;
+  const numbers = errors.some((error) => NOT_SOURCED_NUMBER.test(error));
+  const terms = errors.some((error) => !NOT_SOURCED_NUMBER.test(error));
+  const lines = job.blocked_lines || [];
+  const rewrite = job.hand_edited ? "" : { resume: "Refresh resume", letter: "Refresh cover letter" }[job.blocked_fix] || "";
   const add = h("button", { class: "btn small", type: "button", onclick: () => {
-    profileFactToAdd = line;
+    profileFactToAdd = lines.length ? lines[0].text : "";
     closeDrawer();
     showTab("profile/achievements", true);
   } }, "Add it to your fact bank");
+  const example = "such as “3 PhD students and 2 MSc theses” rather than “5 researchers”";
+  const ways = [
+    rewrite ? `If it isn't true, ${rewrite} rewrites it from your fact bank.`
+      : lines.some((line) => line.facts.length) ? "If the fact quoted above is right, change the line to match it."
+        : job.hand_edited ? null : "If it isn't true, take it out of the draft.",
+    ["If it's true, add it to your fact bank as a fact line, then Check again. ", add],
+    !terms ? `Or write the line as your fact bank does, giving its parts as your facts give them, ${example}.`
+      : !numbers ? "Or say it in words your fact bank uses."
+        : `Or write the line as your fact bank does: a number by its parts, ${example}, and a term in words your fact bank uses.`,
+  ].filter(Boolean);
   return h("div", { class: "not-sourced" },
-    h("p", {}, "A number or term has to be in your fact bank as written, so a sum, a rounded figure or a new word blocks "
-      + "even when it's true. Two honest ways past it:"),
-    h("ul", {},
-      h("li", {}, "If it's true, add it to your fact bank as a fact line, then Check again. ", add),
-      h("li", {}, "Or write the line as your fact bank does, giving its parts as your facts give them, such as “3 PhD "
-        + "students and 2 MSc theses” rather than “5 researchers”.")),
+    h("p", {}, `${numbers && terms ? "A number or term" : numbers ? "A number" : "A term"} has to be in your fact bank as written, so ${
+      numbers && terms ? "a sum, a rounded figure or a new word" : numbers ? "a sum or a rounded figure" : "a new word"} blocks even when it's true. The honest ways past it:`),
+    h("ul", {}, ways.map((way) => h("li", {}, way))),
     h("p", { class: "muted" }, "Confirming a line as honest covers only titles and roles, so it can't clear a number or a term."
       + (job.hand_edited ? " Refresh resume would rewrite the draft from the fact bank and throw away your edit." : "")));
 }

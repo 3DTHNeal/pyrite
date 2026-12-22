@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import threading
+import time
 import unittest
 import unittest.mock as mock
 from http.server import ThreadingHTTPServer
@@ -15,7 +16,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base
 
-from pyrite import confirmed, drafts, pipeline, server, store
+from pyrite import confirmed, drafts, nearfact, pipeline, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -195,6 +196,177 @@ class IApplied(Panel):
         self.assertIn(f"a line you confirmed as honest: “{HONEST[2:]}”", asked[0])
         self.assertIn("today anyway?", asked[0])
         self.assertEqual(store.get_job(self.conn, self.job)["status"], "applied")
+
+
+FACTS = """# Fact bank
+
+## Contact
+Madison, WI
+
+## Timeline
+- **Ridgeline, 2016 to 2026**
+  - Mentored 9 engineers
+
+## Motor control and firmware
+- Wrote firmware in C++ for 3 conveyor drive families
+- Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line
+- Built a hardware-in-the-loop rig with 140 automated tests, run nightly
+- Cut drive image size from 512 KB to 300 KB
+- Shipped 1,400 units, certified to IEC 61508 in 2019
+
+## Research and teaching
+- Mentored 3 junior firmware engineers {#mentored}
+- Taught embedded lab sections to 120 undergraduate students
+- Won a $450K grant for teaching labs
+
+## Do not use
+- Hired 30 contractors
+"""
+
+
+class NearestFact(unittest.TestCase):
+    """Phrase family: the fact a blocked number most likely contradicts is quoted as what your facts say, one that only
+    counts the same thing as the nearest line, and nothing at all where the two only share a number (#584)."""
+
+    def near(self, line: str, value: str) -> tuple[str, bool] | None:
+        found = nearfact.nearest(line, value, nearfact.facts(FACTS))
+        return (found["text"], found["close"]) if found else None
+
+    MENTORED = "Mentored 3 junior firmware engineers"
+
+    def test_a_line_about_the_same_thing_with_another_number_is_quoted(self):
+        overshoot = "Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line"
+        rig = "Built a hardware-in-the-loop rig with 140 automated tests, run nightly"
+        students = "Taught embedded lab sections to 120 undergraduate students"
+        for line, value, fact in (
+                ("- Mentored 5 junior firmware engineers.", "5", self.MENTORED),
+                ("- Mentored 5 engineers", "5", self.MENTORED),
+                ("- Supervised **5 junior firmware** engineers across 2 sites", "5", self.MENTORED),
+                ("Mentored twelve firmware engineers", "twelve", self.MENTORED),
+                ("Mentored forty junior engineers", "forty", self.MENTORED),
+                ("- Mentored 5 junior firmware engineers [#mentored]", "5", self.MENTORED),
+                ("- Cut belt start-up overshoot 60% on the test line", "60%", overshoot),
+                ("- Built a hardware-in-the-loop rig with 150 automated tests", "150", rig),
+                ("- Taught 240 undergraduate students in embedded lab sections", "240", students),
+                ("- Cut drive image size from 512 KB to 200 KB", "200", "Cut drive image size from 512 KB to 300 KB"),
+                ("- Won a $900K grant for teaching labs", "900000", "Won a $450K grant for teaching labs")):
+            with self.subTest(line=line):
+                self.assertEqual(self.near(line, value), (fact, True))
+
+    def test_the_same_noun_alone_is_only_the_nearest_line(self):
+        self.assertEqual(self.near("- Interviewed 12 engineers", "12"), (self.MENTORED, False))
+
+    def test_nothing_is_quoted_where_nothing_in_the_bank_counts_that(self):
+        for line, value in (
+                ("- Led IEC 62304 compliance, cutting audit findings by 70%", "70%"),
+                ("- Led IEC 62304 compliance", "62304"),
+                ("- Ran 12 services", "12"),
+                ("- Hired 40 contractors", "40"),  # Do not use says 30, which is no fact to quote.
+                ("- Shipped firmware 3x faster", "3x"),
+                ("- Cut costs by $1.2 million", "1200000"),
+                ("- Joined the firmware team in 2015", "2015"),
+                ("- Certified to IEC 61511", "61511"),
+                # The fact's own number is on the line already, so it isn't what the other one contradicts.
+                ("- Mentored 3 junior firmware engineers and 5 senior engineers", "5"),
+                ("", "5"), ("- No number here", "5")):
+            with self.subTest(line=line):
+                self.assertIsNone(self.near(line, value))
+
+    def test_a_very_long_line_is_read_quickly(self):
+        started = time.monotonic()
+        self.near("- Mentored 5 junior firmware engineers " + "and reviewed designs " * 5000, "5")
+        self.assertLess(time.monotonic() - started, 2)
+
+
+class BlockedLines(Panel):
+    """What the panel is given for a draft blocked for a number or a term: the fact beside each number (#584), and each
+    line once with the section it fits (#585) and what the record says against it (#603)."""
+
+    def setUp(self):
+        super().setUp()
+        facts = self.facts.read_text(encoding="utf-8")
+        self.facts.write_text(facts.replace("## Do not use", "## Research and teaching\n- Mentored 3 junior firmware engineers\n"
+                                            "- Taught embedded lab sections to 120 undergraduate students\n"
+                                            "- ICRA 2024, Best Paper finalist\n\n## Do not use", 1), encoding="utf-8")
+
+    def blocked(self, *lines: str) -> dict:
+        self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n" + "\n".join(lines) + "\n")["ok"])
+        return self.detail()
+
+    def test_each_blocked_number_carries_the_fact_it_contradicts(self):
+        job = self.blocked("- Mentored 5 junior firmware engineers.", "- Ran 12 services.")
+        values = {value["value"]: value for at in job["check_where"]["errors"] if at for value in at["values"]}
+        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers", "close": True})
+        self.assertNotIn("fact", values["12"])
+
+    def test_each_line_is_listed_once_with_the_section_it_fits(self):
+        job = self.blocked("- Taught 240 undergraduate students and ran 77 Kubernetes labs.", "- Mentored 5 junior firmware engineers.",
+                           "- Simulated wheel slip in Python against 999 logged runs.")
+        at = len(RESUME.rstrip("\n").split("\n")) + 1
+        self.assertEqual([(line["file"], line["line"], line["text"], line["section"], line["facts"], line["against"])
+                          for line in job["blocked_lines"]], [
+            ("resume.md", at, "Taught 240 undergraduate students and ran 77 Kubernetes labs.", "Research and teaching",
+             ["Taught embedded lab sections to 120 undergraduate students"], ""),
+            ("resume.md", at + 1, "Mentored 5 junior firmware engineers.", "Research and teaching",
+             ["Mentored 3 junior firmware engineers"], ""),
+            ("resume.md", at + 2, "Simulated wheel slip in Python against 999 logged runs.", "Robotics and firmware",
+             ["Simulation of drive, battery and wheel slip in Python, compared against 60 logged runs"], "")])
+
+    def test_a_line_the_record_contradicts_says_so(self):
+        job = self.blocked("- Won the ICRA 2024 Best Paper Prize for Kubernetes.", "- Ran 12 services.")
+        won, ran = job["blocked_lines"]
+        self.assertIn("but your sources say", won["against"])
+        self.assertIn("finalist", won["against"])
+        self.assertEqual(ran["against"], "")
+
+    def test_a_letters_paragraph_gives_only_the_sentence_that_was_blocked(self):
+        letter = support.LETTER.replace("I would welcome a conversation", "I like robots. Last year I ran 77 launches. I would welcome a conversation")
+        (self.folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        self.assertFalse(self.draft(RESUME)["ok"])
+        self.assertEqual([(line["file"], line["text"]) for line in self.detail()["blocked_lines"]],
+                         [("cover-letter.md", "Last year I ran 77 launches.")])
+
+    def test_a_draft_not_blocked_for_one_has_none(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        self.assertEqual(self.detail()["blocked_lines"], [])
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+        self.assertEqual(self.detail()["blocked_lines"], [])
+
+    NUMBER, TERM = "- Mentored 5 junior firmware engineers.", "- Ran the team's Kubernetes rota."
+
+    def ways(self, page) -> list[str]:
+        return page.locator("#drawer .not-sourced li").all_inner_texts()
+
+    def test_on_a_draft_claude_wrote_the_rewrite_comes_first(self):
+        self.blocked(self.NUMBER)
+        ways, quoted = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .callout.bad .flagged-lines").first.inner_text()))
+        self.assertEqual(ways[0], "If it isn't true, Refresh resume rewrites it from your fact bank.")
+        self.assertTrue(ways[1].startswith("If it's true, add it to your fact bank"), ways)
+        self.assertIn("rather than “5 researchers”", ways[2])
+        self.assertEqual(len(ways), 3)
+        self.assertIn("Your facts say: Mentored 3 junior firmware engineers", quoted)
+
+    def test_on_a_draft_you_edited_it_offers_the_line_not_a_rewrite(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{self.NUMBER}\n"})
+        ways = self.panel(lambda page, dialogs: self.ways(page))
+        self.assertEqual(ways[0], "If the fact quoted above is right, change the line to match it.")
+        self.assertTrue(ways[1].startswith("If it's true, add it to your fact bank"), ways)
+        self.assertFalse(any("rewrites it" in way for way in ways), ways)
+
+    def test_a_term_gets_no_sum_example(self):
+        self.blocked(self.TERM)
+        ways, said = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .not-sourced").inner_text()))
+        self.assertEqual(ways[-1], "Or say it in words your fact bank uses.")
+        self.assertNotIn("researchers", said)
+        self.assertNotIn("a sum", said)
+
+    def test_a_blocked_letter_names_its_own_rewrite(self):
+        letter = support.LETTER.replace("I would welcome a conversation", "Last year I ran 77 launches. I would welcome a conversation")
+        (self.folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        self.assertFalse(self.draft(RESUME)["ok"])
+        self.assertEqual(self.panel(lambda page, dialogs: self.ways(page))[0],
+                         "If it isn't true, Refresh cover letter rewrites it from your fact bank.")
 
 
 if __name__ == "__main__":

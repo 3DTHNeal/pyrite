@@ -1214,6 +1214,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["hand_edited"] = drafts.hand_edited(conn, job_id)
     # Which line each number and term the verdict lists is on, in the documents as they are now (#531).
     job["check_where"] = drafts.check_where(job["draft_text"], job["check_result"])
+    # The fact each blocked number contradicts, beside it, and the lines Add it to your fact bank takes (#584, #585).
+    job["blocked_lines"] = drafts.blocked_lines(job, profile.read("facts"))
     # The lines of a blocked draft you could confirm as honest, and the fact bank's version they'd be added to (#417).
     job["confirmable"] = drafts.confirmable(get_job(conn, job_id), cfg)
     job["facts_version"] = profile.version(profile.read("facts")) if job["confirmable"] else ""

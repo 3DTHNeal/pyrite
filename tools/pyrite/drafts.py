@@ -5,10 +5,12 @@ the boxes, and points at the lines each finding quotes. Saving writes the files 
 only if what's on disk passes, as with every other way a draft changes. A sent job's documents are a record, so they
 can't be edited at all.
 """
+import ast
 import hashlib
+import re
 from typing import Any
 
-from . import checks, confirmed, handedit, refresh, tasks
+from . import checks, confirmed, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -42,6 +44,63 @@ def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> 
     documents = {FILES[kind]: text for kind, text in found.items() if text is not None}
     result = result or {}
     return {key: checks.flagged_where(result.get(key) or [], documents, result.get("where")) for key in ("errors", "warnings")}
+
+
+# A warning that a line says more than your record does, with the line as it quotes it: a win where the sources say
+# finalist, or sole credit where they say it was shared (checks.award_warnings and count_warnings).
+RECORD_SAYS = re.compile(r""" in (?P<line>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?: \([^)]*\))?, but your sources say """)
+
+
+def _contradicted(line: str, warnings: list[str]) -> str:
+    """The warning that says your record contradicts this line of a draft, or ""."""
+    said = " ".join(nearfact.plain(line).split())
+    for warning in warnings:
+        found = RECORD_SAYS.search(warning)
+        if found:
+            quoted = " ".join(str(ast.literal_eval(found["line"])).split())
+            if quoted and nearfact.plain(quoted) in said:
+                return warning
+    return ""
+
+
+def _claim(line: str, values: set[str]) -> str:
+    """What a blocked line says, as a fact line would: without its bullet, notes and markup, and of a paragraph only the
+    sentences that hold what it was blocked for."""
+    text = nearfact.plain(line)
+    sentences = checks._sentences(text)
+    held = [part.strip() for part in sentences if any(value in part or value in nearfact.values(part) for value in values)]
+    return " ".join(held) if 0 < len(held) < len(sentences) else text
+
+
+def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
+    """The lines of a blocked draft that hold a number or a term your sources don't, each once and in order, as {"file",
+    "line", "text", "section": the section of your fact bank it fits, "facts": the facts there about the same thing with
+    another number, "against": the warning that says your record contradicts it, or ""}, for Add it to your fact bank
+    (#585, #603). Each number in job["check_where"] whose fact is found gains it, as "fact" (#584). It only points."""
+    if job["status"] != "needs_fix" or job["applied_at"]:
+        return []
+    bank = nearfact.facts(facts)
+    warnings = (job["check_result"] or {}).get("warnings") or []
+    found: dict[tuple[str, int], dict[str, Any]] = {}
+    for at in job["check_where"]["errors"]:
+        for value in at["values"] if at else ():
+            for line in value["lines"]:
+                entry = found.setdefault((at["file"], line["line"]), {"text": line["text"], "values": set(), "facts": []})
+                entry["values"].add(value["value"])
+                fact = nearfact.nearest(line["text"], value["value"], bank)
+                if fact is None:
+                    continue
+                if fact["close"]:
+                    entry["facts"].append(fact)
+                if "fact" not in value or (fact["close"] and not value["fact"]["close"]):
+                    value["fact"] = {"text": fact["text"], "close": fact["close"]}
+    order = list(FILES.values())
+    return [{"file": file, "line": number, "text": _claim(entry["text"], entry["values"]),
+             # Beside the fact it disagrees with, or where its words are most at home.
+             "section": entry["facts"][0]["section"] if entry["facts"] else nearfact.section_for(entry["text"], bank),
+             "facts": list(dict.fromkeys(fact["text"] for fact in entry["facts"])),
+             "against": _contradicted(entry["text"], warnings)}
+            for (file, number), entry in sorted(found.items(), key=lambda item: (order.index(item[0][0]), item[0][1]))]
 
 
 def blocked_fix(job) -> str:
