@@ -1568,7 +1568,7 @@ def check_text(
     numbers_found = number_errors(label, measured, known_numbers, "not in the fact bank")
     errors += numbers_found
     warnings += count_warnings(measured, known_numbers, label)
-    warnings += award_warnings(body, sources, label)
+    warnings += award_warnings(body, _without_terms(sources, cfg), label)
     if where_out is not None and numbers_found:
         _note_numbers(where_out, label, numbers_found, measured, known_numbers, _row_map(kept, measured), given)
     errors += denial_errors(label, denied, guard["unsupported"], unsupported_text(cfg, facts))
@@ -5541,13 +5541,23 @@ HONOUR = re.compile(r"\b(?P<best>best)(?:[ -][a-z][\w'’]*){1,3}|\b[a-z][\w'’
 HONOUR_GOES_ON = COUNT_STOP | {"honor", "honors", "honour", "honours", "recognition", "title", "distinction", "home", "twice"}
 HONOUR_ASIDE = re.compile(r"(?:sessions?|tracks?|shortlists?|lists?|candidates?|committees?|jury|juries|panels?|categor(?:y|ies)|"
                           r"contests?|competitions?|nominat\w+|chairs?|judges?|judging|review\w*|ceremon(?:y|ies))", re.I)
+# How many an honour was won over, which doesn't say it was missed: "Among 400 submissions, ..." (#619).
+_FIELD_SIZE = (r"(?:(?:the|over|about|nearly|some|more\s+than)\s+)*(?:\d[\d,]*\+?|\w+teen|\w+ty|hundreds\s+of|thousands\s+of|dozens\s+of)\s+"
+               r"(?:\w+\s+)?(?:submissions|papers|entries|entrants|teams|applicants|competitors|contestants|posters|demos|projects|engineers|students)\b"
+               r"(?!\s+(?:up|considered|short-?listed|nominated|in\s+(?:contention|the\s+running))\b)")
+# What says it was won after all, in a clause of its own after one of those: "competed for and took Best Paper" (#619).
+WON_THEN = re.compile(
+    r"(?:[,;:—–]|\b(?:and|but|then|before|after)\b)\s*(?:(?:and|but|also|then|later|eventually|finally|I|we|mine|ours|(?:my|our)(?:\s+[\w-]+){1,3}?)\s+)*"
+    r"(?:took|taking|received|receiving|won|winning|earned|earning|landed|secured|claimed|got|captured|clinched|collected|"
+    r"(?:picked\s+up|walked\s+away\s+with|came\s+away\s+with)|(?:was|were)\s+(?:awarded|given|named|selected|chosen|voted))\b", re.I)
 # What says, before an honour, that it was only sought, was someone else's to win, or was missed.
 NOT_WON = re.compile(
     r"\b(?:up|considered|eligible|appl(?:y|ied|ying)|entered|submitted|compet(?:e|ed|ing)|contend(?:er|ers|ed|ing)?|vied|vying|"
     r"ran|running|candidates?|recommended|put\s+forward|nominat\w+|short-?list\w*|long-?list\w*)\b[^.;]{0,40}\bfor\b[^.;]{0,30}$|"
     r"\b(?:judg(?:ed|ing)|chair(?:ed|ing)?|on\s+the\s+(?:jury|panel|committee)|sponsor(?:ed|ing)?|cit(?:ed|ing)|reproduc(?:ed|ing)|extend(?:ed|ing)|"
-    r"announc(?:ed|ing)|organi[sz](?:ed|ing)|present(?:ed|ing)\s+the|nearly|almost|narrowly|miss(?:ed|ing)?|lost|among|"
-    r"one\s+of|(?:close|short|shy)\s+(?:to|of)|built\s+on|based\s+on)\b[^.;]{0,60}$|"
+    r"announc(?:ed|ing)|organi[sz](?:ed|ing)|present(?:ed|ing)\s+the|nearly|almost|narrowly|miss(?:ed|ing)?|lost|"
+    rf"(?<!from\s)among(?!\s+{_FIELD_SIZE})|one\s+of(?!\s+{_FIELD_SIZE})|"
+    r"(?:close|short|shy)\s+(?:to|of)|built\s+on|based\s+on)\b[^.;]{0,60}$|"
     r"(?:\bnot|\bnever|\bno|\bwithout|n't|n’t)\W+(?:[\w'’-]+\W+){0,3}$", re.I)
 NOT_WON_REACH = 120
 # A placing below first, which claims no win: "took second place", "won 3rd prize".
@@ -5596,7 +5606,8 @@ def _honour_sought(sentence: str, start: int, end: int) -> bool:
     """Whether an honour named at sentence[start:end] was only sought, judged or missed there, or is part of the name of
     something else, as in "the Best Paper session"."""
     before = sentence[max(0, start - NOT_WON_REACH):start]
-    if NOT_WON.search(before):
+    won = max((m.end() for m in WON_THEN.finditer(before)), default=0)
+    if NOT_WON.search(before, won):
         return True
     if sentence.startswith("best", start) and re.search(r"\b(?:my|our|his|her|their)\s+$", before, re.I):
         return True  # "My best paper on odometry" names no honour, as "Best Paper" does.
@@ -5621,6 +5632,14 @@ def _honour_name(clause: str) -> str:
             award = r"(?:[\s-]+(?:awards?|prize))?" if found.group("award") else ""
             return r"\b" + r"[\s-]+".join(re.escape(word) for word in words) + award + r"\b"
     return ""
+
+
+def _without_terms(sources: str, cfg: dict[str, Any]) -> str:
+    """The sources without the rows of approved-terms.txt, or any other .txt source: a term there says a word may be used,
+    not that what it names was won (#626)."""
+    terms = {row.strip() for rel in cfg["guard"]["approved_sources"] if rel.lower().endswith(".txt")
+             for row in _source_text(rel).splitlines()} - {""}
+    return "\n".join(row for row in sources.splitlines() if row.strip() not in terms) if terms else sources
 
 
 def _claims_a_win(clause: str) -> bool:

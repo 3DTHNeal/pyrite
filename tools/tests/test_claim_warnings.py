@@ -3,6 +3,7 @@ it, that measures something else (#595), and a win over an event the record give
 (#603). Each only warns, quoting the source line, so each table has lines that must warn and true ones that mustn't."""
 import time
 import unittest
+from unittest import mock
 
 from support import SOURCES
 
@@ -173,6 +174,18 @@ class WinsOverALesserHonour(unittest.TestCase):
         ("- Took top honors at the 2022 Madison robotics hackathon.", "runner-up"),
         ("The ICRA 2024 committee gave my odometry work Best Paper.", "finalist"),
         ("- Held an Osprey Fellowship.", "finalist"),
+        # How many were beaten, or that it was sought first, doesn't say it was missed (#619).
+        ("- Among 400 submissions, took Best Paper at ICRA 2024.", "finalist"),
+        ("- Selected from among 400 papers for Best Paper at ICRA 2024.", "finalist"),
+        ("- Competed for and took Best Paper at ICRA 2024.", "finalist"),
+        ("- Among hundreds of papers, mine was named Best Paper at ICRA 2024.", "finalist"),
+        ("- One of 400 submissions, my paper took Best Paper at ICRA 2024.", "finalist"),
+        ("- One of 3 papers awarded Best Paper at ICRA 2024.", "finalist"),
+        ("- Ran for 3 rounds against 40 teams, taking Best Paper at ICRA 2024.", "finalist"),
+        ("- Almost missed the deadline but received Best Paper at ICRA 2024.", "finalist"),
+        ("- Judged the 2023 demos, and was given Best Paper at ICRA 2024.", "finalist"),
+        ("- Applied for and received the Osprey Fellowship.", "finalist"),
+        ("- Entered twice for Engineer of the Year, Kestrel Institute, then earned Engineer of the Year in 2023.", "shortlisted"),
     )
     TRUE = (
         "- Best Paper finalist, ICRA 2024.",
@@ -209,6 +222,16 @@ class WinsOverALesserHonour(unittest.TestCase):
         "- Got the best paper towels for the lab.",
         "My best paper on visual-inertial odometry was presented at ICRA 2024.",
         "- Came close to Best Paper at ICRA 2024.",
+        "- Was among the finalists for Best Paper at ICRA 2024.",
+        "- Among the 4 papers considered for Best Paper at ICRA 2024.",
+        "- Among 4 candidates for Best Paper at ICRA 2024.",
+        "- One of 4 papers in contention for Best Paper at ICRA 2024.",
+        "- Competed for Best Paper at ICRA 2024 against 400 submissions.",
+        "- Among 400 submissions, came close to Best Paper at ICRA 2024.",
+        "- Competed for and nearly took Best Paper at ICRA 2024.",
+        "- Applied for but did not receive the Osprey Fellowship.",
+        "- Reproduced the odometry paper that took Best Paper at ICRA 2024.",
+        "- Judged the papers and picked Best Paper at ICRA 2024.",
     )
 
     def found(self, line, sources=None):
@@ -231,6 +254,24 @@ class WinsOverALesserHonour(unittest.TestCase):
         for row in self.RECORD.splitlines():
             with self.subTest(row):
                 self.assertEqual(self.found(row), [])
+
+    def test_an_approved_term_is_no_record_of_a_win(self):
+        # #626: approving "Best Paper Award" says the words may be used, and the finalist warning went with it.
+        fact = "- Best Paper finalist, ICRA 2024"
+        read = checks._source_text
+        for term in ("Best Paper Award", "Best Paper", "Award", "ICRA 2024 Best Paper Award", "- Best Paper Award, ICRA 2024"):
+            def approved(rel, term=term):
+                return read(rel) + (f"\nAward\n{term}\n" if rel == "profile/approved-terms.txt" else "")
+
+            for line in ("- Won the Best Paper Award.", "- Took Best Paper.", "- Won the Best Paper Award at ICRA 2024."):
+                with self.subTest(term=term, line=line), mock.patch.object(checks, "_source_text", approved):
+                    errors, warnings = corpus.draft_result("resume", line, (fact, "Award", term))
+                    self.assertEqual(len([warning for warning in warnings if "claims a win" in warning]), 1, warnings)
+                    self.assertFalse([error for error in errors if "Award" in error], errors)
+        # The same words in the fact bank are a record of it.
+        errors, warnings = corpus.draft_result("resume", "- Won the Best Paper Award at ICRA 2024.",
+                                               (fact, "- Best Paper Award at ICRA 2024, for the second paper"))
+        self.assertFalse([warning for warning in warnings if "claims a win" in warning], warnings)
 
     def test_a_win_the_sources_hold_in_any_words_is_left_alone(self):
         for won in ("- Took Best Paper at IROS 2022", "- Best Paper, IROS 2022", "- Received Best Paper at IROS"):
