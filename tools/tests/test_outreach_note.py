@@ -29,8 +29,8 @@ class Sent(ClaudeRun):
 
     def setUp(self):
         super().setUp()
-        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ?, company = 'Acme', title = 'Staff Firmware Engineer', "
-                          "description = 'We run Kubernetes. Contact Morgan Hale.' WHERE id = ?",
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = ?1, status_changed_at = ?1, company = 'Acme', title = 'Staff Firmware Engineer', "
+                          "description = 'We run Kubernetes. Contact Morgan Hale.' WHERE id = ?2",
                           (APPLIED.astimezone().isoformat(), self.job))
         self.conn.commit()
         patcher = mock.patch.object(outreach, "_now", return_value=NOW)
@@ -76,15 +76,38 @@ class WhichNote(Sent):
     def test_a_job_just_sent_is_offered_the_note_to_the_hiring_manager(self):
         self.assertEqual(self.due().kind, "reach_out")
 
-    def test_a_follow_up_once_one_is_logged_or_the_days_have_gone_by_or_they_replied(self):
-        self.clock.return_value = APPLIED + timedelta(days=CFG["run"]["follow_up_days"])
-        self.assertEqual(self.due().kind, "follow_up")
-        self.clock.return_value = NOW
+    def step(self, action: str, day: str | None) -> None:
+        self.conn.execute("UPDATE jobs SET next_action = ?, next_action_date = ? WHERE id = ?", (action, day, self.job))
+
+    def test_a_follow_up_waits_for_the_day_in_next_step(self):
+        self.step("Follow up", "2026-12-22")
+        self.assertEqual(self.due().kind, "reach_out")  # Six days on, with nothing sent, the first note is still due.
         self.logged(datetime(2026, 12, 16, 9), "On Dec 16, to Dana Okafor.")
+        self.step("Follow up", "2026-12-23")
+        self.assertIsNone(self.due())
+        self.assertIsNone(self.panel())
+        self.clock.return_value = datetime(2026, 12, 23, 8)
         self.assertEqual(self.due().kind, "follow_up")
-        self.conn.execute("DELETE FROM events")
-        self.conn.execute("UPDATE jobs SET status = 'responded' WHERE id = ?", (self.job,))
-        self.assertEqual(self.due().kind, "follow_up")
+        self.step("Ask Dana about the panel", "2026-12-28")  # A step of your own, set for later, is waited for too.
+        self.assertIsNone(self.due())
+
+    def test_with_no_day_set_a_follow_up_waits_as_long_from_the_last_contact(self):
+        wait = timedelta(days=CFG["run"]["follow_up_days"])
+        for name, change, last in (
+                ("sent", lambda: None, datetime(2026, 12, 15)),
+                ("replied", lambda: self.conn.execute("UPDATE jobs SET status = 'responded', status_changed_at = ? WHERE id = ?",
+                                                      (datetime(2026, 12, 18, 9).astimezone().isoformat(), self.job)), datetime(2026, 12, 18)),
+                ("round", lambda: self.round("2026-12-19", kind="take_home"), datetime(2026, 12, 19)),
+                ("logged", lambda: self.logged(datetime(2026, 12, 20, 9), "On Dec 20, to Dana Okafor."), datetime(2026, 12, 20))):
+            with self.subTest(name):
+                change()
+                self.clock.return_value = last + wait - timedelta(hours=1)
+                self.assertNotEqual((self.due() or outreach.Due("", None, "")).kind, "follow_up")
+                self.clock.return_value = last + wait + timedelta(hours=1)
+                self.assertEqual(self.due().kind, "follow_up")
+        self.step("Ask about the offer", "2026-12-19")  # Its day has come, but a note has gone since.
+        self.clock.return_value = datetime(2026, 12, 21, 9)
+        self.assertIsNone(self.due())
 
     def test_a_thank_you_after_a_round_until_one_is_logged(self):
         which = self.round()
@@ -93,6 +116,8 @@ class WhichNote(Sent):
         self.logged(datetime(2026, 12, 17, 9), "On Dec 17, to Dana. Confirmed the time.")  # That morning, before it.
         self.assertEqual(self.due().kind, "thank_you")
         self.logged(datetime(2026, 12, 17, 18), "On Dec 17, to Dana. Thanked them.")
+        self.assertIsNone(self.due())  # Not the same week.
+        self.clock.return_value = datetime(2026, 12, 24, 18)
         self.assertEqual(self.due().kind, "follow_up")
 
     def test_the_latest_round_is_the_one_thanked_for_and_an_old_one_or_a_take_home_isnt(self):
@@ -100,7 +125,7 @@ class WhichNote(Sent):
         latest = self.round("2026-12-18")
         self.assertEqual(self.due().round["id"], latest)
         self.conn.execute("UPDATE rounds SET kind = 'take_home'")
-        self.assertEqual(self.due().kind, "follow_up")
+        self.assertIsNone(self.due())
         self.conn.execute("UPDATE rounds SET kind = 'panel'")
         self.clock.return_value = NOW + timedelta(days=30)
         self.assertEqual(self.due().kind, "follow_up")
@@ -129,7 +154,8 @@ class WhichNote(Sent):
 
     def test_a_job_with_no_resume_on_file_says_so(self):
         self.conn.execute("UPDATE jobs SET app_folder = NULL WHERE id = ?", (self.job,))
-        self.assertIn("resume", self.panel()["blocked"])
+        self.clock.return_value = NOW + timedelta(days=5)
+        self.assertEqual(self.panel()["blocked"], "Pyrite has no resume on file for this job, so it can't draft a follow-up.")
 
 
 FACT = "I managed a team of 7 firmware and test engineers."
@@ -595,6 +621,17 @@ class OnThePanel(Panel):
             page.wait_for_selector("#said:has-text('Note drafted for Acme')", state="attached", timeout=20_000)
             page.wait_for_selector(".note-draft:focus")
         self.panel(look, "Overview")
+
+    def test_what_holds_it_back_is_a_line_in_place_of_the_button(self):
+        for change, said in (("UPDATE jobs SET app_folder = NULL", "Pyrite has no resume on file for this job, so it can't draft a note to the hiring manager."),
+                             ("UPDATE jobs SET next_action = 'Follow up', next_action_date = '2099-01-01', status = 'responded'", "")):
+            with self.subTest(said):
+                self.conn.execute(change)
+                self.conn.commit()
+                block = self.panel(lambda page, _d: (page.locator("#reaching-out .note-block").all_inner_texts(),
+                                                     page.locator("#reaching-out .note-block button").count(),
+                                                     page.locator("#reaching-out button:text-is('Reached out')").count()), "Overview")
+                self.assertEqual(block, ([said] if said else [], 0, 1))
 
     def test_the_to_do_list_opens_it_at_reaching_out(self):
         def look(page, _dialogs):

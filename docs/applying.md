@@ -96,14 +96,14 @@ After applying, find the hiring manager and send one short note within a few day
 **Reaching out** can draft the note for you, one kind at a time:
 
 - a note to the hiring manager, on an application you've just sent;
-- a follow-up, once you've logged a note, they've replied, or the days before a follow-up reminder have gone by;
+- a follow-up, once the day in **Next step** has come, or with none set, once you were last in touch as long ago as **Follow up after** says;
 - a thank-you, for a week after an interview, until you log a note since.
 
 Pyrite writes the note itself from what's on the job: who it greets, the role, the day, the ask and your name. Correct the interview's day or a name, and the note says the new one. Claude adds only one or two sentences about your work, each a line of your fact bank in your own words, chosen to fit the posting. One that says anything else is left out, and the note is whole without it. It asks first, with what it may use of your Claude plan and what it sends, which is the posting and your facts: Claude never sees your interview notes, the people or your other applications. **Copy** takes the note as shown. Pyrite never sends it: paste it into your own mail, then log it with **Reached out**, which clears the draft.
 
 It greets who the round was with, who your last note went to, or the hiring manager or recruiter under **People**, and says "Hello," when the record doesn't plainly name one. A thank-you is better with something you talked about, so your notes from that round show under it to add a line from, in your own words. They aren't in the note, and **Copy** leaves them out. Read it before you send it: a true fact may still be the wrong one to give.
 
-No note is offered while an interview is still to come, or for an offer. The button is greyed on a job with no resume in its folder, or while mail that may be their reply waits to be logged or dismissed. `pyrite note <id>` drafts and prints the same note from the command line.
+No note is offered while an interview is still to come, or for an offer. A line says why in place of the button on a job with no resume in its folder, or while mail that may be their reply waits to be logged or dismissed. `pyrite note <id>` drafts and prints the same note from the command line.
 
 ## When a posting you applied to comes down
 

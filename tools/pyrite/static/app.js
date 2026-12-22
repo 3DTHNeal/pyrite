@@ -4857,6 +4857,7 @@ function noteBlock(job) {
   } }, "Copy");
   const run = note.run || {};
   const error = h("p", { class: "error", role: "alert" });
+  const label = noting(job) ? "Drafting…" : note.text ? "Draft it again" : `Draft ${NOTE_KINDS[note.kind]}`;
   return h("div", { class: "stack note-block" },
     noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Drafting it"),
       h("p", {}, "This takes a minute or two. You can close this panel."))
@@ -4866,9 +4867,10 @@ function noteBlock(job) {
     note.text && note.talked ? h("p", { class: "note-add" }, "Add one thing you talked about, in your own words.") : null,
     note.text && note.round_notes ? h("p", { class: "muted answer-text note-yours" }, `Your notes, not in the note: ${note.round_notes}`) : null,
     note.warnings.map((w) => h("p", { class: "muted" }, w)),
-    h("div", { class: "row" }, note.text ? copy : null,
-      h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo() || Boolean(note.blocked), title: note.blocked || demoTitle(),
-        onclick: () => startNote(job, error) }, noting(job) ? "Drafting…" : note.text ? "Draft it again" : `Draft ${NOTE_KINDS[note.kind]}`)),
+    // What holds it back is a line, not a greyed button whose reason only a mouse could find (#660).
+    note.blocked ? h("p", { class: "muted" }, note.blocked) : null,
+    note.text || !note.blocked ? h("div", { class: "row" }, note.text ? copy : null, note.blocked ? null
+      : h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo(), title: demoTitle(), onclick: () => startNote(job, error) }, label)) : null,
     error);
 }
 

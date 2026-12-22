@@ -44,7 +44,7 @@ MAX_LINE_WORDS = 45
 # The statuses a note is offered in. An offer is answered, not nudged.
 OPEN = ("applied", "responded", "interviewing")
 NOT_DUE = ("A note is drafted for an application you've sent and are waiting to hear on, or after an interview, and not while "
-           "the next interview is still to come.")
+           "the next interview, or the day of your next step, is still to come.")
 # How long after a round a thank-you is still worth sending.
 THANKS_DAYS = 7
 INSTRUCTIONS = Path(__file__).parent / "outreach_note.md"
@@ -74,13 +74,24 @@ def _sent(conn, job_id: int) -> list[Any]:
     return conn.execute("SELECT id, ts, detail FROM events WHERE job_id = ? AND kind = ? ORDER BY id", (job_id, REACHED_OUT)).fetchall()
 
 
+def _sent_day(row) -> date:
+    """The day a note was sent, which may be before the day it was logged."""
+    logged = local_day(row["ts"])
+    named = worksearch._outreach(row["detail"], logged)
+    return named[0] if named else logged
+
+
+def _day(row: dict[str, Any]) -> date:
+    """The day of a round."""
+    return date.fromisoformat(row["at"][:10])
+
+
 def _thanked(at: str, sent: list[Any]) -> bool:
     """Whether a note was logged since the round at `at`: for a later day, or for its day once its time had come."""
     begins = datetime.fromisoformat(at)
     for row in sent:
         logged = datetime.fromisoformat(row["ts"]).astimezone().replace(tzinfo=None)
-        named = worksearch._outreach(row["detail"], logged.date())
-        day = named[0] if named else logged.date()
+        day = _sent_day(row)
         if day > begins.date() or (day == begins.date() and logged >= begins):
             return True
     return False
@@ -93,22 +104,30 @@ def due(conn, job, cfg: dict[str, Any]) -> Due | None:
     rounds, sent = interviews.rounds(conn, job["id"]), _sent(conn, job["id"])
     last = f"{sent[-1]['id'] if sent else 0}"
     over = [row for row in rounds if interviews._over(row["at"], today)]
-    recent = [row for row in over if row["kind"] != "take_home" and date.fromisoformat(row["at"][:10]) >= today.date() - timedelta(days=THANKS_DAYS)]
+    recent = [row for row in over if row["kind"] != "take_home" and _day(row) >= today.date() - timedelta(days=THANKS_DAYS)]
     if recent and not _thanked(recent[-1]["at"], sent):
         return Due("thank_you", recent[-1], f"thank_you:{recent[-1]['id']}:{last}")
     if len(over) < len(rounds):
         return None  # The next conversation is set, so there's nothing to chase.
-    waited = (today.date() - local_day(job["applied_at"])).days
-    if job["status"] != "applied" or sent or rounds or waited >= cfg["run"]["follow_up_days"]:
-        return Due("follow_up", None, f"follow_up::{last}")
-    return Due("reach_out", None, f"reach_out::{last}")
+    applied, wait = local_day(job["applied_at"]), timedelta(days=cfg["run"]["follow_up_days"])
+    step = date.fromisoformat(job["next_action_date"][:10]) if job["next_action_date"] else None
+    wrote = [_sent_day(row) for row in sent]
+    # Next step's day decides when to follow up, and with none, or one from before the last note, the same wait from the
+    # last contact does (#660).
+    come = step is not None and max([applied, *wrote]) < step <= today.date()
+    if job["status"] == "applied" and not sent and not rounds and today.date() < applied + wait and not (come and job["next_action"] == "Follow up"):
+        return Due("reach_out", None, f"reach_out::{last}")
+    contact = [applied, *wrote, *(_day(row) for row in over), *([local_day(job["status_changed_at"])] if job["status"] != "applied" else [])]
+    if step is not None and step > today.date() or not come and today.date() < max(contact) + wait:
+        return None
+    return Due("follow_up", None, f"follow_up::{last}")
 
 
 def held_back(conn, job, which: Due) -> str:
     """Why the note that's due can't be drafted yet, or ""."""
     missing = no_resume(job)
     if missing:
-        return "This job has no application folder with a resume, so there's nothing to write from."
+        return f"Pyrite has no resume on file for this job, so it can't draft {KINDS[which.kind]}."
     if which.kind != "thank_you" and job["id"] in possible_replies(conn):
         return "There's mail that may be their reply. Log what it says, or dismiss it, first."
     return ""
@@ -200,10 +219,6 @@ def _on(day: date, weekday: bool = False) -> str:
     """ "December 15", with its weekday when asked, and its year once that isn't plain."""
     text = f"{day:%A, %B} {day.day}" if weekday else f"{day:%B} {day.day}"
     return f"{text}, {day.year}" if abs((_now().date() - day).days) > 180 else text
-
-
-def _day(row: dict[str, Any]) -> date:
-    return date.fromisoformat(row["at"][:10])
 
 
 # What leads into the sentences about your work.
