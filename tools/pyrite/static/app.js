@@ -3892,8 +3892,7 @@ const FLAGGED_LINES_SHOWN = 3;
 // The fact a blocked number contradicts, under it (#584): only one that plainly measures the same thing (#614).
 const nearFact = (fact) => (fact ? h("div", { class: "near-fact" }, "Your facts say: ", h("q", {}, fact.text)) : null);
 
-// `below` holds the lines quoted further down, to confirm, which are only named here (#564).
-function flaggedLines(at, below = new Set()) {
+function flaggedLines(at) {
   if (!at || !((at.values || []).length || (at.unplaced || []).length)) return null;
   const unplaced = (at.unplaced || []).length
     ? h("li", { class: "flagged-unplaced" }, h("strong", {}, at.unplaced.join(", ")), `: ${at.why}.`) : null;
@@ -3901,25 +3900,38 @@ function flaggedLines(at, below = new Set()) {
     const shown = value.lines.slice(0, FLAGGED_LINES_SHOWN);
     const more = value.lines.length - shown.length;
     return h("li", {}, h("strong", {}, value.value), ` is on ${at.file}, ${value.lines.length === 1 ? "line" : "lines"} `,
-      shown.map((line, i) => [i ? ", " : "", below.has(`${at.file}:${line.line}`) ? `${line.line}, quoted below` : [`${line.line}: `, h("q", {}, line.text)]]),
+      shown.map((line, i) => [i ? ", " : "", `${line.line}: `, h("q", {}, line.text)]),
       more ? ` and ${plural(more, "more line")}` : "", nearFact(value.fact));
   }), unplaced);
 }
 
-// The blocked verdict's findings. One a line offered to confirm would clear is said once, with that line under "Is this
-// line true as written?" below, so here they're one count that points there, without quoting a line twice (#532, #564).
+// What blocked a draft, as the server puts it by line (drafts.blocked_box): each line quoted once, with every reason
+// after it, then the findings about no one line (#625). A line offered to confirm is only counted here, since it's
+// quoted under "Is this line true as written?" below (#532, #564).
+const BLOCKED_LINES_SHOWN = 4;
+
 function blockedList(job, list) {
-  const covers = job.status === "needs_fix" ? job.confirm_covers || [] : [];
-  const errors = job.check_result.errors;
-  if (!covers.some(Boolean)) return list(errors, (job.check_where || {}).errors);
-  const at = (job.check_where || {}).errors || [];
-  const lines = blockedLines(job);
-  const pointer = `${plural(lines, "line")} to confirm, below. ${lines === 1 ? "It's" : "They're"} blocked for a title or a role.`;
-  if (covers.every(Boolean)) return h("p", { class: "confirm-pointer" }, pointer);
+  const box = job.blocked_box || { lines: [], other: [] };
+  // A sent or older draft's verdict is a record, said as it was.
+  if (job.status !== "needs_fix") return list(job.check_result.errors, (job.check_where || {}).errors);
+  const confirm = (job.confirm_covers || []).some(Boolean) ? blockedLines(job) : 0;
+  const pointer = confirm ? h("p", { class: "confirm-pointer" }, `${plural(confirm, "line")} to confirm, below. `
+    + `${confirm === 1 ? "It's" : "They're"} blocked for a title or a role.`) : null;
   const below = new Set(Object.entries(job.confirmable || {}).flatMap(([kind, entries]) => entries.filter((entry) => !entry.later)
     .map((entry) => `${DRAFT_FILES[kind]}:${entry.line}`)));
-  return h("ul", {}, h("li", { class: "confirm-pointer" }, pointer),
-    errors.map((error, i) => (covers[i] ? null : h("li", {}, error, flaggedLines(at[i], below)))));
+  const item = (line) => h("li", { class: "blocked-line" },
+    h("div", {}, h("span", { class: "muted" }, `${line.file}, line ${line.line}`),
+      below.has(`${line.file}:${line.line}`) ? ", quoted below" : [": ", h("q", {}, line.text)]),
+    line.reasons.length ? h("div", {}, "Blocked for: ", h("strong", {}, line.reasons.join(", ")), ".") : null,
+    line.notes.map((note) => h("div", {}, sentence(note))),
+    line.record ? h("div", {}, line.record) : null,
+    line.facts.map((text) => nearFact({ text })));
+  const shown = box.lines.slice(0, BLOCKED_LINES_SHOWN);
+  const rest = box.lines.slice(BLOCKED_LINES_SHOWN);
+  return [pointer,
+    shown.length ? h("ul", { class: "blocked-lines" }, shown.map(item)) : null,
+    rest.length ? h("details", {}, h("summary", {}, plural(rest.length, "more line")), h("ul", { class: "blocked-lines" }, rest.map(item))) : null,
+    box.other.length ? h("ul", {}, box.other.map((finding) => h("li", {}, finding))) : null];
 }
 
 // A finding that a number or a term isn't in your sources, which only a fact can clear: no line confirmed as honest does.
@@ -3928,13 +3940,14 @@ const NOT_SOURCED = / (?:has numbers|has percentages|spells out numbers|claims a
 // Which of those are about a number, which a sum can cause, rather than a term.
 const NOT_SOURCED_NUMBER = / not in the fact bank/;
 
-// The honest ways past a number or term the sources don't have (#569). A line Claude wrote and you haven't edited is
-// most likely Claude's invention, so its rewrite comes first, and adding it as a fact second; one you wrote is yours to
-// change or to add (#584). The button opens Profile › Achievements with the blocked lines written in as facts, for you
-// to make true and save.
+// The honest ways past a number or term the sources don't have (#569), under the lines, with their buttons. A line
+// Claude wrote and you haven't edited is most likely Claude's invention, so its rewrite comes first, and adding it as a
+// fact second; one you wrote is yours to change or to add (#584). Add it opens Profile › Achievements with the blocked
+// lines written in as facts, for you to make true and save. The rest is folded, so the buttons stay in view (#625).
 function notSourcedBlock(job) {
   const errors = ((job.check_result && job.check_result.errors) || []).filter((error) => NOT_SOURCED.test(error));
-  if (job.status !== "needs_fix" || !errors.length) return null;
+  const recheck = job.status === "needs_fix" ? recheckButton(job) : null;
+  if (job.status !== "needs_fix" || !errors.length) return recheck;
   const numbers = errors.some((error) => NOT_SOURCED_NUMBER.test(error));
   const terms = errors.some((error) => !NOT_SOURCED_NUMBER.test(error));
   const lines = job.blocked_lines || [];
@@ -3942,33 +3955,41 @@ function notSourcedBlock(job) {
   const against = lines.filter((line) => line.against);
   const offered = lines.filter((line) => !line.against);
   const rewrite = job.hand_edited ? "" : { resume: "Refresh resume", letter: "Refresh cover letter" }[job.blocked_fix] || "";
-  const add = h("button", { class: "btn small", type: "button", onclick: () => {
+  const several = offered.length > 1;
+  const them = (many) => (many ? "them" : "it");
+  const isnt = several ? "they aren't" : "it isn't";
+  const its = several ? "they're" : "it's";
+  // Lines are named when some can be added and some can't, since "it" would be either.
+  const mixed = against.length > 0 && offered.length > 0;
+  const lineNames = (some) => `line${some.length === 1 ? "" : "s"} ${listed(some.map((line) => line.line))}`;
+  const contrary = `${capital(lineNames(against))} ${against.length === 1 ? "goes" : "go"} against your record, so`;
+  const ways = [
+    mixed && rewrite ? `${rewrite} rewrites the lines from your fact bank. ${contrary} ${against.length === 1 ? "it has" : "they have"} to change.` : null,
+    mixed && !rewrite ? `${contrary} change ${them(against.length > 1)}.` : null,
+    !offered.length && against.length ? `Your record says otherwise. ${rewrite ? `${rewrite} rewrites ${them(against.length > 1)} from your fact bank.`
+      : "Change the draft to say what it says."}` : null,
+    !offered.length && !against.length && rewrite ? `${rewrite} rewrites the draft from your fact bank.` : null,
+    mixed && rewrite || !offered.length ? null : rewrite ? `If ${isnt} true, ${rewrite} rewrites ${them(several)} from your fact bank.`
+      : offered.some((line) => line.facts.length) ? "If your fact is right, change the line to match it."
+        : `If ${mixed ? `${lineNames(offered)} ${several ? "aren't" : "isn't"}` : isnt} true, take ${them(several)} out of the draft.`,
+    offered.length ? `If ${mixed ? `${lineNames(offered)} ${several ? "are" : "is"}` : its} true, add ${them(several)} to your fact bank, then Check again.` : null,
+  ].filter(Boolean);
+  const add = offered.length ? h("button", { class: "btn", type: "button", onclick: () => {
     profileFactsToAdd = lines;
     closeDrawer();
     profileFactsFrom = { job: job.id, tab: tabAddress() };
     showTab("profile/achievements", true);
-  } }, offered.length > 1 ? `Add ${offered.length} lines to your fact bank` : "Add it to your fact bank");
-  const example = "such as “3 PhD students and 2 MSc theses” rather than “5 researchers”";
-  const several = offered.length > 1;
-  const contradicted = against.length > 0 && !offered.length;
-  const which = !against.length ? (several ? "them" : "it") : several ? `the other ${offered.length} lines` : offered.length ? `line ${offered[0].line} of ${offered[0].file}` : "";
-  const ways = contradicted ? [rewrite ? `${rewrite} rewrites ${against.length > 1 ? "them" : "it"} from your fact bank.` : "Change what the draft says to what your record says."] : [
-    rewrite ? `If ${several ? "they aren't" : "it isn't"} true, ${rewrite} rewrites ${several ? "them" : "it"} from your fact bank.`
-      : offered.some((line) => line.facts.length) ? "If the fact quoted above is right, change the line to match it."
-        : job.hand_edited ? null : `If ${several ? "they aren't" : "it isn't"} true, take ${several ? "them" : "it"} out of the draft.`,
-    [`If ${several ? "they're" : "it's"} true, add ${which} to your fact bank as ${several ? "fact lines" : "a fact line"}, then Check again. `, add],
-    !terms ? `Or write the line as your fact bank does, giving its parts as your facts give them, ${example}.`
-      : !numbers ? "Or say it in words your fact bank uses."
-        : `Or write the line as your fact bank does: a number by its parts, ${example}, and a term in words your fact bank uses.`,
-  ].filter(Boolean);
+  } }, several ? `Add ${offered.length} lines to your fact bank` : "Add it to your fact bank") : null;
+  const lost = (job.rewrites_your_edit || []).map((kind) => REWRITES[kind].label);
   return h("div", { class: "not-sourced" },
-    against.map((line) => h("p", { class: "against" }, h("strong", {}, "Change this line rather than add it"),
-      `: ${line.file}, line ${line.line}. ${sentence(line.against)}`)),
-    contradicted ? null : h("p", {}, `${numbers && terms ? "A number or term" : numbers ? "A number" : "A term"} has to be in your fact bank as written, so ${
-      numbers && terms ? "a sum, a rounded figure or a new word" : numbers ? "a sum or a rounded figure" : "a new word"} blocks even when it's true. The honest ways past it:`),
     h("ul", {}, ways.map((way) => h("li", {}, way))),
-    h("p", { class: "muted" }, "Confirming a line as honest covers only titles and roles, so it can't clear a number or a term."
-      + (job.hand_edited ? " Refresh resume would rewrite the draft from the fact bank and throw away your edit." : "")));
+    lost.length ? h("p", { class: "muted" }, `${lost.join(" and ")} would throw away your edit${lost.length > 1 ? "s" : ""}.`) : null,
+    h("div", { class: "row" }, add, recheck ? recheck.firstChild : null),
+    !offered.length ? null : h("details", {}, h("summary", {}, "True, but still blocked?"),
+      numbers ? h("p", {}, "A number has to be in your fact bank as written, so a sum or a rounded figure blocks. Give its parts, such as "
+        + "“3 PhD students and 2 MSc theses” rather than “5 researchers”.") : null,
+      terms ? h("p", {}, "A term passes in words your fact bank uses, or once you add it under Profile › Skills and terms.") : null,
+      h("p", {}, "Confirming a line as honest covers only titles and roles.")));
 }
 
 function checkBlock(job) {
@@ -3980,8 +4001,7 @@ function checkBlock(job) {
   const verdict = passedBlock(job) || (job.status === "ready" ? changedBlock(job) : null);
   const blocks = verdict ? [verdict] : [];
   if (result.errors && result.errors.length) {
-    blocks.push(verdictBox("bad verdict", "The assay blocked this draft", blockedList(job, list),
-      notSourcedBlock(job), job.status === "needs_fix" ? recheckButton(job) : null));
+    blocks.push(verdictBox("bad verdict", "The assay blocked this draft", blockedList(job, list), notSourcedBlock(job)));
   }
   const confirming = confirmLinesBlock(job);
   if (confirming) blocks.push(confirming);

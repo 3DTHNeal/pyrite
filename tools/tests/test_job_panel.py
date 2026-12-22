@@ -426,29 +426,26 @@ class BlockedLines(BlockedPanel):
         self.assertEqual(self.detail()["blocked_lines"], [])
 
     def ways(self, page) -> list[str]:
-        return page.locator("#drawer .not-sourced li").all_inner_texts()
+        return page.locator("#drawer .not-sourced > ul li").all_inner_texts()
 
     def test_on_a_draft_claude_wrote_the_rewrite_comes_first(self):
         self.blocked(self.NUMBER)
-        ways, quoted = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .callout.bad .flagged-lines").first.inner_text()))
+        ways, quoted = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .blocked-line").first.inner_text()))
         self.assertEqual(ways[0], "If it isn't true, Refresh resume rewrites it from your fact bank.")
-        self.assertTrue(ways[1].startswith("If it's true, add it to your fact bank"), ways)
-        self.assertIn("rather than “5 researchers”", ways[2])
-        self.assertEqual(len(ways), 3)
+        self.assertEqual(ways[1:], ["If it's true, add it to your fact bank, then Check again."])
         self.assertIn("Your facts say: Mentored 3 junior firmware engineers", quoted)
 
     def test_on_a_draft_you_edited_it_offers_the_line_not_a_rewrite(self):
         self.assertTrue(self.draft(RESUME)["ok"])
         drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{self.NUMBER}\n"})
         ways = self.panel(lambda page, dialogs: self.ways(page))
-        self.assertEqual(ways[0], "If the fact quoted above is right, change the line to match it.")
-        self.assertTrue(ways[1].startswith("If it's true, add it to your fact bank"), ways)
+        self.assertEqual(ways, ["If your fact is right, change the line to match it.", "If it's true, add it to your fact bank, then Check again."])
         self.assertFalse(any("rewrites it" in way for way in ways), ways)
 
     def test_a_term_gets_no_sum_example(self):
         self.blocked(self.TERM)
-        ways, said = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .not-sourced").inner_text()))
-        self.assertEqual(ways[-1], "Or say it in words your fact bank uses.")
+        said = self.panel(lambda page, dialogs: page.locator("#drawer .not-sourced").text_content())
+        self.assertIn("in words your fact bank uses", said)
         self.assertNotIn("researchers", said)
         self.assertNotIn("a sum", said)
 
@@ -465,7 +462,7 @@ class BlockedLines(BlockedPanel):
         before = self.facts.read_bytes()
 
         def look(page, dialogs):
-            button = page.locator("#drawer .not-sourced button").inner_text()
+            button = page.locator("#drawer .not-sourced button").first.inner_text()
             return button, self.add_facts(page)
         button, seen = self.panel(look)
         self.assertEqual(button, "Add 2 lines to your fact bank")
@@ -499,20 +496,22 @@ class BlockedLines(BlockedPanel):
     def test_a_line_the_record_contradicts_isnt_offered_to_the_fact_bank(self):
         job = self.blocked(self.WON)
         said, ways, buttons = self.panel(lambda page, dialogs: (
-            page.locator("#drawer .not-sourced .against").all_inner_texts(), self.ways(page), page.locator("#drawer .not-sourced button").count()))
-        line = job["blocked_lines"][0]
-        self.assertEqual(said, [f"Change this line rather than add it: resume.md, line {line['line']}. {line['against']}"])
-        self.assertEqual(ways, ["Refresh resume rewrites it from your fact bank."])
-        self.assertEqual(buttons, 0)
+            page.locator("#drawer .blocked-line").all_inner_texts(), self.ways(page), page.locator("#drawer .not-sourced button").all_inner_texts()))
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("Your sources say finalist: ", said[0])
+        self.assertIn("but your sources say finalist", job["blocked_lines"][0]["against"])
+        self.assertEqual(ways, ["Your record says otherwise. Refresh resume rewrites it from your fact bank."])
+        self.assertEqual(buttons, ["Check again"])
 
     def test_only_the_lines_the_record_doesnt_contradict_are_added(self):
         job = self.blocked(self.WON, self.NUMBER)
         at = job["blocked_lines"][0]["line"]
 
         def look(page, dialogs):
-            return page.locator("#drawer .not-sourced li").all_inner_texts(), self.add_facts(page)
+            return self.ways(page), self.add_facts(page)
         ways, seen = self.panel(look)
-        self.assertIn(f"add line {at + 1} of resume.md to your fact bank", " ".join(ways))
+        self.assertIn(f"If line {at + 1} is true, add it to your fact bank, then Check again.", ways)
+        self.assertIn(f"Refresh resume rewrites the lines from your fact bank. Line {at} goes against your record, so it has to change.", ways)
         self.assertFalse(any("Best Paper Prize" in value for facts in seen["sections"].values() for value in facts), seen["sections"])
         self.assertIn(self.NUMBER[2:], seen["sections"]["Research and teaching"])
         self.assertEqual(seen["described"], seen["about"][0])
@@ -547,6 +546,103 @@ class BlockedLines(BlockedPanel):
         self.assertTrue(focus.startswith("Simulated 999"), focus)
         self.assertTrue(beside)
         self.assertTrue(seen)
+
+
+class OneEntryPerLine(BlockedPanel):
+    """The red box says each blocked line once, with everything it's blocked for, then the ways out (#625, #624)."""
+    LED = "- Led IEC 62304 certification for the drive platform, cutting audit findings by 70%."
+    RAN = "- Ran the team's Kubernetes deployment for 12 services."
+    UNSUPPORTED = "- Led ISO 26262 certification with 77 audits."
+
+    def red(self, page) -> str:
+        return page.locator("#drawer .callout.bad.verdict").inner_text()
+
+    def test_each_line_is_quoted_once_with_all_its_reasons(self):
+        self.blocked(self.UNSUPPORTED, self.RAN)
+        at = len(RESUME.rstrip("\n").split("\n")) + 1
+        red, rows = self.panel(lambda page, dialogs: (self.red(page), page.locator("#drawer .blocked-line").all_inner_texts()))
+        self.assertEqual(rows, [
+            f"resume.md, line {at}: {self.UNSUPPORTED[2:]}\nBlocked for: an unsupported claim, 26262, 77, ISO.",
+            f"resume.md, line {at + 1}: {self.RAN[2:]}\nBlocked for: 12, Kubernetes."])
+        for line in (self.UNSUPPORTED, self.RAN):
+            self.assertEqual(red.count(line[2:]), 1)
+
+    def test_the_ways_out_are_in_view_at_1280_by_800(self):
+        self.blocked(self.UNSUPPORTED, self.RAN, self.NUMBER)
+
+        def look(page, dialogs):
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.wait_for_timeout(200)
+            return [page.locator("#drawer .verdict button").nth(i).bounding_box() for i in range(page.locator("#drawer .verdict button").count())], self.red(page)
+        boxes, red = self.panel(look)
+        self.assertEqual(len(boxes), 2, red)
+        for box in boxes:
+            self.assertLessEqual(box["y"] + box["height"], 800)
+        self.assertLessEqual(len(red.split()), 110, red)
+
+    def test_past_four_lines_the_rest_are_folded(self):
+        self.blocked(*(f"- Ran {500 + n} bench tests." for n in range(9)))
+        shown, folded = self.panel(lambda page, dialogs: (page.locator("#drawer .blocked-line:visible").count(),
+                                                          page.locator("#drawer .verdict summary").first.inner_text()))
+        self.assertEqual((shown, folded), (4, "5 more lines"))
+
+    def test_a_finding_about_no_line_is_said_as_it_is(self):
+        no_link = self.blocked("- See https://nowhere.example.org for more.", self.RAN)
+        whole = RESUME.replace("## Education", "## Schooling", 1)
+        self.assertNotEqual(whole, RESUME)
+        red = self.panel(lambda page, dialogs: self.red(page))
+        link = next(error for error in no_link["check_result"]["errors"] if "link or domain" in error)
+        self.assertIn(link.split(": ")[0], red)
+        self.assertEqual(red.count("nowhere.example.org"), 1)
+        self.assertFalse(self.draft(whole)["ok"])
+        missing = [error for error in self.detail()["check_result"]["errors"] if "missing the" in error]
+        self.assertTrue(missing)
+        self.assertIn(missing[0], self.panel(lambda page, dialogs: self.red(page)))
+
+    def test_every_finding_is_in_the_box_somehow(self):
+        # Nothing the assay blocked for is lost to the shorter words, whatever its shape.
+        job = self.blocked(self.UNSUPPORTED, self.RAN, f"- Ran {support.CONFIDENTIAL} on 78 rigs.", "- Holds [TBD] patents.", "- Shipped firmware 9x faster.")
+        box = job["blocked_box"]
+        said = " ".join([*box["other"], *(" ".join([*line["reasons"], *line["notes"]]) for line in box["lines"])])
+        for word in ("unsupported claim", "77", "12", "Kubernetes", "78", support.CONFIDENTIAL, "TBD", "9x"):
+            self.assertIn(word, said)
+
+    def test_a_line_that_moved_since_the_check_says_so_rather_than_guess(self):
+        self.blocked(self.RAN)
+        path = self.folder / "resume.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("12 services", "twelve services"), encoding="utf-8")
+        box = self.detail()["blocked_box"]
+        self.assertEqual(box["lines"], [])
+        self.assertTrue(any(said.startswith("12 in resume.md: the draft has changed since this check") for said in box["other"]), box)
+
+    def test_a_very_long_line_is_quoted_around_what_blocked_it(self):
+        self.blocked("- Reviewed " + "designs and notes and " * 60 + "ran 77 rigs " + "and read more notes " * 60 + "at last.")
+        line, = self.detail()["blocked_box"]["lines"]
+        self.assertLessEqual(len(line["text"]), 245)
+        self.assertIn("77 rigs", line["text"])
+        self.assertTrue(line["text"].startswith("…") and line["text"].endswith("…"), line["text"])
+
+    LETTERED = support.LETTER.replace("I would welcome a conversation", "Last year I ran 77 launches. I would welcome a conversation")
+
+    def edited(self, **files: str) -> str:
+        (self.folder / "cover-letter.md").write_text(support.LETTER, encoding="utf-8")
+        self.assertTrue(self.draft(RESUME)["ok"])
+        drafts.save(self.conn, CFG, self.job, files)
+        return self.panel(lambda page, dialogs: page.locator("#drawer .not-sourced").inner_text())
+
+    def test_the_rewrite_that_would_lose_your_edit_is_the_blocked_documents(self):
+        said = self.edited(letter=self.LETTERED)
+        self.assertIn("Refresh cover letter would throw away your edit.", said)
+        self.assertNotIn("Refresh resume", said)
+
+    def test_a_blocked_resume_you_edited_names_its_own(self):
+        said = self.edited(resume=RESUME.rstrip("\n") + f"\n{self.NUMBER}\n")
+        self.assertIn("Refresh resume would throw away your edit.", said)
+        self.assertNotIn("Refresh cover letter", said)
+
+    def test_both_edited_and_blocked_name_both(self):
+        said = self.edited(resume=RESUME.rstrip("\n") + f"\n{self.NUMBER}\n", letter=self.LETTERED)
+        self.assertIn("Refresh resume and Refresh cover letter would throw away your edits.", said)
 
 
 class SavedFromABlockedDraft(BlockedPanel):
@@ -720,10 +816,9 @@ class LineQuotedOnce(Panel):
         titled = "- Firmware lead for 77 bench rebuilds."
         red, below, _items = self.red("- Ran 78 rigs.", titled)
         self.assertIn("2 lines to confirm, below.", red)
-        self.assertIn("78 is on resume.md, line", red)
         self.assertEqual(red.count("Ran 78 rigs."), 1)
         # Blocked for its number too, the line to confirm is named above and quoted below.
-        self.assertRegex(red, r"77 is on resume\.md, line \d+, quoted below")
+        self.assertRegex(red, r"resume\.md, line \d+, quoted below\nBlocked for: 77\.")
         self.assertNotIn(titled[2:], red)
         self.assertEqual(below.count(titled[2:]), 1)
         self.assertNotIn(HONEST[2:], red)

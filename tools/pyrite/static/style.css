@@ -979,6 +979,10 @@ ul.flagged-lines, .callout ul.flagged-lines { margin: 2px 0 4px; padding-left: 0
 .flagged-lines > li + li { margin-top: 2px; }
 .near-fact { color: var(--ink); }
 .not-sourced { margin-top: 10px; }
+/* A blocked line, quoted once, with what it's blocked for (#625). */
+.callout ul.blocked-lines { margin: 4px 0; padding-left: 0; list-style: none; display: grid; gap: 8px; }
+.not-sourced > .row { margin: 6px 0; }
+.blocked-line { padding-left: 12px; border-left: 2px solid var(--line-strong); overflow-wrap: anywhere; }
 
 /* Profile › Generic resume: each one made is set apart from the next. */
 .generic-made { list-style: none; margin: 0; padding: 0; }

@@ -605,10 +605,9 @@ class InTheBrowser(Base):
         line = "- Ran the team's Kubernetes deployment for 12 services."
         rows = RESUME.rstrip("\n").split("\n")
         self.assertFalse(self.draft("\n".join([*rows, line]) + "\n")["ok"])
-        said = self.panel(lambda page: page.locator("#drawer .callout.bad .flagged-lines").all_inner_texts())
-        at = len(rows) + 1
-        self.assertIn(f"12 is on resume.md, line {at}: {line}", "\n".join(said))
-        self.assertIn(f"Kubernetes is on resume.md, line {at}: {line}", "\n".join(said))
+        said = self.panel(lambda page: page.locator("#drawer .callout.bad .blocked-line").all_inner_texts())
+        # The line once, with both of what it's blocked for after it (#625).
+        self.assertEqual(said, [f"resume.md, line {len(rows) + 1}: {line[2:]}\nBlocked for: 12, Kubernetes."])
 
     def test_a_draft_that_passed_on_a_retry_says_what_the_first_was_blocked_for(self):
         store.log_event(self.conn, self.job, "needs_fix", f"{FIRST}; {SECOND}")
@@ -690,7 +689,7 @@ class InTheBrowser(Base):
         self.hand_edited()
 
         def look(page):
-            said = page.locator("#drawer .callout.bad .not-sourced").inner_text()
+            said = page.locator("#drawer .callout.bad .not-sourced").text_content()
             page.click("#drawer .not-sourced button:text-is('Add it to your fact bank')")
             page.wait_for_selector("#profile-view .profile-fact input")
             added = page.locator("#profile-view .profile-fact input").evaluate_all("(inputs) => inputs.map((i) => i.value)")
@@ -698,8 +697,8 @@ class InTheBrowser(Base):
             return said, added, focused, page.locator("#profile-view .callout.info[role=status]").inner_text()
         said, added, focused, note = self.panel(look)
         self.assertIn("If it's true, add it to your fact bank", said)
-        self.assertIn("write the line as your fact bank does", said)
-        self.assertIn("can't clear a number or a term", said)
+        self.assertIn("in your fact bank as written, so a sum or a rounded figure blocks", said)
+        self.assertIn("honest covers only titles and roles", said)
         self.assertIn("throw away your edit", said)
         self.assertEqual(added.count(MENTORED[2:]), 1, added)
         self.assertEqual(focused, MENTORED[2:])
