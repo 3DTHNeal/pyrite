@@ -206,6 +206,11 @@ class Words(unittest.TestCase):
                 self.assertGreaterEqual(action.most, 1)
         self.assertIn(skillage.KIND, spend.RUN_KINDS)
 
+    def test_sources_says_every_run_counts_with_no_list_to_keep(self):
+        # A list went out of date with each new kind of run, and the table under it names each kind that has run (#655).
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn('const counted = "Every Claude run Pyrite starts is counted. A Claude Code session of your own isn\'t.";', app)
+
 
 if __name__ == "__main__":
     unittest.main()

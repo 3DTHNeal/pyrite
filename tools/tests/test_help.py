@@ -17,6 +17,8 @@ from support import CFG, Base
 
 from pyrite import __version__, demo, guide, server, store, update
 
+GUIDE = guide.DOCS  # The guide itself, where these tests otherwise read a small one of their own.
+
 INDEX = """# Running Pyrite
 
 | Page | What's in it |
@@ -312,10 +314,73 @@ class InTheBrowser(Folder, Base):
                          leaves: paletteMatch(paletteEntries(), 'what leaves').map((e) => e.label) };
             }""")
 
-        found = self.browse(look)
+        with mock.patch.object(guide, "DOCS", GUIDE):
+            found = self.browse(look)
         self.assertEqual(found["link"], ["What leaves this computer", "#help/privacy"])
         self.assertIn("What leaves this computer", found["privacy"])
         self.assertIn("What leaves this computer", found["leaves"])
+        self.assertEqual(found["privacy"].count("What leaves this computer"), 1)
+
+    def test_go_to_finds_every_panel_on_settings_and_every_page_of_the_guide(self):
+        # Ctrl+K knew a Settings tab by its title alone, so "pause" and "taxes" found nothing (#664).
+        def look(page):
+            page.wait_for_function("() => state !== null")
+            page.evaluate("showTab('settings')")
+            page.wait_for_function("() => document.querySelectorAll('#settings-form .settings-section h2').length > 15")
+            found = page.evaluate("""(typed) => Object.fromEntries(typed.map((words) => [words, paletteMatch(paletteEntries(), words).slice(0, 3).map((e) => e.label)]))""",
+                                  ["pause", "notifications", "updates", "taxes", "password", "unemployment", "limit", "reply detection", "applying", "housing", "model",
+                                   "sponsor", "visa", "ghost", "flags"])
+            panels = page.evaluate("""() => [...document.querySelectorAll('#settings-form .settings-section')].flatMap((section) =>
+                [...section.querySelectorAll('h2')].map((h2) => `settings/${section.dataset.section} ${h2.textContent}`))""")
+            return found, panels, page.evaluate("paletteEntries().map((e) => e.label)")
+
+        with mock.patch.object(guide, "DOCS", GUIDE):
+            found, panels, labels = self.browse(look)
+            titles = [page["title"] for page in guide.pages()]
+        for typed, first in (("pause", "Pause"), ("notifications", "Notifications"), ("updates", "Updates"), ("taxes", "Local taxes at home"), ("password", "Mail"),
+                             ("limit", "Limits on Claude calls"), ("reply detection", "Reply detection"), ("applying", "Applying and after"), ("housing", "Housing"),
+                             ("model", "Model and effort"), ("sponsor", "Dealbreakers"), ("visa", "Dealbreakers"), ("ghost", "Dealbreakers"), ("flags", "Flags")):
+            with self.subTest(typed=typed):
+                self.assertEqual(found[typed][0], first, found[typed])
+        self.assertIn("Unemployment benefits", found["unemployment"])
+        # The places come from the server and the panels are drawn by the page, so a panel added to one and not the other fails here.
+        named = {f"{place['tab']} {place['label']}" for place in server._places() if place.get("panel")}
+        self.assertEqual({panel for panel in panels if not panel.endswith((" Connection", " Claude usage"))}, named)
+        self.assertGreater(len(titles), 20)
+        self.assertLessEqual(set(titles), set(labels))
+
+    def test_a_setting_chosen_opens_its_tab_at_its_panel(self):
+        def look(page):
+            page.wait_for_function("() => state !== null")
+            went = []
+            # The first time Settings isn't loaded yet; after that it's drawn again on each visit.
+            for typed in ("pause", "local taxes", "notifications"):
+                page.keyboard.press("Control+k")
+                page.fill("#palette-input", typed)
+                page.keyboard.press("Enter")
+                page.wait_for_function("() => document.activeElement.tagName === 'H2' && !settingsLoading")
+                page.wait_for_timeout(300)
+                went.append(page.evaluate("""() => [document.activeElement.textContent, location.hash, document.activeElement.getBoundingClientRect().top >= 0
+                    && document.activeElement.getBoundingClientRect().bottom <= innerHeight]"""))
+                page.evaluate("showTab('todo')")
+            return went
+
+        self.assertEqual(self.browse(look), [["Pause", "#settings/run", True], ["Local taxes at home", "#settings/relocation", True],
+                                             ["Notifications", "#settings/dashboard", True]])
+
+    def test_with_nothing_typed_go_to_lists_views_and_actions_and_says_what_it_finds(self):
+        def look(page):
+            page.wait_for_function("() => state !== null")
+            page.keyboard.press("Control+k")
+            empty = page.eval_on_selector_all("#palette-list li", "(all) => all.map((li) => [li.querySelector('.palette-kind')?.textContent || '', li.textContent])")
+            page.fill("#palette-input", "zzzz")
+            return empty, page.inner_text("#palette-list"), page.get_attribute("#palette-input", "placeholder")
+
+        empty, none, hint = self.browse(look)
+        self.assertEqual({kind for kind, _said in empty}, {"View", "Action"})
+        # In the box, where it's seen: the list is longer than what shows of it.
+        self.assertEqual(hint, "A job, a setting or a page of the guide")
+        self.assertIn("Nothing goes by “zzzz”", none)
 
 
 if __name__ == "__main__":

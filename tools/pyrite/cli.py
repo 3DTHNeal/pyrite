@@ -625,14 +625,14 @@ def cmd_gaps(args):
                 return
             if args.dismiss:
                 if not (args.reason or "").strip():
-                    sys.exit('Say why with --reason "...": it\'s kept with the whitelisted gap for reference.')
+                    sys.exit('Say why with --reason "...": it\'s kept with the gap for reference.')
                 gaps.dismiss(found, args.id, args.reason, conn)
-                print(f"Whitelisted “{match['label']}”. Your reason is in facts.md under Unsupported, for the drafter. "
+                print(f"Stopped asking about “{match['label']}”. Your reason is in facts.md under Unsupported, for the drafter. "
                       f"`pyrite gaps forget {args.id}` asks it again.")
                 return
             answer = "yes" if args.yes is not None else "no" if args.no is not None else None
             if args.reason:
-                sys.exit("--reason goes with --dismiss: it's why you're whitelisting the gap.")
+                sys.exit("--reason goes with --dismiss: it's why to stop asking about the gap.")
             if answer is None:
                 sys.exit('Answer with --yes "what you did" --section "Section", with --no, or with --dismiss.')
             text = args.yes if answer == "yes" else (args.no or match["label"])
@@ -1801,8 +1801,8 @@ def build_parser() -> argparse.ArgumentParser:
     said.add_argument("--yes", metavar="FACT", help="you've done it: the fact to add, in words a draft could use")
     said.add_argument("--no", nargs="?", const="", metavar="TEXT", help="you haven't: added under Unsupported, in these words or the gap's")
     said.add_argument("--dismiss", action="store_true",
-                      help="whitelist it, with --reason: stop asking and keep it, with why, among the reviewed gaps")
-    p.add_argument("--reason", help="with --dismiss: why it's whitelisted, kept with it for reference")
+                      help="stop asking about it, with --reason: drafts still can't claim it")
+    p.add_argument("--reason", help="with --dismiss: why, kept with it for reference")
     p.add_argument("--section", help="with --yes: the section of facts.md it goes in, made if it isn't there")
     _json_flag(p)
     p.set_defaults(func=cmd_gaps)

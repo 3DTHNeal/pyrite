@@ -1,8 +1,8 @@
 "use strict";
 // Gaps to answer: requirements the drafts keep calling gaps, from the numbered "Gaps to prepare for" lists in each
 // application's notes, grouped by the server with no AI. A yes adds your own words as a fact; a no adds a line under
-// Unsupported. Both go through the usual save, with its diff and History. Whitelist (with a reason, one gap or every
-// open one at once) and Ask again change no file, so they're sent at once. Whitelisted gaps are kept, with their reasons,
+// Unsupported. Both go through the usual save, with its diff and History. Stop asking (with a reason, one gap or every
+// open one at once) and Ask again write no file the assay reads, so they're sent at once. Those gaps are kept, with their reasons,
 // most raised first, and only a gap new to the notes is asked after that. What's recorded as answered follows what the
 // save actually added to facts.md.
 
@@ -30,15 +30,15 @@ profileStep("gaps", {
     });
     const changed = (now) => send({ answers: wanted() }, now);
 
-    // Whitelist and Ask again write no file the assay reads, so they don't wait for Save.
+    // Stop asking and Ask again write no file the assay reads, so they don't wait for Save.
     const question = async (action, id, button, reason, ids) => {
       error.textContent = "";
       button.disabled = true;
       try {
         profileData = await api("/api/gaps", { action, id, reason, ids });
         (ids || [id]).forEach((gone) => { delete form.answers[gone]; });
-        toast({ dismiss: "Whitelisted, with your reason.",
-          dismiss_all: "Whitelisted, with your reason. Only a new gap is asked now." }[action]
+        toast({ dismiss: "Won't ask again. Your reason is kept.",
+          dismiss_all: "Won't ask again. Your reason is kept with each." }[action]
           || "It'll be asked again.");
         renderProfile();
       } catch (err) {
@@ -88,10 +88,10 @@ profileStep("gaps", {
         } else if (a.answer === "dismiss") {
           const why = on(h("input", { type: "text", value: a.reason || "", disabled: off, maxlength: 300,
             placeholder: "Why, such as: a decision, not a fact; or I don't have it and won't claim it",
-            "aria-label": `Why you're whitelisting ${group.label}` }), "input", (e) => { a.reason = e.target.value; });
+            "aria-label": `Why to stop asking about ${group.label}` }), "input", (e) => { a.reason = e.target.value; });
           fill(body, profileField("Reason, kept with it for reference", why), h("div", { class: "part-actions" },
-            h("button", { class: "btn small", type: "button", disabled: off, onclick: (e) => question("dismiss", group.id, e.currentTarget, a.reason || "") }, "Whitelist"),
-            h("span", { class: "muted" }, "Stops asking and keeps it among the reviewed gaps. The reason goes into facts.md as a note the drafter reads; it approves no claim.")));
+            h("button", { class: "btn small", type: "button", disabled: off, onclick: (e) => question("dismiss", group.id, e.currentTarget, a.reason || "") }, "Stop asking"),
+            h("span", { class: "muted" }, "Drafts still can't claim it. Your reason goes into facts.md for the drafter to read.")));
         } else {
           fill(body);
         }
@@ -103,10 +103,10 @@ profileStep("gaps", {
           pill(group.count >= 3 ? "warn" : "", profileCount(group.count, "application"))),
         silent ? h("small", { class: "muted" }, `In ${silent} of them the notes say the record is only silent, so you may have done it.`) : null,
         group.hint ? h("div", { class: "callout info" }, h("b", {}, "Your facts may already cover this: "), group.hint,
-          h("p", { class: "muted" }, "Drafts written before that was added didn't have it. If it's covered, whitelist it and say so.")) : null,
+          h("p", { class: "muted" }, "Drafts written before that was added didn't have it. If it's covered, choose Stop asking and say so.")) : null,
         members(group),
         h("div", { class: "gap-choices", role: "radiogroup", "aria-label": `Your answer: ${group.label}` },
-          choice("yes", "Yes, I've done this"), choice("no", "No, I haven't"), choice("dismiss", "Whitelist"), choice("", "Not now")),
+          choice("yes", "Yes, I've done this"), choice("no", "No, I haven't"), choice("dismiss", "Stop asking"), choice("", "Not now")),
         body);
     };
 
@@ -114,15 +114,15 @@ profileStep("gaps", {
     const once = found.groups.filter((g) => g.state === "open" && g.count < found.ask_from);
     const answered = found.groups.filter((g) => g.state === "answered");
     const list = h("div", { class: "stack" });
-    // Once you've been through a round, the rest can be whitelisted at once, with one reason, so the section is done
+    // Once you've been through a round, you can stop it asking about the rest at once, with one reason, so the section is done
     // until a gap new to the notes comes up.
     const restReason = on(h("input", { type: "text", value: form.reason, disabled: off, maxlength: 300,
-      placeholder: "Why, such as: reviewed the first round; none of these are things I've done", "aria-label": "Why you're whitelisting the rest" }),
+      placeholder: "Why, such as: reviewed the first round; none of these are things I've done", "aria-label": "Why to stop asking about the rest" }),
     "input", (e) => { form.reason = e.target.value; });
-    // A question you've started a yes or no on is left for its Save, so a whitelisting never throws that away.
+    // A question you've started a yes or no on is left for its Save, so stopping the rest never throws that away.
     const pending = (g) => ["yes", "no"].includes((form.answers[g.id] || {}).answer);
-    const rest = asked.length ? h("section", { class: "panel stack", "aria-label": "Whitelist the rest" },
-      h("b", {}, "Been through them? Whitelist the rest still open"),
+    const rest = asked.length ? h("section", { class: "panel stack", "aria-label": "Stop asking about the rest" },
+      h("b", {}, "Been through them? Stop asking about the rest"),
       h("small", { class: "muted" }, "Each is kept below with your reason, which also goes into facts.md under Unsupported as a note the drafter reads. "
         + "Only a gap new to your notes is asked after that. Ones you've started a yes or no on are left for Save."),
       profileField("Reason", restReason),
@@ -130,7 +130,7 @@ profileStep("gaps", {
         const ids = asked.filter((g) => !pending(g)).map((g) => g.id);
         if (!ids.length) { error.textContent = "Every open question has a yes or no waiting for Save."; return; }
         question("dismiss_all", "", e.currentTarget, form.reason, ids);
-      } }, "Whitelist the rest"))) : null;
+      } }, "Stop asking about the rest"))) : null;
     const drawList = () => fill(list,
       asked.length ? asked.map(card) : h("p", { class: "muted" }, found.applications
         ? "Nothing comes up as a gap in more than one application's notes right now."
@@ -144,9 +144,9 @@ profileStep("gaps", {
 
     // Kept for reference, most raised first, as the groups come.
     const done = answered.length ? h("details", { class: "panel" },
-      h("summary", {}, `Answered and whitelisted (${answered.length})`),
+      h("summary", {}, `Answered (${answered.length})`),
       h("ul", { class: "stack" }, answered.map((g) => {
-        const said = { yes: "Yes", no: "No", dismissed: "Whitelisted" }[g.answer.answer] || g.answer.answer;
+        const said = { yes: "Yes", no: "No", dismissed: "Not asked again" }[g.answer.answer] || g.answer.answer;
         return h("li", {}, h("b", {}, g.label), " ", pill(g.count >= 3 ? "warn" : "", profileCount(g.count, "application")),
           ` · ${said}, ${String(g.answer.at).slice(0, 10)}`,
           g.answer.lines && g.answer.lines.length ? h("span", { class: "muted" }, `: “${g.answer.lines[0]}”`) : null,

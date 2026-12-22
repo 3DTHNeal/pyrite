@@ -44,42 +44,97 @@ CLEARANCE = "|".join([
 ])
 
 # The words between a verb and "sponsorship" when it's a work visa's: "any employment visa sponsorship".
-_FOR_WORK = (r"(?:(?:an?|any|the|new|current|future|or|and|employer|employment|employee|work|visas?|h-?1-?b|immigration|company|"
-             r"permit|authorization|related)[ /-]){0,6}")
+_FOR_WORK = (r"(?:(?:an?|any|the|new|current|present|future|or|and|other|employer|employment|employee|work|visas?|h-?1-?b|tn|immigration|company|"
+             r"provided|permit|authorization|related)(?:, |[ /-])){0,6}")
+# The same with a word that says so, for verbs an event's sponsorship takes too: "does not include visa sponsorship".
+_A_VISAS = rf"{_FOR_WORK}(?:visas?|h-?1-?b|immigration|work|employment|employer|authorization|permit)[ -]sponsorships?\b"
 # After "sponsor", what makes it a sponsorship of something else.
 _NOT_A_VISA = (r"(?! (?:(?:of|for|our|any|the|local|external|industry|community|clinical|political|sports?|charity|third-party|outside) ){0,3}"
                r"(?:events?|conferences?|meetups?|hackathons?|teams?|trade shows?|booths?|charit|content|posts?|clubs?|deals?|campaigns?|"
-               r"packages?|podcasts?|athletes?|stud(?:y|ies)|trials?)\b)")
-_REFUSED = (r"(?:\b(?:not|cannot|unable to|no longer|never)|n.t)"
+               r"packages?|podcasts?|athletes?|stud(?:y|ies)|trials?|sales|revenue|money|managers?)\b)")
+_NOT = r"(?:\b(?:not|cannot|never)|n['’`]t|\b(?:do|does|ca|wo|is|are)nt)"
+_REFUSED = (rf"(?:{_NOT}|\b(?:unable to|no longer))"
             r"(?: (?:be|able to|unable to|have the ability to|in a position to|willing to|prepared to|ready to|open to|been|going to|looking to|planning to|"
             r"currently|presently|typically|generally|normally|ever|always|successfully|at this time)){0,3}")
-_OTHER_SPONSORSHIP = r"(?<!ship and )(?<!event )(?<!events )(?<!conference )(?<!executive )(?<!team )"
+_OTHER_SPONSORSHIP = r"(?<!ship and )(?<!event )(?<!events )(?<!conference )(?<!executive )(?<!team )(?<!marketing )"
+# "Do you require sponsorship? No" is a question for the applicant.
+_ASKED_OF_YOU = "".join(f"(?<!{verb}{kind})" for verb in ("need ", "require ", "requiring ") for kind in ("", "visa ", "employer ", "any ", "a visa "))
 
-# A posting that says it won't sponsor a work visa, or takes only people who don't need one.
+
+def _gap(most: int, bar: str = "") -> str:
+    """Up to `most` words of one sentence, "U.S." being one, and none of those that turn it to something else."""
+    return rf"(?:(?!(?:but|if|whether|unless|until|though|although|so|{bar or 'but'})\b)(?:{US}|[^\s.;?!]+) ){{0,{most}}}?"
+
+
+_NEEDS_IT = rf"\b(?:requir|need)(?:es?|ing|s)?(?: of)? {_FOR_WORK}sponsorship\b"
+# Between "not" and "require", so "candidates who do not have a visa and need sponsorship" isn't read as a refusal.
+_NOW_OR_LATER = (r"(?:(?:now|or|and|nor|either|at|in|the|future|later|any|this|that|time|point|currently|presently|ever|will|would|also|today|going|forward|"
+                 r"be|to|themselves|personally),? ){0,8}")
+_PEOPLE = r"\b(?:candidates?|applicants?|applications?|people|persons?|individuals?|anyone|anybody|those|workers?|contractors?|engineers?)"
+_TAKE_ON = (r"(?:consider|accept|hir|employ|interview|onboard|recruit|engag|advanc|process|review|"
+            r"(?:mov|go|proceed)(?:e|ing)?(?: forward| ahead)? with|open to)"
+            r"(?:e|ing)?")
+# A no that's a whole answer, not "No problem", and "We do not" with nothing else after it, or with what it's about.
+_NO = (r"(?:no\b(?! (?:\w+ )?(?:need|requir|necess|problem|issue|worr|matter|fee|cost|charge|limit|restrict))|none\b(?! (?:need|requir))"
+       r"|not(?=\s*(?:[.,;:!|()\n]|$)| (?:at |for |in |on |currently|presently|available|offered|provided|possible|"
+       r"supported|yet|now|right now|this|an option)))")
+_WE_DONT = r"\bwe (?:cannot|(?:do|can|will|are) not|(?:do|ca|wo|are)n['’`]t)"
+_ENDS = r"(?=\s*(?:[.,;:!|()\n]|$))"
+_ANSWER_NO = (rf"(?:(?:unfortunately|sorry|sadly|regrettably|currently|at this time|at present),? )?"
+              rf"(?:{_NO}|{_WE_DONT}(?:{_ENDS}| (?:do|offer|provide|sponsor|currently|at this time|at present)\b))")
+
+# A posting that says it won't sponsor a work visa, or takes only people who don't need one. Grouped as the table in the
+# tests is, by how the refusal is built.
 NO_SPONSORSHIP = "|".join([
+    # The verb refused: "will not sponsor", "unable to offer sponsorship", "does not come with visa sponsorship".
     rf"{_REFUSED} (?:sponsor(?:ing)?\b{_NOT_A_VISA}"
-    rf"|(?:offer|provid|support|extend|consider)(?:e|ing)? (?:{_FOR_WORK}sponsorships?\b{_NOT_A_VISA}|visa support))",
-    rf"{_OTHER_SPONSORSHIP}\bsponsorships?(?: (?:for|to) (?:[\w-]+ ){{1,6}}?| )"
-    r"(?:(?:is|are|will|can|may) (?:currently )?not|cannot|isn.t|aren.t|won.t|can.t|not) "
-    r"(?:(?:be|currently|being|presently|something we|can) ){0,2}(?:available|offer|provid|possible|support|an option|considered)",
-    r"\bsponsorships? (?:is |are )?unavailable",
-    r"\bsponsorship(?: available| offered| provided)?\s?[:?-] ?(?:no\b|not (?:available|offered|provided)|none)",
-    rf"\bneither {_FOR_WORK}sponsorship",
+    rf"|(?:offer|provid|support|extend|consider)(?:e|ing)? (?:{_FOR_WORK}sponsorships?\b{_NOT_A_VISA}|visa support)"
+    rf"|(?:includ|carry|hav|cover|com|help|assist|qualify|open)(?:e|ing)?(?: with| for| to)? {_A_VISAS})",
     # "Neither we nor our clients are able to sponsor visas."
     r"\bneither (?:[\w.&'’-]+ ){1,4}nor (?:[\w.&'’-]+ ){1,4}?(?:(?:is|are|will|can|do|does) (?:(?:currently|be|able to|willing to) ){0,3})?"
     rf"(?:sponsors?\b{_NOT_A_VISA}|(?:offers?|provides?) {_FOR_WORK}sponsorships?\b{_NOT_A_VISA})",
+    rf"(?<!not )(?<!never )(?<!n.t )\b(?:refus(?:es?|ed|ing)|declin(?:es?|ed|ing)|stopped|ceased|paused|suspended|discontinued|halted|"
+    rf"(?:decided|chosen|elected) not) "
+    rf"(?:to )?(?:(?:offer|provid)(?:e|ing)? )?(?:sponsor(?:ing)? {_gap(4)}(?:visas?|h-?1-?bs?|work permits?)\b|{_A_VISAS})",
+    rf"\b(?:role|position|job|opening|candidate|applicant|visa)s? \w* ?{_REFUSED} sponsored\b(?! by\b)",
+    rf"{_NOT} (?:currently )?an? (?:\w+ )?(?:visa|h-?1-?b|licen[cs]ed|registered|approved) sponsor\b",
+    # The noun refused: "sponsorship is not available", "not eligible for sponsorship", "no sponsorship".
+    rf"{_OTHER_SPONSORSHIP}\bsponsorships?(?: (?:for|to) (?:[\w-]+ ){{1,6}}?| )"
+    r"(?:(?:is|are|will|can|may) (?:currently )?(?:not|no longer)|cannot|isn.t|aren.t|won.t|can.t|not) "
+    r"(?:(?:be|currently|being|presently|something we|can) ){0,2}(?:available|offer|provid|possible|support|"
+    r"an option|considered(?! (?:less|any|only)\b)|included|part of|on offer)",
+    rf"{_OTHER_SPONSORSHIP}\bsponsorships? (?:does not|doesn.t) (?:come with|apply to|extend to)",
+    r"\bsponsorships? (?:is |are )?unavailable",
+    rf"(?:{_NOT} (?:be )?eligible|\bineligible) for {_FOR_WORK}sponsorship",
+    rf"\bneither {_FOR_WORK}sponsorship",
     # "No sponsorship is required" says it isn't needed, not that there's none.
     rf"\bno (?:relocation (?:assistance )?(?:or|and) )?{_FOR_WORK}sponsorships?\b"
     rf"(?! (?:\w+ ){{0,2}}(?:requir|need|necess)| of (?!visa|h-?1b|work)){_NOT_A_VISA}",
+    r"\bno (?:new )?(?:h-?1-?bs?(?: (?:or|and) (?:opt|cpt|tn))?(?: (?:visas?|candidates?|holders?|applicants?|transfers?))?|visas"
+    r"|(?:work )?visa (?:holders?|candidates?|applicants?))(?=\s*(?:[.,;:!/|)\n]|$)| (?:please|accepted|considered|at this time|for this)\b)(?!,? no problem)",
+    # A heading or a question, and its answer.
+    rf"{_OTHER_SPONSORSHIP}{_ASKED_OF_YOU}\bsponsorship(?: available| offered| provided)?\s?[:?-] ?{_ANSWER_NO}",
+    rf"{_OTHER_SPONSORSHIP}\bsponsorship(?: available| offered| provided)?[ \t]*(?:\n|\|)\s*no[ \t]*(?:[.\n|]|$)",
+    rf"\b(?:do|does|can|will|would|are|is) {_gap(8, 'need|requir[a-z]+|want|have')}(?:sponsor(?:ing)?\b{_NOT_A_VISA}|{_FOR_WORK}sponsorship\b{_NOT_A_VISA})"
+    rf"[^.?\n]{{0,60}}\?\W{{0,4}}{_ANSWER_NO}",
+    # Offered somewhere, and then: "In the US we do not."
+    rf"\bsponsor(?:s|ing)?\b{_NOT_A_VISA}[^.;?!\n]{{0,80}}[.;!] (?:in|for|at) {_gap(8)}{_WE_DONT}{_ENDS}",
     # Said of who may apply. "This role does not require sponsorship" isn't.
     rf"\bwithout (?:(?:the|a|any|need|needing|for|requiring|current|now|in|or|future) ){{0,8}}{_FOR_WORK}sponsor(?:ship)?\b"
     r"(?! from (?:leader|exec|manag))",
-    r"(?:must|who|candidates|applicants) (?:(?:do|does|will|must|should|can) )?not (?:[\w,]+ ){0,6}?"
-    rf"requir(?:e|ing) {_FOR_WORK}sponsorship",
-    r"\bnot (?:be )?(?:considering|considered?|accept(?:ing)?) (?:candidates|applicants|applications)[^.\n]{0,30} "
-    rf"(?:requir|need)(?:e|ing)? {_FOR_WORK}sponsorship",
-    rf"(?:requir|need)(?:e|ing)? {_FOR_WORK}sponsorship[^.\n]{{0,60}}? (?:not be (?:considered|eligible)|not apply|ineligible)",
-    rf"(?:\bnot|n.t) (?:be )?eligible for {_FOR_WORK}sponsorship",
+    rf"\b(?:who|candidates|applicants) (?:(?:do|does|will|must|should|can) )?not {_NOW_OR_LATER}requir(?:e|ing) {_FOR_WORK}sponsorship",
+    rf"(?:\bwho|{_PEOPLE} that) (?:(?:do|does|will|would) not|(?:do|does|wo|would)n['’`]t) {_NOW_OR_LATER}{_NEEDS_IT}",
+    rf"\bmust {_gap(16, 'does|doesn.t')}not {_NOW_OR_LATER}{_NEEDS_IT}",
+    rf"\b(?:authori[sz]ation|permit|visa|status) (?:(?:that|which) (?:(?:does|do|will) not|(?:does|do|wo)n['’`]t)|not) {_NOW_OR_LATER}{_NEEDS_IT}",
+    rf"\b(?:authori[sz]ation|status|right to work) {_gap(4)}not (?:be )?(?:depend|dependent|rely|reliant|contingent) (?:up)?on {_FOR_WORK}sponsorship",
+    rf"\b(?:authori[sz](?:ed|ation)|right|eligible|able) to work {_gap(12)}"
+    rf"no (?:need (?:for|of) {_FOR_WORK}sponsorship|{_FOR_WORK}sponsorship (?:is )?(?:requir|need|necess))",
+    # And of who can't: "unable to consider candidates who need sponsorship", and the same the other way round.
+    rf"{_REFUSED} {_TAKE_ON} {_gap(4)}{_PEOPLE} {_gap(8)}{_NEEDS_IT}",
+    rf"{_NEEDS_IT}(?:(?! but\b)[^.;\n]){{0,60}}? (?:(?:\w*{_NOT}|unable to) (?:(?:be|currently|able to) ){{0,2}}"
+    r"(?:considered|eligible|accepted|hired|apply|proceed|advance|(?:move|go) (?:forward|ahead)|consider|accept|hire|employ)\b(?! (?:less|any|only)\b)"
+    r"|ineligible\b|(?<!not )(?<!not be )(?<!n.t be )(?<!never be )(?:rejected|declined|disqualified)\b)",
+    rf"{_NOT} apply if {_gap(4)}{_NEEDS_IT}",
 ])
 
 _VISA = r"(?:visas?|h-?1-?b|green[- ]cards?|work permits?|work authori[sz]ation|immigration|o-?1|tn)\b"
@@ -122,7 +177,10 @@ _ROOM = 600
 # Words that take nothing back, though they hold one that could.
 _HARMLESS = re.compile(r"\bat no (?:\w+ )?(?:cost|charge|expense)|\bnot (?:only|just)\b|\bno matter\b|\b(?:do not|don.t|no need to) (?:worry|hesitate)\b"
                        r"|\bif (?:you|they|the candidate|a candidate|one is|it.s|it is) (?:need|require|don.t have|do not have)\w*\b"
-                       r"|\bif (?:needed|required|necessary)\b|\bwhether or not\b", re.I)
+                       r"|\bif (?:needed|required|necessary)\b|\bwhether or not\b"
+                       # A no that's about the rest of the package.
+                       r"|\b(?:with|and) no (?:\w+ )?(?:vesting|waiting|probation\w*|deductibles?|premiums?|dress code|on[- ]call|"
+                       r"overtime|travel|weekends?|nights?|meetings?)\b", re.I)
 # What makes an offer in the same sentence no plain offer: a refusal, however far from the verb, a condition or a doubt,
 # an exception, a time that's past or to come, or a visa that's yours to sponsor.
 _DOUBT = re.compile("|".join([
@@ -140,11 +198,26 @@ _DOUBT = re.compile("|".join([
     r"\b(?:hop(?:e|es|ing)|plan(?:s|ning)?|aim(?:s|ing)?|intend(?:s|ing)?|working) (?:to|towards?|that)\b|\b(?:next year|eventually|some ?day)\b",
     r"\b(?:your|their|his|her|my) own\b|\b(?:yourself|themselves)\b",
 ]), re.I)
-# The next thing said, when it takes back the offer before it: a bare "No", "Not for this role", "This one isn't eligible".
-_TAKEN_BACK = re.compile(
-    r"\W*(?:(?:no|not|none|n/a)(?:\s*(?:[.,;:!)\n]|$)|\s+(?=for\b|in\b|at\b|on\b|to\b|every|all\b|this|yet|currently|offered|available))"
-    r"|(?:however|but|unfortunately|sadly|except|that said)\b"
-    r"|(?:this|the) (?:role|position|job|opening|posting|team|one)\b[^.\n]{0,60}(?:\bnot\b|n['’]t\b|\binelig|\bexclu|\bexempt|\bexcept))", re.I)
+# What a visa would give, asked for all the same: "U.S. roles need a green card".
+_ASKS_FOR_IT = (r"(?<!who )(?<!not )(?<!n.t )\b(?:must|only|already|needs?|requires?|required)\b[^\n]{0,80}?"
+                r"\b(?:green[- ]cards?|citizen\w*|permanent residen\w+|authori[sz]\w+|right to work|work permits?)\b")
+# The next thing said, when it takes back the offer before it: a bare "No", "Not for this role", "This one isn't eligible",
+# "In the US we do not". A "not" about something else, "This role is not remote", takes nothing back (#648).
+_TAKEN_BACK = re.compile("|".join([
+    r"^\W*(?:no|not|none|n/a)(?:\s*(?:[.,;:!)\n]|$)|\s+(?=for\b|in\b|at\b|on\b|to\b|every|all\b|this|yet|currently|offered|available))",
+    r"^\W*(?:however|but|unfortunately|sadly|except|that said)\b",
+    r"\b(?:inelig|exclu|exempt|except)",
+    # A no in a sentence that's still about visas, or with nothing after it, or about who or what the offer covers. Not one
+    # about new visas: a posting that takes transfers and files no new ones says both, and gets both marks.
+    r"^(?!.*\bnew (?:\w+ )?(?:visas?|h-?1-?bs?|petitions?|sponsorships?)\b).*?(?:\b(?:sponsor|visas?\b|h-?1-?b).*(?:\b(?:not|no|cannot|without)\b|n['’`]t\b)"
+    r"|(?:\b(?:not|no|cannot|without)\b|n['’`]t\b).*\b(?:sponsor|visas?\b|h-?1-?b))",
+    r"(?:\b(?:not|cannot)|n['’`]t)(?: (?:be|yet|currently|able to|at this time))*(?:\W*$|\s*[,;:!)]"
+    r"| (?:qualif|eligib|cover|appl(?:y|ies)|extend|available|possible|offered|part of|one of|among"
+    r"|(?:includ|offer|provid|support|com|get|hav|allow|do)(?:e|ing)?(?: with)? (?:it|that|this|one|them|so)\b))",
+    _ASKS_FOR_IT,
+]), re.I | re.S)
+_ALSO_ASKS = re.compile(_ASKS_FOR_IT, re.I)
+_US_DOTS = re.compile(r"\bu\.\s?s\.(?:\s?a\.)?", re.I)
 
 
 def _taken_back(text: str, start: int, end: int) -> int | None:
@@ -156,9 +229,11 @@ def _taken_back(text: str, start: int, end: int) -> int | None:
     stop = _NEXT.search(text, end, end + _ROOM)
     ends = stop.start() if stop else min(len(text), end + _ROOM)
     question = text.find("?", end, stop.end() if stop else ends)
-    after = text[question + 1 if question >= 0 else stop.end() if stop else ends:][:_ROOM]
-    said = _HARMLESS.sub(" ", text[begins:ends])
-    if _DOUBT.search(said) or _TAKEN_BACK.match(after) or question >= 0 and not re.match(r"\W*yes\b", after, re.I):
+    after = text[question + 1 if question >= 0 else stop.end() if stop else ends:][:_ROOM].lstrip()
+    said, following = _HARMLESS.sub(" ", text[begins:ends]), _NEXT.search(after)
+    then = _HARMLESS.sub(" ", _US_DOTS.sub("US", after[:following.start()] if following else after))
+    if (_DOUBT.search(said) or _ALSO_ASKS.search(said) or _TAKEN_BACK.search(then)
+            or question >= 0 and not re.match(r"\W*yes\b", after, re.I)):
         return ends
     return None
 
@@ -167,7 +242,7 @@ def _taken_back(text: str, start: int, end: int) -> int | None:
 # unread, and one with some is read only around them (#617). A new wording without one of these needs its own here.
 _HOLDS = {"clearance": ("clearance", "ts/sci", "top secret", "citizen", "s person", "s. person", "a person", "a. person", "green card",
                         "green-card", "itar", "traffic in arms", "export"),
-          "no-sponsorship": ("sponsor", "visa support"), "sponsors": ("sponsor",)}
+          "no-sponsorship": ("sponsor", "visa support", "no visa", "no work visa", "no new visa", "h1b", "h-1b", "h1-b", "h-1-b"), "sponsors": ("sponsor",)}
 # How far around one of those words a wording can reach, and how near that stretch's end a match may have been cut short.
 _REACH, _EDGE = 500, 150
 

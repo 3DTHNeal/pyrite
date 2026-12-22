@@ -123,8 +123,7 @@ STEPS: tuple[dict[str, Any], ...] = (
                   "`pyrite ai-usage gather` counts the evidence from what they name, `pyrite ai-usage review` has Claude "
                   "review it, and `pyrite ai-usage` shows the review.",
      "why": "An evidence-based review of how you use AI, for jobs that ask about it. You choose what the evidence is "
-            "counted from, and code counts it; the review is Claude's judgment of it, every line checked against it. "
-            "It's the AI's, so you can hide a line but not edit one.",
+            "counted from, and code counts it; the review is Claude's judgment of it, every line checked against it.",
      "writes": ("search.toml › [ai_usage]",
                 "profile/ai-usage/ › evidence.md, review.md, seal.json and hidden.json, by Gather evidence and the run")},
     {"id": "roles", "group": "Your search", "label": "Roles you want", "required": True, "fallback": None,
@@ -315,7 +314,7 @@ def _questions(found: dict[str, Any]) -> str:
         return f"{util.plural(len(asked), 'question')} from {util.plural(found['applications'], 'application')}"
     whitelisted = sum(1 for g in found["groups"] if g["state"] == "answered" and g["answer"].get("answer") == "dismissed")
     if whitelisted:
-        return f"Reviewed: {whitelisted} whitelisted, nothing new"
+        return f"Reviewed: {whitelisted} not asked again, nothing new"
     return "Nothing keeps coming up" if found["applications"] else "No applications yet"
 
 

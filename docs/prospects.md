@@ -105,8 +105,8 @@ Flags are rows of a label, a pattern and points under `[scoring]` in `search.tom
 | Name | What it finds | What it passes over |
 |---|---|---|
 | `@clearance` | A security clearance, U.S. citizenship, "U.S. persons", citizens or green card holders, ITAR, export-controlled work | "Security clearance not required", "customs clearance", "non-U.S. persons" |
-| `@no-sponsorship` | A posting that won't sponsor a work visa, or takes only people who don't need one: "unable to sponsor", "sponsorship is not available", "without employer sponsorship" | "No sponsorship is required", sponsoring events or teams |
-| `@sponsors` | A posting that says it does: "we sponsor H-1B visas", "visa sponsorship available" | "Do you require sponsorship?", any refusal, and an offer its sentence limits or leaves in doubt: "we may sponsor", "but not for this role" |
+| `@no-sponsorship` | A posting that won't sponsor a work visa, or takes only people who don't need one: "unable to sponsor", "sponsorship is not available", "does not come with visa sponsorship", "can't consider candidates who need sponsorship", "without employer sponsorship" | "No sponsorship is required", sponsoring events or teams |
+| `@sponsors` | A posting that says it does: "we sponsor H-1B visas", "visa sponsorship available" | "Do you require sponsorship?", any refusal, and an offer its sentence limits or leaves in doubt: "we may sponsor", "but not for this role". The next sentence can take it back too: "In the US we do not" |
 
 The example has the first as **Clearance or citizenship**, at 8 points, and the other two as **No visa sponsorship** and **Says it sponsors**, at 0. A posting that says both, such as one that takes H-1B transfers but files no new ones, gets both marks. One that says nothing gets neither, which isn't a yes or a no.
 
@@ -136,7 +136,7 @@ Open **Settings** on the dashboard, then **Dealbreakers**, to say what you'd rat
 | **Words or phrases** | Its title or posting has one of these, whole and in any case, such as "on-call" or "commission only" | `words` |
 | **Flags** | It has one of the [flags](#flags) under `[scoring]`, which otherwise only mark it or cost it points. The reason quotes the posting. Good news, such as **Says it sponsors** or a flag that adds points, isn't offered | `flags` |
 
-**What these hold back now** under the rules lists the prospects and drafts they'd hold back as you change them, before you save, with each rule's count beside it. Dealbreakers change no score and drop nothing, so **Roles you want** and **Where you'll work** still decide what's kept, and they apply the next time the dashboard refreshes, with no `rescore`. A draft that's ready to send, and anything you've sent, is past them. **Without a dealbreaker** and **Held back by a dealbreaker**, under Show on Prospects, filter by them, the **Being tailored** page lists the drafts they hold back under **Left to you**, and `pyrite queue` names the jobs they hold back.
+**What these hold back now** under the rules lists the prospects and drafts they'd hold back as you change them, before you save, with the count beside each rule but the flags. Dealbreakers change no score and drop nothing, so **Roles you want** and **Where you'll work** still decide what's kept, and they apply the next time the dashboard refreshes, with no `rescore`. A draft that's ready to send, and anything you've sent, is past them. **Without a dealbreaker** and **Held back by a dealbreaker**, under Show on Prospects, filter by them, the **Being tailored** page lists the drafts they hold back under **Left to you**, and `pyrite queue` names the jobs they hold back.
 
 The section edits only `[dealbreakers]` in `search.toml`, a setting at a time, so the rest of the file and its comments stay as they were, and keeps the earlier file in the Profile tab's History. The demo can't save them, but shows what they'd hold back.
 

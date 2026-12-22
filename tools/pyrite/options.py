@@ -58,7 +58,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
           "fields": (
               _model("inbox.model", "Reading mail", "Used when replies are read through Gmail.", mail.DEFAULT_MODEL),
               _model("market.model", "Industry outlooks", "Researches an outlook when you ask for one.", outlook.DEFAULT_MODEL),
-              _model("skills.model", "Skill ages", "Used when research = true under [skills].", outlook.DEFAULT_MODEL),
+              _model("skills.model", "Skill ages", "Used when Look up how long a skill has existed is on, under Daily run.", outlook.DEFAULT_MODEL),
               _model("culture.model", "Employer research", "Researches how an employer works when you ask, from a job's panel.", outlook.DEFAULT_MODEL),
               _model("relocation.model", "Local tax research", "Looks up the local taxes where you live, from Settings › Relocation.",
                      outlook.DEFAULT_MODEL),
@@ -101,7 +101,7 @@ SECTIONS: tuple[dict[str, Any], ...] = (
               _field("run.cover_letters", "switch", "Write a cover letter with each resume", default=True),
               _field("skills.research", "switch", "Look up how long a skill has existed",
                      "When a posting asks years of a skill Pyrite doesn't know the age of, Claude looks it up on the web, "
-                     "keeping only a dated answer with a source. `pyrite skills` lists what's known.", default=False),
+                     "keeping only a dated answer with a source.", default=False),
           )},
          {"title": "Limits on Claude calls",
           "hint": "Off unless you set them. A run stops between calls, never halfway through checking a draft, and its "

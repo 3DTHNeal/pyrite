@@ -413,7 +413,7 @@ def _phrase(row: dict[str, Any]) -> str:
         return f"you've done it, and added “{row['lines'][0]}” to your facts" if row.get("lines") else "you've done it"
     if row["answer"] == "no":
         return "you haven't done it, so it's under Unsupported now"
-    return f"you whitelisted it: {row['reason']}" if row.get("reason") else "it doesn't apply"
+    return f"you said to stop asking: {row['reason']}" if row.get("reason") else "it doesn't apply"
 
 
 def record(conn, found: dict[str, Any], wanted: object, before: str, after: str) -> list[dict[str, Any]]:
@@ -457,7 +457,7 @@ def _reason(value: object) -> str:
     """Why a gap is whitelisted, as one line. A whitelisting is kept for reference, so it has to say why."""
     text = forms.one_line(value if isinstance(value, str) else "", "The reason")
     if not text:
-        raise ValueError("Say why, in a few words: the reason is kept with the whitelisted gap for reference.")
+        raise ValueError("Say why, in a few words: the reason is kept with the gap for reference.")
     if len(text) > MAX_TEXT:
         raise ValueError(f"The reason is over {MAX_TEXT} characters. Keep it to a line.")
     return text
@@ -493,7 +493,7 @@ def dismiss_all(found: dict[str, Any], reason: object, ids: object, conn=None, o
     why = _reason(reason)
     wanted = list(dict.fromkeys(str(i) for i in ids)) if isinstance(ids, list) else []
     if not wanted:
-        raise ValueError("Choose the gaps to whitelist.")
+        raise ValueError("Choose the gaps to stop asking about.")
     if only_asked:
         asked = {g["id"]: g for g in questions(found)}
         if any(gap_id not in asked for gap_id in wanted):
@@ -506,7 +506,7 @@ def dismiss_all(found: dict[str, Any], reason: object, ids: object, conn=None, o
         for match in matches:
             facts = reviewnotes.with_gap_note(facts, match["label"], why)
         return facts
-    _write_facts(noted, f"Gaps to answer: whitelisted {matches[0]['label'] if len(matches) == 1 else f'{len(matches)} gaps'}")
+    _write_facts(noted, f"Gaps to answer: stopped asking about {matches[0]['label'] if len(matches) == 1 else f'{len(matches)} gaps'}")
     rows = answers()
     kept = [_remember(rows, match, "dismissed", [], why) for match in matches]
     _save_answers(rows)

@@ -173,15 +173,35 @@ def _transcripts(written: str) -> tuple[list[str], dict[str, Any] | None]:
     return _session_figures(counts, f"Claude Code transcripts in {written}"), counts
 
 
+# What a worktree of Claude Code's adds to its project's path, and a temporary folder's path, as Claude Code writes a path
+# for a folder's name: each sign in it a hyphen.
+WORKTREE = "--claude-worktrees-"
+TEMPORARY = re.compile(r"-(?:private-)?(?:var-)?tmp(?:-|$)|-(?:private-)?var-folders-|[A-Za-z]--(?:.*-AppData-Local-Temp|Windows-Temp)(?:-|$)", re.I)
+
+
+def _project_of(folder: str) -> str | None:
+    """The project a folder of transcripts belongs to: itself, the project a worktree is of, or None for a temporary
+    folder, which is where a script or a test ran and no project (#506). Its sessions and prompts still count."""
+    path = Path(folder)
+    return None if TEMPORARY.match(path.name) else str(path.with_name(path.name.split(WORKTREE)[0] or path.name))
+
+
+# Under the figures of transcripts, for you and for the review. Which prompts another session sent is Drillcore's to tell.
+PROMPTS_NOTE = ("A prompt another Claude session sent can't be told from yours, so it's counted too. Worktrees count "
+                "as part of their project, and temporary folders as none.")
+
+
 def _session_figures(counts: dict[str, Any], source: str) -> list[str]:
     keys = counts["prompts"]
+    projects = {project for folder in {key[0] for key in keys} if (project := _project_of(folder))}
     days = sorted(at[:10] for _project, _session, at, _text in keys if at[:10])
     lines = [_figure("Sessions with a prompt typed", len({key[:2] for key in keys}), source, "session"),
-             _figure("Prompts typed", len(keys), source, "prompt"),
-             _figure("Projects", len({key[0] for key in keys}), source, "project")]
+             _figure("Prompts typed", len(keys), source, "prompt")]
+    if projects:
+        lines.append(_figure("Projects", len(projects), source, "project"))
     if days:
         lines += [_figure("First prompt", days[0], source), _figure("Last prompt", days[-1], source)]
-    return lines
+    return [*lines, "", PROMPTS_NOTE]
 
 
 # Git is run with nothing a repository's own config could make it start: no signature shown, so no gpg.program, and no
@@ -556,7 +576,7 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
     path = folder / REVIEW
     evidence = evidence_problem(root)
     found: dict[str, Any] = {"status": "none", "why": "", "written": "", "dropped": 0, "over": 0, "lines": [],
-                             "evidence": {"problem": evidence, "path": f"{FOLDER}/{EVIDENCE}",
+                             "evidence": {"problem": evidence, "missing": not (folder / EVIDENCE).is_file(), "path": f"{FOLDER}/{EVIDENCE}",
                                           "gathered": (read_seal(root).get("evidence") or {}).get("gathered", ""),
                                           "sources": evidence_sources(root)},
                              "path": f"{FOLDER}/{REVIEW}"}

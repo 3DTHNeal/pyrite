@@ -4,6 +4,7 @@ Posting text comes from the internet, so the page never treats it as HTML, and
 requests from other websites can neither read this data nor change it.
 """
 import base64
+import functools
 import http.cookies
 import json
 import os
@@ -684,12 +685,36 @@ def _warned_words(warned: int, of: int) -> str:
     return f"{warned} of them {'has' if warned == 1 else 'have'}"
 
 
-def _places() -> list[dict[str, str]]:
-    """Every Profile and Settings section, with the address that opens it, for the page's Go to box."""
-    found = [{"label": step["label"], "where": f"Profile, {step['group']}", "tab": f"profile/{step['id']}"} for step in profile.STEPS]
+# The panels app.js draws on Settings beside the ones options.SECTIONS names, by their section's id. Not Claude's and
+# Mail's Connection, nor Claude usage, which Go to has on Sources. test_help.py holds the page's headings to these.
+OWN_PANELS = {"run": ("When it runs", "Pause", "What a run can spend"), "relocation": ("Local taxes at home",),
+              "ranking": ("Points", "Cities", "Industries"),
+              "dealbreakers": ("Listings", "Places, employers and words", "Flags", "What these hold back now")}
+# Words someone may look for that a section's own name doesn't have.
+ALSO = {"dealbreakers": "sponsorship visa ghost", "mail": "password", "work_search": "unemployment"}
+
+
+@functools.lru_cache(maxsize=1)
+def _guide_places(_docs: Path) -> tuple[tuple[str, str], ...]:
+    """Each page of the guide by its name and title. Kept while this runs, since the pages come with the code."""
+    return tuple((page["name"], page["title"]) for page in guide.pages())
+
+
+def _places() -> list[dict[str, Any]]:
+    """Every Profile and Settings section, each panel on Settings, and each page of the guide, with the address that
+    opens it, for the page's Go to box."""
+    found: list[dict[str, Any]] = [{"label": step["label"], "where": f"Profile, {step['group']}", "tab": f"profile/{step['id']}"} for step in profile.STEPS]
     found += [{"label": section["label"], "where": "Settings", "tab": f"settings/{section['id']}"} for section in options.SECTIONS]
-    return found + [{"label": "Cities and industries", "where": "Settings", "tab": "settings/ranking"},
-                    {"label": "Dealbreakers", "where": "Settings", "tab": "settings/dealbreakers"}]
+    found += [{"label": "Cities and industries", "where": "Settings", "tab": "settings/ranking"},
+              {"label": "Dealbreakers", "where": "Settings", "tab": "settings/dealbreakers"}]
+    panels = {section["id"]: tuple(panel["title"] for panel in section["panels"]) for section in options.SECTIONS}
+    for place in [place for place in found if place["tab"].startswith("settings/")]:
+        section = place["tab"].partition("/")[2]
+        if section in ALSO:
+            place["also"] = ALSO[section]
+        found += [{"label": title, "where": f"Settings, {place['label']}", "tab": place["tab"], "panel": True}
+                  for title in panels.get(section, ()) + OWN_PANELS.get(section, ())]
+    return found + [{"label": title, "where": "Help", "tab": f"help/{name}", "also": name} for name, title in _guide_places(guide.DOCS)]
 
 
 def _gaps_order(found: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1223,9 +1248,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # For a stretch, what it's missing and the fact bank's own lines to lead with, held to the fact bank as it is now;
     # and in the Score's reasons, which keywords you listed the fact bank doesn't hold (#579). Neither number changes.
     job["stretch_advice"] = stretch.advice(job, get_job(conn, job_id)["fit_advice"], cfg)
+    # Before you apply quotes the flags that warn, so the Score's line has only their points (#627), and nothing of one at 0,
+    # a dealbreaker that moved no number (#665).
+    said = {f"{label.lower()} +0" for label in job["flag_warns"]}
     job["score_reasons"] = scoring.quoted_reasons(
-        stretch.marked_reasons(job["score_reasons"], stretch.unheld_keywords(job, cfg)),
-        # Before you apply quotes the ones that warn, so the Score's line has only their points (#627).
+        [reason for reason in stretch.marked_reasons(job["score_reasons"], stretch.unheld_keywords(job, cfg)) if reason not in said],
         {label: quote for label, quote in job["flag_quotes"].items() if label not in job["flag_warns"]})
     job["send_why"] = ""
     if job["status"] == "ready" and not job["posting_closed_at"] and not job["refreshing"] and not job["changed_since_check"]:
@@ -2350,7 +2377,7 @@ def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
         if not gaps.forget(gap_id):
             raise ValueError("That question wasn't answered, so there's nothing to ask again.")
     else:
-        raise ValueError("Say whether to dismiss (whitelist) the question or ask it again.")
+        raise ValueError("Say whether to dismiss the question or ask it again.")
     return _profile_page()
 
 
@@ -2364,9 +2391,9 @@ def _offlimits_review(body: dict[str, Any]) -> dict[str, Any]:
             unenforced.whitelist(body.get("lines"), body.get("reason"), conn=conn)
     elif body.get("action") == "forget":
         if not unenforced.forget(str(body.get("line") or "")):
-            raise ValueError("That line wasn't whitelisted, so there's nothing to put back.")
+            raise ValueError("That line is still asked about, so there's nothing to put back.")
     else:
-        raise ValueError("Say whether to whitelist the lines or put one back.")
+        raise ValueError("Say whether to stop asking about the lines or put one back.")
     return _profile_page()
 
 

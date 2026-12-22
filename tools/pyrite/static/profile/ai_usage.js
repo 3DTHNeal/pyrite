@@ -67,22 +67,23 @@ profileStep("ai_usage", {
       const onFile = (evidence.sources || []).map((s) => `${s.kind === "repo" ? "Repository" : "Transcripts"}: ${s.path}`);
       return h("section", { class: "panel stack", "aria-label": "The evidence" },
         h("h3", { class: "profile-sub" }, "The evidence"),
-        h("p", {}, "Counted by code from what [ai_usage] in search.toml names, and from Pyrite's own Claude runs. No prompt "
+        h("p", {}, "Counted by code from what's named above, and from Pyrite's own Claude runs. No prompt "
           + "text, commit message or file is copied, and no model is involved."),
         sources.length
           ? h("ul", { class: "muted ai-usage-sources" }, sources.map((line) => h("li", {}, line)))
           : h("p", { class: "muted" }, onFile.length
-            ? "Nothing is named under [ai_usage] in search.toml now. The evidence on file was gathered from these:"
+            ? "Nothing is named above now. The evidence on file was gathered from these:"
             : "Nothing is named yet, so only Pyrite's own runs are counted. Name transcripts and repositories above, and save."),
         !sources.length && onFile.length ? h("ul", { class: "muted ai-usage-sources" }, onFile.map((line) => h("li", {}, line))) : null,
-        evidence.problem ? h("p", { class: "muted" }, evidence.problem)
+        // With none yet, the button says what to do.
+        evidence.missing ? null : evidence.problem ? h("p", { class: "muted" }, evidence.problem)
           : h("p", { class: "muted" }, `Gathered ${(evidence.gathered || "").slice(0, 10)}, in ${evidence.path}.`),
         h("div", { class: "part-actions" }, gather, waitNote));
     };
 
     const runPanel = (data) => {
       const running = data.run && data.run.state === "running";
-      const why = data.not_ready || (running ? "The review is being written now." : data.refusal || "");
+      const why = (data.evidence && data.evidence.missing ? "Gather the evidence first." : data.not_ready) || (running ? "The review is being written now." : data.refusal || "");
       const go = h("button", { class: "btn primary", type: "button", disabled: !ctx.editable || Boolean(why), title: why || "" },
         data.status === "none" ? "Write the review" : "Run again");
       go.addEventListener("click", async () => {
@@ -101,8 +102,7 @@ profileStep("ai_usage", {
       return h("section", { class: "panel stack", "aria-label": "The review" },
         h("div", { class: "row" }, h("h3", { class: "profile-sub" }, "The review"), h("span", { class: "spacer" }), pill(tone, said)),
         h("p", {}, "Claude's judgment of the evidence, with no tools and nothing else to read. Every line was checked against "
-          + "the evidence by the assay, and a line that never passed was dropped. It's the AI's, so you can hide a line but "
-          + "not edit one."),
+          + "the evidence by the assay, and a line that never passed was dropped."),
         data.why ? h("p", { class: data.status === "broken" ? "error" : "muted" }, data.why) : null,
         data.written ? h("small", { class: "muted" }, `Written ${data.written.slice(0, 10)}`
           + (data.dropped ? `, with ${profileCount(data.dropped, "line")} dropped for not passing` : "")
@@ -225,7 +225,7 @@ function aiUsageSettings(ctx) {
   const lists = AI_USAGE_LISTS.map(([key, label, placeholder, button, help]) => {
     boxes[key] = h("div", { class: "profile-chips" });
     return h("div", { class: "stack" },
-      h("b", {}, `${label}: ${key} under [ai_usage]`),
+      h("b", {}, label),
       h("small", { class: "muted" }, help),
       boxes[key],
       adder(key, placeholder, button));

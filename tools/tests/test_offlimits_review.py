@@ -153,9 +153,9 @@ class Review(Workspace):
         self.assertEqual(rows["Director title"]["state"], "open")
         page = server._offlimits_review({"action": "forget", "line": "Team size"})
         self.assertEqual({row["line"]: row["state"] for row in page["off_limits_lists"]["unenforced"]}["Team size"], "open")
-        with self.assertRaisesRegex(ValueError, "wasn't whitelisted"):
+        with self.assertRaisesRegex(ValueError, "still asked about"):
             server._offlimits_review({"action": "forget", "line": "Team size"})
-        with self.assertRaisesRegex(ValueError, "whitelist"):
+        with self.assertRaisesRegex(ValueError, "stop asking"):
             server._offlimits_review({"action": "delete"})
         with mock.patch.object(store, "IS_EXAMPLE", True), self.assertRaisesRegex(ValueError, "demo"):
             server._offlimits_review({"action": "whitelist", "lines": ["Team size"], "reason": "Reviewed."})

@@ -107,12 +107,12 @@ def _quoted(text: str) -> str:
     return f"“{' '.join(text.split())[:60]}”"
 
 
-def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = None) -> list[dict[str, str]]:
-    """Each dealbreaker a job has, as {"rule", "label"}, with the label a short phrase for the page. `job` is as the
+def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = None) -> list[dict[str, Any]]:
+    """Each dealbreaker a job has, as {"rule", "label"}, with the label a short phrase for the page, and for flags which ones, as "flags". `job` is as the
     dashboard and the queue have it, with its age, ghost marking, pay and flags worked out. `description` is the
     posting's text, which the dashboard doesn't keep on a job."""
     found = rules(cfg)
-    hits: list[dict[str, str]] = []
+    hits: list[dict[str, Any]] = []
     title, company = job.get("title") or "", job.get("company") or ""
     body = description if description is not None else job.get("description") or ""
     text = f"{title}\n{body}"
@@ -157,7 +157,7 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
             quotes = score.flag_quotes(flagged, title, body, cfg)
             shown = "; ".join(f"{flag}, “{quotes[flag]}”" if flag in quotes else flag for flag in flagged)
             # The job's Overview quotes each in Before you apply, so its line there is the names alone.
-            hits.append({"rule": "flags", "label": f"Flagged: {shown}", "short": f"Flagged: {'; '.join(flagged)}"})
+            hits.append({"rule": "flags", "label": f"Flagged: {shown}", "short": f"Flagged: {'; '.join(flagged)}", "flags": flagged})
     return hits
 
 

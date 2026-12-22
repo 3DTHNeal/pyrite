@@ -1147,16 +1147,20 @@ const blockerPill = (job) => ((job.blockers || []).length
 // Where your dealbreakers are set, as a link for a sentence.
 const toDealbreakers = (cls = "linkish") => h("button", { class: cls, type: "button", onclick: () => showTab("settings/dealbreakers") }, "Settings › Dealbreakers");
 
+// Whether every dealbreaker a job has is a flag, which Before you apply quotes, so its box says both (#665).
+const heldByFlags = (job) => (job.dealbreakers || []).length > 0 && job.dealbreakers.every((hit) => hit.rule === "flags");
+const heldMeans = (job) => h("p", {}, `The daily run leaves it alone unless you press ${dealbreakerOverride(job)}. Change these in `, toDealbreakers(), ".");
+
 // A job panel's word on its dealbreakers: which of yours it has, and what that means for it.
 function dealbreakerBlock(job) {
   const hits = job.dealbreakers || [];
-  if (!hits.length) return null;
+  if (!hits.length || heldByFlags(job)) return null;
   return h("div", { class: `callout${job.priority ? "" : " bad"}` },
     h("strong", {}, job.priority ? "Your pick overrides your dealbreakers" : "Held back by your dealbreakers"),
     h("ul", {}, hits.map((hit) => h("li", {}, hit.short || hit.label))),
     job.priority
       ? h("p", {}, "You picked it, so the daily run judges and tailors it anyway.")
-      : h("p", {}, `The daily run won't judge or tailor it. ${dealbreakerOverride(job)} overrides them, or change them under `, toDealbreakers(), "."));
+      : heldMeans(job));
 }
 
 // The button that picks a job, which overrides its dealbreakers: a prospect's panel names it differently.
@@ -1818,7 +1822,7 @@ function renderUsage() {
     h("td", { class: "num" }, tokens(t.input_tokens)),
     h("td", { class: "num" }, tokens(t.output_tokens)),
     h("td", { class: "num" }, cost(t)));
-  const counted = "Every Claude run Pyrite starts is counted: the daily run, judging postings, Refresh resume, Refresh cover letter, Draft again, Interview prep, checking mail, industry outlooks, employer research, skill ages, local tax research, your state's work search rule, checking a model's name, and Import facts and Interview me on the Profile tab. A Claude Code session of your own isn't.";
+  const counted = "Every Claude run Pyrite starts is counted. A Claude Code session of your own isn't.";
   $("usage-summary").textContent = usage.all.runs
     ? `${counted} Cost is Claude Code's own estimate at API prices, which isn't a bill if you're on a Claude plan.`
     : `No Claude runs have been started from here yet. ${counted}`;
@@ -2286,8 +2290,7 @@ function usagePanel() {
     h("p", {}, usageWeekLine()),
     all && all.runs ? h("p", { class: "muted hint" }, `All time: ${usedSaid(all)}, est. $${all.cost_usd.toFixed(2)}${all.uncosted ? "+" : ""} `
       + "at API prices, which isn't a bill on a Claude plan.") : null,
-    h("div", { class: "part-actions" }, toUsage("Open the table on Sources", "btn small")),
-    h("p", { class: "muted hint" }, "Each Claude button says what its run sends and what it would spend before you press it."));
+    h("div", { class: "part-actions" }, toUsage("Open the table on Sources", "btn small")));
 }
 
 // Settings › Daily run: the most Claude calls a run makes under the limits above, worked out again as you type them,
@@ -2568,12 +2571,13 @@ function rankingSection() {
 const SETTINGS_DEALBREAKERS = { id: "dealbreakers", label: "Dealbreakers" };
 // How long typing pauses before the server is asked what the rules would hold back.
 const DEALBREAKER_WAIT = 400;
-const DEALBREAKER_RULES = ["places", "companies", "words", "ghost_jobs", "older_than_days", "min_pay", "contract", "flags"];
+const DEALBREAKER_RULES = ["places", "companies", "words", "ghost_jobs", "older_than_days", "min_pay", "contract"];
 
 function dealbreakersSection() {
   const view = settings.dealbreakers;
   const saved = view.values;
-  // Beside each rule, how many jobs it holds back now, once the server has said.
+  // Beside each rule, how many jobs it holds back now, once the server has said. Not the flags, whose one count could
+  // only stand under the last of them: What these hold back now names each job and its flag (#665).
   const counts = Object.fromEntries(DEALBREAKER_RULES.map((rule) => [rule, h("span", { class: "muted hint dealbreaker-count" })]));
   const box = (checked) => h("input", { type: "checkbox", checked: checked === true });
   const lines = (values) => {
@@ -2669,7 +2673,6 @@ function dealbreakersSection() {
       h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml mark a job, at a cost in points if you give them any, and leave the choice to you. Tick one to rule a job out instead."),
       flags.length ? h("div", { class: "option-fields" }, flags.map((flag) => h("label", { class: "check" }, flag.input, h("span", {}, flag.label))))
         : h("p", { class: "muted" }, "Your search has no flags under [scoring]."),
-      counts.flags,
       stale.length ? h("p", { class: "muted hint" }, `Saved here, but no longer a flag under [scoring]: ${listed(stale)}. A save takes ${stale.length === 1 ? "it" : "them"} out.`) : null),
     h("div", { class: "part-actions" }, part.save, part.status), part.error,
     h("div", { class: "panel" }, h("h2", {}, "What these hold back now"),
@@ -2735,14 +2738,37 @@ function renderSettings() {
   loadSettingsStatus();
 }
 
+// The panel Go to sent you to, by its heading, until Settings has loaded: arriving draws it again (#664).
+let settingsWanted = "";
+let settingsLoading = false;
+
+function openSetting(tab, title) {
+  settingsWanted = title;
+  showTab(tab);
+  settingsJump();
+}
+
+function settingsJump() {
+  const heading = settingsWanted && [...document.querySelectorAll("#settings-form .settings-section:not([hidden]) h2")].find((el) => el.textContent === settingsWanted);
+  if (!settingsLoading) settingsWanted = "";
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.scrollIntoView({ block: "start" });
+  heading.focus({ preventScroll: true });
+}
+
 async function loadSettings() {
+  settingsLoading = true;
   try {
     settings = await api("/api/settings");
     renderSettings();
     $("settings-error").textContent = "";
   } catch (err) {
     $("settings-error").textContent = err.message;
+  } finally {
+    settingsLoading = false;
   }
+  settingsJump();
 }
 
 function reloadSettings() {
@@ -3886,13 +3912,16 @@ function beforeApplyBlock(job) {
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`);
   if (job.applied_here >= job.company_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
+  // The ones that are dealbreakers come first when they're what holds it back, ahead of the deadline too.
   const flags = job.flag_warns || [];
+  const ruledOut = heldByFlags(job) ? flags.filter((flag) => job.dealbreakers.some((hit) => (hit.flags || []).includes(flag))) : [];
+  const held = ruledOut.length > 0 && !job.priority;
   if (!lines.length && !flags.length && !blockers.length) return null;
   const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2 && job.deadline_firm !== false) || blockers.length || same;
-  return h("div", { class: `callout${urgent ? " bad" : ""}` },
-    h("strong", {}, "Before you apply"),
-    h("ul", {}, lines.map((line) => h("li", {}, line)), flags.map((flag) => h("li", {}, h("b", {}, `${flag}.`),
-      (job.flag_quotes || {})[flag] ? ` “${job.flag_quotes[flag]}”` : "")), blockers.map((line) => {
+  const flagItem = (flag) => h("li", {}, h("b", {}, `${flag}.`), (job.flag_quotes || {})[flag] ? ` “${job.flag_quotes[flag]}”` : "");
+  return h("div", { class: `callout${urgent || held ? " bad" : ""}` },
+    h("strong", {}, held ? "Held back by your dealbreakers" : "Before you apply"),
+    h("ul", {}, ruledOut.map(flagItem), lines.map((line) => h("li", {}, line)), flags.filter((flag) => !ruledOut.includes(flag)).map(flagItem), blockers.map((line) => {
       // The label in bold, then the reason. A label written as the reason's own opening isn't said twice.
       // A label cut short with … is the reason's own start, so the reason alone says it.
       const label = blockerLabel(job, line);
@@ -3900,7 +3929,8 @@ function beforeApplyBlock(job) {
       const rest = line.startsWith(label) ? line.slice(label.length).replace(/^[.:?!]\s*/, "") : line;
       return h("li", {}, rest ? [h("b", {}, label), " ", rest] : h("b", {}, label));
     })),
-    blockers.length ? h("p", { class: "muted" }, "From this job's notes. The full reasoning is under Fit and interview notes.") : null);
+    blockers.length ? h("p", { class: "muted" }, "From this job's notes. The full reasoning is under Fit and interview notes.") : null,
+    held ? heldMeans(job) : ruledOut.length ? h("p", {}, "Your pick overrides your dealbreakers, so the daily run judges and tailors it anyway.") : null);
 }
 
 // ---- An offer's terms ----
@@ -4367,13 +4397,17 @@ function titleQuestion(titles, record) {
 // Words that rank a title rather than say its field, left out when a title is said as the work.
 const TITLE_RANKS = /^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff|chief|head|deputy|assistant|associate|acting|interim)$/i;
 
+// Words that say what sort of role it is and no field, so "work" after one, as in "Tech work", isn't English (#605).
+const NO_FIELD = /^(?:tech|technical|general|global|regional|national|corporate|executive|managing|founding|vice|team|group|first|contract|professional)$/i;
+
 // A line that gives a title, written as the work instead: "Controls Engineer for 3 drive families" as "Controls work
-// for 3 drive families". Only where the line opens with the title and the title names a field; otherwise "".
+// for 3 drive families". Only where the line opens with the title, the title names a field, and what follows isn't who
+// was led, as in "Controls lead of a 6-person team"; otherwise "".
 function asWorkLine(line, title) {
   const text = line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "");
   if (!text.toLowerCase().startsWith(title.toLowerCase())) return "";
   const field = title.split(/\s+/).slice(0, -1).filter((word) => !TITLE_RANKS.test(word));
-  if (!field.length) return "";
+  if (!field.length || NO_FIELD.test(field.at(-1)) || /^\s+of\b/i.test(text.slice(title.length))) return "";
   return `${field.join(" ")} work${text.slice(title.length)}`.replace(/[.!?]+$/, "");
 }
 
@@ -5467,8 +5501,8 @@ function listKeys(e) {
 }
 
 // ---- Go to ----
-// Ctrl+K, or ⌘K on a Mac, opens a box that finds a job, a view, a section of Profile or Settings, or one of the top
-// bar's actions by a few letters of its name, and goes there.
+// Ctrl+K, or ⌘K on a Mac, opens a box that finds a job, a view, a section of Profile, a setting, a page of the guide or
+// one of the top bar's actions by a few letters of its name, and goes there.
 
 const ON_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const PALETTE_SHOWN = 40;
@@ -5489,7 +5523,11 @@ function paletteEntries() {
   const entries = tabs.map((tab) => ({ kind: "View", label: tab.querySelector(".rail-label").textContent, go: () => showTab(tabTarget(tab)) }));
   state.funnel.filter((f) => f.stage !== "Prospects").forEach((f, index) => entries.push({
     kind: "View", label: f.stage, where: `Pipeline, ${plural(f.count, "job")}`, go: () => showTab(`pipeline/${COLUMNS[index].slug}`) }));
-  (state.places || []).forEach((p) => entries.push({ kind: "Section", label: p.label, where: p.where, go: () => showTab(p.tab) }));
+  for (const p of state.places || []) {
+    const guide = p.tab.startsWith("help/");
+    entries.push({ kind: p.panel ? "Setting" : guide ? "Guide" : "Section", label: p.label, where: p.where, also: p.also,
+      go: p.panel ? () => openSetting(p.tab, p.label) : guide ? () => { window.location.hash = `#${p.tab}`; } : () => showTab(p.tab) });
+  }
   const actions = [["add-open"], ["run-sweep", "Reads the job boards and checks mail"], ["run-claude", "Judges new postings and tailors the best"],
     ["update-open"], ["setup-open"]];
   for (const [id, where] of actions) {
@@ -5498,8 +5536,6 @@ function paletteEntries() {
   }
   entries.push({ kind: "Action", label: "Keys", where: letterKeys() ? "Or press ?" : "Help, what each key does", go: openKeys });
   entries.push({ kind: "Section", label: "Claude usage", where: "Sources, what Pyrite's Claude calls have used", go: openUsage });
-  entries.push({ kind: "Section", label: DOC_TITLES.privacy, where: "Help, privacy: what Pyrite sends where",
-    go: () => { window.location.hash = "#help/privacy"; } });
   entries.push({ kind: "Action", label: "Search prospects", where: letterKeys() ? "Or press /" : "Prospects, its search box", go: () => { showTab("radar"); $("radar-search").focus(); } });
   // Jobs most worth your time first, so a short search lands on the one you mean.
   [...state.jobs].sort((a, b) => (b.rank || 0) - (a.rank || 0)).forEach((job) => entries.push({
@@ -5509,12 +5545,12 @@ function paletteEntries() {
 }
 
 // Every word typed has to start a word of the entry's name or where it is, in any order: for a job, that's its stage,
-// its status and its place. One that starts the name itself counts for most. With nothing typed, the views, sections
-// and actions show, and jobs wait for a search.
+// its status and its place. One that starts the name itself counts for most. With nothing typed, the views and
+// actions show, and the rest waits for a search.
 function paletteMatch(entries, query) {
   const words = searchText(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return entries.filter((e) => e.kind !== "Job");
-  const order = { View: 0, Section: 1, Action: 2, Job: 3 };
+  if (!words.length) return entries.filter((e) => e.kind === "View" || e.kind === "Action");
+  const order = { View: 0, Section: 1, Action: 2, Setting: 3, Guide: 4, Job: 5 };
   const scored = [];
   entries.forEach((entry, index) => {
     const name = searchText(entry.label);
@@ -5673,11 +5709,12 @@ function officialPart(industry, about) {
     return [heading, h("p", { class: "muted" }, "Add this industry's codes (NAICS) under Settings, in Cities and industries, to see official employment, pay and growth here. ",
       h("a", { href: "https://www.census.gov/naics/", target: "_blank", rel: "noopener" }, "Look up codes at census.gov"), ".")];
   }
+  if (!industry.official.length) return null;  // Not downloaded, which the top of the page says once.
   const partial = industry.official.filter((a) => a.jobs !== undefined && a.jobs !== null && ((a.withheld || []).length || (a.absent || []).length));
   return [
     heading,
     h("p", { class: "info-codes" }, "Counts ", industry.codes.map((c, i) => [i ? "; " : "", h("span", { class: "code" }, c.code), c.title ? ` ${c.title}` : ""])),
-    industry.official.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+    h("div", { class: "table-wrap" }, h("table", { class: "grid" },
       h("thead", {}, h("tr", {},
         h("th", {}, "Area"), h("th", {}, "Quarter"),
         h("th", { class: "num", title: "Private-sector jobs in the last month of the quarter" }, "Jobs"),
@@ -5686,7 +5723,7 @@ function officialPart(industry, about) {
         h("th", { class: "num", title: "Average weekly pay, and its change over a year. A first quarter includes annual bonuses." }, "Weekly pay"),
         h("th", { class: "num", title: "This industry's average pay as a share of the average for all private jobs in the same area" }, "Vs all jobs"),
         h("th", { class: "num", title: "Location quotient: above 1 means this industry is a bigger share of jobs here than across the country" }, "Concentration"))),
-      h("tbody", {}, industry.official.map(officialRow)))) : null,
+      h("tbody", {}, industry.official.map(officialRow)))),
     partial.map((a) => h("p", { class: "info-note" }, `${a.name}: ${[
       (a.withheld || []).length ? `${a.withheld.join(", ")} withheld to protect individual employers` : "",
       (a.absent || []).length ? `no ${a.absent.join(", ")} employers on record` : "",
@@ -5803,6 +5840,8 @@ let workWatch = null;
 let workEditing = null;
 let workRemoved = null;
 const workOpen = new Set();
+// Whether you've opened the rule's form with Change, once there's a rule and a claim for it to fold to one line (#663).
+let workRuleOpen = false;
 
 async function loadWorkSearch() {
   if (workLoading) return;
@@ -5892,6 +5931,16 @@ function workUndated(data) {
 // The rule the weeks are counted against, as you can set it by hand.
 function workRulePanel(data) {
   const r = data.rule;
+  const saved = r.per_week !== null && Boolean(r.claim_start);
+  const fold = (open) => {
+    workRuleOpen = open;
+    renderWorkSearch();
+    (open ? $("work-rule-panel").querySelector("select:enabled, button:enabled") : $("work-rule-change"))?.focus();
+  };
+  // Open while a lookup runs, and after it for what it found.
+  const looking = data.research.state === "running";
+  if (looking) workRuleOpen = true;
+  if (saved && !workRuleOpen) return workRuleLine(data, () => fold(true));
   const off = !data.editable;
   const error = h("p", { class: "error", role: "alert" });
   const number = (value, label) => h("input", { type: "number", min: "0", max: "30", step: "1", inputmode: "numeric", value: value ?? "", disabled: off, "aria-label": label });
@@ -5911,7 +5960,9 @@ function workRulePanel(data) {
     try {
       await api("/api/work-search/rule", { version: data.version, state: state.value, per_week: whole(perWeek),
         employer_contacts: whole(contacts), other_activities: whole(others), week_starts: starts.value, claim_start: claim.value });
+      workRuleOpen = false;
       await workSearchChanged();
+      $("work-rule-change")?.focus();
     } catch (err) {
       error.textContent = err.message;
       save.disabled = false;
@@ -5919,7 +5970,7 @@ function workRulePanel(data) {
   } }, "Save the rule");
   const from = { home: "from home under Where you'll work", market: "from the area under Where you'll work", work_search: "" }[r.state_from] || "";
   const source = r.source && safeHref(r.source);
-  return h("div", { class: "panel" },
+  return h("div", { class: "panel", id: "work-rule-panel" },
     h("h2", {}, "Your state's rule"),
     r.per_week === null
       ? h("p", {}, "No weekly number is set yet, so the weeks below aren't counted against one. Set it here, or look up your state's with Claude.")
@@ -5936,8 +5987,18 @@ function workRulePanel(data) {
       field("Not with employers", others, "How many must be something else, such as a workshop or a skills test. Blank if the rest can be anything."),
       field("Week starts on", starts),
       field("First day of your claim", claim)),
-    h("div", { class: "part-actions" }, save), error,
+    h("div", { class: "part-actions" }, save, saved && !looking ? h("button", { class: "btn", type: "button", onclick: () => fold(false) }, "Cancel") : null), error,
     workResearch(data));
+}
+
+// The same rule on one line, so what you use each week comes first.
+function workRuleLine(data, change) {
+  const r = data.rule;
+  const ends = data.weekdays[(data.weekdays.indexOf(r.week_starts) + 6) % 7];
+  return h("section", { class: "panel", "aria-label": "Your state's rule" }, h("p", { id: "work-rule-line" },
+    h("strong", {}, `${activities(r.per_week)} a week`), ruleMix(r.employer_contacts, r.other_activities),
+    `, ${capitalized(r.week_starts)} to ${capitalized(ends)}${r.state ? `, ${r.state}` : ""}. Claim began ${shortDate(r.claim_start)}. `,
+    h("button", { id: "work-rule-change", class: "linkish", type: "button", "aria-label": "Change your state's rule", onclick: change }, "Change")));
 }
 
 // Claude's lookup of the rule, with every point linked to the page it came from.
@@ -6128,7 +6189,7 @@ function renderWorkSearch() {
     } }, "Undo")) : null;
   fill($("worksearch-view"),
     h("div", { class: "settings-intro" },
-      h("p", { class: "muted" }, "Unemployment benefits ask you to look for work each week, and to keep a record of it. Pyrite counts what it already knows, you log the rest, and each week is held against your state's rule. Pyrite never files anything with the state or claims a week for you."),
+      h("p", { class: "muted" }, "Pyrite counts what it already knows and you log the rest. It never files anything with the state."),
       h("a", { class: "btn", href: "/api/work-search.csv", download: "" }, "Save as a spreadsheet")),
     undo,
     workTiles(data),

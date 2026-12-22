@@ -151,6 +151,46 @@ class Gather492(Workspace):
         self.assertIn(f"- Projects: 1 project (Claude Code transcripts in {written})", text)
         self.assertIn(f"- Prompts typed: 3 prompts (Claude Code transcripts in {written})", text)
 
+    def projects(self, *names):
+        """The Projects line, or None, for transcripts kept in folders of these names, one prompt in each."""
+        folder = self.records / f"projects{len(list(self.records.glob('*')))}"
+        for n, name in enumerate(names):
+            (folder / name).mkdir(parents=True)
+            (folder / name / f"s{n}.jsonl").write_text(_user(f"{TYPED} {n}", f"2026-10-01T09:{n:02}:00Z") + "\n", encoding="utf-8")
+        aiusage.gather(self.cfg(transcripts=[str(folder)]), self.conn)
+        self.assertIn(f"- Prompts typed: {len(names)} prompt", self.shown())  # Each was typed, wherever it was.
+        found = re.search(r"^- Projects: (\d+ projects?) ", self.shown(), re.M)
+        return found and found[1]
+
+    def test_a_worktree_is_part_of_its_project(self):
+        # Claude Code names a project's folder for its path, each sign in it a hyphen (#506).
+        self.assertEqual(self.projects("-home-alex-rig", "-home-alex-rig--claude-worktrees-fix-one", "-home-alex-rig--claude-worktrees-two-tools",
+                                       "-home-alex-site"), "2 projects")
+        self.assertEqual(self.projects("-home-alex-rig--claude-worktrees-a", "-home-alex-rig--claude-worktrees-b"), "1 project")
+        self.assertEqual(self.projects("C--Users-alex-rig", "C--Users-alex-rig--claude-worktrees-a"), "1 project")
+
+    def test_a_temporary_folder_is_no_project(self):
+        self.assertEqual(self.projects("-home-alex-rig", "-tmp", "-tmp-abc123", "-private-tmp-x", "-var-tmp-x", "-var-folders-9k-x1-T-tmpab",
+                                       "-private-var-folders-9k-x1-T-tmpab", "C--Users-alex-AppData-Local-Temp-tmpab", "-tmp-x--claude-worktrees-y"),
+                         "1 project")
+        self.assertEqual(self.projects("-home-alex-tmp-tools", "-home-alex-template", "-tmpfs-reader", "-home-alex-claude-worktrees-app"), "4 projects")
+        self.assertIsNone(self.projects("-tmp-abc123"))
+
+    def test_the_total_folds_them_too(self):
+        for n, name in enumerate(("-home-alex-rig", "-home-alex-rig--claude-worktrees-a", "-tmp-x")):
+            (self.records / name).mkdir(parents=True)
+            (self.records / name / f"s{n}.jsonl").write_text(_user(f"{TYPED} {n}", f"2026-10-01T09:0{n}:00Z") + "\n", encoding="utf-8")
+        aiusage.gather(self.cfg(transcripts=[str(self.records / "-home-alex-rig"), str(self.records / "-home-alex-rig--claude-worktrees-a")]), self.conn)
+        self.assertIn("- Projects: 1 project (Claude Code transcripts, all folders named)", self.shown())
+
+    def test_what_the_counts_take_in_is_said_beside_them(self):
+        write_transcripts(self.records / "projects")
+        aiusage.gather(self.cfg(transcripts=[str(self.records / "projects")]), self.conn)
+        before, note = self.shown().split(aiusage.PROMPTS_NOTE)[0], aiusage.PROMPTS_NOTE
+        self.assertIn("another Claude session", note)
+        self.assertTrue(before.rstrip().endswith(f"- Last prompt: 2026-11-20 (Claude Code transcripts in {self.records / 'projects'})"))
+        self.assertEqual(aiusage.figure_count(self.evidence()), 5)
+
     def test_two_folders_get_a_total(self):
         write_transcripts(self.records / "projects")
         rig, site = (str(self.records / "projects" / name) for name in ("-home-alex-rig", "-home-alex-site"))
