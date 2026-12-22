@@ -18,6 +18,7 @@ import unittest.mock as mock
 import warnings
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from time import monotonic, sleep
 from typing import Any
 
 # A file, socket or database left open fails the run. Python reports one only as a warning, often from the garbage
@@ -50,7 +51,7 @@ atexit.register(_fail_on_leaks)  # Registered before the workspace's cleanup bel
 
 # A test that waits forever for a thread, a server or a worker would otherwise run until CI cancels the whole job, with
 # nothing in the log to say where. So each test gets a time limit, far over what any test takes and far under the job's
-# 20 minutes. Past it, faulthandler prints "Timeout" and every thread's stack, the hung test's frame among them, and ends
+# limit. Past it, faulthandler prints "Timeout" and every thread's stack, the hung test's frame among them, and ends
 # the run as failed. It's re-armed as each test starts and ends, so a class's setUpClass or tearDownClass is held to it
 # too. Its watchdog is a thread of faulthandler's own, so it fires even while every Python thread is stuck.
 # PYRITE_TEST_LIMIT sets the seconds, and 0 turns it off, as for a session paused in a debugger.
@@ -162,7 +163,9 @@ nearby._download = _no_download
 # The dashboard's key lives in a throwaway folder, never the real ~/.config/pyrite. The suite's own servers answer
 # without it, since a request helper in every test module would otherwise carry it; test_login_key tests the key on a
 # server that asks for it.
-dashkey.PATH = Path(tempfile.mkdtemp(prefix="pyrite-key-")) / "dashboard-key"
+_keys = tempfile.TemporaryDirectory(prefix="pyrite-key-", ignore_cleanup_errors=True)
+atexit.register(_keys.cleanup)
+dashkey.PATH = Path(_keys.name) / "dashboard-key"
 server.Handler.require_key = False
 
 # This suite's workspace is an unedited copy of the example, which a real workspace mustn't be: the dashboard would put
@@ -223,6 +226,15 @@ def local_noon(day: date | str) -> str:
     so a fixture stamped that way only stays on its day where the tests run in UTC. test_support runs some far from it."""
     day = date.fromisoformat(day) if isinstance(day, str) else day
     return datetime.combine(day, time(12)).astimezone(UTC).isoformat(timespec="seconds")
+
+
+def called_soon(called: mock.Mock, seconds: float = 10) -> mock.Mock:
+    """The mock once it has been called, or after `seconds` whether it has or not. For what the dashboard does once it has
+    answered, such as restarting: it happens on the server's thread, so the answer can arrive before the call."""
+    deadline = monotonic() + seconds
+    while not called.called and monotonic() < deadline:
+        sleep(0.01)
+    return called
 
 
 def lf(result: dict[str, Any], key: str) -> str:

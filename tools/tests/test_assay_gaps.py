@@ -618,10 +618,10 @@ class TitleOwnership(unittest.TestCase):
         import time
         for unit in ("2 were promoted to Staff Engineer and the VP of Engineering, ", "Staff Engineer. "):
             with self.subTest(unit):
-                start = time.monotonic()
+                start = time.process_time()
                 checks.title_errors("- " + unit * (150_000 // len(unit)), SOURCES, CFG["guard"], "Resume")
                 checks.known_titles(f"{SOURCES}\n- {unit * (285_000 // len(unit))}\n")
-                self.assertLess(time.monotonic() - start, 10)
+                self.assertLess(time.process_time() - start, 10)
 
     def test_a_long_letter_or_answer_line_is_read_in_linear_time(self):
         # #385: a letter's or an answer's roles are paired with employers, read for the application and for dates by

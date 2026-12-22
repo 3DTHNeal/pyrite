@@ -247,9 +247,9 @@ class Families(unittest.TestCase):
         for label, regex, _points in CFG["scoring"]["flags"]:
             for line in lines:
                 with self.subTest(label=label, line=line[:20]):
-                    start = time.perf_counter()
+                    start = time.process_time()
                     phrases.search(regex, line)
-                    self.assertLess(time.perf_counter() - start, 1.0)
+                    self.assertLess(time.process_time() - start, 1.0)
 
 
 class Names(unittest.TestCase):

@@ -5,7 +5,6 @@ import os
 import sqlite3
 import tempfile
 import threading
-import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -16,6 +15,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import support  # Points PYRITE_HOME at a copy of the example before Pyrite loads.
+from support import called_soon
 
 from pyrite import backup, cli, discover, launch, profile, server, store, tasks
 
@@ -517,6 +517,7 @@ class OverHttp(Workspace):
             conn.commit()
         with mock.patch.object(self.httpd, "restart_soon", create=True) as restart:
             status, said = self.call("/api/profile/restore", {"name": old["name"]})
+            called_soon(restart)
         self.assertEqual(status, 200, said)
         self.assertEqual(said["restored"], old["name"])
         self.assertTrue(said["restarting"])
@@ -526,10 +527,7 @@ class OverHttp(Workspace):
     def test_quit_answers_then_stops(self):
         with mock.patch.object(self.httpd, "stop_soon", create=True) as stop:
             status, said = self.call("/api/quit", {})
-            # The server answers first and stops after, on its own thread, so the answer can arrive before the call.
-            deadline = time.monotonic() + 5
-            while not stop.called and time.monotonic() < deadline:
-                time.sleep(0.01)
+            called_soon(stop)
         self.assertEqual((status, said["stopping"]), (200, True))
         stop.assert_called_once_with()
 

@@ -1015,9 +1015,9 @@ class Evasion(unittest.TestCase):
 
     def test_a_long_sentence_is_checked_in_reasonable_time(self):
         import time
-        start = time.monotonic()
+        start = time.process_time()
         resume_errors(RESUME + "\n- " + "I have not worked under ISO 26262 and " * 1500 + "that is all.\n")
-        self.assertLess(time.monotonic() - start, 10)
+        self.assertLess(time.process_time() - start, 10)
 
     def test_comment_lines_in_a_plain_text_source_approve_nothing(self):
         self.assertNotIn("Zigbee", factbank.source_body("profile/approved-terms.txt", "CAN\n# Zigbee LoRaWAN\n"))

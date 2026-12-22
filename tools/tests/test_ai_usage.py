@@ -1015,10 +1015,10 @@ class Editor503(support.ProfileSection):
         # comparing every entry with every other.
         for key, item in (("authors", "a{}@example.com"), ("repos", "~/code/{}")):
             with self.subTest(key=key):
-                started = time.monotonic()
+                started = time.process_time()
                 with self.assertRaisesRegex(ValueError, f"at most {aiusage.MAX_PATHS}"):
                     self.draft("ai_usage", {key: [item.format(n) for n in range(20_000)]})
-                self.assertLess(time.monotonic() - started, 2)
+                self.assertLess(time.process_time() - started, 2)
 
 
 class SealedEditor503(Reviewed):

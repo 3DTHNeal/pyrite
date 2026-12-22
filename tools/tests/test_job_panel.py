@@ -362,9 +362,9 @@ class NearestFact(unittest.TestCase):
                 self.assertIsNone(self.near(line, value))
 
     def test_a_very_long_line_is_read_quickly(self):
-        started = time.monotonic()
+        started = time.process_time()
         self.near("- Mentored 5 junior firmware engineers " + "and reviewed designs " * 5000, "5")
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.process_time() - started, 2)
 
 
 class BlockedPanel(Panel):

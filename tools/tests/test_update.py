@@ -12,7 +12,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from support import Base
+from support import Base, called_soon
 
 from pyrite import launch, server, store, tasks, update
 
@@ -474,6 +474,7 @@ class Endpoints(unittest.TestCase):
                              (200, {**self.MOVED, "restarting": False, "server": server.SERVER_ID}))
             with mock.patch.object(self.httpd, "restart_soon", create=True) as restart:
                 status, said = self.call("/api/restart", {})
+                called_soon(restart)
         self.assertEqual((status, said["to"], said["restarting"]), (200, "bbb", True))
         restart.assert_called_once_with()
 
