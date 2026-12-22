@@ -23,7 +23,8 @@ CUT = """() => [...document.querySelectorAll('.cards')].flatMap((cards) => {
     .filter(([, , over]) => over > 0);
 })"""
 BLOCKED = RESUME.rstrip("\n") + "\n- Ran 12 services.\n"
-MENTORED = "- Mentored 5 graduate researchers (3 PhD, 2 MSc) through their theses."
+# An edit of yours that a fact contradicts: the example's boot time went down to 9 s.
+EDIT = "- Cut motion-controller boot time from 42 s to 13 s on every board."
 
 
 class Pipeline(Browser):
@@ -51,6 +52,62 @@ class CardWidth(Pipeline):
         for width, cut in self.page(look).items():
             with self.subTest(width=width):
                 self.assertEqual(cut, [])
+
+
+class HandEditedDraft(Pipeline):
+    """Being tailored says of a blocked draft you edited what the job's panel does: the run leaves it to you, editing
+    comes before the rewrite that would throw the edit away, and it's listed once (#628)."""
+
+    def setUp(self):
+        super().setUp()
+        self.edited = self.job("Halcyon Instruments", BLOCKED)
+        report = drafts.save(self.conn, CFG, self.edited, {"resume": RESUME.rstrip("\n") + f"\n{EDIT}\n"})
+        self.assertFalse(report["ok"])
+
+    def card(self, page, name: str):
+        self.at(page, "#pipeline/tailoring", ".tailoring-page")
+        card = page.locator(f".tailoring-fix:has-text('{name}')")
+        card.locator("button:text-is('Check again'):enabled").wait_for()  # Its whole record is in.
+        return card
+
+    def test_it_leads_with_your_edit_and_is_listed_once(self):
+        def look(page, dialogs):
+            card = self.card(page, "Halcyon Instruments")
+            return (card.inner_text(), card.locator(".near-fact").all_inner_texts(), card.locator(".row button").all_inner_texts(),
+                    page.locator(f".stage-open[data-job='{self.edited}']").count(), page.locator("#stage-page").inner_text())
+        said, facts, buttons, listed, page = self.page(look)
+        self.assertIn("You edited this one, so the daily run leaves it to you.", said)
+        self.assertNotIn("tries", said)
+        self.assertEqual(buttons, ["Edit the draft", "Check again", "Pass", "Refresh resume"])
+        self.assertTrue(facts and facts[0].startswith("Your facts say:") and "9 s" in facts[0], facts)
+        self.assertEqual(listed, 1)
+        self.assertNotIn("tries each again", page)
+
+    def test_edit_opens_the_editor_and_refresh_says_the_edit_goes(self):
+        def look(page, dialogs):
+            card = self.card(page, "Halcyon Instruments")
+            card.locator("button:text-is('Refresh resume')").click()
+            asked = list(dialogs)
+            card.locator("button:text-is('Edit the draft')").click()
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('#drawer textarea.draft-edit')")
+            return asked, page.locator("#drawer textarea.draft-edit").first.input_value()
+        asked, text = self.page(look)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("so your edits won't be kept", asked[0])
+        self.assertIn(EDIT, text)
+
+    def test_a_draft_of_claudes_keeps_the_rewrite_first(self):
+        self.job("Pemberton Labs", BLOCKED)
+
+        def look(page, dialogs):
+            card = self.card(page, "Pemberton Labs")
+            said = card.inner_text(), card.locator(".row button").all_inner_texts()
+            card.locator("button:text-is('Refresh resume')").click()
+            return *said, list(dialogs)
+        said, buttons, asked = self.page(look)
+        self.assertIn("Used 1 of the 6 tries the daily run gives it.", said)
+        self.assertEqual(buttons, ["Refresh resume", "Edit the draft", "Check again", "Tailor this one first", "Pass"])
+        self.assertNotIn("your edits", asked[0])
 
 
 if __name__ == "__main__":

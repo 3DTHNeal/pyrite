@@ -81,8 +81,8 @@ function tailoringRunWhen(k, next) {
 const tailoringBefore = (a, b) => (b.priority || 0) - (a.priority || 0) || b.rank - a.rank;
 
 // Why the run leaves a job out, as the server says: its deadline has passed, one of your dealbreakers holds it back,
-// it scores under tailor_min_score, it's a stretch fit you haven't picked, or its documents couldn't be built. A sent job is never rewritten, whatever
-// its status says.
+// it scores under tailor_min_score, it's a stretch fit you haven't picked, you edited its draft by hand, or its documents
+// couldn't be built. A sent job is never rewritten, whatever its status says.
 function tailoringLeftWhy(job, settings) {
   if (job.applied_at) return "You've sent this one, so no run rewrites it.";
   if (job.queue_skip === "expired") {
@@ -96,6 +96,7 @@ function tailoringLeftWhy(job, settings) {
     const bar = settings && settings.minScore !== null && settings.minScore !== undefined ? ` of ${settings.minScore}` : "";
     return `It scores ${job.score}, under the bar${bar} a job you haven't picked must reach before the morning run writes it. Pick it to have it written, or add the skills you'd like to use in Roles you want, so jobs like it score higher.`;
   }
+  if (job.queue_skip === "edited") return "You edited this one, so the daily run leaves it to you.";
   if (job.queue_skip === "stretch") return "A stretch fit: the daily run writes one only once you pick it. Tailor these now writes it too.";
   if (job.queue_skip === "build") {
     return "Its documents couldn't be built, and Claude rewriting the draft can't fix that, so the daily run leaves it to you, even if you picked it. "
@@ -267,12 +268,15 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   const limit = (detail && detail.fix_limit) || (settings && settings.fixLimit) || null;
   const tries = job.fix_attempts || 0;
   const stuck = line.stuck.has(job.id);
+  const edited = job.queue_skip === "edited";
   const at = line.place.get(job.id);
   const result = job.check_result || {};
   const errors = result.errors || [];
   const warnings = result.warnings || [];
   // Where each number and term a finding lists stands in the draft, as the job's panel shows it (#531).
-  const where = { errors: [], warnings: [], ...(job.check_where || {}) };
+  // Its whole record has the fact each number most likely contradicts too, once it's in and of the same check (#628).
+  const same = detail && String(((detail.check_result || {}).errors || [])) === String(errors);
+  const where = { errors: [], warnings: [], ...((same && detail.check_where) || job.check_where || {}) };
   const memo = ctx.memo;
   const allErrors = memo.allErrors || (memo.allErrors = new Set());
   const openWarnings = memo.openWarnings || (memo.openWarnings = new Set());
@@ -282,7 +286,8 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   else if (stuck) {
     said = `It has failed the fact check ${plural(tries, "time")}, so the daily run has stopped retrying it. Fix the draft yourself and check it again, `
       + `or use Tailor this one first for another ${limit} tries at the front of the line.`;
-  } else {
+  } else if (edited) said = tailoringLeftWhy(job, settings);
+  else {
     const used = limit ? `Used ${tries} of the ${limit} tries the daily run gives it.` : `Failed the fact check ${plural(tries, "time")}.`;
     const left = line.left.find((entry) => entry.job.id === job.id);
     const then = at ? (at.run ? ` ${capitalized(tailoringRunPhrase(at.run))} tries again, ${tailoringOrdinal(at.position)} in line.`
@@ -300,14 +305,15 @@ function tailoringFixCard(job, ctx, line, settings, next) {
       ? tailoringToggle(allErrors, job.id, "errors", allErrors.has(job.id) ? "Show fewer" : `Show ${errors.length - TAILORING_ERRORS_SHOWN} more`) : null,
   ] : [h("p", { class: "muted" }, "The assay's findings aren't on record. Check again reads them afresh.")];
   const warned = warnings.length ? [
-    tailoringToggle(openWarnings, job.id, "warnings", `${openWarnings.has(job.id) ? "Hide" : "Show"} ${plural(warnings.length, "warning")}, which don't block it`),
+    tailoringToggle(openWarnings, job.id, "warnings", `${openWarnings.has(job.id) ? "Hide" : "Show"} ${plural(warnings.length, "warning")}, which ${warnings.length === 1 ? "doesn't" : "don't"} block it`),
     openWarnings.has(job.id) ? h("ul", { class: "tailoring-warnings" }, warnings.map((warning, i) => h("li", {}, warning, flaggedLines(where.warnings[i])))) : null,
   ] : [];
   const overlap = result.overlap && result.overlap.pct !== null && result.overlap.pct !== undefined
     ? h("p", { class: "muted" }, `The resume uses ${result.overlap.pct}% of the posting's skill terms.`,
       (result.overlap.missing || []).length ? ` Not on it: ${result.overlap.missing.join(", ")}.` : "") : null;
 
-  // The draft's own files, to read what failed and to fix it by hand. A letter is linked only when a finding is about it.
+  // Edit the draft fixes it here, and the run then knows the edit is yours. Where the panel can't edit, as in the demo,
+  // the draft's own files are linked instead, a letter only when a finding is about it.
   const letter = [...errors, ...warnings].some((text) => /^Cover letter/.test(text));
   const files = job.app_folder ? ["resume.md", letter ? "cover-letter.md" : null].filter(Boolean)
     .map((name) => h("a", { href: fileHref(`${job.app_folder}/${name}`), target: "_blank", rel: "noopener" }, name)) : [];
@@ -315,20 +321,20 @@ function tailoringFixCard(job, ctx, line, settings, next) {
   const byHand = job.build_trouble === "converter"
     ? h("p", { class: "tailoring-hand" }, "The PDF converter, LibreOffice or Word, failed rather than the draft, so editing the draft won't fix it. "
       + "Close any LibreOffice or Word window that's open, make sure it starts on its own, then Check again.")
-    : files.length ? h("p", { class: "tailoring-hand" }, "To fix it yourself, edit ",
+    : files.length && detail && !detail.can_edit && !tailoringRefreshing(job) && !rewriteWaits(job) ? h("p", { class: "tailoring-hand" }, "To fix it yourself, edit ",
       files.flatMap((link, index) => (index ? [" and ", link] : [link])), ` in ${job.app_folder}, then Check again.`) : null;
 
   // Every finding is on a line it offers to confirm, so the question is whether that line is true, which costs nothing,
   // before a rewrite that costs Claude calls (#433). The panel has the lines and their buttons.
   const confirmOnly = job.blocked_fix === "confirm" ? h("p", { class: "callout" },
     "Every finding here is on a line you could confirm as honest, if it's true as written where it sits. Look at it before you spend a refresh: ",
-    h("button", { class: "btn small", type: "button", onclick: () => openJob(job.id).then(() => goToFix(job, "#drawer .confirm-lines button[data-line]")) },
+    h("button", { class: "btn small", type: "button", onclick: () => openJob(job.id).then(() => BLOCKED_FIX.confirm.run(job)) },
       "See the line to confirm")) : null;
   return h("article", { class: `panel tailoring-fix${stuck ? " stuck" : ""}` },
     h("h4", {}, stageOpen(job, { class: "tailoring-open" }, h("span", { class: "tailoring-co" }, job.company), h("span", { class: "tailoring-ti" }, job.title))),
     h("div", { class: "tailoring-meta" },
       stuck ? pill("bad", "Stopped retrying", `Failed ${plural(tries, "time")}. The daily run leaves it until you ask for it again.`)
-        : limit ? pill("muted", `${tries} of ${limit} tries used`, "Failed fact checks since you last asked for it. The daily run stops retrying at the limit.") : null,
+        : limit && !edited ? pill("muted", `${tries} of ${limit} tries used`, "Failed fact checks since you last asked for it. The daily run stops retrying at the limit.") : null,
       deadlinePill(job),
       job.priority ? pill("info", "Your pick", "You asked for this one first") : addedPill(job),
       job.rework ? pill("warn", "Rework", job.rework) : null,
@@ -341,8 +347,21 @@ function tailoringFixCard(job, ctx, line, settings, next) {
     warned,
     overlap,
     byHand,
-    h("div", { class: "row" }, tailoringRefresh(job, detail), tailoringRecheck(job, detail),
-      !job.priority || stuck || job.queue_skip === "build" ? tailoringFirst(job) : null, tailoringPass(job)));
+    // Refresh would throw your edit away, so it goes last on one, and no place in line has the run write over it (#569).
+    h("div", { class: "row" }, edited
+      ? [tailoringEdit(job, detail), tailoringRecheck(job, detail), tailoringPass(job), tailoringRefresh(job, detail)]
+      : [tailoringRefresh(job, detail), tailoringEdit(job, detail), tailoringRecheck(job, detail),
+        !job.priority || stuck || job.queue_skip === "build" ? tailoringFirst(job) : null, tailoringPass(job)]));
+}
+
+// Edit the draft, in the job's panel with focus in its editor. The record is read afresh, so the edit starts from the
+// draft as it is now. A converter that failed is no fault of the draft, so there it isn't offered.
+function tailoringEdit(job, detail) {
+  if (!detail || !detail.can_edit || job.build_trouble === "converter") return null;
+  return tailoringNamed(h("button", { class: "btn small", type: "button", title: BLOCKED_FIX.edit.title,
+    onclick: async () => {
+      if (await openJob(job.id, stageOrder())) BLOCKED_FIX.edit.run(await api(`/api/job/${job.id}`).catch(() => detail));
+    } }, BLOCKED_FIX.edit.label()), job);
 }
 
 // Refresh resume, sent from here rather than the panel's button, which opens the panel and reports into it.
@@ -352,7 +371,7 @@ function tailoringRefresh(job, detail) {
   const waits = rewriteWaits(job);
   const button = stageAct(job, busy ? "Refreshing resume…" : "Refresh resume", { action: "refresh_resume" }, {
     cls: "btn small", done: `Claude is rewriting the resume for ${job.company}. It replaces the draft only if it passes.`,
-    ask: `Have Claude rewrite this resume from the posting and your fact bank?${spendLead("refresh")}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.${spendSaid("refresh")}${sendsSaid("refresh")}`,
+    ask: `Have Claude rewrite this resume from the posting and your fact bank?${spendLead("refresh")}${editsLost(detail || job)}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.${spendSaid("refresh")}${sendsSaid("refresh")}`,
     title: inDemo() ? DEMO_NO_RUNS : waits || "Claude rewrites the resume now, told what the assay found, up to three tries. Uses your Claude plan." });
   button.disabled = busy || inDemo() || !detail || Boolean(waits);
   return tailoringNamed(button, job);
@@ -383,18 +402,19 @@ function tailoringRecheck(job, detail) {
 function tailoringFailedSection(ctx, line, settings, next) {
   const failed = ctx.jobs.filter((j) => j.status === "needs_fix");
   if (!failed.length) return null;
-  // Stopped first, since only you can move those, then in the order the run will try them again.
-  const order = (job) => (line.stuck.has(job.id) ? 0 : line.place.has(job.id) ? line.place.get(job.id).position : Infinity);
+  // First those only you can move, stopped or edited by hand, then in the order the run will try them again.
+  const order = (job) => (line.stuck.has(job.id) || job.queue_skip === "edited" ? 0 : line.place.has(job.id) ? line.place.get(job.id).position : Infinity);
   failed.sort((a, b) => order(a) - order(b));
   const limit = settings && settings.fixLimit;
   return stageSection("Failed the fact check",
-    `The assay blocked these drafts. The daily run tries each again, up to ${limit ? `${limit} failed tries` : "a limit"}, then leaves it to you.`,
+    // The run's own tries are said only while it has one of these to try (#628).
+    `The assay blocked these drafts.${failed.some((job) => line.place.has(job.id)) ? ` The daily run tries one up to ${limit || "a set number of"} times, then leaves it to you.` : ""}`,
     h("div", { class: "tailoring-fixes" }, failed.map((job) => tailoringFixCard(job, ctx, line, settings, next))));
 }
 
 function tailoringLeftSection(line, risky, next) {
-  // A draft whose documents couldn't be built has its card under Failed the fact check, which says why.
-  const left = line.left.filter(({ job }) => job.queue_skip !== "build");
+  // A blocked draft has its card under Failed the fact check, which says why, so it isn't listed twice (#628).
+  const left = line.left.filter(({ job }) => job.status !== "needs_fix");
   if (!left.length) return null;
   const held = left.some(({ job }) => job.queue_skip === "dealbreaker");
   return stageSection("Left to you", "The daily run doesn't write these by itself.",

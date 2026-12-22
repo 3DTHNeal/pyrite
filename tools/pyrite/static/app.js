@@ -4294,14 +4294,17 @@ function rewriteRefused(kind, why) {
   $("refresh-error").scrollIntoView({ block: "nearest" });
 }
 
+// A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569). For
+// the question of any rewrite, here and on Being tailored.
+const editsLost = (job) => (job.hand_edited
+  ? "\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept." : "");
+
 async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
   const waits = rewriteWaits(job);
   if (waits) return rewriteRefused(kind, waits);
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
-  // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
-  const edits = job.hand_edited ? `\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept.` : "";
   // A new letter can't clear a resume's findings, so on a draft blocked for its resume the question says that first and
   // what does, and that the letter is judged on the letter alone (#573).
   const resumeFirst = which === "letter" && job.resume_blocks;
@@ -4309,7 +4312,7 @@ async function startRefresh(job, which, askEl) {
     + "Edit the draft does that. A new cover letter won't.\n\nHave Claude rewrite the cover letter anyway?" : kind.question;
   const kept = resumeFirst ? "The new letter is kept if the letter passes the assay, and the draft stays blocked for its resume. "
     + "A failed try here doesn't count against the daily run's tries." : "The new version only replaces this one if it passes the assay.";
-  const question = `${lead}${spendLead(kind.spend)}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. ${kept} ${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
+  const question = `${lead}${spendLead(kind.spend)}${said}${editsLost(job)}\n\nIt takes a few minutes and uses your Claude plan. ${kept} ${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);

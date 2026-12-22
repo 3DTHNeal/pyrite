@@ -1,3 +1,5 @@
 ### Fixed
 
 - **Pipeline** cards are no longer cut off on the right in a window under about 1,400 pixels wide: a long mark, such as **Pays well above similar roles**, wraps.
+- **Being tailored** says of a blocked draft you edited by hand that the daily run leaves it to you, rather than counting the run's tries. **Edit the draft** comes first there and **Refresh resume**, which would throw your edit away, last and with a question that says so. **Tailor this one first**, which did nothing for such a draft, is gone from it.
+- A draft the assay blocked is listed once on **Being tailored**, has **Edit the draft** in place of the path to its file, and quotes the fact a blocked number most likely contradicts, as its panel does.
