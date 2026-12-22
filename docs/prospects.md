@@ -98,7 +98,7 @@ Changes apply the next time the dashboard refreshes, and need no `rescore`.
 
 ## Flags
 
-A flag marks something a posting says that could decide it for you, on its card and under **Posting** in its panel, and takes points off its Score if you give it any. At 0 points it's a mark alone, and points below 0, such as -10, add to the Score. Point at the mark, or open the job, for the sentence of the posting it's from, which **Why it ranks here** and **Settings › Dealbreakers** quote too. Nothing is dropped for a flag alone, unless its points take the posting under `min_score`. To rule its jobs out instead, tick it under [Dealbreakers](#dealbreakers).
+A flag marks something a posting says that could decide it for you, on its card, under **Signals** on Prospects and under **Posting** in its panel, and takes points off its Score if you give it any. At 0 points it's a mark alone, and points below 0, such as -10, add to the Score. Point at the mark, or open the job, for the sentence of the posting it's from, which **Why it ranks here** and **Settings › Dealbreakers** quote too. Nothing is dropped for a flag alone, unless its points take the posting under `min_score`. To rule its jobs out instead, tick it under [Dealbreakers](#dealbreakers).
 
 Flags are rows of a label, a pattern and points under `[scoring]` in `search.toml`, or under **Advanced** in Roles you want. Pyrite keeps the wordings employers use most, tested both ways, under a name you write in place of the pattern:
 

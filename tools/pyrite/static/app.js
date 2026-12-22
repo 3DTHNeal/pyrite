@@ -1071,6 +1071,7 @@ const flagTone = (job, flag) => {
   const points = (job.flag_points || {})[flag] ?? 1;
   return points > 0 ? "warn" : points < 0 ? "good" : "info";
 };
+const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
 
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
@@ -1100,7 +1101,7 @@ function cardMeta(job) {
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
   if (job.location_kind === "remote") meta.push(h("span", {}, "Remote"));
-  (job.flags || []).forEach((flag) => meta.push(pill(flagTone(job, flag), flag, flagQuote(job, flag))));
+  meta.push(...flagPills(job));
   return [...meta, ...(sent ? [] : freshnessPills(job, false))];
 }
 
@@ -1334,7 +1335,7 @@ function renderRadar() {
       triage(j, action, false).finally(() => { button.disabled = false; });
     } }, label);
   // What hid it comes first, since that's what the filtered-out list is for.
-  const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), freshnessPills(j));
+  const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), flagPills(j), freshnessPills(j));
   // Ticks outlive a redraw, but only for postings still in the list on show.
   [...radarTicked].forEach((id) => { if (!ids.includes(id)) radarTicked.delete(id); });
   const tickAll = h("input", { type: "checkbox", "aria-label": "Tick every posting on show" });

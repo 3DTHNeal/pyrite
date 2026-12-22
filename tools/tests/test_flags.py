@@ -321,9 +321,13 @@ class Shown(Base):
         self.assertEqual(found["by_rule"]["flags"], 1)
         self.assertEqual(found["jobs"][0]["labels"], [f"Flagged: {CLEARANCE}, “{self.SAID}”"])
 
-    def test_the_page_shows_it_in_the_panel_and_reads_it_out(self):
+    def test_the_page_shows_it_on_cards_prospects_and_the_panel(self):
         app = (server.STATIC / "app.js").read_text(encoding="utf-8")
-        self.assertGreaterEqual(app.count("flag_quotes"), 2)
+        for start, end in (("function cardMeta(", "\n}\n"), ("function renderRadar(", "\n}\n")):
+            part = app[app.index(start):]
+            self.assertIn("flagPills(", part[:part.index(end)], start)
+        panel = app[app.index("// What the posting says, and what Pyrite made of it."):]
+        self.assertIn("flagQuote(job, flag)", panel[:panel.index("activity:")])
 
 
 class Doctor(Base):

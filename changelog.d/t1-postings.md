@@ -2,7 +2,8 @@
 
 - Two flags for people who need a work visa: **No visa sponsorship** marks a posting that says it won't sponsor one, in the many ways employers word it, and **Says it sponsors** marks one that says it does. Both cost no points until you give them some, and either can be a dealbreaker. Pyrite only marks what a posting says: it never answers a work-authorization question for you. A workspace you already have can paste them in: Flags in the guide to finding and ranking postings has the lines.
 - A flag's points can be below 0, which adds them to the Score, and a flag at 0 or below isn't coloured as a warning.
-- A flag quotes the sentence of the posting it's from: on the card's mark, under Posting and Why it ranks here in the job's panel, and in the Dealbreakers preview.
+- Prospects shows each posting's flags under Signals.
+- A flag quotes the sentence of the posting it's from: on its mark, under Posting and Why it ranks here in the job's panel, and in the Dealbreakers preview.
 
 ### Fixed
 
