@@ -5249,7 +5249,7 @@ def _distinct_quotes(quotes: list[str]) -> list[str]:
 # by 40%", "a 40% drop in overshoot", "40% fewer failures", "test time down 40%". Those words are held to the source
 # lines that give the number. Where the line doesn't plainly say, its whole sentence is, so a true restatement is let be.
 # What says that a thing changed. "Down" and "up" say so only right before the number.
-CHANGED = re.compile(
+MEASURE_CHANGED = re.compile(
     r"cut(?:s|ting)?|reduc(?:e|es|ed|ing)|improv(?:e|es|ed|ing)|increas(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|boost(?:s|ed|ing)?|"
     r"rais(?:e|es|ed|ing)|lower(?:s|ed|ing)|gr(?:ew|ow|ows|own|owing)|shr[aiu]nk(?:s|ing)?|slash(?:es|ed|ing)?|"
     r"trim(?:s|med|ming)?|lift(?:s|ed|ing)?|sped|speed(?:s|ing)|accelerat(?:e|es|ed|ing)|drop(?:s|ped|ping)?|"
@@ -5259,7 +5259,7 @@ CHANGED = re.compile(
     r"tighten(?:s|ed|ing)?|went|g(?:o|oes|oing)|c(?:ame|ome|omes|oming)|got|down|up", re.I)
 CHANGE_NOUN = re.compile(r"(?:reduction|drop|decrease|increase|improvement|gain|cut|saving|boost|decline|fall|rise|jump|lift|"
                          r"growth|speed-?up|uplift|change)s?", re.I)
-COMPARED = re.compile(r"(?:few|fast|quick|high|low|small|short|cheap|slow|smooth|long|great|larg|light|clean|strong|tight|"
+MEASURE_COMPARED = re.compile(r"(?:few|fast|quick|high|low|small|short|cheap|slow|smooth|long|great|larg|light|clean|strong|tight|"
                       r"earli|soon|quiet|cool|steadi)i?er|less|more|better|worse", re.I)
 # Words that name nothing measured, beside COUNT_STOP and the words above: "time" alone, how much, and who.
 UNMEASURED = COUNT_STOP | frozenset({
@@ -5299,7 +5299,7 @@ def _measure_stems(words: Iterable[str], source: bool = False) -> frozenset[str]
             low, stem = piece.lower(), _stem(piece)
             if (len(piece) < 3 and not (len(piece) == 2 and piece.isupper()) or low in UNMEASURED or stem in UNMEASURED
                     or low.endswith("ly") and low not in NOT_ADVERBS
-                    or CHANGED.fullmatch(low) or CHANGE_NOUN.fullmatch(low) or COMPARED.fullmatch(low)):
+                    or MEASURE_CHANGED.fullmatch(low) or CHANGE_NOUN.fullmatch(low) or MEASURE_COMPARED.fullmatch(low)):
                 continue
             found.add(re.sub(r"(?:ing|ed|er|e)$", "", stem) if len(stem) > 5 else stem)
     return frozenset(found)
@@ -5339,7 +5339,7 @@ def _measured(sentence: str, start: int, end: int) -> tuple[frozenset[str], str,
     for at, word in enumerate(after[:4]):
         if word.group(0).lower() in MEASURE_ENDS or word.group(0).lower() == "of":
             break
-        if at == 0 and COMPARED.fullmatch(word.group(0)):
+        if at == 0 and MEASURE_COMPARED.fullmatch(word.group(0)):
             # "40% fewer failures", "40% faster builds". With nothing after it, "made builds 40% faster" says it before.
             found = named(up_to(after[1:]), False)
             if found[0]:
@@ -5352,7 +5352,7 @@ def _measured(sentence: str, start: int, end: int) -> tuple[frozenset[str], str,
                 return named(up_to(after[2:]), False)
             return nothing  # "A 40% improvement" on what the sentence says.
     before = list(_MEASURE_WORD.finditer(behind))
-    verbs = [at for at, m in enumerate(before) if CHANGED.fullmatch(m.group(0)) and (
+    verbs = [at for at, m in enumerate(before) if MEASURE_CHANGED.fullmatch(m.group(0)) and (
         m.group(0).lower() not in ("up", "down") or all(w.group(0).lower() in UNMEASURED for w in before[at + 1:]))]
     if verbs:
         found = named(behind[before[verbs[-1]].end():], True)
@@ -5658,9 +5658,10 @@ def _honours(sources: str) -> tuple[tuple[tuple[str, str, frozenset[str], str], 
 def award_warnings(body: str, sources: str, label: str) -> list[str]:
     """A warning for each sentence that claims a win (won, winner, award, prize, first place), or names the honour with
     any verb or none ("Took Best Paper at ICRA", #603), over an event the sources give only as a finalist, a nomination,
-    a shortlisting, a runner-up or an honorable mention, quoting the source line (#583). The event is the same where the sentence shares at least two of the words that name it in the source, or
-    its one word, and no source clause that claims a win shares as many. A sentence that says the lesser honour itself,
-    or denies the win, isn't warned about. It never blocks."""
+    a shortlisting, a runner-up or an honorable mention, quoting the source line (#583). The event is the same where the
+    sentence shares at least two of the words that name it in the source, or its one word, and no source clause that
+    claims a win shares as many. A sentence that says the lesser honour itself, a placing below first, or denies the
+    win, isn't warned about. It never blocks."""
     lesser, wins = _honours(sources)
     if not lesser:
         return []
@@ -5719,7 +5720,7 @@ def wording_warnings(body: str, kind: str, label: str) -> list[str]:
 # #588: a brief names what you don't have on purpose, under its heading for gaps and wherever it has you say so.
 GAPS_HEADING = re.compile(r"\W*(?:\d+\W+)?(?:(?:the|your|known|honest|main|likely|other)\s+){0,2}gaps?\b", re.I)
 # What claims a thing even under that heading: "I have used Simulink", "you've built models in it".
-HELD_ANYWAY = re.compile(r"\b(?:I|you)(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:used|built|ran|led|wrote|written|shipped|made|know|knew|"
+CLAIMED_IN_GAPS = re.compile(r"\b(?:I|you)(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:used|built|ran|led|wrote|written|shipped|made|know|knew|"
                          r"worked|designed|deployed|developed|delivered|maintained|owned|tuned|set\s+up)\b", re.I)
 # And what denies one right after it: "Simulink, which you haven't used".
 NOT_USED = re.compile(r"\W*(?:(?:which|that)\s+)?I(?:\s+have\s+not|\s+haven['’]t|\s+have\s+never|['’]ve\s+(?:not|never)|\s+never)\s+"
@@ -5750,7 +5751,7 @@ def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> st
                           or _disclaimed(before, after, disclaimers)) and not _affirmed(
                     before + match.group(0) + after, len(before), len(before) + len(match.group(0)), disclaimers)
                 listed = match.end() if denied else -1
-                if denied or level and not HELD_ANYWAY.search(before + match.group(0) + after):
+                if denied or level and not CLAIMED_IN_GAPS.search(before + match.group(0) + after):
                     kept += [sentence[at:match.start()], "it"]
                     at = match.end()
             sentences.append("".join([*kept, sentence[at:]]))
