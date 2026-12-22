@@ -315,7 +315,7 @@ class Saving(unittest.TestCase):
         self.assertIs(server.PROFILE_WRITES["/api/settings/dealbreakers/preview"], server._preview_dealbreakers)
         page = server._save_dealbreakers(self.body(contract=True))
         self.assertTrue(page["dealbreakers"]["values"]["contract"])
-        self.assertIn({"label": "Dealbreakers", "where": "Settings", "tab": "settings/dealbreakers"}, server._places())
+        self.assertIn(("Dealbreakers", "Settings", "settings/dealbreakers"), [(place["label"], place["where"], place["tab"]) for place in server._places()])
 
 
 if __name__ == "__main__":

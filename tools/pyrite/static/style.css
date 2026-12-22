@@ -591,7 +591,9 @@ textarea { width: 100%; resize: vertical; }
 .down { color: var(--bad); }
 /* Work search: this week's tiles, the rule and its lookup, the form for logging an activity, and a panel for each week. */
 .worksearch-tab .panel, .worksearch-tab .info-tiles { margin-bottom: 12px; }
-.worksearch-tab .settings-intro p { max-width: 70ch; margin: 0 0 12px; }
+.worksearch-tab .settings-intro { align-items: center; margin-bottom: 12px; }
+.worksearch-tab .settings-intro p { max-width: 70ch; margin: 0; }
+#work-rule-line { margin: 0; }
 .worksearch-tab .panel > p { margin: 0 0 8px; max-width: 80ch; }
 .work-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; margin-top: 10px; }
 .work-field { display: flex; flex-direction: column; gap: 3px; font-size: 13px; min-width: 0; }

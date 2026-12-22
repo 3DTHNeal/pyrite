@@ -374,11 +374,12 @@ class InTheBrowser(Folder, Base):
             page.keyboard.press("Control+k")
             empty = page.eval_on_selector_all("#palette-list li", "(all) => all.map((li) => [li.querySelector('.palette-kind')?.textContent || '', li.textContent])")
             page.fill("#palette-input", "zzzz")
-            return empty, page.inner_text("#palette-list")
+            return empty, page.inner_text("#palette-list"), page.get_attribute("#palette-input", "placeholder")
 
-        empty, none = self.browse(look)
-        self.assertEqual({kind for kind, _said in empty[:-1]}, {"View", "Action"})
-        self.assertEqual(empty[-1], ["", "Type to find a job, a setting or a page of the guide."])
+        empty, none, hint = self.browse(look)
+        self.assertEqual({kind for kind, _said in empty}, {"View", "Action"})
+        # In the box, where it's seen: the list is longer than what shows of it.
+        self.assertEqual(hint, "A job, a setting or a page of the guide")
         self.assertIn("Nothing goes by “zzzz”", none)
 
 

@@ -5395,8 +5395,7 @@ function renderPalette() {
     onclick: () => paletteGo(index) },
   h("span", { class: `palette-kind kind-${entry.kind.toLowerCase()}` }, entry.kind),
   h("span", { class: "palette-label" }, entry.label),
-  entry.where ? h("span", { class: "palette-where" }, entry.where) : null)).concat(query.trim() ? []
-    : h("li", { class: "palette-none" }, "Type to find a job, a setting or a page of the guide."))
+  entry.where ? h("span", { class: "palette-where" }, entry.where) : null))
     : h("li", { class: "palette-none" }, `Nothing goes by “${query.trim()}”.`));
   markPalette();
 }
