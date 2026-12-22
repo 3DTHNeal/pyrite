@@ -102,6 +102,7 @@ def queue(conn, cfg: dict[str, Any], limit: int | None = None, stretch: bool = F
     # What your dealbreakers keep from this run: prospects it won't judge, and drafts it won't write.
     held += [job_id for job_id, why in left.items() if why == "dealbreaker"]
     return {"last": last, "failing": failing, "stuck": stuck, "held": held, "to_triage": triage,
+            "why_held": {job["id"]: job["dealbreakers"] for job in (*prospects, *waiting) if job["id"] in set(held)},
             "edited": sorted(edited), "to_tailor": line[:limit or run_cfg["tailor_per_day"]]}
 
 

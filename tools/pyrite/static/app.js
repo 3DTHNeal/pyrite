@@ -598,11 +598,38 @@ function refillFold(box, ...parts) {
   if (now && focused) now.querySelector("summary").focus({ preventScroll: true });
 }
 
+// A report's words, with each job your dealbreakers held back a press from its panel (#606).
+function reportWords(text) {
+  const held = state.briefing.held;
+  let at = held ? text.indexOf(held.line) : -1;
+  if (at < 0) return [text];
+  const parts = [];
+  let done = 0;
+  for (const { id, name } of held.jobs) {
+    at = text.indexOf(name, at);
+    if (at < 0) break;
+    parts.push(text.slice(done, at), state.jobs.some((job) => job.id === id)
+      ? h("button", { class: "linkish", type: "button", "data-held": id, onclick: () => openJob(id, held.jobs.map((job) => job.id)) }, name) : name);
+    at += name.length;
+    done = at;
+  }
+  return [...parts, text.slice(done)];
+}
+
+// Draw the report, keeping focus on a job it links.
+function renderBriefing() {
+  const had = document.activeElement;
+  const id = $("briefing").contains(had) ? had.dataset.held : null;
+  drawBriefing();
+  const now = id && $("briefing").querySelector(`[data-held="${id}"]`);
+  if (now) now.focus({ preventScroll: true });
+}
+
 // The report names jobs as they stood when it was written. Once you've applied or passed since, fold it away and say so.
 // The field report, which names jobs as they stood when the run ended. Once a job it names has moved on, or To do's
 // Send first is another draft, it folds away under what's changed and the draft to send first now (#547), so the
 // report and the list below never disagree without saying so.
-function renderBriefing() {
+function drawBriefing() {
   const b = state.briefing;
   if (!b) return fill($("briefing"));
   const since = b.since || {};
@@ -619,13 +646,13 @@ function renderBriefing() {
     return refillFold($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`),
       h("div", { class: "callout bad failed-report" }, h("strong", {}, b.failed.line), h("p", {}, b.failed.next),
         b.failed.detail ? h("details", {}, h("summary", {}, `What the run did${parts.length || pick ? `. Out of date: ${why}.${pick}` : ""}`),
-          h("p", {}, b.failed.detail)) : null));
+          h("p", {}, reportWords(b.failed.detail))) : null));
   }
   // What a run lost to Claude's failures is marked above the rest of its report, out of date or not (#622).
   const lost = b.lost ? h("div", { class: "callout bad failed-report lost-report" }, h("strong", {}, b.lost.line), h("p", {}, b.lost.next)) : null;
-  const body = b.lost ? b.lost.detail : b.body;
+  const body = reportWords(b.lost ? b.lost.detail : b.body);
   // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
-  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), ...(lost ? [lost] : [" "]), body);
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), ...(lost ? [lost] : [" "]), ...body);
   return fill($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, body)));

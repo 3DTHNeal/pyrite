@@ -814,7 +814,7 @@ REPORT_NOW = {"ready": "ready to send", "needs_fix": "blocked by the assay", "sh
 
 def _report_part(briefing: dict[str, Any], part: str) -> dict[str, Any] | None:
     """A report in its parts, as daily.save_briefing kept them: "failed" for a failed run's (#600), "lost" for one that
-    lost some of its work to Claude (#622), or None for any other."""
+    lost some of its work to Claude (#622), "held" for what your dealbreakers held back (#606), or None for any other."""
     try:
         named = json.loads(briefing.get("named") or "null")
     except ValueError:
@@ -1066,7 +1066,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     if briefing:
-        for part in ("failed", "lost"):
+        for part in ("failed", "lost", "held"):
             if found := _report_part(briefing, part):
                 briefing[part] = found
         _report_moved(conn, briefing, jobs, orders)
