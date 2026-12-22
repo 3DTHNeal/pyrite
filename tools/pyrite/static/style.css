@@ -497,9 +497,9 @@ textarea { width: 100%; resize: vertical; }
   main { padding: 14px 16px 48px; }
   .order { grid-template-columns: 76px minmax(0, 1fr); }
   /* An item's button, such as Run Claude now, goes under its words, which then have the width to be read. */
-  .order-list li { flex-wrap: wrap; }
-  .order-list li > .order { flex-basis: 100%; }
-  .order-list li > .dismiss { margin: 0 0 6px 98px; }
+  .order-list li, .group-head { flex-wrap: wrap; }
+  .order-list li > .order, .group-head > .order { flex-basis: 100%; }
+  .order-list li > .dismiss, .group-head > .dismiss { margin: 0 0 6px 98px; }
   .group-toggle { grid-template-columns: 76px minmax(0, 1fr) 14px; }
   .group-items { padding-left: 24px; }
   #radar-search, #archive-search { width: 100%; }
@@ -955,6 +955,7 @@ textarea { width: 100%; resize: vertical; }
 .draft-edit { width: 100%; font: 12.5px/1.5 var(--mono); }
 .draft-lines > li { margin-bottom: 6px; }
 .rewrite-row { flex-wrap: wrap; }
+.rewrite-row + .row { margin-top: 6px; }
 .rewrite-ask { flex: 1 1 100%; min-width: 0; }
 .answer-text { white-space: pre-wrap; }
 
