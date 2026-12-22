@@ -3568,8 +3568,15 @@ function appliedQuestion(job) {
     : `${notes}Record that you applied to ${job.company} today${notes ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
+// I applied, with the draft the page showed: the files its pass covered, and those the question named as changed since.
+// If the draft isn't that one any more, the server refuses rather than keep another as what was sent (#645).
+function appliedAction(job, note) {
+  const checked = job.check_result && job.check_result.checked;
+  return { action: "status", status: "applied", note, ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
+}
+
 function confirmApplied(job, note) {
-  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, { action: "status", status: "applied", note });
+  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, appliedAction(job, note));
 }
 
 // ---- Triage: pass or tailor, then on to the next ----

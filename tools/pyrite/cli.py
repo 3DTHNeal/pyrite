@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, checks, claude_code, demo, discover, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
+from . import __version__, checks, claude_code, demo, discover, drafthold, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
 from .offers import ACCEPTED, taken_now
 from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
@@ -226,10 +226,13 @@ def cmd_finish(args, conn):
     folder = get_job(conn, args.id)["app_folder"]
     if not folder:
         sys.exit("No application folder. Run `pyrite folder <id>` first.")
-    writing = refresh.run_writing(conn, args.id, "Finish it") or refresh.rewriting(conn, args.id)
-    if writing:
-        sys.exit(writing)  # A verdict now would be of text that's about to change (#616).
-    report = pipeline.finish_job(conn, load_config(), args.id, say_building=True)
+    cfg = load_config()
+    try:  # A verdict now would be of text that's about to change (#616).
+        with drafthold.holding(conn, args.id, drafthold.CHECK,
+                               lambda: refresh.run_writing(conn, args.id, "Finish it") or refresh.rewriting(conn, args.id)):
+            report = pipeline.finish_job(conn, cfg, args.id, say_building=True)
+    except drafthold.Held as err:
+        sys.exit(str(err))
     if _as_json(args):
         _print_json(report)
     else:
@@ -989,14 +992,21 @@ def cmd_sent(args, conn):
         sys.exit(f"No folder {source}.")
     kept = store.freeze_sent(conn, args.id, source)
     conn.commit()
+    store.sent_recorded(job)
     print(f"{len(kept)} files on record in {job['app_folder']}/{store.SENT_FOLDER}/: {', '.join(sorted(kept)) or 'none'}")
 
 
 @_with_db
 def cmd_status(args, conn):
+    from . import refresh
+
     cfg = load_config()
+    if args.status == "applied":
+        # Nothing can start on these drafts between the look below and the copy kept as sent (#645).
+        drafthold.free(conn, lambda: None)
     # Every job is checked before any moves, so a typo in one number leaves them all as they were.
     before = {}
+    uncovered = {}  # What a ready draft's pass doesn't cover, said with what was kept.
     for job_id in args.id:
         job = before[job_id] = get_job(conn, job_id)
         if args.status == "passed" and job["applied_at"] and job["status"] != "passed":
@@ -1008,6 +1018,12 @@ def cmd_status(args, conn):
             # was sent. The dashboard has no button for them either: its Reopen puts a sent job back to applied.
             sys.exit(f"Job {job_id} was sent on {_local_day(job['applied_at'])}, so it can't go back to {args.status}. "
                      f"`pyrite status {job_id} applied` reopens it as sent. {SECOND_APPLICATION}")
+        if args.status == "applied" and not job["applied_at"]:
+            held = refresh.unsettled(conn, job, "Mark it applied")
+            if held:
+                sys.exit(f"Job {job_id}: {held}")
+            if job["app_folder"]:
+                uncovered[job_id] = checks.not_covered(ROOT / job["app_folder"], cfg, job["check_result"])
     if args.status == ACCEPTED:
         # One offer taken at a time, as Accept this offer has it, so the one you took stays on the Offer page.
         taking = [job_id for job_id in dict.fromkeys(args.id) if before[job_id]["status"] != ACCEPTED]
@@ -1021,17 +1037,24 @@ def cmd_status(args, conn):
     there = {job_id for job_id, job in before.items() if job["status"] == args.status}
     for job_id in dict.fromkeys(args.id):
         if job_id not in there:
-            set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"])
+            try:
+                set_status(conn, job_id, args.status, args.note, cfg["run"]["follow_up_days"])
+            except ValueError as err:
+                sys.exit(f"Job {job_id}: {err}")
     conn.commit()
+    if args.status == "applied":
+        for job in before.values():
+            store.sent_recorded(job)
     for job_id in dict.fromkeys(args.id):
         job = before[job_id]
         unsaved = " The note went with no move, so it wasn't saved." if args.note else ""
         print(f"{job_id} {words.plain(job['company'])} - {words.plain(job['title'])}: already {words.status_name(args.status).lower()}. "
-              f"Nothing was changed.{unsaved}" if job_id in there else _status_said(conn, args.status, job))
+              f"Nothing was changed.{unsaved}" if job_id in there else _status_said(conn, args.status, job, uncovered.get(job_id, "")))
 
 
-def _status_said(conn, status: str, job) -> str:
-    """What `pyrite status` says it did to one job, given the job as it was before."""
+def _status_said(conn, status: str, job, uncovered: str = "") -> str:
+    """What `pyrite status` says it did to one job, given the job as it was before and, for one marked applied, why the
+    assay's pass doesn't cover the documents it kept, if it doesn't."""
     after = get_job(conn, job["id"])
     said = f"{job['id']} {words.plain(job['company'])} - {words.plain(job['title'])}: {STATUS_SAID.get(status, status)}."
     if status == "applied" and not job["applied_at"]:
@@ -1040,6 +1063,8 @@ def _status_said(conn, status: str, job) -> str:
         said += (f" Kept a read-only copy of {words.plural(len(kept), 'document')} in {store.SENT_FOLDER}/." if kept
                  else " It has no application folder, so Pyrite has no copy of what was sent." if not after["app_folder"]
                  else " Its folder had no documents to keep a copy of, so Pyrite has no copy of what was sent.")
+        if kept and uncovered:
+            said += f" {uncovered}"
     if status == "applied" and after["next_action"] == "Follow up" and after["next_action_date"]:
         said += f" Follow up on {after['next_action_date']}."
     return said

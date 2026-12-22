@@ -66,7 +66,7 @@ class ARefreshCameFirst(Hold):
                 ok, said = self.run_task(kind)
                 self.assertTrue(ok, said)
                 self.assertEqual(self.calls, 0)
-                self.assertIn("Left to the rewrite you started: ", said)
+                self.assertIn("Left alone while you rewrite or check it: ", said)
                 self.assertNotIn("Nothing was waiting", said)
                 self.assertNotIn("Blocked by the assay", said)
                 self.assertEqual(self.now(), ("needs_fix", self.blocked))

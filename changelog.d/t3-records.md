@@ -1,0 +1,7 @@
+### Fixed
+
+- **I applied** keeps exactly the draft you saw pass as what you sent. While Claude is rewriting the draft, a run is writing it or a check is building it, it says so and records nothing. Before, `sent/` could end up with a line nothing had checked, or a new resume beside the old documents.
+- **I applied** also stops when the draft changed after the page showed it to you, and names the file. `pyrite status <id> applied` says when the last pass doesn't cover what it kept.
+- A job you've recorded as sent never goes back to **Blocked** or **Ready** when a check that was still going ends.
+- If Pyrite stops half way through keeping a sent copy, the next **I applied** keeps the draft as it is then, rather than the copy from before. A document that can't be copied, such as one open in Word, is named.
+- **Put back** and `pyrite restore` wait while a draft is being rewritten or checked, and say which. Before, a run could take the same draft and the rewrite was thrown away.

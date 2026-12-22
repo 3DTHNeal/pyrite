@@ -195,8 +195,11 @@ def _run_going(conn) -> str | None:
 
 def run_writing(conn, job_id: int, then: str) -> str | None:
     """Why nothing else may write or judge this draft: a run has it now, even one that's ready, whose warnings it's
-    clearing (#616). `then` is what to do once it's done: "Rewrite it"."""
-    if drafthold.holder(conn, job_id) != drafthold.RUN:
+    clearing (#616), or a check is building it (#645). `then` is what to do once it's done: "Rewrite it"."""
+    by = drafthold.holder(conn, job_id)
+    if by == drafthold.CHECK:
+        return f"This draft is being checked now. {then} once that's done."
+    if by != drafthold.RUN:
         return None
     return f"The {_run_going(conn) or 'daily run'} is writing this draft now. {then} once that run is done."
 
@@ -219,6 +222,34 @@ def rewriting(conn, job_id: int) -> str | None:
     """Why a run leaves this draft alone: a rewrite you started has it, or has claimed it and is about to (#616)."""
     going = (states(conn).get(job_id) or {}).get("state") == "running" or drafthold.holder(conn, job_id) == drafthold.REWRITE
     return REWRITING if going else None
+
+
+def going(conn) -> str | None:
+    """What is writing or checking a draft now, naming the draft, or None: putting an older database back would take
+    the hold off it, and what it writes would be thrown away (#652)."""
+    for job_id, run in states(conn).items():
+        if run["state"] == "running":
+            return f"{KINDS[run['which']].label} is rewriting {_draft(conn, job_id)}"
+    for by, says in ((drafthold.REWRITE, "A rewrite is writing {}"), (drafthold.RUN, "A run is writing {}"),
+                     (drafthold.CHECK, "{} is being checked")):
+        for job_id, note in drafthold.notes(conn, by).items():
+            if note["going"]:
+                said = says.format(_draft(conn, job_id))
+                return said[0].upper() + said[1:]
+    return None
+
+
+def _draft(conn, job_id: int) -> str:
+    row = conn.execute("SELECT company FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return f"the {row['company']} draft" if row else "a draft"
+
+
+def unsettled(conn, job, then: str = "Press I applied") -> str | None:
+    """Why this draft can't be kept as what was sent now: something is writing or building it, so what's in the folder
+    isn't what passed (#645). One already sent has its record, so nothing holds it."""
+    if job["applied_at"]:
+        return None
+    return f"Claude is rewriting this draft. {then} once it's done." if rewriting(conn, job["id"]) else run_writing(conn, job["id"], then)
 
 
 def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
@@ -426,6 +457,8 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
         missing = None
         # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
         report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
+        if get_job(conn, job_id)["applied_at"]:
+            raise RefreshFailed(MOVED_ON)  # Recorded as sent while it was built, so there's nothing left to rewrite.
         if report["ok"]:
             _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left)
             return summary

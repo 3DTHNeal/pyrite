@@ -477,8 +477,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
 
 
 def left_to_rewrites(names: list[str]) -> str:
-    """What a run says of the drafts it left alone since a rewrite you started had them (#616)."""
-    return f"Left to the rewrite{'' if len(names) == 1 else 's'} you started: {', '.join(names)}."
+    """What a run says of the drafts it left alone since a rewrite or a check you started had them (#616)."""
+    return f"Left alone while you rewrite or check {'it' if len(names) == 1 else 'them'}: {', '.join(names)}."
 
 
 def headline(judged: int, ready: int, blocked: int, not_written: int, why: str = "", rewriting: int = 0) -> str:

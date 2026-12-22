@@ -822,6 +822,31 @@ def _remove_folder(folder: Path) -> None:
     folder.rmdir()
 
 
+# Beside sent/ from before a copy takes its place until the database has it: the fingerprints of the files that copy
+# took from the folder. A `sent/` still matching it, on a job with none on record, is a copy nothing recorded, as when
+# Pyrite was stopped in between, and not one made by hand (#645).
+UNRECORDED = f".{SENT_FOLDER}-unrecorded.json"
+
+
+def _unrecorded(folder: Path) -> set[str]:
+    """The files in sent/ that a copy nothing recorded put there. None once any of them has been changed by hand."""
+    import hashlib
+
+    try:
+        took = json.loads((folder / UNRECORDED).read_text(encoding="utf-8"))
+        same = all(hashlib.sha256((folder / SENT_FOLDER / name).read_bytes()).hexdigest() == digest for name, digest in took.items())
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
+    return set(took) if same else set()
+
+
+def sent_recorded(job) -> None:
+    """Call once the commit that recorded a sent copy is made: `sent/` is the record from here on, whatever the database
+    says later, as when an older one is put back."""
+    if job["app_folder"] and not IS_EXAMPLE:
+        (ROOT / job["app_folder"] / UNRECORDED).unlink(missing_ok=True)
+
+
 def freeze_sent(conn, job_id: int, source: Path | None = None) -> dict[str, str]:
     """Keep a copy of what was sent, and record its fingerprints so later changes to the folder show.
 
@@ -832,8 +857,9 @@ def freeze_sent(conn, job_id: int, source: Path | None = None) -> dict[str, str]
 
     The copy is made in a folder of its own and put in place only once every file is in it, so a copy that
     fails part-way, as one does when Word holds a lock on a document, leaves no `sent/` to pass for the record.
-    A `sent/` with no fingerprints on record is such a leftover, or a copy made by hand: its files are kept as they
-    are, and the documents it lacks are added.
+    A `sent/` with no fingerprints on record is a copy made by hand: its files are kept as they are, and the documents
+    it lacks are added. One this made and nothing recorded, since it was stopped before the commit, was never the
+    record, so it's replaced by the folder as it is now (#645). The caller calls `sent_recorded` once it has committed.
     """
     import hashlib
     import shutil
@@ -863,20 +889,26 @@ def freeze_sent(conn, job_id: int, source: Path | None = None) -> dict[str, str]
         else:
             os.replace(aside, sent)
     staging.mkdir()
-    fingerprints = {}
+    fingerprints: dict[str, str] = {}
+    leftover = _unrecorded(folder)
+    took = {}
     try:
         for path in wanted:
             earlier = sent / path.name
             copy = staging / path.name
             # A copy made before is what was sent, even if the folder's file has changed since.
-            shutil.copyfile(earlier if earlier.is_file() else path, copy)
+            by_hand = earlier.is_file() and path.name not in leftover
+            shutil.copyfile(earlier if by_hand else path, copy)
             fingerprints[path.name] = hashlib.sha256(copy.read_bytes()).hexdigest()
+            if not by_hand:
+                took[path.name] = fingerprints[path.name]
         for earlier in sent_copies(folder):
-            if earlier.name not in fingerprints:
+            if earlier.name not in fingerprints and earlier.name not in leftover:
                 shutil.copyfile(earlier, staging / earlier.name)  # Not one of the documents, but not this code's to delete.
     except BaseException:
         _remove_folder(staging)
         raise
+    (folder / UNRECORDED).write_text(json.dumps(took), encoding="utf-8")
     if sent.exists():
         os.replace(sent, aside)
     os.replace(staging, sent)
@@ -1044,7 +1076,12 @@ def set_status(conn, job_id: int, status: str, note: str = "", follow_up_days: i
     log_event(conn, job_id, status, note)
     if status == "applied" and not job["applied_at"]:
         # From here on the documents are the record of what was sent, so keep a copy and freeze the draft.
-        freeze_sent(conn, job_id)
+        try:
+            freeze_sent(conn, job_id)
+        except OSError as err:
+            name = Path(err.filename).name if isinstance(err.filename, str) else "A document"
+            raise ValueError(f"{name} couldn't be copied, so nothing was recorded. Close it if it's open in another "
+                             f"program, then try again. ({err.strerror or err})") from err
 
 
 def log_outreach(conn, job_id: int, on: str = "", to: str = "", note: str = "", follow_up_days: int = 7) -> None:

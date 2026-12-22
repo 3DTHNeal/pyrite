@@ -1367,6 +1367,7 @@ class Gate(ClaudeRun):
         aside.mkdir()
         (aside / "resume.md").write_text("As sent.", encoding="utf-8")
         kept = store.freeze_sent(self.conn, self.job)
+        store.sent_recorded(store.get_job(self.conn, self.job))  # As every caller does once it has committed.
         self.assertEqual((sent / "resume.md").read_text(encoding="utf-8"), "As sent.")
         self.assertEqual(kept["resume.md"], hashlib.sha256(b"As sent.").hexdigest())
         self.assertFalse(writable(sent / "resume.md"))

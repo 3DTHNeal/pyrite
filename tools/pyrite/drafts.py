@@ -10,7 +10,7 @@ import hashlib
 import re
 from typing import Any
 
-from . import checks, confirmed, handedit, nearfact, refresh, tasks
+from . import checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -342,12 +342,15 @@ def hashes(found: dict[str, str | None]) -> dict[str, str]:
     return {kind: hashlib.sha256(text.encode("utf-8")).hexdigest() for kind, text in found.items() if text is not None}
 
 
+SENT = "Only a draft you haven't sent can be edited. Once sent, its documents are the record of what went out."
+
+
 def refusal(conn, job) -> str | None:
     """Why this draft can't be edited now, if there's a reason."""
     if IS_EXAMPLE:
         return "The demo doesn't change drafts. In your own workspace, this saves your edit and checks it again."
     if job["applied_at"] or job["status"] not in EDITABLE:
-        return "Only a draft you haven't sent can be edited. Once sent, its documents are the record of what went out."
+        return SENT
     if not job["app_folder"] or not (ROOT / job["app_folder"] / FILES["resume"]).exists():
         return "There's no draft to edit yet. Use Tailor this one first."
     if refresh.rewriting(conn, job["id"]):
@@ -451,14 +454,18 @@ def confirmed_in(job, cfg: dict[str, Any]) -> list[str]:
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
     """Write your edit and check the draft again, as `pyrite finish` does. The edit stays on file whatever the verdict,
     since it's your own: a blocked one shows as blocked, with what to fix. The file from before is kept beside it."""
-    # Claimed as a refresh is, so a rewrite started from another tab waits until the edit is on disk and then sees it.
-    conn.commit()
+    # Held until it's judged, so a rewrite started from another tab waits and then sees the edit, and I applied never
+    # keeps it before its documents are built (#645).
+    with drafthold.holding(conn, job_id, drafthold.CHECK, lambda: refusal(conn, get_job(conn, job_id))):
+        return _save(conn, cfg, job_id, body)
+
+
+def _save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
     conn.execute("BEGIN IMMEDIATE")
     try:
         job = get_job(conn, job_id)
-        problem = refusal(conn, job)
-        if problem:
-            raise ValueError(problem)
+        if job["applied_at"]:
+            raise ValueError(SENT)  # Recorded as sent without a draft, which no hold keeps back.
         given = _given(job, body)
         if not given:
             raise ValueError("Nothing to save: send the resume, the cover letter or both.")

@@ -64,6 +64,6 @@ Each takes an optional line of your own, typed beside the buttons, such as "lead
 
 A sent job's documents are the record of what went out, so none of these touch them.
 
-Only one thing writes a draft at a time. None of them starts on a blocked draft while the daily run or **Tailor these now** is going, since that run may be writing the same draft, nor on a ready one while a run is still clearing its warnings, and neither does an edit or **Check again**: each says so, and works again once the run is done. The other way round, a run leaves alone any draft one of these is rewriting when its turn comes, and its report names it: "Left to the rewrite you started: Acme (Staff Firmware Engineer)."
+Only one thing writes a draft at a time. None of them starts on a blocked draft while the daily run or **Tailor these now** is going, since that run may be writing the same draft, nor on a ready one while a run is still clearing its warnings, and neither does an edit or **Check again**: each says so, and works again once the run is done. **I applied** waits too, so what's kept as sent is never a draft half done. The other way round, a run leaves alone any draft one of these is rewriting or checking when its turn comes, and its report names it: "Left alone while you rewrite or check it: Acme (Staff Firmware Engineer)."
 
 If you change `resume.md` or `cover-letter.md` in a text editor while one of these is going, your version stays and the rewrite is dropped.

@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -478,15 +479,14 @@ def collect_files(folder: Path) -> list[str]:
 def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = False, count_try: bool = True) -> dict[str, Any]:
     """Check a job's draft with the full assay and build it if it passes, recording the verdict. With `count_try` False,
     a draft already blocked that still fails stays blocked without its failure counting as one of the daily run's tries,
-    as when you confirm one of its lines as honest: that's no attempt at the draft."""
+    as when you confirm one of its lines as honest: that's no attempt at the draft. The caller holds the draft
+    (drafthold), so nothing else writes it or keeps it as sent while it's built (#645)."""
     job = get_job(conn, job_id)
     folder = store.ROOT / job["app_folder"]
 
     if job["applied_at"]:
         # Sent documents are a record. Rebuilding them would replace what the company has with something else.
-        return {"ok": False, "warnings": [], "overlap": None, "errors": [
-            f"Applied on {store.local_day(job['applied_at']).isoformat()}, so this job's documents are frozen and won't be rebuilt. "
-            "A new application is a new job with its own folder."]}
+        return _frozen(job)
 
     # Check the text first: nothing confidential should be built into a .docx, even briefly.
     # A document left under an older name doesn't stop the build that replaces it.
@@ -524,14 +524,32 @@ def finish_job(conn, cfg: dict[str, Any], job_id: int, say_building: bool = Fals
             # Page counts only exist once the PDFs do.
             report = checks.check_application(folder, cfg, job["company"], job["title"], job["description"],
                                               job["source_key"], job["source_id"])
-    _keep_verdict(conn, job_id, job["status"], folder, report, count_try)
+    if not _keep_verdict(conn, job_id, folder, report, count_try):
+        return _frozen(get_job(conn, job_id))
     return report
 
 
-def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str, Any], count_try: bool = True) -> None:
-    """Record a check's verdict on a job that was at `status`, with when it was made, and move the job to match: a pass
-    makes a draft ready, and a draft that was ready and no longer passes isn't. A blocked draft that fails again logs
-    one more failed try (store.fix_attempts), unless `count_try` is False."""
+def _frozen(job) -> dict[str, Any]:
+    return {"ok": False, "warnings": [], "overlap": None, "errors": [
+        f"Applied on {store.local_day(job['applied_at']).isoformat()}, so this job's documents are frozen and won't be rebuilt. "
+        "A new application is a new job with its own folder."]}
+
+
+def _keep_verdict(conn, job_id: int, folder: Path, report: dict[str, Any], count_try: bool = True,
+                  still: Callable[[Any], bool] = lambda job: True) -> bool:
+    """Record a check's verdict, with when it was made, and move the job to match: a pass makes a draft ready, and a
+    draft that was ready and no longer passes isn't. A blocked draft that fails again logs one more failed try
+    (store.fix_attempts), unless `count_try` is False.
+
+    The job is read again first, since a build takes most of a minute with Word: one recorded as sent meanwhile isn't
+    moved and keeps the verdict it was sent with (#645), and nor is one `still` says no to. Returns whether it was kept."""
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if not job or job["applied_at"] or not still(job):
+        conn.rollback()
+        return False
+    status = job["status"]
     # A pass carries the hashes of what it read, under "checked" and "checked_sources", so a later change shows, and
     # every verdict when it was made.
     report["checked_at"] = store.now()
@@ -550,6 +568,7 @@ def _keep_verdict(conn, job_id: int, status: str, folder: Path, report: dict[str
         # Ready means the draft on disk passes. One that was ready and no longer passes isn't.
         set_status(conn, job_id, "needs_fix", "; ".join(report["errors"])[:store.FINDINGS_KEPT])
     conn.commit()
+    return True
 
 
 def added_only(before: bytes | None, after: bytes | None) -> bool:
@@ -603,12 +622,13 @@ def recheck_after_facts(conn, cfg: dict[str, Any], before: bytes | None) -> dict
             continue
         report = checks.check_application(folder, cfg, row["company"], row["title"], row["description"],
                                           row["source_key"], row["source_id"])
-        # Only if the job is as it was read: one sent or checked again meanwhile has a verdict of its own.
-        now = conn.execute("SELECT status, check_result FROM jobs WHERE id = ?", (row["id"],)).fetchone()
-        if not now or (now["status"], now["check_result"]) != (row["status"], row["check_result"]):
+
+        # Only if the job is as it was read: one sent, checked again or taken by a run meanwhile has a verdict of its own.
+        def as_read(now, row=row) -> bool:
+            return not drafthold.holder(conn, row["id"]) and (now["status"], now["check_result"]) == (row["status"], row["check_result"])
+        if not _keep_verdict(conn, row["id"], folder, report, still=as_read):
             continue
         found["checked"] += 1
         if not report["ok"]:
             found["dropped"].append(row["id"])
-        _keep_verdict(conn, row["id"], row["status"], folder, report)
     return found
