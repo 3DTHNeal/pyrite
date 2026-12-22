@@ -5723,46 +5723,193 @@ def wording_warnings(body: str, kind: str, label: str) -> list[str]:
     return warnings
 
 
-# #588: a brief names what you don't have on purpose, under its heading for gaps and wherever it has you say so.
-GAPS_HEADING = re.compile(r"\W*(?:\d+\W+)?(?:(?:the|your|known|honest|main|likely|other)\s+){0,2}gaps?\b", re.I)
-# What claims a thing even under that heading: "I have used Simulink", "you've built models in it".
-CLAIMED_IN_GAPS = re.compile(r"\b(?:I|you)(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:used|built|ran|led|wrote|written|shipped|made|know|knew|"
-                         r"worked|designed|deployed|developed|delivered|maintained|owned|tuned|set\s+up)\b", re.I)
-# And what denies one right after it: "Simulink, which you haven't used".
-NOT_USED = re.compile(r"\W*(?:(?:which|that)\s+)?I(?:\s+have\s+not|\s+haven['’]t|\s+have\s+never|['’]ve\s+(?:not|never)|\s+never)\s+"
-                      r"(?:yet\s+)?(?:used|worked\s+with|touched|tried|done|had|held|known|shipped|deployed|learned|learnt)\b", re.I)
-# Between the names of a list that one denial covers: "I haven't used Kubernetes, Nomad or Simulink".
-LIST_JOIN = re.compile(r"\s*(?:[,/&]\s*)?(?:(?:or|nor|and)\s+)?", re.I)
+# #588: a brief names what you don't have on purpose, under its heading for gaps and wherever it has you say so. Only
+# plain ways of naming a thing as not held are let by; whatever else is said of it is warned about, as a claim (#615).
+GAPS_HEADING = re.compile(r"\W*(?:\d+\W+)?(?:(?:the|your|known|honest|main|likely|other)\s+){0,2}gaps?\b"
+                          r"(?!.*\b(?:clos\w+|cover\w*|fill\w*|bridg\w+)\b)", re.I)
+# A short line standing alone with no full stop, which some briefs head a section with: "**Questions to expect**". Its
+# bold is gone by the time it's read here.
+TITLE_LINE = re.compile(r"(?!\s*(?:[-+•#]|\*\s|\d+[.)]\s))[^\n]{1,80}(?<![.!?;,])\s*$")
+# One of a brief's terms, set aside while the words around it are read, and a list of them.
+_TERM = "\x00"
+TERM_LIST = re.compile(rf"{_TERM}(?:\s*(?:[,/&]\s*(?:(?:or|nor|and)\s+)?|\b(?:or|nor|and)\s+){_TERM})*")
+# A list ends its clause, or goes on to where or for what: "Nomad and Kubernetes in production". Anything else after it
+# is said of its last name, "You haven't used Nomad, and Kubernetes is your strength", and no denial before it covers that.
+LIST_ENDS = re.compile(r"\W*(?:$|[.,;:!?)]|\b(?:(?:for|in|on|at|with|before|either|yet|so|but|which)\b|"
+                       r"(?:experience|work|tools?|clusters?|models?)\s*(?:$|[.,;:!?)])))", re.I)
+_USED = (r"(?:used?|using|touch(?:ed)?|tried|try|had|have|held|hold|known|know|knew|done|do|ran|run|built|build|wrote|written|write|"
+         r"shipped|ship|deployed|deploy|learned|learnt|led|made|managed|owned|worked|work|set\s+up|supported|maintained|designed)")
+_NEVER = r"(?:\b(?:not|never)\b|n['’]t\b|\byet\s+to\b)"
+_HOW = r"(?:\s+(?:yet|ever|really|actually|personally|formally|directly|professionally))*"
+# What may stand between a negative and a term it denies: "haven't used Simulink", "don't claim Simulink". "Don't
+# undersell Simulink" and "never stopped using Simulink" deny nothing.
+NEGATIVE_WORD = re.compile(rf"{_NEVER}|\b(?:no|without)\b", re.I)
+AFTER_NEGATIVE = re.compile(rf"{_HOW}\s*(?:{_USED}\b|(?:claim|say|imply|mention|name|list|show|include|suggest|any|an?|the|to|with|in|on|for)\b)"
+                            r"(?!.*\benough\b)", re.I)
+# What denies a term after it: "Simulink, which you haven't used", read with "you" as "I".
+NOT_USED = re.compile(rf"\bI(?:\s+have|\s+had|\s+do|\s+did|['’]ve)?\s*{_NEVER}{_HOW}\s+{_USED}\b", re.I)
+# What says a denial is only of late, or takes it back: "haven't used it since Lakeshore", "... but have shipped it".
+USED_BEFORE = re.compile(
+    r"\b(?:lately|recently|since\s+(?!(?:it|the|they|this|that|you|I)\b)\w+|any\s*more|much|often|in\s+(?:a\s+while|years|months)|"
+    r"for\s+(?:a\s+while|years|months)|this\s+year)\b|"
+    r"\bbut\s+(?:I\s+|you\s+)?(?:have|did|do|can)\b(?!\s+(?:not|never|no)\b)(?:\s+\w+){0,2}?(?:\s+(?:it|one|them|this)\b|\s*(?:[.,;]|$))", re.I)
+# What the brief tells you not to say: "don't say you've used Simulink".
+NOT_TO_SAY = re.compile(rf"\b(?:do\s+not|don['’]t|never|can['’]t|cannot)\s+(?:claim|say|imply|suggest)\b"
+                        rf"(?:(?!{_NEVER}|\b(?:no|only|just|enough)\b)[^.;,:]){{0,40}}$", re.I)
+OUTAGE = re.compile(r"\s+(?:outages?|downtime|loss(?:es)?|regressions?|failures?|incidents?)\b", re.I)
+# Under a heading for gaps, what may stand before a term that only names it, and after it: "If they ask about Simulink",
+# "the posting asks for Simulink", "Simulink experience", "Simulink in production".
+NAMES_BEFORE_IT = re.compile(
+    r"\W*(?:\d+\W+)?(?:(?:gaps?|missing|not\s+held|on|about|for|re|(?:if|when|where)\s+(?:they|asked|you['’]re\s+asked)\b[^.;,]{0,20}\b(?:about|for|on)|"
+    r"(?:(?:the|this)\s+(?:posting|role|job|team|ad)|they|it)\s+(?:(?:also|may|might|will|could)\s+)*(?:asks?|wants?|needs?|requires?|lists?|mentions?|names?|"
+    r"expects?|prefers?|uses?|runs?|calls?)\b(?:\s+(?:for|on|about|someone|you|to|know|have|with|in|of|a|an|the|some|strong|deep|solid|hands-on|"
+    r"experience|knowledge|production))*)\W*)?(?:(?:direct|hands-on|formal|embedded|production|professional)\s+)?", re.I)
+NAMES_AFTER_IT = re.compile(
+    r"(?:\s+(?:experience|exposure|depth|knowledge|skills?|work|certification|clusters?|models?|administration|operations|"
+    r"(?P<other>(?!(?:is|are|was|were|has|had|for|in|at|on)\b)[a-z][a-z-]*)))?"
+    r"(?:\s+(?:for|in|at|on)\s+(?!(?:my|your|our|years|months|decades)\b)[a-z][a-z-]*(?:\s+(?!(?:since|for|is|was|ran|are)\b)[a-z][a-z-]*){0,2})?"
+    r"(?:\s*\((?:a\s+)?(?:required|preferred|plus|optional|listed|nice\s+to\s+have|must[ -]have|gap)\))?"
+    r"(?:\s+(?:is|are)\s+(?:also\s+)?(?:listed|required|named|preferred|wanted|asked\s+for|a\s+(?:plus|must))(?:\s+(?:as|in)\s+(?:a|the)\s+\w+)?)?"
+    r"\s*(?P<end>$|[.,:;!?(–—-])")
+# What says a thing isn't held, in the line that names it.
+GAP_SAID = re.compile(
+    rf"(?:\bnot|n['’]t)\s+(?:in|on|part\s+of)\s+(?:(?:the|your|my)\s+)?(?:record|fact\s+bank|resume|facts)\b|\b(?:neither|silent|absent|unfamiliar|instead|closest|nearest|lack(?:s|ing)?|missing|plainly|"
+    rf"none(?=\s*(?:$|[.,;:!)]|(?:on|in|to|yet|of\s+it)\b))|nothing\s+(?:in|on|like)|not\s+(?:something|anything)|learning\s+it|"
+    rf"honest(?:ly)?)\b|\bno\s+(?:\w+\s+)?(?:experience|exposure|background|record|work|evidence|mention|history)\b|"
+    rf"{_NEVER}{_HOW}\s+(?:{_USED}|say|show|mention|cover|include|name|list|claim)\b|\bin\s+(?:its|their)\s+place\b|"
+    rf"\b(?:you|I)(?:['’]d|\s+would)\s+(?:\w+\s+){{0,2}}?learn\b|\b(?:need|have|want|willing|happy|plan)\s+to\s+learn\b|\bnew\s+to\s+(?:you|me)\b|"
+    rf"\b(?:is|are|remains?|be)\s+(?:(?:a|an|the|one|your|my)\s+)?(?:\w+\s+){{0,2}}?gaps?\b|^\W*(?:(?:a|an|the|one)\s+)?(?:\w+\s+)?gap\b", re.I)
+# What says in the same line that it's held after all: "you ran it", "your clusters cover this", "no gap here".
+NO_GAP_AFTER_ALL = re.compile(
+    rf"(?<!if )(?<!whether )\b(?:you|I)(?:['’](?:ve|re)|\s+(?:have|had|are|did|do|can))?\s+(?:(?!not\b|never\b)\w+ly\s+)?(?!(?:have|had|did|do)\b){_USED}\s+"
+    rf"(?:(?:with|on)\s+)?(?:it|this|them|those|both|the\s+clusters)\b|"
+    rf"\b(?:cover|offset|fill|clos|meet|answer)(?:s|e|es|ed)?\s+(?:it|this|that|the\s+gap)\b|"
+    rf"\b(?:no|not|n['’]t)\s+(?:(?:really|a|an|any|the)\s+){{0,2}}(?:gap|problem|issue|concern|trouble)\b|"
+    rf"\b(?:it|this|that)(?:['’]s|\s+is)\s+(?:a\s+|one\s+of\s+)?(?:your|my|strength)\b|\b(?:expert|proficient|fluent|certified|strengths?|years\s+of)\b", re.I)
+# A term named as not held in so many words, before it or after it.
+GAP_BEFORE = re.compile(
+    r"\b(?:nothing|none|no\s+(?:experience|record|mention|evidence|exposure|background|sign))\b[^.;:,]{0,40}\b(?:on|about|with|of|for)\s+$|"
+    r"\b(?:need|have|want|willing|happy|plan)\s+to\s+learn\s+$|"
+    r"['’]d\s+(?:\w+\s+){0,2}?learn\s+$|\b(?:closest|nearest|similar)\s+(?:(?:thing|experience|match|work)\s+)?to\s+$|"
+    r"\b(?:instead\s+of|rather\s+than|in\s+place\s+of)\s+$|\b(?:whether|if)\s+you(?:['’]ve|\s+have)?\s+(?:ever\s+)?"
+    rf"{_USED}\s+(?:with\s+)?$", re.I)
+GAP_AFTER = re.compile(
+    r"\s+(?:(?:experience|work|clusters?|models?)\s+)?(?:(?:is|are)\s+not|isn['’]t|aren['’]t)\s+(?:in|on|part\s+of|something|anything)\b|"
+    r"\s+(?:(?:experience|work)\s+)?(?:is|are|remains?|would\s+be)\s+(?:(?:a|an|the|one|your|my)\s+)?(?:\w+\s+){0,2}?(?:gaps?|missing|new\s+to\s+(?:you|me))\b",
+    re.I)
 _YOU = re.compile(r"\byou\b", re.I)
+GAP_ROWS = 6  # How many rows under a term's own line are read for what they say of it.
+
+
+def _denied_term(before: str, after: str, disclaimers: list[str]) -> bool:
+    """Whether a brief's sentence denies the term between `before` and `after`. It's read as the denial of an unsupported
+    claim is, and then only where the negative is of holding it (#615)."""
+    if NOT_TO_SAY.search(before):
+        return True
+    before, after = _YOU.sub("I", before), _YOU.sub("I", after)  # "You haven't used it" denies as "I haven't" does.
+    right_after = re.match(rf"\W*(?:(?:which|that)\s+)?{NOT_USED.pattern}", after, re.I)
+    if not (right_after or _disclaimed(before, after, disclaimers)) or USED_BEFORE.search(after) or OUTAGE.match(after):
+        return False
+    if _affirmed(f"{before}it{after}", len(before), len(before) + 2, disclaimers):
+        return False
+    if _disclaimed(before, "", disclaimers):
+        clause = claims.CLAUSE_BREAK.split(before)[-1]
+        negatives = list(NEGATIVE_WORD.finditer(clause))
+        # A word the workspace adds to its own list of denials is taken at that, and so are "no" and "without".
+        return (not negatives or negatives[-1].group(0).lower() in ("no", "without")
+                or bool(AFTER_NEGATIVE.match(clause, negatives[-1].end())))
+    return bool(NOT_USED.search(after) or LACK_AFTER.match(after)) and not NEGATIVE.search(before)
+
+
+def _named_as_gap(before: str, after: str, rest: str) -> bool:
+    """Whether a line under a brief's heading for gaps only names the term between `before` and `after` as one: alone, as
+    what the posting asks for, or with words that say it isn't held. `rest` is what the line, and any line under it, goes on
+    to say after its sentence."""
+    if any(said.search(part) for said in (NO_GAP_AFTER_ALL, USED_BEFORE) for part in (after, rest)):
+        return False
+    if GAP_BEFORE.search(before) or GAP_AFTER.match(after):
+        return True
+    named = NAMES_AFTER_IT.match(after)
+    if not named or not NAMES_BEFORE_IT.fullmatch(before):
+        return False
+    said = f"{after[named.start('end'):]} {rest}"
+    return not (WORD.search(said) or named.group("other")) or bool(GAP_SAID.search(said))
 
 
 def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> str:
-    """A brief's rows as text, with each of `terms` taken out where the brief names it only as something not held: under a
-    heading for gaps, or in a sentence that denies it, read as the denial of an unsupported claim is (#588)."""
+    """A brief's rows as text, with each of `terms` taken out where the brief names it only as something not held: in a
+    sentence that denies it, wherever that stands, or under a heading for gaps, in a line that names it as one (#588)."""
     out = []
     level = 0  # The level of the heading for gaps this row is under, or 0.
-    for row in rows:
+    plain = [_clean_markup(row) for row in rows]
+    for i, row in enumerate(rows):
         heading = re.match(r"(#{1,6})\s+(.*)", row)
         if heading and (not level or len(heading.group(1)) <= level):
             level = len(heading.group(1)) if GAPS_HEADING.match(heading.group(2)) else 0
-        sentences = []
-        for sentence in claims.SENTENCE.split(_clean_markup(row)):
-            kept, at, listed = [], 0, -1
-            for match in WORD.finditer(sentence):
-                if match.group(0) not in terms:
-                    continue
-                # A brief speaks to you, so "you haven't used it" denies as "I haven't used it" does.
-                before, after = (_YOU.sub("I", part) for part in claims.either_side(sentence, match))
-                denied = (listed >= 0 and bool(LIST_JOIN.fullmatch(sentence, listed, match.start())) or bool(NOT_USED.match(after))
-                          or _disclaimed(before, after, disclaimers)) and not _affirmed(
-                    before + match.group(0) + after, len(before), len(before) + len(match.group(0)), disclaimers)
-                listed = match.end() if denied else -1
-                if denied or level and not CLAIMED_IN_GAPS.search(before + match.group(0) + after):
-                    kept += [sentence[at:match.start()], "it"]
-                    at = match.end()
-            sentences.append("".join([*kept, sentence[at:]]))
+        if _lone_title(rows, i) and not any(match.group(0) in terms for match in WORD.finditer(row)):
+            level = (level or 6) if GAPS_HEADING.match(row) else 0
+        sentences = claims.SENTENCE.split(plain[i])
+        for j, sentence in enumerate(sentences):
+            found = [match for match in WORD.finditer(sentence) if match.group(0) in terms]
+            if not found:
+                continue
+            under = ""
+            if level:
+                said = (*sentences[j + 1:j + 1 + GAP_ROWS], *_rows_under(rows, plain, i))
+                under = " ".join(part[:claims.DENIAL_WINDOW] for part in said)
+            sentences[j] = _without_gaps(sentence, found, disclaimers, under if level else None)
         out.append("\n".join(sentences))
     return "\n".join(out)
+
+
+def _lone_title(rows: list[str], i: int) -> bool:
+    """Whether a brief's row is a short line standing alone, as a section's title written without "#" does."""
+    return (bool(rows[i].strip() and TITLE_LINE.match(rows[i])) and (i == 0 or not rows[i - 1].strip())
+            and (i + 1 == len(rows) or not rows[i + 1].strip()))
+
+
+def _rows_under(rows: list[str], plain: list[str], i: int) -> list[str]:
+    """What's written under a line that names a term: rows further in than it, or, under a heading or a line in bold, the
+    rows up to the next one. Up to GAP_ROWS of them."""
+    title = rows[i].startswith("#") or _lone_title(rows, i)
+    depth = len(rows[i]) - len(rows[i].lstrip())
+    under: list[str] = []
+    for k in range(i + 1, min(len(rows), i + 1 + 2 * GAP_ROWS)):
+        row = rows[k]
+        if not row.strip():
+            continue
+        if len(under) == GAP_ROWS or row.startswith("#") or _lone_title(rows, k) or not title and len(row) - len(row.lstrip()) <= depth:
+            break
+        under.append(plain[k])
+    return under
+
+
+def _without_gaps(sentence: str, found: list[re.Match[str]], disclaimers: list[str], under: str | None) -> str:
+    """A brief's sentence with "it" for each of the terms `found` in it that it names only as something not held. `under` is
+    what its line goes on to say, when it stands under a heading for gaps."""
+    sentence = sentence.replace(_TERM, " ")
+    pieces, spots, at = [], [], 0
+    for match in found:
+        pieces += [sentence[at:match.start()], _TERM]
+        spots.append(match.group(0))
+        at = match.end()
+    masked = "".join([*pieces, sentence[at:]])
+    taken: list[bool] = []
+    for group in TERM_LIST.finditer(masked):
+        size = group.group(0).count(_TERM)
+        before = masked[max(0, group.start() - claims.DENIAL_WINDOW):group.start()].replace(_TERM, "it")
+        after = masked[group.end():group.end() + claims.DENIAL_WINDOW].replace(_TERM, "it")
+        denied = _denied_term(before, after, disclaimers)
+        gap = denied or under is not None and _named_as_gap(before, after, under)
+        listed = size > 1 and denied and not LIST_ENDS.match(after)
+        taken += [gap] + [gap and not listed] * (size - 1)
+    names = iter(zip(spots, taken, strict=True))
+
+    def back(_match: re.Match[str]) -> str:
+        name, gone = next(names)
+        return "it" if gone else name
+
+    return re.sub(_TERM, back, masked)
 
 
 def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "") -> tuple[list[str], list[str]]:

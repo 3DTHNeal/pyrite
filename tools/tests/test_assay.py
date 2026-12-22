@@ -640,16 +640,129 @@ class BriefChecker(unittest.TestCase):
                     self.assertIn("Simulink", warnings[0])
                     self.assertNotIn("Kubernetes", warnings[0])
 
+    # What a brief says under its heading for gaps that has the candidate hold CUDA, and what only names it as a gap
+    # (#615). CUDA is read as a name at a sentence's start too, where a word such as Kubernetes isn't. Under any other heading, or none, a line in neither table is warned about if it isn't a denial.
+    CLAIMED_AMONG_GAPS = (
+        "- Your CUDA experience covers this.",
+        "- You're an expert in CUDA, so lead with it.",
+        "- CUDA: years in production at Northbridge.",
+        "- You are certified in CUDA.",
+        "- You've got deep CUDA experience to offset it.",
+        "- Offset it with your CUDA deployments.",
+        "- You managed CUDA clusters for the fleet.",
+        "- You have run CUDA in production.",
+        "- You introduced CUDA at Northbridge.",
+        "- CUDA ran your fleet.",
+        "- CUDA for years.",
+        "- CUDA expert.",
+        "- Certified CUDA administrator.",
+        "- Strong CUDA.",
+        "- Lead with CUDA.",
+        "- **CUDA.** You ran it at Northbridge.",
+        "- **CUDA:** you've used it daily, so say so plainly.",
+        "- **CUDA:** your clusters at Northbridge.",
+        "- **CUDA:** no gap here, since you ran the clusters.",
+        "- CUDA isn't a gap.",
+        "- Not a gap: CUDA.",
+        "- CUDA is no problem.",
+        "- They want CUDA, and you have it.",
+        "- They want CUDA. Lead with your clusters.",
+        "- The posting asks for CUDA, which you know well.",
+        "- **CUDA**\n  - You ran it at Northbridge for the whole fleet.",
+        "**CUDA**\n\nYou ran it at Northbridge.",
+        "- None.\n\n**Questions to expect**\n\n- CUDA.",
+        "- None.\n\n**Questions to expect:**\n\n- Walk through your CUDA clusters.",
+    )
+    NAMED_AMONG_GAPS = (
+        "- CUDA.",
+        "- **CUDA**",
+        "- CUDA in production.",
+        "- CUDA and OpenCL.",
+        "- Gap: CUDA.",
+        "- **CUDA.** The posting requires it, and the record has none. Say so plainly if asked.",
+        "- **CUDA.** *Record silent:* nothing in the fact bank says whether you've used CUDA.",
+        "- **CUDA for embedded targets.** The fact bank doesn't say. If you have, add it.",
+        "- **CUDA** (required): not in the record.",
+        "- **CUDA:** never used. Offer the CAN bring-up.",
+        "- **CUDA:** the nearest true experience is bringing up CAN on a new board.",
+        "- **CUDA.** Offer the CAN bring-up you did instead.",
+        "- **CUDA**\n  - You haven't used it. Say so.\n  - Offer the CAN bring-up.",
+        "- CUDA experience: none.",
+        "- CUDA and OpenCL: neither is in the record.",
+        "- CUDA isn't in your record.",
+        "- CUDA is the main gap: say so, then offer the CAN bring-up.",
+        "- CUDA would be new to you.",
+        "- No CUDA experience on record.",
+        "- Nothing in your record on CUDA.",
+        "- Your record has no CUDA.",
+        "- You lack CUDA.",
+        "- You'd need to learn CUDA.",
+        "- Don't claim CUDA.",
+        "- If they ask about CUDA, say you haven't used it.",
+        "- They ask for CUDA.",
+        "- They ask for CUDA; you haven't used it.",
+        "- The posting lists CUDA. You have no experience with it, so say you'd learn it.",
+        "- CUDA is listed as a plus. You've never used it.",
+    )
+    # A denial that isn't one, or isn't of CUDA, wherever it stands in the brief.
+    CLAIMED_BESIDE_A_DENIAL = (
+        "- You haven't used OpenCL, and CUDA is your strength.",
+        "- You haven't used OpenCL and CUDA is where you shine.",
+        "- I haven't used OpenCL, CUDA I ran for the whole fleet.",
+        "- You haven't used OpenCL, CUDA being your strength.",
+        "- Don't undersell your CUDA work.",
+        "- Don't forget CUDA.",
+        "- You have never stopped using CUDA.",
+        "- You have never had a CUDA outage.",
+        "- They want CUDA, which you haven't used lately but have shipped.",
+        "- You haven't used CUDA since Northbridge.",
+        "- You haven't used CUDA in years.",
+        "- There's nothing in CUDA you haven't done.",
+        "- You ran CUDA at Northbridge, and you haven't told them that.",
+        "- You know CUDA, so say so. You haven't used OpenCL.",
+    )
+    DENIED_ANYWHERE = (
+        "- I haven't used CUDA, OpenCL or Simulink.",
+        "- You haven't used OpenCL and CUDA.",
+        "- You haven't used OpenCL or CUDA in production.",
+        "- You haven't used CUDA, but you have brought up CAN.",
+        "- You have never touched CUDA, and that's fine to say.",
+        "- Don't say you've used CUDA.",
+        "- You don't have CUDA.",
+        "- CUDA: you have never used it.",
+        "- They want CUDA, and you haven't used it.",
+    )
+
+    def test_a_brief_that_claims_a_term_is_warned_about_wherever_it_stands(self):
+        """#615: #588's silence covered claims too: whatever stood under a heading for gaps, but for a few verbs, and
+        what a denial's "and" went on to. In doubt it warns, as it did before #588."""
+        gaps = "\n## Gaps and honest answers\n\n"
+        claimed = [gaps + line for line in self.CLAIMED_AMONG_GAPS + self.CLAIMED_BESIDE_A_DENIAL]
+        claimed += [f"\n{line}" for line in self.CLAIMED_BESIDE_A_DENIAL]
+        claimed.append("\n## Gaps you've closed\n\n- CUDA.")
+        quiet = [gaps + line for line in self.NAMED_AMONG_GAPS + self.DENIED_ANYWHERE]
+        quiet += [f"\n{line}" for line in self.DENIED_ANYWHERE]
+        for posting in ("", "We use MATLAB/Simulink, OpenCL and CUDA."):
+            for lines, warned in ((claimed, True), (quiet, False)):
+                for line in lines:
+                    with self.subTest(line, posting=posting):
+                        said = " ".join(self.check(f"{line}\n", posting)[1])
+                        self.assertEqual("CUDA" in said, warned, said)
+
     def test_reading_a_briefs_gaps_takes_linear_time(self):
         import time
-        times = []
-        for repeat in (300, 1200):
-            text = "\n" + "I have not used Simulink, but I ran Kubernetes. " * repeat + "\n"
-            self.check("\n- Simulink.\n")
-            started = time.perf_counter()
-            self.check(text)
-            times.append(time.perf_counter() - started)
-        self.assertLess(times[1], times[0] * 8 + 0.1)
+        self.check("\n- Simulink.\n")
+        for opening, piece in (("", "I have not used Simulink, but I ran Kubernetes. "), ("## Gaps\n\n- ", "CUDA: the record has none of it. "),
+                               ("## Gaps\n\n- You haven't used ", "CUDA, "), ("## Gaps\n\n", "- **CUDA**\n  - none of it\n"),
+                               ("## Gaps\n\n- They ask for ", "strong deep experience with ")):
+            times = []
+            for repeat in (300, 1200):
+                text = f"\n{opening}{piece * repeat}CUDA\n"
+                started = time.perf_counter()
+                self.check(text)
+                times.append(time.perf_counter() - started)
+            with self.subTest(piece, times=times):
+                self.assertLess(times[1], times[0] * 8 + 0.1)
 
 
 class Evasion(unittest.TestCase):
