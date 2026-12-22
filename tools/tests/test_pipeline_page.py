@@ -110,5 +110,95 @@ class HandEditedDraft(Pipeline):
         self.assertNotIn("your edits", asked[0])
 
 
+class TailoringStates(Pipeline):
+    """Each job under Being tailored says what happens to it next, the column counts them, and Tailor these now's
+    tooltip and question count only what it would write (#575)."""
+
+    def setUp(self):
+        super().setUp()
+        for n in range(6):  # One more than a run writes, so the last waits for the run after.
+            self.add(source_id=f"good{n}", company=f"Line {n}", status="shortlisted", fit="good", score=90 - n)
+        self.add(source_id="stretch", company="Kestrel Controls", status="shortlisted", fit="stretch", score=80)
+        self.add(source_id="low", company="Fenwick Aerospace", status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 1)
+        self.edited = self.job("Halcyon Instruments", BLOCKED)
+        drafts.save(self.conn, CFG, self.edited, {"resume": RESUME.rstrip("\n") + f"\n{EDIT}\n"})
+        self.stuck = self.job("Pemberton Labs", BLOCKED)
+        for _ in range(CFG["run"].get("fix_attempts", store.DEFAULT_FIX_ATTEMPTS)):
+            store.log_event(self.conn, self.stuck, "needs_fix", "Failed the assay")
+        self.conn.commit()
+
+    def test_the_column_counts_its_cards_by_what_happens_next(self):
+        def look(page, dialogs):
+            self.at(page, "#pipeline", "#board .card")
+            column = page.locator(".column[data-column='0']")
+            cards = {card.locator(".co").inner_text(): card.locator(".next-up").inner_text() for card in column.locator(".card").all()}
+            others = page.locator(".column:not([data-column='0']) .next-up").count()
+            note = column.locator(".column-hint").inner_text()
+            # A limit that would stop the run before it writes any holds the line, and nothing else.
+            page.evaluate("() => { state.demo = false; state.spend.held = 'Over your limit.'; renderBoard(); }")
+            held = column.locator(".column-hint").inner_text()
+            page.evaluate("() => { state.spend.held = ''; state.run.tailor_per_day = 0; renderBoard(); }")
+            return cards, note, held, column.locator(".column-hint").inner_text(), others
+        cards, note, held, none_a_day, others = self.page(look)
+        self.assertEqual(cards, {**{f"Line {n}": "Next run" for n in range(5)}, "Line 5": "Later run", "Kestrel Controls": "Waits for your pick",
+                                 "Fenwick Aerospace": "Waits for your pick", "Halcyon Instruments": "Left to you",
+                                 "Pemberton Labs": "Stopped retrying"})
+        self.assertEqual(note, "Next run 5 · Later run 1 · Waits for your pick 2 · Left to you 1 · Stopped retrying 1")
+        self.assertEqual(held, "Held by your limit 6 · Waits for your pick 2 · Left to you 1 · Stopped retrying 1")
+        self.assertEqual(none_a_day, "In line 6 · Waits for your pick 2 · Left to you 1 · Stopped retrying 1")
+        self.assertEqual(others, 0)
+
+    def test_tailor_these_now_counts_only_what_it_would_write(self):
+        def look(page, dialogs):
+            page.evaluate("() => { state.demo = false; state.not_ready = {}; state.spend.held = ''; }")
+            self.at(page, "#pipeline", "#board .card")
+            page.evaluate("renderBoard()")
+            board = page.locator("#run-tailor").get_attribute("title")
+            self.at(page, "#pipeline/tailoring", ".tailoring-page")
+            page.evaluate("() => { state.demo = false; state.not_ready = {}; renderStage(true); }")
+            return board, page.locator(".stage-actions .btn.primary").get_attribute("title"), page.evaluate("runQuestion('tailor')")
+        board, stage, question = self.page(look)
+        said = "Have Claude write 7 drafts now, 1 of them a stretch fit you haven't picked"
+        self.assertTrue(board.startswith(f"{said}."), board)
+        self.assertTrue(stage.startswith(f"{said}."), stage)
+        self.assertTrue(question.startswith(f"{said}?"), question)
+        self.assertIn(": 7 drafts at up to", question)  # The estimate counts the same ones.
+
+    def test_the_count_leaves_out_a_draft_being_rewritten_and_says_which_are_a_stretch(self):
+        cases = [([], "0 drafts now"), ([{"queue_place": 1}], "1 draft now"),
+                 ([{"queue_skip": "stretch"}], "1 draft now, a stretch fit you haven't picked"),
+                 ([{"queue_skip": "stretch"}, {"queue_skip": "stretch"}], "2 drafts now, stretch fits you haven't picked"),
+                 ([{"queue_place": 1}, {"queue_skip": "stretch"}, {"queue_skip": "stretch"}], "3 drafts now, 2 of them stretch fits you haven't picked"),
+                 ([{"queue_place": 1}, {"queue_place": 2, "refresh": {"state": "running"}}, {"queue_skip": "edited"}, {"queue_skip": "stuck"},
+                   {"queue_skip": "score"}, {"queue_skip": "stretch", "applied_at": "2026-12-01"}], "1 draft now")]
+        found = self.page(lambda page, dialogs: page.evaluate(
+            "(cases) => cases.map((jobs) => { state.jobs = jobs; return tailorNowSaid(); })", [jobs for jobs, _said in cases]))
+        for (jobs, said), got in zip(cases, found, strict=True):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(got, said)
+
+    def test_the_estimate_leaves_out_a_draft_being_rewritten(self):
+        before = server.build_state(self.conn, CFG)["spend"]["runs"][tasks.TAILOR]["low"]
+        blocked = self.job("Quill Robotics", BLOCKED)
+        self.conn.execute("UPDATE jobs SET score = 80, fit = 'good' WHERE id = ?", (blocked,))
+        self.assertEqual(server.build_state(self.conn, CFG)["spend"]["runs"][tasks.TAILOR]["low"], before + 1)
+        with mock.patch.object(server.refresh, "states", return_value={blocked: {"state": "running"}}):
+            self.assertEqual(server.build_state(self.conn, CFG)["spend"]["runs"][tasks.TAILOR]["low"], before)
+
+    def test_the_stage_page_promises_only_the_line(self):
+        def look(page, dialogs):
+            self.at(page, "#pipeline/tailoring", ".tailoring-page")
+            sections = page.locator("#stage-page .stage-section h3").all_inner_texts()
+            pills = page.locator(".tailoring-fix .tailoring-meta .pill:first-child").all_inner_texts()
+            page.click(".tailoring-jump")
+            return page.locator(".stage-lede").inner_text(), sections, pills, page.evaluate("document.activeElement.dataset.job")
+        lede, sections, pills, jumped = self.page(look)
+        self.assertIn("for each job in line", lede)
+        self.assertIn("2 blocked drafts need you.", lede)
+        self.assertEqual([title.lower() for title in sections], ["in line", "failed the fact check", "waits for your pick"])
+        self.assertEqual(sorted(pills), ["Left to you", "Stopped retrying"])
+        self.assertIn(int(jumped), (self.edited, self.stuck))
+
+
 if __name__ == "__main__":
     unittest.main()
