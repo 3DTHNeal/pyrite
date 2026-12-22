@@ -1432,6 +1432,108 @@ class Generic495(Sealed495):
             self.assertIs(check.call_args.kwargs.get("ai"), called, key)
 
 
+class Scope507(Sealed495):
+    """A figure counted over several repositories or projects isn't the figure of the one it's written under: the writer is
+    told what it covers, and a resume that puts it there is warned about, never blocked (#507)."""
+
+    TOTAL = "Made 3 commits with an AI co-author."
+    ONE = "Made 1 commit co-authored with Claude."
+    PROMPTS = "Typed 5 prompts across 3 Claude Code sessions."
+
+    def setUp(self):
+        super().setUp()
+        bench = self.records / "bench"
+        bench.mkdir()
+        git(bench, "init", "-q")
+        git(bench, "config", "user.email", "alex@example.com")
+        (bench / "a.txt").write_text("a\n", encoding="utf-8")
+        git(bench, "add", ".")
+        git(bench, "commit", "-q", "-m", "Bench\n\nCo-Authored-By: Claude <noreply@anthropic.com>", when="2026-07-05T12:00:00+00:00")
+        empty = self.records / "empty"
+        empty.mkdir()
+        git(empty, "init", "-q")
+        git(empty, "config", "user.email", "alex@example.com")
+        self.gather(self.records / "rig", bench, empty)
+
+    def gather(self, *repos):
+        """The evidence and the review of these repositories, with the total over them all, one repository's own figure and
+        the prompts of two projects as its fact lines."""
+        self.settings = self.cfg(transcripts=[str(self.records / "projects")], repos=[str(repo) for repo in repos])
+        aiusage.gather(self.settings, self.conn)
+        figures = list(aiusage.FIGURE_LINE.finditer(self.evidence()))
+        total = [f["id"] for f in figures if f["label"] == "Commits with an AI co-author"][-1]
+        one = next(f["id"] for f in figures if f["label"] == "Commits co-authored with Claude")
+        self.count = next(f["value"] for f in figures if f["id"] == total).strip()
+        total_line = f"Made {self.count} with an AI co-author."
+        self.fake(review({"Fact lines": [f"{total_line} [#{total}]", f"{self.ONE} [#{one}]", f"{self.PROMPTS} [#f1][#f2]"]}))
+        self.run_review()
+        self.assertEqual(aiusage.fact_lines(self.settings), [total_line, self.ONE, self.PROMPTS])
+
+    def warned(self, resume, posting=AI_POSTING):
+        self.write(resume)
+        report = self.check(posting)
+        self.assertTrue(report["ok"], report["errors"])
+        return [warning for warning in report["warnings"] if "from your AI usage review" in warning]
+
+    def under(self, line, heading="", before="## Education"):
+        """The model resume with the line at the end of its last role, or of a section of its own."""
+        return support.RESUME.replace(before, f"{heading}- {line}\n\n{before}", 1)
+
+    def test_a_total_under_one_employer_or_project_is_warned_about(self):
+        for where, heading in (("Lakeshore Instruments", ""), ("Projects", "## Projects\n")):
+            for line in (self.TOTAL, f"**Drives:** made {self.TOTAL[5:]}"):
+                with self.subTest(where, line=line):
+                    found = self.warned(self.under(line, heading))
+                    self.assertEqual(len(found), 1, found)
+                    self.assertIn(where, found[0])
+                    self.assertIn("2 repositories", found[0])  # The third has no commits, so nothing is counted there.
+                    self.assertIn('"across 2 repositories"', found[0])
+        found = self.warned(self.under(self.PROMPTS))
+        self.assertIn('"across 2 projects"', found[0])
+
+    def test_a_total_that_says_what_it_covers_or_stands_apart_isnt(self):
+        for resume in (
+                self.under("Made 3 commits with an AI co-author across 2 repositories."),
+                self.under("Made 3 commits with an AI co-author across all my repositories."),
+                self.under("Typed 5 prompts across 3 Claude Code sessions in 2 projects."),
+                self.under(self.TOTAL, "## AI usage\n"), self.under(self.TOTAL, "## Skills\n"),
+                support.RESUME.replace("Software lead on 3 robot launches.\n", f"Software lead on 3 robot launches. {self.TOTAL}\n", 1),
+                self.under(self.ONE), support.RESUME):
+            with self.subTest(resume[-400:]):
+                self.assertEqual(self.warned(resume), [])
+
+    def test_with_one_repository_the_figure_is_that_ones(self):
+        self.gather(self.records / "rig")
+        self.assertEqual(self.warned(self.under(f"Made {self.count} with an AI co-author.")), [])
+
+    def test_the_scope_is_only_the_reviews_own(self):
+        # Its number backs nothing but the scope: not another count, and not where no line is stated.
+        line = "Made 385 commits co-authored with Claude."
+        items = [{"id": aiusage.line_id(aiusage.FACTS, line), "text": line, "scope": "23 repositories"}]
+        sources = support.SOURCES + "\n" + aiusage.source_text(items)
+        base, lines = aiusage.split_source(sources)
+        self.assertEqual((base.rstrip(), lines), (support.SOURCES.rstrip(), items))
+        cite = f" [#{aiusage.cite_id(items[0]['id'])}]"
+        for bank, cited in (("", ""), ("- Software lead on 3 robot launches {#launches}\n", cite)):
+            for text, ok in ((f"Made 385 commits co-authored with Claude across 23 repositories.{cited}", True),
+                             (f"{line}{cited}", True), (f"Shipped 23 robots.{cited}", False),
+                             (f"Made 385 commits co-authored with Claude for 23 customers.{cited}", False)):
+                with self.subTest(text):
+                    errors, _ = checks.check_text(text, "answer", self.settings, sources, facts=bank, confirmed=frozenset())
+                    self.assertEqual(not errors, ok, errors)
+
+    def test_the_writer_is_told_what_each_total_covers(self):
+        for text in (daily.tailor_prompt({"company": "Acme Robotics", "title": "Engineer", "description": AI_POSTING, "id": 1},
+                                         "applications/2026-12-another", self.settings),
+                     generic.prompt(generic.new_folder(generic.AI_LEAN), generic.leaning(generic.AI_LEAN), cfg=self.settings)):
+            self.assertIn(f"- {self.TOTAL} (a total across 2 repositories)\n", text)
+            self.assertIn(f"- {self.ONE}\n", text)
+            self.assertIn("never put it under one project or employer", text)
+
+    def test_a_run_that_polishes_is_asked_to_move_it(self):
+        self.write(self.under(self.TOTAL))
+        self.assertIn("across 2 repositories", " ".join(checks.polish_requests(self.check(AI_POSTING))))
+
 
 # ---------- #496: the example's review, sealed, for the demo ----------
 

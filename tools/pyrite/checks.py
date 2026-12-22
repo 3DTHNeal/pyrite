@@ -1618,6 +1618,8 @@ def check_text(
         note_terms(message, borrowed[:15], lambda row: _borrowed_terms(row, posting, vocab, allowed, novel))
     if review_ids:
         errors += review_only_errors(cited_text, label, sources, allowed, contact_line, set_aside_text)
+        if kind == "resume":
+            warnings += total_warnings(cited_text, sources, label)
     warnings += wording_warnings(body, kind, label)
     if kind == "answer":
         # An answer is pasted into the employer's form, so the roles it gives are held to the record as a letter's (#325).
@@ -1686,6 +1688,9 @@ def review_only_errors(text: str, label: str, sources: str, allowed: set[str], c
                 continue
             said = [by_id[name] for name in CITATION.findall(sentence) if name in by_id]
             said += [found["text"] for found in lines if states_line(sentence, found["text"])]
+            # What a total covers may be said with it, as "across 7 repositories", and its number backs nothing else (#507).
+            said += [f"across {found['scope']}" for found in lines if found["scope"] and found["text"] in said
+                     and re.search(rf"\bacross\s+{re.escape(found['scope'])}\b", plain, re.I)]
             stated = matchable(" ".join(said)).lower()
             used = [item for item in [*sorted(numbers), *sorted(terms)] if item.lower() not in stated]
             if used:
@@ -1695,6 +1700,40 @@ def review_only_errors(text: str, label: str, sources: str, allowed: set[str], c
                               "that gives it is stated, or cited as [#ai-...], since it measures your use of AI and "
                               "nothing else.")
     return errors
+
+
+# What says how much a total covers, in the sentence that gives it: "across 7 repositories", "in all my projects".
+SCOPE_SAID = re.compile(r"\b(?:across|over|in|from|spanning|among|through|between)\s+(?:(?:all|my|the|of|personal|public|other|named)\s+)*"
+                        r"(?:\d+|all|both|every|several|multiple|many|two|three|four|five|six|seven|eight|nine|ten)\b[^.;,]{0,30}?"
+                        r"\b(?:repos?|repositor(?:y|ies)|projects?)\b", re.I)
+PROJECTS_HEADING = re.compile(r"\b(?:projects?|open[ -]source)\b", re.I)
+READS_AS_ONES = "reads as the figure of that one alone"
+
+
+def total_warnings(text: str, sources: str, label: str) -> list[str]:
+    """A warning for each total of the AI usage review a resume states under one employer or project, where it reads as
+    that one's own figure, unless its sentence says what it covers (#507). Under one is anything below an employer's or a
+    role's heading, and any row of a section of projects. It never blocks."""
+    totals = [line for line in aiusage.split_source(sources)[1] if line["scope"]]
+    found: list[str] = []
+    under = ""
+    for row in text.splitlines() if totals else ():
+        heading = re.match(r"(#{2,4})\s+([^|]*)", row)
+        if heading:
+            name = heading.group(2).strip()
+            if heading.group(1) == "##":
+                under = name if PROJECTS_HEADING.search(name) else ""
+            elif heading.group(1) == "###" or not under:
+                under = name
+            continue
+        for sentence in _sentences(row) if under else ():
+            cited = CITATION.findall(sentence)
+            line = next((line for line in totals if aiusage.cite_id(line["id"]) in cited or states_line(sentence, line["text"])), None)
+            if line and not SCOPE_SAID.search(sentence):
+                quoted = re.sub(r"^\s*[-*+]\s+", "", without_citations(sentence)).strip()[:120]
+                found.append(f"{label} puts a total from your AI usage review under {under!r}, where it {READS_AS_ONES}: {quoted!r}. "
+                             f"It covers {line['scope']}. Move it to the summary, or add \"across {line['scope']}\".")
+    return list(dict.fromkeys(found))
 
 
 def _title_term_note(rows: list[str], terms: list[str]) -> str:
@@ -8674,7 +8713,7 @@ OVERLAP_MIN_TERMS = 5
 OVERLAP_TARGET = "60 to 80%"
 # Warnings a rewrite can clear. The rest, such as a file from an older drafter, are for you.
 POLISH_MARKERS = ("names terms not in your approved sources", "repeats terms from the posting", "uses an em dash",
-                  "reads as filler", "Cover letter runs")
+                  "reads as filler", "Cover letter runs", READS_AS_ONES)
 POLISH_ASK = ("The fact checker passed your draft, so it's ready to send, but it flagged these, which are worth fixing first. "
               "Fix them and change nothing else, adding no claim the fact bank doesn't support:")
 

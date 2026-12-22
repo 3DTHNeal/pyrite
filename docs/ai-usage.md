@@ -77,6 +77,8 @@ Then Tailoring (the daily run and **Tailor this one first**), **Refresh resume**
 
 Even where they're called for, the lines back only what they say. A number or term that only the review's lines give, such as the 168 of "Made 168 commits with an AI co-author", counts only in a sentence that states that line, or cites it, so it can't back "Cut build times by 168 minutes".
 
+A total counts every repository or project you named, so it isn't the figure of any one of them. Claude is told to keep a total out of any single project or employer, and the fact check warns when a resume puts one there: move it to the summary, or say what it covers, as "across 7 repositories". The number of repositories comes from the evidence, so it passes with the line and backs nothing else.
+
 If a draft states one of the lines where they aren't called for, as when you add it by hand, the fact check warns: the line then counts only as far as your fact bank supports it, and is blocked like any other claim the fact bank doesn't hold. The warning doesn't block anything by itself.
 
 A pass that used the lines vouches for the draft only while they're the same: hiding one, running the review again, or a review that's changed by hand or out of date shows the draft as changed since it was checked, as a change to your fact bank does. A pass that didn't use them isn't touched. Once your fact bank cites its facts by id, each line is cited as `[#ai-` and its id `]`, which the prompt gives.
