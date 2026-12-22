@@ -95,6 +95,24 @@ DONE = frozenset({"led", "built", "rebuilt", "wrote", "rewrote", "ran", "drove",
                   "shrank", "taught", "sold", "oversaw", "undertook"})
 CLAUSE_JOINS = frozenset({"and", "then", "while", "whilst", "where", "when", "by"})
 
+# What makes a line a claim whatever its words (#570): an amount or a percentage, a count of something ("3 robot
+# launches", "a 28-bed ward", "3-year research grant"), or a piece of work named with its article. Not a year, a length
+# of time or a date beside the title, nor a department such as "special projects".
+_TIME = r"(?:years?|yrs?|months?|mos?|weeks?|wks?|days?|hours?|hrs?)\b"
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b"
+CLAIMED = re.compile(
+    rf"[$€£]\s?\d|\d\s?%|(?<![\w.,-])(?!(?:19|20)\d\d\b)\d{{1,3}}(?:,\d{{3}})*(?:-(?!{_TIME})|\s+(?!{_TIME}|{_MONTH}|to\b|of\b|and\b))"
+    rf"(?P<counted>[a-z]{{3,}})|(?<![\w-])\d+-{_TIME}\s+[a-z]{{3,}}|"
+    r"(?<!\w)(?:a|an|the)\s+(?:[\w-]+\s+){0,3}(?:grant|project|program|programme|study|trial|launch|rollout|migration|prototype|"
+    r"campaign|budget)(?!\w)")
+
+
+def _claims(text: str) -> bool:
+    """Whether a line, its titles blanked, holds an amount, a count or a piece of work. A name right after "at" may start
+    with a number, as in "at 42 robotics"."""
+    return any(found.group("counted") not in NOT_CONTENT and not re.search(r"(?:\bat|@)\s*$", text[:found.start()][-6:], re.I)
+               for found in CLAIMED.finditer(text))
+
 
 def _says_done(part: str, named: bool, own: set[str]) -> bool:
     """Whether a part of a line beside its title is a clause that says what was done rather than an employer's name.
@@ -130,6 +148,8 @@ def title_only(line: str) -> bool:
         rest[start:start + len(phrase)] = " " * len(phrase)
         own |= {word.lower() for word in _WORD.findall(phrase)}
     blanked = "".join(rest)
+    if _claims(blanked):
+        return False
 
     def content(part: str) -> list[str]:
         return [word for word in _WORD.findall(part)

@@ -366,6 +366,36 @@ class TheCheck(unittest.TestCase):
             with self.subTest(line):
                 self.assertTrue(confirmed.title_only(line))
 
+    def test_a_title_with_an_amount_a_count_or_a_project_is_more_than_a_title(self):
+        # #570: "3-year research grant" was read as an employer's name, so a line blocked for its title was refused with a
+        # reason that describes another line.
+        for line in ("Principal investigator on a $450K, 3-year research grant.", "Principal Investigator, $450K grant",
+                     "- Principal investigator, a research grant", "Firmware lead, 3 robot launches", "Firmware lead | 28-bed test bench",
+                     "Firmware lead, 40% less overshoot", "Firmware lead (the conveyor project)", "Firmware lead: 12 field trials",
+                     "Firmware lead, €2M programme"):
+            with self.subTest(line):
+                self.assertFalse(confirmed.title_only(line))
+                self.assertIsNone(confirmed.refusal(line))
+        # A title with an employer, a place, a department or dates is still only a title.
+        for line in ("Principal Engineer, Brightwater Motion", "Principal Engineer, Brightwater Motion, 2019 – 2021",
+                     "Principal Engineer, 3 years", "Principal Engineer (interim, 9 months)", "Principal Engineer, 3+ years, remote",
+                     "Principal Engineer, 5 yrs northbridge", "Principal Engineer at 42 robotics", "Principal Engineer, 3m company",
+                     "Principal Engineer, northbridge robotics 2019", "Principal Engineer, 2019 northbridge robotics",
+                     "Principal Engineer, jan 2019 to mar 2021", "Principal Engineer, 12 mar 2019 to 4 apr 2021",
+                     "Principal Engineer, special projects", "Principal Engineer, clinical trials", "Principal Engineer, ward 7",
+                     "Principal Engineer, 53703 madison", "Principal Engineer, 1st shift", "Principal Engineer, 2 of 2"):
+            with self.subTest(line):
+                self.assertTrue(confirmed.title_only(line))
+                self.assertIn("only a title", confirmed.refusal(line) or "")
+
+    def test_the_panel_gives_a_title_with_a_claim_the_reason_that_fits_it(self):
+        line = "- Principal investigator on a $450K, 3-year research grant."
+        entry, = offered(RESUME + f"\n{line}\n")
+        self.assertEqual(entry["text"], line)
+        self.assertTrue(any("450000" in error for error in entry["still"]), entry)  # What goes on blocking it, said with it.
+        named = "- Principal investigator on a $450K, 3-year Bluebird grant."
+        self.assertIn("Do not use", refused(RESUME + f"\n{named}\n")[named])
+
     def test_a_line_that_says_what_you_did_after_a_title_is_no_bare_title(self):
         # #434 read any one other part of up to 3 lowercase words as an employer, even after a comma, so these were
         # refused, and dropped from the fact bank where they were confirmed already (#452). An employer's name has no
