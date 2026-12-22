@@ -55,7 +55,7 @@ Each of these goes to Anthropic, through Claude Code signed in to your own accou
 | **Draft again** | The posting, your fact bank, run notes, approved terms and the model documents your run notes name, the line you typed for it if any, your AI usage review's lines when the posting asks for AI skills, and, as it retries, the drafts it wrote. |
 | **Interview prep** | The posting, your fact bank, run notes and approved terms, this job's resume, cover letter and notes, and your notes from earlier interview rounds at this employer. |
 | **Draft answers** | The questions you pasted, the posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's resume, cover letter and notes, and your AI usage review's lines when the posting asks for AI skills. |
-| A follow-up, thank-you or first note, under **Reaching out** | The posting, your fact bank, run notes, approved terms and the model documents your run notes name, this job's resume, cover letter and notes, what you recorded on it (the day you applied, the names and roles of its people, its interview rounds with your notes, and what you logged as sent), and your AI usage review's lines when the posting asks for AI skills. |
+| A follow-up, thank-you or first note, under **Reaching out** | The posting, and your fact bank's lines about your work. Nothing you recorded on the job goes: not its people, your interview notes or what you've sent. |
 | Generic resume, **Write one** | Your fact bank, run notes, approved terms and the model documents your run notes name, the lean you chose, its own drafts so far, and your AI usage review's lines for a lean towards AI. The run can also open the files in its own folder. |
 | AI usage review, **Write the review** | The evidence Pyrite counted for it: each figure with the folder or repository it came from, as you named it, and never a prompt, a commit message or a file's text. |
 | **Check boards now**, and the morning pan, with Gmail as your mail | The names of the companies you've applied to, and of any you listed with their mail domains, the domains of employers and hiring systems whose mail it may read, and the day to search back to. It then reads your recent mail through your Gmail connector, so the sender, subject, date and text of the mail it reads go to Anthropic too. |
@@ -70,7 +70,7 @@ Each run is also given Pyrite's own instructions for it, which hold nothing abou
 
 ### Where a run starts
 
-The daily run, **Tailor these now**, the refreshes, **Draft again**, **Interview prep**, **Draft answers**, the notes under **Reaching out**, generic resumes and the Gmail check start in your workspace. Claude Code then sends, by itself, what it picks up there: a `CLAUDE.md` in the workspace, if you put one there, and, when the workspace is a git repository (as `pyrite init --git` makes it), its branch, which files changed and its last few commit messages. Application folders are named after the employer, so those can name the employers you've applied to. The question before each of these runs says so when your workspace has either. The web searches, fact lines and the AI usage review start in an empty folder of their own, so they carry neither.
+The daily run, **Tailor these now**, the refreshes, **Draft again**, **Interview prep**, **Draft answers**, generic resumes and the Gmail check start in your workspace. Claude Code then sends, by itself, what it picks up there: a `CLAUDE.md` in the workspace, if you put one there, and, when the workspace is a git repository (as `pyrite init --git` makes it), its branch, which files changed and its last few commit messages. Application folders are named after the employer, so those can name the employers you've applied to. The question before each of these runs says so when your workspace has either. The web searches, fact lines, the notes under **Reaching out** and the AI usage review start in an empty folder of their own, so they carry neither.
 
 ### Claude Code itself
 
@@ -78,7 +78,7 @@ Claude Code is Anthropic's program, run on your computer under your own sign-in.
 
 ## Other people's information
 
-Recruiter and employer mail can include other people's names and email addresses. Pyrite stores only the sender, subject and date of mail that looks like a reply to one of your applications, or that a scam rule flagged, and uses it only to show you that timeline. Delete what you don't want kept. The names and roles of the people you add to a job, and your notes on its interviews, go to Anthropic when you have a note drafted, and those notes when you have an interview brief written. Their email addresses never do. If someone asks you to remove their details, remove the rows from your database.
+Recruiter and employer mail can include other people's names and email addresses. Pyrite stores only the sender, subject and date of mail that looks like a reply to one of your applications, or that a scam rule flagged, and uses it only to show you that timeline. Delete what you don't want kept. Your notes on a job's interviews, with who each was with, go to Anthropic when you have an interview brief written. The people you add to a job, and their email addresses, never do. If someone asks you to remove their details, remove the rows from your database.
 
 ## Your choices
 

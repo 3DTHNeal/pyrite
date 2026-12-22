@@ -700,6 +700,15 @@ class BriefChecker(unittest.TestCase):
         "- **CUDA:** you don't have to worry, you have it.",
         "- None.\n\n**Questions to expect**\n\n- CUDA.",
         "- None.\n\n**Questions to expect:**\n\n- Walk through your CUDA clusters.",
+        # A deeper heading, or a line ending in a colon, that doesn't say gap ends the list of them (#649).
+        "### What you do have\n- CUDA",
+        "- OpenCL.\n\n### Strengths\n\n- CUDA in production.",
+        "Strengths:\n- OpenCL\n- CUDA",
+        "### Gaps you've closed\n- CUDA",
+        "### Not gaps\n- CUDA",
+        "**What you bring:**\n- CUDA",
+        "### OpenCL\nNot in the record.\n### Lead with\n- CUDA",
+        "Missing:\n- OpenCL\nStrengths:\n- CUDA",
     )
     NAMED_AMONG_GAPS = (
         "- CUDA.",
@@ -732,6 +741,18 @@ class BriefChecker(unittest.TestCase):
         "- They ask for CUDA; you haven't used it.",
         "- The posting lists CUDA. You have no experience with it, so say you'd learn it.",
         "- CUDA is listed as a plus. You've never used it.",
+        # A deeper heading or a line ending in a colon that names it, says gap or says who asks (#649).
+        "### CUDA\n- Not in the record. Offer the CAN bring-up.",
+        "### Smaller gaps\n- CUDA",
+        "### Honest gaps\n- OpenCL\n### Required\n- CUDA",
+        "They ask for:\n- CUDA\n- OpenCL",
+        "Not in your record:\n- CUDA",
+        "Strengths:\n- CAN\nMissing:\n- CUDA",
+        "Nice to have:\n- CUDA",
+        "### What to say\n- You haven't used CUDA. Offer the CAN bring-up.",
+        "### What to say\n- CUDA isn't in your record.",
+        "What to say:\n- CUDA: the record has none, so say so.",
+        "CUDA:\n- Not in the record.",
     )
     # A denial that isn't one, or isn't of CUDA, wherever it stands in the brief.
     CLAIMED_BESIDE_A_DENIAL = (

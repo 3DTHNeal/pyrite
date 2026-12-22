@@ -224,6 +224,7 @@ def _check(answer: str, item: dict[str, Any], job, cfg: dict[str, Any], sources:
 
 def run(conn, cfg: dict[str, Any], job_id: int, claude: str | None = None) -> bool:
     """Draft an answer to every question that has none that passed. Returns whether every question has one now."""
+    claude_code.note_process(conn, job_id, STARTED)
     job = get_job(conn, job_id)
     folder_rel = job["app_folder"]
     folder = ROOT / folder_rel

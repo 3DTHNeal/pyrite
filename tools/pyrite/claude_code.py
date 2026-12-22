@@ -23,8 +23,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import launch, whyfailed
-from .store import CODE_ROOT, get_job, log_event, now
+from . import drafthold, launch, whyfailed
+from .store import CODE_ROOT, get_job, get_meta, log_event, now, set_meta
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -443,11 +443,34 @@ def profile_section(root: Path, paths: tuple[str, ...]) -> str:
     return "\n## The files\n\nEach file below is given in full, under its path. Any file that isn't here doesn't exist.\n\n" + "\n".join(blocks)
 
 
+# Which process has a run on one job, by job and the kind of its started event, so a run whose process is gone says so at
+# once rather than when its time is up (#650).
+RUN_PROCESS = "run_process:"
+
+
+def note_process(conn, job_id: int, started: str, pid: int | None = None) -> None:
+    """Note that process `pid`, by default this one, has the job's latest run of the kind `started` starts."""
+    event = conn.execute("SELECT MAX(id) FROM events WHERE job_id = ? AND kind = ?", (job_id, started)).fetchone()[0]
+    pid = os.getpid() if pid is None else pid
+    set_meta(conn, f"{RUN_PROCESS}{job_id}:{started}",
+             json.dumps({"event": event, "pid": pid, "pid_started": launch.process_started(pid), "since": now()}))
+    conn.commit()
+
+
+def _process_gone(conn, row) -> bool:
+    """Whether the process noted for the run a started event began is gone. A run that noted none may be going."""
+    try:
+        note = json.loads(get_meta(conn, f"{RUN_PROCESS}{row['job_id']}:{row['kind']}") or "null")
+        return bool(note) and note["event"] == row["id"] and not drafthold._going(note)
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
 def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -> dict[int, dict[str, Any]]:
     """Each job's latest run of one kind, by job id. `names` maps that kind's events to running, done and failed."""
     kinds = tuple(names)
     rows = conn.execute(
-        f"""SELECT job_id, ts, kind, detail FROM events WHERE id IN (
+        f"""SELECT id, job_id, ts, kind, detail FROM events WHERE id IN (
                 SELECT MAX(id) FROM events WHERE kind IN ({", ".join("?" * len(kinds))}) GROUP BY job_id)""",
         kinds,
     ).fetchall()
@@ -455,8 +478,8 @@ def latest(conn, names: dict[str, str], stale_minutes: int, stale_detail: str) -
     for row in rows:
         state, detail = names[row["kind"]], row["detail"]
         minutes = (datetime.now(UTC) - datetime.fromisoformat(row["ts"])).total_seconds() / 60
-        # Past this a run must have died, for instance when the PC went to sleep or restarted.
-        if state == "running" and minutes > stale_minutes:
+        # Past this a run must have died, for instance when the PC went to sleep, whatever its process says.
+        if state == "running" and (minutes > stale_minutes or _process_gone(conn, row)):
             state, detail = "failed", stale_detail
         found[row["job_id"]] = {"state": state, "at": row["ts"], "detail": detail}
     return found
@@ -487,13 +510,14 @@ def detached(argv: list[str]) -> list[str]:
     return [*_scope(), *argv]
 
 
-def spawn_worker(*argv: object, cwd: Path) -> None:
-    """`pyrite <argv> --worker` in its own process, so restarting the dashboard doesn't kill a run halfway through."""
-    subprocess.Popen(
+def spawn_worker(*argv: object, cwd: Path) -> int:
+    """`pyrite <argv> --worker` in its own process, so restarting the dashboard doesn't kill a run halfway through.
+    Returns the process's id."""
+    return subprocess.Popen(
         detached([sys.executable, str(CODE_ROOT / "tools" / "pyrite.py"), *map(str, argv), "--worker"]),
         cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=NO_WINDOW | NEW_GROUP,
-    )
+    ).pid
 
 
 # Why a run on one job can't start now, or None when it can. Given the connection and the job's row.
@@ -531,11 +555,14 @@ def start_run(conn, job_id: int, worker: str, *, refusal: Refusal, begin: Callab
         raise ValueError(sign_in_help(claude))
     begin(conn, job_id)
     try:
-        spawn_worker(worker, job_id, cwd=cwd)
+        pid = spawn_worker(worker, job_id, cwd=cwd)
     except OSError as err:
         log_event(conn, job_id, failed, f"Couldn't start: {err}")
         conn.commit()
         raise ValueError(f"Couldn't start {name}: {err}") from err
+    started = conn.execute("SELECT kind FROM events WHERE job_id = ? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+    if started and isinstance(pid, int):  # The worker notes itself too, once it's up.
+        note_process(conn, job_id, started["kind"], pid)
 
 
 STREAM_EVENTS = {"system", "assistant", "user"}

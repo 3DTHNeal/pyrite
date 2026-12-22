@@ -5868,6 +5868,8 @@ GAP_AFTER = re.compile(
     r"\s+(?:(?:experience|work|clusters?|models?)\s+)?(?:(?:is|are)\s+not|isn['’]t|aren['’]t)\s+(?:in|on|part\s+of|something|anything)\b|"
     r"\s+(?:(?:experience|work)\s+)?(?:is|are|remains?|would\s+be)\s+(?:(?:a|an|the|one|your|my)\s+)?(?:\w+\s+){0,2}?(?:gaps?|missing|new\s+to\s+(?:you|me))\b",
     re.I)
+# A heading that only says who asks, as one over part of a list of gaps does: "Required", "Nice to have".
+ASKED_HEADING = re.compile(r"\W*(?:(?:required|requirements|preferred|nice[ -]to[ -]haves?|must[ -]haves?|tools|technologies)\W*)+", re.I)
 _YOU = re.compile(r"\byou\b", re.I)
 GAP_ROWS = 6  # How many rows under a term's own line are read for what they say of it.
 
@@ -5894,10 +5896,10 @@ def _denied_term(before: str, after: str, disclaimers: list[str]) -> bool:
     return bool(NOT_USED.search(after) or LACK_AFTER.match(after)) and not NEGATIVE.search(before)
 
 
-def _named_as_gap(before: str, after: str, rest: str) -> bool:
+def _named_as_gap(before: str, after: str, rest: str, stated: bool = False) -> bool:
     """Whether a line under a brief's heading for gaps only names the term between `before` and `after` as one: alone, as
     what the posting asks for, or with words that say it isn't held. `rest` is what the line, and any line under it, goes on
-    to say after its sentence."""
+    to say after its sentence. `stated` is for a line under a further heading that doesn't say gap, which must say so itself."""
     if any(said.search(part) for said in (NO_GAP_AFTER_ALL, USED_BEFORE) for part in (after, rest)):
         return False
     if GAP_BEFORE.search(before) or GAP_AFTER.match(after):
@@ -5906,7 +5908,16 @@ def _named_as_gap(before: str, after: str, rest: str) -> bool:
     if not named or not NAMES_BEFORE_IT.fullmatch(before):
         return False
     said = f"{after[named.start('end'):]} {rest}"
-    return not (WORD.search(said) or named.group("other")) or bool(GAP_SAID.search(said))
+    return not (stated or WORD.search(said) or named.group("other")) or bool(GAP_SAID.search(said))
+
+
+def _heads_gaps(title: str) -> bool:
+    """Whether a heading or a line ending in a colon, inside a brief's section for gaps, still heads some of them: it says
+    gap, or not held, or who asks."""
+    title = title.strip().rstrip(":").strip()
+    if re.search(r"\bgaps?\b", title, re.I):
+        return not re.search(r"\b(?:clos|cover|fill|bridg)\w*|\b(?:no|not)\b", title, re.I)
+    return bool(ASKED_HEADING.fullmatch(title) or GAP_SAID.search(title) or NAMES_BEFORE_IT.fullmatch(title))
 
 
 def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> str:
@@ -5914,13 +5925,17 @@ def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> st
     sentence that denies it, wherever that stands, or under a heading for gaps, in a line that names it as one (#588)."""
     out = []
     level = 0  # The level of the heading for gaps this row is under, or 0.
+    stated = False  # Whether a further heading there ended the list, "Strengths:", so a term must be said to be a gap (#649).
     plain = [_clean_markup(row) for row in rows]
     for i, row in enumerate(rows):
         heading = re.match(r"(#{1,6})\s+(.*)", row)
+        names_one = any(match.group(0) in terms for match in WORD.finditer(row))
         if heading and (not level or len(heading.group(1)) <= level):
-            level = len(heading.group(1)) if GAPS_HEADING.match(heading.group(2)) else 0
-        if _lone_title(rows, i) and not any(match.group(0) in terms for match in WORD.finditer(row)):
-            level = (level or 6) if GAPS_HEADING.match(row) else 0
+            level, stated = len(heading.group(1)) if GAPS_HEADING.match(heading.group(2)) else 0, False
+        elif _lone_title(rows, i) and not names_one:
+            level, stated = (level or 6) if GAPS_HEADING.match(row) else 0, False
+        elif level and (heading or TITLE_LINE.match(row) and plain[i].rstrip().endswith(":")):
+            stated = not (names_one or _heads_gaps(plain[i]))
         sentences = claims.SENTENCE.split(plain[i])
         for j, sentence in enumerate(sentences):
             found = [match for match in WORD.finditer(sentence) if match.group(0) in terms]
@@ -5930,7 +5945,7 @@ def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> st
             if level:
                 said = (*sentences[j + 1:j + 1 + GAP_ROWS], *_rows_under(rows, plain, i))
                 under = " ".join(part[:claims.DENIAL_WINDOW] for part in said)
-            sentences[j] = _without_gaps(sentence, found, disclaimers, under if level else None)
+            sentences[j] = _without_gaps(sentence, found, disclaimers, under if level else None, stated)
         out.append("\n".join(sentences))
     return "\n".join(out)
 
@@ -5957,9 +5972,9 @@ def _rows_under(rows: list[str], plain: list[str], i: int) -> list[str]:
     return under
 
 
-def _without_gaps(sentence: str, found: list[re.Match[str]], disclaimers: list[str], under: str | None) -> str:
+def _without_gaps(sentence: str, found: list[re.Match[str]], disclaimers: list[str], under: str | None, stated: bool = False) -> str:
     """A brief's sentence with "it" for each of the terms `found` in it that it names only as something not held. `under` is
-    what its line goes on to say, when it stands under a heading for gaps."""
+    what its line goes on to say, when it stands under a heading for gaps, and `stated` as in `_named_as_gap`."""
     sentence = sentence.replace(_TERM, " ")
     pieces, spots, at = [], [], 0
     for match in found:
@@ -5973,7 +5988,7 @@ def _without_gaps(sentence: str, found: list[re.Match[str]], disclaimers: list[s
         before = masked[max(0, group.start() - claims.DENIAL_WINDOW):group.start()].replace(_TERM, "it")
         after = masked[group.end():group.end() + claims.DENIAL_WINDOW].replace(_TERM, "it")
         denied = _denied_term(before, after, disclaimers)
-        gap = denied or under is not None and _named_as_gap(before, after, under)
+        gap = denied or under is not None and _named_as_gap(before, after, under, stated)
         listed = size > 1 and denied and not LIST_ENDS.match(after)
         taken += [gap] + [gap and not listed] * (size - 1)
     names = iter(zip(spots, taken, strict=True))

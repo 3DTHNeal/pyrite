@@ -120,10 +120,10 @@ class Workspace(unittest.TestCase):
     def test_a_git_repository_says_its_branch_files_and_commits_go_too(self):
         (self.root / ".git").mkdir()
         said = sends.view(CFG, self.root)
-        for key in (tasks.CLAUDE, tasks.TAILOR, "refresh", "prep", "answers", "note", "generic"):
+        for key in (tasks.CLAUDE, tasks.TAILOR, "refresh", "prep", "answers", "generic"):
             with self.subTest(key=key):
                 self.assertIn("git branch, which files changed and its last few commit messages", said[key])
-        for key in ("outlook", "culture", "localtax", "worksearch", "fact_import", "fact_interview", "ai_usage"):
+        for key in ("outlook", "culture", "localtax", "worksearch", "fact_import", "fact_interview", "ai_usage", "note"):
             with self.subTest(key=key):
                 self.assertNotIn("Claude Code also", said[key])  # These start in an empty folder of their own.
 
@@ -215,16 +215,17 @@ class HeldToThePrompt(ClaudeRun):
         interviews.add_round(self.conn, self.job, {"at": "2020-01-02", "kind": "panel", "with_whom": "Panel Mark", "notes": "NOTES-MARK"})
         store.log_outreach(self.conn, self.job, "", "Sent Mark", "SENT-MARK")
         job = store.get_job(self.conn, self.job)
-        due = outreach.due(self.conn, job, CFG)
-        text = outreach.prompt(job, self.rel, due, outreach.recorded(self.conn, job, due), cfg=CFG)
         said = sends.SENDS["note"]
-        self.held(text, said)
-        for words, carried in (("the names and roles of its people", "Person Mark, recruiter"), ("its interview rounds with your notes", "NOTES-MARK"),
-                               ("what you logged as sent", "SENT-MARK"), ("the day you applied", "Applied on")):
+        bank = outreach.facts("## Work\n- FACT-MARK in C\n\n## Do not use\n- SECRET-MARK\n")
+        text = outreach.prompt(job, bank, outreach.Due("follow_up", None, ""))
+        self.held(text, said, skip=("profile/facts.md", "applications/acme/posting.md"))  # Each read from the record, below.
+        for words, carried in (("the posting", job["description"]), ("your fact bank's lines about your work", "FACT-MARK in C")):
             with self.subTest(words=words):
                 self.assertIn(words, said)
                 self.assertIn(carried, text)
-        self.assertNotIn("mark@example.com", text)
+        self.assertIn("Nothing you recorded on the job goes", said)
+        for private in ("Person Mark", "Panel Mark", "NOTES-MARK", "SENT-MARK", "SECRET-MARK", "mark@example.com"):
+            self.assertNotIn(private, text)
 
     def test_a_generic_resume(self):
         rel = f"{generic.FOLDER}/one"

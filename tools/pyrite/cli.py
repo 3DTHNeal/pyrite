@@ -452,11 +452,11 @@ def cmd_note(args, conn):
             sys.exit(str(err))
     cfg = load_config()
     ok = outreach.run(conn, cfg, args.id)
+    found = outreach.panel(conn, get_job(conn, args.id), cfg)
+    if found and found["text"]:  # There's most often a note even when Claude couldn't be asked.
+        print("\n\n".join([found["text"], *(f"Worth a look: {warning}" for warning in found["warnings"])]))
     if not ok:
         sys.exit(outreach.states(conn)[args.id]["detail"])
-    found = outreach.panel(conn, get_job(conn, args.id), cfg)
-    if found and found["text"]:
-        print("\n\n".join([found["text"], *(f"Worth a look: {warning}" for warning in found["warnings"])]))
 
 
 @_with_db
