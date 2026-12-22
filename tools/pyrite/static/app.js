@@ -819,7 +819,9 @@ function firstSteps(after = false) {
   const guide = h("a", { href: "#help/first-week" }, "Your first week");
   const press = (id, label) => {
     const button = $(id);
-    return button && !button.disabled ? h("button", { class: "btn small", type: "button", onclick: () => button.click() }, label) : null;
+    const held = id === RUNS.claude.button ? runHeld("claude") : "";
+    return button && !button.disabled ? h("button", { class: "btn small", type: "button", "aria-disabled": held ? "true" : null, title: held || null,
+      onclick: () => button.click() }, `${label}${held ? LIMIT_REACHED : ""}`) : null;
   };
   const kept = state.jobs.filter((j) => j.status === "new").length;
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
@@ -1112,6 +1114,7 @@ const columnOrder = (col, jobs) => (col.statuses.includes("applied")
 
 function renderBoard() {
   const batchWhy = tailorWhy();
+  const batchHeld = batchWhy ? "" : runHeld("tailor");
   fill($("board"), COLUMNS.map((col) => {
     const jobs = columnOrder(col, state.jobs.filter((j) => col.statuses.includes(j.status)));
     const task = (state.tasks || {}).tailor;
@@ -1124,8 +1127,8 @@ function renderBoard() {
       col.hint ? h("div", { class: "column-hint" }, col.hint) : null,
       col.batch && (jobs.length || busy) ? h("div", { class: "row" }, h("button", {
         id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
-        title: batchWhy || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
-        onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle)) : null,
+        "aria-disabled": batchHeld && !busy ? "true" : null, title: batchWhy || batchHeld || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
+        onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : `${RUNS.tailor.idle}${batchHeld ? LIMIT_REACHED : ""}`)) : null,
       h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
         h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title), h("span", { class: "meta" }, cardMeta(job))))));
   }));
@@ -2608,6 +2611,11 @@ function tailorWhy() {
   return writes || !waiting.length ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
 }
 
+// Why a run your limits hold would make no Claude call now, and until about when, or "". Its button stays in the tab
+// order, says the limit is reached and, pressed, says why rather than asking a question whose answer is none (#586).
+const LIMIT_REACHED = " (limit reached)";
+const runHeld = (kind) => (["claude", "tailor"].includes(kind) && !state.demo && state.spend && state.spend.held) || "";
+
 // The scheduled runs waiting their turn behind a pan or the other writing run, by kind, and not going yet.
 function waitingRuns() {
   const tasks = state ? state.tasks || {} : {};
@@ -2624,6 +2632,7 @@ function renderRuns() {
   const tasks = state.tasks || {};
   const waits = waitingRuns();
   const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
+  if (runHeld("claude")) lines.push(h("span", {}, runHeld("claude")));
   let running = false;
   for (const [kind, run] of Object.entries(RUNS)) {
     const task = tasks[kind];
@@ -2636,8 +2645,11 @@ function renderRuns() {
       const why = notReady(kind);
       if (!("idleTitle" in button.dataset)) button.dataset.idleTitle = button.title;
       button.disabled = busy || Boolean(state.demo) || Boolean(why);
-      button.textContent = busy ? run.busy : run.idle;
-      button.title = state.demo ? DEMO_NO_RUNS : why || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
+      const held = button.disabled ? "" : runHeld(kind);
+      button.textContent = busy ? run.busy : `${run.idle}${held ? LIMIT_REACHED : ""}`;
+      if (held) button.setAttribute("aria-disabled", "true");
+      else button.removeAttribute("aria-disabled");
+      button.title = state.demo ? DEMO_NO_RUNS : why || held || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
     }
     if (waits.includes(kind)) {
       const wait = state.waiting[kind];
@@ -2697,12 +2709,14 @@ function profileChangeAnswers(kind, task, tasks) {
   const why = state.demo ? DEMO_NO_RUNS : notReady(kind)
     || (writing ? `${RUNS[writing].name} is going, and both write drafts, so this waits for it.` : "");
   const asking = acceptPrompt && acceptPrompt.id === task.id;
+  const held = why ? "" : runHeld(kind);
   const answers = h("span", { class: "row run-answers" },
     h("button", { class: "btn small", type: "button", disabled: asking, title: "Clear this warning. The job's timeline keeps that you said so.",
       onclick: () => acceptProfileChange(kind, task, false) }, "I made this change"),
     h("button", { class: "btn small", type: "button", disabled: asking || Boolean(why),
-      title: why || "Clear this warning and start the run again. Uses your Claude plan.",
-      onclick: () => acceptProfileChange(kind, task, true) }, kind === "tailor" ? "I made it, tailor again" : "I made it, run Claude again"));
+      "aria-disabled": held ? "true" : null, title: why || held || "Clear this warning and start the run again. Uses your Claude plan.",
+      onclick: () => (held ? toast(held) : acceptProfileChange(kind, task, true)) },
+    `${kind === "tailor" ? "I made it, tailor again" : "I made it, run Claude again"}${held ? LIMIT_REACHED : ""}`));
   return asking ? h("span", { class: "stack" }, answers, acceptPrompt.el) : answers;
 }
 
@@ -2729,6 +2743,7 @@ async function acceptProfileChange(kind, task, retry) {
 }
 
 async function startRun(kind) {
+  if (runHeld(kind)) return toast(runHeld(kind));
   if (RUN_QUESTIONS[kind] && !window.confirm(runQuestion(kind))) return;
   runError = "";
   if (kind === "claude") claudeRefused = "";

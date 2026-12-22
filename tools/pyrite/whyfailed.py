@@ -8,6 +8,8 @@ import re
 from datetime import datetime
 from typing import Any
 
+from .util import clock, day
+
 KIND = "claude_failed"  # A failed run's `problem` in its `tasks` row, as claude_code.PROFILE_CHANGED is another.
 
 # In order: the first family that matches is the cause. A bare number or word, such as "line 529" or a posting's
@@ -32,15 +34,6 @@ RATE = re.compile(r"\b429\b|rate_limit_error", re.I)
 RESETS = re.compile(r"\bresets?\s+(?:at\s+)?((?:[A-Z][a-z]{2,8}\.?\s+)?(?:\d{1,2},?\s+)?(?:at\s+)?\d{1,2}(?::\d\d)?\s*[ap]m\b(?:\s*\([\w/+-]+\))?)")
 RESETS_STAMP = re.compile(r"limit reached\|(\d{10})\b", re.I)
 AGAIN = "Run it again later, or leave it: the next run picks up what's waiting."
-
-
-def clock(at: datetime) -> str:
-    return at.strftime("%I:%M %p").lstrip("0")
-
-
-def day(at: datetime) -> str:
-    """"Tue Dec 22": strftime has no day without its zero that every system knows."""
-    return f"{at:%a %b} {at.day}"
 
 
 def moment(at: datetime) -> str:

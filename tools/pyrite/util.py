@@ -6,6 +6,7 @@ import re
 import stat
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -67,3 +68,13 @@ def plain_metro_name(name: str) -> str:
     """A metro area's name as the BLS, BEA and Census lists can all be matched on: lower case, single-spaced, and
     without the 'MSA' or 'Metropolitan Statistical Area' each list writes after it in its own way."""
     return _METRO_SUFFIX.sub("", " ".join(name.lower().split()))
+
+
+def clock(at: datetime) -> str:
+    """"7:00 AM", for a time on this computer's clock."""
+    return at.strftime("%I:%M %p").lstrip("0")
+
+
+def day(at: datetime) -> str:
+    """"Tue Dec 22". strftime has no day of the month without its zero that works on every system."""
+    return f"{at:%a %b} {at.day}"

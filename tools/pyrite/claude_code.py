@@ -775,8 +775,8 @@ _SUMS = """COUNT(*) AS runs, SUM(ok = 0) AS failed, SUM(seconds) AS seconds, SUM
 WEEK_DAYS = 7
 
 
-def week_start() -> str:
-    return (datetime.now(UTC) - timedelta(days=WEEK_DAYS)).isoformat(timespec="seconds")
+def week_start(now: datetime | None = None) -> str:
+    return ((now or datetime.now(UTC)) - timedelta(days=WEEK_DAYS)).isoformat(timespec="seconds")
 
 
 def usage(conn) -> dict[str, Any]:

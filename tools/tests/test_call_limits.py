@@ -213,6 +213,133 @@ class Estimates(Calls):
         self.assertIn("Your limit stops it at 2 Claude calls", found)
 
 
+MONDAY = datetime(2026, 11, 2, 15, 0, tzinfo=UTC)  # Fixed, so the day a limit lifts can be named.
+
+
+class WhenItLifts(Calls):
+    """The weekly limit lifts once enough calls are over 7 days old (#586)."""
+
+    def made(self, *days_ago):
+        for ago in days_ago:
+            self.conn.execute("INSERT INTO claude_runs (job_id, ts, kind, ok, seconds) VALUES (NULL, ?, 'refresh', 1, 5)",
+                              ((MONDAY - timedelta(days=ago)).isoformat(timespec="seconds"),))
+        self.conn.commit()
+
+    def until(self, per_week):
+        return calllimit.until(self.conn, limited(per_week=per_week), MONDAY)
+
+    def test_it_lifts_when_the_call_that_brings_it_under_leaves(self):
+        self.made(6, 5, 5, 3, 1)
+        # Five made. A limit of 5 has room once the oldest leaves tomorrow; of 4, once two have; of 1, once all have.
+        for per_week, days in ((5, 1), (4, 2), (3, 2), (2, 4), (1, 6)):
+            with self.subTest(per_week=per_week):
+                lifts = (MONDAY + timedelta(days=days)).astimezone()
+                self.assertEqual(self.until(per_week), f"until about {lifts:%a %b} {lifts.day}")
+
+    def test_later_today_it_says_the_time(self):
+        self.made(6.9)
+        lifts = (MONDAY + timedelta(days=0.1)).astimezone()
+        self.assertEqual(calllimit.until(self.conn, limited(per_week=1), MONDAY),
+                         f"until about {lifts.strftime('%I:%M %p').lstrip('0')} today" if lifts.date() == MONDAY.astimezone().date()
+                         else f"until about {lifts:%a %b} {lifts.day}")
+
+    def test_with_room_or_no_limit_there_is_no_date(self):
+        self.made(6, 8)
+        self.assertEqual((self.until(0), self.until(2)), ("", ""))
+
+    def test_the_field_report_says_when(self):
+        self.earlier_calls(5)
+        self.claude_says()
+        lifts = (datetime.now(UTC) + timedelta(days=4)).astimezone()
+        when = f"until about {lifts:%a %b} {lifts.day}"
+        said = daily.run(self.conn, limited(per_week=5), claude="claude")
+        self.assertTrue(said.startswith("Skipped:"))
+        self.assertIn(f"The limit holds {when}.", said)
+        # One that reached it on the way too, and Tailor these now. A run's own limit lifts with the next run.
+        self.conn.execute("DELETE FROM claude_runs WHERE id = (SELECT MAX(id) FROM claude_runs)")
+        said = daily.run(self.conn, limited(per_week=5, tailor_per_day=0), claude="claude")
+        self.assertIn(f"wait for the next run. The limit holds {when}.", said)
+        self.assertNotIn("The limit holds", daily.run(self.conn, limited(per_run=1, tailor_per_day=0), claude="claude"))
+        self.assertIn(f"The limit holds {when}.", daily.tailor_batch(self.conn, limited(per_week=5), claude="claude"))
+
+
+class OneJobQuestions(Calls):
+    """The limits don't hold a run on one job, so its question says when it passes the week's (#586)."""
+
+    def lead(self, key, per_week):
+        return spend.estimates(self.conn, limited(per_week=per_week))["runs"][key]["lead"]
+
+    def test_past_or_at_the_limit_it_says_so(self):
+        self.earlier_calls(17)
+        for key in ("refresh", "refresh_letter", "redraft", "prep", "answers"):
+            with self.subTest(key=key):
+                self.assertTrue(self.lead(key, 15).endswith("You're past your weekly limit of 15 (17 so far); this one-job "
+                                                            "run isn't held by it."), self.lead(key, 15))
+        self.assertTrue(self.lead("prep", 17).endswith("You've reached your weekly limit of 17; this one-job run isn't held by it."))
+
+    def test_one_that_would_pass_it_says_so(self):
+        self.earlier_calls(13)
+        self.assertTrue(self.lead("prep", 15).endswith("This could take you past your weekly limit of 15 (13 so far); a one-job "
+                                                       "run isn't held by it."), self.lead("prep", 15))
+
+    def test_with_room_or_no_limit_it_says_nothing(self):
+        self.earlier_calls(12)
+        for per_week in (0, 15, 100):
+            self.assertNotIn("limit", self.lead("prep", per_week))
+
+    def test_a_run_on_no_job_doesnt_call_itself_one(self):
+        self.earlier_calls(3)
+        found = spend.estimates(self.conn, limited(per_week=2))["runs"]
+        self.assertIn("this run isn't held by it", found["generic"]["lead"])
+        # A search that starts without a question says it in the line beside its button.
+        self.assertIn("You're past your weekly limit of 2 (3 so far)", found["outlook"]["short"])
+
+
+class RunButtons(Calls):
+    def test_the_state_says_why_a_run_would_make_none_and_until_when(self):
+        self.earlier_calls(4)
+        lifts = (datetime.now(UTC) + timedelta(days=4)).astimezone()
+        when = f"until about {lifts:%a %b} {lifts.day}"
+        found = spend.estimates(self.conn, limited(per_week=3), judge=2)
+        self.assertEqual(found["held"], f"The last 7 days made 4 Claude calls, over your limit of 3 a week, so a run makes none {when}. "
+                                        "Settings › Daily run sets the limit.")
+        self.assertIn(f"so it would make none {when}.", found["runs"][tasks.CLAUDE]["lead"])
+        self.assertEqual(spend.estimates(self.conn, limited(per_week=5), judge=2)["held"], "")
+        self.assertEqual(spend.estimates(self.conn, CFG, judge=2)["held"], "")
+
+    def test_the_buttons_say_so_and_ask_nothing(self):
+        from pyrite import server
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        start = app[app.index("async function startRun("):app.index("// One of Pyrite's own health checks")]
+        self.assertLess(start.index("runHeld(kind)"), start.index("window.confirm("))
+        runs = app[app.index("function renderRuns("):app.index("// Each run's question and what it does")]
+        self.assertIn("runHeld(kind)", runs)
+        self.assertIn("aria-disabled", runs)  # Not disabled: it stays in the tab order, to say why.
+        board = app[app.index("function renderBoard("):app.index("// ---- Radar ----")]
+        self.assertIn('runHeld("tailor")', board)
+        stage = (server.STATIC / "stages" / "tailoring.js").read_text(encoding="utf-8")
+        self.assertIn('runHeld("tailor")', stage[stage.index("function tailoringBatchButton("):])
+
+
+class Doctor(ClaudeRun):
+    def test_it_has_one_line_for_the_limits(self):
+        for cfg, said in ((limited(4, 15), "Claude call limits: 4 a run, 15 a week"), (limited(4, 0), "Claude call limits: 4 a run"),
+                          (limited(0, 15), "Claude call limits: 15 a week")):
+            with self.subTest(said):
+                found = calllimit.check(cfg, 26)
+                self.assertEqual((found["ok"], found["what"]), (True, said))
+        found = calllimit.check(limited(), 26)
+        self.assertEqual(found["what"], "Claude call limits: no limit set")
+        self.assertIn("up to 26 Claude calls", found["fix"])
+        self.assertIsNone(found["ok"])  # Worth knowing, and nothing to do.
+
+    def test_doctor_prints_it(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.suppress(SystemExit), mock.patch.object(cli, "load_config", return_value=limited(4, 15)):
+            cli.main(["doctor"])
+        self.assertIn("ok     Claude call limits: 4 a run, 15 a week", out.getvalue().replace("ok    ", "ok     ").replace("ok      ", "ok     "))
+
+
 class JudgeItem(Calls):
     def test_a_week_at_its_limit_says_so_on_to_do(self):
         from pyrite import server
@@ -221,7 +348,8 @@ class JudgeItem(Calls):
                 mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(server, "IS_EXAMPLE", False):
             state = server.build_state(self.conn, limited(per_week=4))
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
-        self.assertTrue(judge["detail"].startswith("The last 7 days reached your limit on Claude calls"), judge["detail"])
+        # About when it lifts comes first, since a narrow window shows two lines (#586).
+        self.assertRegex(judge["detail"], r"^No run until about \w{3} \w{3} \d+: the last 7 days reached your limit on Claude calls")
         # With no button to start a run that would make none (round 3's QA, bug 10).
         self.assertIsNone(judge["action"])
         self.assertNotIn("Run Claude now", judge["detail"])

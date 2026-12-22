@@ -444,9 +444,10 @@ function tailoringBatchButton() {
   const tasks = state.tasks || {};
   const busy = Boolean(tasks.tailor && tasks.tailor.state === "running");
   const why = tailorWhy();
-  return h("button", { class: "btn primary", type: "button", disabled: busy || Boolean(why),
-    title: why || "Have Claude write everything in line now, and the stretch fits, without waiting for the daily run or its limit. Drafts it has stopped retrying are left alone. Uses your Claude plan.",
-    onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle);
+  const held = busy || why ? "" : runHeld("tailor");
+  return h("button", { class: "btn primary", type: "button", disabled: busy || Boolean(why), "aria-disabled": held ? "true" : null,
+    title: why || held || "Have Claude write everything in line now, and the stretch fits, without waiting for the daily run or its limit. Drafts it has stopped retrying are left alone. Uses your Claude plan.",
+    onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : `${RUNS.tailor.idle}${held ? LIMIT_REACHED : ""}`);
 }
 
 stagePage("tailoring", {

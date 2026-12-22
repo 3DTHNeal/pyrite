@@ -499,7 +499,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     skipped = budget.skipped()
     if skipped:
         # The last 7 days already made as many calls as you allow in a week, so this run makes none (#562).
-        text = calllimit.skipped_said(skipped, len(waiting), len(found["to_tailor"]))
+        text = calllimit.skipped_said(skipped, len(waiting), len(found["to_tailor"]), calllimit.until(conn, cfg))
         conn.execute("INSERT INTO briefings (ts, body) VALUES (?, ?)", (now(), text))
         conn.commit()
         return text
@@ -595,7 +595,7 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
                     len(drafts) if signed_out else 0)
     if budget.why:
         # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
-        text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut)} {text}"
+        text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut, calllimit.until(conn, cfg))} {text}"
     from . import spend  # Here, since spend reads this module's limits.
 
     text = f"{text} {spend.run_said(conn, began)}"
@@ -697,7 +697,7 @@ def tailor_batch(conn, cfg: dict[str, Any], report=lambda text: None, claude: st
         parts.append(f"{left} not reached before the time limit")
     from . import spend  # Here, since spend reads this module's limits.
 
-    stop = f"{calllimit.stopped(budget.why, 0, held_back + budget.cut)} " if budget.why else ""
+    stop = f"{calllimit.stopped(budget.why, 0, held_back + budget.cut, calllimit.until(conn, cfg))} " if budget.why else ""
     tailored = len(drafts) - left - len(not_written) - held_back
     said = (stop + f"Tailored {tailored} of {len(drafts)} waiting draft{'s' if len(drafts) != 1 else ''}"
             + (": " + ", ".join(parts) if parts else "") + "." + (f" {first_failure(errors)}" if errors else "") + skipped
