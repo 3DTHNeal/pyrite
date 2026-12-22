@@ -135,7 +135,7 @@ profileStep("achievements", {
             // A line from a blocked draft and the fact it disagrees with are both marked, and the new one says so (#585).
             const rivals = (item.clash || []).filter(held);
             const clash = rivals.length ? h("p", { class: "profile-fact-clash", id: `fact-clash-${++factClashIds}` },
-              `Your facts also say ${rivals.map((text) => `“${text}”`).join(" and ")}. Keep only the one that's true.`) : null;
+              `Your facts also say ${rivals.map((text) => `“${text}”`).join(" and ")}. If they measure the same thing, keep only the true one.`) : null;
             if (clash) input.setAttribute("aria-describedby", clash.id);
             const rival = form.sections.some((s) => s.items.some((other) => (other.clash || []).includes(item.text)));
             return [added && added.items[0] === item ? added.note : null, h("div", { class: clash || rival ? "profile-fact clash" : "profile-fact" },

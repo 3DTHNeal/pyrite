@@ -93,10 +93,8 @@ def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
                 fact = nearfact.nearest(line["text"], value["value"], bank)
                 if fact is None:
                     continue
-                if fact["close"]:
-                    entry["facts"].append(fact)
-                if "fact" not in value or (fact["close"] and not value["fact"]["close"]):
-                    value["fact"] = {"text": fact["text"], "close": fact["close"]}
+                entry["facts"].append(fact)
+                value.setdefault("fact", {"text": fact["text"]})
     order = list(FILES.values())
     return [{"file": file, "line": number, "text": _claim(entry["text"], entry["values"]),
              # Beside the fact it disagrees with, or where its words are most at home.

@@ -3883,10 +3883,8 @@ function replyBlock(job) {
 // (#531). The lines are the ones the check flagged it on, held to the documents as they are now; a finding that quotes
 // its line has none, and one the server can't place for certain says so rather than guess.
 const FLAGGED_LINES_SHOWN = 3;
-// The fact a blocked number most likely contradicts, under it (#584): as what your facts say when it's about the same
-// thing, and only as the nearest line when all the two share is what they count.
-const nearFact = (fact) => (fact ? h("div", { class: "near-fact" },
-  fact.close ? "Your facts say: " : "The nearest line in your fact bank: ", h("q", {}, fact.text)) : null);
+// The fact a blocked number contradicts, under it (#584): only one that plainly measures the same thing (#614).
+const nearFact = (fact) => (fact ? h("div", { class: "near-fact" }, "Your facts say: ", h("q", {}, fact.text)) : null);
 
 // `below` holds the lines quoted further down, to confirm, which are only named here (#564).
 function flaggedLines(at, below = new Set()) {

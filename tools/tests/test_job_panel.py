@@ -241,19 +241,25 @@ Madison, WI
 
 
 class NearestFact(unittest.TestCase):
-    """Phrase family: the fact a blocked number most likely contradicts is quoted as what your facts say, one that only
-    counts the same thing as the nearest line, and nothing at all where the two only share a number (#584)."""
+    """Phrase family: a fact is quoted beside a blocked number only when both lines plainly measure the same thing, since
+    the way past it is to change the line to match, or to keep one of the two (#584, #614). Anything less sure says
+    nothing: a fact about something else, quoted there, leads to deleting a true fact or writing a false line."""
 
-    def near(self, line: str, value: str) -> tuple[str, bool] | None:
-        found = nearfact.nearest(line, value, nearfact.facts(FACTS))
-        return (found["text"], found["close"]) if found else None
+    def near(self, line: str, value: str, facts: str = FACTS) -> str | None:
+        found = nearfact.nearest(line, value, nearfact.facts(facts))
+        return found["text"] if found else None
 
     MENTORED = "Mentored 3 junior firmware engineers"
+    OVERSHOOT = "Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line"
+    BOOT = "Cut motion-controller boot time from 42 s to 9 s"
+    REVIEW = "Measured it in a pilot of 8 engineers over 6 weeks; median review time down about 25%"
+    SETTLING = "Replaced a hand-tuned PID loop with a calibrated model; settling time down about 35% on the test rig"
+    IMAGE = "Cut drive image size from 512 KB to 300 KB"
+    RIG = "Built a hardware-in-the-loop rig with 140 automated tests, run nightly"
+    STUDENTS = "Taught embedded lab sections to 120 undergraduate students"
+    MEASURED = f"# Fact bank\n\n## Results\n- {OVERSHOOT}\n- {BOOT}\n- {REVIEW}\n- {SETTLING}\n- {IMAGE}\n"
 
     def test_a_line_about_the_same_thing_with_another_number_is_quoted(self):
-        overshoot = "Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line"
-        rig = "Built a hardware-in-the-loop rig with 140 automated tests, run nightly"
-        students = "Taught embedded lab sections to 120 undergraduate students"
         for line, value, fact in (
                 ("- Mentored 5 junior firmware engineers.", "5", self.MENTORED),
                 ("- Mentored 5 engineers", "5", self.MENTORED),
@@ -261,16 +267,67 @@ class NearestFact(unittest.TestCase):
                 ("Mentored twelve firmware engineers", "twelve", self.MENTORED),
                 ("Mentored forty junior engineers", "forty", self.MENTORED),
                 ("- Mentored 5 junior firmware engineers [#mentored]", "5", self.MENTORED),
-                ("- Cut belt start-up overshoot 60% on the test line", "60%", overshoot),
-                ("- Built a hardware-in-the-loop rig with 150 automated tests", "150", rig),
-                ("- Taught 240 undergraduate students in embedded lab sections", "240", students),
-                ("- Cut drive image size from 512 KB to 200 KB", "200", "Cut drive image size from 512 KB to 300 KB"),
+                ("- Built firmware tooling, and mentored 5 junior engineers", "5", self.MENTORED),
+                ("- Cut belt start-up overshoot 60% on the test line", "60%", self.OVERSHOOT),
+                ("- Built a hardware-in-the-loop rig with 150 automated tests", "150", self.RIG),
+                ("- Taught 240 undergraduate students in embedded lab sections", "240", self.STUDENTS),
+                ("- Cut drive image size from 512 KB to 200 KB", "200", self.IMAGE),
+                ("- Mentored 5 junior engineers and ran the lab", "5", self.MENTORED),
                 ("- Won a $900K grant for teaching labs", "900000", "Won a $450K grant for teaching labs")):
             with self.subTest(line=line):
-                self.assertEqual(self.near(line, value), (fact, True))
+                self.assertEqual(self.near(line, value), fact)
 
-    def test_the_same_noun_alone_is_only_the_nearest_line(self):
-        self.assertEqual(self.near("- Interviewed 12 engineers", "12"), (self.MENTORED, False))
+    def test_a_result_is_quoted_when_both_say_what_was_measured(self):
+        for line, value, fact in (
+                ("- Cut belt start-up overshoot by 60%", "60%", self.OVERSHOOT),
+                ("- Reduced belt overshoot 60%", "60%", self.OVERSHOOT),
+                ("- Overshoot at belt start-up fell 60%", "60%", self.OVERSHOOT),
+                ("- A 60% reduction in belt start-up overshoot", "60%", self.OVERSHOOT),
+                ("- Cut median review time by 50%", "50%", self.REVIEW),
+                ("- Brought review time down 50%", "50%", self.REVIEW),
+                ("- Cut settling time 50% with a calibrated model", "50%", self.SETTLING),
+                ("- Cut boot time from 42 s to 5 s", "5", self.BOOT),
+                ("- Cut motion controller boot time to 5 s", "5", self.BOOT),
+                ("- Cut the size of the drive image from 512 KB to 200 KB", "200", self.IMAGE)):
+            with self.subTest(line=line):
+                self.assertEqual(self.near(line, value, self.MEASURED), fact)
+
+    def test_nothing_is_quoted_for_a_result_of_something_else(self):
+        for line, value in (
+                # #614: these shared "cut" and "test", or "time", with a fact about another result.
+                ("- Cut test time 60%.", "60%"), ("- Cut test costs 60%", "60%"), ("- Cut line downtime 60%", "60%"),
+                ("- Cut belt motor noise 60%", "60%"), ("- Cut median hiring time by 50%", "50%"),
+                # The same words, with another one last: what was cut is its time, its costs or its size.
+                ("- Cut belt start-up time 60%", "60%"), ("- Cut belt start-up costs 60%", "60%"),
+                ("- Cut boot image size from 512 KB to 200 KB", "200"), ("- Cut log file size from 900 KB to 200 KB", "200"),
+                # Another one of the same kind of thing.
+                ("- Cut camera boot time to 5 s", "5"), ("- Cut the boot time of the camera to 5 s", "5"),
+                ("- Cut motor overshoot 60%", "60%"), ("- Cut belt start-up overshoot 60% on the packing robots", "60%"),
+                ("- Cut boot time by 33 seconds", "33"),  # 42 s to 9 s is 33 s less, so nothing disagrees.
+                # It doesn't say what was cut, or only that it was time.
+                ("- Cut time 60%", "60%"), ("- Cut it by 60%", "60%"), ("- A 60% improvement", "60%"),
+                ("- Tuned velocity loops for 60%", "60%")):
+            with self.subTest(line=line):
+                self.assertIsNone(self.near(line, value, self.MEASURED))
+
+    def test_nothing_is_quoted_for_a_count_of_something_else(self):
+        for line, value in (
+                ("- Interviewed 12 engineers", "12"), ("- Hired 12 junior firmware engineers", "12"),
+                ("- Mentored 5 senior engineers", "5"), ("- Mentored 5 junior software engineers", "5"),
+                ("- Wrote 900 unit tests for the web dashboard", "900"), ("- Ran 900 automated tests on the camera", "900"),
+                ("- Taught Python to 240 undergraduate students", "240"),
+                ("- Won a $900K grant for a robotics fleet", "900000"), ("- Worked with the test lab, on 12 engineers", "12"),
+                ("- Wrote firmware for 9 product families", "9")):
+            with self.subTest(line=line):
+                self.assertIsNone(self.near(line, value))
+
+    def test_two_facts_that_fit_as_well_quote_neither(self):
+        facts = "# Fact bank\n\n## Results\n- Cut belt overshoot 40%\n- Cut arm overshoot 20%\n"
+        self.assertIsNone(self.near("- Cut overshoot 60%", "60%", facts))
+        self.assertEqual(self.near("- Cut arm overshoot 60%", "60%", facts), "Cut arm overshoot 20%")
+        # Said twice, as the fact bank and a section of its own might, it's one fact.
+        self.assertEqual(self.near("- Cut overshoot 60%", "60%", facts.replace("arm overshoot 20%", "belt overshoot 40%")),
+                         "Cut belt overshoot 40%")
 
     def test_nothing_is_quoted_where_nothing_in_the_bank_counts_that(self):
         for line, value in (
@@ -312,7 +369,7 @@ class BlockedLines(Panel):
     def test_each_blocked_number_carries_the_fact_it_contradicts(self):
         job = self.blocked("- Mentored 5 junior firmware engineers.", "- Ran 12 services.")
         values = {value["value"]: value for at in job["check_where"]["errors"] if at for value in at["values"]}
-        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers", "close": True})
+        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers"})
         self.assertNotIn("fact", values["12"])
 
     def test_each_line_is_listed_once_with_the_section_it_fits(self):
@@ -326,7 +383,8 @@ class BlockedLines(Panel):
             ("resume.md", at + 1, "Mentored 5 junior firmware engineers.", "Research and teaching",
              ["Mentored 3 junior firmware engineers"], ""),
             ("resume.md", at + 2, "Simulated wheel slip in Python against 999 logged runs.", "Robotics and firmware",
-             ["Simulation of drive, battery and wheel slip in Python, compared against 60 logged runs"], "")])
+             # The fact's 60 runs were what it was compared with, which this doesn't say, so it isn't said to disagree.
+             [], "")])
 
     def test_a_line_the_record_contradicts_says_so(self):
         job = self.blocked("- Won the ICRA 2024 Best Paper Prize for Kubernetes.", "- Ran 12 services.")
@@ -412,7 +470,7 @@ class BlockedLines(Panel):
         # Beside the fact it disagrees with, and both marked.
         self.assertEqual(teaching[:2], ["Mentored 3 junior firmware engineers", self.NUMBER[2:]])
         self.assertEqual(seen["marked"], teaching[:2])
-        self.assertEqual(seen["about"], ["Your facts also say “Mentored 3 junior firmware engineers”. Keep only the one that's true."])
+        self.assertEqual(seen["about"], ["Your facts also say “Mentored 3 junior firmware engineers”. If they measure the same thing, keep only the true one."])
         self.assertEqual(seen["sections"]["Robotics and firmware"][-1], simulated[2:])
         self.assertIn("2 lines from the blocked draft are added, under Research and teaching and Robotics and firmware.", seen["note"])
         self.assertIn("Nothing is saved until you press Save", seen["note"])
