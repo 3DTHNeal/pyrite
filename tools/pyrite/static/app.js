@@ -1073,16 +1073,20 @@ const blockerPill = (job) => ((job.blockers || []).length
 // Where your dealbreakers are set, as a link for a sentence.
 const toDealbreakers = (cls = "linkish") => h("button", { class: cls, type: "button", onclick: () => showTab("settings/dealbreakers") }, "Settings › Dealbreakers");
 
+// Whether every dealbreaker a job has is a flag, which Before you apply quotes, so its box says both (#665).
+const heldByFlags = (job) => (job.dealbreakers || []).length > 0 && job.dealbreakers.every((hit) => hit.rule === "flags");
+const heldMeans = (job) => h("p", {}, `The daily run leaves it alone unless you press ${dealbreakerOverride(job)}. Change these in `, toDealbreakers(), ".");
+
 // A job panel's word on its dealbreakers: which of yours it has, and what that means for it.
 function dealbreakerBlock(job) {
   const hits = job.dealbreakers || [];
-  if (!hits.length) return null;
+  if (!hits.length || heldByFlags(job)) return null;
   return h("div", { class: `callout${job.priority ? "" : " bad"}` },
     h("strong", {}, job.priority ? "Your pick overrides your dealbreakers" : "Held back by your dealbreakers"),
     h("ul", {}, hits.map((hit) => h("li", {}, hit.short || hit.label))),
     job.priority
       ? h("p", {}, "You picked it, so the daily run judges and tailors it anyway.")
-      : h("p", {}, `The daily run won't judge or tailor it. ${dealbreakerOverride(job)} overrides them, or change them under `, toDealbreakers(), "."));
+      : heldMeans(job));
 }
 
 // The button that picks a job, which overrides its dealbreakers: a prospect's panel names it differently.
@@ -2475,12 +2479,13 @@ function rankingSection() {
 const SETTINGS_DEALBREAKERS = { id: "dealbreakers", label: "Dealbreakers" };
 // How long typing pauses before the server is asked what the rules would hold back.
 const DEALBREAKER_WAIT = 400;
-const DEALBREAKER_RULES = ["places", "companies", "words", "ghost_jobs", "older_than_days", "min_pay", "contract", "flags"];
+const DEALBREAKER_RULES = ["places", "companies", "words", "ghost_jobs", "older_than_days", "min_pay", "contract"];
 
 function dealbreakersSection() {
   const view = settings.dealbreakers;
   const saved = view.values;
-  // Beside each rule, how many jobs it holds back now, once the server has said.
+  // Beside each rule, how many jobs it holds back now, once the server has said. Not the flags, whose one count could
+  // only stand under the last of them: What these hold back now names each job and its flag (#665).
   const counts = Object.fromEntries(DEALBREAKER_RULES.map((rule) => [rule, h("span", { class: "muted hint dealbreaker-count" })]));
   const box = (checked) => h("input", { type: "checkbox", checked: checked === true });
   const lines = (values) => {
@@ -2576,7 +2581,6 @@ function dealbreakersSection() {
       h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml mark a job, at a cost in points if you give them any, and leave the choice to you. Tick one to rule a job out instead."),
       flags.length ? h("div", { class: "option-fields" }, flags.map((flag) => h("label", { class: "check" }, flag.input, h("span", {}, flag.label))))
         : h("p", { class: "muted" }, "Your search has no flags under [scoring]."),
-      counts.flags,
       stale.length ? h("p", { class: "muted hint" }, `Saved here, but no longer a flag under [scoring]: ${listed(stale)}. A save takes ${stale.length === 1 ? "it" : "them"} out.`) : null),
     h("div", { class: "part-actions" }, part.save, part.status), part.error,
     h("div", { class: "panel" }, h("h2", {}, "What these hold back now"),
@@ -3717,13 +3721,16 @@ function beforeApplyBlock(job) {
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`);
   if (job.applied_here >= job.company_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
+  // The ones that are dealbreakers come first when they're what holds it back, ahead of the deadline too.
   const flags = job.flag_warns || [];
+  const ruledOut = heldByFlags(job) ? flags.filter((flag) => job.dealbreakers.some((hit) => (hit.flags || []).includes(flag))) : [];
+  const held = ruledOut.length > 0 && !job.priority;
   if (!lines.length && !flags.length && !blockers.length) return null;
   const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2 && job.deadline_firm !== false) || blockers.length || same;
-  return h("div", { class: `callout${urgent ? " bad" : ""}` },
-    h("strong", {}, "Before you apply"),
-    h("ul", {}, lines.map((line) => h("li", {}, line)), flags.map((flag) => h("li", {}, h("b", {}, `${flag}.`),
-      (job.flag_quotes || {})[flag] ? ` “${job.flag_quotes[flag]}”` : "")), blockers.map((line) => {
+  const flagItem = (flag) => h("li", {}, h("b", {}, `${flag}.`), (job.flag_quotes || {})[flag] ? ` “${job.flag_quotes[flag]}”` : "");
+  return h("div", { class: `callout${urgent || held ? " bad" : ""}` },
+    h("strong", {}, held ? "Held back by your dealbreakers" : "Before you apply"),
+    h("ul", {}, ruledOut.map(flagItem), lines.map((line) => h("li", {}, line)), flags.filter((flag) => !ruledOut.includes(flag)).map(flagItem), blockers.map((line) => {
       // The label in bold, then the reason. A label written as the reason's own opening isn't said twice.
       // A label cut short with … is the reason's own start, so the reason alone says it.
       const label = blockerLabel(job, line);
@@ -3731,7 +3738,8 @@ function beforeApplyBlock(job) {
       const rest = line.startsWith(label) ? line.slice(label.length).replace(/^[.:?!]\s*/, "") : line;
       return h("li", {}, rest ? [h("b", {}, label), " ", rest] : h("b", {}, label));
     })),
-    blockers.length ? h("p", { class: "muted" }, "From this job's notes. The full reasoning is under Fit and interview notes.") : null);
+    blockers.length ? h("p", { class: "muted" }, "From this job's notes. The full reasoning is under Fit and interview notes.") : null,
+    held ? heldMeans(job) : ruledOut.length ? h("p", {}, "Your pick overrides your dealbreakers, so the daily run judges and tailors it anyway.") : null);
 }
 
 // ---- An offer's terms ----

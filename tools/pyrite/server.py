@@ -1221,9 +1221,11 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # For a stretch, what it's missing and the fact bank's own lines to lead with, held to the fact bank as it is now;
     # and in the Score's reasons, which keywords you listed the fact bank doesn't hold (#579). Neither number changes.
     job["stretch_advice"] = stretch.advice(job, get_job(conn, job_id)["fit_advice"], cfg)
+    # Before you apply quotes the flags that warn, so the Score's line has only their points (#627), and nothing of one at 0,
+    # a dealbreaker that moved no number (#665).
+    said = {f"{label.lower()} +0" for label in job["flag_warns"]}
     job["score_reasons"] = scoring.quoted_reasons(
-        stretch.marked_reasons(job["score_reasons"], stretch.unheld_keywords(job, cfg)),
-        # Before you apply quotes the ones that warn, so the Score's line has only their points (#627).
+        [reason for reason in stretch.marked_reasons(job["score_reasons"], stretch.unheld_keywords(job, cfg)) if reason not in said],
         {label: quote for label, quote in job["flag_quotes"].items() if label not in job["flag_warns"]})
     job["send_why"] = ""
     if job["status"] == "ready" and not job["posting_closed_at"] and not job["refreshing"] and not job["changed_since_check"]:

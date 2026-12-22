@@ -617,6 +617,9 @@ class OnThePage(Panel):
         def look(page, _dialogs):
             box = page.locator("#job-panel-overview .callout", has_text="Before you apply")
             return {"box": box.locator("li").all_inner_texts() if box.count() else [],
+                    "boxes": page.eval_on_selector_all("#job-panel-overview .callout", """(all) => all.filter((box) => box.querySelector("ul")).map((box) => ({
+                      head: box.querySelector("strong").innerText, bad: box.classList.contains("bad"),
+                      items: [...box.querySelectorAll("li")].map((li) => li.innerText), end: box.querySelector("p")?.innerText || "" }))"""),
                     "all": page.inner_text("#job-panel-overview"), "wide": page.evaluate("document.querySelector('#drawer').scrollWidth <= document.querySelector('#drawer').clientWidth")}
         return self.panel(look, "Overview", width=width)
 
@@ -627,16 +630,39 @@ class OnThePage(Panel):
         self.assertEqual(shown["all"].count("unable to sponsor work visas"), 1)  # In Why it ranks here, at 0 points.
         self.assertTrue(shown["wide"])
 
-    def test_a_dealbreaker_is_quoted_there_once_too(self):
+    def with_dealbreakers(self, rules, **job):
         cfg = copy.deepcopy(CFG)
-        cfg["dealbreakers"] = {"flags": [NO_VISA]}
+        cfg["dealbreakers"] = rules
         with mock.patch.object(server, "load_config", return_value=cfg):
-            shown = self.overview()
-        self.assertEqual(shown["box"], ["Clearance or citizenship. “Applicants must be U.S. persons.”",
-                                        "No visa sponsorship. “We are unable to sponsor work visas.”"])
-        self.assertIn("Held back by your dealbreakers", shown["all"])
-        self.assertIn("Flagged: No visa sponsorship\n", shown["all"])
+            return self.overview(**job)
+
+    def test_a_flag_thats_a_dealbreaker_is_said_in_one_box(self):
+        # Before you apply already quotes it, so the dealbreakers' own box would say it twice (#665).
+        shown = self.with_dealbreakers({"flags": [NO_VISA]}, width=390)
+        self.assertEqual(shown["boxes"], [{"head": "Held back by your dealbreakers", "bad": True, "items": [
+            "No visa sponsorship. “We are unable to sponsor work visas.”", "Clearance or citizenship. “Applicants must be U.S. persons.”"],
+            "end": "The daily run leaves it alone unless you press Tailor a resume next. Change these in Settings › Dealbreakers."}])
+        self.assertTrue(shown["wide"])
         self.assertEqual(shown["all"].count("unable to sponsor work visas"), 1)
+        # Its points moved nothing and the box has its words, so Why it ranks here leaves it out.
+        self.assertIn("clearance or citizenship -8", shown["all"])
+        self.assertNotIn("no visa sponsorship +0", shown["all"])
+
+    def test_a_pick_keeps_its_own_words_in_the_one_box(self):
+        shown = self.with_dealbreakers({"flags": [NO_VISA]}, priority=1, status="shortlisted")
+        self.assertEqual([(box["head"], box["bad"], box["end"]) for box in shown["boxes"]],
+                         [("Before you apply", False, "Your pick overrides your dealbreakers, so the daily run judges and tailors it anyway.")])
+
+    def test_any_other_dealbreaker_keeps_its_own_box(self):
+        shown = self.with_dealbreakers({"flags": [NO_VISA], "words": ["firmware"]}, description=f"Firmware. {self.TEXT}")
+        self.assertEqual([box["head"] for box in shown["boxes"]], ["Before you apply", "Held back by your dealbreakers"])
+        self.assertIn("The daily run leaves it alone unless you press Tailor a resume next.", shown["boxes"][1]["end"])
+
+    def test_the_settings_count_no_flags_under_the_last_one(self):
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        section = app[app.index("function dealbreakersSection() {"):app.index("function pickSettingsSection() {")]
+        self.assertNotIn("counts.flags", section)
+        self.assertNotIn('"flags"]', app[app.index("const DEALBREAKER_RULES"):][:200])
 
     def test_a_job_with_nothing_to_warn_of_has_no_box(self):
         self.assertEqual(self.overview(description="We sponsor visas.", score_reasons="[]")["box"], [])
