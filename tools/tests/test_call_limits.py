@@ -379,8 +379,9 @@ class JudgeItem(Calls):
                 mock.patch.object(tasks, "waiting", return_value={}), mock.patch.object(server, "IS_EXAMPLE", False):
             state = server.build_state(self.conn, limited(per_week=4))
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
-        # About when it lifts comes first, since a narrow window shows two lines (#586).
-        self.assertRegex(judge["detail"], r"^No run until about \w{3} \w{3} \d+: the last 7 days reached your limit on Claude calls")
+        # About when it lifts comes first, since a narrow window shows two lines (#586), then why and the way out (#640).
+        self.assertRegex(judge["detail"], r"^No runs until about \w{3} \w{3} \d+: you've reached your weekly limit on Claude calls "
+                                          r"\(4 of 4\)\. To start sooner, raise it in Settings › Daily run\.$")
         # With no button to start a run that would make none (round 3's QA, bug 10).
         self.assertIsNone(judge["action"])
         self.assertNotIn("Run Claude now", judge["detail"])

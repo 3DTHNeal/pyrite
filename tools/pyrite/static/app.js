@@ -619,11 +619,14 @@ function renderBriefing() {
         b.failed.detail ? h("details", {}, h("summary", {}, `What the run did${parts.length || pick ? `. Out of date: ${why}.${pick}` : ""}`),
           h("p", {}, b.failed.detail)) : null));
   }
+  // What a run lost to Claude's failures is marked above the rest of its report, out of date or not (#622).
+  const lost = b.lost ? h("div", { class: "callout bad failed-report lost-report" }, h("strong", {}, b.lost.line), h("p", {}, b.lost.next)) : null;
+  const body = b.lost ? b.lost.detail : b.body;
   // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
-  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), " ", b.body);
-  return fill($("briefing"), h("details", { class: "stale-report" },
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), ...(lost ? [lost] : [" "]), body);
+  return fill($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
-    h("p", {}, b.body)));
+    h("p", {}, body)));
 }
 
 // Checking again rebuilds the documents, which can take a minute each, so it runs one at a time and says how far it's got.

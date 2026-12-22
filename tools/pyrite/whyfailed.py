@@ -98,6 +98,16 @@ def outcome(message: str, at: datetime, worked: bool = False, name: str = "The r
             "line": f"{name} failed at {clock(at)}: {why}. {kept}"}
 
 
+def lost(count: int, of: int, what: str, done: str, errors: list[str]) -> dict[str, str]:
+    """What Claude's failures cost a run that did the rest of its work (#622): `line` opens its report and `next` is the
+    step. The cause is the one that stopped most of them, or the latest of those tied, which is what the step meets."""
+    causes = [cause(message) for message in errors]
+    message = max(reversed(errors), key=lambda said: causes.count(cause(said)))
+    why, following = _said(cause(message), message)
+    many = f"{count} {what}{'' if count == 1 else 's'}" if count == of else f"{count} of {of} {what}s"
+    return {"line": f"{many} couldn't be {done}: {why}.", "next": following, "cause": cause(message)}
+
+
 def short(problem: dict[str, Any]) -> str:
     """The cause and the next step, to follow "The last run failed: ". A narrow window shows two lines of it, so what
     was kept is left to the field report over it."""

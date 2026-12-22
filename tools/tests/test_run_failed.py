@@ -242,6 +242,104 @@ class FieldReport(FailedRun):
         self.assertFalse((self.root / folder / "cover-letter.md").exists())
 
 
+class PartlyLost(OnThePage, FailedRun):
+    """A run that wrote some drafts and lost others to Claude finishes, and says what it lost first (#622)."""
+    OFFLINE = "API Error: Unable to connect to API (ENOTFOUND)"
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE jobs SET status = 'shortlisted', fit = 'strong'")
+        self.conn.execute("UPDATE jobs SET status = 'applied', applied_at = first_seen WHERE id = ?", (self.job,))
+        self.postings += [self.add(source_id=f"q{n}", company=f"Late{n}", title="Principal Firmware Engineer", score=70 - n,
+                                   status="shortlisted", fit="strong", description="We need firmware people.") for n in range(2)]
+        self.conn.commit()
+
+    def writes_then(self, *errors):
+        """Claude writes the first draft, then stops with each error in turn."""
+        left = [None, *errors]
+
+        def fake(cmd, input=None, **kw):
+            said = left.pop(0) if left else errors[-1]
+            if said:
+                return subprocess.CompletedProcess(cmd, 1, stdout=said, stderr="")
+            path = cmd[cmd.index("--allowedTools") + 1].split("Edit(./")[1].split(")")[0]
+            (self.root / path).write_text(self.draft, encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout="Done.", stderr="")
+        patcher = mock.patch.object(claude_code, "run_process", side_effect=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_report_opens_with_what_was_lost_why_and_the_step(self):
+        self.writes_then(self.OFFLINE)
+        ok, last = self.run_it()
+        self.assertTrue(ok)  # It did some of its work, so it isn't a failed run.
+        body = self.state()["briefing"]["body"]
+        self.assertTrue(body.startswith("3 of 4 drafts couldn't be written: Claude couldn't be reached. Check your internet "
+                                        "connection, then run it again."), body)
+        self.assertEqual(last["detail"], body)
+        self.assertIn("1 resume is ready", body)
+        self.assertIn("Couldn't tailor", body)  # Which ones.
+        self.assertNotIn("The first failure", body)  # The first line said why.
+
+    def test_the_cause_is_what_stopped_most_of_them_and_the_latest_of_a_tie(self):
+        for errors, wants in (((self.OVERLOADED, self.OFFLINE, self.OFFLINE), "Claude couldn't be reached"),
+                              ((self.OFFLINE, self.OFFLINE, self.OVERLOADED), "Claude couldn't be reached"),
+                              (("Something odd", self.OFFLINE, self.OVERLOADED), "Claude was overloaded")):
+            with self.subTest(wants):
+                self.assertIn(wants, whyfailed.lost(3, 4, "draft", "written", list(errors))["line"])
+
+    def test_one_lost_reads_as_one_and_an_unknown_cause_keeps_what_claude_said(self):
+        found = whyfailed.lost(1, 2, "draft", "written", ["Claude stopped with an error: Something odd"])
+        self.assertEqual(found["line"], "1 of 2 drafts couldn't be written: Claude stopped with an error.")
+        self.assertEqual(whyfailed.lost(1, 1, "draft", "written", [self.OFFLINE])["line"],
+                         "1 draft couldn't be written: Claude couldn't be reached.")
+        self.writes_then("Something odd")
+        self.run_it()
+        self.assertIn("The first failure: Claude stopped with an error: Something odd.", self.state()["briefing"]["body"])
+
+    def test_postings_that_couldnt_be_judged_are_said_so_too(self):
+        self.conn.execute("UPDATE jobs SET status = 'passed' WHERE status = 'shortlisted'")
+        for n in range(2):
+            self.add(source_id=f"n{n}", company=f"New{n}", title="Principal Firmware Engineer", score=90, description="Firmware.")
+        self.conn.commit()
+        self.claude_says({"fit": "skip", "reason": "No."}, self.OVERLOADED)
+        self.run_it()
+        self.assertIn("1 of 2 postings couldn't be judged: Claude was overloaded.", self.state()["briefing"]["body"].splitlines()[0])
+
+    def test_a_run_that_lost_nothing_opens_as_before(self):
+        self.writes_then(None)
+        self.run_it()
+        self.assertNotIn("couldn't", self.state()["briefing"]["body"])
+        self.assertNotIn("lost", self.state()["briefing"])
+
+    def test_a_batch_opens_with_it_too(self):
+        self.writes_then(self.OFFLINE)
+        ok, last = self.run_it(tasks.TAILOR)
+        self.assertTrue(ok)
+        self.assertTrue(last["detail"].startswith("3 of 4 drafts couldn't be written: Claude couldn't be reached."), last["detail"])
+        self.assertNotIn("The first failure", last["detail"])
+
+    def test_the_page_marks_it_and_still_does_once_the_report_is_out_of_date(self):
+        self.writes_then(self.OFFLINE)
+        self.run_it()
+
+        def look(page, dialogs):
+            page.wait_for_selector("#briefing .callout")
+            fresh = page.text_content("#briefing .callout"), page.text_content("#briefing")
+            ready = self.conn.execute("SELECT id FROM jobs WHERE status = 'ready'").fetchone()[0]
+            self.conn.execute("UPDATE jobs SET status = 'passed' WHERE id = ?", (ready,))
+            self.conn.commit()
+            page.evaluate("refresh()")
+            page.wait_for_selector("#briefing .stale-report")
+            return fresh, page.text_content("#briefing .callout")
+        (callout, whole), stale = self.on_page(look, "#orders")
+        self.assertEqual(callout, "3 of 4 drafts couldn't be written: Claude couldn't be reached."
+                                  "Check your internet connection, then run it again.")
+        self.assertEqual(whole.count("couldn't be written"), 1)
+        self.assertIn("1 resume is ready", whole)
+        self.assertEqual(stale, callout)
+
+
 class HealthHint(FailedRun):
     def test_the_health_check_says_the_cause_not_always_to_sign_in(self):
         for said, wants, never in ((self.OVERLOADED, "Claude was overloaded", "signed in"), (SIGNED_OUT, "isn't signed in", "overloaded")):

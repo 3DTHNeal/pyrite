@@ -217,6 +217,7 @@ div.order:hover { background: transparent; }
 .group-items li { position: relative; }
 .group-items li::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; border-left: 2px solid var(--line); }
 .failed-report { margin-top: 6px; white-space: normal; color: var(--ink); }
+.lost-report { margin-bottom: 8px; }
 .failed-report summary { margin-top: 6px; cursor: pointer; color: var(--ink-2); }
 .failed-report details p { color: var(--ink-2); white-space: pre-wrap; }
 .stale-report { color: var(--ink-3); }
