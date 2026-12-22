@@ -189,6 +189,29 @@ class GroupOrder(Base):
         self.assertEqual(kinds[:3], ["Act now", "Closing soon", "Send"])
         self.assertLess(kinds.index("Send"), kinds.index("Finish setup"))
 
+    def test_blocked_and_closing_soon_come_right_after_send_and_the_interviews(self):
+        # #589: one edit makes a blocked draft one to send today, so it isn't last, below setup and follow-ups.
+        today = date.today()
+        self.add(source_id="blocked", company="Pemberton", status="needs_fix", fit="good", score=75)
+        self.add(source_id="closing", company="Fenwick", status="shortlisted",
+                 description=f"Applications accepted until {spelled(today + timedelta(days=4))}.")
+        self.add(source_id="new", company="Marlow Labs", status="new", score=60)
+        talk = self.add(source_id="talk", company="Halcyon Labs", status="responded", applied_at=store.now())
+        interviews.add_round(self.conn, talk, {"at": f"{today + timedelta(days=4)}T10:00", "kind": "phone_screen"})
+        kinds = [kind for kind in self.kinds() if kind != "New listing"]
+        self.assertEqual(kinds, ["Send", "Upcoming", "Blocked", "Closing soon", "Judge", "Finish setup", "Follow up"])
+
+    def test_a_blocked_draft_that_closes_within_two_days_leads_and_says_when(self):
+        # Like anything else that closes that soon. It's on the list once, as Blocked, so Closing soon never said its date.
+        tomorrow = date.today() + timedelta(days=1)
+        self.add(source_id="blocked", company="Pemberton", status="needs_fix", fit="good", score=75,
+                 description=f"Applications accepted until {spelled(tomorrow)}.")
+        state = server.build_state(self.conn, CFG)
+        self.assertEqual([g["kind"] for g in state["inbox"]][:2], ["Blocked", "Send"])
+        item = next(o for o in state["orders"] if o["kind"] == "Blocked")
+        self.assertTrue(item["detail"].startswith("Apply by tomorrow"), item["detail"])
+        self.assertTrue(item["own"].startswith("Apply by tomorrow"), item["own"])
+
     def test_with_nothing_ready_setup_still_comes_first(self):
         self.conn.execute("UPDATE jobs SET status = 'shortlisted' WHERE status = 'ready'")
         self.assertEqual(self.kinds()[0], "Finish setup")

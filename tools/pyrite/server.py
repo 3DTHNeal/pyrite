@@ -109,6 +109,7 @@ from .store import (
     ROOT,
     STATUSES,
     TAILOR_REQUESTED,
+    TODO_BLOCKED,
     TODO_CLOSING,
     TODO_DUE,
     TODO_FIX,
@@ -481,6 +482,14 @@ def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
 def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (), ghost_days: int = 0,
             reach_out: bool = True) -> list[dict[str, Any]]:
     """Today's to-do list, most urgent first. `reach_out` False leaves out the reminders to write to hiring managers."""
+    def soon(job):
+        """Urgent: closing within SOON days, or a floor date already past."""
+        days = job["days_to_deadline"]
+        return bool(job.get("decide_soon")) and days is not None and days <= SOON
+
+    def joined(*parts):
+        return " ".join(part for part in parts if part)
+
     orders = []
     reach: list[dict[str, Any]] = []
     for alert in alerts:
@@ -523,16 +532,12 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
         elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
             reach.append(job)
         elif job["status"] == "needs_fix":
-            orders.append({"rank": TODO_FIX, "kind": "Blocked", "job_id": job["id"], "text": name, "drawer": "documents",
-                           **_blocked_words(job, fix_limit)})
-    def soon(job):
-        """Urgent: closing within SOON days, or a floor date already past."""
-        days = job["days_to_deadline"]
-        return bool(job.get("decide_soon")) and days is not None and days <= SOON
-
-    def joined(*parts):
-        return " ".join(part for part in parts if part)
-
+            # One edit can make it a draft to send today, so it sits right after them (#589). This is the job's one item,
+            # so a deadline that's close leads it, as it would lead Closing soon, unless a dealbreaker holds it back.
+            closes = _deadline_text(job) if job.get("decide_soon") and not dealbreakers.holds(job) else ""
+            orders.append({"rank": TODO_CLOSING if closes and soon(job) else TODO_BLOCKED, "kind": "Blocked", "job_id": job["id"],
+                           "text": name, "drawer": "documents",
+                           **{key: joined(closes, said) for key, said in _blocked_words(job, fix_limit).items()}})
     # In the order to send them, as the field report picks its "send first" (#526): the ones closing first lead, so a
     # deadline is never cut off the end of the list, then strong fits before good before stretch. Every one is listed,
     # so Send counts what the header's "ready to send" does: a long group starts folded on the page (#525).
@@ -580,7 +585,7 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                      key=lambda j: (max(j["days_to_deadline"], 0), -j["rank"]))
     for job in closing[:5]:
         decide = "Tailor it now or pass." if job["status"] != "new" else "Decide now: use Tailor this one first, or pass."
-        orders.append({"rank": TODO_CLOSING if soon(job) else TODO_FIX, "kind": "Closing soon", "job_id": job["id"],
+        orders.append({"rank": TODO_CLOSING if soon(job) else TODO_BLOCKED, "kind": "Closing soon", "job_id": job["id"],
                        "text": f"{job['company']}: {job['title']}",
                        "own": joined(_deadline_text(job), _history_text(job)), "detail": joined(_deadline_text(job), _history_text(job), decide)})
         listed.add(job["id"])
