@@ -6,4 +6,5 @@
 
 ### Fixed
 
+- Why it ranks here no longer marks a keyword your fact bank holds in the singular or the plural, such as "controls" where it says "motor control". One it still can't find now says "not found as written in your fact bank". The Score's points don't change.
 - The Clearance or citizenship flag also catches "U.S. persons", green card holders, U.S. citizenship, ITAR and export-controlled work, and no longer marks a posting that says a clearance isn't required. Its pattern is now `@clearance`, a name for wordings Pyrite keeps. A workspace you already have keeps its own `search.toml`: `pyrite doctor` shows the line to paste.
