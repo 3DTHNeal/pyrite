@@ -7,6 +7,7 @@ import io
 import subprocess
 import unittest.mock as mock
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, CONFIDENTIAL, ClaudeRun
@@ -359,6 +360,62 @@ class JudgeItem(Calls):
             state = server.build_state(self.conn, limited(per_run=2))
         judge = next(o for o in state["orders"] if o["kind"] == "Judge")
         self.assertIn("Claude calls by Pyrite's estimate, which your limit stops at 2, and can take a while", judge["detail"])
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class EstimateOnTheCommandLine(Calls):
+    """`pyrite run` says what it may spend, as Run Claude now's question does (#563)."""
+    LEAD = "About 3 to 15 Claude calls: 3 postings to judge, up to 3 drafts at up to 4 calls each."
+
+    def setUp(self):
+        super().setUp()
+        self.ran = mock.Mock(return_value="Judged 3.")
+        for patcher in (mock.patch.object(store, "DB_PATH", Path(self.tmp.name) / "t.db"), mock.patch.object(store, "IS_EXAMPLE", False),
+                        mock.patch.object(tasks, "not_ready", return_value=None), mock.patch.object(daily, "run", self.ran)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def command(self, *args, out=None):
+        out = out or io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            cli.main(["run", *args])
+        return out.getvalue()
+
+    def test_estimate_prints_the_questions_sentence_and_runs_nothing(self):
+        from pyrite import server
+        said = self.command("--estimate")
+        self.assertEqual(said, f"{self.LEAD}\n")
+        with mock.patch.object(server, "IS_EXAMPLE", False):
+            self.assertEqual(server.build_state(self.conn, CFG)["spend"]["runs"][tasks.CLAUDE]["lead"], self.LEAD)
+        self.ran.assert_not_called()
+        self.assertEqual(tasks.latest(self.conn), {})  # Nor does it leave a run on the dashboard.
+
+    def test_it_says_what_a_limit_would_stop_and_works_while_paused(self):
+        with mock.patch("pyrite.interviews.paused", return_value={"until": None}), \
+                mock.patch.object(cli, "load_config", return_value=limited(per_run=4)):
+            self.assertIn("Your limit stops it at 4 Claude calls", self.command("--estimate"))
+        self.earlier_calls(2)
+        with mock.patch.object(cli, "load_config", return_value=limited(per_week=2)):
+            self.assertIn("so it would make none until about", self.command("--estimate"))
+
+    def test_nothing_waiting_says_so(self):
+        self.conn.execute("UPDATE jobs SET status = 'passed'")
+        self.conn.commit()
+        self.assertEqual(self.command("--estimate"), "Nothing is waiting, so it should make no Claude calls.\n")
+
+    def test_a_run_that_cant_start_says_why_rather_than_a_number(self):
+        with mock.patch.object(tasks, "not_ready", return_value="profile/facts.md is still blank."), self.assertRaises(SystemExit) as stop:
+            self.command("--estimate")
+        self.assertEqual(stop.exception.code, "profile/facts.md is still blank.")
+
+    def test_on_a_terminal_a_run_says_it_first_and_a_scheduled_one_doesnt(self):
+        self.assertEqual(self.command(out=Terminal()), f"{self.LEAD}\nJudged 3.\n")
+        self.assertEqual(self.command(), "Judged 3.\n")
+        self.assertEqual(self.ran.call_count, 2)
 
 
 class CommandLine(ClaudeRun):

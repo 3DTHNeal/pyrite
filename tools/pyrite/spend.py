@@ -16,6 +16,7 @@ from typing import Any
 from . import aiusage_review, answers, calllimit, claude_code, culture, localtax, outlook, prep, refresh, skillage, tasks, worksearch
 from .calllimit import calls
 from .daily import ATTEMPTS, RUN_KINDS
+from .pipeline import queue
 
 # A first try at a draft, up to two fixes when the assay blocks it, and one pass to clear the warnings of one that passed.
 PER_DRAFT = ATTEMPTS + 1
@@ -227,6 +228,13 @@ def estimates(conn, cfg: dict[str, Any], judge: int = 0, in_line: int = 0, batch
         # Settings › Daily run works its worst case out again as you type, from these.
         "daily": {"per_draft": PER_DRAFT, "worst": worst_case(cfg), "last": f"The last run made {used(last)}." if last else ""},
     }
+
+
+def daily_said(conn, cfg: dict[str, Any]) -> str:
+    """What a daily run started now may spend, for `pyrite run`: the sentence Run Claude now's question leads with (#563)."""
+    waiting = queue(conn, cfg)
+    found = estimates(conn, cfg, judge=len(waiting["to_triage"]), in_line=len(waiting["to_tailor"]))
+    return str(found["runs"][tasks.CLAUDE]["lead"])
 
 
 def run_said(conn, since: str, kinds: tuple[str, ...] = RUN_KINDS) -> str:

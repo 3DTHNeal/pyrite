@@ -69,12 +69,15 @@ def _print_json(data) -> None:
 def _as_json(args: argparse.Namespace) -> bool:
     """Whether a command prints JSON: when asked to with --json, and whenever its output goes to a pipe or a file, as it
     does for the daily run, a scheduled task and any script. A person at a terminal gets words."""
-    if getattr(args, "json", False):
-        return True
+    return bool(getattr(args, "json", False)) or not _on_terminal()
+
+
+def _on_terminal() -> bool:
+    """Whether a person reads the output as it's printed."""
     try:
-        return not sys.stdout.isatty()
+        return sys.stdout.isatty()
     except (AttributeError, ValueError):  # No stdout at all under pythonw, or one already closed.
-        return True
+        return False
 
 
 @_with_db
@@ -488,6 +491,11 @@ def _run_task(kind: str, wait: bool = False, args: str | None = None) -> None:
                     if not store.busy(err):
                         raise
                 sys.exit(why)
+        if kind == tasks.CLAUDE and _on_terminal():
+            from . import spend
+
+            # Someone at a terminal sees what it may spend, as the dashboard's question says it, in time to stop it (#563).
+            print(spend.daily_said(conn, load_config()), flush=True)
         try:
             task_id = tasks.begin(conn, kind, args)
         except ValueError as err:
@@ -651,7 +659,17 @@ def cmd_sweep(args):
 
 
 def cmd_run(args):
-    """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does."""
+    """Judge new postings and tailor the best, with Claude given no shell. What the Run Claude now button does. With
+    --estimate, only say what a run may spend, paused or not."""
+    if args.estimate:
+        from . import spend, tasks
+
+        why = tasks.not_ready(tasks.CLAUDE)
+        if why:
+            sys.exit(why)
+        with closing(_open_db()) as conn:
+            print(spend.daily_said(conn, load_config()))
+        return
     if not _held(args, limits=True):
         _run_task("claude", wait=True)
 
@@ -1733,6 +1751,7 @@ def build_parser() -> argparse.ArgumentParser:
             epilog="See docs/schedule.md for the daily run and its settings.")
     p.add_argument("--anyway", action="store_true", help="run even while Settings › Daily run has the daily runs paused. "
                                                          "Your Claude call limits still hold: change them there")
+    p.add_argument("--estimate", action="store_true", help="say about how many Claude calls a run would make now, and run nothing")
     p.set_defaults(func=cmd_run)
 
     p = command("generic", "write a generic resume for no particular posting, optionally leaning towards a strength",

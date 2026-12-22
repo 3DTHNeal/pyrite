@@ -1,3 +1,7 @@
+### Added
+
+- `pyrite run --estimate` says about how many Claude calls a daily run would make now, as **Run Claude now** does before it asks, and runs nothing. On a terminal, `pyrite run` says it before it starts.
+
 ### Changed
 
 - A daily run that failed says so in one line at the top of its field report, such as "The run failed at 7:00 AM: Claude was overloaded. Nothing was lost.", with a next step that fits the cause: run it again later, sign in, or wait for your plan's limit to lift. The long detail is folded under it, and To do, the status line and `pyrite run` lead with the cause instead of repeating the paragraph.
