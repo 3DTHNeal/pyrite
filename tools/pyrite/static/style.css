@@ -281,7 +281,7 @@ td.empty-state .stage-icon { display: block; margin: 0 auto 8px; }
 .column-hint { color: var(--ink-3); font-size: 12px; padding: 0 6px 8px; }
 .column > .row { padding: 0 2px 8px; }
 /* Columns run to the bottom of the window, so a long one scrolls in place and the page doesn't. */
-.cards { display: grid; gap: 6px; max-height: max(320px, calc(100vh - 250px)); overflow-y: auto; }
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: max(320px, calc(100vh - 250px)); overflow-y: auto; }
 .card { display: block; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 11px; cursor: pointer; box-shadow: var(--shadow); transition: border-color .12s, box-shadow .12s, transform .12s; }
 .card:hover { border-color: var(--accent); box-shadow: var(--shadow-lift); transform: translateY(-1px); }
 @media (prefers-reduced-motion: reduce) { .card, .card:hover { transition: none; transform: none; } }
@@ -357,9 +357,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 #radar.track-folded .fold-track, #radar.posted-folded .fold-posted { display: block; }
 #radar.signals-folded .fold-signals { display: flex; }
 #radar.posted-folded td.pay { white-space: normal; }
-/* A long signal, such as Pays well above similar roles, wraps rather than holding its column open. Half a line's height
+/* A long signal, such as Pays well above similar roles, wraps rather than holding its column open or being cut off in a card (#630). Half a line's height
    rounds a one-line pill as fully as the usual 999px, and keeps a two-line one's corners clear of its words. */
-#radar .pill { white-space: normal; border-radius: 9px; }
+#radar .pill, .card .pill { white-space: normal; border-radius: 9px; }
 .row-actions .btn + .btn { margin-left: 4px; }
 .btn.small { padding: 2px 8px; font-size: 12px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
