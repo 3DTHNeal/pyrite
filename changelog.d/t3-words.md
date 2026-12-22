@@ -1,6 +1,7 @@
 ### Changed
 
 - A flag you made a dealbreaker is said once on a job's Overview: **Before you apply** and **Held back by your dealbreakers** are one box, the dealbreakers first. Settings › Dealbreakers no longer shows the flags' count under whichever flag came last (#665).
+- **Whitelist**, on Gaps to answer, Off limits and in `pyrite gaps`, is now **Stop asking**, since it approves nothing: drafts still can't claim it (#657).
 
 ### Fixed
 

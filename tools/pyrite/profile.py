@@ -305,7 +305,7 @@ def _questions(found: dict[str, Any]) -> str:
         return f"{util.plural(len(asked), 'question')} from {util.plural(found['applications'], 'application')}"
     whitelisted = sum(1 for g in found["groups"] if g["state"] == "answered" and g["answer"].get("answer") == "dismissed")
     if whitelisted:
-        return f"Reviewed: {whitelisted} whitelisted, nothing new"
+        return f"Reviewed: {whitelisted} not asked again, nothing new"
     return "Nothing keeps coming up" if found["applications"] else "No applications yet"
 
 

@@ -479,12 +479,12 @@ def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
                      f"under [guard] unsupported matches, so a draft can make {'it' if one else 'them'} and pass the assay: "
                      f"{'; '.join(f'“{line}”' for line in lines[:3])}{more}.",
              "fix": "For each, add a pattern to unsupported under [guard] in profile/search.toml that matches how a draft "
-                    "would word the claim, such as 'safety[- ]certifi\\w+' for a safety certification, or whitelist it with "
-                    "a reason on the dashboard's Profile tab, under Off limits.",
+                    "would word the claim, such as 'safety[- ]certifi\\w+' for a safety certification, or stop asking "
+                    "about it, with a reason, on the dashboard's Profile tab, under Off limits.",
              "title": f"{util.plural(len(lines), 'line')} under Unsupported {'has' if one else 'have'} no pattern blocking "
                       f"{'it' if one else 'them'} and {'is' if one else 'are'} waiting for your review.",
-             "detail": "Block each with a pattern, or whitelist it with a reason. A whitelisted line stays under "
-                       "Unsupported for the drafter, and only a new line asks again.",
+             "detail": "Block each with a pattern, or stop asking about it, with a reason. It stays under "
+                       "Unsupported for the drafter, and only a new line is asked about.",
              "step": "offlimits"}]
 
 

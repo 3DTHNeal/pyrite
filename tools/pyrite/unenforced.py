@@ -112,7 +112,7 @@ def review(root: Path | None = None, cfg: dict[str, Any] | None = None) -> list[
 def _reason(value: object) -> str:
     text = forms.one_line(value if isinstance(value, str) else "", "The reason")
     if not text:
-        raise ValueError("Say why, in a few words: the reason is kept with each whitelisted line for reference.")
+        raise ValueError("Say why, in a few words: the reason is kept with each line for reference.")
     if len(text) > MAX_REASON:
         raise ValueError(f"The reason is over {MAX_REASON} characters. Keep it to a line.")
     return text
@@ -154,7 +154,7 @@ def whitelist(lines: object, reason: object, root: Path | None = None, cfg: dict
     why = _reason(reason)
     wanted = [line for line in lines if isinstance(line, str)] if isinstance(lines, list) else []
     if not wanted:
-        raise ValueError("Choose the lines to whitelist.")
+        raise ValueError("Choose the lines to stop asking about.")
     current = {key(line): line for line, _rel in loose(cfg if cfg is not None else _config(root), root)}
     if any(key(line) not in current for line in wanted):
         raise ValueError("A line has changed, or a pattern blocks it now, since the page read it. Reload and try again.")
@@ -165,7 +165,7 @@ def whitelist(lines: object, reason: object, root: Path | None = None, cfg: dict
         for row in made:
             facts = reviewnotes.with_line_note(facts, row["line"], why)
         return facts
-    _write_facts(noted, f"Off limits: whitelisted {len(made)} line{'' if len(made) == 1 else 's'} with a reason")
+    _write_facts(noted, f"Off limits: stopped asking about {len(made)} line{'' if len(made) == 1 else 's'} with a reason")
     rows = [row for row in whitelisted(root) if key(row["line"]) not in set(keys)] + made
     _save(rows, root)
     if conn is not None:

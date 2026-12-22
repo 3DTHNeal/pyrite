@@ -186,17 +186,17 @@ profileStep("offlimits", {
       picks.ticked = picks.ticked.filter((line) => waiting.some((row) => row.line === line));
       const mentions = (row) => pill(row.mentions >= 3 ? "warn" : "", row.mentions ? profileCount(row.mentions, "application") : "not in any notes");
       const reason = h("input", { type: "text", value: picks.reason, disabled: off, maxlength: 300,
-        placeholder: "Why, such as: drafts read it from facts.md, and it's too vague for a pattern", "aria-label": "Why you're whitelisting them" });
-      const whitelistTicked = h("button", { class: "btn small", type: "button", disabled: off || !picks.ticked.length }, `Whitelist ticked (${picks.ticked.length})`);
+        placeholder: "Why, such as: drafts read it from facts.md, and it's too vague for a pattern", "aria-label": "Why to stop asking about them" });
+      const whitelistTicked = h("button", { class: "btn small", type: "button", disabled: off || !picks.ticked.length }, `Stop asking about ticked (${picks.ticked.length})`);
       reason.addEventListener("input", () => { picks.reason = reason.value; });
       whitelistTicked.addEventListener("click", (e) => reviewOf({ action: "whitelist", lines: picks.ticked, reason: picks.reason }, e.currentTarget,
-        `Whitelisted ${profileCount(picks.ticked.length, "line")}. Your reason is kept with each.`));
+        `Won't ask again about ${profileCount(picks.ticked.length, "line")}. Your reason is kept with each.`));
       const rows = waiting.map((row) => {
         const box = h("input", { type: "checkbox", checked: picks.ticked.includes(row.line), disabled: off, "aria-label": `Tick ${row.line}` });
         box.addEventListener("change", () => {
           picks.ticked = box.checked ? [...picks.ticked, row.line] : picks.ticked.filter((line) => line !== row.line);
           whitelistTicked.disabled = off || !picks.ticked.length;
-          whitelistTicked.textContent = `Whitelist ticked (${picks.ticked.length})`;
+          whitelistTicked.textContent = `Stop asking about ticked (${picks.ticked.length})`;
         });
         const adding = form.nottrue.add.includes(row.line);
         return h("li", { class: "row" }, box, h("span", {}, row.line), " ", mentions(row), h("span", { class: "spacer" }),
@@ -210,13 +210,13 @@ profileStep("offlimits", {
           + "not to claim them. Most raised in your applications' notes first. A reason you give goes into facts.md under the line, as a note the "
           + "drafter reads, and your unsent drafts written without it are flagged for rework."),
         waiting.length ? h("ul", { class: "stack" }, rows) : h("p", { class: "muted" }, "Every line has been looked at. A new one will be asked about here."),
-        waiting.length ? h("div", { class: "stack" }, profileField("Reason, kept with each line you whitelist", reason),
+        waiting.length ? h("div", { class: "stack" }, profileField("Reason, kept with each line", reason),
           h("div", { class: "row" }, whitelistTicked,
             h("button", { class: "btn small", type: "button", disabled: off || !unqueued.length, onclick: (e) => reviewOf({ action: "whitelist", lines: unqueued.map((row) => row.line), reason: picks.reason },
-              e.currentTarget, `Whitelisted ${profileCount(unqueued.length, "line")}. Your reason is kept with each.`) },
-            !unqueued.length ? "All queued to block" : unqueued.length < waiting.length ? `Whitelist the other ${unqueued.length}` : `Whitelist all ${waiting.length}`))) : null,
+              e.currentTarget, `Won't ask again about ${profileCount(unqueued.length, "line")}. Your reason is kept with each.`) },
+            !unqueued.length ? "All queued to block" : unqueued.length < waiting.length ? `Stop asking about the other ${unqueued.length}` : `Stop asking about all ${waiting.length}`))) : null,
         reviewError,
-        done.length ? h("details", {}, h("summary", {}, `Whitelisted (${done.length})`),
+        done.length ? h("details", {}, h("summary", {}, `Not asked again (${done.length})`),
           h("ul", { class: "stack" }, done.map((row) => h("li", {}, h("b", {}, row.line), " ", mentions(row),
             h("span", { class: "muted" }, ` · ${String(row.at || "").slice(0, 10)}: ${row.reason}`), " ",
             h("button", { class: "btn small", type: "button", disabled: off, onclick: (e) => reviewOf({ action: "forget", line: row.line }, e.currentTarget,

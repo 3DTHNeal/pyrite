@@ -1,10 +1,12 @@
 """The gaps that keep coming up: reading the numbered gap lists in each application's notes, grouping the ones that
 name the same requirement, and turning answers into fact-bank lines and rework flags. All of it on the fictional
 example, whose two applications both list Rust and team size as gaps."""
+import ast
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -300,6 +302,21 @@ class Answering(Workspace):
         server._gap_question({"action": "forget", "id": "rust"})
         self.assertEqual(self.facts(), before)
 
+    def test_no_screen_or_message_says_whitelist(self):
+        # It sounds like approving the claim, and does the reverse (#657). The names in the code and the saved files stay.
+        kept, found = {"whitelist", "whitelisted"}, []
+        for path in sorted(Path(gaps.__file__).parent.glob("**/*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            docs = {id(node.body[0].value) for node in ast.walk(tree)
+                    if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef)) and node.body and isinstance(node.body[0], ast.Expr)}
+            found += [f"{path.name}: {node.value[:80]}" for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                      and id(node) not in docs and node.value not in kept and "whitelist" in node.value.lower()]
+        for path in sorted(server.STATIC.glob("**/*.js")):
+            code = re.sub(r"^\s*//.*$", "", path.read_text(encoding="utf-8"), flags=re.M)
+            found += [f"{path.name}: {said[:80]}" for said in re.findall(r'"[^"\n]*"|`[^`]*`', code)
+                      if said.strip('"') not in kept and "whitelist" in said.lower()]
+        self.assertEqual(found, [])
+
     def test_whitelisting_the_rest_reviews_the_round_until_a_new_gap_comes(self):
         before = self.facts()
         self.assertEqual(next(s for s in profile.view()["steps"] if s["id"] == "gaps")["status"], "attention")
@@ -319,7 +336,7 @@ class Answering(Workspace):
         view = profile.view()
         section = next(s for s in view["steps"] if s["id"] == "gaps")
         self.assertEqual(section["status"], "set")
-        self.assertEqual(section["summary"], "Reviewed: 2 whitelisted, nothing new")
+        self.assertEqual(section["summary"], "Reviewed: 2 not asked again, nothing new")
         self.assertFalse(any(n["step"] == "gaps" for n in view["needs"]))
         # A requirement that's new to the notes is asked, alone, and the section wants you again.
         fourth = self.root / "applications" / "2026-12-hooli-firmware-lead"
@@ -395,7 +412,7 @@ class Command(Workspace):
         self.assertIn("Choose the section", self.run_cli("answer", "travel", "--yes", "Travelled a lot"))
         self.assertIn("Answer with --yes", self.run_cli("answer", "travel"))
         self.assertIn("--reason", self.run_cli("answer", "travel", "--dismiss"))
-        self.assertIn("Whitelisted", self.run_cli("answer", "travel", "--dismiss", "--reason", "A choice, not a fact."))
+        self.assertIn("Stopped asking about", self.run_cli("answer", "travel", "--dismiss", "--reason", "A choice, not a fact."))
         self.assertEqual({r["id"]: r.get("reason") for r in gaps.answers()}["travel"], "A choice, not a fact.")
         self.assertIn("will be asked again", self.run_cli("forget", "travel"))
         self.assertIn("No gap called", self.run_cli("answer", "nope", "--no"))

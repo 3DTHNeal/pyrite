@@ -2303,7 +2303,7 @@ def _gap_question(body: dict[str, Any]) -> dict[str, Any]:
         if not gaps.forget(gap_id):
             raise ValueError("That question wasn't answered, so there's nothing to ask again.")
     else:
-        raise ValueError("Say whether to dismiss (whitelist) the question or ask it again.")
+        raise ValueError("Say whether to dismiss the question or ask it again.")
     return _profile_page()
 
 
@@ -2317,9 +2317,9 @@ def _offlimits_review(body: dict[str, Any]) -> dict[str, Any]:
             unenforced.whitelist(body.get("lines"), body.get("reason"), conn=conn)
     elif body.get("action") == "forget":
         if not unenforced.forget(str(body.get("line") or "")):
-            raise ValueError("That line wasn't whitelisted, so there's nothing to put back.")
+            raise ValueError("That line is still asked about, so there's nothing to put back.")
     else:
-        raise ValueError("Say whether to whitelist the lines or put one back.")
+        raise ValueError("Say whether to stop asking about the lines or put one back.")
     return _profile_page()
 
 
