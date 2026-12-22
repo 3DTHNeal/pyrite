@@ -1158,7 +1158,7 @@ function cardMeta(job) {
   if (job.fit && !sent) meta.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, CARD_REASON)));
   if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
-  if (job.status === "needs_fix") meta.push(pill("bad", "Failed assay"));
+  if (job.status === "needs_fix") meta.push(pill("bad", "Blocked"));
   if (job.status === "ready" && job.worth_a_look) meta.push(worthLookPill(job.worth_a_look));
   if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", `${job.changed_since_check.join(", ")} changed after the assay passed it`));
   if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${job.changed_after_sending.join(", ")} no longer match the sent copy`));

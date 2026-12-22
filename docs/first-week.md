@@ -26,7 +26,7 @@ A job you haven't picked needs to score at least the bar for drafts before a run
 
 A draft that passes the assay shows under **Ready to send**, and on To do. Open it to read the resume and letter, with the assay's verdict and any warnings, such as a role left out, and the documents to upload. Read every line: the assay can't tell a true fact twisted into a false impression.
 
-A draft the assay blocked stays under **Being tailored**, marked **Failed assay** with what blocked it, and the next run tries again, unless you edited it by hand: then it's yours to finish, and the run leaves it alone. When it keeps failing on something true, the fix is in your facts, not in the check: add it under **Achievements**. [The assay](assay.md) says what it blocks.
+A draft the assay blocked stays under **Being tailored**, marked **Blocked**, with what blocked it, and the next run tries again, unless you edited it by hand: then it's yours to finish, and the run leaves it alone. When it keeps failing on something true, the fix is in your facts, not in the check: add it under **Achievements**. [The assay](assay.md) says what it blocks.
 
 ## I applied
 

@@ -8,3 +8,7 @@
 - The numbers beside **To do** count what else is under **Ready to send**, such as drafts to check again, so they add up to the rail's count without hovering.
 - On a phone's width, a **Check again** group on To do no longer squeezes its words beside its button.
 - The rows of buttons under **Rewrite or prepare** no longer touch.
+
+### Changed
+
+- A blocked draft's card on Pipeline and its row under Being tailored say **Blocked**, as To do does, rather than **Failed assay**.

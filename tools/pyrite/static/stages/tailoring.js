@@ -184,7 +184,7 @@ function tailoringPills(job, risk) {
   else pills.push(addedPill(job));
   if (job.fit) pills.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, 300)));
   pills.push(dealbreakerPill(job));
-  if (job.status === "needs_fix") pills.push(pill("bad", "Failed assay", "The fact check blocked its draft. Failed the fact check says why."));
+  if (job.status === "needs_fix") pills.push(pill("bad", "Blocked", "The fact check blocked its draft. Failed the fact check says why."));
   if (job.rework) pills.push(pill("warn", "Rework", job.rework));
   if (tailoringRefreshing(job)) pills.push(pill("info", "Refreshing resume"));
   if (job.posting_closed_at) pills.push(pill("bad", "Posting down", `The posting came down around ${shortDate(job.posting_closed_at)}. A run still writes it unless you pass.`));

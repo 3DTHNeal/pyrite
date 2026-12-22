@@ -199,6 +199,19 @@ class TailoringStates(Pipeline):
         self.assertEqual(sorted(pills), ["Left to you", "Stopped retrying"])
         self.assertIn(int(jumped), (self.edited, self.stuck))
 
+    def test_a_blocked_draft_is_called_blocked_on_its_card_and_in_line(self):
+        # One word for the state, as To do's tag has it (#632).
+        waiting = self.job("Quill Robotics", BLOCKED)
+        self.conn.execute("UPDATE jobs SET score = 99, fit = 'strong' WHERE id = ?", (waiting,))
+        self.conn.commit()
+
+        def look(page, dialogs):
+            self.at(page, "#pipeline", "#board .card")
+            card = page.locator("#board .card:has-text('Quill Robotics') .pill.bad").all_inner_texts()
+            self.at(page, "#pipeline/tailoring", ".tailoring-page")
+            return card, page.locator(".tailoring-item:has-text('Quill Robotics') .pill.bad").all_inner_texts()
+        self.assertEqual(self.page(look), (["Blocked"], ["Blocked"]))
+
 
 class ReadyCounts(Pipeline):
     """The header's counts of drafts under Ready to send add up to the rail's, without hovering (#546)."""
