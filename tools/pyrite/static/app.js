@@ -3623,8 +3623,15 @@ function appliedQuestion(job) {
     : `${notes}Record that you applied to ${job.company} today${notes ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
 }
 
+// I applied, with the draft the page showed: the files its pass covered, and those the question named as changed since.
+// If the draft isn't that one any more, the server refuses rather than keep another as what was sent (#645).
+function appliedAction(job, note) {
+  const checked = job.check_result && job.check_result.checked;
+  return { action: "status", status: "applied", note, ...(checked ? { seen: { checked, changed: job.changed_since_check || [] } } : {}) };
+}
+
 function confirmApplied(job, note) {
-  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, { action: "status", status: "applied", note });
+  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, appliedAction(job, note));
 }
 
 // ---- Triage: pass or tailor, then on to the next ----
@@ -4041,6 +4048,14 @@ function flaggedLines(at) {
 // quoted under "Is this line true as written?" below (#532, #564).
 const BLOCKED_LINES_SHOWN = 4;
 
+// One line, with its words unless `below` says they're quoted further down. Being tailored's cards have it too (#661).
+const blockedLine = (line, below = false) => h("li", { class: "blocked-line" },
+  h("div", {}, h("span", { class: "muted" }, `${line.file}, line ${line.line}`), below ? ", quoted below" : [": ", h("q", {}, line.text)]),
+  line.reasons.length ? h("div", {}, "Blocked for: ", h("strong", {}, line.reasons.join(", ")), ".") : null,
+  line.notes.map((note) => h("div", {}, sentence(note))),
+  line.record ? h("div", {}, line.record) : null,
+  line.facts.map((text) => nearFact({ text })));
+
 function blockedList(job, list) {
   const box = job.blocked_box || { lines: [], other: [] };
   // A sent or older draft's verdict is a record, said as it was.
@@ -4050,13 +4065,7 @@ function blockedList(job, list) {
     + `${confirm === 1 ? "It's" : "They're"} blocked for a title or a role.`) : null;
   const below = new Set(Object.entries(job.confirmable || {}).flatMap(([kind, entries]) => entries.filter((entry) => !entry.later)
     .map((entry) => `${DRAFT_FILES[kind]}:${entry.line}`)));
-  const item = (line) => h("li", { class: "blocked-line" },
-    h("div", {}, h("span", { class: "muted" }, `${line.file}, line ${line.line}`),
-      below.has(`${line.file}:${line.line}`) ? ", quoted below" : [": ", h("q", {}, line.text)]),
-    line.reasons.length ? h("div", {}, "Blocked for: ", h("strong", {}, line.reasons.join(", ")), ".") : null,
-    line.notes.map((note) => h("div", {}, sentence(note))),
-    line.record ? h("div", {}, line.record) : null,
-    line.facts.map((text) => nearFact({ text })));
+  const item = (line) => blockedLine(line, below.has(`${line.file}:${line.line}`));
   const shown = box.lines.slice(0, BLOCKED_LINES_SHOWN);
   const rest = box.lines.slice(BLOCKED_LINES_SHOWN);
   return [pointer,
@@ -4381,26 +4390,25 @@ function confirmLinesBlock(job) {
       h("div", { class: "row" }, asWork ? asWork.edit : null, button), error, ...still, findings);
     return li;
   };
-  // The lines past the first ten offered are said once for them all, not each with its own copy of the reason (#472).
-  const later = entries.filter((entry) => entry.later);
-  const laterNote = () => {
-    const where = Object.entries(DRAFT_FILES).map(([kind, file]) => {
-      const lines = later.filter((entry) => entry.kind === kind).map((entry) => entry.line);
-      if (!lines.length) return null;
-      const shown = lines.slice(0, 12).join(", ");
-      return `${file}, line${lines.length === 1 ? "" : "s"} ${shown}${lines.length > 12 ? ` and ${lines.length - 12} more` : ""}`;
-    }).filter(Boolean).join("; ");
+  // The lines past the first ten offered are said once for each document, right after its own (#472, #484).
+  const laterNote = (kind) => {
+    const lines = entries.filter((entry) => entry.later && entry.kind === kind).map((entry) => entry.line);
+    if (!lines.length) return null;
+    const one = lines.length === 1;
+    const shown = lines.slice(0, 12).join(", ");
     return h("li", { class: "stack confirm-later" },
-      h("strong", {}, later.length === 1 ? "1 more line is blocked for a title or a role" : `${later.length} more lines are blocked for a title or a role`),
-      h("span", { class: "muted" }, where),
+      h("strong", {}, one ? "1 more line is blocked for a title or a role" : `${lines.length} more lines are blocked for a title or a role`),
+      h("span", { class: "muted" }, `${DRAFT_FILES[kind]}, line${one ? "" : "s"} ${shown}${lines.length > 12 ? ` and ${lines.length - 12} more` : ""}`),
       h("p", {}, "They're offered once you've dealt with the lines above: confirm the ones that are true, then Check again. This many usually means the draft needs rewriting more than confirming line by line."));
   };
+  const listed = Object.keys(DRAFT_FILES).flatMap((kind) => [
+    ...entries.filter((entry) => !entry.later && entry.kind === kind).map(item), laterNote(kind)]);
   const heading = offered.length === 0 ? "Blocked for a title or a role"
     : offered.length === 1 ? "Is this line true as written?" : "Are these lines true as written?";
   // The lines and their buttons first, then one sentence and three short points, and the rest under More (#532), so the
   // line in question is in view at 150% zoom.
   const block = h("div", { class: "stack" }, doneBlock, verdictBox("confirm-lines", heading,
-    h("ul", { class: "confirm-list" }, entries.filter((entry) => !entry.later).map(item), later.length ? laterNote() : null),
+    h("ul", { class: "confirm-list" }, listed),
     offered.length ? [
       h("p", { class: "confirm-lead" }, "The title and role checks are strict on purpose, so now and then they block a true line. Confirming one:"),
       h("ul", { class: "confirm-points" },

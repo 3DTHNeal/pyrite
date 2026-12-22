@@ -1,7 +1,10 @@
-"""Which run is writing a draft now, so no two ever write the same one (#616).
+"""What is writing or building a draft now, so no two ever write the same one (#616), and none is kept as sent half done
+(#645).
 
 A daily run or a tailoring batch and a rewrite each take a draft before they read it and let go once they've judged
-what they wrote. Taking is one database transaction, so of two that try at once, from the dashboard or the command line,
+what they wrote. So does each check that builds its documents: Check again, Save and check, a line you confirm and
+`pyrite finish`. I applied takes nothing: it asks inside a write transaction of its own (`free`), which no claim can
+come into. Taking is one database transaction, so of two that try at once, from the dashboard or the command line,
 one gets it. The note names its process, as a scheduled run's wait does (tasks.waiting), so one that died, or whose
 computer restarted, holds nothing, and one that slept through an hour still does.
 """
@@ -51,10 +54,30 @@ def notes(conn, by: str) -> dict[int, dict[str, Any]]:
     return {job_id: note for job_id, note in found.items() if note and note["by"] == by}
 
 
+def forget(conn, by: str) -> None:
+    """Take out every hold of one kind, from a copy of the database that nothing is working on."""
+    conn.executemany("DELETE FROM meta WHERE key = ?", [(f"{KEY}{job_id}",) for job_id in notes(conn, by)])
+    conn.commit()
+
+
 def holder(conn, job_id: int) -> str | None:
-    """RUN or REWRITE while one is writing this job's draft, or None."""
+    """RUN, REWRITE or CHECK while one has this job's draft, or None."""
     note = _read(get_meta(conn, f"{KEY}{job_id}"))
     return note["by"] if note and note["going"] else None
+
+
+def free(conn, refusal: Callable[[], str | None]) -> None:
+    """Begin a write transaction in which nothing can take a draft until it's committed, unless `refusal`, asked inside
+    it, says why not: then raises Held, with nothing begun."""
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        why = refusal()
+        if why:
+            raise Held(why)
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 @contextmanager
@@ -65,13 +88,12 @@ def holding(conn, job_id: int, by: str, refusal: Callable[[], str | None] = lamb
     key = f"{KEY}{job_id}"
     pid = os.getpid()
     mine = json.dumps({"by": by, "pid": pid, "pid_started": launch.process_started(pid), "since": now()})
-    conn.commit()
-    conn.execute("BEGIN IMMEDIATE")
+
+    def why() -> str | None:
+        said, other = refusal(), holder(conn, job_id)
+        return said or (f"Another {other} has this draft." if other else None)
+    free(conn, why)
     try:
-        other = holder(conn, job_id)
-        why = refusal() or (f"Another {other} is writing this draft." if other else None)
-        if why:
-            raise Held(why)
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, mine))
     except BaseException:
         conn.rollback()

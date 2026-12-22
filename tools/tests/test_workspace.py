@@ -1081,6 +1081,14 @@ class Init(unittest.TestCase):
             facts.write_text(started.replace("## Achievements\n", "## Achievements\n- Cut build time from 40 to 9 minutes.\n"),
                              encoding="utf-8")
             self.assertIn("profile/resume.md is still blank", tasks.not_ready(tasks.CLAUDE))
+            # One that's still the example's isn't empty, so it's said as that (#501).
+            resume, blank = self.folder / "profile" / "resume.md", (self.folder / "profile" / "resume.md").read_bytes()
+            shutil.copyfile(store.EXAMPLE_ROOT / "profile" / "resume.md", resume)
+            self.assertIn("profile/resume.md is still the fictional example's, so every draft's employers", tasks.not_ready(tasks.CLAUDE))
+            unwritten = doctor.not_written_yet(self.folder, self.cfg())
+            self.assertIn("Your master resume is still the fictional example's", unwritten["title"])
+            self.assertNotRegex(" ".join(unwritten.values()), "blank|empty|Fill in")
+            resume.write_bytes(blank)
             self.assertFalse(any("no achievements" in todo["what"] for todo in WORKSPACE_TODOS(self.folder, self.cfg())))
             resume = self.folder / "profile" / "resume.md"
             resume.write_text(resume.read_text(encoding="utf-8").replace(

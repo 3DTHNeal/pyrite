@@ -20,7 +20,7 @@ import tomllib
 import traceback
 import webbrowser
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import date, datetime
 from difflib import SequenceMatcher
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1279,6 +1279,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # What fixes a blocked draft now, which its main button names (#533), and which findings a line offered to confirm
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
+    job["rewrite_fix"] = drafts.rewrite_fix(job) if job["status"] == "needs_fix" else None
     job["confirm_covers"] = drafts.covered_by(job)
     # The verdict by line, each said once with every reason after it (#625), and which rewrites would lose your edit (#624).
     job["blocked_box"] = drafts.blocked_box(job)
@@ -1352,12 +1353,45 @@ def apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -
     action = body.get("action")
     if not isinstance(action, str):
         raise ValueError(f"Unknown action {action!r}")
-    if action in UNDOABLE:
+    if action == "status" and body.get("status") == "applied":
+        _record_sent(conn, job_id, body, cfg)
+    elif action in UNDOABLE:
         before = tracking.before_change(conn, job_id)
         _apply_action(conn, job_id, body, cfg)
         tracking.keep_undo(conn, job_id, before)
     else:
         _apply_action(conn, job_id, body, cfg)
+
+
+def _record_sent(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+    """I applied: keep the documents as what was sent, only while nothing is writing them and, when the page says which
+    draft it showed, only if they're still that one (#645). Nothing can start on the draft until it's recorded."""
+    drafthold.free(conn, lambda: refresh.unsettled(conn, get_job(conn, job_id)))
+    try:
+        job = get_job(conn, job_id)
+        if "seen" in body and not job["applied_at"] and job["app_folder"]:
+            _as_seen(ROOT / job["app_folder"], body["seen"])
+        before = tracking.before_change(conn, job_id)
+        _apply_action(conn, job_id, body, cfg)
+        tracking.keep_undo(conn, job_id, before)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    store.sent_recorded(job)
+
+
+def _as_seen(folder: Path, seen: Any) -> None:
+    """Refuse a draft that isn't the one the page showed. `seen` is what that draft's pass covered, each file's hash
+    under "checked", and the files the page said had changed after it, under "changed", which the question named."""
+    checked, changed = (seen.get("checked"), seen.get("changed")) if isinstance(seen, dict) else (None, None)
+    if (not isinstance(checked, dict) or not all(value is None or isinstance(value, str) for value in checked.values())
+            or not isinstance(changed, list) or not all(isinstance(name, str) for name in changed)):
+        raise ValueError("The draft as the page showed it should be the files its pass covered and those that changed since.")
+    moved = [name for name in checks.changed_since(folder, checked) if name not in changed]
+    if moved:
+        raise settings.Conflict(f"{' and '.join(moved)} changed after this page showed you the draft, so nothing was "
+                                "recorded. Reload the page, look the draft over, then press I applied again.")
 
 
 def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) -> None:
@@ -1458,12 +1492,10 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             raise ValueError("The demo doesn't rebuild documents.")
         if job["status"] not in RECHECKABLE or not job["app_folder"]:
             raise ValueError("Only a draft you haven't sent can be checked again.")
-        if refresh.rewriting(conn, job_id):
-            raise ValueError("This resume is being refreshed, and that run checks it when it's done.")
-        held = refresh.run_writing(conn, job_id, "Check it again")
-        if held:
-            raise ValueError(held)
-        finish_job(conn, cfg, job_id)
+        with drafthold.holding(conn, job_id, drafthold.CHECK, lambda:
+                               "This resume is being refreshed, and that run checks it when it's done." if refresh.rewriting(conn, job_id)
+                               else refresh.run_writing(conn, job_id, "Check it again")):
+            finish_job(conn, cfg, job_id)
     elif action == "fill_sheet":
         if IS_EXAMPLE:
             raise ValueError("The demo doesn't write fill sheets.")
@@ -2601,11 +2633,12 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
         conn.commit()
         check = None
         # A draft being written is checked by that run when it's done, as Check again says.
-        if job["status"] in RECHECKABLE and not refresh.rewriting(conn, job_id) and not drafthold.holder(conn, job_id):
+        if job["status"] in RECHECKABLE:
             # Confirming a line is no try at the draft, so a draft still blocked for another line uses none of the
             # daily run's tries, which Check again's do.
-            report = finish_job(conn, cfg, job_id, count_try=False)
-            check = {"ok": report["ok"], "errors": report["errors"]}
+            with suppress(drafthold.Held), drafthold.holding(conn, job_id, drafthold.CHECK, lambda: refresh.rewriting(conn, job_id)):
+                report = finish_job(conn, cfg, job_id, count_try=False)
+                check = {"ok": report["ok"], "errors": report["errors"]}
     return {"ok": True, "stored": entry["stored"], "facts_version": profile.version(profile.read("facts")), "check": check}
 
 

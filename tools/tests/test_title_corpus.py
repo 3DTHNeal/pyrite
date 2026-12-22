@@ -2780,5 +2780,52 @@ class TheJobsOwnTitleInParts(unittest.TestCase):
         self.assertEqual(verdict("answer", f"I hold the {title} title today.", persona=applying_as(title)), BLOCK)
 
 
+class TitleChanges(unittest.TestCase):
+    """What a pass that only polishes did to the titles the assay asks about: compared by document and title, since a
+    warning quotes its sentence and a polish rewords it (#484)."""
+    LEFT = "When the VP of Engineering left — suddenly — I took the role."
+    # (the draft's line before, after, the titles added, the titles lost)
+    CASES = (
+        (LEFT, LEFT, [], []),
+        (LEFT, "When the VP of Engineering left suddenly, I took the role.", [], []),
+        (LEFT, "When the V.P. of Engineering left suddenly, I took the role.", [], []),
+        (LEFT, "I took on the release process.", [], ["VP of Engineering"]),
+        ("I took on the release process.", LEFT, ["VP of Engineering"], []),
+        (LEFT, "When the Test Engineering Manager left suddenly, I took the role.", ["Test Engineering Manager"], ["VP of Engineering"]),
+        (LEFT, "When the VP of Engineering left, I took the role. When the Test Engineering Manager left, I took the role.",
+         ["Test Engineering Manager"], []),
+        # The same title a second time is one more to check.
+        (LEFT, "When the VP of Engineering left, I took the role. Once the VP of Engineering left, I took the role.",
+         ["VP of Engineering"], []),
+    )
+
+    def test_titles_added_and_lost(self):
+        for kind in ("resume", "letter"):
+            for before, after, added, lost in self.CASES:
+                with self.subTest(kind=kind, before=before, after=after):
+                    was, now = ({"warnings": title_warnings(kind, line)} for line in (before, after))
+                    found = checks.title_changes(was, now)
+                    self.assertEqual([[checks.title_asked(said) for said in side] for side in found],
+                                     [[(title, kind) for title in side] for side in (added, lost)], (was, now))
+
+    def test_the_same_title_in_the_other_document_is_added(self):
+        was, now = ({"warnings": title_warnings(kind, self.LEFT)} for kind in ("resume", "letter"))
+        added, lost = checks.title_changes(was, now)
+        self.assertEqual((len(added), len(lost)), (1, 1))
+
+    def test_a_warning_of_an_employer_or_dates_is_compared_without_its_sentence(self):
+        said = "Employer, title or dates may differ from your record: {!r} names 'Test Engineer' at {!r}, which your record doesn't hold."
+        was = {"warnings": [said.format("It's the lab — where I was Test Engineer", "Larkmoor")]}
+        for after, added, lost in (([said.format("It's the lab where I was Test Engineer", "Larkmoor")], 0, 0),
+                                   ([said.format("It's the lab — where I was Test Engineer", "Lakeshore")], 1, 1), ([], 0, 1)):
+            with self.subTest(after=after):
+                found = checks.title_changes(was, {"warnings": after})
+                self.assertEqual([len(side) for side in found], [added, lost])
+
+    def test_a_report_with_no_warnings_changes_nothing(self):
+        self.assertEqual(checks.title_changes({}, {}), ([], []))
+
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -195,8 +195,11 @@ def _run_going(conn) -> str | None:
 
 def run_writing(conn, job_id: int, then: str) -> str | None:
     """Why nothing else may write or judge this draft: a run has it now, even one that's ready, whose warnings it's
-    clearing (#616). `then` is what to do once it's done: "Rewrite it"."""
-    if drafthold.holder(conn, job_id) != drafthold.RUN:
+    clearing (#616), or a check is building it (#645). `then` is what to do once it's done: "Rewrite it"."""
+    by = drafthold.holder(conn, job_id)
+    if by == drafthold.CHECK:
+        return f"This draft is being checked now. {then} once that's done."
+    if by != drafthold.RUN:
         return None
     return f"The {_run_going(conn) or 'daily run'} is writing this draft now. {then} once that run is done."
 
@@ -221,17 +224,53 @@ def rewriting(conn, job_id: int) -> str | None:
     return REWRITING if going else None
 
 
+def going(conn) -> str | None:
+    """What is writing or checking a draft now, naming the draft, or None: putting an older database back would take
+    the hold off it, and what it writes would be thrown away (#652)."""
+    for job_id, run in states(conn).items():
+        if run["state"] == "running":
+            return f"{KINDS[run['which']].label} is rewriting {_draft(conn, job_id)}"
+    for by, says in ((drafthold.REWRITE, "A rewrite is writing {}"), (drafthold.RUN, "A run is writing {}"),
+                     (drafthold.CHECK, "{} is being checked")):
+        for job_id, note in drafthold.notes(conn, by).items():
+            if note["going"]:
+                said = says.format(_draft(conn, job_id))
+                return said[0].upper() + said[1:]
+    return None
+
+
+def _draft(conn, job_id: int) -> str:
+    row = conn.execute("SELECT company FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return f"the {row['company']} draft" if row else "a draft"
+
+
+def unsettled(conn, job, then: str = "Press I applied") -> str | None:
+    """Why this draft can't be kept as what was sent now: something is writing or building it, so what's in the folder
+    isn't what passed (#645). One already sent has its record, so nothing holds it."""
+    if job["applied_at"]:
+        return None
+    return f"Claude is rewriting this draft. {then} once it's done." if rewriting(conn, job["id"]) else run_writing(conn, job["id"], then)
+
+
 def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
     """Why this job's draft can't have this kind of run right now, if there's a reason."""
     if IS_EXAMPLE:
         # A real run would spend the visitor's Claude usage and overwrite the deliberately bad sample draft.
         return "The demo doesn't run Claude. In your own workspace, this rewrites the draft and re-runs the assay."
+    folder = ROOT / job["app_folder"] if job["app_folder"] else None
+    drafted = bool(folder and (folder / DRAFT).exists())
+    if not job["applied_at"]:  # Nothing was sent, so the reason is where the job is, and what to press (#500).
+        if job["status"] == "passed":
+            return "You passed on this job. Use Undo pass or Reopen first."
+        if job["status"] not in store.ACTIVE:
+            return "This job is closed. Use Reopen first."
+        if job["status"] == "new" or not drafted:
+            return f"There's no draft to rewrite yet. Use {'Tailor a resume next' if job['status'] == 'new' else 'Tailor this one first'}."
+        if job["status"] == "shortlisted":
+            return f"The assay hasn't checked this draft yet. Run `pyrite finish {job['id']}` first."
     if job["status"] not in REFRESHABLE or job["applied_at"]:
         return "Only a draft you haven't sent can be rewritten, so the documents on file stay the ones you sent."
-    folder = ROOT / job["app_folder"] if job["app_folder"] else None
-    if not folder or not (folder / DRAFT).exists():
-        return "There's no draft to rewrite yet. Use Tailor this one first."
-    if which == LETTER_KIND and not (folder / LETTER).exists():
+    if which == LETTER_KIND and folder and not (folder / LETTER).exists():
         return "This draft has no cover letter to refresh. Draft again writes one, if cover letters are on."
     return rewriting(conn, job["id"]) or waits(conn, job)
 
@@ -373,7 +412,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
             left: dict[str, bytes | None]) -> None:
     """One more pass over a rewrite that passed with warnings it can clear. Only the warnings about what this run
     writes are asked about. If the pass fails the assay, or adds a title warning the rewrite didn't have (adv-warnings),
-    the rewrite that passed goes back."""
+    the rewrite that passed goes back. The timeline says which, as the daily run's does (#484)."""
     asks = checks.polish_requests(report, letter=which != RESUME_KIND)
     if which == LETTER_KIND:
         # Only the letter's own, by the document each was found in: the resume's are for another run.
@@ -382,12 +421,17 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     if not asks or deadline - time.monotonic() < claude_code.MIN_ASK_SECONDS:
         return
     files, kept = _snapshot(ROOT / folder, changes(which, cfg))
+    why = "wasn't kept"
     try:
         text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         checked = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
-        if checked["ok"] and not set(checks.title_warnings(checked)) - set(checks.title_warnings(report)):
+        added, lost = checks.title_changes(report, checked)
+        if checked["ok"] and not added:
+            log_event(conn, job_id, "polished", checks.polish_kept(asks, lost))
+            conn.commit()
             return
+        why = "added a title to check" if checked["ok"] else "failed it instead"
     except ChangedOnDisk:
         raise
     except ClaudeFailed:
@@ -400,7 +444,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
         # A sent job's folder is a record, so it isn't rebuilt. The draft put back was judged before, so it's no try.
         finish_job(conn, cfg, job_id, count_try=False)
         # So the block of the pass thrown away isn't counted as a try of the rewrite that's back (#524).
-        log_event(conn, job_id, "polished", f"A pass to clear the assay's warnings wasn't kept, so the rewrite {store.PUT_BACK}.")
+        log_event(conn, job_id, "polished", f"A pass to clear the assay's warnings {why}, so the rewrite {store.PUT_BACK}.")
         conn.commit()
 
 
@@ -426,6 +470,8 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
         missing = None
         # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
         report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
+        if get_job(conn, job_id)["applied_at"]:
+            raise RefreshFailed(MOVED_ON)  # Recorded as sent while it was built, so there's nothing left to rewrite.
         if report["ok"]:
             _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left)
             return summary

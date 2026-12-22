@@ -138,7 +138,7 @@ function stageAct(job, label, body, { cls = "btn", done = "", ask = "", title = 
 
 // I applied, which freezes the folder as the record of what was sent, so it asks first, in the panel's own words.
 function stageApplied(job, cls = "btn primary") {
-  return stageAct(job, "I applied", { action: "status", status: "applied", note: "" }, { cls, ask: appliedQuestion(job), done: `Applied to ${job.company}. The follow-up reminder is set.` });
+  return stageAct(job, "I applied", appliedAction(job, ""), { cls, ask: appliedQuestion(job), done: `Applied to ${job.company}. The follow-up reminder is set.` });
 }
 
 // Tailor this one first, or Pass, with the toast and its Undo, as Prospects has them.

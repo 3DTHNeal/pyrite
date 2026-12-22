@@ -314,6 +314,7 @@ def _take_back_copies(sent, had: list[str] | None) -> None:
     import os
     import stat
 
+    (sent.parent / store.UNRECORDED).unlink(missing_ok=True)
     if not sent.is_dir():
         return
     if had is None:

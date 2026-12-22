@@ -10,7 +10,7 @@ import hashlib
 import re
 from typing import Any
 
-from . import checks, confirmed, handedit, nearfact, refresh, tasks
+from . import checks, confirmed, drafthold, handedit, nearfact, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -259,6 +259,14 @@ def rewrites_your_edit(conn, job) -> list[str]:
     return [kind for kind, file in FILES.items() if (documents.get(file) or {}).get("errors") and (edited is None or file in edited)]
 
 
+def rewrite_fix(job) -> str:
+    """Which rewrite could clear a blocked draft, "resume" or "letter", for its buttons on every page (#624, #654): the
+    letter's when only the letter was blocked and there's one to rewrite, and otherwise the resume's."""
+    fix = blocked_fix(job)
+    letters = fix == "letter" or (fix == "confirm" and not refresh.resume_findings(job["check_result"]))
+    return "letter" if letters and job.get("can_refresh_letter") else "resume"
+
+
 def panel_fix(job) -> str | None:
     """The fix a blocked draft's panel names on its main button, from blocked_fix() and what the panel can do: "confirm"
     when every finding is one a line it offers to confirm would clear (#417), so the question is whether that line is
@@ -273,11 +281,9 @@ def panel_fix(job) -> str | None:
     if errors and offered and errors <= {error for entry in offered for error in entry["errors"]}:
         return "confirm"
     fix = blocked_fix(job)
-    if fix == "confirm":
-        # Blocked for titles and roles only, but for no line the panel offers, such as a bare title: a rewrite, then.
-        fix = "resume" if refresh.resume_findings(job["check_result"]) else "letter"
-    if fix == "letter" and not job.get("can_refresh_letter"):
-        fix = "resume"
+    if fix != "recheck":
+        # One blocked for titles and roles only, but for no line the panel offers, such as a bare title, is a rewrite's.
+        fix = rewrite_fix(job)
     if fix in ("resume", "letter") and job.get("hand_edited") and job.get("can_edit"):
         return "edit"
     if fix == "resume" and not job.get("can_refresh"):
@@ -342,12 +348,15 @@ def hashes(found: dict[str, str | None]) -> dict[str, str]:
     return {kind: hashlib.sha256(text.encode("utf-8")).hexdigest() for kind, text in found.items() if text is not None}
 
 
+SENT = "Only a draft you haven't sent can be edited. Once sent, its documents are the record of what went out."
+
+
 def refusal(conn, job) -> str | None:
     """Why this draft can't be edited now, if there's a reason."""
     if IS_EXAMPLE:
         return "The demo doesn't change drafts. In your own workspace, this saves your edit and checks it again."
     if job["applied_at"] or job["status"] not in EDITABLE:
-        return "Only a draft you haven't sent can be edited. Once sent, its documents are the record of what went out."
+        return SENT
     if not job["app_folder"] or not (ROOT / job["app_folder"] / FILES["resume"]).exists():
         return "There's no draft to edit yet. Use Tailor this one first."
     if refresh.rewriting(conn, job["id"]):
@@ -393,8 +402,10 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     called = checks.review_called_for(job["title"], posting)
     sources, heading_source, _ = checks._sealed_sources(cfg, ai=called)
     where: dict[str, Any] = {}
+    titles_at: dict[str, set[int]] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
-                                job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where)
+                                job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where,
+                                titles_at=titles_at)
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))
@@ -406,7 +417,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
 
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
-        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where)]
+        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where, titles_at)]
         result[kind] = {"errors": here(errors), "warnings": warnings, "lines": lines}
     return result
 
@@ -451,14 +462,18 @@ def confirmed_in(job, cfg: dict[str, Any]) -> list[str]:
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
     """Write your edit and check the draft again, as `pyrite finish` does. The edit stays on file whatever the verdict,
     since it's your own: a blocked one shows as blocked, with what to fix. The file from before is kept beside it."""
-    # Claimed as a refresh is, so a rewrite started from another tab waits until the edit is on disk and then sees it.
-    conn.commit()
+    # Held until it's judged, so a rewrite started from another tab waits and then sees the edit, and I applied never
+    # keeps it before its documents are built (#645).
+    with drafthold.holding(conn, job_id, drafthold.CHECK, lambda: refusal(conn, get_job(conn, job_id))):
+        return _save(conn, cfg, job_id, body)
+
+
+def _save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
     conn.execute("BEGIN IMMEDIATE")
     try:
         job = get_job(conn, job_id)
-        problem = refusal(conn, job)
-        if problem:
-            raise ValueError(problem)
+        if job["applied_at"]:
+            raise ValueError(SENT)  # Recorded as sent without a draft, which no hold keeps back.
         given = _given(job, body)
         if not given:
             raise ValueError("Nothing to save: send the resume, the cover letter or both.")

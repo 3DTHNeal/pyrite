@@ -63,12 +63,17 @@ Lines are added, not rewritten, except that Undo removes the lines of the move i
 
 ## What "I applied" does
 
-You send the application yourself, on the employer's site, then press **I applied**. The first time a job is marked sent, `set_status(..., "applied")`:
+You send the application yourself, on the employer's site, then press **I applied**. What it keeps has to be the draft you saw pass, so the first time, before anything is recorded (#645):
+
+- It's refused while anything is writing or building the draft (`refresh.unsettled()`): a rewrite, a run, or a check. The question is asked inside a write transaction that lasts until the copy is recorded (`drafthold.free()`), so nothing can start on the draft in between. `pyrite status <id> applied` asks the same.
+- The page sends which files the pass it showed you covered, by hash. If a file has changed since, other than one the question named, nothing is recorded and it says which (`server._as_seen()`).
+
+Then `set_status(..., "applied")`:
 
 1. Stamps `applied_at` and sets the next step to **Follow up**, `follow_up_days` under `[run]` later.
-2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
+2. Calls `store.freeze_sent()`, which copies what went to the employer into the folder's `sent/`: `resume.md`, `cover-letter.md` and `answers.md` (`SENT_SOURCES`) and the built `_Resume_` and `_Cover_Letter_` documents (`SENT_BUILD`), nothing else. The copies go into a staging folder moved into place only once every file is in it, so a copy that fails half way, as when Word holds a lock, can't leave a partial `sent/`: it says which document couldn't be copied, and nothing is recorded. If Pyrite is stopped after the move and before the record is saved, a note beside the folder (`store.UNRECORDED`) says those copies were never the record, so the next press replaces them. Each copy is made read-only and its SHA-256 fingerprint goes into `sent_files`, and a `sent_copy` line says how many were kept.
 
-From then on the job is frozen: `finish_job()` won't rebuild it, triage and the run's `queue()` leave it alone whatever its status says, and neither the dashboard nor `pyrite status` will refresh its draft, autofill for it, or put it back among prospects. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again.
+From then on the job is frozen: `finish_job()` won't rebuild it, or move it for a verdict that was still being reached when it was sent, triage and the run's `queue()` leave it alone whatever its status says, and neither the dashboard nor `pyrite status` will refresh its draft, autofill for it, or put it back among prospects. `store.sent_changes()` compares the folder against the fingerprints, and the panel says **Changed after sending** when they differ; **Got it** records the folder as it is now in `sent_ack`, so the warning returns only if it changes again.
 
 Documents become a record the moment they leave: if Globex calls in three weeks, you need the resume they're holding, not one a later run rewrote. So `applied_at` is permanent: a job that has one stays sent, and **Reopen** puts it back to Waiting to hear, never earlier. A second application to the same company is a new job with its own folder.
 

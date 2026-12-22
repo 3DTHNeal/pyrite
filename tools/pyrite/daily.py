@@ -356,7 +356,7 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
     files = [ROOT / path for path in tailor_files(folder, cfg)]
     kept = _keep(files)
     failure: Exception | None = None
-    added: set[str] = set()
+    added: list[str] = []
     try:
         text = tailor_prompt(get_job(conn, job_id), folder, cfg, polish="\n".join(f"- {ask}" for ask in asks))
         say("clearing the assay's warnings")
@@ -366,9 +366,9 @@ def polish(conn, cfg: dict[str, Any], job_id: int, folder: str, cmd: list[str], 
             say("checking the cleared draft")
             checked = finish_job(conn, cfg, job_id)
             # A pass that only polishes adds no title to check: one it adds puts the passing draft back (adv-warnings).
-            added = set(checks.title_warnings(checked)) - set(checks.title_warnings(report)) if checked["ok"] else set()
+            added, lost = checks.title_changes(report, checked) if checked["ok"] else ([], [])
             if checked["ok"] and not added:
-                log_event(conn, job_id, "polished", "Passed the assay with warnings, so one more pass cleared what it could: " + "; ".join(asks)[:400])
+                log_event(conn, job_id, "polished", checks.polish_kept(asks, lost))
                 conn.commit()
                 return
     except Exception as err:  # Whatever it was, the draft that passed goes back first.
@@ -495,8 +495,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
 
 
 def left_to_rewrites(names: list[str]) -> str:
-    """What a run says of the drafts it left alone since a rewrite you started had them (#616)."""
-    return f"Left to the rewrite{'' if len(names) == 1 else 's'} you started: {', '.join(names)}."
+    """What a run says of the drafts it left alone since a rewrite or a check you started had them (#616)."""
+    return f"Left alone while you rewrite or check {'it' if len(names) == 1 else 'them'}: {', '.join(names)}."
 
 
 def headline(judged: int, ready: int, blocked: int, not_written: int, why: str = "", rewriting: int = 0) -> str:
