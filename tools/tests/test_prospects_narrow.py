@@ -1,0 +1,74 @@
+"""On a phone's width each posting on Prospects is a block that says which job it is before it offers to pass on it
+(#633): the title, the company, place and pay, the marks, then its Priority beside Tailor and Pass."""
+import json
+
+import support
+import test_announce
+
+assert support  # imported first, for the throwaway workspace
+
+# Each part of the first row by where it's drawn: left, top, right, bottom and its words. None when it isn't.
+PARTS = """() => { const row = document.querySelector("#radar tbody tr[data-id]");
+  const at = (el) => { if (!el || !el.getClientRects().length) return null; const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom, el.innerText.trim()]; };
+  const cells = [...row.children];
+  return { row: at(row), title: at(row.querySelector(".linkish")), company: at(cells[3]), place: at(row.querySelector(".place")), pay: at(row.querySelector(".pay")),
+    marks: at(row.querySelector(".fold-signals")), priority: at(cells[1]), score: at(cells[2]), tick: at(row.querySelector("input")),
+    tailor: at(row.querySelectorAll(".row-actions button")[0]), pass: at(row.querySelectorAll(".row-actions button")[1]),
+    sideways: document.querySelector("#radar").parentElement.scrollWidth - document.querySelector("#radar").parentElement.clientWidth,
+    page: document.documentElement.scrollWidth - innerWidth }; }"""
+
+
+class Narrow(test_announce.InTheBrowser):
+    LONG = "Principal Embedded Firmware Engineer, Motor Control and Functional Safety for Collaborative Robots"
+
+    def setUp(self):
+        super().setUp()
+        for n, (title, comp) in enumerate([("Firmware Engineer", "$140,000 - $175,000"), (self.LONG, None)]):
+            self.add(status="new", source_id=f"p{n}", company=f"Alder Motion {n}", title=title, comp=comp,
+                     description="" if n else "We cannot sponsor visas. You must be able to obtain a security clearance.",
+                     location="Madison, WI", score=80 - n, flags=json.dumps(["No visa sponsorship", "Clearance or citizenship"] if not n else []))
+        self.conn.commit()
+
+    def parts(self, width: int, title: str = "Firmware Engineer") -> dict:
+        def look(page):
+            page.set_default_timeout(8000)
+            page.wait_for_selector("#radar tbody tr[data-id]")
+            page.evaluate("(title) => document.querySelectorAll('#radar tbody tr').forEach((row) => { if (row.querySelector('.linkish').textContent !== title) row.remove(); })", title)
+            page.wait_for_timeout(150)
+            return page.evaluate(PARTS)
+        return self.browse(look, "#radar", width=width, height=844)
+
+    def block(self, at: dict, width: int) -> None:
+        self.assertLessEqual(at["sideways"], 0)
+        self.assertLessEqual(at["page"], 0)
+        for name in ("title", "company", "place", "priority", "tailor", "pass", "tick"):
+            left, _top, right, _bottom, _text = at[name]
+            self.assertGreaterEqual(left, 0, name)
+            self.assertLessEqual(right, width, name)
+        # Down the block, in order, none over the next.
+        self.assertLessEqual(at["title"][3], at["company"][1] + 1)
+        self.assertLessEqual(at["company"][3], at["pass"][1] + 1)
+        self.assertEqual(at["priority"][4].replace("\n", " "), at["priority"][4])
+        self.assertIsNone(at["score"])
+
+    def test_a_flagged_posting_says_which_job_and_why_above_its_buttons(self):
+        for width in (390, 320):
+            with self.subTest(width=width):
+                at = self.parts(width)
+                self.block(at, width)
+                self.assertIn("No visa sponsorship", at["marks"][4])
+                self.assertLessEqual(at["marks"][2], width)
+                self.assertLessEqual(at["marks"][3], at["pass"][1] + 1)
+                self.assertLessEqual(at["row"][3] - at["row"][1], 200)
+        self.assertLess(abs(at["company"][1] - at["place"][1]), 60)
+
+    def test_a_very_long_title_with_no_pay_or_marks(self):
+        at = self.parts(390, self.LONG)
+        self.block(at, 390)
+        self.assertEqual(at["title"][4], self.LONG)
+        self.assertLessEqual(at["row"][3] - at["row"][1], 200)
+
+    def test_a_wider_window_keeps_the_table(self):
+        at = self.parts(1280)
+        self.assertIsNotNone(at["score"])
+        self.assertLess(abs(at["title"][1] - at["pass"][1]), 20)
