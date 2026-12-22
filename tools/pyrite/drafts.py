@@ -65,12 +65,13 @@ def _contradicted(line: str, findings: list[str]) -> str:
     return ""
 
 
-def _claim(line: str, values: set[str]) -> str:
+def _claim(line: str, values: set[str], quotes: list[str] | None = None) -> str:
     """What a blocked line says, as a fact line would: without its bullet, notes and markup, and of a paragraph only the
-    sentences that hold what it was blocked for."""
+    sentences that hold what it was blocked for, or that a finding quotes."""
     text = nearfact.plain(line)
     sentences = checks._sentences(text)
-    held = [part.strip() for part in sentences if any(value in part or value in nearfact.values(part) for value in values)]
+    held = [part.strip() for part in sentences if any(value in part or value in nearfact.values(part) for value in values)
+            or any(quote and (quote in part or part.strip()[:60] in quote) for quote in quotes or [])]
     return " ".join(held) if 0 < len(held) < len(sentences) else text
 
 
@@ -93,10 +94,8 @@ def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
                 fact = nearfact.nearest(line["text"], value["value"], bank)
                 if fact is None:
                     continue
-                if fact["close"]:
-                    entry["facts"].append(fact)
-                if "fact" not in value or (fact["close"] and not value["fact"]["close"]):
-                    value["fact"] = {"text": fact["text"], "close": fact["close"]}
+                entry["facts"].append(fact)
+                value.setdefault("fact", {"text": fact["text"]})
     order = list(FILES.values())
     return [{"file": file, "line": number, "text": _claim(entry["text"], entry["values"]),
              # Beside the fact it disagrees with, or where its words are most at home.
@@ -104,6 +103,104 @@ def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
              "facts": list(dict.fromkeys(fact["text"] for fact in entry["facts"])),
              "against": _contradicted(entry["text"], findings)}
             for (file, number), entry in sorted(found.items(), key=lambda item: (order.index(item[0][0]), item[0][1]))]
+
+
+# A finding that quotes the line it's about, up to the quote and after it.
+_QUOTING = re.compile(rf"^(?P<before>.*?)(?::| in)? {_QUOTE}(?P<after>.*)$", re.S)
+UNSUPPORTED_CLAIM = re.compile(r"^(?:Resume|Cover letter) makes an unsupported claim$")
+# Shorter than this, what a finding quotes is a word or two of a line, and says which, so the finding keeps it.
+WHOLE_LINE = 30
+
+
+def _about(finding: str, documents: dict[str, str]) -> tuple[str, int, str] | None:
+    """The one line of a draft a finding quotes, as (its file, its number, the line), or None when it quotes none, or
+    could be about more than one."""
+    label = next((label for label in checks.DRAFT_LABELS.values() if finding.startswith(f"{label} ")), None)
+    if not _QUOTING.match(finding):
+        return None
+    found = [(file, mark["line"], text.split("\n")[mark["line"] - 1]) for file, text in documents.items()
+             if label in (None, checks.DRAFT_LABELS[file]) for mark in checks.locate(text, [finding])]
+    return found[0] if len(found) == 1 else None
+
+
+def _shorter(finding: str, line: str) -> tuple[str, str, str]:
+    """A finding as said under the line it's about, as (a reason in a few words, or "", what else it says, the part of the
+    line it quotes), without quoting the line again."""
+    found = _QUOTING.match(finding)
+    quote = nearfact.plain(str(ast.literal_eval(found["quote"]))) if found else ""
+    if found is None or len(quote) < WHOLE_LINE or quote not in nearfact.plain(line):
+        return "", finding, quote
+    after = found["after"].strip(" .")
+    if UNSUPPORTED_CLAIM.match(found["before"]):
+        return "an unsupported claim", f"{after}." if after else "", quote
+    return "", f"{found['before']}{found['after'] if found['after'][:1] in ('.', ',') else f' {after}'}".strip(), quote
+
+
+# As much of a line as the box quotes: a letter's sentence can run on, and the number it's blocked for must be in it.
+QUOTED_MOST = 240
+
+
+def _cut(text: str, about: list[str]) -> str:
+    """A long line cut to the part around the first of what it's blocked for."""
+    if len(text) <= QUOTED_MOST:
+        return text
+    at = min((text.find(value) for value in about if value in text), default=0)
+    start = max(0, min(at - QUOTED_MOST // 2, len(text) - QUOTED_MOST))
+    piece = text[start:start + QUOTED_MOST]
+    piece = "…" + piece.partition(" ")[2] if start else piece
+    return piece if start + QUOTED_MOST >= len(text) else piece.rpartition(" ")[0] + "…"
+
+
+def blocked_box(job) -> dict[str, Any]:
+    """What blocked a draft, by the line it's about, so its panel says each line once with every reason after it (#625):
+    "lines", in order, each {"file", "line", "text", "reasons": the numbers, terms and claims, "notes": what else a
+    finding says of it, "facts": as in blocked_lines(), "record": what your sources say instead, if they do}; and
+    "other", the findings that are about no one line, as they are. A finding a line to confirm would clear is in neither,
+    since the panel says it with that line (#564). It only arranges the verdict: every other finding is in it."""
+    if job["status"] != "needs_fix" or job["applied_at"]:
+        return {"lines": [], "other": []}
+    documents = {FILES[kind]: text for kind, text in (job["draft_text"] or {}).items() if text is not None}
+    held = {(line["file"], line["line"]): line for line in job["blocked_lines"]}
+    lines: dict[tuple[str, int], dict[str, Any]] = {}
+    other: list[str] = []
+
+    def entry(file: str, number: int, text: str) -> dict[str, Any]:
+        return lines.setdefault((file, number), {"text": text, "claims": [], "values": [], "notes": [], "quotes": []})
+    errors = (job["check_result"] or {}).get("errors") or []
+    for finding, at, covered in zip(errors, job["check_where"]["errors"], job["confirm_covers"], strict=True):
+        if covered:
+            continue
+        for value in at["values"] if at else ():
+            for line in value["lines"]:
+                values = entry(at["file"], line["line"], line["text"])["values"]
+                if value["value"] not in values:
+                    values.append(value["value"])
+        if at:
+            if at["unplaced"] and at["values"]:
+                other.append(f"{', '.join(at['unplaced'])} in {at['file']}: {at['why']}.")
+            elif at["unplaced"]:
+                other.append(f"{finding.rstrip('.')}. {at['why'][:1].upper()}{at['why'][1:]}.")
+            continue
+        about = _about(finding, documents)
+        if about is None:
+            other.append(finding)
+            continue
+        line = entry(*about)
+        reason, note, quote = _shorter(finding, about[2])
+        line["quotes"].append(quote)
+        if reason and reason not in line["claims"]:
+            line["claims"].append(reason)
+        if note:
+            line["notes"].append(note)
+    order = list(FILES.values())
+    found = []
+    for (file, number), line in sorted(lines.items(), key=lambda item: (order.index(item[0][0]), item[0][1])):
+        fact = held.get((file, number)) or {"facts": [], "against": ""}
+        says = RECORD_SAYS.search(fact["against"])
+        found.append({"file": file, "line": number, "text": _cut(_claim(line["text"], set(line["values"]), line["quotes"]), line["values"]),
+                      "reasons": [*line["claims"], *line["values"]], "notes": line["notes"], "facts": fact["facts"],
+                      "record": f"Your sources say {fact['against'][says.end():]}" if says else ""})
+    return {"lines": found, "other": other}
 
 
 def blocked_fix(job) -> str:
@@ -150,6 +247,16 @@ def hand_edited(conn, job_id: int) -> bool:
     wrote = conn.execute(f"SELECT MAX(ts) FROM claude_runs WHERE job_id = ? AND ok = 1 AND kind IN ({', '.join('?' * len(WRITERS))})",
                          (job_id, *WRITERS)).fetchone()[0]
     return wrote is None or edited >= wrote
+
+
+def rewrites_your_edit(conn, job) -> list[str]:
+    """The blocked documents, by kind, that still hold an edit of yours, so the panel names the rewrite that would throw
+    it away and not the other's (#624). A save from before saves kept a digest doesn't say which it was, so both count."""
+    if job["status"] != "needs_fix" or not job["hand_edited"]:
+        return []
+    documents = (job["check_result"] or {}).get("documents") or {}
+    edited = handedit.edited(conn, job)
+    return [kind for kind, file in FILES.items() if (documents.get(file) or {}).get("errors") and (edited is None or file in edited)]
 
 
 def panel_fix(job) -> str | None:

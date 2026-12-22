@@ -1267,6 +1267,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
     job["confirm_covers"] = drafts.covered_by(job)
+    # The verdict by line, each said once with every reason after it (#625), and which rewrites would lose your edit (#624).
+    job["blocked_box"] = drafts.blocked_box(job)
+    job["rewrites_your_edit"] = drafts.rewrites_your_edit(conn, job)
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
     job["answers_run"] = answers.states(conn).get(job_id)

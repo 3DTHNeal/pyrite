@@ -2,7 +2,7 @@
 import re
 from typing import Any
 
-from .. import factsdoc
+from .. import factsdoc, nearfact
 from ..steps import Draft, Plan, _fact_notes, _list, _one_line, _section_end, drafter, view_part
 
 WORDING = re.compile(r"(?P<indent>[ \t]*)[-*][ \t]+\*\*Wording:?\*\*:?")
@@ -92,6 +92,7 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
     plan = Plan()
     added: list[tuple[str, list[str]]] = []
     touched: list[str] = []
+    blocked: list[str] = []
     # Ids a draft cites facts by (#210). Once the bank uses any, a new fact gets one, so it can be cited too.
     taken = factsdoc.ids_in(texts["facts"])
     using = bool(taken)
@@ -122,6 +123,8 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
                         continue
                     raise ValueError("A fact can't be empty. Remove it instead.")
                 facts.append((item.get("line"), text))
+                if item.get("blocked") is True:
+                    blocked.append(factsdoc.split_id(text)[0])
             if not title:
                 if line is None and not facts:
                     continue
@@ -200,10 +203,14 @@ def _achievements(texts: dict[str, Any], cfg: dict[str, Any], edits: dict[str, A
         count += len(rules)
 
     notes += _fact_notes(texts, cfg, touched)
+    # What a line sent here from a blocked draft disagrees with in the bank as it would be saved (#629).
+    bank = nearfact.facts(out["facts"]) if blocked else []
+    clashes = [{"text": text, "facts": found} for text in dict.fromkeys(blocked) if (found := nearfact.clashes(text, bank, blocked))]
     builder = edits.get("builder")
     return Draft(out, count, notes, {
         "builder": compose(builder) if isinstance(builder, dict) else None,
         "wording": _wording(out["run_notes"]),
+        "clashes": clashes,
     })
 
 

@@ -28,7 +28,7 @@ function addBlockedLines(form) {
       section = { line: null, title: "Achievements", items: [], under: {} };
       form.sections.push(section);
     }
-    const item = { line: null, text: line.text, clash: line.facts };
+    const item = { line: null, text: line.text, blocked: true, clash: line.facts };
     const beside = section.items.findIndex((other) => line.facts.includes(other.text));
     section.items.splice(beside < 0 ? section.items.length : beside + 1, 0, item);
     into.push(section.title || "a new section");
@@ -38,7 +38,7 @@ function addBlockedLines(form) {
   const said = [];
   if (added) {
     said.push(`${added === 1 ? "The line from the blocked draft is" : `${added} lines from the blocked draft are`} added, under ${listed([...new Set(into)])}. `
-      + `Change ${added === 1 ? "it" : "each"} to say only what's true. Nothing is saved until you press Save; then Check again on the job.`);
+      + `Change ${added === 1 ? "it" : "each"} to say only what's true. Nothing is saved until you press Save.`);
   }
   if (already) {
     said.push(`${already === 1 ? (added ? "1 more line is" : "The line from the blocked draft is") : `${already} lines are`} in your fact bank already: Check again on the job to read the draft against it.`);
@@ -83,6 +83,11 @@ profileStep("achievements", {
     const send = profileDrafter(ctx, (result, err) => {
       profileShowReview(review, result, err);
       if (result) {
+        const clashes = result.preview.clashes || [];
+        everyItem().forEach((item) => {
+          if (item.blocked) item.clash = (clashes.find((found) => found.text === item.text.trim()) || {}).facts || [];
+        });
+        markClashes();
         composed = result.preview.builder;
         showBuilt();
         fill(rules, result.preview.wording.length ? result.preview.wording.map((rule) => h("li", {}, rule))
@@ -90,7 +95,7 @@ profileStep("achievements", {
       }
     });
     const changed = (now) => send({
-      sections: form.sections.map((s) => ({ line: s.line, title: s.title, items: s.items.map((i) => ({ line: i.line, text: i.text })) })),
+      sections: form.sections.map((s) => ({ line: s.line, title: s.title, items: s.items.map((i) => ({ line: i.line, text: i.text, blocked: i.blocked })) })),
       wording: form.wording.map((w) => ({ keep: w.keep, fact: w.item.text })),
       builder: form.builder,
       ids: form.giveIds,
@@ -104,10 +109,39 @@ profileStep("achievements", {
     if (profileFactsToAdd.length && !off) {
       added = addBlockedLines(form);
       focus = added.items[0] || null;
+      memo.from = profileFactsFrom;
     }
     profileFactsToAdd = [];
-    const held = (text) => form.sections.some((s) => s.items.some((i) => i.text === text)
-      || Object.values(s.under).some((below) => below.includes(text)));
+    profileFactsFrom = null;
+    // Each line from a blocked draft that gives another number for something a fact does, with those facts, as they stand
+    // in the form: the preview says which, so changing either line takes the mark off (#629).
+    const everyItem = () => form.sections.flatMap((s) => s.items);
+    const clashing = () => {
+      const held = new Set(form.sections.flatMap((s) => [...s.items.map((i) => i.text.trim()), ...Object.values(s.under).flat()]));
+      return everyItem().map((item) => ({ item, rivals: (item.clash || []).filter((text) => held.has(text) && text !== item.text.trim()) }))
+        .filter(({ rivals }) => rivals.length);
+    };
+    const quoted = (texts) => texts.map((text) => `“${text}”`).join(" and ");
+    // Both are marked, and the new one says so (#585).
+    const markClashes = () => {
+      const found = clashing();
+      const disputed = new Set(found.flatMap(({ rivals }) => rivals));
+      everyItem().filter((item) => item.row).forEach((item) => {
+        const own = found.find((clash) => clash.item === item);
+        item.row.classList.toggle("clash", Boolean(own) || disputed.has(item.text.trim()));
+        if (!item.note) return;
+        item.note.hidden = !own;
+        item.note.textContent = own ? `Your facts also say ${quoted(own.rivals)}. If they measure the same thing, keep only the true one.` : "";
+      });
+    };
+    // Either number would pass in every later draft, so a save that keeps both asks first (#629).
+    profileSaveAsks = () => {
+      const found = clashing();
+      if (!found.length || window.confirm(`Your fact bank would say both ${found.map(({ item, rivals }) => quoted([...rivals, item.text.trim()])).join(", and both ")}. `
+        + `Drafts could then use either. Save ${found.length > 1 ? "them all" : "both"}?`)) return true;
+      found[0].item.row.querySelector("input").focus();
+      return false;
+    };
     const draw = () => {
       fill(list, form.sections.map((section, si) => {
         const title = h("input", { type: "text", value: section.title, "aria-label": "Section title", class: "profile-employer-name", disabled: off });
@@ -132,13 +166,9 @@ profileStep("achievements", {
             input.addEventListener("input", () => { item.text = input.value; changed(); });
             if (focus === item) setTimeout(() => input.focus());
             const under = item.line !== null ? section.under[item.line] || [] : [];
-            // A line from a blocked draft and the fact it disagrees with are both marked, and the new one says so (#585).
-            const rivals = (item.clash || []).filter(held);
-            const clash = rivals.length ? h("p", { class: "profile-fact-clash", id: `fact-clash-${++factClashIds}` },
-              `Your facts also say ${rivals.map((text) => `“${text}”`).join(" and ")}. Keep only the one that's true.`) : null;
-            if (clash) input.setAttribute("aria-describedby", clash.id);
-            const rival = form.sections.some((s) => s.items.some((other) => (other.clash || []).includes(item.text)));
-            return [added && added.items[0] === item ? added.note : null, h("div", { class: clash || rival ? "profile-fact clash" : "profile-fact" },
+            item.note = item.blocked ? h("p", { class: "profile-fact-clash", id: `fact-clash-${++factClashIds}`, hidden: true }) : null;
+            if (item.note) input.setAttribute("aria-describedby", item.note.id);
+            item.row = h("div", { class: "profile-fact" },
               h("div", { class: "profile-add" }, input,
                 h("button", { class: "btn small danger", type: "button", disabled: off, title: "Remove this fact", "aria-label": `Remove ${item.text}`, onclick: () => {
                   section.items.splice(ii, 1);
@@ -146,11 +176,13 @@ profileStep("achievements", {
                   draw();
                   changed(true);
                 } }, "✕")),
-              clash,
+              item.note,
               item.id ? h("small", { class: "profile-fact-id" }, "Drafts cite it as ", h("code", {}, `[#${item.id}]`)) : null,
-              under.length ? h("ul", { class: "muted profile-under" }, under.map((text) => h("li", {}, text))) : null)];
+              under.length ? h("ul", { class: "muted profile-under" }, under.map((text) => h("li", {}, text))) : null);
+            return [added && added.items[0] === item ? added.note : null, item.row];
           }) : h("p", { class: "muted" }, "No facts here yet."));
       }));
+      markClashes();
       fill(target, form.sections.map((s, i) => h("option", { value: i, selected: i === form.builder.section }, s.title || "New section")));
       focus = null;
     };

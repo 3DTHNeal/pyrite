@@ -241,19 +241,25 @@ Madison, WI
 
 
 class NearestFact(unittest.TestCase):
-    """Phrase family: the fact a blocked number most likely contradicts is quoted as what your facts say, one that only
-    counts the same thing as the nearest line, and nothing at all where the two only share a number (#584)."""
+    """Phrase family: a fact is quoted beside a blocked number only when both lines plainly measure the same thing, since
+    the way past it is to change the line to match, or to keep one of the two (#584, #614). Anything less sure says
+    nothing: a fact about something else, quoted there, leads to deleting a true fact or writing a false line."""
 
-    def near(self, line: str, value: str) -> tuple[str, bool] | None:
-        found = nearfact.nearest(line, value, nearfact.facts(FACTS))
-        return (found["text"], found["close"]) if found else None
+    def near(self, line: str, value: str, facts: str = FACTS) -> str | None:
+        found = nearfact.nearest(line, value, nearfact.facts(facts))
+        return found["text"] if found else None
 
     MENTORED = "Mentored 3 junior firmware engineers"
+    OVERSHOOT = "Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line"
+    BOOT = "Cut motion-controller boot time from 42 s to 9 s"
+    REVIEW = "Measured it in a pilot of 8 engineers over 6 weeks; median review time down about 25%"
+    SETTLING = "Replaced a hand-tuned PID loop with a calibrated model; settling time down about 35% on the test rig"
+    IMAGE = "Cut drive image size from 512 KB to 300 KB"
+    RIG = "Built a hardware-in-the-loop rig with 140 automated tests, run nightly"
+    STUDENTS = "Taught embedded lab sections to 120 undergraduate students"
+    MEASURED = f"# Fact bank\n\n## Results\n- {OVERSHOOT}\n- {BOOT}\n- {REVIEW}\n- {SETTLING}\n- {IMAGE}\n"
 
     def test_a_line_about_the_same_thing_with_another_number_is_quoted(self):
-        overshoot = "Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line"
-        rig = "Built a hardware-in-the-loop rig with 140 automated tests, run nightly"
-        students = "Taught embedded lab sections to 120 undergraduate students"
         for line, value, fact in (
                 ("- Mentored 5 junior firmware engineers.", "5", self.MENTORED),
                 ("- Mentored 5 engineers", "5", self.MENTORED),
@@ -261,16 +267,67 @@ class NearestFact(unittest.TestCase):
                 ("Mentored twelve firmware engineers", "twelve", self.MENTORED),
                 ("Mentored forty junior engineers", "forty", self.MENTORED),
                 ("- Mentored 5 junior firmware engineers [#mentored]", "5", self.MENTORED),
-                ("- Cut belt start-up overshoot 60% on the test line", "60%", overshoot),
-                ("- Built a hardware-in-the-loop rig with 150 automated tests", "150", rig),
-                ("- Taught 240 undergraduate students in embedded lab sections", "240", students),
-                ("- Cut drive image size from 512 KB to 200 KB", "200", "Cut drive image size from 512 KB to 300 KB"),
+                ("- Built firmware tooling, and mentored 5 junior engineers", "5", self.MENTORED),
+                ("- Cut belt start-up overshoot 60% on the test line", "60%", self.OVERSHOOT),
+                ("- Built a hardware-in-the-loop rig with 150 automated tests", "150", self.RIG),
+                ("- Taught 240 undergraduate students in embedded lab sections", "240", self.STUDENTS),
+                ("- Cut drive image size from 512 KB to 200 KB", "200", self.IMAGE),
+                ("- Mentored 5 junior engineers and ran the lab", "5", self.MENTORED),
                 ("- Won a $900K grant for teaching labs", "900000", "Won a $450K grant for teaching labs")):
             with self.subTest(line=line):
-                self.assertEqual(self.near(line, value), (fact, True))
+                self.assertEqual(self.near(line, value), fact)
 
-    def test_the_same_noun_alone_is_only_the_nearest_line(self):
-        self.assertEqual(self.near("- Interviewed 12 engineers", "12"), (self.MENTORED, False))
+    def test_a_result_is_quoted_when_both_say_what_was_measured(self):
+        for line, value, fact in (
+                ("- Cut belt start-up overshoot by 60%", "60%", self.OVERSHOOT),
+                ("- Reduced belt overshoot 60%", "60%", self.OVERSHOOT),
+                ("- Overshoot at belt start-up fell 60%", "60%", self.OVERSHOOT),
+                ("- A 60% reduction in belt start-up overshoot", "60%", self.OVERSHOOT),
+                ("- Cut median review time by 50%", "50%", self.REVIEW),
+                ("- Brought review time down 50%", "50%", self.REVIEW),
+                ("- Cut settling time 50% with a calibrated model", "50%", self.SETTLING),
+                ("- Cut boot time from 42 s to 5 s", "5", self.BOOT),
+                ("- Cut motion controller boot time to 5 s", "5", self.BOOT),
+                ("- Cut the size of the drive image from 512 KB to 200 KB", "200", self.IMAGE)):
+            with self.subTest(line=line):
+                self.assertEqual(self.near(line, value, self.MEASURED), fact)
+
+    def test_nothing_is_quoted_for_a_result_of_something_else(self):
+        for line, value in (
+                # #614: these shared "cut" and "test", or "time", with a fact about another result.
+                ("- Cut test time 60%.", "60%"), ("- Cut test costs 60%", "60%"), ("- Cut line downtime 60%", "60%"),
+                ("- Cut belt motor noise 60%", "60%"), ("- Cut median hiring time by 50%", "50%"),
+                # The same words, with another one last: what was cut is its time, its costs or its size.
+                ("- Cut belt start-up time 60%", "60%"), ("- Cut belt start-up costs 60%", "60%"),
+                ("- Cut boot image size from 512 KB to 200 KB", "200"), ("- Cut log file size from 900 KB to 200 KB", "200"),
+                # Another one of the same kind of thing.
+                ("- Cut camera boot time to 5 s", "5"), ("- Cut the boot time of the camera to 5 s", "5"),
+                ("- Cut motor overshoot 60%", "60%"), ("- Cut belt start-up overshoot 60% on the packing robots", "60%"),
+                ("- Cut boot time by 33 seconds", "33"),  # 42 s to 9 s is 33 s less, so nothing disagrees.
+                # It doesn't say what was cut, or only that it was time.
+                ("- Cut time 60%", "60%"), ("- Cut it by 60%", "60%"), ("- A 60% improvement", "60%"),
+                ("- Tuned velocity loops for 60%", "60%")):
+            with self.subTest(line=line):
+                self.assertIsNone(self.near(line, value, self.MEASURED))
+
+    def test_nothing_is_quoted_for_a_count_of_something_else(self):
+        for line, value in (
+                ("- Interviewed 12 engineers", "12"), ("- Hired 12 junior firmware engineers", "12"),
+                ("- Mentored 5 senior engineers", "5"), ("- Mentored 5 junior software engineers", "5"),
+                ("- Wrote 900 unit tests for the web dashboard", "900"), ("- Ran 900 automated tests on the camera", "900"),
+                ("- Taught Python to 240 undergraduate students", "240"),
+                ("- Won a $900K grant for a robotics fleet", "900000"), ("- Worked with the test lab, on 12 engineers", "12"),
+                ("- Wrote firmware for 9 product families", "9")):
+            with self.subTest(line=line):
+                self.assertIsNone(self.near(line, value))
+
+    def test_two_facts_that_fit_as_well_quote_neither(self):
+        facts = "# Fact bank\n\n## Results\n- Cut belt overshoot 40%\n- Cut arm overshoot 20%\n"
+        self.assertIsNone(self.near("- Cut overshoot 60%", "60%", facts))
+        self.assertEqual(self.near("- Cut arm overshoot 60%", "60%", facts), "Cut arm overshoot 20%")
+        # Said twice, as the fact bank and a section of its own might, it's one fact.
+        self.assertEqual(self.near("- Cut overshoot 60%", "60%", facts.replace("arm overshoot 20%", "belt overshoot 40%")),
+                         "Cut belt overshoot 40%")
 
     def test_nothing_is_quoted_where_nothing_in_the_bank_counts_that(self):
         for line, value in (
@@ -294,9 +351,9 @@ class NearestFact(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2)
 
 
-class BlockedLines(Panel):
-    """What the panel is given for a draft blocked for a number or a term: the fact beside each number (#584), and each
-    line once with the section it fits (#585) and what the record says against it (#603)."""
+class BlockedPanel(Panel):
+    """A draft blocked for a number or a term, in a workspace whose facts count what it does."""
+    NUMBER, TERM = "- Mentored 5 junior firmware engineers.", "- Ran the team's Kubernetes rota."
 
     def setUp(self):
         super().setUp()
@@ -309,10 +366,29 @@ class BlockedLines(Panel):
         self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n" + "\n".join(lines) + "\n")["ok"])
         return self.detail()
 
+    def add_facts(self, page) -> dict:
+        """Presses Add it to your fact bank and reads what Achievements then shows."""
+        page.click("#drawer .not-sourced button")
+        page.wait_for_selector("#profile-view .profile-fact input")
+        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-fact input')")
+        return page.evaluate("""() => ({
+          sections: Object.fromEntries([...document.querySelectorAll("#profile-view section.profile-employer")].map((s) =>
+            [s.getAttribute("aria-label"), [...s.querySelectorAll(".profile-fact input")].map((i) => i.value)])),
+          focus: document.activeElement.value,
+          about: [...document.querySelectorAll("#profile-view .profile-fact-clash")].filter((n) => !n.hidden).map((n) => n.innerText),
+          marked: [...document.querySelectorAll("#profile-view .profile-fact.clash input")].map((i) => i.value),
+          described: (document.getElementById(document.activeElement.getAttribute("aria-describedby")) || {}).innerText || "",
+          note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
+
+
+class BlockedLines(BlockedPanel):
+    """What the panel is given for a draft blocked for a number or a term: the fact beside each number (#584), and each
+    line once with the section it fits (#585) and what the record says against it (#603)."""
+
     def test_each_blocked_number_carries_the_fact_it_contradicts(self):
         job = self.blocked("- Mentored 5 junior firmware engineers.", "- Ran 12 services.")
         values = {value["value"]: value for at in job["check_where"]["errors"] if at for value in at["values"]}
-        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers", "close": True})
+        self.assertEqual(values["5"]["fact"], {"text": "Mentored 3 junior firmware engineers"})
         self.assertNotIn("fact", values["12"])
 
     def test_each_line_is_listed_once_with_the_section_it_fits(self):
@@ -326,7 +402,8 @@ class BlockedLines(Panel):
             ("resume.md", at + 1, "Mentored 5 junior firmware engineers.", "Research and teaching",
              ["Mentored 3 junior firmware engineers"], ""),
             ("resume.md", at + 2, "Simulated wheel slip in Python against 999 logged runs.", "Robotics and firmware",
-             ["Simulation of drive, battery and wheel slip in Python, compared against 60 logged runs"], "")])
+             # The fact's 60 runs were what it was compared with, which this doesn't say, so it isn't said to disagree.
+             [], "")])
 
     def test_a_line_the_record_contradicts_says_so(self):
         job = self.blocked("- Won the ICRA 2024 Best Paper Prize for Kubernetes.", "- Ran 12 services.")
@@ -348,32 +425,27 @@ class BlockedLines(Panel):
         self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
         self.assertEqual(self.detail()["blocked_lines"], [])
 
-    NUMBER, TERM = "- Mentored 5 junior firmware engineers.", "- Ran the team's Kubernetes rota."
-
     def ways(self, page) -> list[str]:
-        return page.locator("#drawer .not-sourced li").all_inner_texts()
+        return page.locator("#drawer .not-sourced > ul li").all_inner_texts()
 
     def test_on_a_draft_claude_wrote_the_rewrite_comes_first(self):
         self.blocked(self.NUMBER)
-        ways, quoted = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .callout.bad .flagged-lines").first.inner_text()))
+        ways, quoted = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .blocked-line").first.inner_text()))
         self.assertEqual(ways[0], "If it isn't true, Refresh resume rewrites it from your fact bank.")
-        self.assertTrue(ways[1].startswith("If it's true, add it to your fact bank"), ways)
-        self.assertIn("rather than “5 researchers”", ways[2])
-        self.assertEqual(len(ways), 3)
+        self.assertEqual(ways[1:], ["If it's true, add it to your fact bank, then Check again."])
         self.assertIn("Your facts say: Mentored 3 junior firmware engineers", quoted)
 
     def test_on_a_draft_you_edited_it_offers_the_line_not_a_rewrite(self):
         self.assertTrue(self.draft(RESUME)["ok"])
         drafts.save(self.conn, CFG, self.job, {"resume": RESUME.rstrip("\n") + f"\n{self.NUMBER}\n"})
         ways = self.panel(lambda page, dialogs: self.ways(page))
-        self.assertEqual(ways[0], "If the fact quoted above is right, change the line to match it.")
-        self.assertTrue(ways[1].startswith("If it's true, add it to your fact bank"), ways)
+        self.assertEqual(ways, ["If your fact is right, change the line to match it.", "If it's true, add it to your fact bank, then Check again."])
         self.assertFalse(any("rewrites it" in way for way in ways), ways)
 
     def test_a_term_gets_no_sum_example(self):
         self.blocked(self.TERM)
-        ways, said = self.panel(lambda page, dialogs: (self.ways(page), page.locator("#drawer .not-sourced").inner_text()))
-        self.assertEqual(ways[-1], "Or say it in words your fact bank uses.")
+        said = self.panel(lambda page, dialogs: page.locator("#drawer .not-sourced").text_content())
+        self.assertIn("in words your fact bank uses", said)
         self.assertNotIn("researchers", said)
         self.assertNotIn("a sum", said)
 
@@ -384,27 +456,13 @@ class BlockedLines(Panel):
         self.assertEqual(self.panel(lambda page, dialogs: self.ways(page))[0],
                          "If it isn't true, Refresh cover letter rewrites it from your fact bank.")
 
-    def add_facts(self, page) -> dict:
-        """Presses Add it to your fact bank and reads what Achievements then shows."""
-        page.click("#drawer .not-sourced button")
-        page.wait_for_selector("#profile-view .profile-fact input")
-        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-fact input')")
-        return page.evaluate("""() => ({
-          sections: Object.fromEntries([...document.querySelectorAll("#profile-view section.profile-employer")].map((s) =>
-            [s.getAttribute("aria-label"), [...s.querySelectorAll(".profile-fact input")].map((i) => i.value)])),
-          focus: document.activeElement.value,
-          about: [...document.querySelectorAll("#profile-view .profile-fact-clash")].map((n) => n.innerText),
-          marked: [...document.querySelectorAll("#profile-view .profile-fact.clash input")].map((i) => i.value),
-          described: (document.getElementById(document.activeElement.getAttribute("aria-describedby")) || {}).innerText || "",
-          note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
-
     def test_every_blocked_line_goes_to_the_section_it_fits(self):
         simulated = "- Simulated 999 drive faults in Python on the bench."
         self.blocked(self.NUMBER, simulated)
         before = self.facts.read_bytes()
 
         def look(page, dialogs):
-            button = page.locator("#drawer .not-sourced button").inner_text()
+            button = page.locator("#drawer .not-sourced button").first.inner_text()
             return button, self.add_facts(page)
         button, seen = self.panel(look)
         self.assertEqual(button, "Add 2 lines to your fact bank")
@@ -412,7 +470,7 @@ class BlockedLines(Panel):
         # Beside the fact it disagrees with, and both marked.
         self.assertEqual(teaching[:2], ["Mentored 3 junior firmware engineers", self.NUMBER[2:]])
         self.assertEqual(seen["marked"], teaching[:2])
-        self.assertEqual(seen["about"], ["Your facts also say “Mentored 3 junior firmware engineers”. Keep only the one that's true."])
+        self.assertEqual(seen["about"], ["Your facts also say “Mentored 3 junior firmware engineers”. If they measure the same thing, keep only the true one."])
         self.assertEqual(seen["sections"]["Robotics and firmware"][-1], simulated[2:])
         self.assertIn("2 lines from the blocked draft are added, under Research and teaching and Robotics and firmware.", seen["note"])
         self.assertIn("Nothing is saved until you press Save", seen["note"])
@@ -438,20 +496,22 @@ class BlockedLines(Panel):
     def test_a_line_the_record_contradicts_isnt_offered_to_the_fact_bank(self):
         job = self.blocked(self.WON)
         said, ways, buttons = self.panel(lambda page, dialogs: (
-            page.locator("#drawer .not-sourced .against").all_inner_texts(), self.ways(page), page.locator("#drawer .not-sourced button").count()))
-        line = job["blocked_lines"][0]
-        self.assertEqual(said, [f"Change this line rather than add it: resume.md, line {line['line']}. {line['against']}"])
-        self.assertEqual(ways, ["Refresh resume rewrites it from your fact bank."])
-        self.assertEqual(buttons, 0)
+            page.locator("#drawer .blocked-line").all_inner_texts(), self.ways(page), page.locator("#drawer .not-sourced button").all_inner_texts()))
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("Your sources say finalist: ", said[0])
+        self.assertIn("but your sources say finalist", job["blocked_lines"][0]["against"])
+        self.assertEqual(ways, ["Your record says otherwise. Refresh resume rewrites it from your fact bank."])
+        self.assertEqual(buttons, ["Check again"])
 
     def test_only_the_lines_the_record_doesnt_contradict_are_added(self):
         job = self.blocked(self.WON, self.NUMBER)
         at = job["blocked_lines"][0]["line"]
 
         def look(page, dialogs):
-            return page.locator("#drawer .not-sourced li").all_inner_texts(), self.add_facts(page)
+            return self.ways(page), self.add_facts(page)
         ways, seen = self.panel(look)
-        self.assertIn(f"add line {at + 1} of resume.md to your fact bank", " ".join(ways))
+        self.assertIn(f"If line {at + 1} is true, add it to your fact bank, then Check again.", ways)
+        self.assertIn(f"Refresh resume rewrites the lines from your fact bank. Line {at} goes against your record, so it has to change.", ways)
         self.assertFalse(any("Best Paper Prize" in value for facts in seen["sections"].values() for value in facts), seen["sections"])
         self.assertIn(self.NUMBER[2:], seen["sections"]["Research and teaching"])
         self.assertEqual(seen["described"], seen["about"][0])
@@ -486,6 +546,203 @@ class BlockedLines(Panel):
         self.assertTrue(focus.startswith("Simulated 999"), focus)
         self.assertTrue(beside)
         self.assertTrue(seen)
+
+
+class OneEntryPerLine(BlockedPanel):
+    """The red box says each blocked line once, with everything it's blocked for, then the ways out (#625, #624)."""
+    LED = "- Led IEC 62304 certification for the drive platform, cutting audit findings by 70%."
+    RAN = "- Ran the team's Kubernetes deployment for 12 services."
+    UNSUPPORTED = "- Led ISO 26262 certification with 77 audits."
+
+    def red(self, page) -> str:
+        return page.locator("#drawer .callout.bad.verdict").inner_text()
+
+    def test_each_line_is_quoted_once_with_all_its_reasons(self):
+        self.blocked(self.UNSUPPORTED, self.RAN)
+        at = len(RESUME.rstrip("\n").split("\n")) + 1
+        red, rows = self.panel(lambda page, dialogs: (self.red(page), page.locator("#drawer .blocked-line").all_inner_texts()))
+        self.assertEqual(rows, [
+            f"resume.md, line {at}: {self.UNSUPPORTED[2:]}\nBlocked for: an unsupported claim, 26262, 77, ISO.",
+            f"resume.md, line {at + 1}: {self.RAN[2:]}\nBlocked for: 12, Kubernetes."])
+        for line in (self.UNSUPPORTED, self.RAN):
+            self.assertEqual(red.count(line[2:]), 1)
+
+    def test_the_ways_out_are_in_view_at_1280_by_800(self):
+        self.blocked(self.UNSUPPORTED, self.RAN, self.NUMBER)
+
+        def look(page, dialogs):
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.wait_for_timeout(200)
+            return [page.locator("#drawer .verdict button").nth(i).bounding_box() for i in range(page.locator("#drawer .verdict button").count())], self.red(page)
+        boxes, red = self.panel(look)
+        self.assertEqual(len(boxes), 2, red)
+        for box in boxes:
+            self.assertLessEqual(box["y"] + box["height"], 800)
+        self.assertLessEqual(len(red.split()), 110, red)
+
+    def test_past_four_lines_the_rest_are_folded(self):
+        self.blocked(*(f"- Ran {500 + n} bench tests." for n in range(9)))
+        shown, folded = self.panel(lambda page, dialogs: (page.locator("#drawer .blocked-line:visible").count(),
+                                                          page.locator("#drawer .verdict summary").first.inner_text()))
+        self.assertEqual((shown, folded), (4, "5 more lines"))
+
+    def test_a_finding_about_no_line_is_said_as_it_is(self):
+        no_link = self.blocked("- See https://nowhere.example.org for more.", self.RAN)
+        whole = RESUME.replace("## Education", "## Schooling", 1)
+        self.assertNotEqual(whole, RESUME)
+        red = self.panel(lambda page, dialogs: self.red(page))
+        link = next(error for error in no_link["check_result"]["errors"] if "link or domain" in error)
+        self.assertIn(link.split(": ")[0], red)
+        self.assertEqual(red.count("nowhere.example.org"), 1)
+        self.assertFalse(self.draft(whole)["ok"])
+        missing = [error for error in self.detail()["check_result"]["errors"] if "missing the" in error]
+        self.assertTrue(missing)
+        self.assertIn(missing[0], self.panel(lambda page, dialogs: self.red(page)))
+
+    def test_every_finding_is_in_the_box_somehow(self):
+        # Nothing the assay blocked for is lost to the shorter words, whatever its shape.
+        job = self.blocked(self.UNSUPPORTED, self.RAN, f"- Ran {support.CONFIDENTIAL} on 78 rigs.", "- Holds [TBD] patents.", "- Shipped firmware 9x faster.")
+        box = job["blocked_box"]
+        said = " ".join([*box["other"], *(" ".join([*line["reasons"], *line["notes"]]) for line in box["lines"])])
+        for word in ("unsupported claim", "77", "12", "Kubernetes", "78", support.CONFIDENTIAL, "TBD", "9x"):
+            self.assertIn(word, said)
+
+    def test_a_line_that_moved_since_the_check_says_so_rather_than_guess(self):
+        self.blocked(self.RAN)
+        path = self.folder / "resume.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("12 services", "twelve services"), encoding="utf-8")
+        box = self.detail()["blocked_box"]
+        self.assertEqual(box["lines"], [])
+        self.assertTrue(any(said.startswith("Resume has numbers not in the fact bank: 12. The draft has changed since this check")
+                            for said in box["other"]), box)
+
+    def test_a_very_long_line_is_quoted_around_what_blocked_it(self):
+        self.blocked("- Reviewed " + "designs and notes and " * 60 + "ran 77 rigs " + "and read more notes " * 60 + "at last.")
+        line, = self.detail()["blocked_box"]["lines"]
+        self.assertLessEqual(len(line["text"]), 245)
+        self.assertIn("77 rigs", line["text"])
+        self.assertTrue(line["text"].startswith("…") and line["text"].endswith("…"), line["text"])
+
+    LETTERED = support.LETTER.replace("I would welcome a conversation", "Last year I ran 77 launches. I would welcome a conversation")
+
+    def edited(self, **files: str) -> str:
+        (self.folder / "cover-letter.md").write_text(support.LETTER, encoding="utf-8")
+        self.assertTrue(self.draft(RESUME)["ok"])
+        drafts.save(self.conn, CFG, self.job, files)
+        return self.panel(lambda page, dialogs: page.locator("#drawer .not-sourced").inner_text())
+
+    def test_the_rewrite_that_would_lose_your_edit_is_the_blocked_documents(self):
+        said = self.edited(letter=self.LETTERED)
+        self.assertIn("Refresh cover letter would throw away your edit.", said)
+        self.assertNotIn("Refresh resume", said)
+
+    def test_a_blocked_resume_you_edited_names_its_own(self):
+        said = self.edited(resume=RESUME.rstrip("\n") + f"\n{self.NUMBER}\n")
+        self.assertIn("Refresh resume would throw away your edit.", said)
+        self.assertNotIn("Refresh cover letter", said)
+
+    def test_both_edited_and_blocked_name_both(self):
+        said = self.edited(resume=RESUME.rstrip("\n") + f"\n{self.NUMBER}\n", letter=self.LETTERED)
+        self.assertIn("Refresh resume and Refresh cover letter would throw away your edits.", said)
+
+
+class SavedFromABlockedDraft(BlockedPanel):
+    """Saving a blocked line as a fact asks once when your fact bank would then give two numbers for one thing, and goes
+    back to the job it came from (#629)."""
+
+    def save(self, page, line: str = "") -> None:
+        """Writes `line` over the added fact, if it's given, and presses the save button."""
+        self.add_facts(page)
+        if line:
+            page.keyboard.press("Control+A")
+            page.keyboard.type(line)
+        page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
+        page.click(".profile-foot button.primary")
+
+    def back(self, page) -> str:
+        page.wait_for_selector("#drawer:not([hidden]) .callout.bad.verdict")
+        return page.evaluate("""() => [document.querySelector("#drawer [role=tab][aria-selected=true]").textContent,
+          document.activeElement.matches("#drawer .callout.bad.verdict"), location.hash, document.getElementById("toast").innerText]""")
+
+    def test_two_facts_that_disagree_are_asked_about_once(self):
+        self.blocked(self.NUMBER)
+        before = self.facts.read_bytes()
+
+        def kept(page, dialogs):
+            self.save(page)
+            page.wait_for_timeout(300)
+            return dialogs, page.evaluate("() => [document.activeElement.value, document.querySelector('.profile-foot button.primary').disabled]")
+        asked, (focus, off) = self.panel(kept, accept=False)
+        self.assertEqual(asked, ["Your fact bank would say both “Mentored 3 junior firmware engineers” and “Mentored 5 junior firmware "
+                                 "engineers.”. Drafts could then use either. Save both?"])
+        self.assertEqual((focus, off), (self.NUMBER[2:], False))
+        self.assertEqual(self.facts.read_bytes(), before)
+
+        def saved(page, dialogs):
+            self.save(page)
+            return self.back(page), dialogs
+        (tab, focused, at, toast), asked = self.panel(saved)
+        self.assertEqual(len(asked), 1, asked)
+        self.assertEqual((tab, focused, at), ("Documents", True, f"#job-{self.job}"))
+        self.assertIn("Check again", toast)
+        self.assertIn(self.NUMBER, self.facts.read_text(encoding="utf-8"))
+
+    def test_nothing_is_asked_where_nothing_disagrees(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.save(page, "Mentored 5 interns on the test bench")
+            return self.back(page)[0], dialogs
+        self.assertEqual(self.panel(look), ("Documents", []))
+
+    def test_the_mark_follows_what_you_type(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            shown = "() => [...document.querySelectorAll('#profile-view .profile-fact-clash')].filter((el) => !el.hidden).map((el) => el.innerText)"
+            marked = "() => document.querySelectorAll('#profile-view .profile-fact.clash').length"
+            page.keyboard.press("Control+A")
+            page.keyboard.type("Mentored 5 interns on the test bench")
+            page.wait_for_function(f"() => !({shown})().length")
+            gone = page.evaluate(marked)
+            page.keyboard.press("Control+A")
+            page.keyboard.type("Mentored 7 junior engineers")
+            page.wait_for_function(f"() => ({shown})().length")
+            return gone, page.evaluate(marked), page.evaluate(shown)
+        gone, marked, said = self.panel(look)
+        self.assertEqual((gone, marked), (0, 2))
+        self.assertIn("Mentored 3 junior firmware engineers", said[0])
+
+    def test_the_button_says_where_it_goes(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
+            return page.locator(".profile-foot button.primary").inner_text()
+        self.assertEqual(self.panel(look), "Save and go back to the job")
+
+    def test_opened_any_other_way_it_saves_as_before(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            page.click(".profile-foot button:text-is('Discard')")
+            page.locator("#profile-view .profile-fact input").first.type(" and more")
+            page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
+            return page.locator(".profile-foot button.primary").inner_text()
+        self.assertNotIn("job", self.panel(look))
+
+    def test_a_line_already_there_leaves_only_the_way_back(self):
+        self.blocked(self.NUMBER)
+        self.facts.write_text(self.facts.read_text(encoding="utf-8").replace("- Mentored 3 junior firmware engineers", self.NUMBER), encoding="utf-8")
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            page.click(".profile-foot button:text-is('Go back to the job')")
+            return self.back(page)[0], dialogs
+        self.assertEqual(self.panel(look), ("Documents", []))
 
 
 class ConfirmSaid(Panel):
@@ -535,6 +792,79 @@ class ConfirmSaid(Panel):
         self.assertEqual(seen, [["group", "The assay blocked this draft"]])
 
 
+class CheckAgain(Panel):
+    """Check again says what it found, as confirming a line does, and leaves focus on the verdict (#631)."""
+    NUMBER = "- Ran 77 rigs."
+
+    def again(self, write: str | None = None, tab: str = "Documents", refuse: bool = False) -> dict:
+        """Writes the resume while the panel is open, if one is given, then presses Check again by keyboard."""
+        def look(page, dialogs):
+            page.evaluate("() => { window.heard = []; new MutationObserver(() => { const t = document.getElementById('said').textContent; "
+                          "if (t) window.heard.push(t); }).observe(document.getElementById('said'), { childList: true, characterData: true, subtree: true }); }")
+            if write is not None:
+                (self.folder / "resume.md").write_text(write, encoding="utf-8")
+            if refuse:
+                page.route("**/action", lambda route: route.fulfill(status=400, content_type="application/json", body='{"error": "Not now."}'))
+            page.locator("#drawer button:visible:text-is('Check again')").first.focus()
+            page.keyboard.press("Enter")
+            page.wait_for_function("(no) => no ? document.getElementById('refresh-error').textContent : window.heard.length", arg=refuse)
+            page.wait_for_timeout(200)
+            return page.evaluate("""() => { const el = document.activeElement; return { heard: window.heard, cls: el.className,
+              name: (document.getElementById(el.getAttribute("aria-labelledby")) || {}).textContent || "",
+              top: el.getBoundingClientRect().top, error: document.getElementById("refresh-error").textContent }; }""")
+        return self.panel(look, tab)
+
+    def blocked(self) -> None:
+        self.assertFalse(self.draft(RESUME.rstrip("\n") + f"\n{self.NUMBER}\n")["ok"])
+
+    def test_a_draft_that_passes_now_is_said_to(self):
+        self.blocked()
+        seen = self.again(RESUME)
+        self.assertEqual(seen["heard"], ["Checked again. The assay passed this draft."])
+        self.assertEqual(seen["name"], "The assay passed this draft")
+
+    def test_a_draft_still_blocked_says_for_what(self):
+        self.blocked()
+        seen = self.again()
+        self.assertEqual(len(seen["heard"]), 1, seen["heard"])
+        self.assertTrue(seen["heard"][0].startswith("Checked again. Still blocked: 1 problem in the resume. Resume has numbers"), seen["heard"])
+        self.assertEqual(seen["name"], "The assay blocked this draft")
+        self.assertGreaterEqual(seen["top"], 0)
+
+    def test_a_ready_draft_that_changed_is_said_from_overview_too(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        (self.folder / "resume.md").write_text(RESUME.rstrip("\n") + f"\n{self.NUMBER}\n", encoding="utf-8")
+        seen = self.again(tab="Overview")
+        self.assertTrue(seen["heard"][0].startswith("Checked again. The assay blocked this draft: 1 problem in the resume."), seen["heard"])
+        self.assertEqual(seen["name"], "The assay blocked this draft")
+
+    def test_a_check_that_was_refused_says_why_and_nothing_else(self):
+        self.blocked()
+        seen = self.again(refuse=True)
+        self.assertEqual(seen["heard"], [])
+        self.assertIn("Not now.", seen["error"])
+
+
+class ReviewTheLine(Panel):
+    """Review the blocked line lands on the line, not on the button that lets it past the check (#641)."""
+
+    def test_focus_is_on_the_question_and_edit_is_the_next_tab(self):
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+        self.assertEqual(self.detail()["blocked_fix"], "confirm")
+
+        def look(page, dialogs):
+            page.focus("#drawer .job-actions .btn.primary")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => document.activeElement.matches('.confirm-lines')")
+            named = page.evaluate("() => [document.activeElement.getAttribute('role'), document.getElementById(document.activeElement.getAttribute('aria-labelledby')).textContent]")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(100)
+            asked = list(dialogs)
+            page.keyboard.press("Tab")
+            return named, asked, page.evaluate("() => document.activeElement.textContent")
+        self.assertEqual(self.panel(look, "Overview", accept=False), (["group", "Is this line true as written?"], [], "Edit the draft"))
+
+
 class LineQuotedOnce(Panel):
     """The line offered to confirm is quoted where it's confirmed, and the verdict above only points there (#564)."""
 
@@ -560,10 +890,9 @@ class LineQuotedOnce(Panel):
         titled = "- Firmware lead for 77 bench rebuilds."
         red, below, _items = self.red("- Ran 78 rigs.", titled)
         self.assertIn("2 lines to confirm, below.", red)
-        self.assertIn("78 is on resume.md, line", red)
         self.assertEqual(red.count("Ran 78 rigs."), 1)
         # Blocked for its number too, the line to confirm is named above and quoted below.
-        self.assertRegex(red, r"77 is on resume\.md, line \d+, quoted below")
+        self.assertRegex(red, r"resume\.md, line \d+, quoted below\nBlocked for: 77\.")
         self.assertNotIn(titled[2:], red)
         self.assertEqual(below.count(titled[2:]), 1)
         self.assertNotIn(HONEST[2:], red)
