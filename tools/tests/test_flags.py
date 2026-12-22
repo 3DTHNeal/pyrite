@@ -1,17 +1,22 @@
 """The flags the example's search.toml ships, each a family of the ways postings say one thing: what a wording must be
 flagged by, and what looks like it and must not be. A flag quotes the sentence it's from, so you decide from the
 posting's words and not from a label (#599, #598)."""
+import argparse
+import contextlib
 import copy
+import io
 import json
 import re
 import time
 import tomllib
 import unittest
+import unittest.mock as mock
 
 from support import CFG, WORKSPACE_TODOS, Base  # Also points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import dealbreakers, doctor, phrases, score, server, store
+from pyrite import cli, dealbreakers, doctor, phrases, pipeline, score, server, store
 from pyrite.sections import roles
+from test_job_panel import CONFIRMABLE_RESUME, Panel, node
 
 CLEARANCE = "Clearance or citizenship"
 NO_VISA = "No visa sponsorship"
@@ -112,8 +117,15 @@ SPONSORS = (
     "The company will sponsor candidates who need a work visa.", "We sponsor.",
     "We offer visa sponsorship.", "We are happy to provide visa sponsorship.", "We offer competitive pay, relocation and visa sponsorship.",
     "The company provides immigration sponsorship.", "Visa sponsorship is available for this position.", "Visa sponsorship available",
-    "Sponsorship available.", "Sponsorship for work visas is available.", "Visa sponsorship may be available for this role.",
+    "Sponsorship available.", "Sponsorship for work visas is available.",
     "Visa sponsorship is offered.", "This role is eligible for visa sponsorship.", "Visa sponsorship: Yes", "Visa sponsorship available? Yes",
+    # Words that take something back elsewhere, and nothing here.
+    "We sponsor visas at no cost to you.", "Not only do we pay well, we sponsor visas.", "If you need one, we will sponsor a visa.",
+    "We will sponsor your H-1B now or in the future.", "Don't worry about your visa: we sponsor H-1B visas.",
+    "Need a visa? We sponsor H-1B visas.", "Do we sponsor visas? Yes!", "do we sponsor visas? yes", "Visa sponsorship available? Yes, for every role.",
+    # What another sentence, bullet or cell says isn't about this one.
+    "No travel. We sponsor visas.", "- No travel\n- Visa sponsorship available\n- Not remote", "This role is not remote.\nWe sponsor visas.",
+    "Visa sponsorship: Yes | Relocation: No", "• No nights • Visa sponsorship available • No weekends", "We sponsor visas. No degree is required.",
 )
 SPONSORS_NOT = (
     "We do not sponsor visas.", "We are unable to sponsor visas.", "We're not able to sponsor visas.", "We are not currently able to sponsor visas.",
@@ -131,6 +143,47 @@ SPONSORS_NOT = (
     "Sponsorship available of our annual gala.", "Neither visa sponsorship nor relocation is offered.",
     "Mentorship and sponsorship are provided for every new engineer.", "We provide sponsorship for conference travel.",
     "Do you provide visa sponsorship?", "We won't sponsor visas.", "We don’t offer visa sponsorship.",
+    # Refused before the verb, at any distance (#613).
+    "We will not be able to sponsor visas for this role.", "We won't be able to sponsor work visas.", "We won’t be able to offer visa sponsorship.",
+    "We are not presently able to sponsor visas.", "We are not at this time able to offer visa sponsorship.",
+    "We may not be willing to sponsor H-1B visas.", "We might not be able to sponsor a visa.", "We are never able to sponsor visas.",
+    "Unfortunately, we are not currently in a position where we are able to sponsor visas.", "We dont offer visa sponsorship and cant be able to sponsor visas.",
+    "Neither we nor our clients are able to sponsor visas.", "None of our offices are able to sponsor visas.", "No one here is able to sponsor visas.",
+    "It is unlikely we will be able to sponsor a visa.", "It is unlikely that, for a role at this level, the company will sponsor a visa.",
+    "We regret that we are no longer able to sponsor visas.", "We doubt we will sponsor visas this year.", "We are rarely able to sponsor visas.",
+    "It is not the case that we sponsor visas.", "We do not, as a small company with limited means, have a program and so are not one of those able to sponsor visas.",
+    "We will not\nbe able to sponsor visas.", "We are not, at present,\nable to sponsor visas.", "Neither Acme nor\nGlobex sponsors visas.",
+    # Refused after it.
+    "Visa sponsorship is offered to nobody at this level.", "We sponsor visas, but not for this role.", "We sponsor visas except for this role.",
+    "We offer visa sponsorship for engineers; this role is not eligible.", "Able to sponsor visas? No.", "Visa sponsorship available?\nNo",
+    "Visa sponsorship available: \nNo", "We sponsor visas. Not for this role, though.", "We sponsor visas. However, this role is excluded.",
+    "We sponsor visas. This role does not qualify.", "We sponsor visas. Unfortunately, this one is on a client site.",
+    # Not said for sure.
+    "We may sponsor visas.", "Visa sponsorship may be available for this role.", "We may be able to sponsor visas.", "We might be willing to sponsor visas.",
+    "We will sponsor a visa if the budget allows.", "We sponsor visas depending on the role.", "Visa sponsorship is available on a case-by-case basis.",
+    "We will consider whether we are able to sponsor visas.", "Unless the law changes, we will sponsor visas.", "We hope to be able to sponsor visas next year.",
+    "We only sponsor H-1B transfers.", "We sponsor visas for certain roles.", "Until 2024 we were happy to sponsor visas.",
+    "In the past we were able to sponsor visas.",
+    "We will sponsor visas once funding closes.", "We are far from able to sponsor visas.", "We will sponsor zero visas.",
+    "Visa sponsorship available: N/A", "Sponsorship available: \u2610 Yes \u2610 No",
+    # Asked.
+    "do we sponsor visas? ask us",
+    "Will the company sponsor visas?", "Are you looking for an employer willing to sponsor your visa?", "Do we sponsor visas?",
+    # Asked of the applicant.
+    "Candidates must be able to sponsor their own visas.", "You must be willing to sponsor your own visa.",
+    # One sentence that says both.
+    "Acme sponsors visas in Canada but this role is in the US.",
+    "We sponsor H-1B transfers but do not sponsor new visas.", "We sponsor visas for engineers, not for this role.",
+)
+# Refusals @no-sponsorship should catch too, so a posting with one isn't left with no mark at all.
+NO_SPONSOR += (
+    "We will not be able to sponsor visas for this role.", "We won’t be able to offer visa sponsorship.", "We are not presently able to sponsor visas.",
+    "We are not willing to sponsor visas.", "We are not prepared to offer visa sponsorship.", "Neither we nor our clients are able to sponsor visas.",
+    "Neither Acme nor its partners will sponsor work visas.", "We're not going to be able to sponsor visas.",
+    "We have never been able to sponsor visas.", "We are not looking to sponsor visas.",
+)
+NO_SPONSOR_NOT += (
+    "Neither rain nor snow stops us, and we sponsor visas.", "Neither team sponsors events.", "We may not need to sponsor a visa.",
 )
 
 
@@ -171,15 +224,31 @@ class Families(unittest.TestCase):
     def test_a_posting_that_says_both_is_marked_with_both(self):
         self.assertEqual(flagged("We sponsor H-1B transfers. We do not sponsor new visas."), [NO_VISA, VISA])
 
+    def test_two_sentences_that_disagree_each_keep_their_own_mark_and_quote(self):
+        text = "We sponsor H-1B transfers. We will not be able to sponsor new visas."
+        self.assertEqual(flagged(text), [NO_VISA, VISA])
+        self.assertEqual(score.flag_quotes([NO_VISA, VISA], TITLE, text, CFG),
+                         {VISA: "We sponsor H-1B transfers.", NO_VISA: "We will not be able to sponsor new visas."})
+
+    def test_a_refusal_first_doesnt_hide_a_plain_offer_after_it(self):
+        text = "Contractors: we will not be able to sponsor visas.\nEmployees: we sponsor visas."
+        self.assertEqual(score.flag_quotes([VISA], TITLE, text, CFG), {VISA: "Employees: we sponsor visas."})
+
+    def test_a_pattern_of_your_own_beside_the_name_is_still_read_as_written(self):
+        cfg = with_flags([VISA, "@sponsors|relocation help", 0])
+        self.assertEqual(flagged("We will not be able to sponsor visas.", cfg), [])
+        self.assertEqual(flagged("We will not be able to sponsor visas, with no relocation help.", cfg), [VISA])
+        self.assertEqual(flagged("We sponsor visas.", cfg), [VISA])
+
     def test_a_long_line_is_read_quickly(self):
         # A posting can be one line of many thousand words, and each flag reads the whole of it.
         lines = ("we do not offer visa " * 3000, "not " * 15000, "U.S. " * 12000, "without the need for " * 3000,
-                 "sponsorship for the " * 3000, "a" * 60000, "we can will also " * 4000)
+                 "sponsorship for the " * 3000, "a" * 60000, "we can will also " * 4000, "we may sponsor a visa " * 3000, "Neither we " * 6000)
         for label, regex, _points in CFG["scoring"]["flags"]:
             for line in lines:
                 with self.subTest(label=label, line=line[:20]):
                     start = time.perf_counter()
-                    re.search(phrases.expand(regex), line, re.I)
+                    phrases.search(regex, line)
                     self.assertLess(time.perf_counter() - start, 1.0)
 
 
@@ -205,6 +274,70 @@ class Names(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "@clearence"):
             roles._rows([["Clearance", "@clearence", 8]], "Flags", True, [])
         self.assertEqual(roles._rows([["Clearance", "@clearance", "8"]], "Flags", True, []), [["Clearance", "@clearance", 8]])
+
+
+class Reading(Base):
+    """What the flags find in a posting is read once and kept, and a family reads only around the words it could be in
+    (#617): every load of the dashboard asks about every posting."""
+
+    FILL = "We build robots for the warehouse floor and test them every day in the lab with care.\n"
+
+    def many(self, count=12):
+        for number in range(count):
+            self.add(source_id=str(number), title=TITLE, description=f"{self.FILL * 5}Posting {number}. Must be a U.S. citizen. We cannot sponsor visas.",
+                     flags=json.dumps([CLEARANCE, NO_VISA]))
+        self.conn.commit()
+
+    def searches(self, call):
+        with mock.patch.object(phrases, "search", side_effect=phrases.search) as search:
+            call()
+        return search.call_count
+
+    def test_a_posting_is_read_once_however_often_the_page_loads(self):
+        self.many()
+        score._flags_read.clear()
+        self.assertEqual(self.searches(lambda: server.build_state(self.conn, CFG)), 12 * len(CFG["scoring"]["flags"]))
+        self.assertEqual(self.searches(lambda: server.build_state(self.conn, CFG)), 0)
+
+    def test_a_changed_posting_or_pattern_is_read_again(self):
+        self.assertEqual(score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. citizen.", CFG), {CLEARANCE: "Must be a U.S. citizen."})
+        self.assertEqual(score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. person.", CFG), {CLEARANCE: "Must be a U.S. person."})
+        self.assertEqual(score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. person.", with_flags([CLEARANCE, "python", 8])), {})
+        # Where the title ends and the posting starts is part of what was read.
+        self.assertEqual(score.flag_quotes(["X"], "a", "b c", with_flags(["X", "^b c", 1])), {})
+
+    def test_what_is_kept_cant_be_changed_by_who_asked(self):
+        first = score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. citizen.", CFG)
+        first.clear()
+        self.assertEqual(score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. citizen.", CFG), {CLEARANCE: "Must be a U.S. citizen."})
+
+    def test_what_is_kept_has_an_end(self):
+        score._flags_read.clear()
+        with mock.patch.object(score, "FLAGS_KEPT", 3):
+            for number in range(10):
+                score.flag_quotes([CLEARANCE], TITLE, f"Posting {number}", CFG)
+            self.assertLessEqual(len(score._flags_read), 3)
+
+    def test_reading_near_the_words_finds_what_reading_it_all_does(self):
+        tables = {"clearance": NEEDS_CLEARANCE + NEEDS_NO_CLEARANCE, "no-sponsorship": NO_SPONSOR + NO_SPONSOR_NOT, "sponsors": SPONSORS + SPONSORS_NOT}
+        for name, texts in tables.items():
+            whole = re.compile(phrases.expand(f"@{name}"), re.I)
+            for text in texts:
+                for around in (text, f"{self.FILL * 9}{text}\n{self.FILL * 9}", "word " * 300 + text + " word" * 300, f"{self.FILL * 9}{text}"):
+                    found, near = whole.search(around), phrases._first(f"@{name}", around, 0)
+                    with self.subTest(name=name, text=text, long=len(around)):
+                        self.assertEqual(near and near.span(), found and found.span())
+
+    def test_a_letter_that_grows_in_small_letters_moves_nothing(self):
+        text = "\u0130" * 900 + " Must be a U.S. citizen."
+        self.assertEqual(phrases.search("@clearance", text).group(0), "Must be a U.S. citizen")
+
+    def test_a_posting_that_says_none_of_it_costs_next_to_nothing(self):
+        text = self.FILL * 120
+        for name in phrases.FAMILIES:
+            with self.subTest(name=name), mock.patch.object(phrases, "_compiled") as compiled:
+                self.assertIsNone(phrases._first(f"@{name}", text, 0))
+                compiled.return_value.search.assert_not_called()
 
 
 class Points(unittest.TestCase):
@@ -294,9 +427,25 @@ class Shown(Base):
         self.assertEqual((listed["flags"], listed["flag_quotes"]), ([CLEARANCE], {CLEARANCE: self.SAID}))
         self.assertNotIn("description", listed)
 
-    def test_why_it_ranks_here_has_it_and_the_points_stay(self):
+    def test_why_it_ranks_here_has_only_the_points_of_one_before_you_apply_quotes(self):
         shown = server.job_detail(self.conn, self.flagged_job(), CFG)
-        self.assertIn(f"clearance or citizenship -8: “{self.SAID}”", shown["score_reasons"])
+        self.assertEqual(shown["flag_warns"], [CLEARANCE])
+        self.assertIn("clearance or citizenship -8", shown["score_reasons"])
+
+    def test_why_it_ranks_here_quotes_a_mark_alone(self):
+        text = "Firmware in C++. We sponsor visas."
+        verdict = score.evaluate(TITLE, "Madison, WI", "", text, CFG)
+        job = self.add(title=TITLE, description=text, flags=json.dumps(verdict.flags), score_reasons=json.dumps(verdict.reasons))
+        self.conn.commit()
+        shown = server.job_detail(self.conn, job, CFG)
+        self.assertEqual(shown["flag_warns"], [])
+        self.assertIn("says it sponsors +0: “We sponsor visas.”", shown["score_reasons"])
+
+    def test_a_flag_warns_when_it_costs_points_or_is_a_dealbreaker_of_yours(self):
+        cfg = with_flags(["Costs", "a", 5], ["Mark", "b", 0], ["Likes", "c", -5], ["Ruled out", "d", 0])
+        cfg["dealbreakers"] = {"flags": ["Ruled out"]}
+        labels = ["Costs", "Mark", "Likes", "Ruled out", score.ELSEWHERE_FLAG]
+        self.assertEqual(dealbreakers.warning_flags(labels, cfg), ["Costs", "Ruled out"])
 
     def test_a_mark_says_whether_it_costs_points(self):
         # What a posting offers, or costs nothing, isn't coloured as a warning.
@@ -315,6 +464,17 @@ class Shown(Base):
         self.assertEqual(found["jobs"][0]["labels"], [f"Flagged: {NO_VISA}, “{text}”"])
         self.assertEqual(dealbreakers.preview(self.conn, CFG, {"flags": []})["total"], 0)
 
+    def test_good_news_isnt_offered_as_a_dealbreaker(self):
+        # Beside No visa sponsorship, one wrong tick would hold back the jobs someone on a visa needs (#639).
+        cfg = with_flags([NO_VISA, "@no-sponsorship", 0], [VISA, "@sponsors", 0], ["Four-day week", "4-day week", -5],
+                         ["Any word on visas", "@sponsors|@no-sponsorship", 0], ["Sponsors, and I'd rather not", "@sponsors", 5])
+        self.assertEqual(dealbreakers.offered(cfg), [NO_VISA, "Any word on visas", "Sponsors, and I'd rather not"])
+        # One you ticked before is still shown, so it can be unticked.
+        cfg["dealbreakers"] = {"flags": [VISA]}
+        self.assertEqual(dealbreakers.offered(cfg)[:2], [NO_VISA, VISA])
+        self.assertNotIn(VISA, dealbreakers.view()["flags"])
+        self.assertEqual(dealbreakers.validate({"flags": [VISA]}, cfg)["flags"], [VISA])
+
     def test_the_dealbreakers_preview_has_it(self):
         self.flagged_job()
         found = dealbreakers.preview(self.conn, CFG, {"flags": [CLEARANCE]})
@@ -328,6 +488,136 @@ class Shown(Base):
             self.assertIn("flagPills(", part[:part.index(end)], start)
         panel = app[app.index("// What the posting says, and what Pyrite made of it."):]
         self.assertIn("flagQuote(job, flag)", panel[:panel.index("activity:")])
+
+
+class OnThePage(Panel):
+    """The Overview says what could rule a job out, once and in the box read first, and no colour says it costs what it
+    doesn't (#627). The page's own code runs here, in Chromium or node."""
+
+    TEXT = "We build drives. Applicants must be U.S. persons. We are unable to sponsor work visas."
+
+    def tone(self, job, flag):
+        return node(["flagTone"], f"flagTone({json.dumps(job)}, {json.dumps(flag)})")
+
+    def test_the_colour_follows_what_you_said_matters(self):
+        job = {"flag_points": {"Costs": 8, "Mark": 0, "Likes": -5, "Ruled out": 0}, "flag_warns": ["Costs", "Ruled out"]}
+        self.assertEqual([self.tone(job, flag) for flag in ("Costs", "Ruled out", "Mark", "Likes", score.ELSEWHERE_FLAG)],
+                         ["warn", "warn", "muted", "good", "warn"])
+
+    def overview(self, width=1400, **job):
+        fields = {"status": "new", "description": self.TEXT, "score_reasons": json.dumps(["clearance or citizenship -8", "no visa sponsorship +0"]), **job}
+        self.conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in fields)} WHERE id = ?", (*fields.values(), self.job))
+        self.conn.commit()
+
+        def look(page, _dialogs):
+            box = page.locator("#job-panel-overview .callout", has_text="Before you apply")
+            return {"box": box.locator("li").all_inner_texts() if box.count() else [],
+                    "all": page.inner_text("#job-panel-overview"), "wide": page.evaluate("document.querySelector('#drawer').scrollWidth <= document.querySelector('#drawer').clientWidth")}
+        return self.panel(look, "Overview", width=width)
+
+    def test_before_you_apply_quotes_what_costs_points_and_nothing_quotes_it_again(self):
+        shown = self.overview(width=390)
+        self.assertEqual(shown["box"], ["Clearance or citizenship. “Applicants must be U.S. persons.”"])
+        self.assertEqual(shown["all"].count("Applicants must be U.S. persons"), 1)
+        self.assertEqual(shown["all"].count("unable to sponsor work visas"), 1)  # In Why it ranks here, at 0 points.
+        self.assertTrue(shown["wide"])
+
+    def test_a_dealbreaker_is_quoted_there_once_too(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["dealbreakers"] = {"flags": [NO_VISA]}
+        with mock.patch.object(server, "load_config", return_value=cfg):
+            shown = self.overview()
+        self.assertEqual(shown["box"], ["Clearance or citizenship. “Applicants must be U.S. persons.”",
+                                        "No visa sponsorship. “We are unable to sponsor work visas.”"])
+        self.assertIn("Held back by your dealbreakers", shown["all"])
+        self.assertIn("Flagged: No visa sponsorship\n", shown["all"])
+        self.assertEqual(shown["all"].count("unable to sponsor work visas"), 1)
+
+    def test_a_job_with_nothing_to_warn_of_has_no_box(self):
+        self.assertEqual(self.overview(description="We sponsor visas.", score_reasons="[]")["box"], [])
+
+    def test_a_blocked_jobs_status_says_so_and_leads_to_what_to_fix(self):
+        self.draft(CONFIRMABLE_RESUME)  # Its line isn't confirmed, so the fact check blocks it (#632).
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+
+        def look(page, _dialogs):
+            status = page.locator("#job-panel-overview dl.facts dd").first
+            said = status.inner_text()
+            status.locator("button").press("Enter")
+            return said, page.locator("#job-panel-documents").is_visible(), page.evaluate("document.activeElement.id")
+        self.assertEqual(self.panel(look, "Overview"), ("Blocked by the fact check", True, "job-tab-documents"))
+
+    def test_any_other_jobs_status_is_as_it_was(self):
+        self.assertIn("Being tailored", self.overview(status="shortlisted")["all"])
+
+
+class AlreadyHere(Base):
+    """Postings stored before a flag was in the settings are marked by it, and held back by it, without a rescore (#621).
+    Their score is the one they were decided on until a rescore."""
+
+    REFUSED = "Firmware in C++. We are unable to sponsor visas."
+
+    def stored(self, number, **kw):
+        job = self.add(**{"source_id": str(number), "title": TITLE, "description": self.REFUSED, "score": 70, "fit": "strong", "flags": "[]", **kw})
+        self.conn.commit()
+        return job
+
+    def held(self, *labels):
+        cfg = copy.deepcopy(CFG)
+        cfg["dealbreakers"] = {"flags": list(labels)}
+        return cfg
+
+    def test_the_card_the_panel_and_the_command_line_mark_them(self):
+        jobs = [self.stored(1), self.stored(2, status="shortlisted")]
+        listed = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
+        for job in jobs:
+            with self.subTest(job=job):
+                self.assertEqual(listed[job]["flags"], [NO_VISA])
+                self.assertEqual(listed[job]["flag_quotes"], {NO_VISA: "We are unable to sponsor visas."})
+                self.assertEqual(listed[job]["score"], 70)
+                self.assertEqual(server.job_detail(self.conn, job, CFG)["flags"], [NO_VISA])
+        self.assertEqual({row["flags"] for row in self.conn.execute("SELECT flags FROM jobs")}, {"[]"})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.cmd_job.__wrapped__(argparse.Namespace(id=jobs[1], json=True), self.conn)
+        self.assertEqual(json.loads(out.getvalue())["flags"], [NO_VISA])
+
+    def test_the_preview_counts_them_being_tailored_included(self):
+        self.stored(1)
+        self.stored(2, status="shortlisted")
+        found = dealbreakers.preview(self.conn, CFG, {"flags": [NO_VISA]})
+        self.assertEqual((found["prospects"], found["tailoring"], found["by_rule"]["flags"]), (1, 1, 2))
+
+    def test_a_run_holds_back_what_the_preview_said_it_would(self):
+        prospect, draft = self.stored(1, fit=""), self.stored(2, status="shortlisted")
+        picked = self.stored(3, status="shortlisted", priority=1)
+        found = pipeline.queue(self.conn, self.held(NO_VISA))
+        self.assertEqual(sorted(found["held"]), [prospect, draft])
+        self.assertEqual([[j["id"] for j in found[key]] for key in ("to_triage", "to_tailor")], [[], [picked]])
+        found = pipeline.queue(self.conn, self.held())
+        self.assertEqual([len(found[key]) for key in ("held", "to_triage", "to_tailor")], [0, 1, 2])
+        self.assertEqual(found["to_triage"][0]["flags"], [NO_VISA])
+
+    def test_a_flag_taken_out_or_no_longer_found_marks_nothing(self):
+        job = self.stored(1, flags=json.dumps(["Gone", VISA]))
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["flags"], [NO_VISA])
+
+    def test_what_isnt_read_from_the_posting_stays(self):
+        # Outside your area is worked out from the place. A posting with no text kept, or a pattern that won't compile,
+        # says nothing against the mark it has.
+        away = self.stored(1, flags=json.dumps([score.ELSEWHERE_FLAG]))
+        blank = self.stored(2, description="", flags=json.dumps([CLEARANCE]))
+        self.assertEqual(server.job_detail(self.conn, away, CFG)["flags"], [score.ELSEWHERE_FLAG, NO_VISA])
+        self.assertEqual(server.job_detail(self.conn, blank, CFG)["flags"], [CLEARANCE])
+        broken = self.stored(3, flags=json.dumps(["Broken"]))
+        cfg = with_flags(["Broken", "(", 1])
+        self.assertEqual(score.flags_now(["Broken"], TITLE, self.REFUSED, cfg), ["Broken"])
+        self.assertEqual(score.flags_now([], TITLE, self.REFUSED, cfg), [])
+        self.assertTrue(broken)
+
+    def test_it_marks_as_a_rescore_would(self):
+        for text in (*NEEDS_CLEARANCE, *NO_SPONSOR_NOT, "We sponsor H-1B transfers. We do not sponsor new visas."):
+            with self.subTest(text=text):
+                self.assertEqual(score.flags_now([], TITLE, text, CFG), score.evaluate(TITLE, "Madison, WI", "", text, CFG).flags)
 
 
 class Doctor(Base):
@@ -354,6 +644,11 @@ class Doctor(Base):
         fix = self.notes([old, ["My visa flag", "@no-sponsorship", 20]])[0]["fix"]
         self.assertNotIn("@no-sponsorship", fix)
         self.assertIn("@sponsors", fix)
+
+    def test_it_says_when_the_change_reaches_the_postings_you_have(self):
+        fix = self.notes([[CLEARANCE, doctor.FORMER_CLEARANCE, 8]])[0]["fix"]
+        self.assertIn("marks every posting you have at once", fix)
+        self.assertIn("pyrite rescore", fix)
 
     def test_your_own_points_stay_in_the_line(self):
         found = self.notes([[CLEARANCE, doctor.FORMER_CLEARANCE, 25]])

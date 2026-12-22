@@ -53,6 +53,7 @@ def _ranker(conn, cfg: dict[str, Any], last: dict[str, Any] | None):
         folder = store.ROOT / row["app_folder"] if row["app_folder"] else None
         job = {**job_dict(row), **score.freshness(dict(row), cfg, today, swept_at)}
         signals.apply(job, signals.read(dict(row), cfg, context, folder))
+        job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
         job["dealbreakers"] = dealbreakers.check(job, cfg, row["description"])
         return job
     return ranked

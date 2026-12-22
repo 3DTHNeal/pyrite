@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
-from . import __version__, checks, claude_code, demo, discover, fill, outcomes, pipeline, store, util, words, worksearch, workspace
+from . import __version__, checks, claude_code, demo, discover, fill, outcomes, pipeline, score, store, util, words, worksearch, workspace
 from .offers import ACCEPTED, taken_now
 from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_event, now, set_status
 
@@ -175,6 +175,7 @@ def cmd_job(args, conn):
     """Print one posting. Everything a job board supplied is untrusted, and marked as such."""
     job = job_dict(get_job(conn, args.id), include_description=True)
     description = job.pop("description", "")
+    job["flags"] = score.flags_now(job["flags"], job["title"], description, load_config())
     for key in ("source_key", "source_id", "dedupe_key"):
         job.pop(key, None)
     # The company's name came from the board as well, so it's inside the fence with the rest.

@@ -14,7 +14,7 @@ from . import nearby, phrases, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 8
+VERSION = 9
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -807,9 +807,7 @@ def _matched_words(found: re.Match[str]) -> str:
 
 # The longest a flag's quote runs, before it's cut around the words that matched.
 QUOTE_LIMIT = 160
-# Where a sentence ends: a line's end, or a full stop with something other than a small letter after it. Not the one
-# after a lone letter, as in "U.S. Person", "e.g." and an initial.
-_SENTENCE_END = re.compile(r"\n|(?<!\b[A-Za-z])[.!?]+[\"”’)\]]*(?=\s+[^\sa-z])")
+_SENTENCE_END = re.compile(r"\n|" + phrases.SENTENCE_STOP)
 _LIST_MARK = re.compile(r"^[\s\-*•·–—]+")
 
 
@@ -832,22 +830,55 @@ def _sentence(found: re.Match[str]) -> str:
     return (lead + said[:QUOTE_LIMIT] + tail).strip()
 
 
+# How many postings' flags are kept once read, by the posting's words and the flags' patterns: a load of the dashboard asks
+# about every posting, and a changed one, or a changed pattern, isn't the one kept.
+FLAGS_KEPT = 10_000
+_flags_read: dict[tuple[tuple[tuple[str, str], ...], bytes], dict[str, str | None]] = {}
+
+
+def _flags_in(title: str | None, description: str | None, cfg: dict[str, Any]) -> dict[str, str | None]:
+    """Each flag a posting has as your settings stand now, by label, with the sentence it's from. None is a pattern that
+    won't compile, which says nothing either way: doctor names it."""
+    rows = tuple((str(entry[0]), str(entry[1])) for entry in (cfg.get("scoring") or {}).get("flags") or [] if len(entry) > 1)
+    body = f"{title or ''}\n{description or ''}"
+    key = (rows, hashlib.blake2b(body.encode("utf-8", "surrogatepass"), digest_size=16).digest())
+    kept = _flags_read.get(key)
+    if kept is not None:
+        return kept
+    read: dict[str, str | None] = {}
+    for label, pattern in rows:
+        if read.get(label) is not None:
+            continue
+        try:
+            found = phrases.search(pattern, body)
+        except re.error:
+            read[label] = None
+            continue
+        if found:
+            read[label] = _sentence(found) if found.group(0).strip() else ""
+    if len(_flags_read) >= FLAGS_KEPT:
+        _flags_read.clear()
+    _flags_read[key] = read
+    return read
+
+
+def flags_now(stored: list[str], title: str | None, description: str | None, cfg: dict[str, Any]) -> list[str]:
+    """A job's flags as your settings stand now, whatever they were when it was scored, so a flag you add marks and holds
+    back the postings already here (#621). Its score waits for a rescore. `stored` is what it was scored with: Outside
+    your area stays from it, and so does a flag the posting can't be read for, with no text kept or a broken pattern."""
+    if not (description or "").strip():
+        return stored
+    found = _flags_in(title, description, cfg)
+    return ([ELSEWHERE_FLAG] if ELSEWHERE_FLAG in stored else []) + [
+        label for label, quote in found.items() if quote is not None or label in stored]
+
+
 def flag_quotes(labels: list[str], title: str | None, description: str | None, cfg: dict[str, Any]) -> dict[str, str]:
     """The sentence each of a job's flags is from, by its label, read from the posting as it is now. A flag the settings
     no longer have, or no longer find there, has none."""
     if not labels:
         return {}
-    body, quotes = f"{title or ''}\n{description or ''}", {}
-    for entry in (cfg.get("scoring") or {}).get("flags") or []:
-        if entry[0] not in labels or entry[0] in quotes:
-            continue
-        try:
-            found = re.search(phrases.expand(entry[1]), body, re.I)
-        except re.error:
-            continue  # doctor names a pattern that won't compile.
-        if found and found.group(0).strip():
-            quotes[entry[0]] = _sentence(found)
-    return quotes
+    return {label: quote for label, quote in _flags_in(title, description, cfg).items() if quote and label in labels}
 
 
 def flag_points(labels: list[str], cfg: dict[str, Any]) -> dict[str, float]:
@@ -921,7 +952,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
 
     flags = [ELSEWHERE_FLAG] if kind == ELSEWHERE else []
     for label, pattern, penalty in cfg["scoring"]["flags"]:
-        if re.search(phrases.expand(pattern), body, re.I):
+        if phrases.search(pattern, body):
             flags.append(label)
             score -= penalty
             reasons.append(f"{label.lower()} {f'-{penalty}' if penalty > 0 else f'+{-penalty}'}")

@@ -298,9 +298,11 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     # Miles from home to the nearest place it names, once home is set and the Census list is here. None for a remote
     # role, which names no place to measure, and for a place the list doesn't have.
     job["miles"] = nearby.distance(job["location"], cfg.get("location") or {}) if job["location_kind"] != "remote" else None
+    job["flags"] = scoring.flags_now(job["flags"], row["title"], row["description"], cfg)
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.
     job["flag_quotes"] = scoring.flag_quotes(job["flags"], row["title"], row["description"], cfg)
     job["flag_points"] = scoring.flag_points(job["flags"], cfg)
+    job["flag_warns"] = dealbreakers.warning_flags(job["flags"], cfg)
     # Your [dealbreakers], for a job a run could still judge or write. Past that they hold nothing back.
     job["dealbreakers"] = (dealbreakers.check(job, cfg, row["description"])
                            if job["status"] in dealbreakers.STATUSES and not job["applied_at"] else [])
@@ -1211,7 +1213,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # and in the Score's reasons, which keywords you listed the fact bank doesn't hold (#579). Neither number changes.
     job["stretch_advice"] = stretch.advice(job, get_job(conn, job_id)["fit_advice"], cfg)
     job["score_reasons"] = scoring.quoted_reasons(
-        stretch.marked_reasons(job["score_reasons"], stretch.unheld_keywords(job, cfg)), job["flag_quotes"])
+        stretch.marked_reasons(job["score_reasons"], stretch.unheld_keywords(job, cfg)),
+        # Before you apply quotes the ones that warn, so the Score's line has only their points (#627).
+        {label: quote for label, quote in job["flag_quotes"].items() if label not in job["flag_warns"]})
     job["send_why"] = ""
     if job["status"] == "ready" and not job["posting_closed_at"] and not job["refreshing"] and not job["changed_since_check"]:
         running = {i for i, run in refresh.states(conn).items() if run and run.get("state") == "running"}
