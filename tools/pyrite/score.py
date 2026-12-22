@@ -862,6 +862,17 @@ def _flags_in(title: str | None, description: str | None, cfg: dict[str, Any]) -
     return read
 
 
+def flags_now(stored: list[str], title: str | None, description: str | None, cfg: dict[str, Any]) -> list[str]:
+    """A job's flags as your settings stand now, whatever they were when it was scored, so a flag you add marks and holds
+    back the postings already here (#621). Its score waits for a rescore. `stored` is what it was scored with: Outside
+    your area stays from it, and so does a flag the posting can't be read for, with no text kept or a broken pattern."""
+    if not (description or "").strip():
+        return stored
+    found = _flags_in(title, description, cfg)
+    return ([ELSEWHERE_FLAG] if ELSEWHERE_FLAG in stored else []) + [
+        label for label, quote in found.items() if quote is not None or label in stored]
+
+
 def flag_quotes(labels: list[str], title: str | None, description: str | None, cfg: dict[str, Any]) -> dict[str, str]:
     """The sentence each of a job's flags is from, by its label, read from the posting as it is now. A flag the settings
     no longer have, or no longer find there, has none."""

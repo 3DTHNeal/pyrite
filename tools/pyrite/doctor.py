@@ -455,7 +455,8 @@ def _flag_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                      "came with. It misses \"U.S. persons\", green card holders, ITAR and export control.",
              "fix": "To catch those too, put this in place of its line"
                     + (". The rest is new, and marks what a posting says of visa sponsorship at no cost in points" if more else "") + ":\n"
-                    + "\n".join(f"{tomledit.dump(line, literal=True)}," for line in lines), "severity": "info",
+                    + "\n".join(f"{tomledit.dump(line, literal=True)}," for line in lines)
+                    + "\nIt marks every posting you have at once. Scores change at the next pan, or with pyrite rescore.", "severity": "info",
              "title": f"Your {old[0]} flag misses “U.S. persons”, green card holders and export control.",
              "detail": "In Roles you want, under Advanced, set its pattern to @clearance."
                        + (" Flags with the patterns @no-sponsorship and @sponsors mark what a posting says of visa "

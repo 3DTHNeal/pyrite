@@ -329,6 +329,7 @@ def _as_shown(row, cfg: dict[str, Any], today: date) -> dict[str, Any]:
     pay range and its flags. Pay is read without comparing it with other postings, which no check needs."""
     job = store.job_dict(row, include_description=True)
     job.update(score.freshness(dict(row), cfg, today))
+    job["flags"] = score.flags_now(job["flags"], row["title"], row["description"], cfg)
     found = pay.parse(signals.comp_for(dict(row)))
     job["pay_high"], job["pay_currency"] = (round(found.high), found.currency) if found else (None, None)
     return job

@@ -119,7 +119,7 @@ A `search.toml` from an older Pyrite keeps the flags it has, since the file is y
   ['Says it sponsors', '@sponsors', 0],
 ```
 
-The change reaches the prospects you have at the next pan, or with `pyrite rescore`.
+A change to your flags marks every posting you have at once, those being tailored included, and so does what a flag under [Dealbreakers](#dealbreakers) holds back. Scores of prospects change at the next pan, or with `pyrite rescore`.
 
 ## Dealbreakers
 

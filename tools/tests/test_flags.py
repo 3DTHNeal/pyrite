@@ -1,7 +1,10 @@
 """The flags the example's search.toml ships, each a family of the ways postings say one thing: what a wording must be
 flagged by, and what looks like it and must not be. A flag quotes the sentence it's from, so you decide from the
 posting's words and not from a label (#599, #598)."""
+import argparse
+import contextlib
 import copy
+import io
 import json
 import re
 import time
@@ -11,7 +14,7 @@ import unittest.mock as mock
 
 from support import CFG, WORKSPACE_TODOS, Base  # Also points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import dealbreakers, doctor, phrases, score, server, store
+from pyrite import cli, dealbreakers, doctor, phrases, pipeline, score, server, store
 from pyrite.sections import roles
 
 CLEARANCE = "Clearance or citizenship"
@@ -459,6 +462,75 @@ class Shown(Base):
         self.assertIn("flagQuote(job, flag)", panel[:panel.index("activity:")])
 
 
+class AlreadyHere(Base):
+    """Postings stored before a flag was in the settings are marked by it, and held back by it, without a rescore (#621).
+    Their score is the one they were decided on until a rescore."""
+
+    REFUSED = "Firmware in C++. We are unable to sponsor visas."
+
+    def stored(self, number, **kw):
+        job = self.add(**{"source_id": str(number), "title": TITLE, "description": self.REFUSED, "score": 70, "fit": "strong", "flags": "[]", **kw})
+        self.conn.commit()
+        return job
+
+    def held(self, *labels):
+        cfg = copy.deepcopy(CFG)
+        cfg["dealbreakers"] = {"flags": list(labels)}
+        return cfg
+
+    def test_the_card_the_panel_and_the_command_line_mark_them(self):
+        jobs = [self.stored(1), self.stored(2, status="shortlisted")]
+        listed = {j["id"]: j for j in server.build_state(self.conn, CFG)["jobs"]}
+        for job in jobs:
+            with self.subTest(job=job):
+                self.assertEqual(listed[job]["flags"], [NO_VISA])
+                self.assertEqual(listed[job]["flag_quotes"], {NO_VISA: "We are unable to sponsor visas."})
+                self.assertEqual(listed[job]["score"], 70)
+                self.assertEqual(server.job_detail(self.conn, job, CFG)["flags"], [NO_VISA])
+        self.assertEqual({row["flags"] for row in self.conn.execute("SELECT flags FROM jobs")}, {"[]"})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.cmd_job.__wrapped__(argparse.Namespace(id=jobs[1], json=True), self.conn)
+        self.assertEqual(json.loads(out.getvalue())["flags"], [NO_VISA])
+
+    def test_the_preview_counts_them_being_tailored_included(self):
+        self.stored(1)
+        self.stored(2, status="shortlisted")
+        found = dealbreakers.preview(self.conn, CFG, {"flags": [NO_VISA]})
+        self.assertEqual((found["prospects"], found["tailoring"], found["by_rule"]["flags"]), (1, 1, 2))
+
+    def test_a_run_holds_back_what_the_preview_said_it_would(self):
+        prospect, draft = self.stored(1, fit=""), self.stored(2, status="shortlisted")
+        picked = self.stored(3, status="shortlisted", priority=1)
+        found = pipeline.queue(self.conn, self.held(NO_VISA))
+        self.assertEqual(sorted(found["held"]), [prospect, draft])
+        self.assertEqual([[j["id"] for j in found[key]] for key in ("to_triage", "to_tailor")], [[], [picked]])
+        found = pipeline.queue(self.conn, self.held())
+        self.assertEqual([len(found[key]) for key in ("held", "to_triage", "to_tailor")], [0, 1, 2])
+        self.assertEqual(found["to_triage"][0]["flags"], [NO_VISA])
+
+    def test_a_flag_taken_out_or_no_longer_found_marks_nothing(self):
+        job = self.stored(1, flags=json.dumps(["Gone", VISA]))
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["flags"], [NO_VISA])
+
+    def test_what_isnt_read_from_the_posting_stays(self):
+        # Outside your area is worked out from the place. A posting with no text kept, or a pattern that won't compile,
+        # says nothing against the mark it has.
+        away = self.stored(1, flags=json.dumps([score.ELSEWHERE_FLAG]))
+        blank = self.stored(2, description="", flags=json.dumps([CLEARANCE]))
+        self.assertEqual(server.job_detail(self.conn, away, CFG)["flags"], [score.ELSEWHERE_FLAG, NO_VISA])
+        self.assertEqual(server.job_detail(self.conn, blank, CFG)["flags"], [CLEARANCE])
+        broken = self.stored(3, flags=json.dumps(["Broken"]))
+        cfg = with_flags(["Broken", "(", 1])
+        self.assertEqual(score.flags_now(["Broken"], TITLE, self.REFUSED, cfg), ["Broken"])
+        self.assertEqual(score.flags_now([], TITLE, self.REFUSED, cfg), [])
+        self.assertTrue(broken)
+
+    def test_it_marks_as_a_rescore_would(self):
+        for text in (*NEEDS_CLEARANCE, *NO_SPONSOR_NOT, "We sponsor H-1B transfers. We do not sponsor new visas."):
+            with self.subTest(text=text):
+                self.assertEqual(score.flags_now([], TITLE, text, CFG), score.evaluate(TITLE, "Madison, WI", "", text, CFG).flags)
+
+
 class Doctor(Base):
     """An existing workspace's search.toml is the user's, so doctor shows the lines to paste and nothing writes them."""
 
@@ -483,6 +555,11 @@ class Doctor(Base):
         fix = self.notes([old, ["My visa flag", "@no-sponsorship", 20]])[0]["fix"]
         self.assertNotIn("@no-sponsorship", fix)
         self.assertIn("@sponsors", fix)
+
+    def test_it_says_when_the_change_reaches_the_postings_you_have(self):
+        fix = self.notes([[CLEARANCE, doctor.FORMER_CLEARANCE, 8]])[0]["fix"]
+        self.assertIn("marks every posting you have at once", fix)
+        self.assertIn("pyrite rescore", fix)
 
     def test_your_own_points_stay_in_the_line(self):
         found = self.notes([[CLEARANCE, doctor.FORMER_CLEARANCE, 25]])
