@@ -5433,10 +5433,16 @@ class _Elsewhere:
             return None  # "Cut test time from 42 s to 9 s" is one thing to look at.
         self.said.add(told)
         measured = f" for {words!r}" if stems and words else ""
-        said = ", ".join(repr(quote) for quote in _distinct_quotes([_quoted_at(line, value) for line, _stems in held])[:3])
+        # A master resume's line that says a fact again in nearly its words isn't quoted beside it.
+        quoted: list[tuple[str, frozenset[str]]] = []
+        for source, named in held:
+            if not any(len(named & other) * 4 >= len(named | other) * 3 for _quote, other in quoted):
+                quoted.append((_quoted_at(source, value), named))
+        said = ", ".join(repr(quote) for quote in _distinct_quotes([quote for quote, _named in quoted])[:3])
         line = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", self.sentence[:400]).split())[:160]
         return (f"{self.label} gives {written}{measured} in {line!r}, but your sources give {written} only for something else: "
-                f"{said}. If {written} is true of that, add it to your fact bank; if not, change the line.")
+                f"{said}. If {f'{written} is true of {words}' if stems and words else 'the line is true'}, add it to your fact "
+                "bank; if not, change the line.")
 
 
 def _shares(stems: frozenset[str], held: tuple[tuple[str, frozenset[str]], ...]) -> bool:

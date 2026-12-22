@@ -94,7 +94,13 @@ class MeasuredElsewhere(unittest.TestCase):
         self.assertEqual(self.warned("- Automated regression tests, cutting test time by 40%."), [
             "Resume gives 40% for 'test time' in 'Automated regression tests, cutting test time by 40%.', but your sources "
             "give 40% only for something else: 'Tuned current and velocity loops; cut belt start-up overshoot about 40% on the "
-            "test line'. If 40% is true of that, add it to your fact bank; if not, change the line."])
+            "test line'. If 40% is true of test time, add it to your fact bank; if not, change the line."])
+
+    def test_a_fact_the_resume_says_in_nearly_the_same_words_is_quoted_once(self):
+        again = DRIVES + "- Tuned current and velocity loops, cutting belt start-up overshoot about 40% on the test line.\n"
+        self.assertEqual(self.warned("- Cut test time 40%.", again)[0].count("overshoot"), 1)
+        other = DRIVES + "- Cut nightly build time 40%.\n"
+        self.assertIn("nightly build time", self.warned("- Cut field defects 40%.", other)[0])
 
     def test_a_count_with_no_noun_after_it(self):
         for line in ("- Grew the customer base to 140.", "- Took boot time down to 140.", "- Raised $450K for robot arms."):
