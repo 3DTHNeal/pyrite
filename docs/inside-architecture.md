@@ -57,7 +57,7 @@ The database is the one file that can't be regenerated: each job's history, what
 | `mail_alerts`, `reply_mail` | Scam warnings, and what a possible reply looked like |
 | `work_search`, `work_search_off` | Work search activities you logged, and ones you took off the record |
 | `rounds`, `people` | Interview rounds and the people on a job |
-| `meta` | Small values: which scoring version the prospects have, the settings they were scored with, the highest number a removed job had |
+| `meta` | Small values: which scoring version the prospects have, the settings they were scored with, the highest number a removed job had, which run holds a draft |
 
 The status list is in `STATUSES`, from `new` through `accepted` and the closed ones, and `set_status()` is the one function that moves a job, stamping the dates it reaches (`ready_at`, `applied_at`, `response_at` and so on) and logging the move as an event. [How a job is tracked](inside-tracking.md) follows those stamps, Undo and the sent copies.
 
