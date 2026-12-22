@@ -172,7 +172,8 @@ def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
     A contact line or one employer makes facts.md no longer blank, but with no achievements Claude has nothing to
     write, and with a blank master resume every draft's employers and dates are blocked. Either way a run would
     spend usage on drafts that can't pass. A file that's still blank or the example's is named elsewhere."""
-    waiting = still_example(root) + still_blank(root)
+    example = still_example(root)
+    waiting = example + still_blank(root)
     text = _text(root / "profile" / "facts.md")
     if text is None or "profile/facts.md" in waiting:
         return None
@@ -184,6 +185,13 @@ def not_written_yet(root: Path, cfg: dict[str, Any]) -> dict[str, Any] | None:
                 "title": "You have no achievements yet, so Claude has nothing to write a resume from.",
                 "detail": "Add what you did and what came of it in Achievements, one to a line. Drafts may only claim what's there."}
     heading = str(cfg.get("guard", {}).get("heading_source", "") or "")
+    if heading in example and heading in BLANK_FILES:
+        # It isn't empty, so filling it in isn't what to do (#501).
+        return {"what": f"{heading} is still the fictional example's, so every draft's employers, titles and dates would be blocked.",
+                "fix": "Make Master resume on the Profile tab yours, or have `pyrite import-resume <file>` draft it from the "
+                       ".docx, PDF or .txt one you have.", "step": "masters",
+                "title": "Your master resume is still the fictional example's, so every draft's employers, titles and dates would be blocked.",
+                "detail": "Start from the resume you have in Master resume, or write your own there."}
     if heading and heading in waiting and heading in BLANK_FILES:
         return {"what": f"{heading} is still blank, so every draft's employers, titles and dates would be blocked.",
                 "fix": "Fill in Master resume on the Profile tab, or have `pyrite import-resume <file>` draft it from the "
