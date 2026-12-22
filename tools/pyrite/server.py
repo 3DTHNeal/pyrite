@@ -1474,9 +1474,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "autofill":
         workday.start(conn, job_id, cfg)
     elif action == "answers":
-        answers.save_questions(conn, job_id, body.get("questions"))
-        conn.commit()
-        answers.start(conn, job_id)
+        answers.start(conn, job_id, body.get("questions") or "")
     elif action == "edit_draft":
         drafts.save(conn, cfg, job_id, body)
     elif action in REFRESH_ACTIONS:

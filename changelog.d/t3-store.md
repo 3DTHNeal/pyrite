@@ -2,3 +2,5 @@
 
 - Pyrite won't open a database that a newer version has already updated, as when two copies of Pyrite share a workspace, and says how to update or go back. When an update landed while the dashboard was open, it says to press **Restart to update**. Before, an older copy opened it without a word and could misread it.
 - An update to the database happens all at once or not at all, so one that's cut short leaves your data as it was.
+- `pyrite answers` prints **Worth a look** under an answer the assay warned about, as the job's panel does.
+- Two **Draft answers** presses close together no longer leave one press's questions over the ones being answered.
