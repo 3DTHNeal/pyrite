@@ -151,6 +151,7 @@ STAGE_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; chars
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/static/focus.js": ("focus.js", "text/javascript; charset=utf-8"),
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/profile.js": ("profile.js", "text/javascript; charset=utf-8"),
     # Each Profile section's editor is its own file, and page() loads every one of them.

@@ -9,8 +9,6 @@ let openJobId = null;
 // The address before a job's panel took it over, as #job-56, which closing the panel puts back.
 let hashBeforeJob = "";
 let refreshWatch = null;
-// Whatever had focus before the job panel opened, so closing it puts you back where you were.
-let drawerOpener = null;
 // The longest text each box takes, as server.py refuses longer: a note with an update, your notes and the next step.
 const LIMITS = { note: 2000, notes: 5000, nextStep: 300, bonus: 120, equity: 160 };
 // The demo starts no runs, so every button that would start one is disabled up front and says why, rather than
@@ -734,6 +732,16 @@ async function openOrder(o, sluiceIds) {
     if (summary) {
       summary.scrollIntoView({ block: "start" });
       summary.focus();
+    }
+    return;
+  }
+  // One with no brief yet opens at the button that has Claude write it, which still asks first, or at the note that it's
+  // being written (#604).
+  if (opened && o.kind === "Upcoming") {
+    const start = $("drawer").querySelector("#prep-brief .prep-going, .prep-start:not(:disabled)");
+    if (start) {
+      start.scrollIntoView({ block: "center" });
+      start.focus({ preventScroll: true });
     }
     return;
   }
@@ -2890,7 +2898,7 @@ let focusOnOpen = null;
 // or on a run's own button or the status line's details. Anywhere else is somewhere you went, and it stays there.
 function focusAtRun() {
   const had = document.activeElement;
-  if (!had || had === document.body) return "lost";
+  if (focusLost()) return "lost";
   if (had.closest("#orders li[data-key^='Judge|']")) return "judge";
   if (Object.values(RUNS).some((run) => had.id === run.button) || $("status-pop").contains(had)) return "button";
   return "";
@@ -2931,7 +2939,7 @@ function noteEnded(job) {
   const name = `${job.company}: ${job.title}`;
   announce(run.state === "failed" ? `The note for ${name} wasn't drafted: ${run.detail}` : `Note drafted for ${name}. It's on Overview, under Reaching out.`);
   const had = document.activeElement;
-  if (openJobId === job.id && (!had || had === document.body || had.matches("#reaching-out .note-going"))) {
+  if (openJobId === job.id && (focusLost() || had.matches("#reaching-out .note-going"))) {
     focusOnOpen = { id: job.id, selector: "#reaching-out .note-draft" };
   }
 }
@@ -2987,7 +2995,7 @@ function prepEnded(job) {
   if (stageOnShow() === "interviewing") {
     announce(`Interview prep brief written for ${name}. Read the brief is here, on this page.`);
     const had = document.activeElement;
-    if (!had || had === document.body || had.matches(`.interviewing-writing[data-writing="${job.id}"]`)) {
+    if (focusLost() || had.matches(`.interviewing-writing[data-writing="${job.id}"]`)) {
       focusWhenDrawn(`.interviewing-read[data-read="${job.id}"]`);
     }
     return;
@@ -3002,7 +3010,7 @@ function focusWhenDrawn(selector, ms = 15000) {
   const until = Date.now() + ms;
   const look = () => {
     const now = document.activeElement;
-    if (now && now !== from && now !== document.body && !now.matches(".interviewing-writing")) return;
+    if (now !== from && !focusLost() && !now.matches(".interviewing-writing")) return;
     const found = document.querySelector(selector);
     if (found && found.offsetParent !== null) {
       found.scrollIntoView({ block: "nearest" });
@@ -3289,7 +3297,7 @@ async function backToVerdict(id, saved) {
   await refresh();
   // Closed, or gone on to another tab or job meanwhile: it's still said, and nothing pulls you back.
   const here = openJobId === id;
-  if (here && (document.activeElement === document.body || document.activeElement.matches(waits))) await openAtVerdict(id);
+  if (here && (focusLost() || document.activeElement.matches(waits))) await openAtVerdict(id);
   else if (here) await redrawInPlace(id);
   if (refused) {
     const what = `${saved ? "Saved to your fact bank, but the draft wasn't checked" : "Couldn't check this draft"}`;
@@ -4759,7 +4767,7 @@ async function startPrep(job) {
 // Shown on any job you've heard back from. One it can't be written for, such as one with no folder, is greyed with why.
 function prepButton(job) {
   if (!job.can_prep) return null;
-  return h("button", { class: "btn", type: "button", disabled: prepping(job) || inDemo() || Boolean(job.prep_blocked),
+  return h("button", { class: "btn prep-start", type: "button", disabled: prepping(job) || inDemo() || Boolean(job.prep_blocked),
     title: job.prep_blocked || demoTitle(), onclick: () => startPrep(job) },
     prepping(job) ? "Writing interview prep…" : job.prep_file ? "Redo interview prep" : "Interview prep");
 }
@@ -4957,12 +4965,8 @@ async function openJob(id, list, advance = false) {
     nav = [];
     navAdvance = false;
   }
-  // What had focus is noted before marking the job seen, which redraws the list it was opened from.
   const wasOpen = !$("drawer").hidden;
-  if (!wasOpen) {
-    drawerOpener = document.activeElement;
-    hashBeforeJob = tabAddress();
-  }
+  if (!wasOpen) hashBeforeJob = tabAddress();
   if (job.status === "new" && !job.seen && !state.demo) markSeen(id);
   openJobId = id;
   // The address names the job while its panel is open, so it can be bookmarked or linked from a note.
@@ -5077,11 +5081,15 @@ async function openJob(id, list, advance = false) {
   placeDrawer();
   markOpenJob();
   $("drawer").scrollTop = 0;
-  // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it.
-  if (!wasOpen || !$("drawer").contains(document.activeElement)) $("drawer").focus();
-  // What just finished for this job, such as a brief written, takes focus from the panel itself, never from a control.
+  // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it. What just
+  // finished for this job, such as a brief written, takes it. Drawn again, the control that had it keeps it.
   const then = focusOnOpen && focusOnOpen.id === id ? $("drawer").querySelector(focusOnOpen.selector) : null;
   if (focusOnOpen && focusOnOpen.id === id) focusOnOpen = null;
+  if (!wasOpen || !$("drawer").contains(document.activeElement)) {
+    const again = wasOpen && !then ? focusAgain(focusPlace) : null;
+    if (again) focusPut(again, focusPlace.el);
+    else $("drawer").focus();
+  }
   if (then && document.activeElement === $("drawer")) {
     then.scrollIntoView({ block: "start" });
     then.focus();
@@ -5345,7 +5353,6 @@ const ON_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 const PALETTE_SHOWN = 40;
 let paletteHits = [];
 let paletteAt = 0;
-let paletteFrom = null;
 
 const statusName = (status) => {
   const column = COLUMNS.find((c) => c.statuses.includes(status));
@@ -5424,7 +5431,6 @@ function markPalette() {
 
 function openPalette() {
   if (!state || document.querySelector("dialog[open]")) return;
-  paletteFrom = document.activeElement;
   paletteAt = 0;
   $("palette-input").value = "";
   renderPalette();
@@ -5435,7 +5441,6 @@ function openPalette() {
 function paletteGo(index) {
   const entry = paletteHits[index];
   if (!entry) return;
-  paletteFrom = null;
   $("palette").close();
   // A view or an action belongs to the page behind the job panel, so the panel closes first. A job opens in it.
   if (openJobId && !entry.job) closeDrawer();
@@ -5448,7 +5453,6 @@ function pageBehind() {
 }
 
 function closeDrawer() {
-  const closed = openJobId;
   openJobId = null;
   focusOnOpen = null;
   $("drawer").hidden = true;
@@ -5457,12 +5461,8 @@ function closeDrawer() {
   // Back to the tab's own address, as it was before the panel opened.
   if (/^#job-\d+$/.test(location.hash)) history.replaceState(null, "", hashBeforeJob || location.pathname + location.search);
   hashBeforeJob = "";
-  // A pass or a refresh may have redrawn the list it came from. Then the job's row in the redrawn list takes focus, if
-  // it's still there, such as a prospect marked seen when it opened.
-  const row = closed === null ? null : document.querySelector(`tr[data-id="${closed}"] .linkish`);
-  if (drawerOpener && drawerOpener.isConnected) drawerOpener.focus();
-  else if (row && drawerOpener && drawerOpener.closest("tr[data-id]")) row.focus();
-  drawerOpener = null;
+  // Back to what opened it, or to the job where it is now (focus.js).
+  focusKeep();
 }
 
 // ---- Industries ----
@@ -6064,15 +6064,23 @@ function helpAbout(about) {
 
 function drawHelpPages() {
   const pages = helpIndex ? helpIndex.pages : [];
-  fill($("help-pages"), pages.map((p) => h("a", { href: `#help/${p.name}`,
+  // On a narrow window the pages are one box, as Profile's sections are, so the page itself isn't below them all (#658).
+  const box = h("select", { class: "help-pages-box", "aria-label": "Page" },
+    pages.map((p) => h("option", { value: p.name, selected: Boolean(helpOnShow && helpOnShow.name === p.name) }, p.title)));
+  box.addEventListener("change", () => showTab(`help/${box.value}`));
+  fill($("help-pages"), !pages.length ? null : box, pages.map((p) => h("a", { href: `#help/${p.name}`,
     ...(helpOnShow && helpOnShow.name === p.name ? { "aria-current": "page" } : {}) }, p.title)));
   fill($("help-about"), helpIndex ? helpAbout(helpIndex) : []);
 }
 
+// The page chosen starts at its top, or at the heading asked for, with focus there if you chose it on Help itself: not
+// from the rail, whose button keeps it, and not as the dashboard loads.
 function helpScroll(heading) {
   const target = heading && $("help-page").querySelector(`[data-heading="${CSS.escape(heading)}"]`);
   if (target) target.scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
+  const title = target || $("help-page").querySelector("h1");
+  if (title && focusPlace && (focusLost() || $("view-help").contains(document.activeElement))) focusPut(title);
 }
 
 let helpAsked = 0;  // Which page was asked for last, so a slower answer for an earlier one isn't drawn over it.
@@ -6331,12 +6339,8 @@ $("palette-list").addEventListener("mousemove", (e) => {
   paletteAt = Number(hit.dataset.index);
   markPalette();
 });
-// A click outside the box closes it, as Escape does. Closed without going anywhere, focus goes back where it was.
+// A click outside the box closes it, as Escape does. Either way, focus goes back where it was (focus.js).
 $("palette").addEventListener("click", (e) => { if (e.target === $("palette")) $("palette").close(); });
-$("palette").addEventListener("close", () => {
-  if (paletteFrom && paletteFrom.isConnected) paletteFrom.focus();
-  paletteFrom = null;
-});
 
 $("run-sweep").addEventListener("click", () => startRun("sweep"));
 $("run-claude").addEventListener("click", () => startRun("claude"));
