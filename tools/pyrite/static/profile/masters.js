@@ -49,8 +49,7 @@ profileStep("masters", {
     };
 
     const resume = shown.resume.exists ? (() => {
-      const headline = h("input", { type: "text", value: form.headline, disabled: off });
-      headline.addEventListener("input", () => { form.headline = headline.value; changed(); });
+      const headline = lineBox(form.headline, { disabled: off }, (text) => { form.headline = text; changed(); });
       return h("section", { class: "panel stack", "aria-label": "Resume" },
         h("div", { class: "row" }, h("h3", { class: "profile-sub" }, "Resume"), h("span", { class: "spacer" }),
           h("small", { class: "muted" }, "profile/resume.md")),

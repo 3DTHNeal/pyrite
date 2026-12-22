@@ -691,8 +691,8 @@ class InTheBrowser(Base):
         def look(page):
             said = page.locator("#drawer .callout.bad .not-sourced").text_content()
             page.click("#drawer .not-sourced button:text-is('Add it to your fact bank')")
-            page.wait_for_selector("#profile-view .profile-fact input")
-            added = page.locator("#profile-view .profile-fact input").evaluate_all("(inputs) => inputs.map((i) => i.value)")
+            page.wait_for_selector("#profile-view .profile-fact textarea")
+            added = page.locator("#profile-view .profile-fact textarea").evaluate_all("(inputs) => inputs.map((i) => i.value)")
             focused = page.evaluate("() => document.activeElement && document.activeElement.value")
             return said, added, focused, page.locator("#profile-view .callout.info[role=status]").inner_text()
         said, added, focused, note = self.panel(look)

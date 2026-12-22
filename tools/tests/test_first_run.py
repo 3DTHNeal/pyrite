@@ -264,7 +264,7 @@ class FirstRun(unittest.TestCase):
     def add_fact(self, page, text):
         page.click("button:has-text('+ Add a fact')")
         # The new fact's box takes the focus a moment after it's drawn.
-        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-main input[type=text]')"
+        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-main textarea[aria-label=Fact]')"
                                " && !document.activeElement.value")
         page.keyboard.type(text)
 

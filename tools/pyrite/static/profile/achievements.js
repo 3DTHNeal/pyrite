@@ -139,7 +139,7 @@ profileStep("achievements", {
       const found = clashing();
       if (!found.length || window.confirm(`Your fact bank would say both ${found.map(({ item, rivals }) => quoted([...rivals, item.text.trim()])).join(", and both ")}. `
         + `Drafts could then use either. Save ${found.length > 1 ? "them all" : "both"}?`)) return true;
-      found[0].item.row.querySelector("input").focus();
+      found[0].item.box.focus();
       return false;
     };
     const draw = () => {
@@ -162,8 +162,8 @@ profileStep("achievements", {
                 changed(true);
               } }, "✕")),
           section.items.length ? section.items.map((item, ii) => {
-            const input = h("input", { type: "text", value: item.text, "aria-label": "Fact", disabled: off });
-            input.addEventListener("input", () => { item.text = input.value; changed(); });
+            const input = lineBox(item.text, { "aria-label": "Fact", disabled: off }, (text) => { item.text = text; changed(); });
+            item.box = input;
             if (focus === item) setTimeout(() => input.focus());
             const under = item.line !== null ? section.under[item.line] || [] : [];
             item.note = item.blocked ? h("p", { class: "profile-fact-clash", id: `fact-clash-${++factClashIds}`, hidden: true }) : null;

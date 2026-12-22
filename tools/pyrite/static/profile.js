@@ -293,8 +293,7 @@ function profileSuggestions(ctx, memo, send, off) {
               changed(true);
             } }, "Drop")));
       }
-      const text = on(h("input", { type: "text", value: kept.text, disabled: off, "aria-label": "The fact, as you'd keep it" }), "input",
-        (e) => { kept.text = e.target.value; changed(); });
+      const text = lineBox(kept.text, { "aria-label": "The fact, as you'd keep it", disabled: off }, (value) => { kept.text = value; changed(); });
       const section = on(h("input", { type: "text", value: kept.section, disabled: off, list: "profile-fact-sections", "aria-label": "Section of facts.md" }),
         "input", (e) => { kept.section = e.target.value; changed(); });
       return h("section", { class: "panel stack going", "aria-label": s.text },
@@ -943,6 +942,44 @@ async function profileSave(step, foot, button, error, then) {
       button.disabled = false;
     }
   }
+}
+
+// ---- One line of text that reads whole ----
+// A fact or a headline is one line in its file and often longer than its box, whose hidden end was usually the number
+// (#656). So it's a text area as tall as its words, wrapped, that takes no line break: Enter does nothing, as in the
+// one-line box it replaces, and a pasted break is a space.
+const lineBoxFit = (el) => {
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+};
+
+// Fitted when it's first laid out and whenever its width changes, such as the window's.
+const lineBoxWidths = new WeakMap();
+const lineBoxes = new ResizeObserver((entries) => entries.forEach(({ target }) => {
+  if (!target.isConnected) lineBoxes.unobserve(target);
+  else if (target.offsetWidth && lineBoxWidths.get(target) !== target.offsetWidth) {
+    lineBoxWidths.set(target, target.offsetWidth);
+    lineBoxFit(target);
+  }
+}));
+
+// `onInput` is given its text at each edit.
+function lineBox(value, attrs, onInput) {
+  const el = h("textarea", { ...attrs, class: "line-box", rows: "1" });
+  el.value = value;
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) e.preventDefault(); });
+  el.addEventListener("input", () => {
+    if (/[\r\n]/.test(el.value)) {
+      const flat = (text) => text.replace(/[\r\n]+/g, " ");
+      const at = flat(el.value.slice(0, el.selectionEnd)).length;
+      el.value = flat(el.value);
+      el.setSelectionRange(at, at);
+    }
+    lineBoxFit(el);
+    onInput(el.value);
+  });
+  lineBoxes.observe(el);
+  return el;
 }
 
 // Start from the resume you have: a .docx, PDF or .txt resume read on this computer, with no AI, into Name and contact,

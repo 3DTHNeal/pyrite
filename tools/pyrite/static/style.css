@@ -733,6 +733,8 @@ textarea { width: 100%; resize: vertical; }
 .profile-writes ul { margin: 6px 0 2px; padding-left: 18px; font: 12px/1.6 var(--mono); }
 .profile-foot { position: sticky; bottom: 0; padding: 10px 22px; border-top: 1px solid var(--line); background: var(--surface); border-radius: 0 0 6px 0; display: grid; gap: 8px; }
 .profile-foot .spacer { flex: 1; }
+/* What takes focus, by Tab or by the page, comes into view above that bar, not behind it (#653). */
+html:has(.profile-foot) { scroll-padding-bottom: 120px; }
 .profile-dirty { color: var(--ink-3); font-size: 13px; }
 .profile-dirty.dirty { color: var(--warn); font-weight: 600; }
 .profile-foot .code-prompt { margin-top: 0; }
@@ -833,7 +835,9 @@ textarea { width: 100%; resize: vertical; }
 }
 @media (max-width: 560px) { .profile-facts { grid-template-columns: 1fr; } .profile-facts dd { margin-bottom: 6px; } }
 .profile-add { display: flex; gap: 6px; }
-.profile-add input { flex: 1; min-width: 0; }
+.profile-add input, .profile-add .line-box { flex: 1; min-width: 0; }
+.profile-add:has(.line-box) { align-items: start; }
+.line-box { display: block; resize: none; overflow: hidden; overflow-wrap: anywhere; }
 .profile-testline { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; line-height: 1.9; overflow-wrap: anywhere; }
 .profile-hit { border-radius: 3px; padding: 1px 3px; color: inherit; }
 .profile-hit.never { background: color-mix(in srgb, var(--bad) 18%, transparent); text-decoration: line-through; }
@@ -842,7 +846,7 @@ textarea { width: 100%; resize: vertical; }
 .profile-ok { color: var(--good); font-size: 13px; font-weight: 600; margin: 0; }
 .profile-advanced summary { cursor: pointer; color: var(--accent-ink); font-size: 13px; }
 .profile-fact { display: grid; gap: 2px; }
-.profile-fact.clash input { border-color: var(--warn); }
+.profile-fact.clash .line-box { border-color: var(--warn); }
 .profile-fact-clash { margin: 0 0 4px 2px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .profile-fact-id { margin-left: 2px; font-size: 12px; color: var(--ink-3); }
 .profile-under { margin: 0 0 0 18px; padding-left: 14px; font-size: 12px; }

@@ -369,14 +369,14 @@ class BlockedPanel(Panel):
     def add_facts(self, page) -> dict:
         """Presses Add it to your fact bank and reads what Achievements then shows."""
         page.click("#drawer .not-sourced button")
-        page.wait_for_selector("#profile-view .profile-fact input")
-        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-fact input')")
+        page.wait_for_selector("#profile-view .profile-fact textarea")
+        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-fact textarea')")
         return page.evaluate("""() => ({
           sections: Object.fromEntries([...document.querySelectorAll("#profile-view section.profile-employer")].map((s) =>
-            [s.getAttribute("aria-label"), [...s.querySelectorAll(".profile-fact input")].map((i) => i.value)])),
+            [s.getAttribute("aria-label"), [...s.querySelectorAll(".profile-fact textarea")].map((i) => i.value)])),
           focus: document.activeElement.value,
           about: [...document.querySelectorAll("#profile-view .profile-fact-clash")].filter((n) => !n.hidden).map((n) => n.innerText),
-          marked: [...document.querySelectorAll("#profile-view .profile-fact.clash input")].map((i) => i.value),
+          marked: [...document.querySelectorAll("#profile-view .profile-fact.clash textarea")].map((i) => i.value),
           described: (document.getElementById(document.activeElement.getAttribute("aria-describedby")) || {}).innerText || "",
           note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
 
@@ -729,7 +729,7 @@ class SavedFromABlockedDraft(BlockedPanel):
         def look(page, dialogs):
             self.add_facts(page)
             page.click(".profile-foot button:text-is('Discard')")
-            page.locator("#profile-view .profile-fact input").first.type(" and more")
+            page.locator("#profile-view .profile-fact textarea").first.type(" and more")
             page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
             return page.locator(".profile-foot button.primary").inner_text()
         self.assertNotIn("job", self.panel(look))
