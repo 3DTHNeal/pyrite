@@ -200,6 +200,32 @@ class ARunCameFirst(Hold):
             self.assertEqual(drafthold.holder(other, self.job), drafthold.RUN)  # The loser took nothing away.
 
 
+class WhatRefreshSays(Hold):
+    def test_a_job_with_nothing_sent_isnt_told_it_was(self):
+        # A reason for the job's own status, and what to press (#500).
+        def put(status, folder=True, applied=None):
+            self.conn.execute("UPDATE jobs SET status = ?, app_folder = ?, applied_at = ? WHERE id = ?",
+                              (status, self.rel if folder else None, applied, self.job))
+            self.conn.commit()
+        sent = "the documents on file stay the ones you sent"
+        for status, folder, applied, says, not_said in (
+                ("new", False, None, "There's no draft to rewrite yet. Use Tailor a resume next.", "sent"),
+                ("new", True, None, "Tailor a resume next", "sent"),
+                ("shortlisted", False, None, "There's no draft to rewrite yet. Use Tailor this one first.", "sent"),
+                ("shortlisted", True, None, f"The assay hasn't checked this draft yet. Run `pyrite finish {self.job}` first.", "sent"),
+                ("needs_fix", False, None, "There's no draft to rewrite yet. Use Tailor this one first.", "sent"),
+                ("passed", True, None, "You passed on this job. Use Undo pass or Reopen first.", "sent"),
+                ("closed", False, None, "This job is closed. Use Reopen first.", "sent"),
+                ("applied", True, store.now(), sent, "Reopen"), ("withdrawn", True, store.now(), sent, "Reopen"),
+                ("ready", True, store.now(), sent, "Tailor")):
+            for which in refresh.KINDS:
+                with self.subTest(status=status, folder=folder, applied=bool(applied), which=which):
+                    put(status, folder, applied)
+                    said = refresh.refusal(self.conn, store.get_job(self.conn, self.job), which)
+                    self.assertIn(says, said or "")
+                    self.assertNotIn(not_said, said)
+
+
 class NothingOlderOverNewer(Hold):
     """Behind the hold: whatever got past it, a failure looks before it puts a file back."""
 

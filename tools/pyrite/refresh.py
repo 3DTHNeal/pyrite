@@ -257,12 +257,20 @@ def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
     if IS_EXAMPLE:
         # A real run would spend the visitor's Claude usage and overwrite the deliberately bad sample draft.
         return "The demo doesn't run Claude. In your own workspace, this rewrites the draft and re-runs the assay."
+    folder = ROOT / job["app_folder"] if job["app_folder"] else None
+    drafted = bool(folder and (folder / DRAFT).exists())
+    if not job["applied_at"]:  # Nothing was sent, so the reason is where the job is, and what to press (#500).
+        if job["status"] == "passed":
+            return "You passed on this job. Use Undo pass or Reopen first."
+        if job["status"] not in store.ACTIVE:
+            return "This job is closed. Use Reopen first."
+        if job["status"] == "new" or not drafted:
+            return f"There's no draft to rewrite yet. Use {'Tailor a resume next' if job['status'] == 'new' else 'Tailor this one first'}."
+        if job["status"] == "shortlisted":
+            return f"The assay hasn't checked this draft yet. Run `pyrite finish {job['id']}` first."
     if job["status"] not in REFRESHABLE or job["applied_at"]:
         return "Only a draft you haven't sent can be rewritten, so the documents on file stay the ones you sent."
-    folder = ROOT / job["app_folder"] if job["app_folder"] else None
-    if not folder or not (folder / DRAFT).exists():
-        return "There's no draft to rewrite yet. Use Tailor this one first."
-    if which == LETTER_KIND and not (folder / LETTER).exists():
+    if which == LETTER_KIND and folder and not (folder / LETTER).exists():
         return "This draft has no cover letter to refresh. Draft again writes one, if cover letters are on."
     return rewriting(conn, job["id"]) or waits(conn, job)
 
