@@ -351,9 +351,9 @@ class NearestFact(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2)
 
 
-class BlockedLines(Panel):
-    """What the panel is given for a draft blocked for a number or a term: the fact beside each number (#584), and each
-    line once with the section it fits (#585) and what the record says against it (#603)."""
+class BlockedPanel(Panel):
+    """A draft blocked for a number or a term, in a workspace whose facts count what it does."""
+    NUMBER, TERM = "- Mentored 5 junior firmware engineers.", "- Ran the team's Kubernetes rota."
 
     def setUp(self):
         super().setUp()
@@ -365,6 +365,25 @@ class BlockedLines(Panel):
     def blocked(self, *lines: str) -> dict:
         self.assertFalse(self.draft(RESUME.rstrip("\n") + "\n" + "\n".join(lines) + "\n")["ok"])
         return self.detail()
+
+    def add_facts(self, page) -> dict:
+        """Presses Add it to your fact bank and reads what Achievements then shows."""
+        page.click("#drawer .not-sourced button")
+        page.wait_for_selector("#profile-view .profile-fact input")
+        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-fact input')")
+        return page.evaluate("""() => ({
+          sections: Object.fromEntries([...document.querySelectorAll("#profile-view section.profile-employer")].map((s) =>
+            [s.getAttribute("aria-label"), [...s.querySelectorAll(".profile-fact input")].map((i) => i.value)])),
+          focus: document.activeElement.value,
+          about: [...document.querySelectorAll("#profile-view .profile-fact-clash")].filter((n) => !n.hidden).map((n) => n.innerText),
+          marked: [...document.querySelectorAll("#profile-view .profile-fact.clash input")].map((i) => i.value),
+          described: (document.getElementById(document.activeElement.getAttribute("aria-describedby")) || {}).innerText || "",
+          note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
+
+
+class BlockedLines(BlockedPanel):
+    """What the panel is given for a draft blocked for a number or a term: the fact beside each number (#584), and each
+    line once with the section it fits (#585) and what the record says against it (#603)."""
 
     def test_each_blocked_number_carries_the_fact_it_contradicts(self):
         job = self.blocked("- Mentored 5 junior firmware engineers.", "- Ran 12 services.")
@@ -406,8 +425,6 @@ class BlockedLines(Panel):
         self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
         self.assertEqual(self.detail()["blocked_lines"], [])
 
-    NUMBER, TERM = "- Mentored 5 junior firmware engineers.", "- Ran the team's Kubernetes rota."
-
     def ways(self, page) -> list[str]:
         return page.locator("#drawer .not-sourced li").all_inner_texts()
 
@@ -441,20 +458,6 @@ class BlockedLines(Panel):
         self.assertFalse(self.draft(RESUME)["ok"])
         self.assertEqual(self.panel(lambda page, dialogs: self.ways(page))[0],
                          "If it isn't true, Refresh cover letter rewrites it from your fact bank.")
-
-    def add_facts(self, page) -> dict:
-        """Presses Add it to your fact bank and reads what Achievements then shows."""
-        page.click("#drawer .not-sourced button")
-        page.wait_for_selector("#profile-view .profile-fact input")
-        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-fact input')")
-        return page.evaluate("""() => ({
-          sections: Object.fromEntries([...document.querySelectorAll("#profile-view section.profile-employer")].map((s) =>
-            [s.getAttribute("aria-label"), [...s.querySelectorAll(".profile-fact input")].map((i) => i.value)])),
-          focus: document.activeElement.value,
-          about: [...document.querySelectorAll("#profile-view .profile-fact-clash")].map((n) => n.innerText),
-          marked: [...document.querySelectorAll("#profile-view .profile-fact.clash input")].map((i) => i.value),
-          described: (document.getElementById(document.activeElement.getAttribute("aria-describedby")) || {}).innerText || "",
-          note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
 
     def test_every_blocked_line_goes_to_the_section_it_fits(self):
         simulated = "- Simulated 999 drive faults in Python on the bench."
@@ -544,6 +547,105 @@ class BlockedLines(Panel):
         self.assertTrue(focus.startswith("Simulated 999"), focus)
         self.assertTrue(beside)
         self.assertTrue(seen)
+
+
+class SavedFromABlockedDraft(BlockedPanel):
+    """Saving a blocked line as a fact asks once when your fact bank would then give two numbers for one thing, and goes
+    back to the job it came from (#629)."""
+
+    def save(self, page, line: str = "") -> None:
+        """Writes `line` over the added fact, if it's given, and presses the save button."""
+        self.add_facts(page)
+        if line:
+            page.keyboard.press("Control+A")
+            page.keyboard.type(line)
+        page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
+        page.click(".profile-foot button.primary")
+
+    def back(self, page) -> str:
+        page.wait_for_selector("#drawer:not([hidden]) .callout.bad.verdict")
+        return page.evaluate("""() => [document.querySelector("#drawer [role=tab][aria-selected=true]").textContent,
+          document.activeElement.matches("#drawer .callout.bad.verdict"), location.hash, document.getElementById("toast").innerText]""")
+
+    def test_two_facts_that_disagree_are_asked_about_once(self):
+        self.blocked(self.NUMBER)
+        before = self.facts.read_bytes()
+
+        def kept(page, dialogs):
+            self.save(page)
+            page.wait_for_timeout(300)
+            return dialogs, page.evaluate("() => [document.activeElement.value, document.querySelector('.profile-foot button.primary').disabled]")
+        asked, (focus, off) = self.panel(kept, accept=False)
+        self.assertEqual(asked, ["Your fact bank would say both “Mentored 3 junior firmware engineers” and “Mentored 5 junior firmware "
+                                 "engineers.”. Drafts could then use either. Save both?"])
+        self.assertEqual((focus, off), (self.NUMBER[2:], False))
+        self.assertEqual(self.facts.read_bytes(), before)
+
+        def saved(page, dialogs):
+            self.save(page)
+            return self.back(page), dialogs
+        (tab, focused, at, toast), asked = self.panel(saved)
+        self.assertEqual(len(asked), 1, asked)
+        self.assertEqual((tab, focused, at), ("Documents", True, f"#job-{self.job}"))
+        self.assertIn("Check again", toast)
+        self.assertIn(self.NUMBER, self.facts.read_text(encoding="utf-8"))
+
+    def test_nothing_is_asked_where_nothing_disagrees(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.save(page, "Mentored 5 interns on the test bench")
+            return self.back(page)[0], dialogs
+        self.assertEqual(self.panel(look), ("Documents", []))
+
+    def test_the_mark_follows_what_you_type(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            shown = "() => [...document.querySelectorAll('#profile-view .profile-fact-clash')].filter((el) => !el.hidden).map((el) => el.innerText)"
+            marked = "() => document.querySelectorAll('#profile-view .profile-fact.clash').length"
+            page.keyboard.press("Control+A")
+            page.keyboard.type("Mentored 5 interns on the test bench")
+            page.wait_for_function(f"() => !({shown})().length")
+            gone = page.evaluate(marked)
+            page.keyboard.press("Control+A")
+            page.keyboard.type("Mentored 7 junior engineers")
+            page.wait_for_function(f"() => ({shown})().length")
+            return gone, page.evaluate(marked), page.evaluate(shown)
+        gone, marked, said = self.panel(look)
+        self.assertEqual((gone, marked), (0, 2))
+        self.assertIn("Mentored 3 junior firmware engineers", said[0])
+
+    def test_the_button_says_where_it_goes(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
+            return page.locator(".profile-foot button.primary").inner_text()
+        self.assertEqual(self.panel(look), "Save and go back to the job")
+
+    def test_opened_any_other_way_it_saves_as_before(self):
+        self.blocked(self.NUMBER)
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            page.click(".profile-foot button:text-is('Discard')")
+            page.locator("#profile-view .profile-fact input").first.type(" and more")
+            page.wait_for_function("() => document.querySelector('.profile-dirty.dirty')")
+            return page.locator(".profile-foot button.primary").inner_text()
+        self.assertNotIn("job", self.panel(look))
+
+    def test_a_line_already_there_leaves_only_the_way_back(self):
+        self.blocked(self.NUMBER)
+        self.facts.write_text(self.facts.read_text(encoding="utf-8").replace("- Mentored 3 junior firmware engineers", self.NUMBER), encoding="utf-8")
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            page.click(".profile-foot button:text-is('Go back to the job')")
+            return self.back(page)[0], dialogs
+        self.assertEqual(self.panel(look), ("Documents", []))
 
 
 class ConfirmSaid(Panel):

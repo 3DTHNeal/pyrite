@@ -185,16 +185,26 @@ def nearest(line: str, value: str, bank: list[dict[str, str]]) -> dict[str, str]
     """The fact that gives another number for what `value`, as the finding lists it, measures on this line of a draft, as
     {"text", "section"}. None when no fact plainly does, or when two that disagree fit as well as each other."""
     ours = _measures(plain(line))
-    said = {measure.value for measure in ours}
+    # A number the line gives too, for the same kind of thing, isn't what this one contradicts.
+    said = {(measure.value, measure.what) for measure in ours}
     fits: list[tuple[bool, frozenset[str], dict[str, str]]] = []
     for mine in (measure for measure in ours if measure.value == value):
         for fact in bank:
-            same = [theirs for theirs in _measures(fact["text"]) if theirs.value not in said and _same(mine, theirs)]
+            same = [theirs for theirs in _measures(fact["text"]) if (theirs.value, theirs.what) not in said and _same(mine, theirs)]
             if same:
                 exact = any(theirs.named <= mine.named for theirs in same)
                 fits.append((exact, frozenset(theirs.value for theirs in same), fact))
     best = [fit for fit in fits if fit[0]] or fits
     return best[0][2] if best and len({values for _exact, values, _fact in best}) == 1 else None
+
+
+def clashes(line: str, bank: list[dict[str, str]], added: list[str]) -> list[str]:
+    """The facts that give another number for something a line you're adding measures, each once and in the line's order.
+    The lines `added` with it are each read apart, so two new ones that disagree with a fact and each other all count."""
+    old = [fact for fact in bank if fact["text"] not in added]
+    banks = [old, *([fact] for fact in bank if fact["text"] in added)]
+    found = (nearest(line, measure.value, facts) for measure in _measures(plain(line)) for facts in banks)
+    return list(dict.fromkeys(fact["text"] for fact in found if fact))
 
 
 def section_for(line: str, bank: list[dict[str, str]]) -> str:

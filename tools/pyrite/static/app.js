@@ -3265,6 +3265,12 @@ function blockedFixButton(job) {
     onclick: () => fix.run(job) }, rewriting ? rewriteOf(job).running : fix.label(job));
 }
 
+// A job's panel opened at its verdict, with focus on it, for a check that just ran or a fix made somewhere else.
+async function openAtVerdict(id) {
+  if (!(await openJob(id))) return;
+  goToFix(null, "#drawer .verdict");
+}
+
 // Documents, where the fix is, scrolled to it with focus on its first control.
 function goToFix(job, selector) {
   pickDrawerTab("documents", false);
@@ -3939,6 +3945,7 @@ function notSourcedBlock(job) {
   const add = h("button", { class: "btn small", type: "button", onclick: () => {
     profileFactsToAdd = lines;
     closeDrawer();
+    profileFactsFrom = { job: job.id, tab: tabAddress() };
     showTab("profile/achievements", true);
   } }, offered.length > 1 ? `Add ${offered.length} lines to your fact bank` : "Add it to your fact bank");
   const example = "such as “3 PhD students and 2 MSc theses” rather than “5 researchers”";

@@ -27,6 +27,10 @@ let profileMemo = { step: "" };
 // The lines to add as facts when Achievements next opens, as a blocked draft's "Add it to your fact bank" asks (#569):
 // each the job's blocked_lines entry, with the section it fits and the facts it disagrees with (#585).
 let profileFactsToAdd = [];
+// The job they came from and the view it was opened over, as { job, tab }, so the save goes back there (#629).
+let profileFactsFrom = null;
+// Asks before a save, where the open section has something to ask, and says whether to go on.
+let profileSaveAsks = () => true;
 
 // Sends a section's form to the server, which works out the files as a save would leave them. Returns send(edits),
 // which waits for typing to pause; `show(result, error)` gets each answer, and only the latest one counts.
@@ -806,6 +810,14 @@ function profileFallback(step) {
     tab ? h("div", {}, h("button", { class: "btn", type: "button", onclick: () => showTab(step.fallback) }, `Open the ${tab} tab`)) : null);
 }
 
+// The job whose blocked lines this section was opened to add, while it's open for them.
+const profileFrom = (step) => (profileMemo.step === step.id && profileMemo.from) || null;
+
+function profileBackToJob(from) {
+  showTab(from.tab.replace(/^#/, ""));
+  openAtVerdict(from.job);
+}
+
 function profileFoot(step, built) {
   if (profileGuiding()) return profileSetupFoot(step, built);
   const foot = h("div", { class: "profile-foot" });
@@ -813,16 +825,24 @@ function profileFoot(step, built) {
   const error = h("p", { class: "error", role: "alert" });
   const back = h("button", { class: "btn", type: "button", onclick: () => profileGo("") }, "← Profile");
   const discard = h("button", { class: "btn", type: "button", onclick: () => { profilePending = null; renderProfile(); } }, "Discard");
-  const save = h("button", { class: "btn primary", type: "button" }, profileData.editable ? "Save changes" : "Saving is off in the demo");
+  const save = h("button", { class: "btn primary", type: "button" });
   const update = () => {
     const count = profilePending ? profilePending.count : 0;
     status.textContent = count ? `${profileCount(count, "unsaved change")}` : built ? "No changes" : "Nothing to save here";
     status.classList.toggle("dirty", Boolean(count));
-    discard.hidden = !count && !profileTyping();
+    const typing = !count && profileTyping();
+    const from = profileFrom(step);
+    discard.hidden = !count && !typing;
+    save.textContent = from ? (count || typing ? "Save and go back to the job" : "Go back to the job")
+      : profileData.editable ? "Save changes" : "Saving is off in the demo";
     // Edits whose preview isn't back yet can be saved too: the save waits for it.
-    save.disabled = (!count && !profileTyping()) || !profileData.editable;
+    save.disabled = !(count || typing || from) || !profileData.editable;
   };
-  save.addEventListener("click", () => profileSave(step, foot, save, error));
+  save.addEventListener("click", () => {
+    const from = profileFrom(step);
+    if (from && !profilePending && !profileTyping()) profileBackToJob(from);
+    else profileSave(step, foot, save, error);
+  });
   foot.update = update;
   update();
   fill(foot, h("div", { class: "row" }, back, h("span", { class: "spacer" }), status, built ? discard : null, built ? save : null), error);
@@ -838,7 +858,7 @@ function profileSetupFoot(step, built) {
   const error = h("p", { class: "error", role: "alert" });
   const before = profileBeside(step, -1);
   const after = profileBeside(step, 1);
-  const onward = () => profileGo(profileDone || !after ? "" : after.id);
+  const onward = () => (profileFrom(step) ? profileBackToJob(profileFrom(step)) : profileGo(profileDone || !after ? "" : after.id));
   const back = h("button", { class: "btn", type: "button", onclick: () => profileGo(before ? before.id : "") },
     before ? `← ${before.label}` : "← Profile");
   const discard = h("button", { class: "btn", type: "button", onclick: () => { profilePending = null; renderProfile(); } }, "Discard");
@@ -851,7 +871,8 @@ function profileSetupFoot(step, built) {
       : step.required && step.status !== "set" ? "Required: setup comes back to this until it's set." : "";
     status.classList.toggle("dirty", Boolean(count));
     discard.hidden = !count && !typing;
-    go.textContent = count || typing ? (profileData.editable ? (after ? "Save and continue" : "Save and finish") : "Saving is off in the demo")
+    go.textContent = profileFrom(step) ? (count || typing ? "Save and go back to the job" : "Go back to the job")
+      : count || typing ? (profileData.editable ? (after ? "Save and continue" : "Save and finish") : "Saving is off in the demo")
       : skip ? "Skip for now" : after ? "Continue" : "Finish";
     go.classList.toggle("primary", Boolean(count || typing) || !skip);
     go.disabled = Boolean(count || typing) && !profileData.editable;
@@ -883,17 +904,23 @@ async function profileSave(step, foot, button, error, then) {
     foot.update();
     return;
   }
+  if (!profileSaveAsks()) {
+    foot.update();
+    return;
+  }
   error.textContent = "";
   foot.querySelectorAll(".code-prompt, .profile-conflict").forEach((el) => el.remove());
   const body = {
     ...profilePending.extra, changes: profilePending.changes, based_on: profileData.versions, step: step.id,
     reason: `${step.label}: ${profileCount(profilePending.count, "change")}`,
   };
+  const from = profileFrom(step);
   const saved = (data) => {
     profileTake(data);
     profilePending = null;
-    toast("Saved. The files as they were before are in History.");
-    if (then) then();
+    toast(from ? "Saved to your fact bank. Check again reads the draft against it." : "Saved. The files as they were before are in History.");
+    if (from) profileBackToJob(from);
+    else if (then) then();
     else renderProfile();
   };
   button.disabled = true;
@@ -1078,6 +1105,7 @@ function renderProfileStep(root, step) {
   profileGeneration += 1;
   profileSettling = null;
   profileTyping = () => false;
+  profileSaveAsks = () => true;
   // A section that only shows what it finds, such as Tools check, has nothing to save.
   const foot = profileFoot(step, Boolean(def) && !def.readOnly);
   let drawn = { main: profileFallback(step) };
