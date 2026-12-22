@@ -48,7 +48,7 @@ ACTIONS: dict[str, Action] = {
     "prep": Action(("prep",), prep.ATTEMPTS, f"a brief, and {_AGAIN}", started=(prep.STARTED,)),
     "answers": Action((answers.USAGE,), answers.ATTEMPTS, "one for all the questions, and up to two more for answers the assay blocks",
                       started=(answers.STARTED,)),
-    "note": Action((outreach.USAGE,), outreach.ATTEMPTS, "one, for what the note says of your work", started=(outreach.STARTED,)),
+    "note": Action((outreach.USAGE,), outreach.ATTEMPTS, "one, to pick the facts that fit", started=(outreach.STARTED,)),
     "generic": Action(("generic",), ATTEMPTS, f"a draft, and {_AGAIN}", task=tasks.GENERIC),
     "ai_usage": Action((aiusage_review.KIND,), aiusage_review.ATTEMPTS,
                        "a review, and up to two more for lines the evidence doesn't bear out", task=tasks.AI_USAGE),

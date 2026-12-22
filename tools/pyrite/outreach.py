@@ -384,16 +384,20 @@ def _other_employers(conn, job) -> list[re.Pattern[str]]:
     return [re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.I) for name in names if name.casefold() != short(job["company"]).casefold()]
 
 
-def passing(conn, job, cfg: dict[str, Any], sentences: list[str], most: int) -> list[dict[str, Any]]:
+def passing(conn, job, cfg: dict[str, Any], sentences: list[str], most: int, checked: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
     """The first `most` sentences that each state one fact and pass the assay, no two from the same fact, each with its
-    fact and what's worth a look in it."""
+    fact and what's worth a look in it. `checked` holds the ones the assay has passed on these same sources, with what it
+    said was worth a look, so opening a job doesn't read them all again."""
     posting = job["description"] or (checks.saved_posting(ROOT / job["app_folder"]) if job["app_folder"] else "")
     bank, others = facts(checks.fact_bank(cfg)), _other_employers(conn, job)
     kept: list[dict[str, Any]] = []
-    sources = None
+    sources = None  # Read once there's a sentence to check.
     for sentence in sentences:
         fact = fact_for(sentence, bank)
         if len(kept) == most or not fact or any(line["fact"] == fact.text for line in kept) or any(name.search(sentence) for name in others):
+            continue
+        if checked and sentence in checked:
+            kept.append({"text": sentence, "fact": fact.text, "warnings": checked[sentence]})
             continue
         sources = sources or checks._sealed_sources(cfg)
         cited = f"{sentence} [#{fact.id}]" if fact.id else sentence
@@ -448,7 +452,7 @@ def prompt(job, bank: list[Fact], which: Due) -> str:
                    f"sentences, the best first, one to a line, exactly like this:\n\n<document name=\"{BLOCK}\">\nI ...\nI ...\n</document>\n")
 
 
-NONE_PASSED = "Claude's lines about your work weren't what your fact bank says, so they were left out."
+NONE_PASSED = "Claude gave no line about your work that matches your fact bank, so the note has none."
 
 
 def _write(conn, cfg: dict[str, Any], job_id: int, claude: str | None) -> str:
@@ -461,13 +465,14 @@ def _write(conn, cfg: dict[str, Any], job_id: int, claude: str | None) -> str:
     path = ROOT / job["app_folder"] / DATA
     earlier = load(path.parent)
     mine = earlier.get("about") == which.key
+    prints: dict[str, Any] = {}
     used = [*earlier.get("used", []), *([] if mine else [line["fact"] for line in earlier.get("lines", [])])]
 
     def keep(lines: list[dict[str, Any]], why: str = "") -> bool:
         """Write it down. False when the last try's lines still stand and this one has none: it takes nothing away."""
         if not lines and mine and passing(conn, job, cfg, [line["text"] for line in earlier["lines"]], 1):
             return False
-        data = {"about": which.key, "lines": lines, "why": why, "used": used, "at": now()}
+        data = {"about": which.key, "lines": lines, "why": why, "used": used, "checked_sources": prints, "at": now()}
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
         return True
 
@@ -483,9 +488,9 @@ def _write(conn, cfg: dict[str, Any], job_id: int, claude: str | None) -> str:
         with tempfile.TemporaryDirectory(prefix="pyrite-note-", ignore_cleanup_errors=True) as nowhere:
             answer = claude_code.ask(conn, job_id, USAGE, claude_code.command(claude, [], cfg), prompt(job, bank, which), Path(nowhere),
                                      TIME_LIMIT_MINUTES * 60, TIME_LIMIT_MINUTES)
-    except ClaudeFailed as err:
-        keep([])
-        raise ClaudeFailed(f"The note is there, with no line about your work: {err}") from err
+    except Exception as err:  # Whatever went wrong with asking, there's a note.
+        left = "The note is there, with no line about your work" if keep([]) else "The note is as it was"
+        raise ClaudeFailed(f"{left}: {err}") from err
     # A note logged as sent, a reply or a rejection while it was written makes this the wrong note.
     job = get_job(conn, job_id)
     before, which_now = which, due(conn, job, cfg)
@@ -496,6 +501,8 @@ def _write(conn, cfg: dict[str, Any], job_id: int, claude: str | None) -> str:
     except NoDocument:
         claude_code.mark_failed(conn, answer)
         found = {BLOCK: ""}
+    # Read before the check, so a source saved while it runs is seen to have changed.
+    prints = checks._sealed_sources(cfg)[2]
     lines = passing(conn, job, cfg, [line for line in sentences(found[BLOCK]) if (fact := fact_for(line, bank)) and fact.text not in used],
                     LINES[which.kind])
     if not keep(lines, "" if lines else NONE_PASSED):
@@ -548,7 +555,10 @@ def panel(conn, job, cfg: dict[str, Any]) -> dict[str, Any] | None:
     data = load(ROOT / job["app_folder"]) if job["app_folder"] else {}
     if data.get("about") != which.key:
         return found
-    lines = passing(conn, job, cfg, [line["text"] for line in data["lines"]], LINES[which.kind])
+    prints = data.get("checked_sources")
+    checked = ({line["text"]: line["warnings"] for line in data["lines"] if isinstance(line.get("warnings"), list)}
+               if data["lines"] and prints and not checks.sources_changed(cfg, prints) else None)
+    lines = passing(conn, job, cfg, [line["text"] for line in data["lines"]], LINES[which.kind], checked)
     warnings = [warning for line in lines for warning in line["warnings"]]
     if len(lines) < len(data["lines"]):
         warnings.append("A line about your work no longer matches your record, so it's out. Draft it again for another.")

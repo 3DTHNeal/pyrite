@@ -59,6 +59,8 @@ class Sent(ClaudeRun):
             self.cmd = cmd
             self.prompts.append(input)
             reply = next(left)
+            if isinstance(reply, subprocess.CompletedProcess):
+                return reply
             return subprocess.CompletedProcess(cmd, 0, stdout=reply() if callable(reply) else reply, stderr="")
         patcher = mock.patch.object(claude_code, "run_process", side_effect=run)
         patcher.start()
@@ -422,12 +424,17 @@ class Drafting(Sent):
     def test_a_claude_that_fails_still_leaves_a_note_and_says_why(self):
         self.round()
         self.fake(subprocess.CompletedProcess([], 1, stdout="", stderr="Usage limit reached"))
-        with mock.patch.object(claude_code, "run_process", return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="Usage limit reached")):
-            self.assertFalse(self.draft_note())
+        self.assertFalse(self.draft_note())
         shown = self.panel()
         self.assertTrue(shown["text"].startswith("Hi Dana,"))
         self.assertEqual(shown["run"]["state"], "failed")
-        self.assertIn("The note is there", shown["run"]["detail"])
+        self.assertIn("The note is there, with no line about your work: ", shown["run"]["detail"])
+        self.fake(handed(FACT), subprocess.CompletedProcess([], 1, stdout="", stderr="Usage limit reached"))
+        self.draft_note()
+        self.assertFalse(self.draft_note())
+        shown = self.panel()
+        self.assertIn(FACT, shown["text"])
+        self.assertIn("The note is as it was: ", shown["run"]["detail"])
 
     def test_with_no_facts_yet_theres_a_note_and_claude_isnt_asked(self):
         self.fake()
@@ -496,6 +503,16 @@ class Drafting(Sent):
         self.assertNotIn("team of 7", shown["text"])
         self.assertIn("I applied for", shown["text"])
         self.assertTrue(any("no longer matches" in warning for warning in shown["warnings"]))
+
+    def test_the_assay_reads_a_line_again_only_once_your_sources_change(self):
+        self.fake(handed(FACT))
+        self.draft_note()
+        with mock.patch.object(outreach.checks, "check_text", return_value=(["Blocked."], [])) as assay:
+            self.assertIn(FACT, self.panel()["text"])
+            assay.assert_not_called()
+            with mock.patch.object(outreach.checks, "sources_changed", return_value=["facts.md"]):
+                self.assertNotIn(FACT, self.panel()["text"])
+            assay.assert_called_once()
 
     def test_a_damaged_file_reads_as_none(self):
         for text in ("{", "[]", '{"text": 3}', '{"about": "x"}', '{"about": "reach_out::0", "lines": [3]}', '{"about": "reach_out::0", "text": "old"}'):

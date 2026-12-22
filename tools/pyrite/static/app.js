@@ -4863,14 +4863,14 @@ function noteBlock(job) {
       h("p", {}, "This takes a minute or two. You can close this panel."))
       : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Drafting stopped, ${ago(run.at)}`), h("p", {}, run.detail)) : null,
     note.text ? text : null,
-    // What was said there is yours to add: Claude never sees your notes, and Copy doesn't take them (#646).
-    note.text && note.talked ? h("p", { class: "note-add" }, "Add one thing you talked about, in your own words.") : null,
-    note.text && note.round_notes ? h("p", { class: "muted answer-text note-yours" }, `Your notes, not in the note: ${note.round_notes}`) : null,
     note.warnings.map((w) => h("p", { class: "muted" }, w)),
     // What holds it back is a line, not a greyed button whose reason only a mouse could find (#660).
     note.blocked ? h("p", { class: "muted" }, note.blocked) : null,
     note.text || !note.blocked ? h("div", { class: "row" }, note.text ? copy : null, note.blocked ? null
       : h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo(), title: demoTitle(), onclick: () => startNote(job, error) }, label)) : null,
+    // What was said there is yours to add: Claude never sees your notes, and Copy doesn't take them (#646).
+    note.text && note.talked ? h("p", { class: "note-add" }, "Add one thing you talked about, in your own words.") : null,
+    note.text && note.round_notes ? h("p", { class: "muted answer-text note-yours" }, `Your notes, not in the note: ${note.round_notes}`) : null,
     error);
 }
 

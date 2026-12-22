@@ -215,10 +215,9 @@ class HeldToThePrompt(ClaudeRun):
         interviews.add_round(self.conn, self.job, {"at": "2020-01-02", "kind": "panel", "with_whom": "Panel Mark", "notes": "NOTES-MARK"})
         store.log_outreach(self.conn, self.job, "", "Sent Mark", "SENT-MARK")
         job = store.get_job(self.conn, self.job)
-        due = outreach.due(self.conn, job, CFG)
         said = sends.SENDS["note"]
         bank = outreach.facts("## Work\n- FACT-MARK in C\n\n## Do not use\n- SECRET-MARK\n")
-        text = outreach.prompt(job, bank, due)
+        text = outreach.prompt(job, bank, outreach.Due("follow_up", None, ""))
         self.held(text, said, skip=("profile/facts.md", "applications/acme/posting.md"))  # Each read from the record, below.
         for words, carried in (("the posting", job["description"]), ("your fact bank's lines about your work", "FACT-MARK in C")):
             with self.subTest(words=words):
