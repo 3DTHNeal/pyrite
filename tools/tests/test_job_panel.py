@@ -397,9 +397,7 @@ class BlockedLines(Panel):
         self.assertEqual(teaching[:2], ["Mentored 3 junior firmware engineers", self.NUMBER[2:]])
         self.assertEqual(seen["marked"], teaching[:2])
         self.assertEqual(seen["about"], ["Your facts also say “Mentored 3 junior firmware engineers”. Keep only the one that's true."])
-        self.assertEqual(seen["described"], seen["about"][0])
         self.assertEqual(seen["sections"]["Robotics and firmware"][-1], simulated[2:])
-        self.assertEqual(seen["focus"], self.NUMBER[2:])
         self.assertIn("2 lines from the blocked draft are added, under Research and teaching and Robotics and firmware.", seen["note"])
         self.assertIn("Nothing is saved until you press Save", seen["note"])
         self.assertEqual(self.facts.read_bytes(), before)
@@ -418,6 +416,60 @@ class BlockedLines(Panel):
         seen = self.panel(lambda page, dialogs: self.add_facts(page))
         self.assertEqual(sum(value.endswith("bench tests.") for facts in seen["sections"].values() for value in facts), 10)
         self.assertIn(f"Not added: resume.md, lines {at} and {at + 1}.", seen["note"])
+
+    WON = "- Won the ICRA 2024 Best Paper Prize for Kubernetes."
+
+    def test_a_line_the_record_contradicts_isnt_offered_to_the_fact_bank(self):
+        job = self.blocked(self.WON)
+        said, ways, buttons = self.panel(lambda page, dialogs: (
+            page.locator("#drawer .not-sourced .against").all_inner_texts(), self.ways(page), page.locator("#drawer .not-sourced button").count()))
+        line = job["blocked_lines"][0]
+        self.assertEqual(said, [f"Change this line rather than add it: resume.md, line {line['line']}. {line['against']}"])
+        self.assertEqual(ways, ["Refresh resume rewrites it from your fact bank."])
+        self.assertEqual(buttons, 0)
+
+    def test_only_the_lines_the_record_doesnt_contradict_are_added(self):
+        job = self.blocked(self.WON, self.NUMBER)
+        at = job["blocked_lines"][0]["line"]
+
+        def look(page, dialogs):
+            return page.locator("#drawer .not-sourced li").all_inner_texts(), self.add_facts(page)
+        ways, seen = self.panel(look)
+        self.assertIn(f"add line {at + 1} of resume.md to your fact bank", " ".join(ways))
+        self.assertFalse(any("Best Paper Prize" in value for facts in seen["sections"].values() for value in facts), seen["sections"])
+        self.assertIn(self.NUMBER[2:], seen["sections"]["Research and teaching"])
+        self.assertEqual(seen["described"], seen["about"][0])
+        self.assertIn(f"Not added, since your fact bank says otherwise: resume.md, line {at}.", seen["note"])
+
+    def test_every_warning_that_says_what_the_sources_say_is_read_for_its_line(self):
+        # The two warnings that contradict a line, as checks.py words them, and those that only ask you to look.
+        for line, warning, against in (
+                ("- Won the 2024 \"Best\" Paper Prize, it's true", """Resume claims a win in 'Won the 2024 "Best" Paper Prize, it\\'s true', but your sources say finalist: 'x'. Say what the record says.""", True),
+                ("- Secured $450K for the lab", "Resume gives you the credit for $450K in 'Secured $450K for the lab' ('Secured'), but your sources say it was shared: 'x'. Say what your part was, as they do.", True),
+                ("- Secured $9K for the bench", "Resume gives you the credit for $450K in 'Secured $450K for the lab' ('Secured'), but your sources say it was shared: 'x'. Say what your part was, as they do.", False),
+                ("- Ran 12 services", "Resume counts '12 services' in 'Ran 12 services', but your sources give 12 only for something else: 'x'. If 12 services is true, add it to your fact bank; if not, change the line.", False),
+                ("- Ran 12 services", "Resume uses an em dash, which readers now take as a sign of unedited AI text.", False)):
+            with self.subTest(warning=warning):
+                self.assertEqual(drafts._contradicted(line, [warning]), warning if against else "")
+
+    def test_a_line_under_unsupported_or_do_not_use_is_never_offered_either(self):
+        job = self.blocked("- Led ISO 26262 certification with 77 audits.", f"- Ran {support.CONFIDENTIAL} on 78 rigs.", "- Ran 79 rigs.")
+        self.assertEqual([bool(line["against"]) for line in job["blocked_lines"]], [True, True, False], job["blocked_lines"])
+        self.assertIn("unsupported claim", job["blocked_lines"][0]["against"])
+        self.assertIn("confidential term", job["blocked_lines"][1]["against"])
+
+    def test_focus_is_on_the_first_added_line_with_the_note_beside_it(self):
+        self.blocked(self.NUMBER, "- Simulated 999 drive faults in Python on the bench.")
+
+        def look(page, dialogs):
+            self.add_facts(page)
+            return page.evaluate("""() => { const note = document.querySelector("#profile-view .callout.info[role=status]").getBoundingClientRect();
+              return [document.activeElement.value, note.top >= 0 && note.bottom <= innerHeight,
+                      document.activeElement.closest("section").contains(document.querySelector("#profile-view .callout.info[role=status]"))]; }""")
+        focus, seen, beside = self.panel(look)
+        self.assertTrue(focus.startswith("Simulated 999"), focus)
+        self.assertTrue(beside)
+        self.assertTrue(seen)
 
 
 if __name__ == "__main__":

@@ -3854,25 +3854,32 @@ function notSourcedBlock(job) {
   const numbers = errors.some((error) => NOT_SOURCED_NUMBER.test(error));
   const terms = errors.some((error) => !NOT_SOURCED_NUMBER.test(error));
   const lines = job.blocked_lines || [];
+  // A line your own record contradicts, such as a win it calls a finalist, is to change, never to add (#603).
+  const against = lines.filter((line) => line.against);
+  const offered = lines.filter((line) => !line.against);
   const rewrite = job.hand_edited ? "" : { resume: "Refresh resume", letter: "Refresh cover letter" }[job.blocked_fix] || "";
   const add = h("button", { class: "btn small", type: "button", onclick: () => {
     profileFactsToAdd = lines;
     closeDrawer();
     showTab("profile/achievements", true);
-  } }, lines.length > 1 ? `Add ${lines.length} lines to your fact bank` : "Add it to your fact bank");
+  } }, offered.length > 1 ? `Add ${offered.length} lines to your fact bank` : "Add it to your fact bank");
   const example = "such as “3 PhD students and 2 MSc theses” rather than “5 researchers”";
-  const ways = [
-    rewrite ? `If it isn't true, ${rewrite} rewrites it from your fact bank.`
-      : lines.some((line) => line.facts.length) ? "If the fact quoted above is right, change the line to match it."
-        : job.hand_edited ? null : "If it isn't true, take it out of the draft.",
-    [lines.length > 1 ? "If they're true, add them to your fact bank as fact lines, then Check again. "
-      : "If it's true, add it to your fact bank as a fact line, then Check again. ", add],
+  const several = offered.length > 1;
+  const contradicted = against.length > 0 && !offered.length;
+  const which = !against.length ? (several ? "them" : "it") : several ? `the other ${offered.length} lines` : offered.length ? `line ${offered[0].line} of ${offered[0].file}` : "";
+  const ways = contradicted ? [rewrite ? `${rewrite} rewrites ${against.length > 1 ? "them" : "it"} from your fact bank.` : "Change what the draft says to what your record says."] : [
+    rewrite ? `If ${several ? "they aren't" : "it isn't"} true, ${rewrite} rewrites ${several ? "them" : "it"} from your fact bank.`
+      : offered.some((line) => line.facts.length) ? "If the fact quoted above is right, change the line to match it."
+        : job.hand_edited ? null : `If ${several ? "they aren't" : "it isn't"} true, take ${several ? "them" : "it"} out of the draft.`,
+    [`If ${several ? "they're" : "it's"} true, add ${which} to your fact bank as ${several ? "fact lines" : "a fact line"}, then Check again. `, add],
     !terms ? `Or write the line as your fact bank does, giving its parts as your facts give them, ${example}.`
       : !numbers ? "Or say it in words your fact bank uses."
         : `Or write the line as your fact bank does: a number by its parts, ${example}, and a term in words your fact bank uses.`,
   ].filter(Boolean);
   return h("div", { class: "not-sourced" },
-    h("p", {}, `${numbers && terms ? "A number or term" : numbers ? "A number" : "A term"} has to be in your fact bank as written, so ${
+    against.map((line) => h("p", { class: "against" }, h("strong", {}, "Change this line rather than add it"),
+      `: ${line.file}, line ${line.line}. ${sentence(line.against)}`)),
+    contradicted ? null : h("p", {}, `${numbers && terms ? "A number or term" : numbers ? "A number" : "A term"} has to be in your fact bank as written, so ${
       numbers && terms ? "a sum, a rounded figure or a new word" : numbers ? "a sum or a rounded figure" : "a new word"} blocks even when it's true. The honest ways past it:`),
     h("ul", {}, ways.map((way) => h("li", {}, way))),
     h("p", { class: "muted" }, "Confirming a line as honest covers only titles and roles, so it can't clear a number or a term."

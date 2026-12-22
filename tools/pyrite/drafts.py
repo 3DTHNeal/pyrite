@@ -48,18 +48,20 @@ def check_where(found: dict[str, str | None], result: dict[str, Any] | None) -> 
 
 # A warning that a line says more than your record does, with the line as it quotes it: a win where the sources say
 # finalist, or sole credit where they say it was shared (checks.award_warnings and count_warnings).
-RECORD_SAYS = re.compile(r""" in (?P<line>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?: \([^)]*\))?, but your sources say """)
+_QUOTE = r"""(?P<quote>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+RECORD_SAYS = re.compile(rf" in {_QUOTE}(?: \([^)]*\))?, but your sources say ")
+# A block for what your fact bank says never to claim: a line under Unsupported, or a term under Do not use.
+NEVER_CLAIMED = re.compile(rf" (?:makes an unsupported claim|uses a confidential term): {_QUOTE}")
 
 
-def _contradicted(line: str, warnings: list[str]) -> str:
-    """The warning that says your record contradicts this line of a draft, or ""."""
+def _contradicted(line: str, findings: list[str]) -> str:
+    """The finding that says your record goes against this line of a draft, so it's no fact to add, or ""."""
     said = " ".join(nearfact.plain(line).split())
-    for warning in warnings:
-        found = RECORD_SAYS.search(warning)
-        if found:
-            quoted = " ".join(str(ast.literal_eval(found["line"])).split())
-            if quoted and nearfact.plain(quoted) in said:
-                return warning
+    for finding in findings:
+        found = RECORD_SAYS.search(finding) or NEVER_CLAIMED.search(finding)
+        quoted = nearfact.plain(" ".join(str(ast.literal_eval(found["quote"])).split())) if found else ""
+        if quoted and quoted in said:
+            return finding
     return ""
 
 
@@ -75,12 +77,13 @@ def _claim(line: str, values: set[str]) -> str:
 def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
     """The lines of a blocked draft that hold a number or a term your sources don't, each once and in order, as {"file",
     "line", "text", "section": the section of your fact bank it fits, "facts": the facts there about the same thing with
-    another number, "against": the warning that says your record contradicts it, or ""}, for Add it to your fact bank
+    another number, "against": the finding that says your record goes against it, or ""}, for Add it to your fact bank
     (#585, #603). Each number in job["check_where"] whose fact is found gains it, as "fact" (#584). It only points."""
     if job["status"] != "needs_fix" or job["applied_at"]:
         return []
     bank = nearfact.facts(facts)
-    warnings = (job["check_result"] or {}).get("warnings") or []
+    result = job["check_result"] or {}
+    findings = [finding.replace(checks.ELSEWHERE, "") for finding in [*(result.get("warnings") or []), *(result.get("errors") or [])]]
     found: dict[tuple[str, int], dict[str, Any]] = {}
     for at in job["check_where"]["errors"]:
         for value in at["values"] if at else ():
@@ -99,7 +102,7 @@ def blocked_lines(job, facts: str) -> list[dict[str, Any]]:
              # Beside the fact it disagrees with, or where its words are most at home.
              "section": entry["facts"][0]["section"] if entry["facts"] else nearfact.section_for(entry["text"], bank),
              "facts": list(dict.fromkeys(fact["text"] for fact in entry["facts"])),
-             "against": _contradicted(entry["text"], warnings)}
+             "against": _contradicted(entry["text"], findings)}
             for (file, number), entry in sorted(found.items(), key=lambda item: (order.index(item[0][0]), item[0][1]))]
 
 

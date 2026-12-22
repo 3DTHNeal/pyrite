@@ -8,17 +8,19 @@ const BLOCKED_LINES_ADDED = 10;
 let factClashIds = 0;
 
 // Puts the blocked lines waiting in profileFactsToAdd into the form, and returns the note that says what was added and
-// where, and what wasn't. `focusOn` is called with each line's item, the first of which gets focus.
-function addBlockedLines(form, focusOn) {
-  const lines = profileFactsToAdd.slice(0, BLOCKED_LINES_ADDED);
-  const left = profileFactsToAdd.slice(BLOCKED_LINES_ADDED);
+// where, and what wasn't, with the items it's about in the order the page shows them. The first gets focus, and the note
+// goes right above it, so both are in view.
+function addBlockedLines(form) {
+  const offered = profileFactsToAdd.filter((line) => !line.against);
+  const lines = offered.slice(0, BLOCKED_LINES_ADDED);
   const into = [];
+  const about = new Set();
   let already = 0;
   for (const line of lines) {
     const has = form.sections.flatMap((s) => s.items).find((item) => item.text === line.text);
     if (has) {
       already += 1;
-      focusOn(has);
+      about.add(has);
       continue;
     }
     let section = form.sections.find((s) => s.title === line.section) || form.sections[0];
@@ -30,7 +32,7 @@ function addBlockedLines(form, focusOn) {
     const beside = section.items.findIndex((other) => line.facts.includes(other.text));
     section.items.splice(beside < 0 ? section.items.length : beside + 1, 0, item);
     into.push(section.title || "a new section");
-    focusOn(item);
+    about.add(item);
   }
   const added = into.length;
   const said = [];
@@ -41,12 +43,16 @@ function addBlockedLines(form, focusOn) {
   if (already) {
     said.push(`${already === 1 ? (added ? "1 more line is" : "The line from the blocked draft is") : `${already} lines are`} in your fact bank already: Check again on the job to read the draft against it.`);
   }
-  const files = [...new Set(left.map((line) => line.file))].map((file) => {
+  const places = (left) => [...new Set(left.map((line) => line.file))].map((file) => {
     const at = left.filter((line) => line.file === file).map((line) => line.line);
     return `${file}, ${at.length === 1 ? "line" : "lines"} ${listed(at)}`;
-  });
-  if (files.length) said.push(`Not added: ${files.join("; ")}.`);
-  return h("div", { class: "callout info", role: "status" }, said.join(" "));
+  }).join("; ");
+  const left = offered.slice(BLOCKED_LINES_ADDED);
+  if (left.length) said.push(`Not added: ${places(left)}.`);
+  const against = profileFactsToAdd.filter((line) => line.against);
+  if (against.length) said.push(`Not added, since your fact bank says otherwise: ${places(against)}.`);
+  return { note: h("div", { class: "callout info", role: "status" }, said.join(" ")),
+    items: form.sections.flatMap((s) => s.items).filter((item) => about.has(item)) };
 }
 
 profileStep("achievements", {
@@ -95,7 +101,10 @@ profileStep("achievements", {
     // Lines from a blocked draft, sent here to be made facts (#569, #585): each in the section it fits, beside a fact it
     // disagrees with, with focus on the first, for you to make true and save. Nothing is saved from here.
     let added = null;
-    if (profileFactsToAdd.length && !off) added = addBlockedLines(form, (item) => { focus = focus || item; });
+    if (profileFactsToAdd.length && !off) {
+      added = addBlockedLines(form);
+      focus = added.items[0] || null;
+    }
     profileFactsToAdd = [];
     const held = (text) => form.sections.some((s) => s.items.some((i) => i.text === text)
       || Object.values(s.under).some((below) => below.includes(text)));
@@ -129,7 +138,7 @@ profileStep("achievements", {
               `Your facts also say ${rivals.map((text) => `“${text}”`).join(" and ")}. Keep only the one that's true.`) : null;
             if (clash) input.setAttribute("aria-describedby", clash.id);
             const rival = form.sections.some((s) => s.items.some((other) => (other.clash || []).includes(item.text)));
-            return h("div", { class: clash || rival ? "profile-fact clash" : "profile-fact" },
+            return [added && added.items[0] === item ? added.note : null, h("div", { class: clash || rival ? "profile-fact clash" : "profile-fact" },
               h("div", { class: "profile-add" }, input,
                 h("button", { class: "btn small danger", type: "button", disabled: off, title: "Remove this fact", "aria-label": `Remove ${item.text}`, onclick: () => {
                   section.items.splice(ii, 1);
@@ -139,7 +148,7 @@ profileStep("achievements", {
                 } }, "✕")),
               clash,
               item.id ? h("small", { class: "profile-fact-id" }, "Drafts cite it as ", h("code", {}, `[#${item.id}]`)) : null,
-              under.length ? h("ul", { class: "muted profile-under" }, under.map((text) => h("li", {}, text))) : null);
+              under.length ? h("ul", { class: "muted profile-under" }, under.map((text) => h("li", {}, text))) : null)];
           }) : h("p", { class: "muted" }, "No facts here yet."));
       }));
       fill(target, form.sections.map((s, i) => h("option", { value: i, selected: i === form.builder.section }, s.title || "New section")));
@@ -224,7 +233,7 @@ profileStep("achievements", {
     return {
       main: h("div", { class: "stack profile-form" },
         h("p", { class: "muted" }, "Numbers stay as measured. One fact to a line, grouped however suits you. Do not use and Unsupported are under Off limits."),
-        added,
+        added && !added.items.length ? added.note : null,
         idsBox,
         builder,
         list,
