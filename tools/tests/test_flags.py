@@ -186,6 +186,100 @@ NO_SPONSOR_NOT += (
     "Neither rain nor snow stops us, and we sponsor visas.", "Neither team sponsors events.", "We may not need to sponsor a visa.",
 )
 
+# The wide family (#648), grouped by how a refusal is built: each group's refusals, then what's built alike and refuses nothing.
+REFUSED_HOW = {
+    "you must have authorization that needs none": ((
+        "Applicants must have work authorization that does not require sponsorship now or in the future.",
+        "Work authorization that doesn't require employer sponsorship is a must.", "Candidates must hold work authorization not requiring sponsorship.",
+        "Must be legally authorized to work in the U.S. and not require sponsorship now or in the future.",
+        "You must be eligible to work in the US and must not need employer sponsorship.",
+        "Applicants must be authorized to work for any U.S. employer, with no need for sponsorship.", "Must have permanent work authorization and not need sponsorship.",
+        "Open only to candidates who do not need sponsorship.", "Applicants must have the right to work in the UK with no sponsorship required.",
+        "Your work authorization must not depend on employer sponsorship.", "Authorized to work in the US without present or future sponsorship.",
+        "Must be able to work here without company-provided sponsorship.",
+    ), (
+        "Applicants must be authorized to work in the United States.", "You must have the right to work, and we can help with sponsorship.",
+        "Please tell us whether you will require sponsorship.", "Will you now or in the future require sponsorship?",
+        "Applicants must say if they do or do not require sponsorship.", "This role is open to all applicants and does not require sponsorship.",
+        "U.S. citizens do not need sponsorship.", "You will not need sponsorship.", "Our budget does not depend on sponsorship.",
+        "Must be authorized to work in the U.S. or need sponsorship, which we provide.",
+    )),
+    "we can't take on people who need it": ((
+        "We will not consider candidates who need visa sponsorship.", "We cannot consider candidates who need visa sponsorship.",
+        "We are unable to consider applicants who need sponsorship.", "We cannot accept applications from candidates who require visa sponsorship.",
+        "We can't hire people who need sponsorship.", "We are not able to hire candidates requiring H-1B sponsorship.",
+        "This role is not open to candidates who need sponsorship.", "Not open to applicants requiring sponsorship now or in the future.",
+        "We won't move forward with candidates who will need sponsorship in the future.", "We are unable to employ anyone who needs sponsorship.",
+        "Candidates who need sponsorship will not be considered.", "Candidates in need of sponsorship cannot be considered.",
+        "Applicants who need visa sponsorship are not eligible.", "Candidates who would require sponsorship should not apply.",
+        "Applications from candidates who require sponsorship will be rejected.", "If you need sponsorship, we can't move forward with your application.",
+        "If you require visa sponsorship, please do not apply.", "Do not apply if you need visa sponsorship.",
+    ), (
+        "We will consider candidates who need visa sponsorship.", "We do not turn away candidates who need visa sponsorship.",
+        "Candidates who need sponsorship will be considered.", "We don't discriminate against candidates who need sponsorship.",
+        "We do not reject applicants who require sponsorship.", "Applicants who need sponsorship will not be rejected.",
+        "If you need sponsorship, do not hesitate to apply.", "If you need visa sponsorship, don't worry.",
+        "If you need sponsorship, don't let that stop you applying.", "We cannot consider candidates who need relocation, but we do sponsor visas.",
+        "We welcome candidates who do not have work authorization and need sponsorship.", "Applicants who need sponsorship will not be considered any differently.",
+        "We cannot accept late applications, but candidates who need sponsorship are welcome.", "We will not consider whether you need sponsorship.",
+    )),
+    "the job doesn't come with it": ((
+        "This role does not come with visa sponsorship.", "This position does not include visa sponsorship.", "This job doesn't carry visa sponsorship.",
+        "This role does not qualify for visa sponsorship.", "This position is not open to visa sponsorship.", "This role is ineligible for visa sponsorship.",
+        "Our benefits do not include visa sponsorship.", "We do not have visa sponsorship for this role.", "We have no visa sponsorship.",
+        "We're not able to help with visa sponsorship.", "We cannot assist with visa sponsorship.", "This role cannot be sponsored.",
+        "Visa sponsorship does not come with this role.", "Visa sponsorship is not included.", "Visa sponsorship is not part of this offer.",
+        "Visa sponsorship isn't on offer.", "Visa sponsorship is no longer available.", "We are not a licensed sponsor.",
+    ), (
+        "This role does not come with event sponsorship.", "This role does not include sponsorship sales.", "We do not have sponsorship packages for the gala.",
+        "You will not be a sponsor.", "The event cannot be sponsored.", "This role does not need visa sponsorship.",
+        "The event package does not include sponsorship of a booth.",
+    )),
+    "a heading or a question, answered": ((
+        "Visa sponsorship: Not at this time.", "Visa sponsorship: Not for this role.", "Visa sponsorship: Unfortunately not.", "Sponsorship: not currently",
+        "Sponsorship: we don't do that.", "Do you offer sponsorship? We do not.", "Do you offer visa sponsorship? No.", "Do you sponsor visas? Not at this time.",
+        "Will you sponsor? No.", "Can you sponsor my visa? Unfortunately, we can't.", "Do you offer sponsorship?\nWe do not.", "Visa sponsorship\nNo\nRelocation\nYes",
+        "Visa sponsorship | No | Relocation | Yes",
+    ), (
+        "Do you need sponsorship? No problem.", "Need sponsorship? Not an issue.", "Visa sponsorship: Not needed.", "Visa sponsorship: Not required",
+        "Visa sponsorship: No problem.", "Visa sponsorship: not a problem.", "Do you require sponsorship? No.", "Do you sponsor visas? We do.",
+        "Do you sponsor events? No.", "Do you offer sponsorship? We do, and not only for engineers.", "Visa sponsorship\nNo travel",
+        "Do you offer visa sponsorship? No matter the role, yes.", "Visa sponsorship: no fees to you.",
+    )),
+    "none, or no more of it": ((
+        "No current or future sponsorship.", "No visa sponsorship, now or in the future.", "There is no sponsorship for this role.",
+        "We have stopped sponsoring visas.", "We have paused visa sponsorship.", "We have decided not to sponsor visas.", "The company declines to sponsor visas.",
+        "No C2C, no H1B.", "No H-1B or OPT candidates.", "No visa holders.", "No visas.",
+    ), (
+        "No visa needed.", "No visa is required for this contract.", "No visa? No problem.", "No visas or permits are needed to work here.",
+        "No H-1B fees are charged to you.", "We have stopped sponsoring events.", "We have paused all marketing sponsorship.", "Never stop sponsoring talent.",
+        "No visa sponsorship is needed for this role.", "We have not stopped sponsoring visas.",
+    )),
+    "offered somewhere, and not here": ((
+        "We sponsor visas in the UK. In the US we do not.", "We can sponsor visas in Ireland. For U.S. roles we can't.", "We sponsor visas in the UK. In the U.S. we do not.",
+    ), (
+        "We sponsor events in the UK. In the US we do not.", "We sponsor visas. In the lab we do not wear ties.", "We sponsor visas. We hire remotely where we can.",
+    )),
+}
+SPONSORS += (
+    # A "not" or a "no" about something else takes nothing back (#648).
+    "We sponsor visas. This role is not remote.", "We offer visa sponsorship and a 401(k) with no vesting period.", "We sponsor visas. The team is not large.",
+    "We sponsor visas. This position is not entry level.", "We sponsor visas. The job does not require a degree.", "We sponsor visas. This role isn't on call.",
+    "We offer visa sponsorship. No agencies, please.", "We offer visa sponsorship, with no waiting period.", "We sponsor visas. You don't need a green card.",
+    "We sponsor visas. The team needs a firmware engineer.",
+)
+SPONSORS_NOT += (
+    # The next sentence refuses somewhere, or asks for what a visa would give (#648).
+    "We sponsor visas in the UK. In the US we do not.", "We sponsor visas. US applicants need a green card.", "We sponsor visas for engineers in Canada. U.S. roles need a green card.",
+    "We sponsor visas for engineers in Canada, and U.S. roles need a green card.", "We sponsor visas. U.S. applicants must be citizens.",
+    "We sponsor visas. In the US, applicants must already have work authorization.", "We sponsor visas. Candidates in the U.S. must be authorized to work without sponsorship.",
+    "We sponsor visas. For this role we cannot.", "Visa sponsorship is available. It is not available for this role.", "We sponsor visas. That does not apply to this role.",
+    "We sponsor visas. This role is not eligible.", "We sponsor visas. This position does not include it.", "We sponsor visas. This role is not part of the program.",
+    "We sponsor visas. This role cannot be sponsored.", "We sponsor visas. This one does not.", "We sponsor visas. U.S. roles are excluded.",
+    # A no that's about the visa stays one.
+    "We offer visa sponsorship with no guarantee.", "We sponsor visas in Canada and no other country.", "We offer visa sponsorship, with no H-1B this year.",
+)
+
 
 def flagged(text, cfg=CFG, title=TITLE):
     return score.evaluate(title, "Madison, WI", "", f"Embedded firmware in C++ and Python for robots.\n{text}", cfg).flags
@@ -217,6 +311,16 @@ class Families(unittest.TestCase):
 
     def test_no_visa_sponsorship(self):
         self.holds(NO_VISA, NO_SPONSOR, NO_SPONSOR_NOT)
+
+    def test_no_visa_sponsorship_however_the_refusal_is_built(self):
+        for built, (said, unsaid) in REFUSED_HOW.items():
+            with self.subTest(built=built):
+                self.holds(NO_VISA, said, unsaid)
+
+    def test_no_refusal_is_marked_as_an_offer(self):
+        for built, (said, _unsaid) in REFUSED_HOW.items():
+            with self.subTest(built=built):
+                self.holds(VISA, (), said)
 
     def test_says_it_sponsors(self):
         self.holds(VISA, SPONSORS, SPONSORS_NOT)
@@ -319,7 +423,8 @@ class Reading(Base):
             self.assertLessEqual(len(score._flags_read), 3)
 
     def test_reading_near_the_words_finds_what_reading_it_all_does(self):
-        tables = {"clearance": NEEDS_CLEARANCE + NEEDS_NO_CLEARANCE, "no-sponsorship": NO_SPONSOR + NO_SPONSOR_NOT, "sponsors": SPONSORS + SPONSORS_NOT}
+        tables = {"clearance": NEEDS_CLEARANCE + NEEDS_NO_CLEARANCE, "sponsors": SPONSORS + SPONSORS_NOT,
+                  "no-sponsorship": NO_SPONSOR + NO_SPONSOR_NOT + tuple(text for both in REFUSED_HOW.values() for group in both for text in group)}
         for name, texts in tables.items():
             whole = re.compile(phrases.expand(f"@{name}"), re.I)
             for text in texts:
