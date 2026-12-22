@@ -1067,7 +1067,7 @@ function dealbreakerBlock(job) {
   if (!hits.length) return null;
   return h("div", { class: `callout${job.priority ? "" : " bad"}` },
     h("strong", {}, job.priority ? "Your pick overrides your dealbreakers" : "Held back by your dealbreakers"),
-    h("ul", {}, hits.map((hit) => h("li", {}, hit.label))),
+    h("ul", {}, hits.map((hit) => h("li", {}, hit.short || hit.label))),
     job.priority
       ? h("p", {}, "You picked it, so the daily run judges and tailors it anyway.")
       : h("p", {}, `The daily run won't judge or tailor it. ${dealbreakerOverride(job)} overrides them, or change them under `, toDealbreakers(), "."));
@@ -1109,12 +1109,12 @@ const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted",
 // The posting's own sentence behind a flag, quoted, or nothing when it has none, as for Outside your area.
 const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”` : undefined);
 
-// A warning when it costs points, as every flag without points of its own does. One that adds is good news, and one at 0
-// says something and leaves what to make of it to you.
-const flagTone = (job, flag) => {
+// A warning when it costs points or is a dealbreaker of yours, as the server says, or has no points to go by, as Outside
+// your area. One that adds is good news, and one at 0 is grey: it says something and leaves what to make of it to you.
+function flagTone(job, flag) {
   const points = (job.flag_points || {})[flag] ?? 1;
-  return points > 0 ? "warn" : points < 0 ? "good" : "info";
-};
+  return points > 0 || (job.flag_warns || []).includes(flag) ? "warn" : points < 0 ? "good" : "muted";
+}
 const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
 
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
@@ -3620,7 +3620,8 @@ async function triageNow(job, action, fromPanel, note) {
   else closeDrawer();
 }
 
-// What could stop this application, gathered where you can't miss it: the deadline, the notes' warnings and what you've already sent there.
+// What could stop this application, gathered where you can't miss it: the deadline, what the posting says that you've said
+// matters against it, the notes' warnings and what you've already sent there.
 function beforeApplyBlock(job) {
   if (!NOT_SENT.includes(job.status)) return null;
   const lines = [];
@@ -3637,11 +3638,13 @@ function beforeApplyBlock(job) {
   if (same) lines.push(`You applied for ${same.title} here on ${shortDate(same.applied_at)}. This may be another listing of the same job.`);
   if (job.applied_here >= job.company_limit) lines.push(`You've sent ${job.company} ${job.applied_here} applications already, and your limit is ${job.company_limit}.`);
   const blockers = job.blockers || [];
-  if (!lines.length && !blockers.length) return null;
+  const flags = job.flag_warns || [];
+  if (!lines.length && !flags.length && !blockers.length) return null;
   const urgent = (days !== null && days !== undefined && days >= 0 && days <= 2 && job.deadline_firm !== false) || blockers.length || same;
   return h("div", { class: `callout${urgent ? " bad" : ""}` },
     h("strong", {}, "Before you apply"),
-    h("ul", {}, lines.map((line) => h("li", {}, line)), blockers.map((line) => {
+    h("ul", {}, lines.map((line) => h("li", {}, line)), flags.map((flag) => h("li", {}, h("b", {}, `${flag}.`),
+      (job.flag_quotes || {})[flag] ? ` “${job.flag_quotes[flag]}”` : "")), blockers.map((line) => {
       // The label in bold, then the reason. A label written as the reason's own opening isn't said twice.
       // A label cut short with … is the reason's own start, so the reason alone says it.
       const label = blockerLabel(job, line);
@@ -4791,7 +4794,12 @@ async function openJob(id, list, advance = false) {
   nextUnsaved();
   const href = safeHref(job.url);
 
-  const facts = [["Status", statusName(job.status)], ["Location", job.location || "Not stated"], ["Pay", job.comp],
+  // A blocked draft's status says so, and leads to what blocked it.
+  const status = job.status === "needs_fix" ? h("button", { class: "linkish", type: "button", onclick: () => {
+    pickDrawerTab("documents", true);
+    $("drawer").scrollTop = 0;
+  } }, "Blocked by the fact check") : statusName(job.status);
+  const facts = [["Status", status], ["Location", job.location || "Not stated"], ["Pay", job.comp],
     ["Track", job.track], ["Fit", job.fit ? `${capitalized(job.fit)}: ${job.fit_reason}` : ""], [job.added ? "Added" : "Found", shortDate(job.first_seen)],
     ["Posted", job.posted_at ? shortDate(job.posted_at) : ""],
     ["First posted", job.first_posted_at && job.first_posted_at !== job.posted_at ? `${shortDate(job.first_posted_at)} (${daysAgo(job.age_days)})` : ""],

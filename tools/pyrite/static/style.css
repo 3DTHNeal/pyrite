@@ -390,6 +390,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .facts { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 3px 10px; font-size: 13px; }
 .facts dt { color: var(--ink-3); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts .linkish { font-weight: 600; color: var(--bad); text-decoration: underline; }
 .callout { border-left: 3px solid var(--warn); background: var(--surface-2); padding: 8px 12px; font-size: 13px; border-radius: 0 4px 4px 0; overflow-wrap: anywhere; }
 .callout.bad { border-left-color: var(--bad); }
 /* Why it ranks here, on a job's Overview (#548, #554): the facts' size, a line apart. */

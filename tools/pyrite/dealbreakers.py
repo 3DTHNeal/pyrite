@@ -26,7 +26,7 @@ from datetime import date
 from functools import lru_cache
 from typing import Any
 
-from . import confirm, pay, score, settings, signals, store, tomledit, util
+from . import confirm, pay, phrases, score, settings, signals, store, tomledit, util
 
 TABLE = "dealbreakers"
 LISTS = ("places", "companies", "words")
@@ -154,7 +154,8 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
         if flagged:
             quotes = score.flag_quotes(flagged, title, body, cfg)
             shown = "; ".join(f"{flag}, “{quotes[flag]}”" if flag in quotes else flag for flag in flagged)
-            hits.append({"rule": "flags", "label": f"Flagged: {shown}"})
+            # The job's Overview quotes each in Before you apply, so its line there is the names alone.
+            hits.append({"rule": "flags", "label": f"Flagged: {shown}", "short": f"Flagged: {'; '.join(flagged)}"})
     return hits
 
 
@@ -198,6 +199,23 @@ def flag_labels(cfg: dict[str, Any]) -> list[str]:
             if isinstance(entry, list) and entry and isinstance(entry[0], str)]
 
 
+def offered(cfg: dict[str, Any]) -> list[str]:
+    """The flags Settings › Dealbreakers lists: all but good news, which nobody rules a job out for, and which one wrong
+    tick beside No visa sponsorship would (#639). Good news is a flag that adds points, or an offer of sponsorship at no
+    cost. One you've already ticked is listed whatever it is, so you can untick it."""
+    ticked = rules(cfg)["flags"]
+    good = {str(entry[0]) for entry in (cfg.get("scoring") or {}).get("flags") or [] if isinstance(entry, list) and len(entry) > 2
+            and isinstance(entry[2], int | float) and (entry[2] < 0 or entry[2] == 0 and phrases.names(str(entry[1])) == {"sponsors"})}
+    return [label for label in flag_labels(cfg) if label not in good or label in ticked]
+
+
+def warning_flags(labels: list[str], cfg: dict[str, Any]) -> list[str]:
+    """Which of a job's flags you've said matter against it: one that costs points, or is a dealbreaker. Those are
+    coloured as warnings and quoted in Before you apply, and the rest are marks alone (#627)."""
+    points, ruled_out = score.flag_points(labels, cfg), rules(cfg)["flags"]
+    return [label for label in labels if points.get(label, 0) > 0 or label in ruled_out]
+
+
 def _held(cfg: dict[str, Any]) -> dict[str, Any]:
     """What the file holds under [dealbreakers], key by key, or None for a key it doesn't have."""
     raw = cfg.get(TABLE)
@@ -215,7 +233,7 @@ def view() -> dict[str, Any]:
     cfg = tomllib.loads(settings._read())
     found = rules(cfg)
     values = {key: list(found[key]) if isinstance(found[key], tuple) else found[key] for key in KEYS}
-    return {"version": _version(cfg), "editable": not store.IS_EXAMPLE, "values": values, "flags": flag_labels(cfg),
+    return {"version": _version(cfg), "editable": not store.IS_EXAMPLE, "values": values, "flags": offered(cfg),
             "currency": pay.settings(cfg)["currency"], "problems": problems(cfg)}
 
 

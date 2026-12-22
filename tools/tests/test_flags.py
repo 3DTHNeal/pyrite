@@ -16,6 +16,7 @@ from support import CFG, WORKSPACE_TODOS, Base  # Also points Pyrite at a throwa
 
 from pyrite import cli, dealbreakers, doctor, phrases, pipeline, score, server, store
 from pyrite.sections import roles
+from test_job_panel import CONFIRMABLE_RESUME, Panel, node
 
 CLEARANCE = "Clearance or citizenship"
 NO_VISA = "No visa sponsorship"
@@ -426,9 +427,25 @@ class Shown(Base):
         self.assertEqual((listed["flags"], listed["flag_quotes"]), ([CLEARANCE], {CLEARANCE: self.SAID}))
         self.assertNotIn("description", listed)
 
-    def test_why_it_ranks_here_has_it_and_the_points_stay(self):
+    def test_why_it_ranks_here_has_only_the_points_of_one_before_you_apply_quotes(self):
         shown = server.job_detail(self.conn, self.flagged_job(), CFG)
-        self.assertIn(f"clearance or citizenship -8: “{self.SAID}”", shown["score_reasons"])
+        self.assertEqual(shown["flag_warns"], [CLEARANCE])
+        self.assertIn("clearance or citizenship -8", shown["score_reasons"])
+
+    def test_why_it_ranks_here_quotes_a_mark_alone(self):
+        text = "Firmware in C++. We sponsor visas."
+        verdict = score.evaluate(TITLE, "Madison, WI", "", text, CFG)
+        job = self.add(title=TITLE, description=text, flags=json.dumps(verdict.flags), score_reasons=json.dumps(verdict.reasons))
+        self.conn.commit()
+        shown = server.job_detail(self.conn, job, CFG)
+        self.assertEqual(shown["flag_warns"], [])
+        self.assertIn("says it sponsors +0: “We sponsor visas.”", shown["score_reasons"])
+
+    def test_a_flag_warns_when_it_costs_points_or_is_a_dealbreaker_of_yours(self):
+        cfg = with_flags(["Costs", "a", 5], ["Mark", "b", 0], ["Likes", "c", -5], ["Ruled out", "d", 0])
+        cfg["dealbreakers"] = {"flags": ["Ruled out"]}
+        labels = ["Costs", "Mark", "Likes", "Ruled out", score.ELSEWHERE_FLAG]
+        self.assertEqual(dealbreakers.warning_flags(labels, cfg), ["Costs", "Ruled out"])
 
     def test_a_mark_says_whether_it_costs_points(self):
         # What a posting offers, or costs nothing, isn't coloured as a warning.
@@ -447,6 +464,17 @@ class Shown(Base):
         self.assertEqual(found["jobs"][0]["labels"], [f"Flagged: {NO_VISA}, “{text}”"])
         self.assertEqual(dealbreakers.preview(self.conn, CFG, {"flags": []})["total"], 0)
 
+    def test_good_news_isnt_offered_as_a_dealbreaker(self):
+        # Beside No visa sponsorship, one wrong tick would hold back the jobs someone on a visa needs (#639).
+        cfg = with_flags([NO_VISA, "@no-sponsorship", 0], [VISA, "@sponsors", 0], ["Four-day week", "4-day week", -5],
+                         ["Any word on visas", "@sponsors|@no-sponsorship", 0], ["Sponsors, and I'd rather not", "@sponsors", 5])
+        self.assertEqual(dealbreakers.offered(cfg), [NO_VISA, "Any word on visas", "Sponsors, and I'd rather not"])
+        # One you ticked before is still shown, so it can be unticked.
+        cfg["dealbreakers"] = {"flags": [VISA]}
+        self.assertEqual(dealbreakers.offered(cfg)[:2], [NO_VISA, VISA])
+        self.assertNotIn(VISA, dealbreakers.view()["flags"])
+        self.assertEqual(dealbreakers.validate({"flags": [VISA]}, cfg)["flags"], [VISA])
+
     def test_the_dealbreakers_preview_has_it(self):
         self.flagged_job()
         found = dealbreakers.preview(self.conn, CFG, {"flags": [CLEARANCE]})
@@ -460,6 +488,67 @@ class Shown(Base):
             self.assertIn("flagPills(", part[:part.index(end)], start)
         panel = app[app.index("// What the posting says, and what Pyrite made of it."):]
         self.assertIn("flagQuote(job, flag)", panel[:panel.index("activity:")])
+
+
+class OnThePage(Panel):
+    """The Overview says what could rule a job out, once and in the box read first, and no colour says it costs what it
+    doesn't (#627). The page's own code runs here, in Chromium or node."""
+
+    TEXT = "We build drives. Applicants must be U.S. persons. We are unable to sponsor work visas."
+
+    def tone(self, job, flag):
+        return node(["flagTone"], f"flagTone({json.dumps(job)}, {json.dumps(flag)})")
+
+    def test_the_colour_follows_what_you_said_matters(self):
+        job = {"flag_points": {"Costs": 8, "Mark": 0, "Likes": -5, "Ruled out": 0}, "flag_warns": ["Costs", "Ruled out"]}
+        self.assertEqual([self.tone(job, flag) for flag in ("Costs", "Ruled out", "Mark", "Likes", score.ELSEWHERE_FLAG)],
+                         ["warn", "warn", "muted", "good", "warn"])
+
+    def overview(self, width=1400, **job):
+        fields = {"status": "new", "description": self.TEXT, "score_reasons": json.dumps(["clearance or citizenship -8", "no visa sponsorship +0"]), **job}
+        self.conn.execute(f"UPDATE jobs SET {', '.join(f'{key} = ?' for key in fields)} WHERE id = ?", (*fields.values(), self.job))
+        self.conn.commit()
+
+        def look(page, _dialogs):
+            box = page.locator("#job-panel-overview .callout", has_text="Before you apply")
+            return {"box": box.locator("li").all_inner_texts() if box.count() else [],
+                    "all": page.inner_text("#job-panel-overview"), "wide": page.evaluate("document.querySelector('#drawer').scrollWidth <= document.querySelector('#drawer').clientWidth")}
+        return self.panel(look, "Overview", width=width)
+
+    def test_before_you_apply_quotes_what_costs_points_and_nothing_quotes_it_again(self):
+        shown = self.overview(width=390)
+        self.assertEqual(shown["box"], ["Clearance or citizenship. “Applicants must be U.S. persons.”"])
+        self.assertEqual(shown["all"].count("Applicants must be U.S. persons"), 1)
+        self.assertEqual(shown["all"].count("unable to sponsor work visas"), 1)  # In Why it ranks here, at 0 points.
+        self.assertTrue(shown["wide"])
+
+    def test_a_dealbreaker_is_quoted_there_once_too(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["dealbreakers"] = {"flags": [NO_VISA]}
+        with mock.patch.object(server, "load_config", return_value=cfg):
+            shown = self.overview()
+        self.assertEqual(shown["box"], ["Clearance or citizenship. “Applicants must be U.S. persons.”",
+                                        "No visa sponsorship. “We are unable to sponsor work visas.”"])
+        self.assertIn("Held back by your dealbreakers", shown["all"])
+        self.assertIn("Flagged: No visa sponsorship\n", shown["all"])
+        self.assertEqual(shown["all"].count("unable to sponsor work visas"), 1)
+
+    def test_a_job_with_nothing_to_warn_of_has_no_box(self):
+        self.assertEqual(self.overview(description="We sponsor visas.", score_reasons="[]")["box"], [])
+
+    def test_a_blocked_jobs_status_says_so_and_leads_to_what_to_fix(self):
+        self.draft(CONFIRMABLE_RESUME)  # Its line isn't confirmed, so the fact check blocks it (#632).
+        self.assertEqual(store.get_job(self.conn, self.job)["status"], "needs_fix")
+
+        def look(page, _dialogs):
+            status = page.locator("#job-panel-overview dl.facts dd").first
+            said = status.inner_text()
+            status.locator("button").press("Enter")
+            return said, page.locator("#job-panel-documents").is_visible(), page.evaluate("document.activeElement.id")
+        self.assertEqual(self.panel(look, "Overview"), ("Blocked by the fact check", True, "job-tab-documents"))
+
+    def test_any_other_jobs_status_is_as_it_was(self):
+        self.assertIn("Being tailored", self.overview(status="shortlisted")["all"])
 
 
 class AlreadyHere(Base):

@@ -232,6 +232,11 @@ def search(pattern: str, text: str) -> re.Match[str] | None:
     return min(filter(None, (found, offer)), key=lambda match: match.start(), default=None)
 
 
+def names(pattern: str) -> set[str]:
+    """The families a flag's pattern names."""
+    return set(_NAMED.findall(pattern))
+
+
 def unknown(pattern: str) -> bool:
     """Whether a pattern is a name and nothing else, and no family has it: a misspelling, which would match nothing."""
     return bool(_NAME_ALONE.fullmatch(pattern)) and pattern[1:] not in FAMILIES
