@@ -13,9 +13,9 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 import support
-from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun
+from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun, OnThePage
 
-from pyrite import checks, claude_code, cli, daily, drafts, refresh, server, store, tasks
+from pyrite import checks, claude_code, cli, daily, drafthold, drafts, refresh, server, store, tasks
 
 
 class EditDraft(ClaudeRun):
@@ -294,7 +294,7 @@ class RefreshKinds(ClaudeRun):
 
 
 
-class RewriteDuringARun(ClaudeRun):
+class RewriteDuringARun(OnThePage, ClaudeRun):
     """A daily run or a tailoring batch may be writing a blocked draft, so Refresh and Draft again wait for it, as Edit
     does, or one writes over the other (#261)."""
 
@@ -350,13 +350,52 @@ class RewriteDuringARun(ClaudeRun):
             tasks.begin(self.conn, tasks.GENERIC, "")
         refresh.begin(self.conn, self.job)
 
-    def test_the_page_says_so_before_it_asks_to_spend(self):
-        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
-        start = app[app.index("async function startRefresh("):app.index("// The rewrite buttons, with the line")]
-        self.assertIn("rewriteWaits(job)", start)
-        self.assertLess(start.index("rewriteWaits(job)"), start.index("window.confirm("))
-        page = (server.STATIC / "stages" / "tailoring.js").read_text(encoding="utf-8")
-        self.assertIn("rewriteWaits(job)", page[page.index("function tailoringRefresh("):page.index("// Check again, for a draft")])
+    def test_the_page_says_so_and_asks_nothing(self):
+        # In the job's panel the button says why once pressed, and on Being tailored's page it's off, saying why.
+        self.blocked()
+        tasks.begin(self.conn, tasks.CLAUDE)
+        why = "The daily run may be rewriting this draft now. Rewrite it once that run is done."
+
+        def look(page, dialogs):
+            page.click("#drawer [role=tab]:text-is('Documents')")
+            page.click("#drawer button:text-is('Refresh resume')")
+            page.wait_for_selector("#refresh-error .callout")
+            said = page.text_content("#refresh-error")
+            page.goto(page.url.split("#")[0] + "#pipeline/tailoring")
+            button = page.locator(".stage-page button:text-is('Refresh resume'), #stage-page button:text-is('Refresh resume')").first
+            button.wait_for()
+            page.wait_for_function("() => [...document.querySelectorAll('#stage-page button')].some((b) => b.textContent === 'Refresh resume' && b.title)")
+            return said, list(dialogs), button.is_disabled(), button.get_attribute("title")
+
+        said, dialogs, disabled, title = self.on_page(look, f"#job-{self.job}")
+        self.assertIn(f"Couldn't start Refresh resume{why}", said)
+        self.assertEqual((dialogs, self.started), ([], []))
+        self.assertEqual((disabled, title), (True, why))
+
+    def test_a_ready_draft_a_run_is_still_writing_says_so_too(self):
+        # It passed, and the run is clearing its warnings, which the page can't tell from its stage (#616).
+        self.blocked("ready")
+
+        def look(page, dialogs):
+            page.click("#drawer [role=tab]:text-is('Documents')")
+            page.click("#drawer button:text-is('Refresh resume')")
+            page.wait_for_selector("#refresh-error .callout")
+            return page.text_content("#refresh-error"), list(dialogs)
+        with drafthold.holding(self.conn, self.job, drafthold.RUN):
+            said, dialogs = self.on_page(look, f"#job-{self.job}")
+        self.assertIn("The daily run is writing this draft now.", said)
+        self.assertEqual((dialogs, self.started), ([], []))
+
+    def test_with_no_run_going_it_asks_and_starts(self):
+        self.blocked()
+
+        def look(page, dialogs):
+            page.click("#drawer [role=tab]:text-is('Documents')")
+            with page.expect_response(lambda r: r.url.endswith("/action")):
+                page.click("#drawer button:text-is('Refresh resume')")
+            return list(dialogs)
+        self.assertEqual(len(self.on_page(look, f"#job-{self.job}")), 1)
+        self.assertEqual(self.started, [refresh.RESUME_KIND])
 
 
 class LetterOnABlockedResume(ClaudeRun):
