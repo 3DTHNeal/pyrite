@@ -5998,7 +5998,7 @@ function helpLink(href, from) {
 function helpUpdates() {
   const info = updateInfo;
   if (!info) return null;
-  const said = info.off ? "Checking GitHub for updates is off, under Settings › Dashboard."
+  const said = info.demo ? "The demo doesn't ask GitHub for a newer Pyrite." : info.off ? "Checking GitHub for updates is off, under Settings › Dashboard."
     : info.error ? `Pyrite can't check for updates. ${info.error}`
       : info.available && info.why_not ? `A newer Pyrite is on GitHub, but it can't be brought in from here yet. ${info.why_not}`
         : info.available ? "A newer Pyrite is on GitHub: Update available, at the top, brings it in."

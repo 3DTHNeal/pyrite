@@ -448,6 +448,18 @@ class Endpoints(unittest.TestCase):
             self.assertEqual(server.update_state(cfg), {"available": False, "off": True, "moved": None})
         check.assert_not_called()
 
+    def test_the_demo_never_asks_github_even_when_told_to_update(self):
+        # #587: with no workspace yet the page is the demo's, and GitHub was asked behind the question about asking it.
+        asked = []
+        with mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(update, "_git", side_effect=lambda repo, *args: asked.append(args[0]) or ""):
+            status, found = self.call("/api/update")
+            refused, said = self.call("/api/update", {})
+        self.assertEqual((status, found["available"], found["demo"]), (200, False, True))
+        self.assertEqual(refused, 400)
+        self.assertIn("This is the demo", said["error"])
+        self.assertNotIn("fetch", asked)
+
     UP_TO_DATE = {"available": False, "behind": 0, "current": "bbb"}
     MOVED = {"from": "aaa", "to": "bbb"}
 

@@ -2042,6 +2042,8 @@ class Handler(BaseHTTPRequestHandler):
     def _update(self, conn, cfg: dict[str, Any], switch: bool) -> None:
         """Update Pyrite's code to GitHub's main, then restart on it once the page has heard what happened. `switch`
         says the page offered to switch the code folder to main, so a folder on another branch may be."""
+        if IS_EXAMPLE:
+            raise ValueError("This is the demo, which doesn't ask GitHub. Update with `git pull`, then start it again.")
         # The page hides the button then, but `check_updates = false` promises GitHub is never asked, so this keeps it.
         if not updates_on(cfg):
             raise ValueError("check_updates = false under [dashboard], so Pyrite doesn't ask GitHub. Update with "
@@ -2049,7 +2051,7 @@ class Handler(BaseHTTPRequestHandler):
         running = tasks.going(conn)
         if running:
             raise ValueError(f"A {running} is going, and updating the code under it could break it. Update once it's done.")
-        done = update.apply(demo=IS_EXAMPLE, switch=switch)
+        done = update.apply(switch=switch)
         restart = getattr(self.server, "restart_soon", None)
         self._json({**done, "restarting": restart is not None, "server": SERVER_ID})
         if restart:
@@ -2115,15 +2117,18 @@ def updates_on(cfg: dict[str, Any]) -> bool:
 
 def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
     """What the Update available button needs: whether GitHub's main is ahead of this copy, and anything stopping the
-    update. `check_updates = false` under [dashboard] means GitHub is never asked.
+    update. `check_updates = false` under [dashboard] means GitHub is never asked. Nor is it in the demo, which is also
+    what shows while you've no workspace yet, before setup has asked whether Pyrite may (#587).
 
     `moved` says the code folder has changed since this dashboard started, which only a restart picks up, with why
     that can't be done from here, if it can't. It reads only the folder, so it's there with check_updates = false too."""
     since = update.moved()
     moved = {**since, "why_not": RESTART_DEMO if IS_EXAMPLE else None} if since else None
+    if IS_EXAMPLE:
+        return {"available": False, "demo": True, "moved": moved}
     if not updates_on(cfg):
         return {"available": False, "off": True, "moved": moved}
-    found = {**update.check(demo=IS_EXAMPLE), "moved": moved}
+    found = {**update.check(), "moved": moved}
     if found.get("available") and not found.get("why_not"):
         conn = connect()
         try:

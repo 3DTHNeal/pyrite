@@ -9,7 +9,7 @@ from pathlib import Path
 
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 
-from pyrite import doctor, profile, server, store, workspace
+from pyrite import doctor, profile, server, store, update, workspace
 
 # A resume headed with another form of the workspace's name, and a role with no place.
 CV = """Jordan A. Lee
@@ -28,6 +28,9 @@ Research Engineer    2018 - 2023
 EDUCATION
 PhD, Electrical Engineering, Westbrook University, 2023
 """
+
+
+UPDATE_STATE = server.update_state
 
 
 class FirstRun(unittest.TestCase):
@@ -78,6 +81,26 @@ class FirstRun(unittest.TestCase):
                 browser.close()
         self.assertEqual(errors, [])
         return found
+
+    def test_with_no_workspace_yet_nothing_asks_github(self):
+        # #587: the form asks whether Pyrite may ask GitHub, so nothing does until it's answered. Making the workspace
+        # restarts the dashboard, whose settings then hold the answer.
+        asked = []
+
+        def look(page, base):
+            page.goto(f"{base}/")
+            page.wait_for_selector("#setup-dialog[open]")
+            page.wait_for_load_state("networkidle")
+            page.evaluate("() => checkUpdate()")
+            return page.is_visible("#update-open"), page.evaluate("() => helpUpdates().textContent")
+
+        with mock.patch.object(server, "update_state", UPDATE_STATE), mock.patch.object(server, "IS_EXAMPLE", True), \
+                mock.patch.object(store, "IS_EXAMPLE", True), mock.patch.object(store, "NEEDS_SETUP", True), \
+                mock.patch.object(update, "moved", return_value=None), \
+                mock.patch.object(update, "check", side_effect=lambda *a, **k: asked.append(k) or {"available": True, "behind": 3, "why_not": "x"}):
+            offered, said = self.browse(look)
+        self.assertEqual((asked, offered), ([], False))
+        self.assertEqual(said, "The demo doesn't ask GitHub for a newer Pyrite.")
 
     def import_resume(self, page, base, text, name="cv.txt"):
         """Pick a resume on Profile, as with Pick a resume…, and wait for what it read."""
