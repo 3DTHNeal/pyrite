@@ -1729,7 +1729,7 @@ function renderUsage() {
     h("td", { class: "num" }, tokens(t.input_tokens)),
     h("td", { class: "num" }, tokens(t.output_tokens)),
     h("td", { class: "num" }, cost(t)));
-  const counted = "Every Claude run Pyrite starts is counted: the daily run, judging postings, Refresh resume, Refresh cover letter, Draft again, Interview prep, checking mail, industry outlooks, employer research, skill ages, local tax research, your state's work search rule, checking a model's name, and Import facts and Interview me on the Profile tab. A Claude Code session of your own isn't.";
+  const counted = "Every Claude run Pyrite starts is counted. A Claude Code session of your own isn't.";
   $("usage-summary").textContent = usage.all.runs
     ? `${counted} Cost is Claude Code's own estimate at API prices, which isn't a bill if you're on a Claude plan.`
     : `No Claude runs have been started from here yet. ${counted}`;
@@ -4201,13 +4201,17 @@ function titleQuestion(titles, record) {
 // Words that rank a title rather than say its field, left out when a title is said as the work.
 const TITLE_RANKS = /^(?:senior|sr\.?|junior|jr\.?|lead|principal|staff|chief|head|deputy|assistant|associate|acting|interim)$/i;
 
+// Words that say what sort of role it is and no field, so "work" after one, as in "Tech work", isn't English (#605).
+const NO_FIELD = /^(?:tech|technical|general|global|regional|national|corporate|executive|managing|founding|vice|team|group|first|contract|professional)$/i;
+
 // A line that gives a title, written as the work instead: "Controls Engineer for 3 drive families" as "Controls work
-// for 3 drive families". Only where the line opens with the title and the title names a field; otherwise "".
+// for 3 drive families". Only where the line opens with the title, the title names a field, and what follows isn't who
+// was led, as in "Controls lead of a 6-person team"; otherwise "".
 function asWorkLine(line, title) {
   const text = line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "");
   if (!text.toLowerCase().startsWith(title.toLowerCase())) return "";
   const field = title.split(/\s+/).slice(0, -1).filter((word) => !TITLE_RANKS.test(word));
-  if (!field.length) return "";
+  if (!field.length || NO_FIELD.test(field.at(-1)) || /^\s+of\b/i.test(text.slice(title.length))) return "";
   return `${field.join(" ")} work${text.slice(title.length)}`.replace(/[.!?]+$/, "");
 }
 

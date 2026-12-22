@@ -898,5 +898,28 @@ class LineQuotedOnce(Panel):
         self.assertNotIn(HONEST[2:], red)
 
 
+class SaidAsWork(unittest.TestCase):
+    """The example of a title said as the work is offered only where it reads as English, since people copy it (#605)."""
+
+    def said(self, title, rest):
+        return node(["TITLE_RANKS", "NO_FIELD", "asWorkLine"], f"asWorkLine({json.dumps(f'- {title} {rest}')}, {json.dumps(title)})")
+
+    def test_a_title_that_names_a_field_is_said_as_its_work(self):
+        for title, rest, work in (("Controls Engineer", "for 3 drive families.", "Controls work for 3 drive families"),
+                                  ("Staff Robotics Engineer", "at Initech Controls", "Robotics work at Initech Controls"),
+                                  ("Firmware lead", "on 3 robot launches.", "Firmware work on 3 robot launches"),
+                                  ("Technical Program Manager", "for the drive line", "Technical Program work for the drive line")):
+            with self.subTest(title=title):
+                self.assertEqual(self.said(title, rest), work)
+
+    def test_one_that_names_none_or_a_team_of_people_gets_the_rule_alone(self):
+        for title, rest in (("Tech lead", "of a 6-person robotics software team."), ("Tech lead", "for the drive line"), ("Technical Lead", "on 3 launches"),
+                            ("Vice President", "at Initech Controls"), ("General Manager", "for 2 sites"), ("Senior Technical Lead", "for 2 sites"),
+                            ("Lead Engineer", "at Initech Controls"), ("Director", "of robotics"), ("Controls lead", "of a 6-person team"),
+                            ("Robotics Tech Lead", "at Initech Controls")):
+            with self.subTest(title=title, rest=rest):
+                self.assertEqual(self.said(title, rest), "")
+
+
 if __name__ == "__main__":
     unittest.main()
