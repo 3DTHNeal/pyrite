@@ -8,7 +8,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 import tomllib
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -171,6 +173,8 @@ REACHED_OUT = "reached_out"
 (TODO_URGENT, TODO_CLOSING, TODO_SEND, TODO_ROUND, TODO_BLOCKED, TODO_JUDGE, TODO_SETUP, TODO_DUE, TODO_FIX,
  TODO_LATER) = range(10)
 
+# What a new database is made with, and the first step an older one takes. A change after it is a step of its own under
+# MIGRATIONS, below, and never an edit here: a database already past the first step wouldn't get the edit.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
@@ -588,8 +592,13 @@ class Unusable(sqlite3.DatabaseError):
     """A database file Pyrite can't open or can't write. `str()` says which, and what to do, in plain words."""
 
 
+class Newer(Unusable):
+    """A database that code after this copy's has moved on, which this copy might misread."""
+
+
 # How long a connection waits on another's write before SQLite gives up with "database is locked".
 BUSY_SECONDS = 30
+WAL_SECONDS = 2
 # Less room than this on the disk makes a "disk I/O error" a full disk rather than a damaged file: SQLite says only
 # that when the disk fills while it writes its journal.
 FULL_BYTES = 64 * 1024 * 1024
@@ -637,7 +646,25 @@ def reader(path: Path | None = None) -> sqlite3.Connection | None:
     return conn
 
 
-def connect(path: Path | None = None) -> sqlite3.Connection:
+def _use_wal(conn) -> None:
+    """Put the database in WAL mode, which it then stays in. While it isn't yet, SQLite says "locked" at once if another
+    process is writing, as when two open a new database together, so it's asked again for WAL_SECONDS. Not for longer:
+    a database that can't have WAL, as on a network share, is asked on every open."""
+    deadline = time.monotonic() + WAL_SECONDS
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as err:
+            if not busy(err) or time.monotonic() > deadline:
+                raise
+        time.sleep(0.05)
+
+
+def connect(path: Path | None = None, newer_ok: bool = False) -> sqlite3.Connection:
+    """The database, opened to read and write, once it's brought up to date with this code. One that newer code has
+    moved on raises Newer. `newer_ok` opens that one too, for what must work even then: updating Pyrite, and putting a
+    copy back."""
     path = path or DB_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not os.access(path, os.W_OK):
@@ -647,12 +674,15 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=BUSY_SECONDS)
     try:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        # On every connection, since Put back can place an older database under a dashboard that's still open, and a run
+        # on newer code can move this one on. First, so a newer one is refused before anything in it changes.
+        if not (newer_ok and version(conn) > DB_VERSION):
+            _migrate(conn, path)
+        _use_wal(conn)
         conn.execute("PRAGMA foreign_keys=ON")
-        conn.executescript(SCHEMA)
-        _migrate(conn)
-        _stamp_scoring(conn)
-        _unpick_added(conn)
+    except Unusable:
+        conn.close()
+        raise
     except sqlite3.DatabaseError as err:
         conn.close()
         if busy(err):
@@ -692,7 +722,6 @@ def _unpick_added(conn) -> None:
                     AND NOT EXISTS (SELECT 1 FROM events WHERE events.job_id = jobs.id AND events.kind = ?)""",
                  (TAILOR_REQUESTED,))
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (ADDED_UNPICKED, "1"))
-    conn.commit()
 
 
 def _stamp_scoring(conn) -> None:
@@ -704,15 +733,35 @@ def _stamp_scoring(conn) -> None:
 
     empty = conn.execute("SELECT 1 FROM jobs LIMIT 1").fetchone() is None
     conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (SCORING_VERSION, str(score.VERSION if empty else 0)))
-    conn.commit()
 
 
 def scoring_version(conn) -> int:
     return int(get_meta(conn, SCORING_VERSION) or 0)
 
 
-def _migrate(conn) -> None:
-    """Bring an older database up to date. Its listing history starts from what it already knows."""
+def _statements(script: str) -> Iterator[str]:
+    """A script's statements, one at a time, since executescript() would commit the transaction it's run in."""
+    part = ""
+    for line in script.splitlines(keepends=True):
+        part += line
+        if sqlite3.complete_statement(part):
+            yield part
+            part = ""
+
+
+def _up_to_versions(conn) -> None:
+    """The first step: a new database's tables, or what an older one lacks. Versions weren't kept before it, so it reads
+    what's there, and an older database may have any of it."""
+    for statement in _statements(SCHEMA):
+        conn.execute(statement)
+    _add_columns(conn)
+    _mark_cut_reasons(conn)
+    _stamp_scoring(conn)
+    _unpick_added(conn)
+
+
+def _add_columns(conn) -> None:
+    """Bring an older database's tables up to SCHEMA. Its listing history starts from what it already knows."""
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
     task_columns = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
     alert_columns = {row["name"] for row in conn.execute("PRAGMA table_info(mail_alerts)")}
@@ -738,19 +787,8 @@ def _migrate(conn) -> None:
                                 ("briefings", "named", briefing_columns), ("claude_runs", "why", call_columns),
                                 *(("rejected", column, rejected_columns) for column in ("company", "title", "location", "workplace", "listed"))):
         if column not in have:
-            try:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
-            except sqlite3.OperationalError as err:
-                if "duplicate column" not in str(err):
-                    raise
-                # Another process added it first.
-            conn.commit()
-    _mark_cut_reasons(conn)
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     if "reposts" in columns:
-        return
-    conn.execute("BEGIN IMMEDIATE")
-    if "reposts" in {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}:
-        conn.rollback()  # Another process got here first.
         return
     for table, column, kind in (
         ("jobs", "first_posted_at", "TEXT"), ("jobs", "reposts", "INTEGER DEFAULT 0"),
@@ -764,7 +802,59 @@ def _migrate(conn) -> None:
            SELECT source_key, source_id, id, location, first_seen, last_seen, posted_at FROM jobs
            WHERE source_key NOT IN ('seed', 'manual')"""
     )
-    conn.commit()
+
+
+# The steps that bring a database up to date, in order, each by the version it brings it to. That version is in the
+# file, as its `PRAGMA user_version`: 0 for a new one, and for any made before versions were kept. To change the
+# database, add a step at the end and raise DB_VERSION to its number. A step that people have run never changes, and
+# none commits: they all go in one transaction.
+MIGRATIONS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = ((1, _up_to_versions),)
+# On a line of its own, since a dashboard whose code was updated under it reads it from the file (_code_on_disk).
+DB_VERSION = 1
+
+
+def version(conn) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _migrate(conn, path: Path | None = None) -> None:
+    """Take a database behind this code through the steps it hasn't had, all of them or none, so one that's stopped
+    partway is as it was. One that's up to date is only looked at, and one ahead of this code is refused."""
+    found = version(conn)
+    if found < DB_VERSION:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            found = version(conn)  # Again, now that nothing else can write: another process may have got here first.
+            for number, step in MIGRATIONS:
+                if number > found:
+                    step(conn)
+            if found < DB_VERSION:
+                conn.execute(f"PRAGMA user_version = {DB_VERSION}")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+    if found > DB_VERSION:
+        raise Newer(_newer_said(path or DB_PATH, found))
+
+
+def _code_on_disk() -> int:
+    """The database version of the code in Pyrite's folder now, which this process may have started before."""
+    try:
+        said = re.search(r"^DB_VERSION = (\d+)$", Path(__file__).read_text(encoding="utf-8"), re.M)
+    except (OSError, UnicodeDecodeError):
+        said = None
+    return int(said[1]) if said else DB_VERSION
+
+
+def _newer_said(path: Path, found: int) -> str:
+    if _code_on_disk() >= found:
+        return ("Pyrite needs a restart: it was updated while this was running, and its database with it. Press Restart "
+                "to update, or Update available, at the top of the dashboard, or run `pyrite stop` and then "
+                "`pyrite open`. Nothing was changed.")
+    return (f"A newer Pyrite has used this database, {path}, and this copy is too old to read it safely. Update this "
+            f"copy: run `git pull` in {CODE_ROOT}, then start Pyrite again. Or go back to a backup from before: "
+            "`pyrite restore` lists them. Nothing was changed.")
 
 
 # Early versions cut a triage reason at 300 characters, often through a word and with nothing to say so.
@@ -776,7 +866,6 @@ def _mark_cut_reasons(conn) -> None:
     a character longer and never matches again, so this writes only while there's something left to mark."""
     if conn.execute(f"SELECT 1 FROM jobs WHERE {CUT_REASON} LIMIT 1").fetchone():
         conn.execute(f"UPDATE jobs SET fit_reason = fit_reason || '…' WHERE {CUT_REASON}")
-        conn.commit()
 
 
 def shorten(text: str, limit: int) -> str:

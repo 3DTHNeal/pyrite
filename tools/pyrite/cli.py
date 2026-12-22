@@ -281,17 +281,28 @@ def cmd_answers(args, conn):
         for item in items:
             said = item["answer"] if item.get("ok") else "(no answer passed the assay)" if item.get("errors") else "(not drafted yet)"
             print(f"## {item['question']}\n\n{said}\n")
+            _worth_a_look(item)
         return
     if not args.worker:
         try:
-            answers.save_questions(conn, args.id, "\n".join(args.questions))
-            answers.begin(conn, args.id)
+            answers.begin(conn, args.id, "\n".join(args.questions))
         except ValueError as err:
             sys.exit(str(err))
     ok = answers.run(conn, load_config(), args.id)
     print(answers.states(conn)[args.id]["detail"])
+    for item in answers.load(folder)["questions"]:
+        if item.get("ok") and item.get("warnings"):
+            print(f"\n## {item['question']}\n")
+            _worth_a_look(item)
     if not ok:
         sys.exit(1)
+
+
+def _worth_a_look(item: dict[str, Any]) -> None:
+    """What the assay warned about in an answer that passed, as the page lists it under the answer (#623)."""
+    warnings = item.get("warnings") if item.get("ok") else None
+    if warnings:
+        print("\n".join(f"Worth a look: {warning}" for warning in warnings) + "\n")
 
 
 @_with_db

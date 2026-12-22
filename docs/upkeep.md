@@ -22,7 +22,7 @@ On Windows, put a shortcut to `.venv\Scripts\pythonw.exe tools\pyrite.py serve` 
 
 `data/pyrite.db` holds every job, what happened to it and what passed the fact check, and it can't be made again. **Back up now**, in the Profile tab's **Workspace and backup** section, copies it into `data/backups/`, whole even while a run is writing. The pan also makes a copy once a day, and Pyrite makes one itself before a change it can't otherwise undo: before Put back, and before a pan's rescore drops prospects. Pyrite keeps the newest 10 you made, the newest 7 daily ones and the newest 10 it made itself, each counted apart, so its own copies never push out yours, and putting a copy back never deletes that copy. A database that fails SQLite's own check isn't copied at all, so a damaged one never pushes out a good copy: Back up now says so, and when it's the pan's daily copy that fails, the **Workspace and backup** section says so until a copy is made. That's the time to put one back.
 
-**Put back**, beside each copy, makes that copy the database again. It copies the database as it is first, so you can undo it the same way, refuses while a run is going, and restarts the dashboard on the copy. A database so damaged it won't open, or that fails SQLite's own check, is moved aside, as `data/pyrite-broken-….db`, and the copy takes its place. One that's only busy with a write is left as it is, and Put back says to try again. In a terminal:
+**Put back**, beside each copy, makes that copy the database again. It copies the database as it is first, so you can undo it the same way, refuses while a run is going, and restarts the dashboard on the copy. A database so damaged it won't open, or that fails SQLite's own check, is moved aside, as `data/pyrite-broken-….db`, and the copy takes its place. One that's only busy with a write is left as it is, and Put back says to try again. A copy made by a newer Pyrite than this one isn't put back until you update. In a terminal:
 
 ```bash
 .venv/Scripts/python.exe tools/pyrite.py backup              # make a copy
@@ -95,6 +95,8 @@ It prints each check and exits 0 when all is well, 1 for a warning, 2 for a fail
 The computer must be on at the time. A run missed while it was asleep starts when it wakes, and on Windows and Linux one missed while it was off starts once it's back.
 
 **The dashboard won't open.** `pyrite open` replaces a dashboard that holds its port but has stopped answering, and says when it does: "The dashboard on port 8787 stopped answering, so it's being replaced." If it says the port is in use by another program, close that program, or set `port` under `[dashboard]` in `profile/search.toml`. If it starts and stops at once, it runs again in the window so you can read why.
+
+**It says a newer Pyrite has used this database.** Two copies of Pyrite share the workspace, or this one went back to older code. Update this copy, or put back a backup from before the update. Nothing in the database was changed.
 
 **No draft gets a PDF.** On Windows, Word may be waiting on a dialog nobody can see, such as a sign-in or a licence prompt: open Word once, deal with it, and close it. Pyrite stops a conversion that hangs. On a Mac or Linux, install LibreOffice, as [Setting up](setup.md) says. The Profile tab's **Tools** check says which one it found.
 

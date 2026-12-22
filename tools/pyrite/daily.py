@@ -13,7 +13,23 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, calllimit, checks, claude_code, confirm, culture, discover, drafthold, outcomes, refresh, signals, skillage, stretch, whyfailed
+from . import (
+    aiusage,
+    calllimit,
+    checks,
+    claude_code,
+    confirm,
+    culture,
+    dealbreakers,
+    discover,
+    drafthold,
+    outcomes,
+    refresh,
+    signals,
+    skillage,
+    stretch,
+    whyfailed,
+)
 from .claude_code import ClaudeFailed, find_claude
 from .pipeline import BOARD_FIELDS, apply_triage, ensure_folder, finish_job, queue, read_first, ready_to_send, worth_a_look
 from .store import ROOT, get_job, log_event, now, shorten
@@ -420,7 +436,7 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
              send_first: tuple[str, str, bool, int] | None, not_judged: int = 0, not_written: list[str] | None = None,
              errors: list[str] | None = None, unsure: list[str] | None = None, held: int = 0,
              edited: list[str] | None = None, held_back: int = 0, retrying: list[str] | None = None,
-             not_tried: int = 0, rewriting: list[str] | None = None) -> str:
+             not_tried: int = 0, rewriting: list[str] | None = None, dealbroken: str = "") -> str:
     """The morning briefing, written from what the run did. No model writes it, so no posting can word it.
 
     `send_first` is the draft to send first of every one that can go, as (its name, its fit reason, whether an earlier
@@ -433,7 +449,8 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     the blocked drafts the run left alone since you edited them by hand (#569), and `retrying` those blocked on a try
     whose next try your limit left for the next run, which needn't be fixed by hand. `rewriting` are those a rewrite you
     started had when their turn came (#616). `not_tried` is how many drafts were
-    in line when the run had to stop, so it doesn't say nothing was."""
+    in line when the run had to stop, so it doesn't say nothing was. `dealbroken` is what your dealbreakers held back,
+    as dealbreakers.held_said() puts it (#606)."""
     parts = []
     total = sum(judged.values())
     if total:
@@ -444,6 +461,7 @@ def briefing(judged: dict[str, Any], unjudged: int, ready: list[str], blocked: l
     if unjudged:
         why = ", since Claude failed," if not_judged == unjudged else f" ({not_judged} since Claude failed)" if not_judged else ""
         parts.append(f"{_count(unjudged, 'posting')} couldn't be judged{why} and {'is' if unjudged == 1 else 'are'} still on the radar.")
+    parts.append(dealbroken)
     send = ""
     if send_first:
         name, reason, earlier, warned = send_first
@@ -641,9 +659,10 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     lost = None if failing_all else _lost(len(not_written), len(ready) + len(blocked) + len(retrying) + len(not_written),
                                           not_judged, len(waiting) - held_back, errors)
     edited = [f"{job['company']} ({job['title']})" for job in map(functools.partial(get_job, conn), found["edited"])]
+    held = dealbreakers.held_said([{**dict(get_job(conn, job_id)), "dealbreakers": why} for job_id, why in found["why_held"].items()])
     text = briefing(judged, unjudged, ready, blocked, [row["company"] for row in found["failing"]], first,
                     not_judged, not_written, _unsaid(errors, lost), unsure, not_reached + budget.cut, edited, held_back, retrying,
-                    len(drafts) if signed_out else 0, rewriting)
+                    len(drafts) if signed_out else 0, rewriting, held["line"] if held else "")
     if budget.why:
         # First, so the morning's report says at once that your limit, not a failure, ended it (#562).
         text = f"{calllimit.stopped(budget.why, held_back, not_reached + budget.cut, calllimit.until(conn, cfg))} {text}"
@@ -663,21 +682,23 @@ def run(conn, cfg: dict[str, Any], report=lambda text: None, claude: str | None 
     if lost:
         lost["detail"] = text
         text = f"{lost['line']} {lost['next']}\n\n{text}"
-    save_briefing(conn, text, named, can_go[0]["id"] if can_go else None, said, failed.problem if failed else None, lost)
+    save_briefing(conn, text, named, can_go[0]["id"] if can_go else None, said, failed.problem if failed else None, lost, held)
     if failed:
         raise failed
     return text
 
 
 def save_briefing(conn, text: str, named: dict[int, str], first: int | None, said: str = "",
-                  failed: dict[str, Any] | None = None, lost: dict[str, str] | None = None) -> None:
+                  failed: dict[str, Any] | None = None, lost: dict[str, str] | None = None,
+                  held: dict[str, Any] | None = None) -> None:
     """Keep a field report with the jobs it names, each at the status it had, and the draft it says to send first, so
     the page can tell when it's out of date: a job it names has moved, or To do's Send first is another (#547). `said`
     is its result in a few words, from headline(), which the page says when the run ends (#576), and `failed` a failed
     run's cause, next step and detail apart, which the page leads with and folds (#600). `lost` is what
-    Claude's failures cost a run that did the rest, in the same parts, which the page marks (#622)."""
+    Claude's failures cost a run that did the rest, in the same parts, which the page marks (#622). `held` is
+    what your dealbreakers held back, whose jobs the page links (#606)."""
     kept = json.dumps({"first": first, "jobs": {str(job_id): status for job_id, status in named.items()},
-                       **({"said": said} if said else {}), **({"failed": failed} if failed else {}), **({"lost": lost} if lost else {})})
+                       **({"said": said} if said else {}), **({"failed": failed} if failed else {}), **({"lost": lost} if lost else {}), **({"held": held} if held else {})})
     conn.execute("INSERT INTO briefings (ts, body, named) VALUES (?, ?, ?)", (now(), text, kept))
     conn.commit()
 

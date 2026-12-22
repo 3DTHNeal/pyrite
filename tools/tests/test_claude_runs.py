@@ -701,6 +701,7 @@ class ClaudeUsage(ClaudeRun):
 
     def test_an_older_database_gains_the_table(self):
         self.conn.execute("DROP TABLE claude_runs")
+        self.conn.execute("PRAGMA user_version = 0")
         self.conn.commit()
         conn = store.connect(Path(self.tmp.name) / "t.db")
         self.assertEqual(claude_code.usage(conn)["all"]["runs"], 0)

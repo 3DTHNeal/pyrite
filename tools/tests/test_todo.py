@@ -720,6 +720,6 @@ class FieldReportOutOfDate(Base):
 
     def test_the_page_says_what_changed_and_the_current_pick(self):
         script = (server.STATIC / "app.js").read_text(encoding="utf-8")
-        shown = script[script.index("function renderBriefing("):script.index("// Checking again rebuilds")]
+        shown = script[script.index("function drawBriefing("):script.index("// Checking again rebuilds")]
         self.assertIn("b.changed", shown)
         self.assertIn("b.pick", shown)

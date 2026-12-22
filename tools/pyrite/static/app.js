@@ -598,11 +598,38 @@ function refillFold(box, ...parts) {
   if (now && focused) now.querySelector("summary").focus({ preventScroll: true });
 }
 
+// A report's words, with each job your dealbreakers held back a press from its panel (#606).
+function reportWords(text) {
+  const held = state.briefing.held;
+  let at = held ? text.indexOf(held.line) : -1;
+  if (at < 0) return [text];
+  const parts = [];
+  let done = 0;
+  for (const { id, name } of held.jobs) {
+    at = text.indexOf(name, at);
+    if (at < 0) break;
+    parts.push(text.slice(done, at), state.jobs.some((job) => job.id === id)
+      ? h("button", { class: "linkish", type: "button", "data-held": id, onclick: () => openJob(id, held.jobs.map((job) => job.id)) }, name) : name);
+    at += name.length;
+    done = at;
+  }
+  return [...parts, text.slice(done)];
+}
+
+// Draw the report, keeping focus on a job it links.
+function renderBriefing() {
+  const had = document.activeElement;
+  const id = $("briefing").contains(had) ? had.dataset.held : null;
+  drawBriefing();
+  const now = id && $("briefing").querySelector(`[data-held="${id}"]`);
+  if (now) now.focus({ preventScroll: true });
+}
+
 // The report names jobs as they stood when it was written. Once you've applied or passed since, fold it away and say so.
 // The field report, which names jobs as they stood when the run ended. Once a job it names has moved on, or To do's
 // Send first is another draft, it folds away under what's changed and the draft to send first now (#547), so the
 // report and the list below never disagree without saying so.
-function renderBriefing() {
+function drawBriefing() {
   const b = state.briefing;
   if (!b) return fill($("briefing"));
   const since = b.since || {};
@@ -619,34 +646,49 @@ function renderBriefing() {
     return refillFold($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`),
       h("div", { class: "callout bad failed-report" }, h("strong", {}, b.failed.line), h("p", {}, b.failed.next),
         b.failed.detail ? h("details", {}, h("summary", {}, `What the run did${parts.length || pick ? `. Out of date: ${why}.${pick}` : ""}`),
-          h("p", {}, b.failed.detail)) : null));
+          h("p", {}, reportWords(b.failed.detail))) : null));
   }
   // What a run lost to Claude's failures is marked above the rest of its report, out of date or not (#622).
   const lost = b.lost ? h("div", { class: "callout bad failed-report lost-report" }, h("strong", {}, b.lost.line), h("p", {}, b.lost.next)) : null;
-  const body = b.lost ? b.lost.detail : b.body;
+  const body = reportWords(b.lost ? b.lost.detail : b.body);
   // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
-  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), ...(lost ? [lost] : [" "]), body);
+  if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), ...(lost ? [lost] : [" "]), ...body);
   return fill($("briefing"), lost, h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, body)));
 }
 
-// Checking again rebuilds the documents, which can take a minute each, so it runs one at a time and says how far it's got.
+// Checking again rebuilds the documents, which can take a minute each. One is checked while the page waits. Several are
+// the server's to check in turn, so closing the page doesn't stop it (#571).
 let recheckProgress = "";
 
+// How far a check of drafts has got, from this page, another one or lines added to facts.md in an editor, or "".
+function checkingNow() {
+  const run = state && state.tasks && state.tasks.check;
+  if (!run || run.state !== "running") return recheckProgress;
+  return run.detail.startsWith("Checking") ? run.detail : "Checking…";
+}
+
 async function recheckAll(ids) {
-  for (const [index, id] of ids.entries()) {
-    recheckProgress = ids.length > 1 ? `Checking ${index + 1} of ${ids.length}…` : "Checking…";
-    renderOrders();
-    try {
-      await api(`/api/job/${id}/action`, { action: "recheck" });
-    } catch (err) {
-      runError = `Couldn't check a draft again: ${err.message}`;
-      break;
-    }
+  recheckProgress = "Checking…";
+  renderOrders();
+  renderStage();
+  try {
+    if (ids.length > 1) await api("/api/run", { kind: "check", ids });
+    else await api(`/api/job/${ids[0]}/action`, { action: "recheck" });
+  } catch (err) {
+    toast(ids.length > 1 ? err.message : `Couldn't check that draft again: ${err.message}`);
   }
   recheckProgress = "";
   await refresh();
+}
+
+// What the last check of drafts came to, over the list its drafts are in or left, for as long as a run's result shows.
+function renderCheckSaid() {
+  const run = (state.tasks || {}).check;
+  const recent = run && run.finished_at && Date.now() - toDate(run.finished_at).getTime() < RUN_RESULT_SHOWN_FOR;
+  $("check-said").hidden = !recent;
+  if (recent) $("check-said").textContent = run.state === "failed" ? runFailedSaid("check", run) : run.detail;
 }
 
 // A draft flagged after you answered a gap it lists: keep it as it is.
@@ -799,8 +841,8 @@ function renderOrders() {
   const groups = inboxGroups();
   const sluiceIds = inboxJobIds();
   const folds = inboxFolds();
-  const checkButton = (ids, label) => h("button", { class: "btn dismiss", type: "button", disabled: Boolean(recheckProgress),
-    title: "Rebuilds the documents and runs the assay again. Takes up to a minute each.", onclick: () => recheckAll(ids) }, recheckProgress || label);
+  const checkButton = (ids, label) => h("button", { class: "btn dismiss", type: "button", disabled: Boolean(checkingNow()),
+    title: "Rebuilds the documents and runs the assay again. Takes up to a minute each.", onclick: () => recheckAll(ids) }, checkingNow() || label);
   // In a group of several, the kind and what they share are said once over them, so each line keeps only its own words.
   const item = (o, grouped) => {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
@@ -2664,6 +2706,8 @@ const RUNS = {
   claude: { button: "run-claude", idle: "Run Claude now", busy: "Claude is working…", name: "Claude run" },
   // Its button sits in the Being tailored column, so renderBoard draws it and renderRuns only reports on it.
   tailor: { button: "run-tailor", idle: "Tailor these now", busy: "Tailoring…", name: "Tailoring batch" },
+  // Check all has its button on To do and on Ready to send, which draw it themselves.
+  check: { busy: "Checking your drafts…", name: "Check of your drafts" },
 };
 const RUN_RESULT_SHOWN_FOR = 30 * 60e3;
 const mailSends = () => Boolean(state && state.sends && state.sends.mail);
@@ -2716,6 +2760,8 @@ function waitingRuns() {
 // detail of any other is short already (#600).
 const claudeFailed = (task) => Boolean(task.problem && task.problem.kind === "claude_failed");
 const failedSaid = (task) => (claudeFailed(task) ? `${task.problem.why}. ${task.problem.kept} ${task.problem.next}` : task.detail);
+
+const runFailedSaid = (kind, task) => `${RUNS[kind].name} ${task.stopped ? "was stopped" : "failed"}: ${failedSaid(task)}`;
 
 function renderRuns() {
   const tasks = state.tasks || {};
@@ -2951,10 +2997,16 @@ function refreshEnded(job) {
 function runEnded(kind, task, focusWas) {
   const run = RUNS[kind];
   if (task.state === "failed") {
-    announce(`${run.name} ${task.stopped ? "was stopped" : "failed"}: ${failedSaid(task)}`);
+    announce(runFailedSaid(kind, task));
     return;
   }
   if (task.state !== "done") return;
+  if (kind === "check") {
+    // To do has it in words over its list. Anywhere else it shows for a moment, which is read out too.
+    if ($("view-todo").hidden) toast(task.detail);
+    else announce(task.detail);
+    return;
+  }
   const report = state.briefing;
   const ours = kind === "claude" && report && task.started_at && toDate(report.ts) >= toDate(task.started_at);
   if (kind === "claude") announce(`${run.name} finished${ours && report.said ? `: ${report.said}` : ""}. The field report is on To do.`);
@@ -3029,6 +3081,7 @@ function render() {
   renderSpendWeek();
   renderStatus();
   renderKpis();
+  renderCheckSaid();
   renderOrders();
   renderRail();
   renderBoard();
@@ -3110,6 +3163,8 @@ async function refresh() {
     const said = err instanceof TypeError ? "Can't reach the server. Is Pyrite still running?" : err.message;
     $("sweep").textContent = said;
     renderStatus(said);
+    // Newer code has moved the database on, so the button that restarts onto it is looked for now, not in an hour (#246).
+    if (err.data && err.data.newer) checkUpdate();
   }
 }
 

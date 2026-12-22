@@ -224,6 +224,9 @@ def restore(root: Path, name: str) -> dict[str, Any]:
             raise ValueError(f"{name} can't be put back: it isn't a whole Pyrite database. Nothing was changed.")
         with closing(sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)) as source:
             source.backup(chosen)
+        if store.version(chosen) > store.DB_VERSION:
+            raise ValueError(f"{name} is from a newer Pyrite than this one, which couldn't read it. Update Pyrite, then "
+                             "put it back. Nothing was changed.")
         if database.is_file() and not _is_pyrite_database(database):
             aside = _set_aside(database)
             with closing(sqlite3.connect(database)) as target:
@@ -254,7 +257,7 @@ def _put_back(root: Path, name: str, chosen: sqlite3.Connection) -> dict[str, An
     from . import tasks  # Here, since tasks reaches much of Pyrite and backup is reached early.
 
     database = root / "data" / "pyrite.db"
-    with closing(store.connect(database)) as conn:
+    with closing(store.connect(database, newer_ok=True)) as conn:  # Going back is one way out of a newer one (#246).
         running = tasks.going(conn)
         wal = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
     if running:

@@ -65,6 +65,7 @@ from . import (
     pay,
     prep,
     profile,
+    recheck,
     refresh,
     relocate,
     resumeimport,
@@ -190,7 +191,7 @@ REPLY_LOOKS = {"rejection": "Looks like a rejection", "response": "Looks like a 
 # What the dashboard's own buttons set. Ready and needs_fix come only from the fact checker, and accepted only from an
 # offer, with the accept action.
 USER_STATUSES = ("applied", "passed", "ghosted", "withdrawn")
-RECHECKABLE = ("ready", "needs_fix")
+RECHECKABLE = recheck.RECHECKABLE
 # The buttons that have Claude rewrite a draft, and which kind of rewrite each is.
 REFRESH_ACTIONS = {"refresh_resume": refresh.RESUME_KIND, "refresh_letter": refresh.LETTER_KIND, "draft_again": refresh.AGAIN_KIND}
 # Logged the first time you open a prospect, so the Prospects tab can show what you haven't looked at yet.
@@ -813,7 +814,7 @@ REPORT_NOW = {"ready": "ready to send", "needs_fix": "blocked by the assay", "sh
 
 def _report_part(briefing: dict[str, Any], part: str) -> dict[str, Any] | None:
     """A report in its parts, as daily.save_briefing kept them: "failed" for a failed run's (#600), "lost" for one that
-    lost some of its work to Claude (#622), or None for any other."""
+    lost some of its work to Claude (#622), "held" for what your dealbreakers held back (#606), or None for any other."""
     try:
         named = json.loads(briefing.get("named") or "null")
     except ValueError:
@@ -1065,7 +1066,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     if briefing:
-        for part in ("failed", "lost"):
+        for part in ("failed", "lost", "held"):
             if found := _report_part(briefing, part):
                 briefing[part] = found
         _report_moved(conn, briefing, jobs, orders)
@@ -1201,7 +1202,13 @@ class SharedState:
 
 def _state_now() -> dict[str, Any]:
     with closing(connect()) as conn:
-        return build_state(conn, load_config())
+        cfg = load_config()
+        try:
+            recheck.after_an_outside_edit(conn, cfg)
+        except Exception:  # The page never goes without its state for it: the drafts stay marked for Check all.
+            conn.rollback()
+            traceback.print_exc()
+        return build_state(conn, cfg)
 
 
 STATE = SharedState(_state_now)
@@ -1474,9 +1481,7 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
     elif action == "autofill":
         workday.start(conn, job_id, cfg)
     elif action == "answers":
-        answers.save_questions(conn, job_id, body.get("questions"))
-        conn.commit()
-        answers.start(conn, job_id)
+        answers.start(conn, job_id, body.get("questions") or "")
     elif action == "edit_draft":
         drafts.save(conn, cfg, job_id, body)
     elif action in REFRESH_ACTIONS:
@@ -1695,6 +1700,9 @@ class Handler(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 self._json({"error": "The database couldn't do that. The details are in the window the dashboard is "
                                      "running in."}, 500)
+        except store.Unusable as err:
+            # Its words say what to do. `newer` has the page look for the restart they ask for (#246).
+            self._json({"error": str(err), "newer": isinstance(err, store.Newer)}, 500)
         except ConnectionError:
             pass  # The browser went away mid-answer.
         except Exception:
@@ -1931,6 +1939,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(err)}, 409)
             except ValueError as err:
                 return self._json({"error": str(err)}, 400)
+        if path in ("/api/update", "/api/restart"):
+            # Before the database is opened, since either may be what it needs: newer code has moved it on (#246).
+            try:
+                return self._restart() if path == "/api/restart" else self._update(load_config(), body.get("switch") is True)
+            except ValueError as err:
+                return self._json({"error": str(err)}, 400)
         conn = connect()
         cfg = load_config()
         try:
@@ -1943,6 +1957,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(link.read(_text(body, "url", "The link", MAX_LINK)))
             if path == "/api/run":
                 kind = str(body.get("kind") or "")
+                if kind == tasks.CHECK:
+                    recheck.start(conn, body.get("ids"))
+                    return self._json({"ok": True}, 202)
                 lean = body.get("lean")
                 if kind == tasks.GENERIC and lean is not None and not isinstance(lean, str):
                     raise ValueError("Say which lean to take by its key, or none for a balanced resume.")
@@ -1979,10 +1996,6 @@ class Handler(BaseHTTPRequestHandler):
                     tasks.start(conn, kind, tasks.args_of(conn, task_id) if kind == tasks.GENERIC else None)
                     return self._json({"ok": True, "started": kind}, 202)
                 return self._json({"ok": True})
-            if path == "/api/update":
-                return self._update(conn, cfg, body.get("switch") is True)
-            if path == "/api/restart":
-                return self._restart()
             if path == "/api/industries/outlook":
                 outlook.start(cfg, str(body.get("name") or ""))
                 return self._json({"ok": True}, 202)
@@ -2039,14 +2052,14 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
-    def _update(self, conn, cfg: dict[str, Any], switch: bool) -> None:
+    def _update(self, cfg: dict[str, Any], switch: bool) -> None:
         """Update Pyrite's code to GitHub's main, then restart on it once the page has heard what happened. `switch`
         says the page offered to switch the code folder to main, so a folder on another branch may be."""
         # The page hides the button then, but `check_updates = false` promises GitHub is never asked, so this keeps it.
         if not updates_on(cfg):
             raise ValueError("check_updates = false under [dashboard], so Pyrite doesn't ask GitHub. Update with "
                              "`git pull` instead.")
-        running = tasks.going(conn)
+        running = _going()
         if running:
             raise ValueError(f"A {running} is going, and updating the code under it could break it. Update once it's done.")
         done = update.apply(demo=IS_EXAMPLE, switch=switch)
@@ -2113,6 +2126,13 @@ def updates_on(cfg: dict[str, Any]) -> bool:
     return cfg.get("dashboard", {}).get("check_updates", True) is not False
 
 
+def _going() -> str | None:
+    """The run going now, by its label, which an update waits for. Asked of a database newer than this code too, since
+    an update is what that needs."""
+    with closing(connect(newer_ok=True)) as conn:
+        return tasks.going(conn)
+
+
 def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
     """What the Update available button needs: whether GitHub's main is ahead of this copy, and anything stopping the
     update. `check_updates = false` under [dashboard] means GitHub is never asked.
@@ -2125,11 +2145,7 @@ def update_state(cfg: dict[str, Any]) -> dict[str, Any]:
         return {"available": False, "off": True, "moved": moved}
     found = {**update.check(demo=IS_EXAMPLE), "moved": moved}
     if found.get("available") and not found.get("why_not"):
-        conn = connect()
-        try:
-            running = tasks.going(conn)
-        finally:
-            conn.close()
+        running = _going()
         if running:
             found["why_not"] = f"A {running} is going, and updating the code under it could break it. Update once it's done."
     return found

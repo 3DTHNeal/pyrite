@@ -288,48 +288,28 @@ function readyWhy(ctx, job, send) {
   return `First as the best fit here, ${job.fit}, and none of the others closes soon.`;
 }
 
-// Checking again rebuilds the documents, which takes up to a minute each, so it goes one at a time and says how far
-// it's got. The page shows that from the memo, so a refresh while it runs keeps saying so.
-async function readyRecheck(ctx, ids) {
-  for (const [at, id] of ids.entries()) {
-    ctx.memo.checking = { ids, at };
-    ctx.redraw();
-    try {
-      await api(`/api/job/${id}/action`, { action: "recheck" });
-    } catch (err) {
-      const job = ctx.state.jobs.find((j) => j.id === id);
-      toast(`Couldn't check ${job ? job.company : "a draft"} again: ${err.message}`);
-      break;
-    }
-  }
-  ctx.memo.checking = null;
-  await refresh();
-}
-
 // The demo doesn't rebuild documents, so its buttons say so up front rather than being pressed and refused.
 const READY_DEMO_CHECK = "The demo doesn't rebuild documents.";
 
-function readyCheckButton(ctx, ids, label, cls = "btn small") {
-  const checking = ctx.memo.checking;
-  const mine = checking && (ids.length > 1 ? checking.ids.length > 1 : checking.ids[checking.at] === ids[0]);
-  const progress = checking && checking.ids.length > 1 ? `Checking ${checking.at + 1} of ${checking.ids.length}…` : "Checking…";
+function readyCheckButton(ids, label, cls = "btn small") {
+  const checking = checkingNow();
   return h("button", { class: cls, type: "button", disabled: Boolean(checking) || inDemo(),
     title: inDemo() ? READY_DEMO_CHECK : "Rebuilds the documents and runs the assay again. Takes up to a minute each.",
-    onclick: () => readyRecheck(ctx, ids) }, mine ? progress : label);
+    onclick: () => recheckAll(ids) }, checking || label);
 }
 
 // A draft whose files changed after the assay passed it: the pass no longer covers what you'd send, so it goes back
 // in line only once it's checked again.
 // A draft that still opens with your name from before you changed it can't pass, since checking again doesn't change
 // the drafts, so it says what will (#364).
-function readyRecheckDesk(ctx, job) {
+function readyRecheckDesk(job) {
   const stale = readyStale(job);
   const said = stale.length
     ? `${stale.join(", and ")}, not as Name and contact has it now, so Check again can't pass it: it rebuilds the documents but doesn't change your drafts. Change ${stale.length > 1 ? "each" : "that line"} on the job's panel with Edit, or Draft again, and then check it again.`
     : "Check again rebuilds the documents and runs the assay over them, and once it passes, the draft goes back in line.";
   // Checking it again as it is could only fail, and a failed check counts as one of its tries, so the desk opens the
   // job's panel instead, where Edit is.
-  const act = stale.length ? stageOpen(job, { class: "btn primary" }, "Open job panel") : readyCheckButton(ctx, [job.id], "Check again", "btn primary");
+  const act = stale.length ? stageOpen(job, { class: "btn primary" }, "Open job panel") : readyCheckButton([job.id], "Check again", "btn primary");
   return readyCard(job, readyStops(job), h("div", { class: "callout bad ready-held" },
     h("strong", {}, "Changed since the assay passed it"),
     h("p", {}, `${job.changed_since_check.join(", ")} changed after the check, so its pass no longer covers what you'd send. ${said}`),
@@ -391,7 +371,7 @@ stagePage("ready", {
   // old name, which checking again can't pass (#383).
   actions(ctx) {
     const able = readyGroups(ctx.jobs).recheck.filter((job) => !readyStale(job).length);
-    return able.length > 1 ? [readyCheckButton(ctx, able.map((job) => job.id), `Check all ${able.length} again`, "btn")] : [];
+    return able.length > 1 ? [readyCheckButton(able.map((job) => job.id), `Check all ${able.length} again`, "btn")] : [];
   },
 
   empty: "Nothing to send. A draft comes here once it passes the assay.",
@@ -406,7 +386,7 @@ stagePage("ready", {
     if (!all.some((job) => job.id === ctx.memo.picked)) ctx.memo.picked = null;
     const desk = all.find((job) => job.id === ctx.memo.picked) || all[0];
     const main = send.includes(desk) ? stageSection("Send next", readyWhy(ctx, desk, send), readyDesk(ctx, desk))
-      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(ctx, desk))
+      : recheck.includes(desk) ? stageSection("Check this one again", send.length ? null : "Nothing can go as it is. Each draft goes back in line once it passes.", readyRecheckDesk(desk))
         : stageSection("Its posting came down", send.length || recheck.length ? null : "Nothing can go now: every posting here has come down.", readyDownDesk(desk));
     const pick = (job, extra) => readyPick(ctx, job, { on: job === desk, ...extra });
     const list = all.length < 2 ? [] : [

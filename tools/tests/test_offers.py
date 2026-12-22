@@ -129,6 +129,7 @@ class Terms(Offered):
         store.connect(path).close()
         old = sqlite3.connect(path)
         old.execute("ALTER TABLE jobs DROP COLUMN offer_terms")
+        old.execute("PRAGMA user_version = 0")
         old.commit()
         old.close()
         conn = store.connect(path)

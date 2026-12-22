@@ -41,6 +41,8 @@ MAX_ITEMS = 100
 MAX_TEXT = 120
 # How many held-back jobs a preview names. It counts them all.
 PREVIEW_NAMED = 40
+# How many a run's field report names, the newest first. It counts them all.
+REPORT_NAMED = 3
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 # A title that says the role is for a while or part of the week. "Contract" before a word that makes it someone who
@@ -162,6 +164,24 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
 def holds(job: dict[str, Any]) -> bool:
     """Whether a job's dealbreakers keep it from a run: it has one, and you haven't picked it."""
     return bool(job.get("dealbreakers")) and not job.get("priority")
+
+
+def held_said(jobs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What a run's field report says it left alone for your dealbreakers (#606), newest first, as `line`, with the
+    `jobs` it names, each `id` and `name` in the order they come, for the page to link. None when it's none. Each job
+    has its hits, from check(), under "dealbreakers"."""
+    if not jobs:
+        return None
+    named = sorted(jobs, key=lambda job: -job["id"])[:REPORT_NAMED]
+    each = []
+    for job in named:
+        why = "; ".join(hit.get("short") or hit["label"] for hit in job["dealbreakers"])
+        each.append(f"{job['company']} ({why[:1].lower()}{why[1:]})")
+    if len(jobs) > len(named):
+        each.append(f"{len(jobs) - len(named)} more")
+    listed = each[0] if len(each) == 1 else f"{', '.join(each[:-1])} and {each[-1]}"
+    return {"line": f"Held back {len(jobs)} by your dealbreakers: {listed}.",
+            "jobs": [{"id": job["id"], "name": job["company"]} for job in named]}
 
 
 # ---------- search.toml ----------
