@@ -3,6 +3,52 @@
 // line. Drafts may only claim what's here. Where a result was measured is saved as a wording rule in run-notes.md, so
 // drafts keep it.
 
+// As many blocked lines as are added at once: a draft with more needs rewriting more than a fact for each.
+const BLOCKED_LINES_ADDED = 10;
+let factClashIds = 0;
+
+// Puts the blocked lines waiting in profileFactsToAdd into the form, and returns the note that says what was added and
+// where, and what wasn't. `focusOn` is called with each line's item, the first of which gets focus.
+function addBlockedLines(form, focusOn) {
+  const lines = profileFactsToAdd.slice(0, BLOCKED_LINES_ADDED);
+  const left = profileFactsToAdd.slice(BLOCKED_LINES_ADDED);
+  const into = [];
+  let already = 0;
+  for (const line of lines) {
+    const has = form.sections.flatMap((s) => s.items).find((item) => item.text === line.text);
+    if (has) {
+      already += 1;
+      focusOn(has);
+      continue;
+    }
+    let section = form.sections.find((s) => s.title === line.section) || form.sections[0];
+    if (!section) {
+      section = { line: null, title: "Achievements", items: [], under: {} };
+      form.sections.push(section);
+    }
+    const item = { line: null, text: line.text, clash: line.facts };
+    const beside = section.items.findIndex((other) => line.facts.includes(other.text));
+    section.items.splice(beside < 0 ? section.items.length : beside + 1, 0, item);
+    into.push(section.title || "a new section");
+    focusOn(item);
+  }
+  const added = into.length;
+  const said = [];
+  if (added) {
+    said.push(`${added === 1 ? "The line from the blocked draft is" : `${added} lines from the blocked draft are`} added, under ${listed([...new Set(into)])}. `
+      + `Change ${added === 1 ? "it" : "each"} to say only what's true. Nothing is saved until you press Save; then Check again on the job.`);
+  }
+  if (already) {
+    said.push(`${already === 1 ? (added ? "1 more line is" : "The line from the blocked draft is") : `${already} lines are`} in your fact bank already: Check again on the job to read the draft against it.`);
+  }
+  const files = [...new Set(left.map((line) => line.file))].map((file) => {
+    const at = left.filter((line) => line.file === file).map((line) => line.line);
+    return `${file}, ${at.length === 1 ? "line" : "lines"} ${listed(at)}`;
+  });
+  if (files.length) said.push(`Not added: ${files.join("; ")}.`);
+  return h("div", { class: "callout info", role: "status" }, said.join(" "));
+}
+
 profileStep("achievements", {
   render(ctx) {
     const data = ctx.data;
@@ -46,22 +92,13 @@ profileStep("achievements", {
 
     const list = h("div", { class: "stack" });
     let focus = null;
-    // A line from a blocked draft, sent here to be made a fact (#569): added at the end of the first section, with focus,
-    // for you to make true and save.
+    // Lines from a blocked draft, sent here to be made facts (#569, #585): each in the section it fits, beside a fact it
+    // disagrees with, with focus on the first, for you to make true and save. Nothing is saved from here.
     let added = null;
-    if (profileFactToAdd && !off) {
-      let section = form.sections[0];
-      if (!section) {
-        section = { line: null, title: "Achievements", items: [], under: {} };
-        form.sections.push(section);
-      }
-      focus = { line: null, text: profileFactToAdd };
-      section.items.push(focus);
-      added = h("div", { class: "callout info", role: "status" },
-        `The line from the blocked draft is added at the end of ${section.title || "the first section"}. Change it to say `
-        + "only what's true, then Save, and Check again on the job.");
-    }
-    profileFactToAdd = "";
+    if (profileFactsToAdd.length && !off) added = addBlockedLines(form, (item) => { focus = focus || item; });
+    profileFactsToAdd = [];
+    const held = (text) => form.sections.some((s) => s.items.some((i) => i.text === text)
+      || Object.values(s.under).some((below) => below.includes(text)));
     const draw = () => {
       fill(list, form.sections.map((section, si) => {
         const title = h("input", { type: "text", value: section.title, "aria-label": "Section title", class: "profile-employer-name", disabled: off });
@@ -86,7 +123,13 @@ profileStep("achievements", {
             input.addEventListener("input", () => { item.text = input.value; changed(); });
             if (focus === item) setTimeout(() => input.focus());
             const under = item.line !== null ? section.under[item.line] || [] : [];
-            return h("div", { class: "profile-fact" },
+            // A line from a blocked draft and the fact it disagrees with are both marked, and the new one says so (#585).
+            const rivals = (item.clash || []).filter(held);
+            const clash = rivals.length ? h("p", { class: "profile-fact-clash", id: `fact-clash-${++factClashIds}` },
+              `Your facts also say ${rivals.map((text) => `“${text}”`).join(" and ")}. Keep only the one that's true.`) : null;
+            if (clash) input.setAttribute("aria-describedby", clash.id);
+            const rival = form.sections.some((s) => s.items.some((other) => (other.clash || []).includes(item.text)));
+            return h("div", { class: clash || rival ? "profile-fact clash" : "profile-fact" },
               h("div", { class: "profile-add" }, input,
                 h("button", { class: "btn small danger", type: "button", disabled: off, title: "Remove this fact", "aria-label": `Remove ${item.text}`, onclick: () => {
                   section.items.splice(ii, 1);
@@ -94,6 +137,7 @@ profileStep("achievements", {
                   draw();
                   changed(true);
                 } }, "✕")),
+              clash,
               item.id ? h("small", { class: "profile-fact-id" }, "Drafts cite it as ", h("code", {}, `[#${item.id}]`)) : null,
               under.length ? h("ul", { class: "muted profile-under" }, under.map((text) => h("li", {}, text))) : null);
           }) : h("p", { class: "muted" }, "No facts here yet."));

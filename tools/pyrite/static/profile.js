@@ -24,8 +24,9 @@ function profileStep(id, def) {
 }
 
 let profileMemo = { step: "" };
-// A line to add as a fact when Achievements next opens, as a blocked draft's "Add it to your fact bank" asks (#569).
-let profileFactToAdd = "";
+// The lines to add as facts when Achievements next opens, as a blocked draft's "Add it to your fact bank" asks (#569):
+// each the job's blocked_lines entry, with the section it fits and the facts it disagrees with (#585).
+let profileFactsToAdd = [];
 
 // Sends a section's form to the server, which works out the files as a save would leave them. Returns send(edits),
 // which waits for typing to pause; `show(result, error)` gets each answer, and only the latest one counts.

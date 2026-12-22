@@ -368,6 +368,57 @@ class BlockedLines(Panel):
         self.assertEqual(self.panel(lambda page, dialogs: self.ways(page))[0],
                          "If it isn't true, Refresh cover letter rewrites it from your fact bank.")
 
+    def add_facts(self, page) -> dict:
+        """Presses Add it to your fact bank and reads what Achievements then shows."""
+        page.click("#drawer .not-sourced button")
+        page.wait_for_selector("#profile-view .profile-fact input")
+        page.wait_for_function("() => document.activeElement && document.activeElement.matches('.profile-fact input')")
+        return page.evaluate("""() => ({
+          sections: Object.fromEntries([...document.querySelectorAll("#profile-view section.profile-employer")].map((s) =>
+            [s.getAttribute("aria-label"), [...s.querySelectorAll(".profile-fact input")].map((i) => i.value)])),
+          focus: document.activeElement.value,
+          about: [...document.querySelectorAll("#profile-view .profile-fact-clash")].map((n) => n.innerText),
+          marked: [...document.querySelectorAll("#profile-view .profile-fact.clash input")].map((i) => i.value),
+          described: (document.getElementById(document.activeElement.getAttribute("aria-describedby")) || {}).innerText || "",
+          note: document.querySelector("#profile-view .callout.info[role=status]").innerText })""")
+
+    def test_every_blocked_line_goes_to_the_section_it_fits(self):
+        simulated = "- Simulated 999 drive faults in Python on the bench."
+        self.blocked(self.NUMBER, simulated)
+        before = self.facts.read_bytes()
+
+        def look(page, dialogs):
+            button = page.locator("#drawer .not-sourced button").inner_text()
+            return button, self.add_facts(page)
+        button, seen = self.panel(look)
+        self.assertEqual(button, "Add 2 lines to your fact bank")
+        teaching = seen["sections"]["Research and teaching"]
+        # Beside the fact it disagrees with, and both marked.
+        self.assertEqual(teaching[:2], ["Mentored 3 junior firmware engineers", self.NUMBER[2:]])
+        self.assertEqual(seen["marked"], teaching[:2])
+        self.assertEqual(seen["about"], ["Your facts also say “Mentored 3 junior firmware engineers”. Keep only the one that's true."])
+        self.assertEqual(seen["described"], seen["about"][0])
+        self.assertEqual(seen["sections"]["Robotics and firmware"][-1], simulated[2:])
+        self.assertEqual(seen["focus"], self.NUMBER[2:])
+        self.assertIn("2 lines from the blocked draft are added, under Research and teaching and Robotics and firmware.", seen["note"])
+        self.assertIn("Nothing is saved until you press Save", seen["note"])
+        self.assertEqual(self.facts.read_bytes(), before)
+
+    def test_a_line_already_in_the_fact_bank_isnt_added_again(self):
+        self.blocked(self.NUMBER)
+        self.facts.write_text(self.facts.read_text(encoding="utf-8").replace("- Mentored 3 junior firmware engineers", self.NUMBER), encoding="utf-8")
+        seen = self.panel(lambda page, dialogs: self.add_facts(page))
+        self.assertEqual(seen["sections"]["Research and teaching"].count(self.NUMBER[2:]), 1)
+        self.assertEqual(seen["focus"], self.NUMBER[2:])
+        self.assertIn("in your fact bank already", seen["note"])
+
+    def test_past_ten_lines_the_rest_are_named_as_left(self):
+        self.blocked(*(f"- Ran {500 + n} bench tests." for n in range(12)))
+        at = len(RESUME.rstrip("\n").split("\n")) + 11
+        seen = self.panel(lambda page, dialogs: self.add_facts(page))
+        self.assertEqual(sum(value.endswith("bench tests.") for facts in seen["sections"].values() for value in facts), 10)
+        self.assertIn(f"Not added: resume.md, lines {at} and {at + 1}.", seen["note"])
+
 
 if __name__ == "__main__":
     unittest.main()

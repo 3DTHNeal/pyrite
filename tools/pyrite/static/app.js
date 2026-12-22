@@ -3856,16 +3856,17 @@ function notSourcedBlock(job) {
   const lines = job.blocked_lines || [];
   const rewrite = job.hand_edited ? "" : { resume: "Refresh resume", letter: "Refresh cover letter" }[job.blocked_fix] || "";
   const add = h("button", { class: "btn small", type: "button", onclick: () => {
-    profileFactToAdd = lines.length ? lines[0].text : "";
+    profileFactsToAdd = lines;
     closeDrawer();
     showTab("profile/achievements", true);
-  } }, "Add it to your fact bank");
+  } }, lines.length > 1 ? `Add ${lines.length} lines to your fact bank` : "Add it to your fact bank");
   const example = "such as “3 PhD students and 2 MSc theses” rather than “5 researchers”";
   const ways = [
     rewrite ? `If it isn't true, ${rewrite} rewrites it from your fact bank.`
       : lines.some((line) => line.facts.length) ? "If the fact quoted above is right, change the line to match it."
         : job.hand_edited ? null : "If it isn't true, take it out of the draft.",
-    ["If it's true, add it to your fact bank as a fact line, then Check again. ", add],
+    [lines.length > 1 ? "If they're true, add them to your fact bank as fact lines, then Check again. "
+      : "If it's true, add it to your fact bank as a fact line, then Check again. ", add],
     !terms ? `Or write the line as your fact bank does, giving its parts as your facts give them, ${example}.`
       : !numbers ? "Or say it in words your fact bank uses."
         : `Or write the line as your fact bank does: a number by its parts, ${example}, and a term in words your fact bank uses.`,
