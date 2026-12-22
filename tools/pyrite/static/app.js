@@ -3993,6 +3993,14 @@ function flaggedLines(at) {
 // quoted under "Is this line true as written?" below (#532, #564).
 const BLOCKED_LINES_SHOWN = 4;
 
+// One line, with its words unless `below` says they're quoted further down. Being tailored's cards have it too (#661).
+const blockedLine = (line, below = false) => h("li", { class: "blocked-line" },
+  h("div", {}, h("span", { class: "muted" }, `${line.file}, line ${line.line}`), below ? ", quoted below" : [": ", h("q", {}, line.text)]),
+  line.reasons.length ? h("div", {}, "Blocked for: ", h("strong", {}, line.reasons.join(", ")), ".") : null,
+  line.notes.map((note) => h("div", {}, sentence(note))),
+  line.record ? h("div", {}, line.record) : null,
+  line.facts.map((text) => nearFact({ text })));
+
 function blockedList(job, list) {
   const box = job.blocked_box || { lines: [], other: [] };
   // A sent or older draft's verdict is a record, said as it was.
@@ -4002,13 +4010,7 @@ function blockedList(job, list) {
     + `${confirm === 1 ? "It's" : "They're"} blocked for a title or a role.`) : null;
   const below = new Set(Object.entries(job.confirmable || {}).flatMap(([kind, entries]) => entries.filter((entry) => !entry.later)
     .map((entry) => `${DRAFT_FILES[kind]}:${entry.line}`)));
-  const item = (line) => h("li", { class: "blocked-line" },
-    h("div", {}, h("span", { class: "muted" }, `${line.file}, line ${line.line}`),
-      below.has(`${line.file}:${line.line}`) ? ", quoted below" : [": ", h("q", {}, line.text)]),
-    line.reasons.length ? h("div", {}, "Blocked for: ", h("strong", {}, line.reasons.join(", ")), ".") : null,
-    line.notes.map((note) => h("div", {}, sentence(note))),
-    line.record ? h("div", {}, line.record) : null,
-    line.facts.map((text) => nearFact({ text })));
+  const item = (line) => blockedLine(line, below.has(`${line.file}:${line.line}`));
   const shown = box.lines.slice(0, BLOCKED_LINES_SHOWN);
   const rest = box.lines.slice(BLOCKED_LINES_SHOWN);
   return [pointer,

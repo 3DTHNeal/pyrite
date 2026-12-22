@@ -1272,6 +1272,7 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # What fixes a blocked draft now, which its main button names (#533), and which findings a line offered to confirm
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
+    job["rewrite_fix"] = drafts.rewrite_fix(job) if job["status"] == "needs_fix" else None
     job["confirm_covers"] = drafts.covered_by(job)
     # The verdict by line, each said once with every reason after it (#625), and which rewrites would lose your edit (#624).
     job["blocked_box"] = drafts.blocked_box(job)

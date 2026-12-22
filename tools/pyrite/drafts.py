@@ -259,6 +259,14 @@ def rewrites_your_edit(conn, job) -> list[str]:
     return [kind for kind, file in FILES.items() if (documents.get(file) or {}).get("errors") and (edited is None or file in edited)]
 
 
+def rewrite_fix(job) -> str:
+    """Which rewrite could clear a blocked draft, "resume" or "letter", for its buttons on every page (#624, #654): the
+    letter's when only the letter was blocked and there's one to rewrite, and otherwise the resume's."""
+    fix = blocked_fix(job)
+    letters = fix == "letter" or (fix == "confirm" and not refresh.resume_findings(job["check_result"]))
+    return "letter" if letters and job.get("can_refresh_letter") else "resume"
+
+
 def panel_fix(job) -> str | None:
     """The fix a blocked draft's panel names on its main button, from blocked_fix() and what the panel can do: "confirm"
     when every finding is one a line it offers to confirm would clear (#417), so the question is whether that line is
@@ -273,11 +281,9 @@ def panel_fix(job) -> str | None:
     if errors and offered and errors <= {error for entry in offered for error in entry["errors"]}:
         return "confirm"
     fix = blocked_fix(job)
-    if fix == "confirm":
-        # Blocked for titles and roles only, but for no line the panel offers, such as a bare title: a rewrite, then.
-        fix = "resume" if refresh.resume_findings(job["check_result"]) else "letter"
-    if fix == "letter" and not job.get("can_refresh_letter"):
-        fix = "resume"
+    if fix != "recheck":
+        # One blocked for titles and roles only, but for no line the panel offers, such as a bare title, is a rewrite's.
+        fix = rewrite_fix(job)
     if fix in ("resume", "letter") and job.get("hand_edited") and job.get("can_edit"):
         return "edit"
     if fix == "resume" and not job.get("can_refresh"):

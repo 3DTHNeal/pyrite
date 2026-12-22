@@ -7,9 +7,9 @@ import unittest
 from unittest import mock
 
 import support
-from support import CFG, RESUME
+from support import CFG, LETTER, RESUME
 
-from pyrite import drafts, server, store, tasks
+from pyrite import drafts, refresh, server, store, tasks
 from test_draft_marks import Browser
 
 assert support  # imported first, for the throwaway workspace
@@ -105,9 +105,131 @@ class HandEditedDraft(Pipeline):
             card.locator("button:text-is('Refresh resume')").click()
             return *said, list(dialogs)
         said, buttons, asked = self.page(look)
-        self.assertIn("Used 1 of the 6 tries the daily run gives it.", said)
+        self.assertIn("Tried 1 time of 6.", said)
         self.assertEqual(buttons, ["Refresh resume", "Edit the draft", "Check again", "Tailor this one first", "Pass"])
         self.assertNotIn("your edits", asked[0])
+
+
+class BlockedCards(Pipeline):
+    """A blocked draft's card quotes each line once, as the job's panel does, names the rewrite that fixes it, and has
+    the job's only buttons (#661, #654)."""
+    MADE_UP = "- Led IEC 62304 compliance for 14 devices and raised yield 70%, with Kubernetes."
+
+    def card(self, page, name="Pemberton Labs"):
+        self.at(page, "#pipeline/tailoring", ".tailoring-page")
+        card = page.locator(f".tailoring-fix:has-text('{name}')")
+        card.locator("button:text-is('Check again'):enabled").wait_for()
+        return card
+
+    def test_each_line_is_quoted_once_with_every_reason(self):
+        self.job("Pemberton Labs", RESUME.rstrip("\n") + f"\n{self.MADE_UP}\n")
+        said, items = self.page(lambda page, dialogs: (self.card(page).inner_text(), self.card(page).locator(".blocked-lines > li").all_inner_texts()))
+        self.assertEqual(said.count("Led IEC 62304 compliance"), 1, said)
+        self.assertEqual(len(items), 1)
+        self.assertIn("Blocked for: ", items[0])
+        for reason in ("70%", "Kubernetes"):
+            self.assertEqual(items[0].split("Blocked for: ")[1].count(reason), 1, items)
+        self.assertNotIn("What the assay found", said)
+
+    def test_a_long_list_shows_four_and_opens_and_stays_open(self):
+        self.job("Pemberton Labs", RESUME.rstrip("\n") + "".join(f"\n- Ran {n} services." for n in range(1201, 1207)) + "\n")
+
+        def look(page, dialogs):
+            card = self.card(page)
+            before = card.locator(".blocked-line").count()
+            card.locator("button:text-is('Show 2 more')").click()
+            page.evaluate("renderStage(true)")
+            return before, card.locator(".blocked-line").count(), card.locator("button:text-is('Show fewer')").count()
+        self.assertEqual(self.page(look), (4, 6, 1))
+
+    def test_a_job_in_line_has_one_set_of_buttons_and_says_its_tries_once(self):
+        for name in ("Pemberton Labs", "Second Labs"):
+            job = self.job(name, BLOCKED)
+            self.conn.execute("UPDATE jobs SET fit = 'strong', score = ? WHERE id = ?", (90 if name.startswith("P") else 70, job))
+        self.conn.commit()
+
+        def look(page, dialogs):
+            first, second = self.card(page), self.card(page, "Second Labs")
+            rows = page.locator(".tailoring-line .tailoring-item")
+            return (rows.count(), rows.locator("button.btn").count(), first.locator(".row button").all_inner_texts(),
+                    second.locator(".row button").all_inner_texts(), first.inner_text())
+        rows, row_buttons, first, second, said = self.page(look)
+        self.assertEqual((rows, row_buttons), (2, 0))
+        self.assertEqual(first, ["Refresh resume", "Edit the draft", "Check again", "Pass"])  # Already first in line.
+        self.assertEqual(second, ["Refresh resume", "Edit the draft", "Check again", "Tailor this one first", "Pass"])
+        self.assertIn("Tried 1 time of 6. The next run tries again.", said)
+        self.assertNotIn("in line", said)
+
+    def test_a_draft_blocked_only_for_its_letter_offers_the_letters_rewrite(self):
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                name = f"Letter Labs {edited}"
+                job = self.job(name, RESUME, LETTER + ("" if edited else "\nI coached 7000 interns.\n"))
+                if edited:
+                    self.assertFalse(drafts.save(self.conn, CFG, job, {"letter": LETTER + "\nI coached 7000 interns.\n"})["ok"])
+
+                def look(page, dialogs, name=name):
+                    card = self.card(page, name)
+                    buttons = card.locator(".row button").all_inner_texts()
+                    page.evaluate("""() => { window.asked = []; window.confirm = (said) => { asked.push(said); return true; };
+                        jobAction = async (id, body) => { asked.push(body.action); }; }""")
+                    card.locator("button:text-is('Refresh cover letter')").click()
+                    page.wait_for_function("() => asked.length === 2")
+                    return buttons, page.evaluate("asked")
+                buttons, (asked, sent) = self.page(look)
+                self.assertNotIn("Refresh resume", buttons)
+                self.assertIn("Have Claude rewrite this cover letter", asked)
+                self.assertEqual(sent, "refresh_letter")
+
+    def test_a_letter_being_rewritten_is_said_as_that(self):
+        job = self.job("Letter Labs", RESUME, LETTER + "\nI coached 7000 interns.\n")
+        store.log_event(self.conn, job, refresh.KINDS[refresh.LETTER_KIND].started, "")
+        self.conn.commit()
+
+        def look(page, dialogs):
+            self.at(page, "#pipeline/tailoring", ".tailoring-fix")
+            page.locator(".tailoring-fix button:text-is('Refreshing letter…')").wait_for()
+            return page.locator("#stage-page").inner_text()
+        said = self.page(look)
+        self.assertIn("Claude is rewriting this cover letter now.", said)
+        self.assertNotIn("Refreshing resume", said)
+
+    def test_a_line_to_confirm_beside_another_finding_is_still_pointed_to(self):
+        self.job("Pemberton Labs", RESUME.rstrip("\n") + "\n- Ran 1200 services.\n- Firmware lead on 3 robot launches.\n")
+
+        def look(page, dialogs):
+            card = self.card(page)
+            said = card.inner_text()
+            card.locator("button:text-is('See the line to confirm')").click()
+            page.wait_for_selector("#drawer .confirm-lines")
+            return said
+        said = self.page(look)
+        self.assertIn("1 line is blocked for a title or a role.", said)
+        self.assertNotIn("below", said)
+
+
+class WaitsForYourPick(Pipeline):
+    def section(self):
+        return self.page(lambda page, dialogs: (self.at(page, "#pipeline/tailoring", ".tailoring-page"),
+                         page.locator(".stage-section:has(> h3:text-is('Waits for your pick'))").inner_text())[1])
+
+    def test_a_stretch_says_only_claudes_reason(self):
+        for n in range(2):
+            self.add(source_id=f"s{n}", company=f"Kestrel {n}", status="shortlisted", fit="stretch", fit_reason=f"Gap number {n}.", score=80)
+        self.conn.commit()
+        said = self.section()
+        self.assertIn("The daily run leaves these until you pick them. Tailor these now writes the stretch fits too.", said)
+        self.assertEqual(said.count("Tailor these now"), 1)
+        self.assertNotIn("A stretch fit:", said)
+        self.assertIn("Gap number 1.", said)
+
+    def test_the_stretch_fits_are_said_only_when_there_are_some(self):
+        self.add(source_id="low", company="Fenwick", status="shortlisted", fit="good", score=CFG["run"]["tailor_min_score"] - 1)
+        self.conn.commit()
+        said = self.section()
+        self.assertIn("The daily run leaves these until you pick them.", said)
+        self.assertNotIn("stretch", said)
+        self.assertIn("under the bar", said)
 
 
 class TailoringStates(Pipeline):

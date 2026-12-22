@@ -1,4 +1,10 @@
+### Changed
+
+- **Being tailored** quotes each blocked line once, with every reason after it, as the job's panel does, and says each job's buttons and tries once.
+
 ### Fixed
+
+- **Being tailored** offers **Refresh cover letter** on a draft blocked only for its letter, as the job's panel does. It offered **Refresh resume**, which couldn't clear it.
 
 - **I applied** keeps exactly the draft you saw pass as what you sent. While Claude is rewriting the draft, a run is writing it or a check is building it, it says so and records nothing. Before, `sent/` could end up with a line nothing had checked, or a new resume beside the old documents.
 - **I applied** also stops when the draft changed after the page showed it to you, and names the file. `pyrite status <id> applied` says when the last pass doesn't cover what it kept.
