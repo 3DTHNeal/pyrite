@@ -179,6 +179,22 @@ class ConfirmedInTheDraft(Panel):
         self.assertEqual(self.detail()["confirmed_in_draft"], [])
 
 
+class NarrowPanel(Panel):
+    """The panel never scrolls sideways on a phone. Its tabs didn't wrap, so in a font wider than this computer's the last
+    one ran off the edge, as it did on CI's Linux runner, whose only font is DejaVu Sans. So this stretches the text."""
+
+    def test_the_tabs_stay_inside_in_a_wide_font(self):
+        def look(page, dialogs):
+            return page.evaluate("""() => { const drawer = document.getElementById("drawer"), edge = drawer.getBoundingClientRect().right;
+              const tabs = [...drawer.querySelectorAll("[role=tab]")];
+              for (const tab of tabs) tab.style.letterSpacing = ".12em";
+              return [tabs.filter((tab) => tab.getBoundingClientRect().right > edge).length,
+                drawer.scrollWidth - drawer.clientWidth]; }""")
+        for width in (390, 320):
+            with self.subTest(width=width):
+                self.assertEqual(self.panel(look, "Overview", width=width), [0, 0])
+
+
 class IApplied(Panel):
     def test_the_question_names_what_it_records_and_ok_still_records_it(self):
         self.confirm(HONEST)

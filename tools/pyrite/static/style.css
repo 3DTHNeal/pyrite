@@ -917,9 +917,10 @@ textarea { width: 100%; resize: vertical; }
 /* The job's panel: tabs under the buttons, and on a wide screen pinned beside the list instead of over it. */
 .drawer-panel { display: grid; gap: 16px; align-content: start; }
 .drawer-panel[hidden] { display: none; }
-.drawer-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: -4px; }
+.drawer-tabs { display: flex; flex-wrap: wrap; gap: 0 4px; border-bottom: 1px solid var(--line); margin-bottom: -4px; }
 .drawer-tabs [role=tab] { font: 600 13px/1.2 var(--sans); color: var(--ink-2); background: none; border: 0; border-bottom: 2px solid transparent;
   padding: 8px 10px 7px; cursor: pointer; margin-bottom: -1px; }
+@media (max-width: 640px) { .drawer-tabs [role=tab] { padding-left: 7px; padding-right: 7px; } }
 .drawer-tabs [role=tab][aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); }
 .drawer-tabs [role=tab]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .job-actions .more { position: relative; }
