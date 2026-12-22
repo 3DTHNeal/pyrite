@@ -214,7 +214,7 @@ profileStep("roles", {
     const drawRows = () => fill(rowsBox, form.keywords.map((row) => h("div", { style: grid("minmax(0, 1fr) 72px auto") },
       cell(row, 0, "Pattern", {}), cell(row, 1, "Points", points), drop(form.keywords, row, () => { drawRows(); drawSkills(); }, `Remove ${row[0] || "this row"}`))));
     const drawFlags = () => fill(flagsBox, form.flags.map((row) => h("div", { style: grid("minmax(0, 1fr) minmax(0, 1.5fr) 64px auto") },
-      cell(row, 0, "Label", {}), cell(row, 1, "Pattern", {}), cell(row, 2, "Points off", points),
+      cell(row, 0, "Label", {}), cell(row, 1, "Pattern", {}), cell(row, 2, "Points off", { ...points, min: "-100" }),
       drop(form.flags, row, drawFlags, `Remove ${row[0] || "this flag"}`))));
 
     // ---- Skills, in plain words ----
@@ -394,7 +394,7 @@ profileStep("roles", {
       h("section", { class: "panel stack", "aria-label": "Your prospects" },
         h("h3", { class: "profile-sub" }, "Your prospects with these changes"), prospects, leftOut, profileRescore()),
       h("details", { class: "profile-advanced" }, h("summary", {}, "Advanced: points for skills, and flags"),
-        h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card. Below the least a board check keeps, under Score limits, it isn't kept.`),
+        h("p", { class: "muted" }, `A posting scores 25 for its role type, up to 10 for seniority, 15 for local or 10 for remote, and the points for each skill pattern it mentions, up to 40 in all. Flags take points off and mark the card; 0 only marks it, and points below 0 add. Below the least a board check keeps, under Score limits, it isn't kept.`),
         h("b", {}, "Skill points"), rowsBox,
         h("div", {}, h("button", { class: "btn small", type: "button", disabled: off, onclick: () => { form.keywords.push(["", ""]); drawRows(); } }, "+ Add a skill")),
         h("b", {}, "Flags"), flagsBox,

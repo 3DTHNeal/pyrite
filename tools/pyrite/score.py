@@ -850,6 +850,11 @@ def flag_quotes(labels: list[str], title: str | None, description: str | None, c
     return quotes
 
 
+def flag_points(labels: list[str], cfg: dict[str, Any]) -> dict[str, float]:
+    """The points each of a job's flags takes off, by its label: 0 for a mark alone, below 0 for one that adds."""
+    return {entry[0]: entry[2] for entry in (cfg.get("scoring") or {}).get("flags") or [] if entry[0] in labels}
+
+
 def quoted_reasons(reasons: list[str], quotes: dict[str, str]) -> list[str]:
     """The Score's reasons with each flag's quote after its points, and nothing else changed."""
     said = {label.lower(): quote for label, quote in quotes.items()}
@@ -919,7 +924,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
         if re.search(phrases.expand(pattern), body, re.I):
             flags.append(label)
             score -= penalty
-            reasons.append(f"{label.lower()} -{penalty}")
+            reasons.append(f"{label.lower()} {f'-{penalty}' if penalty > 0 else f'+{-penalty}'}")
 
     score = max(0, min(100, score))
     if score < cfg["run"]["min_score"] and not added:
@@ -929,7 +934,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
 
 def reach(cfg: dict[str, Any]) -> tuple[int, int]:
     """The least and the most a posting with a title and place you asked for can score, before any flag takes points
-    off, as (a plain match, the best match).
+    off, as (a plain match, the best match). A flag with points below 0 adds them to the best.
 
     A plain match has no skill in it, no senior word unless every role type needs one, and the place worth fewest
     points among those you take. The best has a top-level title, your best place and every skill. `doctor` holds
@@ -943,8 +948,9 @@ def reach(cfg: dict[str, Any]) -> tuple[int, int]:
     tracks = [track for track in cfg.get("track") or [] if isinstance(track, dict)]
     needs_level = bool(tracks) and all(track.get("needs_level") for track in tracks)
     skills = sum(weight for _pattern, weight in scoring.get("keywords") or [] if weight > 0)
+    liked = sum(-entry[2] for entry in scoring.get("flags") or [] if entry[2] < 0)
     return (TITLE_POINTS + min(places) + (min(levels) if needs_level and levels else 0),
-            TITLE_POINTS + max(places) + max(levels, default=0) + min(KEYWORD_CAP, skills))
+            min(100, TITLE_POINTS + max(places) + max(levels, default=0) + min(KEYWORD_CAP, skills) + liked))
 
 
 def settings_key(cfg: dict[str, Any]) -> str:

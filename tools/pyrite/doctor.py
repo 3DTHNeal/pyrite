@@ -448,12 +448,18 @@ def _flag_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     if not old:
         return []
     lines = [[old[0], "@clearance", old[2]]]
+    named = " ".join(str(row[1]) for row in flags)
+    more = [row for row in _example_config()["scoring"]["flags"] if row[1] in ("@no-sponsorship", "@sponsors") and row[1] not in named]
+    lines += more
     return [{"what": f"{old[0]}, one of the flags under [scoring] in profile/search.toml, has the pattern an older Pyrite "
                      "came with. It misses \"U.S. persons\", green card holders, ITAR and export control.",
-             "fix": "To catch those too, put this in place of its line:\n"
+             "fix": "To catch those too, put this in place of its line"
+                    + (". The rest is new, and marks what a posting says of visa sponsorship at no cost in points" if more else "") + ":\n"
                     + "\n".join(f"{tomledit.dump(line, literal=True)}," for line in lines), "severity": "info",
              "title": f"Your {old[0]} flag misses “U.S. persons”, green card holders and export control.",
-             "detail": "In Roles you want, under Advanced, set its pattern to @clearance.", "step": "roles"}]
+             "detail": "In Roles you want, under Advanced, set its pattern to @clearance."
+                       + (" Flags with the patterns @no-sponsorship and @sponsors mark what a posting says of visa "
+                          "sponsorship." if more else ""), "step": "roles"}]
 
 
 def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:

@@ -101,15 +101,15 @@ def _plain_title(raw) -> str:
     return title
 
 
-def _points(raw, what: str) -> int:
+def _points(raw, what: str, least: int = 0) -> int:
     if isinstance(raw, bool) or not isinstance(raw, int | float | str):
         raise ValueError(f"{what} should be a whole number.")
     try:
         number = float(raw)
     except ValueError:
         raise ValueError(f"{what} should be a whole number.") from None
-    if not number.is_integer() or not 0 <= number <= MAX_POINTS:
-        raise ValueError(f"{what} should be a whole number from 0 to {MAX_POINTS}.")
+    if not number.is_integer() or not least <= number <= MAX_POINTS:
+        raise ValueError(f"{what} should be a whole number from {least} to {MAX_POINTS}.")
     return int(number)
 
 
@@ -537,7 +537,7 @@ def _rows(raws, what: str, labeled: bool, old: list[Any]) -> list[list[Any]]:
             raise ValueError(f"Pyrite keeps no phrases called {pattern}. It has {', '.join(f'@{name}' for name in phrases.FAMILIES)}.")
         if pattern not in known:
             pattern = _title_pattern(pattern, "A pattern", whole=False)
-        number = _points(points, f"The points for {label or pattern!r}")
+        number = _points(points, f"The points for {label or pattern!r}", -MAX_POINTS if labeled else 0)
         rows.append([label, pattern, number] if labeled else [pattern, number])
     return rows
 

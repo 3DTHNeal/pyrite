@@ -98,17 +98,28 @@ Changes apply the next time the dashboard refreshes, and need no `rescore`.
 
 ## Flags
 
-A flag marks something a posting says that could rule it out for you, on its card and under **Posting** in its panel, and takes points off its Score. Point at the mark, or open the job, for the sentence of the posting it's from, which **Why it ranks here** and **Settings › Dealbreakers** quote too. Nothing is dropped for a flag alone, unless its points take the posting under `min_score`. To rule its jobs out instead, tick it under [Dealbreakers](#dealbreakers).
+A flag marks something a posting says that could decide it for you, on its card and under **Posting** in its panel, and takes points off its Score if you give it any. At 0 points it's a mark alone, and points below 0, such as -10, add to the Score. Point at the mark, or open the job, for the sentence of the posting it's from, which **Why it ranks here** and **Settings › Dealbreakers** quote too. Nothing is dropped for a flag alone, unless its points take the posting under `min_score`. To rule its jobs out instead, tick it under [Dealbreakers](#dealbreakers).
 
 Flags are rows of a label, a pattern and points under `[scoring]` in `search.toml`, or under **Advanced** in Roles you want. Pyrite keeps the wordings employers use most, tested both ways, under a name you write in place of the pattern:
 
 | Name | What it finds | What it passes over |
 |---|---|---|
 | `@clearance` | A security clearance, U.S. citizenship, "U.S. persons", citizens or green card holders, ITAR, export-controlled work | "Security clearance not required", "customs clearance", "non-U.S. persons" |
+| `@no-sponsorship` | A posting that won't sponsor a work visa, or takes only people who don't need one: "unable to sponsor", "sponsorship is not available", "without employer sponsorship" | "No sponsorship is required", sponsoring events or teams |
+| `@sponsors` | A posting that says it does: "we sponsor H-1B visas", "visa sponsorship available" | "Do you require sponsorship?", and any refusal |
+
+The example has the first as **Clearance or citizenship**, at 8 points, and the other two as **No visa sponsorship** and **Says it sponsors**, at 0. A posting that says both, such as one that takes H-1B transfers but files no new ones, gets both marks. One that says nothing gets neither, which isn't a yes or a no.
 
 A name can sit in a pattern of your own, as in `'@clearance|polygraph'`. It reads what the posting says and nothing about you: Pyrite never answers a citizenship or work-authorization question for you.
 
-A `search.toml` from an older Pyrite keeps the flags it has, since the file is yours. When its clearance flag is still the one Pyrite came with, `pyrite doctor` shows the line to paste in its place. The change reaches the prospects you have at the next pan, or with `pyrite rescore`.
+A `search.toml` from an older Pyrite keeps the flags it has, since the file is yours. When its clearance flag is still the one Pyrite came with, `pyrite doctor` shows the line to paste in its place, and the two for sponsorship. To add those to any other, paste these under `flags`:
+
+```toml
+  ['No visa sponsorship', '@no-sponsorship', 0],
+  ['Says it sponsors', '@sponsors', 0],
+```
+
+The change reaches the prospects you have at the next pan, or with `pyrite rescore`.
 
 ## Dealbreakers
 
@@ -123,7 +134,7 @@ Open **Settings** on the dashboard, then **Dealbreakers**, to say what you'd rat
 | **Places** | Every place it lists is one of these, each matched as **Where you'll work** matches a place: "Springfield, IL" also takes "Springfield, Illinois", and isn't held back when the posting also lists "Remote - US" | `places` |
 | **Employers** | Its employer's name has one of these as whole words, in any case: "Spacely" takes "Spacely Sprockets, Inc." | `companies` |
 | **Words or phrases** | Its title or posting has one of these, whole and in any case, such as "on-call" or "commission only" | `words` |
-| **Flags** | It has one of the [flags](#flags) under `[scoring]`, which otherwise only cost it points. The reason quotes the posting | `flags` |
+| **Flags** | It has one of the [flags](#flags) under `[scoring]`, which otherwise only mark it or cost it points. The reason quotes the posting | `flags` |
 
 **What these hold back now** under the rules lists the prospects and drafts they'd hold back as you change them, before you save, with each rule's count beside it. Dealbreakers change no score and drop nothing, so **Roles you want** and **Where you'll work** still decide what's kept, and they apply the next time the dashboard refreshes, with no `rescore`. A draft that's ready to send, and anything you've sent, is past them. **Without a dealbreaker** and **Held back by a dealbreaker**, under Show on Prospects, filter by them, the **Being tailored** page lists the drafts they hold back under **Left to you**, and `pyrite queue` names the jobs they hold back.
 

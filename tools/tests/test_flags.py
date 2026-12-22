@@ -14,6 +14,8 @@ from pyrite import dealbreakers, doctor, phrases, score, server, store
 from pyrite.sections import roles
 
 CLEARANCE = "Clearance or citizenship"
+NO_VISA = "No visa sponsorship"
+VISA = "Says it sponsors"
 TITLE = "Principal Firmware Engineer"
 
 NEEDS_CLEARANCE = (
@@ -41,6 +43,7 @@ NEEDS_CLEARANCE = (
 )
 NEEDS_NO_CLEARANCE = (
     # Said not to be needed.
+    "Security clearance: not required", "Security clearance: None", "Security Clearance Required: No",
     "Security clearance not required.", "A security clearance is not required.", "No security clearance required.",
     "No security clearance is needed for this role.", "This role does not require a security clearance.",
     "Security clearance isn't required.", "Security clearance isn’t necessary.", "You can start without a security clearance.",
@@ -56,6 +59,78 @@ NEEDS_NO_CLEARANCE = (
     "US persons with disabilities are encouraged to apply.", "Open to U.S. and non-U.S. persons.",
     "We welcome citizens, permanent residents and visa holders.", "We don't discriminate by citizenship or immigration status.",
     "Be a good corporate citizen.", "Build tools for citizens or city staff.",
+)
+
+NO_SPONSOR = (
+    # The verb, refused.
+    "We are unable to sponsor visas.", "We will not sponsor work visas.", "The company does not sponsor H-1B visas.",
+    "We do not sponsor.", "We cannot sponsor applicants for this role.", "We can't sponsor visas at this time.",
+    "We don’t sponsor work authorization.", "We won't sponsor or take over sponsorship of an employment visa.",
+    "Unable to sponsor or take over sponsorship of an employment visa at this time.", "We are not able to sponsor visas.",
+    "We are not currently sponsoring visas.", "Will not be able to sponsor candidates for this position.",
+    "We are not in a position to sponsor visas.", "We no longer sponsor new H-1B petitions.",
+    # The noun, refused.
+    "We do not offer visa sponsorship.", "We are unable to provide visa sponsorship.", "The company will not provide immigration sponsorship.",
+    "We cannot offer employment visa sponsorship.", "We are not offering sponsorship for this role.",
+    "Visa sponsorship is not available for this position.", "Sponsorship is not available.", "Visa sponsorship will not be provided.",
+    "Sponsorship for this role is not offered.", "Sponsorship isn't available.", "Visa sponsorship not available",
+    "Visa sponsorship is unavailable for this role.", "Visa sponsorship: No", "Visa sponsorship available? No",
+    "No visa sponsorship.", "No sponsorship available.", "No H-1B sponsorship for this opening.", "No relocation or visa sponsorship is available.",
+    "There is no visa sponsorship for this position.", "This position is not eligible for visa sponsorship.",
+    # Said of the applicant.
+    "Must be authorized to work in the United States without sponsorship.", "Authorized to work without employer sponsorship.",
+    "Must be legally authorized to work in the U.S. without the need for visa sponsorship now or in the future.",
+    "Able to work without current or future sponsorship.", "Must work in the US without requiring sponsorship.",
+    "Candidates must not require sponsorship.", "Applicants must not now or in the future require visa sponsorship.",
+    "Open to candidates who do not require visa sponsorship.", "Applicants requiring visa sponsorship will not be considered.",
+    "At this time, we are unable to offer visa sponsorship or relocation.", "We do not provide sponsorship for employment visas.",
+    "H1B sponsorship is not provided.", "Must work without sponsorship from an employer.", "We regret that we cannot sponsor.",
+    "Sponsorship: not available.", "Neither visa sponsorship nor relocation is offered.",
+    "This position does not provide immigration-related sponsorship.", "We aren't able to successfully sponsor visas for every role.",
+    "Candidates needing sponsorship need not apply.", "We do not provide visa support.", "Visa sponsorship is not something we can offer.",
+    "We are not considering candidates who require sponsorship.", "We do not have the ability to sponsor visas.",
+)
+NO_SPONSOR_NOT = (
+    # Not needed isn't not offered.
+    "No sponsorship is required.", "No sponsorship required for citizens.", "No visa sponsorship is needed for this role.",
+    "Sponsorship is not required.", "This role does not require sponsorship.", "You don't need sponsorship for this contract.",
+    # Sponsoring something else.
+    "No sponsorship of events.", "We do not sponsor events.", "We don't sponsor local sports teams.", "We cannot sponsor conferences or meetups.",
+    "Event sponsorship is not available this year.", "We do not offer event sponsorship.", "No sponsorship deals to manage.",
+    "Nothing ships without executive sponsorship.", "Projects fail without sponsorship from leadership.",
+    "Our company does not sponsor political campaigns.", "We never sponsor clinical trials.",
+    "We do not accept sponsored posts.", "Work with the executive sponsor of each program.", "You will not be a sponsor.",
+    # It does sponsor.
+    "We sponsor visas.", "Visa sponsorship is available.", "We offer visa sponsorship.", "Visa sponsorship: Yes",
+    "We sponsor H-1B visas and transfers.", "Do you need sponsorship?", "Company-sponsored health plan.",
+    "Visa sponsorship is available, though relocation is not provided.",
+)
+SPONSORS = (
+    "We sponsor visas.", "We sponsor H-1B visas and transfers.", "We do sponsor visas!", "We can sponsor work visas for this role.",
+    "We will sponsor an H-1B for the right person.", "Acme sponsors H-1B visas.", "We also sponsor green cards.",
+    "We are happy to sponsor visas.", "We're able to sponsor work permits.", "Open to sponsoring visas.", "Willing to sponsor H1B.",
+    "The company will sponsor candidates who need a work visa.", "We sponsor.",
+    "We offer visa sponsorship.", "We are happy to provide visa sponsorship.", "We offer competitive pay, relocation and visa sponsorship.",
+    "The company provides immigration sponsorship.", "Visa sponsorship is available for this position.", "Visa sponsorship available",
+    "Sponsorship available.", "Sponsorship for work visas is available.", "Visa sponsorship may be available for this role.",
+    "Visa sponsorship is offered.", "This role is eligible for visa sponsorship.", "Visa sponsorship: Yes", "Visa sponsorship available? Yes",
+)
+SPONSORS_NOT = (
+    "We do not sponsor visas.", "We are unable to sponsor visas.", "We're not able to sponsor visas.", "We are not currently able to sponsor visas.",
+    "We cannot offer visa sponsorship.", "We can not provide visa sponsorship.", "We are not able to provide visa sponsorship.",
+    "We offer great pay but are unable to provide visa sponsorship.", "We no longer sponsor visas.", "Acme never sponsors visas.",
+    "The company no longer sponsors visas.", "We offer no visa sponsorship.",
+    "Visa sponsorship is not available.", "Sponsorship is unavailable.", "No visa sponsorship available.", "No sponsorship is available.",
+    "No sponsorship available", "No H-1B sponsorship is offered.", "No relocation or visa sponsorship is available.", "Visa sponsorship: No",
+    "Visa sponsorship available? No", "Visa sponsorship available: No", "This role is not eligible for visa sponsorship.",
+    "Must be authorized to work without visa sponsorship.", "Applicants must not require visa sponsorship.", "No sponsorship is required.",
+    "Do you require visa sponsorship?", "We will not consider candidates who need visa sponsorship.",
+    "We sponsor local events.", "We sponsor a robotics team.", "We sponsor conferences.", "Event sponsorship is available.",
+    "Company-sponsored health plan.", "We sponsor your professional license.", "You will sponsor new engineers.",
+    "Executive sponsorship is provided by the VP.", "We accept all major cards, including Visa.",
+    "Sponsorship available of our annual gala.", "Neither visa sponsorship nor relocation is offered.",
+    "Mentorship and sponsorship are provided for every new engineer.", "We provide sponsorship for conference travel.",
+    "Do you provide visa sponsorship?", "We won't sponsor visas.", "We don’t offer visa sponsorship.",
 )
 
 
@@ -86,6 +161,15 @@ class Families(unittest.TestCase):
 
     def test_clearance_or_citizenship(self):
         self.holds(CLEARANCE, NEEDS_CLEARANCE, NEEDS_NO_CLEARANCE)
+
+    def test_no_visa_sponsorship(self):
+        self.holds(NO_VISA, NO_SPONSOR, NO_SPONSOR_NOT)
+
+    def test_says_it_sponsors(self):
+        self.holds(VISA, SPONSORS, SPONSORS_NOT)
+
+    def test_a_posting_that_says_both_is_marked_with_both(self):
+        self.assertEqual(flagged("We sponsor H-1B transfers. We do not sponsor new visas."), [NO_VISA, VISA])
 
     def test_a_long_line_is_read_quickly(self):
         # A posting can be one line of many thousand words, and each flag reads the whole of it.
@@ -121,6 +205,39 @@ class Names(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "@clearence"):
             roles._rows([["Clearance", "@clearence", 8]], "Flags", True, [])
         self.assertEqual(roles._rows([["Clearance", "@clearance", "8"]], "Flags", True, []), [["Clearance", "@clearance", 8]])
+
+
+class Points(unittest.TestCase):
+    """The sponsorship marks ship at 0 points, so they say something and move nothing until you give them points."""
+
+    def scored(self, text, *rows):
+        return score.evaluate(TITLE, "Madison, WI", "", f"Firmware in C++. {text}", with_flags(*rows) if rows else CFG)
+
+    def test_they_ship_moving_no_score(self):
+        plain = self.scored("")
+        for text, label in (("We sponsor visas.", VISA), ("We do not sponsor visas.", NO_VISA)):
+            with self.subTest(text=text):
+                marked = self.scored(text)
+                self.assertEqual((marked.score, marked.flags), (plain.score, [label]))
+                self.assertIn(f"{label.lower()} +0", marked.reasons)
+
+    def test_points_below_zero_add(self):
+        plain, liked = self.scored(""), self.scored("We sponsor visas.", [VISA, "@sponsors", -12])
+        self.assertEqual(liked.score, plain.score + 12)
+        self.assertIn("says it sponsors +12", liked.reasons)
+
+    def test_what_it_can_add_counts_in_the_most_a_posting_can_score(self):
+        with_none, liked = with_flags(), with_flags([VISA, "@sponsors", -12], ["PhD", "phd", 10])
+        self.assertEqual(score.reach(liked)[0], score.reach(with_none)[0])
+        self.assertEqual(score.reach(liked)[1], min(100, score.reach(with_none)[1] + 12))
+
+    def test_roles_you_want_takes_them(self):
+        self.assertEqual(roles._rows([[VISA, "@sponsors", "-12"], ["Travel", "travel", 0]], "Flags", True, []), [[VISA, "@sponsors", -12], ["Travel", "travel", 0]])
+        for points in ("-101", "101", "a", 1.5):
+            with self.subTest(points=points), self.assertRaises(ValueError):
+                roles._rows([[VISA, "@sponsors", points]], "Flags", True, [])
+        with self.assertRaises(ValueError):  # A skill's points still only add.
+            roles._rows([["python", -5]], "Skill points", False, [])
 
 
 class Quote(unittest.TestCase):
@@ -181,6 +298,23 @@ class Shown(Base):
         shown = server.job_detail(self.conn, self.flagged_job(), CFG)
         self.assertIn(f"clearance or citizenship -8: “{self.SAID}”", shown["score_reasons"])
 
+    def test_a_mark_says_whether_it_costs_points(self):
+        # What a posting offers, or costs nothing, isn't coloured as a warning.
+        text = "We sponsor visas. Must be a U.S. person."
+        verdict = score.evaluate(TITLE, "Madison, WI", "", text, CFG)
+        job = self.add(title=TITLE, description=text, flags=json.dumps(verdict.flags))
+        self.conn.commit()
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["flag_points"], {CLEARANCE: 8, VISA: 0})
+
+    def test_no_visa_sponsorship_can_be_a_dealbreaker(self):
+        text = "We are unable to sponsor visas."
+        self.add(title=TITLE, description=text, flags=json.dumps([NO_VISA]))
+        self.conn.commit()
+        self.assertIn(NO_VISA, dealbreakers.flag_labels(CFG))
+        found = dealbreakers.preview(self.conn, CFG, {"flags": [NO_VISA]})
+        self.assertEqual(found["jobs"][0]["labels"], [f"Flagged: {NO_VISA}, “{text}”"])
+        self.assertEqual(dealbreakers.preview(self.conn, CFG, {"flags": []})["total"], 0)
+
     def test_the_dealbreakers_preview_has_it(self):
         self.flagged_job()
         found = dealbreakers.preview(self.conn, CFG, {"flags": [CLEARANCE]})
@@ -207,6 +341,15 @@ class Doctor(Base):
         pasted = [line.strip() for line in found[0]["fix"].splitlines() if line.strip().startswith("[")]
         rows = tomllib.loads("flags = [\n" + "\n".join(pasted) + "\n]")["flags"]
         self.assertIn([CLEARANCE, pattern(CLEARANCE), 8], rows)
+
+    def test_the_sponsorship_flags_are_offered_beside_it_unless_you_have_them(self):
+        old = [CLEARANCE, doctor.FORMER_CLEARANCE, 8]
+        fix = self.notes([old])[0]["fix"]
+        self.assertIn("['No visa sponsorship', '@no-sponsorship', 0],", fix)
+        self.assertIn("['Says it sponsors', '@sponsors', 0],", fix)
+        fix = self.notes([old, ["My visa flag", "@no-sponsorship", 20]])[0]["fix"]
+        self.assertNotIn("@no-sponsorship", fix)
+        self.assertIn("@sponsors", fix)
 
     def test_your_own_points_stay_in_the_line(self):
         found = self.notes([[CLEARANCE, doctor.FORMER_CLEARANCE, 25]])

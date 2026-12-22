@@ -53,7 +53,7 @@ Both get the location kind `elsewhere`, the flag **Outside your area** and no po
 | Seniority (`LEVEL_POINTS`) | 10 for a `level_top` word, 5 for `level_mid` |
 | Place (`PLACE_POINTS`) | 15 local, 10 remote, 3 unknown, 0 elsewhere |
 | Skills | each `keywords` pattern found in the title or description adds its weight once, up to `KEYWORD_CAP`, 40 |
-| Flags | each `flags` pattern found takes off its penalty and adds its label. A name such as `@clearance` stands for a family of wordings in [`phrases.py`](../tools/pyrite/phrases.py) |
+| Flags | each `flags` pattern found takes off its penalty, or adds it when it's below 0, and adds its label. A name such as `@clearance` stands for a family of wordings in [`phrases.py`](../tools/pyrite/phrases.py) |
 
 The total is held between 0 and 100, and under `min_score` a board's posting is dropped. The reasons are kept in words, such as `local +15` or `asks for what you listed +40: embedded, firmware, c++`, which the job panel's Overview shows under **Why it ranks here**, on its **Score** line. That one is the posting asking for keywords you listed, not skills on your record, which is Fit's business, so it doesn't say skills; a reason stored as `skills +40: ...` by an older version is shown in these words (`score.said_now()`). It names the posting's own words, not the pattern: `_matched_words()` widens a match to whole words, so a pattern `pid` written without word boundaries shows as "rapid" when it catches that, and the mistake is easy to spot. There, and only there, a keyword whose pattern finds nothing in what `facts.md` holds as true (outside **Do not use**, **Unsupported**, the contact details and **Confirmed lines**) is marked `(not in your fact bank)`, as in `manage a team (not in your fact bank)` (`stretch.marked_reasons()`): its points stay, since the Score is what you asked for, but it's plain which of them your record doesn't back.
 
@@ -64,7 +64,7 @@ The code doesn't explain the particular numbers, but it guards against a limit n
 | Check | Effect |
 |---|---|
 | Title, place, `min_score`, not an opening, scam's tells, firm deadline gone | Dropped |
-| `[scoring]` flags | Lower the score; can be made a dealbreaker |
+| `[scoring]` flags | Lower the score, or raise it with points below 0, or only mark at 0; can be made a dealbreaker |
 | Age, reposts, preferred city or industry, pay, rarity, outside your area, turned down before | Move the priority |
 | Possible ghost, not rechecked, may be a repost, asks the impossible | Marked only |
 | Dealbreakers | Held back from runs, never dropped |

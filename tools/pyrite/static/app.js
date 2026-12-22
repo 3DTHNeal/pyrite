@@ -1065,6 +1065,13 @@ const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted",
 // The posting's own sentence behind a flag, quoted, or nothing when it has none, as for Outside your area.
 const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”` : undefined);
 
+// A warning when it costs points, as every flag without points of its own does. One that adds is good news, and one at 0
+// says something and leaves what to make of it to you.
+const flagTone = (job, flag) => {
+  const points = (job.flag_points || {})[flag] ?? 1;
+  return points > 0 ? "warn" : points < 0 ? "good" : "info";
+};
+
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
@@ -1093,7 +1100,7 @@ function cardMeta(job) {
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
   if (job.location_kind === "remote") meta.push(h("span", {}, "Remote"));
-  (job.flags || []).forEach((flag) => meta.push(pill("warn", flag, flagQuote(job, flag))));
+  (job.flags || []).forEach((flag) => meta.push(pill(flagTone(job, flag), flag, flagQuote(job, flag))));
   return [...meta, ...(sent ? [] : freshnessPills(job, false))];
 }
 
@@ -2485,7 +2492,7 @@ function dealbreakersSection() {
         field("Employers", companies, "One per line, as whole words of the name: Spacely holds back Spacely Sprockets, Inc.", "companies"),
         field("Words or phrases", words, "One per line, each whole and in any case, in the title or the posting: on-call, or commission only.", "words"))),
     h("div", { class: "panel" }, h("h2", {}, "Flags"),
-      h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml cost a job points and leave the choice to you. Tick one to rule a job out instead."),
+      h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml mark a job, at a cost in points if you give them any, and leave the choice to you. Tick one to rule a job out instead."),
       flags.length ? h("div", { class: "option-fields" }, flags.map((flag) => h("label", { class: "check" }, flag.input, h("span", {}, flag.label))))
         : h("p", { class: "muted" }, "Your search has no flags under [scoring]."),
       counts.flags,

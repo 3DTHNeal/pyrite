@@ -292,6 +292,7 @@ def _enrich(row, cfg: dict[str, Any], today: str, include_description: bool = Fa
     job["miles"] = nearby.distance(job["location"], cfg.get("location") or {}) if job["location_kind"] != "remote" else None
     # The posting's own sentence behind each flag, which the page isn't sent the posting to find.
     job["flag_quotes"] = scoring.flag_quotes(job["flags"], row["title"], row["description"], cfg)
+    job["flag_points"] = scoring.flag_points(job["flags"], cfg)
     # Your [dealbreakers], for a job a run could still judge or write. Past that they hold nothing back.
     job["dealbreakers"] = (dealbreakers.check(job, cfg, row["description"])
                            if job["status"] in dealbreakers.STATUSES and not job["applied_at"] else [])
