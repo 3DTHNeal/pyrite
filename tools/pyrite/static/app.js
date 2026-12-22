@@ -3137,12 +3137,15 @@ async function dismissAlert(id) {
 }
 
 // A button that fails says so in the panel. Otherwise a refused or timed-out action looks like nothing happened.
+// Answers whether it went through.
 async function tryAct(id, body, what = "That didn't go through", saves = []) {
   try {
     await act(id, body, saves);
+    return true;
   } catch (err) {
     fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, err.message)));
     $("refresh-error").scrollIntoView({ block: "nearest" });
+    return false;
   }
 }
 
@@ -3188,9 +3191,16 @@ const fillButton = (job) => (job.can_fill
     onclick: () => tryAct(job.id, { action: "fill_sheet" }, "Couldn't write the fill sheet") }, job.fill_sheet ? "Remake fill sheet" : "Make fill sheet")
   : null);
 
+// Checks the draft again and says what it found, as confirming a line does, with focus on the verdict (#631).
+async function recheck(job) {
+  if (!(await tryAct(job.id, { action: "recheck" }, "Couldn't check this draft")) || openJobId !== job.id) return;
+  goToFix(job, "#drawer .verdict");
+  const said = verdictSaid(state.jobs.find((j) => j.id === job.id));
+  announce(`Checked again. ${job.status === "needs_fix" ? said.replace("The assay blocked this draft", "Still blocked") : said}`);
+}
+
 const recheckButton = (job) => (job.can_recheck
-  ? h("div", { class: "row" }, h("button", { class: "btn", type: "button",
-    onclick: () => tryAct(job.id, { action: "recheck" }, "Couldn't check this draft") }, "Check again"))
+  ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => recheck(job) }, "Check again"))
   : null);
 
 // The pass covers the files as they were. If they've changed since, say so before anything is sent.
@@ -3242,7 +3252,8 @@ function stuckBlock(job) {
 const BLOCKED_FIX = {
   confirm: { label: (job) => (blockedLines(job) > 1 ? "Review the blocked lines" : "Review the blocked line"),
     title: "A line was blocked for a title or a role. If it's true as written, confirm it; if not, change it.",
-    run: (job) => goToFix(job, "#drawer .confirm-lines button[data-line]") },
+    // The box, not its button: This line is honest lets a claim past the check, so the line is read first (#641).
+    run: (job) => goToFix(job, "#drawer .confirm-lines") },
   resume: { label: () => REWRITES.resume.label, title: "Have Claude rewrite the resume, with what to change from Documents if you typed it. "
     + "It asks first. The resume now is kept as resume.previous.md.", run: (job) => rewriteFromHere(job, "resume") },
   letter: { label: () => REWRITES.letter.label, title: "Have Claude rewrite the cover letter, with what to change from Documents if you typed it. "
@@ -3250,7 +3261,7 @@ const BLOCKED_FIX = {
   edit: { label: () => "Edit the draft", title: "Change the resume or letter yourself. Saving checks it again, and keeps the file from before.",
     run: (job) => openEditor(job, true) },
   recheck: { label: () => "Check again", title: "What blocked it isn't in the draft's text, so a rewrite can't fix it. Fix that, then check again.",
-    run: (job) => tryAct(job.id, { action: "recheck" }, "Couldn't check this draft") },
+    run: recheck },
 };
 
 const blockedLines = (job) => Object.values(job.confirmable || {}).flat().filter((entry) => !entry.refused && !entry.later).length;
@@ -3271,13 +3282,13 @@ async function openAtVerdict(id) {
   goToFix(null, "#drawer .verdict");
 }
 
-// Documents, where the fix is, scrolled to it with focus on its first control.
+// Documents, where the fix is, scrolled to it with focus on it.
 function goToFix(job, selector) {
   pickDrawerTab("documents", false);
   const target = document.querySelector(selector);
   if (!target) return;
-  target.scrollIntoView({ block: "center" });
-  target.focus();
+  target.scrollIntoView({ block: target.offsetHeight > $("drawer").clientHeight / 2 ? "start" : "center" });
+  target.focus({ preventScroll: true });
 }
 
 // A rewrite from the main button takes the line typed for it under Documents, if any, as that tab's buttons do.
@@ -4268,8 +4279,7 @@ function confirmLinesBlock(job) {
     : offered.length === 1 ? "Is this line true as written?" : "Are these lines true as written?";
   // The lines and their buttons first, then one sentence and three short points, and the rest under More (#532), so the
   // line in question is in view at 150% zoom.
-  const block = h("div", { class: "stack" }, doneBlock, h("div", { class: "callout confirm-lines" },
-    h("strong", {}, heading),
+  const block = h("div", { class: "stack" }, doneBlock, verdictBox("confirm-lines", heading,
     h("ul", { class: "confirm-list" }, entries.filter((entry) => !entry.later).map(item), later.length ? laterNote() : null),
     offered.length ? [
       h("p", { class: "confirm-lead" }, "The title and role checks are strict on purpose, so now and then they block a true line. Confirming one:"),

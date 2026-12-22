@@ -791,6 +791,79 @@ class ConfirmSaid(Panel):
         self.assertEqual(seen, [["group", "The assay blocked this draft"]])
 
 
+class CheckAgain(Panel):
+    """Check again says what it found, as confirming a line does, and leaves focus on the verdict (#631)."""
+    NUMBER = "- Ran 77 rigs."
+
+    def again(self, write: str | None = None, tab: str = "Documents", refuse: bool = False) -> dict:
+        """Writes the resume while the panel is open, if one is given, then presses Check again by keyboard."""
+        def look(page, dialogs):
+            page.evaluate("() => { window.heard = []; new MutationObserver(() => { const t = document.getElementById('said').textContent; "
+                          "if (t) window.heard.push(t); }).observe(document.getElementById('said'), { childList: true, characterData: true, subtree: true }); }")
+            if write is not None:
+                (self.folder / "resume.md").write_text(write, encoding="utf-8")
+            if refuse:
+                page.route("**/action", lambda route: route.fulfill(status=400, content_type="application/json", body='{"error": "Not now."}'))
+            page.locator("#drawer button:visible:text-is('Check again')").first.focus()
+            page.keyboard.press("Enter")
+            page.wait_for_function("(no) => no ? document.getElementById('refresh-error').textContent : window.heard.length", arg=refuse)
+            page.wait_for_timeout(200)
+            return page.evaluate("""() => { const el = document.activeElement; return { heard: window.heard, cls: el.className,
+              name: (document.getElementById(el.getAttribute("aria-labelledby")) || {}).textContent || "",
+              top: el.getBoundingClientRect().top, error: document.getElementById("refresh-error").textContent }; }""")
+        return self.panel(look, tab)
+
+    def blocked(self) -> None:
+        self.assertFalse(self.draft(RESUME.rstrip("\n") + f"\n{self.NUMBER}\n")["ok"])
+
+    def test_a_draft_that_passes_now_is_said_to(self):
+        self.blocked()
+        seen = self.again(RESUME)
+        self.assertEqual(seen["heard"], ["Checked again. The assay passed this draft."])
+        self.assertEqual(seen["name"], "The assay passed this draft")
+
+    def test_a_draft_still_blocked_says_for_what(self):
+        self.blocked()
+        seen = self.again()
+        self.assertEqual(len(seen["heard"]), 1, seen["heard"])
+        self.assertTrue(seen["heard"][0].startswith("Checked again. Still blocked: 1 problem in the resume. Resume has numbers"), seen["heard"])
+        self.assertEqual(seen["name"], "The assay blocked this draft")
+        self.assertGreaterEqual(seen["top"], 0)
+
+    def test_a_ready_draft_that_changed_is_said_from_overview_too(self):
+        self.assertTrue(self.draft(RESUME)["ok"])
+        (self.folder / "resume.md").write_text(RESUME.rstrip("\n") + f"\n{self.NUMBER}\n", encoding="utf-8")
+        seen = self.again(tab="Overview")
+        self.assertTrue(seen["heard"][0].startswith("Checked again. The assay blocked this draft: 1 problem in the resume."), seen["heard"])
+        self.assertEqual(seen["name"], "The assay blocked this draft")
+
+    def test_a_check_that_was_refused_says_why_and_nothing_else(self):
+        self.blocked()
+        seen = self.again(refuse=True)
+        self.assertEqual(seen["heard"], [])
+        self.assertIn("Not now.", seen["error"])
+
+
+class ReviewTheLine(Panel):
+    """Review the blocked line lands on the line, not on the button that lets it past the check (#641)."""
+
+    def test_focus_is_on_the_question_and_edit_is_the_next_tab(self):
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+        self.assertEqual(self.detail()["blocked_fix"], "confirm")
+
+        def look(page, dialogs):
+            page.focus("#drawer .job-actions .btn.primary")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => document.activeElement.matches('.confirm-lines')")
+            named = page.evaluate("() => [document.activeElement.getAttribute('role'), document.getElementById(document.activeElement.getAttribute('aria-labelledby')).textContent]")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(100)
+            asked = list(dialogs)
+            page.keyboard.press("Tab")
+            return named, asked, page.evaluate("() => document.activeElement.textContent")
+        self.assertEqual(self.panel(look, "Overview", accept=False), (["group", "Is this line true as written?"], [], "Edit the draft"))
+
+
 class LineQuotedOnce(Panel):
     """The line offered to confirm is quoted where it's confirmed, and the verdict above only points there (#564)."""
 

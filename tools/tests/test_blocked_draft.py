@@ -730,7 +730,7 @@ class InTheBrowser(Base):
             primary = page.locator("#drawer .job-actions .btn.primary")
             said = primary.inner_text()
             primary.click()
-            page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-lines button')")
+            page.wait_for_function("() => document.activeElement && document.activeElement.matches('.confirm-lines')")
             return said, page.locator("#job-panel-documents").is_visible()
         self.assertEqual(self.panel(look, "Overview"), ("Review the blocked line", True))
 
