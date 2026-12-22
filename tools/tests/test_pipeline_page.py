@@ -200,5 +200,74 @@ class TailoringStates(Pipeline):
         self.assertIn(int(jumped), (self.edited, self.stuck))
 
 
+class ReadyCounts(Pipeline):
+    """The header's counts of drafts under Ready to send add up to the rail's, without hovering (#546)."""
+
+    def setUp(self):
+        super().setUp()
+        self.drafts = [self.job(name, RESUME) for name in ("Brightwater Motion", "Quill Robotics", "Halcyon Instruments", "Kestrel Controls")]
+
+    def counts(self) -> tuple[list[str], int]:
+        def look(page, dialogs):
+            stats = page.locator("#kpis .stat").all_inner_texts()
+            return stats[:stats.index(next(stat for stat in stats if stat.endswith(" applied")))], page.locator("[data-stage=ready] .rail-count").inner_text()
+        stats, rail = self.page(look)
+        return stats, int(rail)
+
+    def test_every_draft_ready_shows_one_count(self):
+        self.assertEqual(self.counts(), (["4 ready to send"], 4))
+
+    def test_the_others_are_counted_beside_it_and_add_up(self):
+        again, down, rewriting, _ready = self.drafts
+        with open(store.ROOT / store.get_job(self.conn, again)["app_folder"] / "resume.md", "a", encoding="utf-8") as resume:
+            resume.write("\n")
+        self.conn.execute("UPDATE jobs SET posting_closed_at = ? WHERE id = ?", (store.now(), down))
+        self.conn.commit()
+        with mock.patch.object(server.refresh, "states", return_value={rewriting: {"state": "running", "which": "resume"}}):
+            stats, rail = self.counts()
+        self.assertEqual(stats, ["1 ready to send", "1 to check again", "1 being rewritten", "1 posting down"])
+        self.assertEqual(sum(int(stat.split()[0]) for stat in stats), rail)
+
+
+class NarrowToDo(Pipeline):
+    """On a phone's width, no item on To do is squeezed beside its button, alone or in a group (#543)."""
+
+    def test_the_words_keep_room_for_20_characters_at_360(self):
+        for name in ("Brightwater Motion", "Quill Robotics"):
+            job = self.job(name, RESUME)
+            with open(store.ROOT / store.get_job(self.conn, job)["app_folder"] / "resume.md", "a", encoding="utf-8") as resume:
+                resume.write("\n")
+
+        def look(page, dialogs):
+            page.set_viewport_size({"width": 360, "height": 800})
+            self.assertEqual(page.locator("#orders button:text-is('Check all 2 again')").count(), 1)
+            return page.evaluate("""() => {
+              const ruler = document.querySelector('#orders .what').appendChild(document.createElement('span'));
+              ruler.textContent = 'What the assay reads';
+              ruler.style.whiteSpace = 'nowrap';
+              const need = ruler.getBoundingClientRect().width;
+              ruler.remove();
+              return [...document.querySelectorAll('#orders .what, #orders .why')].filter((el) => el.offsetWidth)
+                .map((el) => [el.textContent, el.getBoundingClientRect().width, need]).filter(([, width, need]) => width < need);
+            }""")
+        self.assertEqual(self.page(look), [])
+
+
+class RewriteRows(Pipeline):
+    def test_the_rows_of_rewrite_or_prepare_are_as_far_apart_as_their_buttons(self):
+        job = self.job("Brightwater Motion", RESUME)
+
+        def look(page, dialogs):
+            self.drawer(page, job)
+            page.wait_for_selector("#drawer .rewrite-row")
+            return page.evaluate("""() => {
+              const row = document.querySelector('#drawer .rewrite-row'), box = (el) => el.getBoundingClientRect();
+              const buttons = [...row.querySelectorAll('button')].map(box);
+              return [box(row.nextElementSibling).top - box(row).bottom, buttons[1].left - buttons[0].right];
+            }""")
+        rows, buttons = self.page(look)
+        self.assertEqual((rows, buttons), (6, 6))
+
+
 if __name__ == "__main__":
     unittest.main()

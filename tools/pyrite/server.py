@@ -974,6 +974,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stats = {
         # Ready to send means it can go: a draft whose posting came down can't, though the funnel still has it there.
         "ready": len(sendable),
+        "ready_rewriting": sum(bool(j["refreshing"]) for j in sendable),
         "ready_recheck": sum(bool(j["changed_since_check"]) for j in sendable),
         "ready_closed": sum(j["status"] == "ready" and bool(j["posting_closed_at"]) for j in jobs),
         "awaiting": sum(j["status"] == "applied" for j in jobs),

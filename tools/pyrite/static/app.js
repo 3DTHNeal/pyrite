@@ -571,9 +571,11 @@ function renderKpis() {
   fill($("kpis"),
     // What To do lists under Send: a draft to check again isn't ready to send until it passes again (#525).
     stat(s.to_send, "ready to send", ["Passed the fact check as it is now, with the posting still up",
-      s.to_send_warned ? `${warnedWords(s.to_send_warned, s.to_send)} something worth a look in ${s.to_send_warned === 1 ? "its" : "their"} panel` : "",
-      s.ready_recheck ? `${s.ready_recheck} more to check again, as ${s.ready_recheck === 1 ? "its" : "their"} files or sources changed since` : "",
-      s.ready_closed ? `${s.ready_closed} more whose posting came down` : ""].filter(Boolean).join(". ") + ".", s.to_send > 0),
+      s.to_send_warned ? `${warnedWords(s.to_send_warned, s.to_send)} something worth a look in ${s.to_send_warned === 1 ? "its" : "their"} panel` : ""].filter(Boolean).join(". ") + ".", s.to_send > 0),
+    // The rest of what the rail counts under Ready to send, each only when there is one, so the two add up (#546).
+    s.ready_recheck ? stat(s.ready_recheck, "to check again", "Files or sources changed since the assay passed it") : null,
+    s.ready_rewriting ? stat(s.ready_rewriting, "being rewritten", "Its new verdict isn't in yet") : null,
+    s.ready_closed ? stat(s.ready_closed, s.ready_closed === 1 ? "posting down" : "postings down", "Passed the fact check, but the posting came down") : null,
     stat(s.applied, "applied", `${s.applied_week} in the last 7 days`),
     stat(s.awaiting, "awaiting reply", s.follow_ups ? `${s.follow_ups} follow-up${s.follow_ups > 1 ? "s" : ""} due` : "No follow-ups due", s.follow_ups > 0),
     // Replies only: a rejection is counted beside it, not inside it, so the rate isn't flattering.
