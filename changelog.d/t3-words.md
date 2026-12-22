@@ -7,6 +7,7 @@
 - A flag you made a dealbreaker is said once on a job's Overview: **Before you apply** and **Held back by your dealbreakers** are one box, the dealbreakers first. Settings › Dealbreakers no longer shows the flags' count under whichever flag came last (#665).
 - **Whitelist**, on Gaps to answer, Off limits and in `pyrite gaps`, is now **Stop asking**, since it approves nothing: drafts still can't claim it (#657).
 - Work search opens on **Log an activity** and your weeks: once the rule and the first day of your claim are saved, the rule is one line with **Change** (#663).
+- Blocked words, Coverage by role, AI usage review, Settings › Claude and Industries no longer say a thing twice, or in the words of the settings file (#666).
 
 ### Fixed
 

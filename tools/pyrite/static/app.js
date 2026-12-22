@@ -2197,8 +2197,7 @@ function usagePanel() {
     h("p", {}, usageWeekLine()),
     all && all.runs ? h("p", { class: "muted hint" }, `All time: ${usedSaid(all)}, est. $${all.cost_usd.toFixed(2)}${all.uncosted ? "+" : ""} `
       + "at API prices, which isn't a bill on a Claude plan.") : null,
-    h("div", { class: "part-actions" }, toUsage("Open the table on Sources", "btn small")),
-    h("p", { class: "muted hint" }, "Each Claude button says what its run sends and what it would spend before you press it."));
+    h("div", { class: "part-actions" }, toUsage("Open the table on Sources", "btn small")));
 }
 
 // Settings › Daily run: the most Claude calls a run makes under the limits above, worked out again as you type them,
@@ -5541,11 +5540,12 @@ function officialPart(industry, about) {
     return [heading, h("p", { class: "muted" }, "Add this industry's codes (NAICS) under Settings, in Cities and industries, to see official employment, pay and growth here. ",
       h("a", { href: "https://www.census.gov/naics/", target: "_blank", rel: "noopener" }, "Look up codes at census.gov"), ".")];
   }
+  if (!industry.official.length) return null;  // Not downloaded, which the top of the page says once.
   const partial = industry.official.filter((a) => a.jobs !== undefined && a.jobs !== null && ((a.withheld || []).length || (a.absent || []).length));
   return [
     heading,
     h("p", { class: "info-codes" }, "Counts ", industry.codes.map((c, i) => [i ? "; " : "", h("span", { class: "code" }, c.code), c.title ? ` ${c.title}` : ""])),
-    industry.official.length ? h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+    h("div", { class: "table-wrap" }, h("table", { class: "grid" },
       h("thead", {}, h("tr", {},
         h("th", {}, "Area"), h("th", {}, "Quarter"),
         h("th", { class: "num", title: "Private-sector jobs in the last month of the quarter" }, "Jobs"),
@@ -5554,7 +5554,7 @@ function officialPart(industry, about) {
         h("th", { class: "num", title: "Average weekly pay, and its change over a year. A first quarter includes annual bonuses." }, "Weekly pay"),
         h("th", { class: "num", title: "This industry's average pay as a share of the average for all private jobs in the same area" }, "Vs all jobs"),
         h("th", { class: "num", title: "Location quotient: above 1 means this industry is a bigger share of jobs here than across the country" }, "Concentration"))),
-      h("tbody", {}, industry.official.map(officialRow)))) : null,
+      h("tbody", {}, industry.official.map(officialRow)))),
     partial.map((a) => h("p", { class: "info-note" }, `${a.name}: ${[
       (a.withheld || []).length ? `${a.withheld.join(", ")} withheld to protect individual employers` : "",
       (a.absent || []).length ? `no ${a.absent.join(", ")} employers on record` : "",

@@ -16,7 +16,7 @@ from pathlib import Path
 import support
 from support import CFG, RESUME, WORKSPACE, Base
 
-from pyrite import confirmed, drafts, nearfact, pipeline, server, store
+from pyrite import confirmed, drafts, market, nearfact, pipeline, server, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -896,6 +896,53 @@ class LineQuotedOnce(Panel):
         self.assertNotIn(titled[2:], red)
         self.assertEqual(below.count(titled[2:]), 1)
         self.assertNotIn(HONEST[2:], red)
+
+
+class SaidOnce(Panel):
+    """Settings and Profile say a thing once, with no config-file words or backticks where a name on the page will do (#666)."""
+
+    def at(self, tab, wait):
+        def look(page, _dialogs):
+            page.evaluate("(tab) => { closeDrawer(); showTab(tab); }", tab)
+            page.wait_for_selector(wait)
+            page.wait_for_load_state("networkidle")
+            return page.inner_text("main")
+        return self.panel(look, "Overview")
+
+    def test_a_section_doesnt_repeat_its_heading(self):
+        self.assertNotIn("the ones blocked most often first", self.at("profile/blocked", ".profile-form"))
+        said = self.at("profile/coverage", ".profile-form")
+        self.assertIn("The share is weighted by how many postings ask.", said)
+        self.assertNotIn("What each kind of role's postings ask for", said)
+
+    def test_the_ai_usage_review_with_nothing_gathered(self):
+        folder = WORKSPACE / "profile" / "ai-usage"
+        kept = folder.with_name("ai-usage-kept")
+        folder.rename(kept)
+        self.addCleanup(kept.rename, folder)
+        said = self.at("profile/ai_usage", "section[aria-label='The review']")
+        self.assertEqual(said.count("Gather the evidence first."), 1)
+        for gone in ("No evidence has been gathered yet", "`", "hide a line but not edit", "undefined", "under [ai_usage]"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, said)
+        for label in ("Claude Code transcripts", "Git repositories", "Author emails", "Why you can't edit it"):
+            with self.subTest(label=label):
+                self.assertIn(label.lower(), said.lower())  # Some headings are drawn in capitals.
+
+    def test_settings(self):
+        said = self.at("settings/claude", "#settings-form h2")
+        self.assertEqual(said.count("Each Claude button says"), 1)
+        self.assertIn("Used when Look up how long a skill has existed is on, under Daily run.", said)
+        self.assertNotIn("[skills]", said)
+        self.assertNotIn("lists what's known", self.at("settings/run", "#pause-panel"))
+
+    def test_industries_with_no_official_numbers_says_so_once(self):
+        with mock.patch.object(market, "industry_titles", side_effect=market.Unavailable(market.NO_LIST)), \
+                mock.patch.object(market, "areas", side_effect=market.Unavailable(market.NO_LIST)):
+            said = self.at("industries", "#industries-view details")
+        self.assertEqual(said.count("The official numbers can't be downloaded right now. Reload tries again."), 1)
+        self.assertNotIn("Official numbers", said)
+        self.assertNotIn("Counts ", said)
 
 
 class SaidAsWork(unittest.TestCase):

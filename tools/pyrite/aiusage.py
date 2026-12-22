@@ -576,7 +576,7 @@ def state(cfg: dict[str, Any] | None = None, root: Path | None = None) -> dict[s
     path = folder / REVIEW
     evidence = evidence_problem(root)
     found: dict[str, Any] = {"status": "none", "why": "", "written": "", "dropped": 0, "over": 0, "lines": [],
-                             "evidence": {"problem": evidence, "path": f"{FOLDER}/{EVIDENCE}",
+                             "evidence": {"problem": evidence, "missing": not (folder / EVIDENCE).is_file(), "path": f"{FOLDER}/{EVIDENCE}",
                                           "gathered": (read_seal(root).get("evidence") or {}).get("gathered", ""),
                                           "sources": evidence_sources(root)},
                              "path": f"{FOLDER}/{REVIEW}"}
