@@ -8,9 +8,9 @@ from unittest import mock
 
 import support
 from support import CFG, RESUME
-from test_draft_marks import Browser
 
 from pyrite import drafts, server, store, tasks
+from test_draft_marks import Browser
 
 assert support  # imported first, for the throwaway workspace
 
