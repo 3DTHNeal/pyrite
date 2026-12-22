@@ -644,7 +644,13 @@ function railLabel(address) {
 }
 
 // What the Send first tag on To do means, as pipeline.send_order puts them.
-const SEND_FIRST = "The one to send first of the drafts that can go: a deadline within days leads, then strong fits before good and stretch, then priority.";
+const sendFirstMeans = () => `The one to send first of the drafts that can go: ${closeDeadline()} goes first, then strong fits before good and stretch, then priority.`;
+
+// How close a deadline has to be to go first in the order to send, as it's set now, and where to change it (#607).
+function closeDeadline() {
+  const days = state && state.run ? state.run.decide_days : null;
+  return `a deadline ${Number.isFinite(days) ? `within ${plural(days, "day")}` : "close by"} (Settings › Dashboard › Closing soon within)`;
+}
 
 // A group you fold or open stays that way in this browser. Storage can be switched off, so a failed read or write is
 // ignored and each group starts as it would.
@@ -777,7 +783,7 @@ function renderOrders() {
         grouped ? null : h("span", { class: kindClass(o.kind) }, o.kind),
         // A scam warning may name no job. Its sender and subject are the mail's own words, kept as text. The draft to
         // send first says so, as the field report names it.
-        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", SEND_FIRST), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
+        h("span", {}, h("span", { class: "what" }, o.text, o.first ? [" ", pill("good", "Send first", sendFirstMeans()), o.read_first ? h("span", { class: "read-first" }, ` ${o.read_first}`) : null] : null,
           o.worth_a_look ? [" ", worthLookPill(o.worth_a_look)] : null),
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
@@ -1064,10 +1070,11 @@ const urgentPills = (job) => [deadlinePill(job), dealbreakerPill(job), blockerPi
 // What each number measures, said once for the card, its title and the job panel (#554).
 const SCORE_MEANS = "Score: how well the posting matches what you asked for in search.toml, out of 100.";
 const FIT_MEANS = "Fit: Claude's read of your record against the posting.";
-const PRIORITY_MEANS = "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts. Drafts ready to send go by a close deadline, then fit, then priority.";
+const priorityMeans = () => "Priority: the Score plus or minus points for how new the posting is, your preferred cities and industries, and what Pyrite reads in it, such as pay and reposts. "
+  + `Of the drafts ready to send, ${closeDeadline()} goes first, then the best fit, then the highest priority.`;
 
 // A Priority's tooltip: what it is, its arithmetic, and what it decided in the order to send (#548).
-const priorityTitle = (job) => [PRIORITY_MEANS, [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
+const priorityTitle = (job) => [priorityMeans(), [`Score ${job.score}`, ...(job.freshness_reasons || [])].join(" · "), job.send_why || ""]
   .filter(Boolean).join("\n\n");
 
 // A posting you added yourself isn't a pick: only Tailor this one first makes one (#539). Said while it still waits for
@@ -3701,7 +3708,7 @@ function rankBlock(job) {
     reasons.length ? line(`Score ${job.score}`, reasons.join(" · ")) : null,
     points.length ? line(`Priority ${job.rank}`, [`Score ${job.score}`, ...points].join(" · ")) : null,
     job.send_why ? line("In line to send", job.send_why) : null,
-    h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${PRIORITY_MEANS}`));
+    h("p", { class: "muted" }, `${SCORE_MEANS} ${FIT_MEANS} ${priorityMeans()}`));
 }
 
 // What a stretch is missing and what you could honestly say about it, from the judging run (#579). The quoted lines are

@@ -4,6 +4,7 @@ letter can't clear it (#573), and confirming a line that gives a title names the
 saying it as the work offered first (#580). The draft to send first says so when it has warnings (#602). Nothing here changes a verdict or what can be sent."""
 import shutil
 import threading
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -11,7 +12,7 @@ from unittest import mock
 import support
 from support import CFG, CONFIDENTIAL, LETTER, RESUME, WORKSPACE, Base
 
-from pyrite import daily, pipeline, server, store
+from pyrite import daily, options, pipeline, server, signals, store
 
 assert support  # imported first, for the throwaway workspace
 
@@ -245,6 +246,45 @@ class WholeReason(Browser):
         self.assertEqual(focused, "Less")
         self.assertTrue(wide)
         self.assertFalse(drawer)  # The reason opens in place, not the job.
+
+
+class CloseDeadline(Browser):
+    """The order to send says how close a deadline has to be to go first, and where that's set (#607), as it's set now."""
+
+    def setUp(self):
+        super().setUp()
+        self.quill, self.halcyon = self.job("Quill Robotics", RESUME), self.job("Halcyon Instruments", RESUME)
+
+    def test_the_window_and_its_setting_are_named(self):
+        # The setting's own names, so a label that moves or changes fails here rather than sending you to nothing.
+        section, field = next((section["label"], field["label"]) for section in options.SECTIONS for panel in section["panels"]
+                              for field in panel["fields"] if field["id"] == "run.decide_days")
+        for days, within in ((5, "5 days"), (1, "1 day")):
+            with self.subTest(days=days), mock.patch.object(signals, "decide_days", return_value=days):
+                def look(page, dialogs):
+                    first = page.locator("#orders .pill:text-is('Send first')").get_attribute("title")
+                    self.drawer(page, self.quill, "Overview")
+                    return first, page.locator("#drawer .rank-why").inner_text()
+                said = f"a deadline within {within} (Settings › {section} › {field}) goes first, then"
+                for shown in self.page(look):
+                    self.assertIn(said, shown)
+
+    def test_help_and_the_setting_say_it_too(self):
+        text = (store.CODE_ROOT / "docs" / "dashboard.md").read_text(encoding="utf-8")
+        self.assertIn("a deadline within 5 days (**Settings › Dashboard › Closing soon within**, `decide_days`) goes first", text)
+        hint = next(field["hint"] for section in options.SECTIONS for panel in section["panels"] for field in panel["fields"]
+                    if field["id"] == "run.decide_days")
+        self.assertIn("a draft ready to send goes first", hint)
+
+    def test_a_dated_draft_outside_the_window_shows_its_date(self):
+        # It doesn't lead, and its line says the date, so you can tell the order has seen it.
+        on = date.today() + timedelta(days=11)
+        self.conn.execute("UPDATE jobs SET description = ? WHERE id = ?",
+                          (f"Applications accepted until {on:%B} {on.day}, {on.year}.", self.halcyon))
+        self.conn.commit()
+        sends = [o for o in server.build_state(self.conn, CFG)["orders"] if o["kind"] == "Send"]
+        self.assertEqual([o["job_id"] for o in sends], [self.quill, self.halcyon])
+        self.assertTrue(sends[1]["detail"].startswith(f"Apply by {on:%b} {on.day}, in 11 days. After Quill Robotics"), sends[1]["detail"])
 
 
 class LetterOnABlockedResume(Browser):
