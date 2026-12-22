@@ -3,9 +3,11 @@ flagged by, and what looks like it and must not be. A flag quotes the sentence i
 posting's words and not from a label (#599, #598)."""
 import copy
 import json
+import re
 import time
 import tomllib
 import unittest
+import unittest.mock as mock
 
 from support import CFG, WORKSPACE_TODOS, Base  # Also points Pyrite at a throwaway workspace before it loads.
 
@@ -268,6 +270,70 @@ class Names(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "@clearence"):
             roles._rows([["Clearance", "@clearence", 8]], "Flags", True, [])
         self.assertEqual(roles._rows([["Clearance", "@clearance", "8"]], "Flags", True, []), [["Clearance", "@clearance", 8]])
+
+
+class Reading(Base):
+    """What the flags find in a posting is read once and kept, and a family reads only around the words it could be in
+    (#617): every load of the dashboard asks about every posting."""
+
+    FILL = "We build robots for the warehouse floor and test them every day in the lab with care.\n"
+
+    def many(self, count=12):
+        for number in range(count):
+            self.add(source_id=str(number), title=TITLE, description=f"{self.FILL * 5}Posting {number}. Must be a U.S. citizen. We cannot sponsor visas.",
+                     flags=json.dumps([CLEARANCE, NO_VISA]))
+        self.conn.commit()
+
+    def searches(self, call):
+        with mock.patch.object(phrases, "search", side_effect=phrases.search) as search:
+            call()
+        return search.call_count
+
+    def test_a_posting_is_read_once_however_often_the_page_loads(self):
+        self.many()
+        score._flags_read.clear()
+        self.assertEqual(self.searches(lambda: server.build_state(self.conn, CFG)), 12 * len(CFG["scoring"]["flags"]))
+        self.assertEqual(self.searches(lambda: server.build_state(self.conn, CFG)), 0)
+
+    def test_a_changed_posting_or_pattern_is_read_again(self):
+        self.assertEqual(score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. citizen.", CFG), {CLEARANCE: "Must be a U.S. citizen."})
+        self.assertEqual(score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. person.", CFG), {CLEARANCE: "Must be a U.S. person."})
+        self.assertEqual(score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. person.", with_flags([CLEARANCE, "python", 8])), {})
+        # Where the title ends and the posting starts is part of what was read.
+        self.assertEqual(score.flag_quotes(["X"], "a", "b c", with_flags(["X", "^b c", 1])), {})
+
+    def test_what_is_kept_cant_be_changed_by_who_asked(self):
+        first = score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. citizen.", CFG)
+        first.clear()
+        self.assertEqual(score.flag_quotes([CLEARANCE], TITLE, "Must be a U.S. citizen.", CFG), {CLEARANCE: "Must be a U.S. citizen."})
+
+    def test_what_is_kept_has_an_end(self):
+        score._flags_read.clear()
+        with mock.patch.object(score, "FLAGS_KEPT", 3):
+            for number in range(10):
+                score.flag_quotes([CLEARANCE], TITLE, f"Posting {number}", CFG)
+            self.assertLessEqual(len(score._flags_read), 3)
+
+    def test_reading_near_the_words_finds_what_reading_it_all_does(self):
+        tables = {"clearance": NEEDS_CLEARANCE + NEEDS_NO_CLEARANCE, "no-sponsorship": NO_SPONSOR + NO_SPONSOR_NOT, "sponsors": SPONSORS + SPONSORS_NOT}
+        for name, texts in tables.items():
+            whole = re.compile(phrases.expand(f"@{name}"), re.I)
+            for text in texts:
+                for around in (text, f"{self.FILL * 9}{text}\n{self.FILL * 9}", "word " * 300 + text + " word" * 300, f"{self.FILL * 9}{text}"):
+                    found, near = whole.search(around), phrases._first(f"@{name}", around, 0)
+                    with self.subTest(name=name, text=text, long=len(around)):
+                        self.assertEqual(near and near.span(), found and found.span())
+
+    def test_a_letter_that_grows_in_small_letters_moves_nothing(self):
+        text = "\u0130" * 900 + " Must be a U.S. citizen."
+        self.assertEqual(phrases.search("@clearance", text).group(0), "Must be a U.S. citizen")
+
+    def test_a_posting_that_says_none_of_it_costs_next_to_nothing(self):
+        text = self.FILL * 120
+        for name in phrases.FAMILIES:
+            with self.subTest(name=name), mock.patch.object(phrases, "_compiled") as compiled:
+                self.assertIsNone(phrases._first(f"@{name}", text, 0))
+                compiled.return_value.search.assert_not_called()
 
 
 class Points(unittest.TestCase):

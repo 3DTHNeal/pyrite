@@ -163,6 +163,14 @@ def _taken_back(text: str, start: int, end: int) -> int | None:
     return None
 
 
+# What each family has somewhere in every wording of it, in small letters, so a posting with none of these is passed over
+# unread, and one with some is read only around them (#617). A new wording without one of these needs its own here.
+_HOLDS = {"clearance": ("clearance", "ts/sci", "top secret", "citizen", "s person", "s. person", "a person", "a. person", "green card",
+                        "green-card", "itar", "traffic in arms", "export"),
+          "no-sponsorship": ("sponsor", "visa support"), "sponsors": ("sponsor",)}
+# How far around one of those words a wording can reach, and how near that stretch's end a match may have been cut short.
+_REACH, _EDGE = 500, 150
+
 _NAMED = re.compile(rf"(?<![\w\\])@({'|'.join(FAMILIES)})(?![\w-])")
 _NAME_ALONE = re.compile(r"@[\w-]+")
 
@@ -178,6 +186,31 @@ def _compiled(pattern: str) -> re.Pattern[str]:
     return re.compile(expand(pattern), re.I)
 
 
+def _first(pattern: str, text: str, start: int) -> re.Match[str] | None:
+    """The first match from `start` on. A family named alone is read only around the words it can't do without."""
+    regex = _compiled(pattern)
+    small = text.lower() if pattern[:1] == "@" and pattern[1:] in FAMILIES and len(text) > _REACH else ""
+    if len(small) != len(text):  # A short text, a pattern of your own, or a letter whose small form is longer, as İ's is.
+        return regex.search(text, start)
+    found = []
+    for word in _HOLDS[pattern[1:]]:
+        at = small.find(word, start)
+        while at >= 0:
+            found.append(at)
+            at = small.find(word, at + 1)
+    begin = end = start
+    for at in sorted(found):
+        if at + _REACH // 2 < end:
+            continue  # Read already, with room after it.
+        begin, end = max(start, at - _REACH), at + _REACH
+        match = regex.search(text, begin, end)
+        if match and match.end() > end - _EDGE:
+            match = regex.search(text, begin)
+        if match:
+            return match
+    return None
+
+
 @lru_cache(maxsize=256)
 def _without_offers(pattern: str) -> str:
     """A flag's pattern with @sponsors taken out, so what else it looks for is found whatever becomes of an offer."""
@@ -189,13 +222,13 @@ def search(pattern: str, text: str) -> re.Match[str] | None:
     judged once: an offer of sponsorship counts only where its sentence doesn't take it back."""
     other = _without_offers(pattern)
     if other == pattern:
-        return _compiled(pattern).search(text)
-    found, offer = _compiled(other).search(text), _compiled(pattern).search(text)
+        return _first(pattern, text, 0)
+    found, offer = _first(other, text, 0) if other != "(?!)" else None, _first(pattern, text, 0)
     while offer:
         on = _taken_back(text, offer.start(), offer.end())
         if on is None:
             break
-        offer = _compiled(pattern).search(text, max(on, offer.end()))
+        offer = _first(pattern, text, max(on, offer.end()))
     return min(filter(None, (found, offer)), key=lambda match: match.start(), default=None)
 
 

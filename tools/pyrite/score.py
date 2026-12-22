@@ -830,22 +830,44 @@ def _sentence(found: re.Match[str]) -> str:
     return (lead + said[:QUOTE_LIMIT] + tail).strip()
 
 
+# How many postings' flags are kept once read, by the posting's words and the flags' patterns: a load of the dashboard asks
+# about every posting, and a changed one, or a changed pattern, isn't the one kept.
+FLAGS_KEPT = 10_000
+_flags_read: dict[tuple[tuple[tuple[str, str], ...], bytes], dict[str, str | None]] = {}
+
+
+def _flags_in(title: str | None, description: str | None, cfg: dict[str, Any]) -> dict[str, str | None]:
+    """Each flag a posting has as your settings stand now, by label, with the sentence it's from. None is a pattern that
+    won't compile, which says nothing either way: doctor names it."""
+    rows = tuple((str(entry[0]), str(entry[1])) for entry in (cfg.get("scoring") or {}).get("flags") or [] if len(entry) > 1)
+    body = f"{title or ''}\n{description or ''}"
+    key = (rows, hashlib.blake2b(body.encode("utf-8", "surrogatepass"), digest_size=16).digest())
+    kept = _flags_read.get(key)
+    if kept is not None:
+        return kept
+    read: dict[str, str | None] = {}
+    for label, pattern in rows:
+        if read.get(label) is not None:
+            continue
+        try:
+            found = phrases.search(pattern, body)
+        except re.error:
+            read[label] = None
+            continue
+        if found:
+            read[label] = _sentence(found) if found.group(0).strip() else ""
+    if len(_flags_read) >= FLAGS_KEPT:
+        _flags_read.clear()
+    _flags_read[key] = read
+    return read
+
+
 def flag_quotes(labels: list[str], title: str | None, description: str | None, cfg: dict[str, Any]) -> dict[str, str]:
     """The sentence each of a job's flags is from, by its label, read from the posting as it is now. A flag the settings
     no longer have, or no longer find there, has none."""
     if not labels:
         return {}
-    body, quotes = f"{title or ''}\n{description or ''}", {}
-    for entry in (cfg.get("scoring") or {}).get("flags") or []:
-        if entry[0] not in labels or entry[0] in quotes:
-            continue
-        try:
-            found = phrases.search(entry[1], body)
-        except re.error:
-            continue  # doctor names a pattern that won't compile.
-        if found and found.group(0).strip():
-            quotes[entry[0]] = _sentence(found)
-    return quotes
+    return {label: quote for label, quote in _flags_in(title, description, cfg).items() if quote and label in labels}
 
 
 def flag_points(labels: list[str], cfg: dict[str, Any]) -> dict[str, float]:
