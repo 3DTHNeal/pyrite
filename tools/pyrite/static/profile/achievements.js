@@ -41,7 +41,7 @@ function addBlockedLines(form) {
       + `Change ${added === 1 ? "it" : "each"} to say only what's true. Nothing is saved until you press Save.`);
   }
   if (already) {
-    said.push(`${already === 1 ? (added ? "1 more line is" : "The line from the blocked draft is") : `${already} lines are`} in your fact bank already: Check again on the job to read the draft against it.`);
+    said.push(`${already === 1 ? (added ? "1 more line is" : "The line from the blocked draft is") : `${already} lines are`} in your fact bank already. Go back to the job to check the draft against it.`);
   }
   const places = (left) => [...new Set(left.map((line) => line.file))].map((file) => {
     const at = left.filter((line) => line.file === file).map((line) => line.line);
@@ -121,7 +121,8 @@ profileStep("achievements", {
       return everyItem().map((item) => ({ item, rivals: (item.clash || []).filter((text) => held.has(text) && text !== item.text.trim()) }))
         .filter(({ rivals }) => rivals.length);
     };
-    const quoted = (texts) => texts.map((text) => `“${text}”`).join(" and ");
+    // Each without its own full stop, since the sentence it's quoted in has one.
+    const quoted = (texts) => texts.map((text) => `“${text.replace(/[.\s]+$/, "")}”`).join(" and ");
     // Both are marked, and the new one says so (#585).
     const markClashes = () => {
       const found = clashing();
@@ -139,7 +140,7 @@ profileStep("achievements", {
       const found = clashing();
       if (!found.length || window.confirm(`Your fact bank would say both ${found.map(({ item, rivals }) => quoted([...rivals, item.text.trim()])).join(", and both ")}. `
         + `Drafts could then use either. Save ${found.length > 1 ? "them all" : "both"}?`)) return true;
-      found[0].item.row.querySelector("input").focus();
+      found[0].item.box.focus();
       return false;
     };
     const draw = () => {
@@ -162,8 +163,8 @@ profileStep("achievements", {
                 changed(true);
               } }, "✕")),
           section.items.length ? section.items.map((item, ii) => {
-            const input = h("input", { type: "text", value: item.text, "aria-label": "Fact", disabled: off });
-            input.addEventListener("input", () => { item.text = input.value; changed(); });
+            const input = lineBox(item.text, { "aria-label": "Fact", disabled: off }, (text) => { item.text = text; changed(); });
+            item.box = input;
             if (focus === item) setTimeout(() => input.focus());
             const under = item.line !== null ? section.under[item.line] || [] : [];
             item.note = item.blocked ? h("p", { class: "profile-fact-clash", id: `fact-clash-${++factClashIds}`, hidden: true }) : null;

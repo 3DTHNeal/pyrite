@@ -9,8 +9,6 @@ let openJobId = null;
 // The address before a job's panel took it over, as #job-56, which closing the panel puts back.
 let hashBeforeJob = "";
 let refreshWatch = null;
-// Whatever had focus before the job panel opened, so closing it puts you back where you were.
-let drawerOpener = null;
 // The longest text each box takes, as server.py refuses longer: a note with an update, your notes and the next step.
 const LIMITS = { note: 2000, notes: 5000, nextStep: 300, bonus: 120, equity: 160 };
 // The demo starts no runs, so every button that would start one is disabled up front and says why, rather than
@@ -782,6 +780,16 @@ async function openOrder(o, sluiceIds) {
     }
     return;
   }
+  // One with no brief yet opens at the button that has Claude write it, which still asks first, or at the note that it's
+  // being written (#604).
+  if (opened && o.kind === "Upcoming") {
+    const start = $("drawer").querySelector("#prep-brief .prep-going, .prep-start:not(:disabled)");
+    if (start) {
+      start.scrollIntoView({ block: "center" });
+      start.focus({ preventScroll: true });
+    }
+    return;
+  }
   // One that asks for a note opens at Reaching out, where it's drafted and logged (#229).
   const reaching = opened && o.focus === "note" && $("drawer").querySelector("#reaching-out");
   if (reaching) {
@@ -878,12 +886,16 @@ function renderOrders() {
     const folded = folds[group.kind] ?? group.orders.length > (group.open_up_to || INBOX_OPEN_UP_TO);
     const id = `inbox-group-${index}`;
     const recheck = group.action === "recheck" && !state.demo ? group.orders.map((o) => o.job_id) : [];
+    const count = String(group.orders.length);
+    const what = folded ? groupNames(group.orders) : group.cause || `${count} of these`;
+    // Its name keeps the count apart from the words beside it, and says it once: "Send, 2: Drafts that passed…" (#591).
+    const named = `${group.kind}, ${what.startsWith(`${count} `) ? "" : `${count}: `}${sentence(what)}${folded && group.cause ? ` ${group.cause}` : ""}`;
     return h("li", { class: `order-group${folded ? " folded" : ""}`, "data-key": `group|${group.kind}` },
       h("div", { class: "group-head" },
-        h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind,
+        h("button", { class: "order group-toggle", type: "button", "aria-expanded": String(!folded), "aria-controls": id, "data-kind": group.kind, "aria-label": named,
           title: folded ? "Shows each of them" : "Folds them into this line", onclick: () => foldGroup(group.kind, !folded) },
-          h("span", { class: kindClass(group.kind) }, group.kind, " ", h("span", { class: "group-count" }, String(group.orders.length))),
-          h("span", {}, h("span", { class: "what" }, folded ? groupNames(group.orders) : group.cause || `${group.orders.length} of these`),
+          h("span", { class: kindClass(group.kind) }, group.kind, " ", h("span", { class: "group-count" }, count)),
+          h("span", {}, h("span", { class: "what" }, what),
             folded && group.cause ? h("span", { class: "why" }, group.cause) : null),
           h("span", { class: "group-chevron", "aria-hidden": "true" })),
         recheck.length ? checkButton(recheck, `Check all ${recheck.length} again`) : null),
@@ -949,6 +961,11 @@ function todoCounts() {
   return { now: state.orders.filter((o) => badge(o) === "now").length, setup: state.orders.filter((o) => badge(o) === "setup").length };
 }
 
+// A rail button named by its view, with what's counted beside it, if anything.
+function railNamed(button, counted) {
+  button.setAttribute("aria-label", [button.querySelector(".rail-label").textContent, counted].filter(Boolean).join(", "));
+}
+
 // The rail's counts, and each pipeline stage under Pipeline with how many jobs are at it now, each counted once. A
 // stage opens its own page.
 function renderRail() {
@@ -957,6 +974,8 @@ function renderRail() {
     el.textContent = value ? value.toLocaleString() : "";
     el.className = `rail-count${tone ? ` ${tone}` : ""}`;
     el.title = why || "";
+    // Named as "Prospects, 12", since the two run together in the button's own words.
+    railNamed(el.closest("button"), el.textContent);
   };
   const todo = todoCounts();
   const setupSaid = todo.setup ? `${plural(todo.setup, "setup item")} under Finish setup` : "";
@@ -965,7 +984,7 @@ function renderRail() {
   const setupMark = $("count-todo-setup");
   setupMark.hidden = !todo.setup;
   setupMark.title = todo.setup ? (todo.now ? `And ${setupSaid}` : `Nothing needs you now but ${setupSaid}`) : "";
-  fill(setupMark, todo.setup ? h("span", { class: "visually-hidden" }, `, and ${setupSaid}`) : null);
+  if (todo.setup) railNamed(setupMark.closest("button"), `${todo.now ? `${todo.now.toLocaleString()}, and ` : ""}${setupSaid}`);
   count("count-radar", state.stats.to_triage, "", `${state.stats.fresh} new, ${plural(state.stats.possible_ghosts, "possible ghost")}`);
   const closed = (state.closed || []).reduce((sum, c) => sum + c.count, 0);
   count("count-archive", closed, "", closedLine());
@@ -982,7 +1001,7 @@ function renderRail() {
   // The funnel's first stage is Prospects, which has its own place in the rail. The rest line up with the board's columns.
   const stages = state.funnel.filter((f) => f.stage !== "Prospects");
   fill($("rail-stages"), stages.map((f, index) => h("button", {
-    class: `rail-stage${f.count ? "" : " none"}`, type: "button", title: `${f.stage}: ${f.count}`, "data-stage": COLUMNS[index].slug,
+    class: `rail-stage${f.count ? "" : " none"}`, type: "button", title: `${f.stage}: ${f.count}`, "aria-label": `${f.stage}, ${f.count.toLocaleString()}`, "data-stage": COLUMNS[index].slug,
     "aria-current": stageOnShow() === COLUMNS[index].slug ? "page" : null,
     onclick: () => showTab(`pipeline/${COLUMNS[index].slug}`) },
   stageIcon(f.icon), h("span", { class: "rail-label" }, f.stage), h("span", { class: "rail-count" }, f.count.toLocaleString()))));
@@ -993,6 +1012,8 @@ const stageOnShow = () => ($("view-stage").hidden ? "" : stageAt);
 
 // The top bar's one line of status: what's running, else when the boards were last read and how many things are wrong.
 // The paragraphs it sums up, and the run buttons, open from it.
+let statusSaid = "";  // What it last said, without how long ago.
+
 function renderStatus(error = "") {
   const tasks = state ? state.tasks || {} : {};
   const busy = Object.keys(RUNS).find((kind) => tasks[kind] && tasks[kind].state === "running");
@@ -1011,8 +1032,14 @@ function renderStatus(error = "") {
   // A pause is set in Settings, so it's said here too, or a held search reads as a broken one.
   const paused = !error && !kept && state && state.paused;
   if (paused) text += paused.until ? ` · Daily runs paused until ${dayName(paused.until)}` : " · Daily runs paused";
-  // Written only when it changes: it's a live region, and the same words written again are read again (#576).
-  if ($("status-text").textContent !== text) $("status-text").textContent = text;
+  // Written only when it changes: it's a live region, and the same words written again are read again (#576). How long
+  // ago the boards were read changes by the minute and is no news, so that alone is written without being said (#591).
+  if ($("status-text").textContent !== text) {
+    const news = text.replace(/ (?:just now|yesterday|\d+[mhd] ago)/, "");
+    $("status-text").setAttribute("aria-live", news === statusSaid ? "off" : "polite");
+    statusSaid = news;
+    $("status-text").textContent = text;
+  }
   $("status-icon").src = `/static/icons/${busy === "sweep" ? "pan" : busy ? "anvil" : problems ? "tarnished" : "pan"}-24.png`;
   $("status").classList.toggle("problem", Boolean(problems) && !busy);
   $("status").title = problems ? "Something needs a look. Click for the details." : "Click for the details and the run buttons.";
@@ -2960,7 +2987,7 @@ let focusOnOpen = null;
 // or on a run's own button or the status line's details. Anywhere else is somewhere you went, and it stays there.
 function focusAtRun() {
   const had = document.activeElement;
-  if (!had || had === document.body) return "lost";
+  if (focusLost()) return "lost";
   if (had.closest("#orders li[data-key^='Judge|']")) return "judge";
   if (Object.values(RUNS).some((run) => had.id === run.button) || $("status-pop").contains(had)) return "button";
   return "";
@@ -3001,7 +3028,7 @@ function noteEnded(job) {
   const name = `${job.company}: ${job.title}`;
   announce(run.state === "failed" ? `The note for ${name} wasn't drafted: ${run.detail}` : `Note drafted for ${name}. It's on Overview, under Reaching out.`);
   const had = document.activeElement;
-  if (openJobId === job.id && (!had || had === document.body || had.matches("#reaching-out .note-going"))) {
+  if (openJobId === job.id && (focusLost() || had.matches("#reaching-out .note-going"))) {
     focusOnOpen = { id: job.id, selector: "#reaching-out .note-draft" };
   }
 }
@@ -3063,7 +3090,7 @@ function prepEnded(job) {
   if (stageOnShow() === "interviewing") {
     announce(`Interview prep brief written for ${name}. Read the brief is here, on this page.`);
     const had = document.activeElement;
-    if (!had || had === document.body || had.matches(`.interviewing-writing[data-writing="${job.id}"]`)) {
+    if (focusLost() || had.matches(`.interviewing-writing[data-writing="${job.id}"]`)) {
       focusWhenDrawn(`.interviewing-read[data-read="${job.id}"]`);
     }
     return;
@@ -3078,7 +3105,7 @@ function focusWhenDrawn(selector, ms = 15000) {
   const until = Date.now() + ms;
   const look = () => {
     const now = document.activeElement;
-    if (now && now !== from && now !== document.body && !now.matches(".interviewing-writing")) return;
+    if (now !== from && !focusLost() && !now.matches(".interviewing-writing")) return;
     const found = document.querySelector(selector);
     if (found && found.offsetParent !== null) {
       found.scrollIntoView({ block: "nearest" });
@@ -3096,9 +3123,7 @@ function render() {
   renderLetterKeys();
   // The copy from last time can't say whether setup is still needed, so that waits for the server.
   if (!keptAt) offerSetup();
-  // The to-do count shows in the browser tab, so a background tab says when something needs you, as the rail's does.
-  const todo = todoCounts().now;
-  document.title = todo ? `(${todo}) Pyrite` : "Pyrite";
+  renderTitle();
   renderSweep();
   renderRuns();
   renderHealth();
@@ -3114,6 +3139,16 @@ function render() {
   renderArchive();
   renderSources();
   sayWhatEnded(focusWas);
+}
+
+// The browser tab names the view, then the app, which index.html names (#591). The to-do count is in it whichever view is
+// on show, so a background tab says when something needs you, as the rail does.
+const APP_NAME = document.title;
+function renderTitle() {
+  const tab = tabs.find((t) => t.hasAttribute("aria-current")) || tabs[0];
+  const view = stageOnShow() ? stageColumn(stageAt).title : tab.querySelector(".rail-label").textContent;
+  const todo = state ? todoCounts().now : 0;
+  document.title = `${!todo ? view : tab === tabs[0] ? `${view} (${todo})` : `(${todo}) ${view}`} · ${APP_NAME}`;
 }
 
 // The last state the server sent, kept in this browser so the next load shows it at once while the server works out the
@@ -3336,8 +3371,54 @@ const fillButton = (job) => (job.can_fill
 async function recheck(job) {
   if (!(await tryAct(job.id, { action: "recheck" }, "Couldn't check this draft")) || openJobId !== job.id) return;
   goToFix(job, "#drawer .verdict");
-  const said = verdictSaid(state.jobs.find((j) => j.id === job.id));
-  announce(`Checked again. ${job.status === "needs_fix" ? said.replace("The assay blocked this draft", "Still blocked") : said}`);
+  announce(`Checked again. ${checkedSaid(job.id, job.status)}`);
+}
+
+// What a check again found, for a job that was at `status` before it.
+function checkedSaid(id, status) {
+  const said = verdictSaid(state.jobs.find((j) => j.id === id));
+  return status === "needs_fix" ? said.replace("The assay blocked this draft", "Still blocked") : said;
+}
+
+// What a job's panel says where its verdict goes while the draft is checked again by itself, by job.
+const checkingAgain = new Map();
+
+// Back to a blocked draft once its lines are in the fact bank (#662). Checking it again is free and the only next step,
+// so it runs by itself, and the panel says so rather than showing the old verdict, which still asked for those lines.
+// It uses none of the daily run's tries, since you changed your facts and not the draft. `saved` says whether a save
+// just brought you here, or the fact bank had the lines already.
+async function backToVerdict(id, saved) {
+  const { status } = state.jobs.find((j) => j.id === id) || {};
+  const waits = "#drawer .verdict";
+  checkingAgain.set(id, `${saved ? "Saved to your fact bank. " : ""}Checking the draft again…`);
+  await openAtVerdict(id);
+  let refused = "";
+  try {
+    await holdButtons($("drawer"), () => jobAction(id, { action: "recheck", by_itself: true }));
+  } catch (err) {
+    refused = err.message;
+  } finally {
+    checkingAgain.delete(id);
+  }
+  await refresh();
+  // Closed, or gone on to another tab or job meanwhile: it's still said, and nothing pulls you back.
+  const here = openJobId === id;
+  if (here && (focusLost() || document.activeElement.matches(waits))) await openAtVerdict(id);
+  else if (here) await redrawInPlace(id);
+  if (refused) {
+    const what = `${saved ? "Saved to your fact bank, but the draft wasn't checked" : "Couldn't check this draft"}`;
+    announce(`${what}: ${refused}`);
+    if (!here) return toast(`${what}: ${refused}`, null, false);
+    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, what), h("p", {}, refused)));
+    $("refresh-error").scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const job = state.jobs.find((j) => j.id === id);
+  const lead = `${saved ? "Saved to your fact bank and checked" : "Checked"} again${here || !job ? "" : `: ${job.company}, ${job.title}`}.`;
+  const verdict = checkedSaid(id, status);
+  announce(`${lead} ${verdict}`);
+  // On the page, only how it went: what still blocks it is in the panel.
+  toast(`${lead} ${verdict.split(". ")[0].replace(/\.$/, "")}.`, null, false);
 }
 
 const recheckButton = (job) => (job.can_recheck
@@ -3417,7 +3498,7 @@ function blockedFixButton(job) {
     onclick: () => fix.run(job) }, rewriting ? rewriteOf(job).running : fix.label(job));
 }
 
-// A job's panel opened at its verdict, with focus on it, for a check that just ran or a fix made somewhere else.
+// A job's panel opened at its verdict, with focus on it, for a check that just ran.
 async function openAtVerdict(id) {
   if (!(await openJob(id))) return;
   goToFix(null, "#drawer .verdict");
@@ -3678,8 +3759,10 @@ function toastClear() {
 // says why in its place.
 // Undone, the open panel is drawn again, so it doesn't go on showing what was undone, it's said, and focus, which was on
 // the toast's Undo, goes to the panel's title, or back where it was before (r4 QA 2).
-function toast(text, undo) {
+// `heard` is false for one that announce() says too, so a screen reader hears it once.
+function toast(text, undo, heard = true) {
   const box = $("toast");
+  box.setAttribute("aria-live", heard ? "polite" : "off");
   const before = document.activeElement;
   fill(box, h("span", {}, text), undo ? h("button", { class: "btn small", type: "button", onclick: async () => {
     box.hidden = true;
@@ -4136,7 +4219,7 @@ function notSourcedBlock(job) {
     mixed && rewrite || !offered.length ? null : rewrite ? `If ${isnt} true, ${rewrite} rewrites ${them(several)} from your fact bank.`
       : offered.some((line) => line.facts.length) ? "If your fact is right, change the line to match it."
         : `If ${mixed ? `${lineNames(offered)} ${several ? "aren't" : "isn't"}` : isnt} true, take ${them(several)} out of the draft.`,
-    offered.length ? `If ${mixed ? `${lineNames(offered)} ${several ? "are" : "is"}` : its} true, add ${them(several)} to your fact bank, then Check again.` : null,
+    offered.length ? `If ${mixed ? `${lineNames(offered)} ${several ? "are" : "is"}` : its} true, add ${them(several)} to your fact bank.` : null,
   ].filter(Boolean);
   const add = offered.length ? h("button", { class: "btn", type: "button", onclick: () => {
     profileFactsToAdd = lines;
@@ -4157,6 +4240,7 @@ function notSourcedBlock(job) {
 }
 
 function checkBlock(job) {
+  if (checkingAgain.has(job.id)) return verdictBox("verdict", checkingAgain.get(job.id));
   const result = job.check_result;
   if (!result) return null;
   const where = job.check_where || {};
@@ -4250,7 +4334,9 @@ function othersChecked(rechecked) {
 let verdictIds = 0;
 function verdictBox(kind, heading, ...rest) {
   const id = `verdict-${++verdictIds}`;
-  return h("div", { class: `callout ${kind}`, role: "group", "aria-labelledby": id, tabindex: "-1" }, h("strong", { id }, heading), ...rest);
+  // Its first line is a heading too, so moving by headings finds the verdict (#591).
+  return h("div", { class: `callout ${kind}`, role: "group", "aria-labelledby": id, tabindex: "-1" },
+    h("strong", { id, role: "heading", "aria-level": "3" }, heading), ...rest);
 }
 
 // The lines you confirmed in this panel since it last checked the draft, by job, so a redraw still says what happened,
@@ -4797,7 +4883,7 @@ async function startPrep(job) {
 // Shown on any job you've heard back from. One it can't be written for, such as one with no folder, is greyed with why.
 function prepButton(job) {
   if (!job.can_prep) return null;
-  return h("button", { class: "btn", type: "button", disabled: prepping(job) || inDemo() || Boolean(job.prep_blocked),
+  return h("button", { class: "btn prep-start", type: "button", disabled: prepping(job) || inDemo() || Boolean(job.prep_blocked),
     title: job.prep_blocked || demoTitle(), onclick: () => startPrep(job) },
     prepping(job) ? "Writing interview prep…" : job.prep_file ? "Redo interview prep" : "Interview prep");
 }
@@ -4999,12 +5085,8 @@ async function openJob(id, list, advance = false) {
     nav = [];
     navAdvance = false;
   }
-  // What had focus is noted before marking the job seen, which redraws the list it was opened from.
   const wasOpen = !$("drawer").hidden;
-  if (!wasOpen) {
-    drawerOpener = document.activeElement;
-    hashBeforeJob = tabAddress();
-  }
+  if (!wasOpen) hashBeforeJob = tabAddress();
   if (job.status === "new" && !job.seen && !state.demo) markSeen(id);
   openJobId = id;
   // The address names the job while its panel is open, so it can be bookmarked or linked from a note.
@@ -5115,15 +5197,20 @@ async function openJob(id, list, advance = false) {
     jobActions(job, noteEl),
     ...drawerTabs(id, blocks),
   );
+  $("drawer").setAttribute("aria-label", `${job.title}, ${job.company}`);
   $("drawer").hidden = false;
   placeDrawer();
   markOpenJob();
   $("drawer").scrollTop = 0;
-  // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it.
-  if (!wasOpen || !$("drawer").contains(document.activeElement)) $("drawer").focus();
-  // What just finished for this job, such as a brief written, takes focus from the panel itself, never from a control.
+  // Focus goes into the panel so the keyboard shortcuts and Tab start there, not on the page behind it. What just
+  // finished for this job, such as a brief written, takes it. Drawn again, the control that had it keeps it.
   const then = focusOnOpen && focusOnOpen.id === id ? $("drawer").querySelector(focusOnOpen.selector) : null;
   if (focusOnOpen && focusOnOpen.id === id) focusOnOpen = null;
+  if (!wasOpen || !$("drawer").contains(document.activeElement)) {
+    const again = wasOpen && !then ? focusAgain(focusPlace) : null;
+    if (again) focusPut(again, focusPlace.el);
+    else $("drawer").focus();
+  }
   if (then && document.activeElement === $("drawer")) {
     then.scrollIntoView({ block: "start" });
     then.focus();
@@ -5212,7 +5299,7 @@ function roundsBlock(job) {
   };
   return h("div", { class: "rounds-block" }, h("h3", {}, "Interviews"),
     list.length ? h("ol", { class: "rounds" }, list) : null,
-    h("details", { class: "add-round", open: begun }, h("summary", {}, "Add a round"),
+    h("details", { class: "add-round", "aria-label": "Add a round", open: begun }, h("summary", {}, "Add a round"),
       h("div", { class: "stack" }, h("p", { class: "muted" }, "The next round to come becomes the next step, unless you've written one of your own."),
         h("div", { class: "row" }, day, time, kind), who,
         h("div", { class: "row" }, h("button", { class: "btn small primary", type: "button", onclick: add }, "Add round")), roundError)));
@@ -5306,7 +5393,7 @@ function jobActions(job, noteEl) {
   const buttons = actionButtons(job, noteEl);
   const shown = buttons.filter((b, i) => i === 0 || (NOT_SENT.includes(job.status) && b.textContent === "Pass"));
   const rest = [...buttons.filter((b) => !shown.includes(b)), ...fixButtons(job)];
-  const more = rest.length ? h("details", { class: "more" }, h("summary", { class: "btn" }, "More"),
+  const more = rest.length ? h("details", { class: "more", "aria-label": "More actions" }, h("summary", { class: "btn" }, "More"),
     h("div", { class: "more-menu" }, rest)) : null;
   return h("div", { class: "stack job-actions" }, noteEl, h("div", { class: "row" }, shown, more),
     h("div", { class: "callout applied-form", hidden: true }),
@@ -5387,7 +5474,6 @@ const ON_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 const PALETTE_SHOWN = 40;
 let paletteHits = [];
 let paletteAt = 0;
-let paletteFrom = null;
 
 const statusName = (status) => {
   const column = COLUMNS.find((c) => c.statuses.includes(status));
@@ -5466,7 +5552,6 @@ function markPalette() {
 
 function openPalette() {
   if (!state || document.querySelector("dialog[open]")) return;
-  paletteFrom = document.activeElement;
   paletteAt = 0;
   $("palette-input").value = "";
   renderPalette();
@@ -5477,7 +5562,6 @@ function openPalette() {
 function paletteGo(index) {
   const entry = paletteHits[index];
   if (!entry) return;
-  paletteFrom = null;
   $("palette").close();
   // A view or an action belongs to the page behind the job panel, so the panel closes first. A job opens in it.
   if (openJobId && !entry.job) closeDrawer();
@@ -5486,11 +5570,10 @@ function paletteGo(index) {
 
 // What the job panel covers while it's open.
 function pageBehind() {
-  return [document.querySelector(".rail"), document.querySelector(".topbar"), document.querySelector("main")].filter(Boolean);
+  return [$("skip"), document.querySelector(".rail"), document.querySelector(".topbar"), document.querySelector("main")].filter(Boolean);
 }
 
 function closeDrawer() {
-  const closed = openJobId;
   openJobId = null;
   focusOnOpen = null;
   $("drawer").hidden = true;
@@ -5499,12 +5582,8 @@ function closeDrawer() {
   // Back to the tab's own address, as it was before the panel opened.
   if (/^#job-\d+$/.test(location.hash)) history.replaceState(null, "", hashBeforeJob || location.pathname + location.search);
   hashBeforeJob = "";
-  // A pass or a refresh may have redrawn the list it came from. Then the job's row in the redrawn list takes focus, if
-  // it's still there, such as a prospect marked seen when it opened.
-  const row = closed === null ? null : document.querySelector(`tr[data-id="${closed}"] .linkish`);
-  if (drawerOpener && drawerOpener.isConnected) drawerOpener.focus();
-  else if (row && drawerOpener && drawerOpener.closest("tr[data-id]")) row.focus();
-  drawerOpener = null;
+  // Back to what opened it, or to the job where it is now (focus.js).
+  focusKeep();
 }
 
 // ---- Industries ----
@@ -6106,15 +6185,23 @@ function helpAbout(about) {
 
 function drawHelpPages() {
   const pages = helpIndex ? helpIndex.pages : [];
-  fill($("help-pages"), pages.map((p) => h("a", { href: `#help/${p.name}`,
+  // On a narrow window the pages are one box, as Profile's sections are, so the page itself isn't below them all (#658).
+  const box = h("select", { class: "help-pages-box", "aria-label": "Page" },
+    pages.map((p) => h("option", { value: p.name, selected: Boolean(helpOnShow && helpOnShow.name === p.name) }, p.title)));
+  box.addEventListener("change", () => showTab(`help/${box.value}`));
+  fill($("help-pages"), !pages.length ? null : box, pages.map((p) => h("a", { href: `#help/${p.name}`,
     ...(helpOnShow && helpOnShow.name === p.name ? { "aria-current": "page" } : {}) }, p.title)));
   fill($("help-about"), helpIndex ? helpAbout(helpIndex) : []);
 }
 
+// The page chosen starts at its top, or at the heading asked for, with focus there if you chose it on Help itself: not
+// from the rail, whose button keeps it, and not as the dashboard loads.
 function helpScroll(heading) {
   const target = heading && $("help-page").querySelector(`[data-heading="${CSS.escape(heading)}"]`);
   if (target) target.scrollIntoView({ block: "start" });
   else window.scrollTo(0, 0);
+  const title = target || $("help-page").querySelector("h1");
+  if (title && focusPlace && (focusLost() || $("view-help").contains(document.activeElement))) focusPut(title);
 }
 
 let helpAsked = 0;  // Which page was asked for last, so a slower answer for an earlier one isn't drawn over it.
@@ -6241,6 +6328,7 @@ function showTab(name, focus = false) {
   else if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
   // Settings loads when you come to it, not on each move between its sections, and never over edits you haven't saved.
   if (tab.dataset.tab === "settings" && !dirtyParts.size && (arriving || !settings)) loadSettings();
+  renderTitle();
   if (tab.dataset.tab === "industries") loadIndustries();
   if (tab.dataset.tab === "worksearch") loadWorkSearch();
 }
@@ -6270,6 +6358,8 @@ document.querySelector(".rail-nav").addEventListener("keydown", (e) => {
   shown[(to + shown.length) % shown.length].focus();
 });
 $("status").addEventListener("click", () => toggleStatus());
+// Past the rail and the top bar to the view on show. A button, since the address is what names the view.
+$("skip").addEventListener("click", () => { const heading = focusHeading(focusScope(null)); if (heading) focusPut(heading); });
 // The status details close on Escape or a click anywhere else, as a menu would.
 document.addEventListener("click", (e) => { if (!$("status-pop").hidden && !e.target.closest(".status-wrap")) toggleStatus(false); });
 // #job-56 opens job 56's panel over the tab you're on. Anything else is a tab.
@@ -6373,12 +6463,8 @@ $("palette-list").addEventListener("mousemove", (e) => {
   paletteAt = Number(hit.dataset.index);
   markPalette();
 });
-// A click outside the box closes it, as Escape does. Closed without going anywhere, focus goes back where it was.
+// A click outside the box closes it, as Escape does. Either way, focus goes back where it was (focus.js).
 $("palette").addEventListener("click", (e) => { if (e.target === $("palette")) $("palette").close(); });
-$("palette").addEventListener("close", () => {
-  if (paletteFrom && paletteFrom.isConnected) paletteFrom.focus();
-  paletteFrom = null;
-});
 
 $("run-sweep").addEventListener("click", () => startRun("sweep"));
 $("run-claude").addEventListener("click", () => startRun("claude"));

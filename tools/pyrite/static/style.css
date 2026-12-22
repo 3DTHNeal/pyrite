@@ -67,6 +67,10 @@ a { color: var(--accent-ink); }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* The first Tab on the page, shown only while it has focus (#591). */
+.skip { position: fixed; top: 8px; left: 8px; z-index: 20; }
+.skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; padding: 0; }
+
 /* The page is a rail of views beside one column of work. The rail and the top bar stay put while the work scrolls. */
 .shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
 .main-col { min-width: 0; display: flex; flex-direction: column; }
@@ -363,6 +367,31 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 #radar.track-folded .fold-track, #radar.posted-folded .fold-posted { display: block; }
 #radar.signals-folded .fold-signals { display: flex; }
 #radar.posted-folded td.pay { white-space: normal; }
+/* On a phone's width a row is a block (#633): the title, then company, place and pay, the marks, and last the Priority
+   beside Tailor and Pass, so nothing is off to the side and Pass is never offered before the title. The Score, Track and
+   Posted are in the job's panel. */
+@media (max-width: 640px) {
+  #radar, #radar thead, #radar tbody { display: block; }
+  #radar tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; position: relative; padding: 10px 12px 10px 40px; border-bottom: 1px solid var(--line); }
+  #radar tr:last-child { border-bottom: 0; }
+  #radar thead tr { min-height: 34px; padding-top: 0; padding-bottom: 0; background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); border-bottom: 1px solid var(--line); }
+  #radar th, #radar td { display: block; padding: 0; border: 0; background: none; }
+  #radar thead th:not(.tick), #radar td:nth-child(3), #radar .col-track, #radar .col-posted, #radar .col-signals, #radar .fold-track, #radar .fold-posted { display: none; }
+  #radar .tick { position: absolute; left: 12px; top: 10px; }
+  /* The title and the marks take a line each, so they're placed as if they were the row's own. */
+  #radar td:nth-child(5) { display: contents; }
+  #radar td:nth-child(5) .linkish { order: 1; flex: 0 0 100%; font-weight: 600; font-size: 14px; color: var(--ink); }
+  #radar td:nth-child(4), #radar td:nth-child(6), #radar td.pay { order: 2; max-width: 100%; color: var(--ink-2); }
+  #radar td:nth-child(4) .clamp { display: inline; }
+  #radar td:nth-child(4)::after, #radar td:nth-child(6):not(:has(~ .pay:empty))::after { content: "·"; margin: 0 5px; }
+  #radar td.pay { white-space: normal; }
+  #radar .fold-signals { order: 3; display: flex; flex: 0 0 100%; margin: 0; }
+  #radar td:nth-child(2) { order: 4; color: var(--ink-2); }
+  #radar td:nth-child(2)::before { content: "Priority "; font-family: var(--sans); }
+  #radar .row-actions { order: 4; position: static; margin-left: auto; box-shadow: none; background: none; }
+  #radar tbody tr[data-id]:hover .row-actions { background: none; }
+  #radar td.empty-state { flex: 1; }
+}
 /* A long signal, such as Pays well above similar roles, wraps rather than holding its column open or being cut off in a card (#630). Half a line's height
    rounds a one-line pill as fully as the usual 999px, and keeps a two-line one's corners clear of its words. */
 #radar .pill, .card .pill { white-space: normal; border-radius: 9px; }
@@ -740,6 +769,8 @@ textarea { width: 100%; resize: vertical; }
 .profile-writes ul { margin: 6px 0 2px; padding-left: 18px; font: 12px/1.6 var(--mono); }
 .profile-foot { position: sticky; bottom: 0; padding: 10px 22px; border-top: 1px solid var(--line); background: var(--surface); border-radius: 0 0 6px 0; display: grid; gap: 8px; }
 .profile-foot .spacer { flex: 1; }
+/* What takes focus, by Tab or by the page, comes into view above that bar, not behind it (#653). */
+html:has(.profile-foot) { scroll-padding-bottom: 120px; }
 .profile-dirty { color: var(--ink-3); font-size: 13px; }
 .profile-dirty.dirty { color: var(--warn); font-weight: 600; }
 .profile-foot .code-prompt { margin-top: 0; }
@@ -840,7 +871,9 @@ textarea { width: 100%; resize: vertical; }
 }
 @media (max-width: 560px) { .profile-facts { grid-template-columns: 1fr; } .profile-facts dd { margin-bottom: 6px; } }
 .profile-add { display: flex; gap: 6px; }
-.profile-add input { flex: 1; min-width: 0; }
+.profile-add input, .profile-add .line-box { flex: 1; min-width: 0; }
+.profile-add:has(.line-box) { align-items: start; }
+.line-box { display: block; resize: none; overflow: hidden; overflow-wrap: anywhere; }
 .profile-testline { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; line-height: 1.9; overflow-wrap: anywhere; }
 .profile-hit { border-radius: 3px; padding: 1px 3px; color: inherit; }
 .profile-hit.never { background: color-mix(in srgb, var(--bad) 18%, transparent); text-decoration: line-through; }
@@ -849,7 +882,7 @@ textarea { width: 100%; resize: vertical; }
 .profile-ok { color: var(--good); font-size: 13px; font-weight: 600; margin: 0; }
 .profile-advanced summary { cursor: pointer; color: var(--accent-ink); font-size: 13px; }
 .profile-fact { display: grid; gap: 2px; }
-.profile-fact.clash input { border-color: var(--warn); }
+.profile-fact.clash .line-box { border-color: var(--warn); }
 .profile-fact-clash { margin: 0 0 4px 2px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .profile-fact-id { margin-left: 2px; font-size: 12px; color: var(--ink-3); }
 .profile-under { margin: 0 0 0 18px; padding-left: 14px; font-size: 12px; }
@@ -895,6 +928,7 @@ textarea { width: 100%; resize: vertical; }
 .help-pages a { padding: 5px 8px; border-radius: 4px; color: var(--ink-2); text-decoration: none; }
 .help-pages a:hover { background: var(--surface-2); color: var(--ink); }
 .help-pages a[aria-current="page"] { background: var(--surface-2); color: var(--ink); font-weight: 600; }
+.help-pages-box { display: none; }
 .help-page.prose { max-height: none; overflow: visible; font-size: 14px; line-height: 1.55; background: var(--surface); padding: 16px 22px; max-width: 860px; }
 .help-page h1 { display: block; font: 700 22px/1.25 var(--sans); letter-spacing: normal; text-transform: none; margin: 0 0 10px; }
 .help-page h2 { font-size: 17px; margin: 22px 0 8px; }
@@ -905,7 +939,9 @@ textarea { width: 100%; resize: vertical; }
 .keys-list.prose { max-height: 60vh; }
 @media (max-width: 760px) {
   .help-body { grid-template-columns: 1fr; }
-  .help-pages { position: static; flex-direction: row; flex-wrap: wrap; }
+  .help-pages { position: static; }
+  .help-pages a { display: none; }
+  .help-pages-box { display: block; width: 100%; }
 }
 
 /* Start with your resume, above Work history and Master resume while they're empty, and atop setup. */
