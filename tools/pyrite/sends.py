@@ -42,8 +42,8 @@ SENDS: dict[str, str] = {
     "prep": ("the posting, your fact bank, run notes and approved terms, this job's resume, cover letter and notes, and "
              "your notes from earlier interview rounds at this employer"),
     "answers": f"the questions you pasted, the posting, {_PROFILE}, this job's resume, cover letter and notes, and {_AI}",
-    "note": (f"the posting, {_PROFILE}, this job's resume, cover letter and notes, what you recorded on it (the day you applied, "
-             f"the names and roles of its people, its interview rounds with your notes, and what you logged as sent), and {_AI}"),
+    "note": ("the posting, and your fact bank's lines about your work. Nothing you recorded on the job goes: not its people, "
+             "your interview notes or what you've sent"),
     "generic": (f"{_PROFILE}, the lean you chose, its own drafts so far, and your AI usage review's lines for a lean "
                 "towards AI. The run can also open the files in its own folder"),
     "ai_usage": ("the evidence Pyrite counted for it: each figure with the folder or repository it came from, as you "
@@ -69,12 +69,11 @@ BRIEF: dict[str, str] = {
     "claude": ("each posting it judges, with your fact bank, run notes and how your recent applications went; then for "
                "each draft it writes, the posting, your profile files and more"),
     "tailor": "for each draft it writes, the posting, your fact bank and run notes, this job's drafts so far, and more",
-    "note": "the posting, your fact bank and run notes, this job's resume, its people, your notes on its interviews, and more",
 }
 # Said only where the run can happen: the mail step runs Claude only with Gmail as the source.
 GMAIL_ONLY = frozenset({"mail"})
 # The runs that start in the workspace, so Claude Code carries what it finds there. The rest start in an empty folder.
-IN_WORKSPACE = frozenset({"claude", "tailor", "refresh", "refresh_letter", "redraft", "prep", "answers", "note", "generic", "mail"})
+IN_WORKSPACE = frozenset({"claude", "tailor", "refresh", "refresh_letter", "redraft", "prep", "answers", "generic", "mail"})
 
 
 def _in_git(root: Path) -> bool:

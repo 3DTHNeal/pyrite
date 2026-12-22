@@ -4828,15 +4828,16 @@ function localToday(plus = 0) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-// #229: the note this application is due, drafted by Claude and shown once it passes the assay. You copy it and send it.
+// #229, #644: the note this application is due. Pyrite writes it from the record, Claude adds a line or two about your
+// work that your fact bank holds, and you copy it and send it.
 const NOTE_KINDS = { reach_out: "a note to the hiring manager", follow_up: "a follow-up", thank_you: "a thank-you" };
 
 async function startNote(job, error) {
-  if (!window.confirm(`Have Claude draft ${NOTE_KINDS[job.note.kind]} from your fact bank, resume and what you recorded here?${spendLead("note")}\n\nIt takes a few minutes and uses your Claude plan. It's shown only if it passes the assay, and you send it yourself.${spendSaid("note")}${sendsSaid("note")}`)) return;
+  if (!window.confirm(`Draft ${NOTE_KINDS[job.note.kind]}?${spendLead("note")}\n\nPyrite writes the note from what's on this job, and Claude adds what fits from your fact bank. You send it yourself.${spendSaid("note")}${sendsSaid("note")}`)) return;
   if (!await actHere(job, { action: "draft_note" }, error)) return;
   const going = $("drawer").querySelector("#reaching-out .note-going");
   if (going) going.focus();
-  announce("Claude is drafting the note. It takes a few minutes, and this says when it's done.");
+  announce("Drafting the note. This says when it's done.");
 }
 
 function noteBlock(job) {
@@ -4857,12 +4858,13 @@ function noteBlock(job) {
   const run = note.run || {};
   const error = h("p", { class: "error", role: "alert" });
   return h("div", { class: "stack note-block" },
-    noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Claude is drafting it"),
-      h("p", {}, "This takes a few minutes. You can close this panel."))
-      : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Drafting failed, ${ago(run.at)}`),
-        run.detail.split("\n").filter(Boolean).map((line) => h("p", {}, line))) : null,
-    note.stale ? h("p", { class: "muted" }, note.stale) : null,
+    noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Drafting it"),
+      h("p", {}, "This takes a minute or two. You can close this panel."))
+      : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Drafting stopped, ${ago(run.at)}`), h("p", {}, run.detail)) : null,
     note.text ? text : null,
+    // What was said there is yours to add: Claude never sees your notes, and Copy doesn't take them (#646).
+    note.text && note.talked ? h("p", { class: "note-add" }, "Add one thing you talked about, in your own words.") : null,
+    note.text && note.round_notes ? h("p", { class: "muted answer-text note-yours" }, `Your notes, not in the note: ${note.round_notes}`) : null,
     note.warnings.map((w) => h("p", { class: "muted" }, w)),
     h("div", { class: "row" }, note.text ? copy : null,
       h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo() || Boolean(note.blocked), title: note.blocked || demoTitle(),
