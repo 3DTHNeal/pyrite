@@ -12,11 +12,13 @@ Pyrite is a personal project. I run it on my own job search and share it so othe
 
   ```bash
   .venv/Scripts/python.exe -m pip install -r tools/requirements.txt -r tools/requirements-dev.txt
-  .venv/Scripts/python.exe -m unittest discover -s tools/tests
+  .venv/Scripts/python.exe tools/run_tests.py
   .venv/Scripts/python.exe -m ruff check tools
   .venv/Scripts/python.exe -m mypy
   .venv/Scripts/python.exe tools/check_public.py
   ```
+
+  `tools/run_tests.py` runs every test `python -m unittest discover -s tools/tests` would, one process to a module, and fails if any was missed. Name modules to run only those (`tools/run_tests.py test_todo test_flags`), and `-j 2` holds it to two processes. Each module's files, ports and workspace have to be its own, since another may be running beside it. `discover` itself still works, in one process and over twice the time.
 
   Without `tools/requirements.txt` the tests that build documents skip. To have lint, the type check and the privacy check run before every push, turn on the hook once per clone. It blocks a push that CI's lint job would fail, and leaves the tests to you, since they take minutes:
 
