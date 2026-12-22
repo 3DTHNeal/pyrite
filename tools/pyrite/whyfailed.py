@@ -1,0 +1,100 @@
+"""Why a Claude run failed, in one line, and the next step that fits (#600).
+
+Claude Code says why it stopped in its own words, which change between versions, so each cause is a family of wordings.
+What it said is kept in the run's detail; this only decides which short line and which step lead. A message no family
+knows is "other", which says as much rather than guess.
+"""
+import re
+from datetime import datetime
+from typing import Any
+
+KIND = "claude_failed"  # A failed run's `problem` in its `tasks` row, as claude_code.PROFILE_CHANGED is another.
+
+# In order: the first family that matches is the cause. A bare number or word, such as "line 529" or a posting's
+# "usage limit", isn't enough, since an error can quote what Claude was reading.
+_FAMILIES = (
+    ("signin", r"not logged in|isn't signed in|auth login|run /login|authentication_error|API Error:? 401\b|"
+               r"invalid api key|oauth token (?:has )?(?:expired|revoked)"),
+    ("credit", r"credit balance is too low"),
+    ("limit", r"\b(?:usage|session|weekly|\d+-hour|opus|sonnet) limit (?:was )?reached|"
+              r"\byou['’]ve (?:hit|reached) your (?:[\w-]+ ){0,2}limit\b|\bout of (?:extra )?usage\b"),
+    ("model", r"doesn't know the model"),
+    ("missing", r"Claude Code wasn't found|Couldn't run Claude Code"),
+    ("slow", r"Claude hadn't finished after"),
+    ("offline", r"API Error:? (?:Connection error|Request timed out)|unable to connect to API|"
+                r"\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN)\b"),
+    ("busy", r"overloaded_error|rate_limit_error|API Error:? (?:Repeated )?(?:429|5\d\d)\b|API Error:? Overloaded"),
+)
+FAMILIES = tuple((cause, re.compile(pattern, re.I)) for cause, pattern in _FAMILIES)
+OVERLOADED = re.compile(r"overloaded|\b529\b", re.I)
+RATE = re.compile(r"\b429\b|rate_limit_error", re.I)
+# When Claude Code says a plan's limit lifts: "resets 3pm (America/Chicago)", "will reset at 3pm", or seconds after a bar.
+RESETS = re.compile(r"\bresets?\s+(?:at\s+)?((?:[A-Z][a-z]{2,8}\.?\s+)?(?:\d{1,2},?\s+)?(?:at\s+)?\d{1,2}(?::\d\d)?\s*[ap]m\b(?:\s*\([\w/+-]+\))?)")
+RESETS_STAMP = re.compile(r"limit reached\|(\d{10})\b", re.I)
+AGAIN = "Run it again later, or leave it: the next run picks up what's waiting."
+
+
+def clock(at: datetime) -> str:
+    return at.strftime("%I:%M %p").lstrip("0")
+
+
+def day(at: datetime) -> str:
+    """"Tue Dec 22": strftime has no day without its zero that every system knows."""
+    return f"{at:%a %b} {at.day}"
+
+
+def moment(at: datetime) -> str:
+    return f"{day(at)}, {clock(at)}"
+
+
+def cause(message: str) -> str:
+    """Which family what Claude Code said belongs to, or "other"."""
+    return next((name for name, pattern in FAMILIES if pattern.search(message or "")), "other")
+
+
+def _resets(message: str) -> str:
+    stamp = RESETS_STAMP.search(message)
+    if stamp:
+        return moment(datetime.fromtimestamp(int(stamp.group(1))))
+    said = RESETS.search(message)
+    return " ".join(said.group(1).split()) if said else ""
+
+
+def _said(name: str, message: str) -> tuple[str, str]:
+    """The cause in a few words, and the step that fits it."""
+    if name == "signin":
+        command = message.partition("in a terminal: ")[2].strip()
+        return "Claude Code isn't signed in", ("Sign in, then run it again. Run this once in a terminal: "
+                                               f"{command or 'claude auth login'}")
+    if name == "limit":
+        when = _resets(message)
+        return "your Claude plan's limit was reached", (
+            f"Claude says it resets {when}. Run it again after that, or leave it: the next run picks up what's waiting."
+            if when else "Run it again once the limit lifts, or leave it: the next run picks up what's waiting.")
+    if name == "busy":
+        return ("Claude was overloaded" if OVERLOADED.search(message) else "Claude was asked too often" if RATE.search(message)
+                else "Claude had a fault on its side"), AGAIN
+    return {
+        "credit": ("your Claude credit ran out", "Add credit to your Claude account, then run it again."),
+        "model": ("Claude Code can't use the model you set", "Change it under Settings › Claude, then run it again."),
+        "missing": ("Claude Code wasn't found or couldn't start", "`pyrite doctor` says how to install it. Then run it again."),
+        "slow": ("Claude took too long to answer", AGAIN),
+        "offline": ("Claude couldn't be reached", "Check your internet connection, then run it again."),
+    }.get(name, ("Claude stopped with an error", "Run it again later. If it fails the same way, the details have what Claude said."))
+
+
+def outcome(message: str, at: datetime, worked: bool = False, name: str = "The run") -> dict[str, Any]:
+    """A failed run in the words each place says it in: `line` opens the field report, and To do and the status line,
+    which say when for themselves, use `why`, `kept` and `next`. `at` is when it failed, on this computer's clock.
+    `worked` says some of it was done first, which stays done."""
+    found = cause(message)
+    why, following = _said(found, message)
+    kept = "What it did before that is kept." if worked else "Nothing was lost."
+    return {"kind": KIND, "cause": found, "why": why, "kept": kept, "next": following,
+            "line": f"{name} failed at {clock(at)}: {why}. {kept}"}
+
+
+def short(problem: dict[str, Any]) -> str:
+    """The cause and the next step, to follow "The last run failed: ". A narrow window shows two lines of it, so what
+    was kept is left to the field report over it."""
+    return f"{problem.get('why')}. {problem.get('next')}"

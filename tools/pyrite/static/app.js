@@ -598,9 +598,17 @@ function renderBriefing() {
     changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
       : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
   const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
+  const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
+  // A run that failed leads with one marked line and the step that fits its cause. The long detail is folded, and said
+  // nowhere else (#600).
+  if (b.failed) {
+    return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`),
+      h("div", { class: "callout bad failed-report" }, h("strong", {}, b.failed.line), h("p", {}, b.failed.next),
+        b.failed.detail ? h("details", {}, h("summary", {}, `What the run did${parts.length || pick ? `. Out of date: ${why}.${pick}` : ""}`),
+          h("p", {}, b.failed.detail)) : null));
+  }
   // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
   if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), " ", b.body);
-  const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
   return fill($("briefing"), h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, b.body)));
@@ -2607,6 +2615,11 @@ function waitingRuns() {
   return Object.keys(RUNS).filter((kind) => waiting[kind] && !(tasks[kind] && tasks[kind].state === "running"));
 }
 
+// Why a run failed, short: the cause, that nothing was lost and the step that fits, for one that Claude failed. The
+// detail of any other is short already (#600).
+const claudeFailed = (task) => Boolean(task.problem && task.problem.kind === "claude_failed");
+const failedSaid = (task) => (claudeFailed(task) ? `${task.problem.why}. ${task.problem.kept} ${task.problem.next}` : task.detail);
+
 function renderRuns() {
   const tasks = state.tasks || {};
   const waits = waitingRuns();
@@ -2635,7 +2648,10 @@ function renderRuns() {
     const ended = task.finished_at || task.started_at;
     if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail}`));
     else if (task.state === "failed") {
-      lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${task.detail}`));
+      lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${failedSaid(task)}`));
+      // The Claude run's detail is under its field report. A batch leaves none, so its own is folded here.
+      if (claudeFailed(task)) lines.push(kind === "claude" ? h("span", {}, "The field report on To do has the details.")
+        : h("details", {}, h("summary", {}, "What the batch did"), h("p", {}, task.problem.detail)));
       if (task.problem && task.problem.kind === "profile_changed") lines.push(profileChangeAnswers(kind, task, tasks));
     } else if (task.state === "cleared") {
       if (Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {
@@ -2733,10 +2749,16 @@ function healthCheck(id) {
 }
 
 // Pyrite's own health, in the status pop-up: a line for each check that warns or fails. A failure counts as a problem
-// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice.
+// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice, nor
+// are the calls to Claude that failed it (#600).
 function renderHealth() {
+  const saidAbove = Object.keys(RUNS).some((kind) => {
+    const task = (state.tasks || {})[kind];
+    return task && task.state === "failed" && claudeFailed(task);
+  });
   const checks = ((state.health && state.health.checks) || []).filter((check) =>
-    ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed"));
+    ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed")
+    && !(check.id === "claude" && saidAbove));
   const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
@@ -2807,7 +2829,7 @@ function refreshEnded(job) {
 function runEnded(kind, task, focusWas) {
   const run = RUNS[kind];
   if (task.state === "failed") {
-    announce(`${run.name} ${task.stopped ? "was stopped" : "failed"}: ${task.detail}`);
+    announce(`${run.name} ${task.stopped ? "was stopped" : "failed"}: ${failedSaid(task)}`);
     return;
   }
   if (task.state !== "done") return;

@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import launch
+from . import launch, whyfailed
 from .store import CODE_ROOT, get_job, log_event, now
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -57,8 +57,8 @@ def _model_in(cmd: list[str]) -> str:
 
 def failure(cmd: list[str], message: str, returncode: int) -> str:
     """What to tell you about a run that stopped with an error: in Pyrite's words where Claude Code's would mislead."""
-    if "not logged in" in message.lower():
-        return sign_in_help(cmd[0])
+    if whyfailed.cause(message) == "signin":
+        return sign_in_help(cmd[0])  # Whatever the wording: an expired sign-in needs the same command (#600).
     if NO_SUCH_MODEL.search(message):
         model = _model_in(cmd)
         return (f"Claude Code doesn't know the model{f' “{model}”' if model else ''}, or your plan can't use it. "

@@ -78,6 +78,7 @@ from . import (
     tracking,
     unenforced,
     update,
+    whyfailed,
     words,
     workday,
     worksearch,
@@ -768,6 +769,9 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
         detail = f"In your own workspace, {does} The demo doesn't run Claude."
     elif why:
         detail = f"{does} It can't start yet: {why}"
+    elif last.get("state") == "failed" and (last.get("problem") or {}).get("kind") == whyfailed.KIND:
+        # The cause and the step that fits it. The long detail is under the field report, said once (#600).
+        detail = f"The last run failed: {whyfailed.short(last['problem'])}"
     elif last.get("state") == "failed" and last.get("detail") and not last.get("stopped"):
         # Such as Claude Code signed out, which the button would only meet again. Once it's fixed, it's the way to retry.
         detail = f"The last run failed, so fix this first: {last['detail'].strip()}"
@@ -793,6 +797,16 @@ def _judge_order(jobs: list[dict[str, Any]], cfg: dict[str, Any], runs: dict[str
 # Where a job the field report names has got to since, in its words (#547).
 REPORT_NOW = {"ready": "ready to send", "needs_fix": "blocked by the assay", "shortlisted": "back in line to be tailored",
               "new": "back among prospects"}
+
+
+def _report_failed(briefing: dict[str, Any]) -> dict[str, Any] | None:
+    """A failed run's report in its parts, as daily.save_briefing kept them (#600), or None for any other."""
+    try:
+        named = json.loads(briefing.get("named") or "null")
+    except ValueError:
+        return None
+    failed = named.get("failed") if isinstance(named, dict) else None
+    return failed if isinstance(failed, dict) and failed.get("line") else None
 
 
 def _report_moved(conn, briefing: dict[str, Any], jobs: list[dict[str, Any]], orders: list[dict[str, Any]]) -> None:
@@ -1030,6 +1044,8 @@ def build_state(conn, cfg) -> dict[str, Any]:
                     key=lambda order: order["rank"])
     _badges(orders, jobs)
     if briefing:
+        if failed := _report_failed(briefing):
+            briefing["failed"] = failed
         _report_moved(conn, briefing, jobs, orders)
     # What the header counts as ready to send: what To do lists under Send, so the two never disagree (#525). A draft to
     # check again isn't, and is counted apart.

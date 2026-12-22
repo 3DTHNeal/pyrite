@@ -139,6 +139,8 @@ h1 { display: flex; align-items: center; font: 700 18px/1.2 var(--mono); letter-
 .sweep .alert { color: var(--bad); font-weight: 600; }
 .runs { margin: 0; }
 .runs:empty { display: none; }
+.runs summary { cursor: pointer; }
+.runs details p { margin: 4px 0; }
 .runs .run-answers { margin: 8px 0 2px; }
 .health .caution { color: var(--warn); }
 .btn:disabled { opacity: 0.55; cursor: default; }
@@ -203,6 +205,9 @@ div.order:hover { background: transparent; }
 .group-items .order { grid-template-columns: minmax(0, 1fr); padding: 6px 10px; }
 .group-items li { position: relative; }
 .group-items li::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; border-left: 2px solid var(--line); }
+.failed-report { margin-top: 6px; white-space: normal; color: var(--ink); }
+.failed-report summary { margin-top: 6px; cursor: pointer; color: var(--ink-2); }
+.failed-report details p { color: var(--ink-2); white-space: pre-wrap; }
 .stale-report { color: var(--ink-3); }
 .stale-report summary { cursor: pointer; font-size: 13px; }
 .stale-report p { margin-top: 6px; color: var(--ink-2); }
