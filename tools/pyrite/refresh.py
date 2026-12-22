@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, checks, claude_code, store
+from . import aiusage, checks, claude_code, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import finish_job, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -173,6 +173,23 @@ def clean_ask(ask: Any) -> str:
     return ask
 
 
+# The runs that write drafts of their own, as a refusal names each.
+RUNS = {tasks.CLAUDE: "daily run", tasks.TAILOR: "tailoring batch"}
+
+
+def waits(conn, job) -> str | None:
+    """Why a rewrite waits for a run that's going: a blocked draft is one the run may be writing now, so the two would
+    write over each other (#261). A ready draft is in no run's line. drafts.refusal holds Edit back the same way, and
+    the page asks nothing meanwhile (static/app.js, rewriteWaits)."""
+    if job["status"] != "needs_fix":
+        return None
+    latest = tasks.latest(conn)
+    for kind, name in RUNS.items():
+        if latest.get(kind, {}).get("state") == "running":
+            return f"The {name} may be rewriting this draft now. Rewrite it once that run is done."
+    return None
+
+
 def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
     """Why this job's draft can't have this kind of run right now, if there's a reason."""
     if IS_EXAMPLE:
@@ -187,7 +204,7 @@ def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
         return "This draft has no cover letter to refresh. Draft again writes one, if cover letters are on."
     if states(conn).get(job["id"], {}).get("state") == "running":
         return "This draft is already being rewritten."
-    return None
+    return waits(conn, job)
 
 
 def begin(conn, job_id: int, which: str = RESUME_KIND, ask: str = "") -> None:

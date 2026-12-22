@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import threading
+import time
 import unittest
 import unittest.mock as mock
 import urllib.error
@@ -14,7 +15,7 @@ from http.server import ThreadingHTTPServer
 import support
 from support import CFG, CONFIDENTIAL, LETTER, ClaudeRun
 
-from pyrite import checks, claude_code, cli, drafts, refresh, server, store
+from pyrite import checks, claude_code, cli, daily, drafts, refresh, server, store, tasks
 
 
 class EditDraft(ClaudeRun):
@@ -291,6 +292,71 @@ class RefreshKinds(ClaudeRun):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             parser.parse_args(["refresh", "3", "--letter", "--again"])
 
+
+
+class RewriteDuringARun(ClaudeRun):
+    """A daily run or a tailoring batch may be writing a blocked draft, so Refresh and Draft again wait for it, as Edit
+    does, or one writes over the other (#261)."""
+
+    def blocked(self, status="needs_fix"):
+        self.conn.execute("UPDATE jobs SET status = ? WHERE id = ?", (status, self.job))
+        self.conn.commit()
+
+    def test_neither_starts_on_a_draft_a_run_may_be_writing(self):
+        self.blocked()
+        (self.folder / "cover-letter.md").write_text(LETTER, encoding="utf-8")
+        for kind, name in ((tasks.CLAUDE, "daily run"), (tasks.TAILOR, "tailoring batch")):
+            task = tasks.begin(self.conn, kind)
+            for which in refresh.KINDS:
+                with self.subTest(run=kind, which=which):
+                    with self.assertRaisesRegex(ValueError, f"The {name} may be rewriting this draft now. Rewrite it once that run is done."):
+                        refresh.begin(self.conn, self.job, which)
+                    self.assertNotIn(self.job, refresh.states(self.conn))
+            with self.assertRaisesRegex(ValueError, "may be rewriting this draft now"):
+                drafts.save(self.conn, CFG, self.job, {"resume": self.draft + "\n"})
+            tasks._finish(self.conn, task, True, "Done.")
+        refresh.begin(self.conn, self.job)  # Once the run is done, it starts.
+        self.assertEqual(refresh.states(self.conn)[self.job]["state"], "running")
+
+    def test_refresh_cant_start_between_the_runs_reading_and_writing_a_draft(self):
+        # Started then, Refresh's rewrite would be lost under the run's own draft, or the run's under it.
+        self.blocked()
+        tasks.begin(self.conn, tasks.CLAUDE)
+        started = []
+
+        def fake(cmd, input=None, **kw):
+            try:
+                refresh.begin(self.conn, self.job)
+                started.append(True)
+            except ValueError:
+                started.append(False)
+            (self.folder / "resume.md").write_text(self.draft, encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout="Done.", stderr="")
+        with mock.patch.object(claude_code, "run_process", side_effect=fake):
+            daily.tailor(self.conn, CFG, self.job, "claude", time.monotonic() + 3600)
+        self.assertEqual(started[:1], [False])
+
+    def test_a_ready_draft_and_other_runs_dont_hold_it(self):
+        # No run writes a draft that's ready, and a pan or a generic resume writes none.
+        self.blocked("ready")
+        tasks.begin(self.conn, tasks.CLAUDE)
+        refresh.begin(self.conn, self.job)
+        self.blocked()
+        self.conn.execute("DELETE FROM events")
+        self.conn.execute("DELETE FROM tasks")
+        self.conn.commit()
+        tasks.begin(self.conn, tasks.SWEEP)
+        with mock.patch.object(tasks, "not_ready", return_value=None):
+            tasks.begin(self.conn, tasks.GENERIC, "")
+        refresh.begin(self.conn, self.job)
+
+    def test_the_page_says_so_before_it_asks_to_spend(self):
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        start = app[app.index("async function startRefresh("):app.index("// The rewrite buttons, with the line")]
+        self.assertIn("rewriteWaits(job)", start)
+        self.assertLess(start.index("rewriteWaits(job)"), start.index("window.confirm("))
+        page = (server.STATIC / "stages" / "tailoring.js").read_text(encoding="utf-8")
+        self.assertIn("rewriteWaits(job)", page[page.index("function tailoringRefresh("):page.index("// Check again, for a draft")])
 
 
 class LetterOnABlockedResume(ClaudeRun):

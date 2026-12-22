@@ -63,3 +63,5 @@ It still misses the right numbers in another unit, such as 42 ms cited to a fact
 Each takes an optional line of your own, typed beside the buttons, such as "lead with the test rig" or "shorter, three paragraphs". It goes into the prompt as your instruction, apart from the fenced posting, and is followed only as far as the hard rules allow: a line asking for a claim your fact bank doesn't support is still blocked by the assay. `pyrite refresh <id>` takes `--letter`, `--again` and `--ask`.
 
 A sent job's documents are the record of what went out, so none of these touch them.
+
+None of them starts on a blocked draft while the daily run or **Tailor these now** is going, since that run may be writing the same draft, and neither does an edit: each says so, and works again once the run is done.

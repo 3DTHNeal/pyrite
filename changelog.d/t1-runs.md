@@ -6,3 +6,4 @@
 
 - A daily run that finds Claude Code signed out leaves a field report, with what it did before that, rather than leaving yesterday's at the top. An expired sign-in or a rejected key counts as signed out too, and the Claude calls check no longer points at signing in when Claude was overloaded.
 - A blocked draft Claude had begun to rewrite when it failed goes back as it was, rather than staying half written.
+- **Refresh resume**, **Refresh cover letter** and **Draft again** no longer start on a blocked draft while the daily run or **Tailor these now** is going, when the two could write over each other. They say so first, as **Edit** does.

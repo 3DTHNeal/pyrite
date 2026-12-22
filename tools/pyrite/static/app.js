@@ -4166,8 +4166,24 @@ const REWRITES = {
 };
 const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
 
+// Why a rewrite waits: a run that's going may be writing this blocked draft now, so the two would write over each other
+// (#261). The server refuses it too (refresh.waits); this says so before asking to spend your Claude plan.
+function rewriteWaits(job) {
+  const tasks = state.tasks || {};
+  const run = job.status !== "needs_fix" ? null : tasks.claude && tasks.claude.state === "running" ? "daily run"
+    : tasks.tailor && tasks.tailor.state === "running" ? "tailoring batch" : null;
+  return run ? `The ${run} may be rewriting this draft now. Rewrite it once that run is done.` : "";
+}
+
+function rewriteRefused(kind, why) {
+  fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, why)));
+  $("refresh-error").scrollIntoView({ block: "nearest" });
+}
+
 async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
+  const waits = rewriteWaits(job);
+  if (waits) return rewriteRefused(kind, waits);
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
   // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
@@ -4184,8 +4200,7 @@ async function startRefresh(job, which, askEl) {
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, err.message)));
-    $("refresh-error").scrollIntoView({ block: "nearest" });
+    rewriteRefused(kind, err.message);
   }
 }
 
