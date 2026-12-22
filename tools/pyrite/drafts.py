@@ -402,8 +402,10 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
     called = checks.review_called_for(job["title"], posting)
     sources, heading_source, _ = checks._sealed_sources(cfg, ai=called)
     where: dict[str, Any] = {}
+    titles_at: dict[str, set[int]] = {}
     found = checks.check_drafts({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
-                                job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where)
+                                job["company"], job["title"], posting, job["source_key"], job["source_id"], where_out=where,
+                                titles_at=titles_at)
     if not called:
         for kind, text in documents.items():
             found[FILES[kind]][1].extend(checks.review_use_warnings({checks.DRAFT_LABELS[FILES[kind]]: text}, cfg))
@@ -415,7 +417,7 @@ def preview(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dic
 
     for kind, text in documents.items():
         errors, warnings = found[FILES[kind]]
-        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where)]
+        lines = [{**mark, "errors": here(mark["errors"])} for mark in checks.locate(text, errors, where, titles_at)]
         result[kind] = {"errors": here(errors), "warnings": warnings, "lines": lines}
     return result
 

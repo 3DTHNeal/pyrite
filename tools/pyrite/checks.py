@@ -15,6 +15,7 @@ import itertools
 import json
 import re
 import subprocess
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date
@@ -1397,7 +1398,7 @@ def check_text(
     posting: str = "", blocked: list[tuple[str, str]] | None = None, requisition: list[str] | None = None,
     record: str | None = None, facts: str | None = None, terms_out: list[str] | None = None,
     confirmed: frozenset[str] | None = None, claims_out: list[str] | None = None,
-    where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None,
+    where_out: dict[str, dict[str, list[dict[str, Any]] | None]] | None = None, titles_at: dict[str, set[int]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check one document's Markdown. kind is 'resume', 'letter' or 'answer', an answer to an application's own
     question, which has no name or contact line and may name the company and the posting's terms as a letter may, but
@@ -1414,7 +1415,9 @@ def check_text(
     where_out, when given, gains for each finding that lists numbers or terms the lines of `text` where the check read
     each one as flagged, {finding: {value: [{"line": n, "text": the line as written}]}}, read from the same view of the
     draft the check judged, so a line it set aside, such as the contact line or a letter's date, is never one of them.
-    A value is None where the rows the check read can't be matched to the rows as written for certain (#531)."""
+    A value is None where the rows the check read can't be matched to the rows as written for certain (#531).
+    titles_at, when given, gains for each title finding the numbers of the lines that claim it, counting from 1, since a
+    line that only names the same title isn't blocked for it (#484). It gains nothing where the rows can't be matched."""
     errors, warnings = [], []
     given = text.split("\n")
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
@@ -1530,8 +1533,12 @@ def check_text(
             errors.append(f"{label} has an unfilled placeholder: {placeholder.group(0)!r}")
 
     held_by = sources if record is None else f"{sources}\n{matchable(confirmations.without(record))}"
-    titles_found = (title_errors(claimed, held_by, guard, label, kind, title, warnings)
-                    + experience_title_errors(claimed, held_by, label))
+    title_rows: dict[str, set[int]] = {}
+    titles_found = (title_errors(claimed, held_by, guard, label, kind, title, warnings, title_rows)
+                    + experience_title_errors(claimed, held_by, label, title_rows))
+    claimed_at = _row_map(kept, claimed) if titles_at is not None else None
+    if titles_at is not None and claimed_at is not None:
+        titles_at.update({message: {claimed_at[row] + 1 for row in rows} for message, rows in title_rows.items()})
     errors += titles_found
     if claims_out is not None:
         claims_out += titles_found
@@ -4684,12 +4691,12 @@ def _no_one_else(body: str, sources: str) -> frozenset[str]:
 
 
 def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kind: str = "resume", target: str = "",
-                 warnings: list[str] | None = None) -> list[str]:
+                 warnings: list[str] | None = None, rows_out: dict[str, set[int]] | None = None) -> list[str]:
     """Titles the draft gives that the record doesn't hold. Role headings are checked against the heading source on
     their own, and a letter's greeting names its reader, so neither is read here. The job's own title may head a
     resume, as what it's applying for, and a letter may name it anywhere; in a resume's body it's a claim like any
     other. A title under headline_titles in [guard] passes on the headline alone: approving what a resume calls you
-    isn't approving a role you held."""
+    isn't approving a role you held. rows_out, when given, gains the rows of the body, from 0, each finding is for."""
     known = known_titles(sources)
     approved = guard.get("headline_titles", [])
     approved = [approved] if isinstance(approved, str) else approved if isinstance(approved, list) else []
@@ -4712,7 +4719,7 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
              for word in part.split()}
     held: dict[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...] | None, bool], bool] = {}
     rows: list[str] | None = None
-    for row in body.splitlines():
+    for at, row in enumerate(body.splitlines()):
         row = row.strip()
         if row in sourced or (kind == "resume" and row.startswith(("### ", "#### "))) or GREETING.match(row):
             continue
@@ -4790,6 +4797,8 @@ def title_errors(body: str, sources: str, guard: dict[str, Any], label: str, kin
             if message not in given:
                 given.add(message)
                 errors.append(message)
+            if rows_out is not None:
+                rows_out.setdefault(message, set()).add(at)
     return errors
 
 
@@ -6230,12 +6239,12 @@ EXPERIENCE_TITLE = re.compile(r"(?:^(?:[-+*•]\s+)?|\b(?i:my|our|(?:years?|mont
                               re.M)
 
 
-def experience_title_errors(body: str, sources: str, label: str) -> list[str]:
+def experience_title_errors(body: str, sources: str, label: str, rows_out: dict[str, set[int]] | None = None) -> list[str]:
     """Each title a draft gives as experience you have, right before "experience", that the record doesn't hold. The
-    job's own title is no exception: "My Principal ... experience" claims it (#400)."""
+    job's own title is no exception: "My Principal ... experience" claims it (#400). rows_out is as in title_errors."""
     errors: list[str] = []
     known: set[tuple[str, ...]] | None = None
-    for row in body.splitlines():
+    for at, row in enumerate(body.splitlines()):
         row = row.strip()
         if row.startswith(("#", "= ", "@")):
             continue
@@ -6263,8 +6272,12 @@ def experience_title_errors(body: str, sources: str, label: str) -> list[str]:
                 message = (f"{label} gives a title your record doesn't hold as experience you have: {phrase!r}. "
                            "\"My ... experience\" and \"years of ... experience\" claim the title. Name a title your "
                            "record holds, or say what you did.")
-                if not _held(key, known) and message not in errors:
+                if _held(key, known):
+                    continue
+                if message not in errors:
                     errors.append(message)
+                if rows_out is not None:
+                    rows_out.setdefault(message, set()).add(at)
     return errors
 
 
@@ -8148,13 +8161,15 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
                  title: str, posting: str = "", source_key: str = "", source_id: str = "",
                  terms_out: list[str] | None = None, confirmed: frozenset[str] | None = None,
                  claims_out: dict[str, list[str]] | None = None,
-                 where_out: dict[str, dict[str, Any]] | None = None) -> dict[str, tuple[list[str], list[str]]]:
+                 where_out: dict[str, dict[str, Any]] | None = None,
+                 titles_at: dict[str, set[int]] | None = None) -> dict[str, tuple[list[str], list[str]]]:
     """The text checks on a draft's documents, by file name: resume.md and, if it's there, cover-letter.md. What a
     folder holds is judged by check_application, and text not saved yet, such as an edit on the dashboard, by this.
     terms_out, when given, gains each term the resume is blocked for as not in the sources. confirmed is the lines you
     confirmed as honest (see check_text), and claims_out, when given, gains each document's title and role findings.
     where_out, when given, gains for each finding that lists numbers or terms {"file", "values"}: the lines each stands
-    on, as check_text's where_out gives them, for flagged_where (#531)."""
+    on, as check_text's where_out gives them, for flagged_where (#531). titles_at is as in check_text; each finding
+    starts with its document's label, so the two documents' are apart."""
     found: dict[str, tuple[list[str], list[str]]] = {}
     confirmed = confirmed_lines(cfg) if confirmed is None else confirmed
     claims: dict[str, list[str]] = {name: [] for name in drafts}
@@ -8163,7 +8178,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         resume = drafts["resume.md"]
         errors, warnings = check_text(resume, "resume", cfg, sources, company, title, posting=posting, record=heading_source,
                                       terms_out=terms_out, confirmed=confirmed, claims_out=claims["resume.md"],
-                                      where_out=placed["resume.md"])
+                                      where_out=placed["resume.md"], titles_at=titles_at)
         more_errors, more_warnings = check_resume_structure(resume, cfg, heading_source, confirmed, claims["resume.md"])
         found["resume.md"] = (errors + more_errors, warnings + more_warnings)
     if "cover-letter.md" in drafts:
@@ -8171,7 +8186,7 @@ def check_drafts(drafts: dict[str, str], cfg: dict[str, Any], sources: str, head
         errors, warnings = check_text(letter, "letter", cfg, sources, company, title, posting=posting,
                                       requisition=requisitions(posting, source_key, source_id), record=heading_source,
                                       confirmed=confirmed, claims_out=claims["cover-letter.md"],
-                                      where_out=placed["cover-letter.md"])
+                                      where_out=placed["cover-letter.md"], titles_at=titles_at)
         # A letter has no timeline to keep whole, but a role it prints is held to the record as a resume's is. With no
         # heading source the resume is blocked for it already.
         roles = prose_role_errors(_unconfirmed(letter, confirmed, "letter"), cfg, heading_source, company, title, sources, warnings)
@@ -8342,11 +8357,13 @@ LOCATE_MIN = 2
 LOCATE_WHOLE = 40
 
 
-def locate(text: str, errors: list[str], where: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def locate(text: str, errors: list[str], where: dict[str, Any] | None = None,
+           titles_at: dict[str, set[int]] | None = None) -> list[dict[str, Any]]:
     """Which lines of `text` each finding is about, as [{"line": n, "errors": [...]}], counting from 1. A finding is
     placed by what it quotes from the draft, so one that quotes nothing, such as a missing section, is about the whole
     document and marks no line. One that lists numbers or terms is placed only by `where`, check_drafts' where_out for
-    this text, at the lines the check flagged them on, and otherwise on none rather than by a guess (#531). This only
+    this text, at the lines the check flagged them on, and otherwise on none rather than by a guess (#531). A title
+    finding `titles_at` holds is placed on the lines it gives, not on every line naming the title (#484). This only
     points: the verdict is check_text's, never this."""
     lines = text.split("\n")
     marks: dict[int, list[str]] = {}
@@ -8358,7 +8375,13 @@ def locate(text: str, errors: list[str], where: dict[str, Any] | None = None) ->
             for number in sorted(numbers):
                 marks.setdefault(number, []).append(error)
             continue
+        if titles_at and titles_at.get(error):
+            for number in sorted(titles_at[error]):
+                marks.setdefault(number, []).append(error)
+            continue
         pieces = [a or b for a, b in QUOTED.findall(error)]
+        if error.startswith((_DIFFER, _MAY_DIFFER)) and pieces and any(pieces[0] in line for line in lines):
+            pieces = pieces[:1]  # The line it's about, quoted whole, before the title and the employer (#484).
         if not pieces:
             listed = LISTED.findall(error)
             pieces = [part.strip() for part in listed[-1].split(",")] if listed else []
@@ -8748,6 +8771,59 @@ def title_warnings(report: dict[str, Any]) -> list[str]:
     """The warnings in a report about a title the record doesn't hold or an employer it may not, which don't block a
     draft but are the writer's to read: they may say you held a title you didn't."""
     return [warning for warning in report.get("warnings", []) if any(marker in warning for marker in TITLE_WARNING_MARKERS)]
+
+
+# A title warning's parts, as _unsure_message and role_errors write them, each quote by repr().
+_REPR = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
+_ASKED_TITLE = re.compile(rf"^(?P<label>.+?) names a title your record doesn't hold, (?P<title>{_REPR})")
+_ASKED_PLACE = re.compile(rf"^{re.escape(_MAY_DIFFER)}: {_REPR}(?P<rest>.*)$", re.S)
+_PLACE_TITLE = re.compile(rf"^ names (?P<title>{_REPR})")
+
+
+def title_asked(warning: str) -> tuple[str, str]:
+    """The title a title warning asks about, or "" when it's about dates alone, and the kind of document it's in,
+    "resume" or "letter", or "" when it doesn't say."""
+    said = _ASKED_TITLE.match(warning)
+    place = None if said else _ASKED_PLACE.match(warning)
+    title = said or (_PLACE_TITLE.match(place["rest"]) if place else None)
+    kind = {"Resume": "resume", "Cover letter": "letter"}.get(said["label"], "") if said else ""
+    return (str(ast.literal_eval(title["title"])) if title else ""), kind
+
+
+def title_changes(before: dict[str, Any], after: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The title warnings the report `after` has that `before` didn't, and those it no longer has. They're compared by
+    document and title, and by employer or dates, never by the sentence they quote: a pass that takes an em dash out of
+    a warned sentence adds no title (#484). A title asked about once more than before is one added."""
+    def about(warning: str) -> tuple[str, ...]:
+        title, kind = title_asked(warning)
+        place = _ASKED_PLACE.match(warning)
+        if place:
+            return "at", place["rest"]
+        return ("title", kind, *_title_key(_title_line(title).split())) if title else ("whole", warning)
+
+    def beyond(these: list[str], those: list[str]) -> list[str]:
+        left = Counter(about(warning) for warning in those)
+        extra = []
+        for warning in these:
+            key = about(warning)
+            if left[key]:
+                left[key] -= 1
+            else:
+                extra.append(warning)
+        return extra
+    was, now = title_warnings(before), title_warnings(after)
+    return beyond(now, was), beyond(was, now)
+
+
+def polish_kept(asks: list[str], lost: list[str]) -> str:
+    """What the timeline says of a pass that cleared warnings and was kept, `lost` being the title warnings that went
+    with them, which are yours to know of: the draft may say it better now, or as if you held the title (#484)."""
+    where = {"resume": " in the resume", "letter": " in the cover letter", "": ""}
+    named = list(dict.fromkeys(f"{title!r}{where[kind]}" if title else "a role's dates" for title, kind in map(title_asked, lost)))
+    said = "Passed the assay with warnings, so one more pass cleared what it could: " + "; ".join(asks)[:400]
+    if not named:
+        return said
+    return f"{said.rstrip('. ')}. The assay no longer asks about {' or '.join(named[:3])}, so read what the draft says now."
 
 
 def reads_as_copied(overlap: dict[str, Any] | None) -> str:

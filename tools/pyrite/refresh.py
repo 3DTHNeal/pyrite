@@ -412,7 +412,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
             left: dict[str, bytes | None]) -> None:
     """One more pass over a rewrite that passed with warnings it can clear. Only the warnings about what this run
     writes are asked about. If the pass fails the assay, or adds a title warning the rewrite didn't have (adv-warnings),
-    the rewrite that passed goes back."""
+    the rewrite that passed goes back. The timeline says which, as the daily run's does (#484)."""
     asks = checks.polish_requests(report, letter=which != RESUME_KIND)
     if which == LETTER_KIND:
         # Only the letter's own, by the document each was found in: the resume's are for another run.
@@ -421,12 +421,17 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     if not asks or deadline - time.monotonic() < claude_code.MIN_ASK_SECONDS:
         return
     files, kept = _snapshot(ROOT / folder, changes(which, cfg))
+    why = "wasn't kept"
     try:
         text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
         _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         checked = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
-        if checked["ok"] and not set(checks.title_warnings(checked)) - set(checks.title_warnings(report)):
+        added, lost = checks.title_changes(report, checked)
+        if checked["ok"] and not added:
+            log_event(conn, job_id, "polished", checks.polish_kept(asks, lost))
+            conn.commit()
             return
+        why = "added a title to check" if checked["ok"] else "failed it instead"
     except ChangedOnDisk:
         raise
     except ClaudeFailed:
@@ -439,7 +444,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
         # A sent job's folder is a record, so it isn't rebuilt. The draft put back was judged before, so it's no try.
         finish_job(conn, cfg, job_id, count_try=False)
         # So the block of the pass thrown away isn't counted as a try of the rewrite that's back (#524).
-        log_event(conn, job_id, "polished", f"A pass to clear the assay's warnings wasn't kept, so the rewrite {store.PUT_BACK}.")
+        log_event(conn, job_id, "polished", f"A pass to clear the assay's warnings {why}, so the rewrite {store.PUT_BACK}.")
         conn.commit()
 
 

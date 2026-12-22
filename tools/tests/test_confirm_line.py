@@ -878,6 +878,42 @@ class InTheBrowser(Dashboard):
         self.assertIn("resume.md, lines ", notes[0])
         self.assertNotIn(f"first {checks.CONFIRMABLE_LINES} such lines", text)
 
+    def test_each_files_note_of_more_lines_comes_right_after_its_own(self):
+        # #484: one note for both files came after the letter's paragraphs, far below the resume's lines it's about.
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright isn't installed")
+        lead = "Firmware lead for the test rig, stage "
+        (self.folder / "resume.md").write_text(RESUME + "".join(f"\n- {lead}{chr(ord('a') + n)}." for n in range(13)), encoding="utf-8")
+        letter = support.LETTER.replace("\nSincerely", "".join(
+            f"\nI was the firmware lead for the test rig, stage {chr(ord('a') + n)}.\n" for n in range(11)) + "\nSincerely")
+        self.assertNotEqual(letter, support.LETTER)
+        (self.folder / "cover-letter.md").write_text(letter, encoding="utf-8")
+        self.assertFalse(pipeline.finish_job(self.conn, CFG, self.job)["ok"])
+        self.conn.commit()
+        with sync_playwright() as pw:
+            if not Path(pw.chromium.executable_path).exists():
+                self.skipTest("Playwright's Chromium isn't installed")
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1920, "height": 1080})
+                page.goto(f"http://127.0.0.1:{self.httpd.server_address[1]}/#job-{self.job}")
+                page.wait_for_selector("#drawer:not([hidden]) .job-number")
+                page.click("#drawer [role=tab]:text-is('Documents')")
+                page.locator("#drawer .confirm-lines").wait_for()
+                items = page.locator("#drawer .confirm-list > li").evaluate_all(
+                    "(all) => all.map((li) => [li.classList.contains('confirm-later'), li.innerText])")
+            finally:
+                browser.close()
+        notes = [at for at, (later, _text) in enumerate(items) if later]
+        files = ["cover-letter.md" if "cover-letter.md, line" in text else "resume.md" for _later, text in items]
+        self.assertEqual(len(notes), 2, items)
+        self.assertEqual(files, sorted(files, reverse=True))
+        self.assertEqual(notes, [files.index("cover-letter.md") - 1, len(items) - 1])
+        self.assertIn("3 more lines are blocked", items[notes[0]][1])
+        self.assertIn("1 more line is blocked", items[notes[1]][1])
+
 
 class PassedVerdict(Dashboard):
     """#306: a draft that passed says so on its panel, with when it was checked, so a pass records the time."""

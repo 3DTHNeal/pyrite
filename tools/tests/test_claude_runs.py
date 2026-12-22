@@ -110,6 +110,38 @@ class RefreshResume(ClaudeRun):
         self.claude(dashed, self.draft + "\n- When the Test Engineering Manager left, I took the role.\n")
         self.assertTrue(self.run_refresh())
         self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), dashed)
+        self.assertEqual(self.polished(), ["A pass to clear the assay's warnings added a title to check, so the rewrite that "
+                                           "passed is back."])
+
+    def polished(self):
+        return [row["detail"] for row in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'polished' "
+                                                           "ORDER BY id", (self.job,))]
+
+    def test_the_timeline_says_what_a_polish_cleared(self):
+        # #484: the timeline said only "Rewrite kept", with no word that a second pass ran.
+        self.claude(self.draft + "\n- Cut the build — and the wait.\n", self.draft + "\n- Cut the build and the wait.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertEqual(len(self.polished()), 1)
+        self.assertIn("one more pass cleared what it could: Resume uses an em dash", self.polished()[0])
+        self.assertNotIn("no longer asks", self.polished()[0])
+
+    def test_the_timeline_says_a_polish_failed_the_assay(self):
+        self.claude(self.draft + "\n- Cut the build — and the wait.\n", self.draft + f"\n- Built {CONFIDENTIAL} tooling.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertEqual(self.polished(), ["A pass to clear the assay's warnings failed it instead, so the rewrite that passed is back."])
+
+    def test_a_polish_that_only_rewords_a_warned_sentence_is_kept(self):
+        # #484: the warning quotes its sentence, so taking the dash out of it read as a new title.
+        polished = self.draft + "\n- When the Test Engineering Manager left suddenly, I took the role.\n"
+        self.claude(self.draft + "\n- When the Test Engineering Manager left — suddenly — I took the role.\n", polished)
+        self.assertTrue(self.run_refresh())
+        self.assertEqual((self.folder / "resume.md").read_text(encoding="utf-8"), polished)
+
+    def test_a_title_warning_a_polish_clears_is_on_the_timeline(self):
+        self.claude(self.draft + "\n- When the Test Engineering Manager left — suddenly — I took the role.\n",
+                    self.draft + "\n- Took on more of the lab.\n")
+        self.assertTrue(self.run_refresh())
+        self.assertIn("The assay no longer asks about 'Test Engineering Manager' in the resume", self.polished()[-1])
 
     def test_a_rewrite_after_a_block_is_told_of_the_title_warnings_too(self):
         unsure = "\n- When the Test Engineering Manager left, I took the role.\n"
@@ -1004,6 +1036,20 @@ class RunClaudeNow(ClaudeRun):
         self.claude_says(drafts=[dashed, self.draft + self.UNSURE])
         self.run_it()
         self.assertEqual(self.resume_on_disk(), self.draft + self.UNSURE)
+
+    def test_a_polish_that_only_rewords_a_warned_sentence_is_kept(self):
+        # #484: the warning quotes its sentence, so taking the dash out of it read as a new title.
+        polished = self.draft + "\n- When the Test Engineering Manager left suddenly, I took the role.\n"
+        self.claude_says(drafts=[self.draft + "\n- When the Test Engineering Manager left — suddenly — I took the role.\n", polished])
+        self.run_it()
+        self.assertEqual(self.resume_on_disk(), polished)
+
+    def test_a_title_warning_a_polish_clears_is_on_the_timeline(self):
+        dashed = self.draft + self.UNSURE + "- Cut the build — and the wait.\n"
+        self.claude_says(drafts=[dashed, self.draft + "\n- Took on more of the lab.\n"])
+        self.run_it()
+        said = [r["detail"] for r in self.conn.execute("SELECT detail FROM events WHERE job_id = ? AND kind = 'polished'", (self.posting,))]
+        self.assertIn("The assay no longer asks about 'Test Engineering Manager' in the resume", said[-1])
 
     def test_the_briefing_names_a_ready_draft_with_a_title_to_check(self):
         self.claude_says(drafts=[self.draft + self.UNSURE])

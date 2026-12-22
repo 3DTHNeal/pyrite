@@ -61,6 +61,29 @@ class EditDraft(ClaudeRun):
         # The letter wasn't sent, so the one on file is checked as it is.
         self.assertEqual(found["letter"]["errors"], [])
 
+    def marked(self, *added, kind="resume"):
+        """The added lines the live check marks as blocked, by their place among those added."""
+        start = len(self.draft.rstrip("\n").split("\n"))
+        found = drafts.preview(self.conn, CFG, self.job, {kind: "\n".join([self.draft.rstrip("\n"), *added]) + "\n"})[kind]
+        return [mark["line"] - start for mark in found["lines"]
+                if any("title your record doesn't hold" in e or e.startswith("Employer, title") for e in mark["errors"])], found
+
+    def test_only_the_line_that_claims_a_title_is_marked(self):
+        # #484: any line naming the title took the block of the one that claims it.
+        claims, warned = "- Promoted to VP of Engineering in 2024.", "- When the VP of Engineering left, I took the role."
+        for lines, marked in (((claims, warned), [1]), ((warned, claims), [2]), ((claims, "- Reported to the VP of Engineering."), [1]),
+                              ((claims, claims), [1, 2]), ((warned,), []),
+                              (("- My VP of Engineering experience.", "- Reported to the VP of Engineering."), [1]),
+                              (("<!-- a note -->", "", claims, warned), [3])):
+            with self.subTest(lines=lines):
+                got, found = self.marked(*lines)
+                self.assertEqual([number for number in got if number > 0], marked, found)
+
+    def test_a_line_that_only_names_the_employer_of_a_blocked_one_isnt_marked(self):
+        got, found = self.marked("- Embedded Software Engineer at Lakeshore Widgets, where I ran the lab.",
+                                 "- Visited Lakeshore Widgets for a supplier audit.")
+        self.assertNotIn(2, got, found)
+
     def test_the_editor_doesnt_send_you_to_edit_while_youre_in_it(self):
         # The live check said to change the name line "with Edit on the job", in Edit (#383).
         renamed = {**CFG, "candidate": {**CFG["candidate"], "name": "Alex Reyes"}}
