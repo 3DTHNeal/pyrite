@@ -1078,8 +1078,9 @@ TROUBLE_AFTER = re.compile(r"\s*(?:[\w-]+\s+)?(?:problems?|issues?|challenges?|t
 # Where the clause after a denied claim ends: a question, as "Who hasn't X?" or "Isn't X what I did every week?", asks
 # the reader to agree (#398).
 QUESTION_END = re.compile(r"[.!?](?=\s|$)")
-# Where a sentence starts: after a full stop, a question or exclamation mark, or a line break.
-SENTENCE_BREAK = re.compile(r"[.!?]\s|\n")
+# Where the sentence of a denial starts: after a full stop, a question or exclamation mark, or a line break, so the
+# negative of the line above, "I haven't led audits", is never read as this one's second.
+DENIAL_SENTENCE = re.compile(r"[.!?]\s|\n")
 # Where a clause starts, as the assay reads one, but not at a new subject: "Never have I not reproduced X" negates
 # twice whoever's speaking.
 DENIAL_CLAUSE = re.compile(r"[;,:()]|\s[-–]\s|—|\b(?:but|however|although|though|whereas|while|and|after|before|when|which|"
@@ -1161,7 +1162,7 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
         return "fused"
     # The assay reads no further back than this for the negative that denies a claim.
     before = text[max(0, start - claims.DENIAL_WINDOW):start]
-    opening = list(SENTENCE_BREAK.finditer(before))
+    opening = list(DENIAL_SENTENCE.finditer(before))
     clause = DENIAL_CLAUSE.split(before[opening[-1].end() if opening else 0:])[-1]
     if _negatives(clause + claim, disclaimers, len(clause)) >= 2 or PRAISED.search(clause):
         return "twice"
@@ -1173,7 +1174,7 @@ def _affirmed(text: str, start: int, end: int, disclaimers: list[str]) -> str | 
     window = text[end:end + claims.DENIAL_WINDOW]
     line_after = window.split("\n", 1)[0]
     after = AFTER_CLAUSE.split(line_after)[0]
-    rest = SENTENCE_BREAK.split(after)[0]
+    rest = DENIAL_SENTENCE.split(after)[0]
     negated = _negatives(clause, disclaimers)
     if negated and (NEGATED_AFTER.search(rest) or DOUBT_AFTER.search(rest) or BESTED_ME.search(rest)
                     or (NEGATIVE_RIGHT_BEFORE.search(clause) and TROUBLE_AFTER.match(line_after))):
@@ -2812,7 +2813,8 @@ PLURAL_ADVERBS = {"also", "often", "still", "now", "then", "all", "both", "each"
 # anyone else ("Lin became ...", "Staff Engineer on my team built the simulator", "I was Staff Engineer Lin's mentor").
 # Anything else approves nothing (#351).
 # Words that name someone other than the candidate as the subject of what follows them.
-PRONOUNS = {"he", "she", "they", "we", "you", "him", "them", "it", "his", "hers", "their"}
+# "His", "her" and "their" aren't here: "Staff Engineer on their controls team" says whose team, which _plain() reads.
+PRONOUNS = {"they", "we", "he", "she", "it", "i", "you", "them", "us", "this", "that"}
 # Words that open a phrase saying where or when, which may come before "I": "At Northbridge Robotics I became ...".
 ADVERBIAL_OPENERS = {"in", "at", "for", "during", "after", "before", "since", "from", "until", "by", "on", "over",
                      "within", "through", "throughout", "following", "upon", "when", "once", "while", "across", "under"}
@@ -3865,7 +3867,7 @@ _WISHES = (r"(?:hope[sd]?|hoping|aim(?:s|ed|ing)?|aspir(?:e[sd]?|ing)|want(?:s|e
            r"|intend(?:s|ed|ing)?|dream(?:s|ed|ing)?|goals?|ambitions?|aspirations?|targets?|objectives?|eager|excited|keen"
            r"|ready|working|striv(?:e|es|ing)|looking|like|love|prepar(?:e[sd]?|ing)|track|step|seek(?:s|ing)?|motivated"
            r"|determined|committed)")
-_BECOMING = (r"(?:be|become|becoming|grow(?:ing)?\s+into|step(?:ping)?\s+(?:up\s+)?(?:into|to)|mov(?:e|ing)\s+(?:up\s+)?(?:into|to)"
+_TO_BECOME = (r"(?:be|become|becoming|grow(?:ing)?\s+into|step(?:ping)?\s+(?:up\s+)?(?:into|to)|mov(?:e|ing)\s+(?:up\s+)?(?:into|to)"
              r"|reach(?:ing)?|mak(?:e|ing)|hold(?:ing)?(?:\s+the\s+(?:title|role|position)(?:\s+of)?)?|serv(?:e|ing)\s+as"
              r"|work(?:ing)?\s+as|land(?:ing)?|earn(?:ing)?(?:\s+the\s+(?:title|role)(?:\s+of)?)?"
              r"|tak(?:e|ing)\s+on(?:\s+the\s+(?:title|role)\s+of)?|ris(?:e|ing)\s+to|progress(?:ing)?\s+to|advanc(?:e|ing)\s+to"
@@ -3873,7 +3875,7 @@ _BECOMING = (r"(?:be|become|becoming|grow(?:ing)?\s+into|step(?:ping)?\s+(?:up\s
 GOAL_BEFORE = re.compile(
     rf"\b{_WISHES}(?:\s+(?!(?:(?-i:I)|and|but|so|then)\b)[\w'’-]+){{0,4}}?\s+(?:to|of|toward|towards)\s+"
     r"(?:(?:one\s+day|someday|eventually|soon|ultimately|then"
-    rf"|also|really|finally|quickly|in\s+time)\s+)?{_BECOMING}\s+(?:(?:a|an|the|my|our|your|their)\s+)?\Z"
+    rf"|also|really|finally|quickly|in\s+time)\s+)?{_TO_BECOME}\s+(?:(?:a|an|the|my|our|your|their)\s+)?\Z"
     r"|\b(?:my|our)\s+(?:(?:real|long-term|ultimate|main|next|career|stated|personal)\s+)?(?:goal|aim|ambition|aspiration"
     r"|dream|target|objective|plan|hope)\s+(?:is|was|would\s+be|will\s+be|remains)\s+(?:(?:a|an|the)\s+)?\Z"
     r"|\b(?:my|our)\s+(?:goal|target|dream|ideal|desired|preferred|intended|aspirational|hoped-for|wished-for)\s+(?:role|job"
@@ -4051,7 +4053,7 @@ JOB_TO_ME = re.compile(r"\s+(?:role|job|post|position|title|seat)\s+(?:(?:went|f
 # and "which I was after" say nothing of it, and "which I did" may mean what the clause before says.
 _HELD_TRAILING = (r"(?:\s+(?:later|then|once|also|briefly|eventually|afterwards?|myself|too|again|only|since|subsequently"
                   r"|now|today|currently|still|as\s+well))*")
-_HELD_WHERE = (r"(?=\s*(?:[.,;:!?)\]—–]|$)|\s+(?:(?:for|until|till|from|before|since|during|over|there|here|when)\b"
+_HELD_ENDS = (r"(?=\s*(?:[.,;:!?)\]—–]|$)|\s+(?:(?:for|until|till|from|before|since|during|over|there|here|when)\b"
                r"|in\s+(?:19|20)\d\d\b|at\s+(?!(?:the\s+(?:time|start|outset|moment)|first|times|least|once|heart"
                r"|that\s+point)\b)|with\s+(?-i:[A-Z])|after\s+(?!all\b)))")
 _HELD_ADVERBS = (r"(?:(?:later|also|then|once|eventually|soon|briefly|since|still|now|subsequently|ultimately|previously"
@@ -4061,7 +4063,7 @@ HELD_RELATIVE = re.compile(
     r"(?:(?:(?:a|an|the)\s+(?:same\s+|very\s+)?(?:title|role|position|job|post|rank|seat)\s+(?:(?:that|which)\s+)?"
     rf"|(?:which|that)\s+)(?-i:I)(?:['’]ve|\s+have|\s+had)?\s+{_HELD_ADVERBS}(?:(?:held|hold|had|have|became|become"
     rf"|(?:took|taken)\s+(?:over|on)|assumed|inherited|filled|occupied|stepped\s+into|earned|landed|won|got){_HELD_TRAILING}"
-    rf"|(?:was|been){_HELD_TRAILING}(?!\s+(?:after|with)\b)){_HELD_WHERE}"
+    rf"|(?:was|been){_HELD_TRAILING}(?!\s+(?:after|with)\b)){_HELD_ENDS}"
     rf"|as\s+(?-i:I)(?:['’]ve|\s+have|\s+had)?\s+{_HELD_ADVERBS}(?:was|became|become|been){_HELD_TRAILING}"
     r"(?=\s*(?:[.,;:!?)\]—–]|$)))", re.I)
 # Someone besides a title's holder whom a later "it was me" may point back to: "The VP asked for a volunteer; it was
@@ -6759,7 +6761,6 @@ NAME_OPENERS = {"then", "later", "eventually", "yes", "so", "and", "but", "when"
                 "previously", "formerly", "recently", "soon", "subsequently", "meanwhile", "indeed", "no", "my", "our"}
 # A name after "with", "for" or a comma that the sources use is more likely a tool, a customer or a place than an
 # employer.
-PRONOUNS = {"they", "we", "he", "she", "it", "i", "you", "them", "us", "this", "that"}
 LOOSE_INTRODUCERS = {"with", "for", ",", "in"}
 
 # Words before a title, in its clause, that say it's held or was: "I was ...", "As a former ...", "I have worked as ...".

@@ -88,9 +88,6 @@ class Layers(unittest.TestCase):
                  if name not in ("server.py", "cli.py", "launch.py", *ENTRY_POINTS) and "server" in imports_of(path, name)]
         self.assertEqual(users, [])
 
-    # Names checks.py gave two meanings before this was held. Take one off when it's renamed; add none.
-    REUSED = {("checks.py", "SENTENCE_BREAK"), ("checks.py", "PRONOUNS"), ("checks.py", "_HELD_WHERE"), ("checks.py", "_BECOMING")}
-
     def test_a_module_gives_a_name_one_meaning(self):
         # A second constant of the same name takes over from the first in every function above it, without a word: one for
         # #595 turned honest denials into claims, a thousand lines away.
@@ -104,7 +101,7 @@ class Layers(unittest.TestCase):
                     named.append(node.name)
                 found |= {(name, each) for each in named if each in seen}
                 seen |= set(named)
-        self.assertEqual(found, self.REUSED)
+        self.assertEqual(found, set())
 
 
 if __name__ == "__main__":

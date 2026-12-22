@@ -567,6 +567,30 @@ class Builder(unittest.TestCase):
                          [str((self.folder / "R.docx").resolve()), str((self.folder / "L.docx").resolve())])
 
 
+class DenialsOnLinesOfTheirOwn(unittest.TestCase):
+    """A denial is read from its own line: the line above it is another sentence, with a full stop or without one."""
+
+    def errors(self, text, kind):
+        if kind == "letter":
+            return checks.check_text(LETTER.rstrip() + f"\n\n{text}\n", kind, CFG, SOURCES, *LETTER_ROLE)[0]
+        return checks.check_text(text, kind, CFG, SOURCES)[0]
+
+    def test_a_negative_on_the_line_above_isnt_a_second_one(self):
+        for above in ("I have never done sales", "I haven't led a certification program", "No hardware layout experience",
+                      "I have not run a factory; I never wanted to"):
+            for denial in ("I have never worked under ISO 26262", "No ISO 26262 experience", "I have not worked under ISO 26262."):
+                for kind in ("answer", "letter"):
+                    with self.subTest(above=above, denial=denial, kind=kind):
+                        self.assertEqual(self.errors(f"{above}\n{denial}", kind), [])
+
+    def test_two_in_its_own_line_still_make_the_claim(self):
+        for text in ("I have never done sales\nI have never not worked under ISO 26262",
+                     "I have never done sales, and never have I not worked under ISO 26262",
+                     "I have never done sales\nI worked under ISO 26262"):
+            with self.subTest(text):
+                self.assertTrue(any("unsupported claim" in error for error in self.errors(text, "answer")))
+
+
 class BriefChecker(unittest.TestCase):
     def check(self, extra, posting=""):
         return checks.check_brief(BRIEF + extra, CFG, SOURCES, "Acme", "Staff Firmware Engineer", posting)
