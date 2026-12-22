@@ -4,8 +4,8 @@ name on each dialog and fold. The names are Chromium's own, from its accessibili
 import json
 
 import support
-import test_announce
 
+import test_announce
 from pyrite import store
 
 assert support  # imported first, for the throwaway workspace

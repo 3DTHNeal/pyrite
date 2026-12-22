@@ -18,6 +18,7 @@ const FOCUS_HEADINGS = { "view-stage": "#stage-page h2", "view-profile": "#profi
 let focusPlace = null;  // Where focus last was, as focusNoted() has it. Null once a click on the page let go of it.
 let focusStandIn = null;  // The heading it was put on for want of anything nearer: nowhere you went yourself.
 let focusByKey = false;  // Whether the last thing pressed was a key, so what gets focus is brought into view.
+let focusMoved = false;  // Whether it was put somewhere since the key now down was pressed.
 const focusBefore = new Map();  // Each open dialog or panel, with where focus was before it.
 
 const focusShown = (el) => Boolean(el && el.isConnected && el.getClientRects().length);
@@ -113,6 +114,7 @@ function focusPut(target, from) {
   if (heading && !target.hasAttribute("tabindex")) target.tabIndex = -1;
   target.focus({ preventScroll: true });
   if (document.activeElement !== target) return;
+  focusMoved = true;
   if (focusByKey) target.scrollIntoView({ block: "nearest", inline: "nearest" });
   focusStandIn = heading ? target : null;
   // A box drawn again while it was being typed in keeps its caret.
@@ -173,7 +175,12 @@ document.addEventListener("focusin", (e) => {
   if (e.target !== focusStandIn) focusStandIn = null;
   focusPlace = focusNoted(e.target);
 });
-document.addEventListener("keydown", () => { focusByKey = true; }, true);
+document.addEventListener("keydown", (e) => {
+  focusByKey = true;
+  // Enter held down presses again and again, and what has focus now isn't what it was pressed on: one press passes one.
+  if (!e.repeat) focusMoved = false;
+  else if (focusMoved && e.key === "Enter") e.preventDefault();
+}, true);
 document.addEventListener("pointerdown", () => {
   focusByKey = false;
   // A click on the page itself lets go of focus, and it stays let go.

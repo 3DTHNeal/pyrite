@@ -1,6 +1,7 @@
 """Profile's one-line boxes read whole: a fact on Achievements and Master resume's Headline wrap, grow as you type and
 never hold a line break (#656), and a line a blocked draft sends there is in view above the save bar (#653)."""
 import support
+
 import test_job_panel
 
 assert support  # imported first, for the throwaway workspace

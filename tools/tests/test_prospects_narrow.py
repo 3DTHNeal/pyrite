@@ -3,6 +3,7 @@
 import json
 
 import support
+
 import test_announce
 
 assert support  # imported first, for the throwaway workspace

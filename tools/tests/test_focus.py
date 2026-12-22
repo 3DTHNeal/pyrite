@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import support
-import test_announce
 
+import test_announce
 from pyrite import interviews, prep, store
 
 assert support  # imported first, for the throwaway workspace
@@ -209,6 +209,21 @@ class Redrawn(Focus):
             return rows, self.on(page)
         rows, on = self.keyboard(steps, "#radar", "#radar tbody tr[data-id]")
         self.assertEqual(on, ["BUTTON", "Pass", rows[1]])
+
+    def test_enter_held_down_on_pass_passes_one(self):
+        # Focus goes on to the next row's Pass, which the same press must not reach.
+        def steps(page):
+            page.locator("#radar tbody tr[data-id]").first.locator("button:text-is('Pass')").focus()
+            page.keyboard.down("Enter")
+            for _ in range(8):
+                page.wait_for_timeout(120)
+                page.keyboard.down("Enter")
+            page.keyboard.up("Enter")
+            left = page.evaluate("() => state.jobs.filter((j) => j.status === 'new').length")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(400)
+            return left, page.evaluate("() => state.jobs.filter((j) => j.status === 'new').length")
+        self.assertEqual(self.keyboard(steps, "#radar", "#radar tbody tr[data-id]"), (1, 0))
 
     def test_save_the_rule_keeps_focus(self):
         def steps(page):
