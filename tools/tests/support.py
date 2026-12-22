@@ -135,6 +135,7 @@ from pyrite import (  # noqa: E402
     doctor,
     drafts,
     nearby,
+    outreach,
     pipeline,
     prep,
     profile,
@@ -317,7 +318,7 @@ class ClaudeRun(Base):
         self.job = self.add(status="ready", app_folder=self.rel, description="A posting.")
         self.conn.commit()
         for target, name in ((refresh, "ROOT"), (prep, "ROOT"), (cli, "ROOT"), (server, "ROOT"), (store, "ROOT"), (daily, "ROOT"),
-                             (drafts, "ROOT"), (answers, "ROOT")):
+                             (drafts, "ROOT"), (answers, "ROOT"), (outreach, "ROOT")):
             patcher = mock.patch.object(target, name, self.root)
             patcher.start()
             self.addCleanup(patcher.stop)

@@ -179,6 +179,7 @@ EVENT_NAMES = {
     "draft_again_started": "Draft again started", "refresh_done": "Rewrite finished", "refresh_failed": "Rewrite failed",
     "draft_edited": "Edited the draft by hand", "line_confirmed": "Confirmed a line as honest", "answers_started": "Drafting answers to the form's questions",
     "answers_done": "Answers to the form's questions drafted", "answers_failed": "Answers to the form's questions failed",
+    "note_started": "Drafting a note", "note_done": "Note drafted", "note_failed": "Drafting a note failed",
     "prep_started": "Interview prep started", "prep_done": "Interview prep written", "prep_failed": "Interview prep failed",
     "autofill_started": "Autofill started", "autofill_done": "Autofill done", "autofill_failed": "Autofill failed",
     "gap_answered": "Answered a gap", "terms_blocked": "The assay blocked terms", "gap_seen": "Kept the draft after a gap", "work_search": "Work search record",

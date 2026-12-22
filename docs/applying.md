@@ -93,6 +93,18 @@ Its question is the last place a warning can reach you before the documents are 
 
 After applying, find the hiring manager and send one short note within a few days. Log it under **Reaching out** in the job panel with **Reached out**: the day (today unless you change it), who it went to and what you sent or asked, both optional. It goes in the job's timeline, the card shows **Reached out**, and the status stays as it is. Applications one to three days old with nothing logged share one **Reach out** item at the bottom of the to-do list, naming the one whose window closes first and counting the rest. `reach_out = false` under `[dashboard]` in `search.toml` leaves it off. Logging it moves the follow-up reminder to 7 days after the later of the application and the note, so it comes a week after you last made contact; a next step you set yourself is left alone. Log each later note the same way. `pyrite outreach <id> --to "the hiring manager" --note "..."` does it from the command line, with `--on YYYY-MM-DD` for a day before today.
 
+**Reaching out** can draft the note for you, one kind at a time:
+
+- a note to the hiring manager, on an application you've just sent;
+- a follow-up, once you've logged a note, they've replied, or the days before a follow-up reminder have gone by;
+- a thank-you, for a week after an interview, until you log a note since.
+
+It asks first, with what it may use of your Claude plan and what it sends. Claude drafts from your fact bank, the posting, this job's resume and letter, and what you've recorded on the job, with no tools. The assay checks it as it checks an answer, and only a note that passes is shown, with **Copy**. Pyrite never sends it: paste it into your own mail, then log it with **Reached out**, which clears the draft.
+
+A note names only people you've recorded, under **People**, as who a round was with, or as who a logged note went to. It says "you mentioned" only of what your notes on the interview hold, so write **How it went** before you ask for a thank-you. With nobody recorded it greets "Hiring Manager", and with no notes it only gives thanks. A tool the interviewer named may appear as theirs, with a line under the note to check it doesn't read as yours. The check can't judge tone, or whether a true fact is the right one, so read it before you send it.
+
+No note is offered while an interview is still to come, or for an offer. The button is greyed on a job with no resume in its folder, or while mail that may be their reply waits to be logged or dismissed. `pyrite note <id>` drafts and prints the same note from the command line.
+
 ## When a posting you applied to comes down
 
 A pan that finds a sent application's posting gone shows **Posting down** on its card and puts it on the to-do list, with when it will count as ghosted. If you've logged nothing since (no reply, interview or decision, and no next step of your own), and no possible reply from the inbox is waiting for you, the pan marks it **ghosted** once the posting has been down for `ghost_after_down_days` under `[run]` in `search.toml` (14 if unset; 0 turns it off). The timeline says the pan did it. If the posting comes back, the pan puts the job back to waiting, which it never does for a job you marked ghosted yourself. Reopen a job if they get in touch later. Ghosted jobs count beside rejections under the reply rate, never inside it.

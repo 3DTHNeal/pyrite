@@ -272,7 +272,7 @@ class OneJobQuestions(Calls):
 
     def test_past_or_at_the_limit_it_says_so(self):
         self.earlier_calls(17)
-        for key in ("refresh", "refresh_letter", "redraft", "prep", "answers"):
+        for key in ("refresh", "refresh_letter", "redraft", "prep", "answers", "note"):
             with self.subTest(key=key):
                 self.assertTrue(self.lead(key, 15).endswith("You're past your weekly limit of 15 (17 so far); this one-job "
                                                             "run isn't held by it."), self.lead(key, 15))

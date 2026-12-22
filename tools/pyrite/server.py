@@ -61,6 +61,7 @@ from . import (
     options,
     outcomes,
     outlook,
+    outreach,
     pay,
     prep,
     profile,
@@ -486,7 +487,8 @@ def _reach_out_order(waiting: list[dict[str, Any]]) -> dict[str, Any]:
         rest = sum(company not in shown for company in others)
         named = ", ".join(shown) + (f" and {rest} more" if rest else "")
         detail += f" {len(others)} more {'is' if len(others) == 1 else 'are'} due one too: {named}."
-    return {"rank": TODO_LATER, "kind": "Reach out", "job_id": first["id"], "text": f"{first['company']}: {first['title']}", "detail": detail}
+    return {"rank": TODO_LATER, "kind": "Reach out", "job_id": first["id"], "text": f"{first['company']}: {first['title']}", "detail": detail,
+            "drawer": "overview", "focus": "note"}
 
 
 def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, alerts: Sequence[dict[str, Any]] = (), ghost_days: int = 0,
@@ -533,11 +535,13 @@ def _orders(jobs: list[dict[str, Any]], fix_limit: int = DEFAULT_FIX_ATTEMPTS, a
                            "detail": _gone_text(job, ghost_days)})
         elif job["quiet"]:
             quiet = f"No reply in {job['days_since_applied']} days."
-            orders.append({"rank": TODO_LATER, "kind": "Gone quiet", "job_id": job["id"], "text": name, "own": quiet,
+            orders.append({"rank": TODO_LATER, "kind": "Gone quiet", "job_id": job["id"], "text": name, "own": quiet, "drawer": "overview", "focus": "note",
                            "detail": f"{quiet} Mark it ghosted, or try one last nudge."})
         elif job["status"] in ("applied", "responded") and stepped:
             when = f"Applied {_days(job['days_since_applied'])} ago." if job["days_since_applied"] is not None else ""
             orders.append({"rank": TODO_DUE, "kind": "Follow up", "job_id": job["id"], "text": name,
+                           # A step of your own may be no note at all.
+                           **({"drawer": "overview", "focus": "note"} if job["next_action"] == "Follow up" else {}),
                            "detail": f"{when} {job['next_action']}".strip()})
         elif job["status"] == "applied" and not job.get("reached_out") and job["days_since_applied"] in REACH_OUT_DAYS:
             reach.append(job)
@@ -911,6 +915,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     context = signals.context(conn, cfg, date.fromisoformat(today))
     jobs = [_enrich(r, cfg, today, swept_at=swept_at, context=context) for r in rows]
     replies, refreshes, preps, tries = possible_replies(conn), refresh.states(conn), prep.states(conn), fix_attempts(conn)
+    noted = outreach.states(conn)
     alerts = mail.open_alerts(conn)
     scams = _scam_alerts(alerts)
     history = _applied_by_company(conn)
@@ -924,6 +929,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
         job["worth_a_look"] = worth_a_look(job)
         job["round_step"] = job["id"] in stepped
         _attach_runs(job, replies, refreshes, preps, tries, scams)
+        job["note_run"] = noted.get(job["id"])
         _attach_history(job, history, limit)
         job["seen"] = job["id"] in seen
         job["reached_out"] = job["id"] in reached
@@ -1274,6 +1280,9 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["answers"] = answers.panel(job, cfg)
     job["answers_run"] = answers.states(conn).get(job_id)
     job["can_answer"] = answers.refusal(conn, job) is None
+    # The note the application is due, with the draft of it that passed (#229).
+    job["note"] = outreach.panel(conn, get_job(conn, job_id), cfg)
+    job["note_run"] = outreach.states(conn).get(job_id)
     # Offered on any job you've heard back from. Without a resume to write from it's greyed, saying why.
     job["can_prep"] = prep.preppable(job["status"], bool(job["rounds"]))
     job["prep_blocked"] = prep.no_resume(job) if job["can_prep"] else ""
@@ -1472,6 +1481,8 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
         drafts.save(conn, cfg, job_id, body)
     elif action in REFRESH_ACTIONS:
         refresh.start(conn, job_id, REFRESH_ACTIONS[action], body.get("ask"))
+    elif action == "draft_note":
+        outreach.start(conn, job_id)
     elif action == "interview_prep":
         prep.start(conn, job_id)
     elif action == "reopen":

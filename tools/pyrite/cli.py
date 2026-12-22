@@ -25,7 +25,7 @@ from .store import ROOT, STATUSES, connect, get_job, job_dict, load_config, log_
 from .workspace import INIT_EXAMPLE, INIT_EXAMPLE_HOSTS, INIT_EXAMPLE_NAME, INIT_SKIP, INIT_YOURS  # noqa: F401
 
 # With no workspace set, these would write into the fictional example inside this repository.
-NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "status", "outreach", "add",
+NEEDS_WORKSPACE = {"ai-usage", "answers", "discover", "rescore", "inbox", "triage", "folder", "finish", "refresh", "prep", "note", "status", "outreach", "add",
                    "brief", "serve", "seed", "sweep", "run", "task", "fill", "autofill", "open", "backup", "restore"}
 # Except these, when nothing names a workspace at all: the dashboard then opens on making one, over the demo.
 SETUP_COMMANDS = {"serve", "open"}
@@ -424,6 +424,25 @@ def cmd_skills(args, conn):
     today = date.today()
     for skill in sorted(skillage.known(), key=lambda s: s.since, reverse=True):
         print(f"{skill.since:%Y-%m}  {skillage.existed(skill, today):4.1f} years  {words.plain(skill.name)}")
+
+
+@_with_db
+def cmd_note(args, conn):
+    """Have Claude draft the note an application is due, and print it. The dashboard's button runs this with --worker."""
+    from . import outreach
+
+    if not args.worker:
+        try:
+            outreach.begin(conn, args.id)
+        except ValueError as err:
+            sys.exit(str(err))
+    cfg = load_config()
+    ok = outreach.run(conn, cfg, args.id)
+    if not ok:
+        sys.exit(outreach.states(conn)[args.id]["detail"])
+    found = outreach.panel(conn, get_job(conn, args.id), cfg)
+    if found and found["text"]:
+        print("\n\n".join([found["text"], *(f"Worth a look: {warning}" for warning in found["warnings"])]))
 
 
 @_with_db
@@ -1681,6 +1700,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "With none, shows the answers that passed.")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_answers)
+
+    p = command("note", "have Claude draft the note, follow-up or thank-you an application is due, for you to send")
+    p.add_argument("id", type=int, help=JOB_ID)
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_note)
 
     p = command("prep", "have Claude write an interview prep brief, kept only if it passes the assay")
     p.add_argument("id", type=int, help=JOB_ID)

@@ -12,7 +12,7 @@ from pathlib import Path
 import support  # noqa: F401  Points Pyrite at a throwaway workspace before it loads.
 from support import CFG, MODEL, ClaudeRun
 
-from pyrite import answers, daily, generic, guide, prep, refresh, sends, server, spend, store, tasks
+from pyrite import answers, daily, generic, guide, outreach, prep, refresh, sends, server, spend, store, tasks
 
 PAGE = store.CODE_ROOT / "docs" / f"{sends.PAGE}.md"
 
@@ -120,7 +120,7 @@ class Workspace(unittest.TestCase):
     def test_a_git_repository_says_its_branch_files_and_commits_go_too(self):
         (self.root / ".git").mkdir()
         said = sends.view(CFG, self.root)
-        for key in (tasks.CLAUDE, tasks.TAILOR, "refresh", "prep", "answers", "generic"):
+        for key in (tasks.CLAUDE, tasks.TAILOR, "refresh", "prep", "answers", "note", "generic"):
             with self.subTest(key=key):
                 self.assertIn("git branch, which files changed and its last few commit messages", said[key])
         for key in ("outlook", "culture", "localtax", "worksearch", "fact_import", "fact_interview", "ai_usage"):
@@ -207,6 +207,24 @@ class HeldToThePrompt(ClaudeRun):
         self.held(text, sends.SENDS["answers"])
         self.assertIn("QUESTION-MARK", text)
         self.assertIn("the questions you pasted", sends.SENDS["answers"])
+
+    def test_a_note(self):
+        from pyrite import interviews
+        self.conn.execute("UPDATE jobs SET status = 'interviewing', applied_at = ? WHERE id = ?", (store.now(), self.job))
+        interviews.add_person(self.conn, self.job, {"name": "Person Mark", "role": "recruiter", "email": "mark@example.com"})
+        interviews.add_round(self.conn, self.job, {"at": "2020-01-02", "kind": "panel", "with_whom": "Panel Mark", "notes": "NOTES-MARK"})
+        store.log_outreach(self.conn, self.job, "", "Sent Mark", "SENT-MARK")
+        job = store.get_job(self.conn, self.job)
+        due = outreach.due(self.conn, job, CFG)
+        text = outreach.prompt(job, self.rel, due, outreach.recorded(self.conn, job, due), cfg=CFG)
+        said = sends.SENDS["note"]
+        self.held(text, said)
+        for words, carried in (("the names and roles of its people", "Person Mark, recruiter"), ("its interview rounds with your notes", "NOTES-MARK"),
+                               ("what you logged as sent", "SENT-MARK"), ("the day you applied", "Applied on")):
+            with self.subTest(words=words):
+                self.assertIn(words, said)
+                self.assertIn(carried, text)
+        self.assertNotIn("mark@example.com", text)
 
     def test_a_generic_resume(self):
         rel = f"{generic.FOLDER}/one"

@@ -737,6 +737,13 @@ async function openOrder(o, sluiceIds) {
     }
     return;
   }
+  // One that asks for a note opens at Reaching out, where it's drafted and logged (#229).
+  const reaching = opened && o.focus === "note" && $("drawer").querySelector("#reaching-out");
+  if (reaching) {
+    reaching.scrollIntoView({ block: "start" });
+    reaching.querySelector("h3").focus();
+    return;
+  }
   if (!opened || !o.round_id || o.kind !== "How it went") return;
   const round = $("drawer").querySelector(`[data-round="${Number(o.round_id)}"]`);
   const button = round && [...round.querySelectorAll("button")].find((b) => b.textContent === "How it went");
@@ -2896,6 +2903,7 @@ function sayWhatEnded(focusWas) {
     runs: Object.fromEntries(Object.keys(RUNS).filter((kind) => tasks[kind] && tasks[kind].state === "running").map((kind) => [kind, tasks[kind].id])),
     preps: new Set(state.jobs.filter(prepping).map((job) => job.id)),
     refreshes: new Set(state.jobs.filter(refreshing).map((job) => job.id)),
+    notes: new Set(state.jobs.filter(noting).map((job) => job.id)),
   };
   const seen = goingSeen;
   goingSeen = going;
@@ -2909,6 +2917,23 @@ function sayWhatEnded(focusWas) {
     const job = state.jobs.find((j) => j.id === id);
     if (job) refreshEnded(job);
   });
+  [...(seen.notes || [])].filter((id) => !going.notes.has(id)).forEach((id) => {
+    const job = state.jobs.find((j) => j.id === id);
+    if (job) noteEnded(job);
+  });
+}
+
+// A note drafted, or not, said wherever you are. With its job's panel open, focus that was on "Drafting" or lost goes
+// to the note once the panel is drawn with it, never from something you've gone on to.
+function noteEnded(job) {
+  const run = job.note_run || {};
+  if (!["done", "failed"].includes(run.state)) return;
+  const name = `${job.company}: ${job.title}`;
+  announce(run.state === "failed" ? `The note for ${name} wasn't drafted: ${run.detail}` : `Note drafted for ${name}. It's on Overview, under Reaching out.`);
+  const had = document.activeElement;
+  if (openJobId === job.id && (!had || had === document.body || had.matches("#reaching-out .note-going"))) {
+    focusOnOpen = { id: job.id, selector: "#reaching-out .note-draft" };
+  }
 }
 
 // A rewrite's end said wherever you are, kept or not, with what it said (r4 QA 13).
@@ -4337,7 +4362,8 @@ function confirmLinesBlock(job) {
 const refreshing = (job) => Boolean(job.refresh && job.refresh.state === "running");
 const prepping = (job) => Boolean(job.prep && job.prep.state === "running");
 const researching = (job) => Boolean(job.culture && job.culture.state === "running");
-const working = (job) => refreshing(job) || prepping(job) || researching(job) || answering(job);
+const noting = (job) => Boolean(job.note_run && job.note_run.state === "running");
+const working = (job) => refreshing(job) || prepping(job) || researching(job) || answering(job) || noting(job);
 const fileHref = (file) => `/files/${file.split("/").map(encodeURIComponent).join("/")}`;
 
 // The three rewrites Claude can do on a draft you haven't sent, and what each says. Each takes the optional line typed
@@ -4802,6 +4828,48 @@ function localToday(plus = 0) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+// #229: the note this application is due, drafted by Claude and shown once it passes the assay. You copy it and send it.
+const NOTE_KINDS = { reach_out: "a note to the hiring manager", follow_up: "a follow-up", thank_you: "a thank-you" };
+
+async function startNote(job, error) {
+  if (!window.confirm(`Have Claude draft ${NOTE_KINDS[job.note.kind]} from your fact bank, resume and what you recorded here?${spendLead("note")}\n\nIt takes a few minutes and uses your Claude plan. It's shown only if it passes the assay, and you send it yourself.${spendSaid("note")}${sendsSaid("note")}`)) return;
+  if (!await actHere(job, { action: "draft_note" }, error)) return;
+  const going = $("drawer").querySelector("#reaching-out .note-going");
+  if (going) going.focus();
+  announce("Claude is drafting the note. It takes a few minutes, and this says when it's done.");
+}
+
+function noteBlock(job) {
+  const note = job.note;
+  if (!note) return null;
+  const text = h("p", { class: "answer-text note-draft", tabindex: "-1" }, note.text);
+  const copy = h("button", { class: "btn small", type: "button", onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(note.text);
+      copy.textContent = "Copied";
+      announce("Copied the note.");
+    } catch (err) {
+      // No clipboard, as on a page served without HTTPS under another name: selected instead, ready for Ctrl+C.
+      window.getSelection().selectAllChildren(text);
+      announce("Couldn't copy it, so it's selected: copy it with the keyboard.");
+    }
+  } }, "Copy");
+  const run = note.run || {};
+  const error = h("p", { class: "error", role: "alert" });
+  return h("div", { class: "stack note-block" },
+    noting(job) ? h("div", { class: "callout note-going", tabindex: "-1" }, h("strong", {}, "Claude is drafting it"),
+      h("p", {}, "This takes a few minutes. You can close this panel."))
+      : run.state === "failed" ? h("div", { class: "callout bad" }, h("strong", {}, `Drafting failed, ${ago(run.at)}`),
+        run.detail.split("\n").filter(Boolean).map((line) => h("p", {}, line))) : null,
+    note.stale ? h("p", { class: "muted" }, note.stale) : null,
+    note.text ? text : null,
+    note.warnings.map((w) => h("p", { class: "muted" }, w)),
+    h("div", { class: "row" }, note.text ? copy : null,
+      h("button", { class: "btn small", type: "button", disabled: noting(job) || inDemo() || Boolean(note.blocked), title: note.blocked || demoTitle(),
+        onclick: () => startNote(job, error) }, noting(job) ? "Drafting…" : note.text ? "Draft it again" : `Draft ${NOTE_KINDS[note.kind]}`)),
+    error);
+}
+
 // Logs a note or message about a sent application. Each one shows in the timeline, and the follow-up reminder moves to a week after it.
 function outreachBlock(job) {
   if (!job.can_reach_out) return null;
@@ -4813,9 +4881,10 @@ function outreachBlock(job) {
   const note = h("input", { placeholder: "What you sent or asked (optional)", "aria-label": "Note about reaching out", maxlength: String(LIMITS.note) });
   keepDraft(job.id, "outreachNote", note, "");
   const said = job.reached_out
-    ? "Logged in the timeline. Log each note you send, such as a follow-up."
+    ? "Logged in the timeline. Log each note you send."
+    : job.note && job.note.kind !== "reach_out" ? "Logging a note moves the follow-up reminder to a week after it."
     : "A short note to the hiring manager within a few days of applying. Logging it moves the follow-up reminder to a week after it.";
-  return h("div", {}, h("h3", {}, "Reaching out"), h("p", { class: "muted" }, said),
+  return h("div", { id: "reaching-out" }, h("h3", { tabindex: "-1" }, "Reaching out"), h("p", { class: "muted" }, said), noteBlock(job),
     h("div", { class: "stack" }, to, note, h("div", { class: "row" }, day,
       h("button", { class: "btn", type: "button",
         onclick: () => tryAct(job.id, { action: "reached_out", date: day.value, to: to.value, note: note.value }, "Couldn't log that",

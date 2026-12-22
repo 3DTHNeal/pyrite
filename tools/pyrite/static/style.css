@@ -960,6 +960,8 @@ textarea { width: 100%; resize: vertical; }
 .rewrite-row + .row { margin-top: 6px; }
 .rewrite-ask { flex: 1 1 100%; min-width: 0; }
 .answer-text { white-space: pre-wrap; }
+.note-block { margin: 8px 0; }
+.note-draft { overflow-wrap: anywhere; background: var(--surface-2); padding: 8px 12px; border-radius: 4px; }
 
 /* The notice a browser without Pyrite's key gets, over everything, since nothing else on the page can work. */
 .key-needed { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: var(--bg); }
