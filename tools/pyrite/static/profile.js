@@ -539,10 +539,13 @@ function profileNeeds() {
   const items = profileData.needs;
   const list = items.length ? items.map((item) => {
     const step = profileSection(item.step);
+    // The import's card is right above, with what this would say and the button this presses.
+    const here = item.action === "pick-resume";
     return h("li", { class: `profile-need ${item.severity}` },
       h("span", { class: "visually-hidden" }, item.severity === "bad" ? "Important: " : ""),
-      h("div", {}, h("b", {}, item.title), h("small", {}, withCode(item.detail))),
-      step ? h("button", { class: `btn small${item.severity === "bad" ? " primary" : ""}`, type: "button", onclick: () => profileOpen(step) },
+      h("div", {}, h("b", {}, item.title), here ? null : h("small", {}, withCode(item.detail))),
+      here ? h("button", { class: "btn small", type: "button", onclick: profilePickResume }, "Pick a resume…")
+      : step ? h("button", { class: `btn small${item.severity === "bad" ? " primary" : ""}`, type: "button", onclick: () => profileOpen(step) },
         profileOpenLabel(step)) : null);
   }) : [h("li", { class: "profile-need info" }, h("div", {}, h("b", {}, "Nothing needs you."),
     h("small", {}, "Pyrite lists things here when setup isn't finished or a file can't be read as it should.")))];
@@ -735,27 +738,30 @@ function profileSetupPanel() {
   // Usually the next required section. With a resume in and no achievements, Import facts comes first, as it drafts
   // them from that resume, and Achievements stays a button away for anyone who'd rather write them.
   const next = profileSection(guide.first || guide.next) || profileData.steps.find((s) => s.status !== "set");
+  // The card above has the page's one gold button while there's a resume to pick or to draft facts from (#634).
+  const offered = Boolean(profileData.resume_offer);
+  const picking = !offered && Boolean(profileData.import_offered);
   const instead = guide.first && guide.next && guide.first !== guide.next ? profileSection(guide.next) : null;
   return h("section", { class: "panel profile-setup", "aria-label": "Setup" },
     h("div", { class: "profile-setup-head" }, h("h2", {}, "Setting up"), h("span", { class: "muted" }, profileProgressLine(guide))),
     profileProgress(guide),
-    h("p", {}, "Setup goes through the sections below in order, and the required ones are marked. Each says why it matters "
-      + "and what it writes. Leave whenever you like: what's done is read from your files, so setup picks up where they are."),
-    next ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => profileGo(next.id) },
-      guide.set ? `Continue setup: ${next.label}` : `Start setup: ${next.label}`),
+    h("p", {}, "Leave whenever you like, and carry on later."),
+    next && !offered ? h("div", { class: "row" }, h("button", { class: `btn${picking ? "" : " primary"}`, type: "button", onclick: () => profileGo(next.id) },
+      picking ? `By hand instead: ${next.label}` : `Continue setup: ${next.label}`),
       instead ? h("button", { class: "btn", type: "button", onclick: () => profileGo(instead.id) }, `${instead.label} by hand`) : null) : null);
 }
 
 function renderProfileHub(root) {
+  // What to do next goes first: Setup done once it is, else the resume to pick or to draft facts from, then the progress.
+  const setup = profileSetupPanel();
+  const resume = profileImportedOffer(null) || (profileGuiding() && profileData.editable && profileData.import_offered ? profileImporter() : null);
   fill(root,
     h("div", { class: "profile-top" },
       h("div", {}, h("h2", {}, "Profile"),
         h("p", { class: "muted" }, profileData.editable
           ? "Everything Pyrite knows about you and your search. Changes apply to the next draft and the next board check."
           : "Everything Pyrite knows about the demo's fictional candidate. Saving is off in the demo."))),
-    profileSetupPanel(),
-    profileImportedOffer(null),
-    profileGuiding() && profileData.editable && profileData.import_offered ? profileImporter() : null,
+    ...(profileDone ? [setup, resume] : [resume, setup]),
     profileNeeds(),
     h("div", { class: "profile-groups" }, profileCards()),
     profileHistory());
@@ -945,23 +951,41 @@ async function profileSave(step, foot, button, error, then) {
   }
 }
 
-// Start from the resume you have: a .docx, PDF or .txt resume read on this computer, with no AI, into Name and contact,
+// Start with your resume: a .docx, PDF or .txt resume read on this computer, with no AI, into Name and contact,
 // Work history and Master resume. It shows what it read, with the lines it wasn't sure of, and each file's diff, and
 // saves only when you say so, as one save that History keeps. It writes no achievements into facts.md.
 const PROFILE_IMPORT_MAX = 5_000_000;  // As server.py's MAX_RESUME.
+const PROFILE_IMPORT_TYPES = ".docx,.pdf,.txt";
 const PROFILE_IMPORTS = ["history", "masters"];  // The sections that offer it while they're empty.
 
 // Only while there's nothing to start from: Work history with no employer, or a master resume with nothing written.
 const profileImportOffered = (step) => profileData.editable && PROFILE_IMPORTS.includes(step.id)
   && (step.id === "history" ? !profileData.timeline.employers.length : Boolean(profileData.resume_unwritten));
 
+// Pick a resume… pressed somewhere else, as on To do: the same file picker, then Profile, whose card reads the file.
+// The picker stays in the page, since To do is drawn again under it once a minute.
+let profilePicked = null;
+let profilePicker = null;
+function profilePickResume() {
+  if (!profilePicker) {
+    profilePicker = h("input", { type: "file", accept: PROFILE_IMPORT_TYPES, hidden: true });
+    profilePicker.addEventListener("change", () => {
+      profilePicked = profilePicker.files[0] || null;
+      profilePicker.value = "";
+      if (profilePicked) showTab("profile");
+    });
+    document.body.append(profilePicker);
+  }
+  profilePicker.click();
+}
+
 function profileImporter() {
-  const box = h("section", { class: "panel profile-import", "aria-label": "Start from the resume you have" });
-  const picker = h("input", { type: "file", accept: ".docx,.pdf,.txt", hidden: true });
+  const box = h("section", { class: "panel profile-import", "aria-label": "Start with your resume" });
+  const picker = h("input", { type: "file", accept: PROFILE_IMPORT_TYPES, hidden: true });
   const start = () => fill(box,
-    h("h3", {}, "Start from the resume you have"),
-    h("p", { class: "muted" }, "Pick your resume as a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, "
-      + "and shows what it found before anything is saved. The file itself isn't kept."),
+    h("h3", {}, "Start with your resume"),
+    h("p", { class: "muted" }, "Pick a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, and shows "
+      + "what it found before anything is saved. The file isn't kept."),
     h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => picker.click() }, "Pick a resume…")),
     picker);
   // Drawn again over what had the focus, so the focus goes to its button rather than the top of the page.
@@ -973,10 +997,7 @@ function profileImporter() {
     again();
     box.append(h("p", { class: "error", role: "alert" }, message));
   };
-  picker.addEventListener("change", () => {
-    const file = picker.files && picker.files[0];
-    picker.value = "";
-    if (!file) return;
+  const open = (file) => {
     if (file.size > PROFILE_IMPORT_MAX) {
       failed(`${file.name} is too big to be a resume: the most Pyrite reads is ${PROFILE_IMPORT_MAX / 1_000_000} MB.`);
       return;
@@ -994,6 +1015,11 @@ function profileImporter() {
       }
     };
     reader.readAsDataURL(file);
+  };
+  picker.addEventListener("change", () => {
+    const file = picker.files && picker.files[0];
+    picker.value = "";
+    if (file) open(file);
   });
   // The preview is a page of its own, so it isn't read out: one line says what was read, and the focus goes to its heading.
   const show = (read) => {
@@ -1064,6 +1090,11 @@ function profileImporter() {
       actions, error);
   };
   start();
+  if (profilePicked) {
+    const file = profilePicked;
+    profilePicked = null;
+    open(file);
+  }
   return box;
 }
 

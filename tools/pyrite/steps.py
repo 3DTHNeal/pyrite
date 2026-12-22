@@ -184,7 +184,7 @@ def view() -> dict[str, Any]:
     except ValueError:
         cfg = {}
     found: dict[str, Any] = {
-        # Start from the resume you have, offered while there's no resume to start from: no employer in the Timeline,
+        # Start with your resume, offered while there's no resume to start from: no employer in the Timeline,
         # or a master resume with nothing written in it.
         "import_offered": not factsdoc.Doc(texts["facts"]).timeline(profile.known_titles(cfg))[0]
                           or doctor.unwritten(texts["resume"]),

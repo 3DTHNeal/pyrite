@@ -1,5 +1,7 @@
 ### Changed
 
+- A new workspace's **To do** starts with **Start with your resume**, which picks the file right there. On **Profile** that card comes first, with the page's one gold button.
+- **Prospects** and **Pipeline** say what fills them when they're empty, instead of "No prospects match" and six empty boxes.
 - After you pick a resume, a screen reader hears one line saying what was read, and the focus moves to the preview, rather than the whole resume being read aloud.
 
 ### Fixed

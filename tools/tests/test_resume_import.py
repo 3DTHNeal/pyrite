@@ -683,7 +683,7 @@ class Command(Tmp):
 
 
 class FromTheDashboard(Tmp):
-    """Start from the resume you have: the file travels inside JSON, is read on this computer and not kept, and what it
+    """Start with your resume: the file travels inside JSON, is read on this computer and not kept, and what it
     read is shown with the diff of every file it would change before anything is written."""
 
     def workspace(self, blank=True):
@@ -1013,7 +1013,7 @@ class InTheBrowser(Tmp):
         self.assertIn("What changes in your files: resume.md, facts.md, cover-letter.md", read)
         self.assertEqual(profile.read("resume"), MESSY_MARKDOWN)
         self.assertIn("Initech", profile.read("facts"))
-        self.assertNotIn("Start from the resume you have", shown)
+        self.assertNotIn("Start with your resume", shown)
         self.assertIn("Draft fact lines from this resume", shown)
         self.assertTrue(0 <= offer[0] < offer[1], offer)
 

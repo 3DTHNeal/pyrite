@@ -82,6 +82,94 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(errors, [])
         return found
 
+    def health_check(self):
+        """The real health check, which support.py quiets for the other tests."""
+        patcher = mock.patch.object(doctor, "workspace_todos", support.WORKSPACE_TODOS)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_to_do_starts_with_your_resume_and_picks_it_there(self):
+        # #634: four files' names and a heading on another page came first, where one step fills most of setup.
+        self.health_check()
+
+        def look(page, base):
+            page.goto(f"{base}/")
+            page.wait_for_selector("#orders .group-items li")
+            first = page.inner_text("#orders .group-items li")
+            gold = page.locator("#view-todo .btn.primary:visible").all_inner_texts()
+            with page.expect_file_chooser() as chooser:
+                page.click("#orders button:has-text('Pick a resume…')")
+            page.evaluate("() => refresh()")  # The list is drawn again under an open file picker, once a minute.
+            page.wait_for_timeout(300)
+            chooser.value.set_files(files=[{"name": "cv.txt", "mimeType": "text/plain", "buffer": CV.encode()}])
+            page.wait_for_selector(".profile-import-read")
+            page.wait_for_timeout(500)
+            return first, gold, page.evaluate("() => [location.hash, document.activeElement.textContent]"), page.is_visible(".profile-import-read")
+
+        first, gold, at, shown = self.browse(look)
+        self.assertIn("Start with your resume", first)
+        self.assertIn("fills in your contact details, work history and master resume", first)
+        self.assertEqual(gold, ["Pick a resume…"])
+        self.assertEqual(at, ["#profile", "What Pyrite read from cv.txt"])
+        self.assertTrue(shown)
+
+    def test_profile_leads_with_one_gold_button(self):
+        self.health_check()
+
+        def look(page, base):
+            page.goto(f"{base}/#profile")
+            page.wait_for_selector(".profile-import")
+            gold = lambda: page.locator("#profile-view .btn.primary:visible").all_inner_texts()
+            order = "() => [...document.querySelectorAll('#profile-view section.panel')].map((s) => s.className.replace('panel ', ''))"
+            before, sections, words = gold(), page.evaluate(order), page.inner_text("#profile-view")
+            with page.expect_file_chooser():
+                page.click(".profile-needs button:has-text('Pick a resume…')")
+            self.import_resume(page, base, CV)
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-imported")
+            return before, sections, words, gold(), page.evaluate(order)
+
+        before, sections, words, after, then = self.browse(look)
+        self.assertEqual(before, ["Pick a resume…"])
+        self.assertEqual(sections[:3], ["profile-import", "profile-setup", "profile-needs"])
+        self.assertEqual(words.count("with no AI"), 1)
+        self.assertEqual(after, ["Draft fact lines from this resume"])
+        self.assertEqual(then[:3], ["profile-imported", "profile-setup", "profile-needs"])
+
+    def test_empty_prospects_and_pipeline_say_what_fills_them(self):
+        def look(page, base):
+            shown = {}
+            for tab, box in (("radar", "#view-radar"), ("pipeline", "#board")):
+                page.goto(f"{base}/#{tab}")
+                page.wait_for_function("() => state && state.jobs")
+                page.wait_for_selector(f"{box} .empty-state")
+                shown[tab] = page.inner_text(box)
+            page.goto(f"{base}/#radar")
+            page.click("#radar button:has-text('Add one')")
+            adding = page.is_visible("#add-dialog[open]")
+            page.keyboard.press("Escape")
+            page.click("#radar button:has-text('Choose companies')")
+            page.wait_for_function("() => location.hash === '#profile/companies'")
+            page.goto(f"{base}/#pipeline")
+            page.click("#board button:has-text('Prospects')")
+            page.wait_for_function("() => location.hash === '#radar'")
+            # Postings there are, with none left to look at or a filter hiding them, are other things to say.
+            said = page.evaluate("""() => {
+                const draw = (jobs, find) => { state.jobs = jobs; $("radar-search").value = find; renderRadar(); return $("radar").innerText; };
+                const job = { id: 1, status: "passed", company: "Acme", title: "Engineer", promoted: [], rank: 1, score: 1 };
+                return [draw([job], ""), draw([{ ...job, status: "new" }], "zebra")];
+            }""")
+            return shown, adding, said
+
+        shown, adding, (none_left, filtered) = self.browse(look)
+        self.assertIn("No postings yet.", shown["radar"])
+        self.assertNotIn("No prospects match", shown["radar"])
+        self.assertNotIn("Priority", shown["radar"])  # Nothing to sort or explain yet.
+        self.assertTrue(adding)
+        self.assertIn("Nothing here yet.", shown["pipeline"])
+        self.assertIn("No postings left to look at.", none_left)
+        self.assertIn("No prospects match.", filtered)
+
     def test_with_no_workspace_yet_nothing_asks_github(self):
         # #587: the form asks whether Pyrite may ask GitHub, so nothing does until it's answered. Making the workspace
         # restarts the dashboard, whose settings then hold the answer.

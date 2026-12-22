@@ -246,15 +246,17 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
         # The section that starts the first of them, or with only the optional run notes, the tab that writes them.
         step = next((BLANK_FILES[rel] for rel in blank if BLANK_FILES[rel]), None)
         titles = [FILE_TITLES.get(rel, Path(rel).name) for rel in blank]
-        todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.",
-                      "title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
-                      "detail": "Claude writes from them, and the assay checks every draft against them. Setup fills them in "
-                                "a section at a time" + (", and Start from the resume you have reads the one you have into "
-                                                          "Name and contact, Work history and Master resume." if
-                                                          "profile/resume.md" in blank else "."),
-                      "fix": _blank_fix(blank),
-                      **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]}),
-                      **({"tab": f"profile/{step or 'achievements'}"} if "profile/facts.md" in blank else {})})
+        shown = {"title": _first_up(f"{_and(titles)} {_are(titles)} still empty."),
+                 "detail": "Claude writes from them, and the assay checks every draft against them."
+                           + (" Or start with the resume you have, in Master resume." if "profile/resume.md" in blank else ""),
+                 **({"step": step} if step else {"tab": BLANK_TABS[blank[0]]})}
+        if {"profile/facts.md", "profile/resume.md"} <= set(blank):
+            # Nothing of yours yet, so the one step that fills most of setup is what to do, rather than four files' names
+            # (#634). `action` has the page offer the file picker itself.
+            shown = {"title": "Start with your resume", "step": "masters", "action": "pick-resume",
+                     "detail": "Pick a .docx, PDF or .txt file. Pyrite reads it on this computer, with no AI, and fills in "
+                               "your contact details, work history and master resume."}
+        todos.append({"what": f"{_and(names)} {'is' if len(blank) == 1 else 'are'} still blank.", "fix": _blank_fix(blank), **shown})
     for rel, fix in OPTIONAL_FILES.items():
         mine = _text(root / rel)
         if mine is not None and mine == _text(EXAMPLE_ROOT / rel):

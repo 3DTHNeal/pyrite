@@ -723,7 +723,9 @@ def _setup_orders(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     # such as a workspace other accounts can open, is for Profile's Needs you, not something setup must finish.
     return offered + [{"rank": TODO_SETUP, "kind": "Finish setup", "job_id": None, "text": todo.get("title", todo["what"]),
              "detail": todo.get("detail", todo["fix"]),
-             "tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")}
+             # Picking a resume has its own button there, and the item itself opens Profile, where the same card is first.
+             **({"tab": "profile", "action": todo["action"]} if todo.get("action") else
+                {"tab": f"profile/{todo['step']}" if todo.get("step") in profile.STEP_IDS else todo.get("tab")})}
             for todo in doctor.workspace_todos(ROOT, cfg) if todo.get("severity") != "info"]
 
 
@@ -2427,7 +2429,7 @@ def _resume_offer(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _import_resume(body: dict[str, Any]) -> dict[str, Any]:
-    """Start from the resume you have: read a .docx, PDF or .txt resume, as `pyrite import-resume` does, with no AI,
+    """Start with your resume: read a .docx, PDF or .txt resume, as `pyrite import-resume` does, with no AI,
     and say what it read and what a save would change. The file's bytes arrive base64 inside the JSON, since the server
     takes nothing else, and are written to a folder of their own only while they're read. Nothing is kept or saved:
     accepting it is an ordinary save of the changes it returns."""

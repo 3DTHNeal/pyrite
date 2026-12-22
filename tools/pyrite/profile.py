@@ -524,7 +524,8 @@ def needs(cfg: dict[str, Any] | None, unread: list[int], asked: int = 0, unusabl
             step = todo.get("step") if todo.get("step") in STEP_IDS else None
             # A finding's own words for the dashboard where it has them, naming sections rather than files.
             found.append({"severity": todo.get("severity", "warn"), "title": todo.get("title", todo["what"]),
-                          "detail": todo.get("detail", todo["fix"]), "step": step})
+                          "detail": todo.get("detail", todo["fix"]), "step": step,
+                          **({"action": todo["action"]} if todo.get("action") else {})})
     if unread:
         found.append({"severity": "info", "title": f"{util.plural(len(unread), 'line')} in the Timeline in facts.md "
                                                    f"{'reads' if len(unread) == 1 else 'read'} as neither an employer nor a labeled line.",
