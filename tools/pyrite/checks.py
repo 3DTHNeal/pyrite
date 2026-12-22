@@ -15,7 +15,7 @@ import itertools
 import json
 import re
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -5097,7 +5097,7 @@ COUNT_STOP = frozenset({
     "those", "their", "my", "our", "his", "her", "its", "i", "we", "they", "it", "so", "while", "until", "when", "out",
     "up", "more", "less", "fewer", "times", "x", "onto", "toward", "towards", "against", "around", "among", "between",
     "behind", "beyond", "without", "like", "near", "off", "upon", "throughout", "plus", "including", "both", "all", "only",
-    "then", "now", "too", "also", "again", "other", "others", "such"})
+    "then", "now", "too", "also", "again", "other", "others", "such", "instead"})
 # The words right after a number, through a hyphen or spaces, as in "2 MSc theses" or "a 3-year grant".
 COUNT_RUN = re.compile(r"(?:-|[ \t]+)([A-Za-z][\w'’-]*(?:[ \t]+[A-Za-z][\w'’-]*){0,3})")
 # A verb that gives the writer sole credit for what follows: "Secured $450K", "Won a grant of $450K", "Led a $90K study".
@@ -5109,7 +5109,7 @@ SHARED = re.compile(
     r"\bco-?(?:wrote|written|write|writing|authored|author|led|lead|leading|pi|investigator|applicant|"
     r"founded|supervised|managed|organized|developed|ran)\b|\bco-[a-z]+|\bcontribut\w*|\bhelp(?:ed|ing|s)?\b|"
     r"\bassist\w*|\bsupport(?:ed|ing)\b|\bjointly\b|\bshared\b|\bas part of\b|\bled by\b|\balongside\b|"
-    r"\b(?!I\b)[\w’'-]+\s+(?:was|were|served as)\s+(?:the\s+|our\s+)?(?:pi|principal investigator|lead(?: author| applicant)?|"
+    r"(?<![\w’'-])(?!I\b)[\w’'-]+\s+(?:was|were|served as)\s+(?:the\s+|our\s+)?(?:pi|principal investigator|lead(?: author| applicant)?|"
     r"first author|project lead)\b|\bwith\b[^.;]{0,60}?\bas\s+(?:the\s+)?(?:pi|lead|principal investigator)\b|"
     r"\b(?:pi|lead)\s+was\b", re.I)
 
@@ -5221,12 +5221,211 @@ def _distinct_quotes(quotes: list[str]) -> list[str]:
             if not any(j != i and folded[i] in other and (folded[i] != other or j < i) for j, other in enumerate(folded))]
 
 
+# #595: a percentage, or a count with no noun after it, says what it measures in the words around it: "cutting test time
+# by 40%", "a 40% drop in overshoot", "40% fewer failures", "test time down 40%". Those words are held to the source
+# lines that give the number. Where the line doesn't plainly say, its whole sentence is, so a true restatement is let be.
+# What says that a thing changed. "Down" and "up" say so only right before the number.
+CHANGED = re.compile(
+    r"cut(?:s|ting)?|reduc(?:e|es|ed|ing)|improv(?:e|es|ed|ing)|increas(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|boost(?:s|ed|ing)?|"
+    r"rais(?:e|es|ed|ing)|lower(?:s|ed|ing)|gr(?:ew|ow|ows|own|owing)|shr[aiu]nk(?:s|ing)?|slash(?:es|ed|ing)?|"
+    r"trim(?:s|med|ming)?|lift(?:s|ed|ing)?|sped|speed(?:s|ing)|accelerat(?:e|es|ed|ing)|drop(?:s|ped|ping)?|"
+    r"f[ae]ll(?:s|en|ing)?|r[io]s(?:e|es|en|ing)|climb(?:s|ed|ing)?|jump(?:s|ed|ing)?|sav(?:e|es|ed|ing)|ma(?:de|ke|kes|king)|"
+    r"br(?:ought|ing|ings|inging)|t(?:ook|ake|akes|aking)|drove|driving|reach(?:es|ed|ing)?|expand(?:s|ed|ing)?|"
+    r"optimi[sz](?:e|es|ed|ing)|enhanc(?:e|es|ed|ing)|minimi[sz](?:e|es|ed|ing)|shorten(?:s|ed|ing)?|shav(?:e|es|ed|ing)|"
+    r"tighten(?:s|ed|ing)?|went|g(?:o|oes|oing)|c(?:ame|ome|omes|oming)|got|down|up", re.I)
+CHANGE_NOUN = re.compile(r"(?:reduction|drop|decrease|increase|improvement|gain|cut|saving|boost|decline|fall|rise|jump|lift|"
+                         r"growth|speed-?up|uplift|change)s?", re.I)
+COMPARED = re.compile(r"(?:few|fast|quick|high|low|small|short|cheap|slow|smooth|long|great|larg|light|clean|strong|tight|"
+                      r"earli|soon|quiet|cool|steadi)i?er|less|more|better|worse", re.I)
+# Words that name nothing measured, beside COUNT_STOP and the words above: "time" alone, how much, and who.
+UNMEASURED = COUNT_STOP | frozenset({
+    "time", "rate", "level", "amount", "number", "total", "average", "mean", "median", "overall", "result", "there", "us",
+    "me", "you", "he", "she", "not", "no", "how", "what", "where", "around", "almost", "another", "further", "even",
+    "just", "some", "any", "did", "do", "does", "work", "worked", "working", "using", "used", "use", "help", "helped",
+    "helping", "achieved", "achieving", "delivered", "delivering", "saw", "year", "month", "week", "day", "hour",
+    "percent", "percentage", "point", "old", "new", "previous", "prior", "same", "since", "thanks", "back", "off", "below",
+    "above", "well", "much", "very", "still", "already", "being", "own", "every", "one", "two", "both", "because", "if"})
+NOT_ADVERBS = frozenset({"assembly", "supply", "family", "reply", "anomaly", "ally"})
+# A clause ends at one of these: a comma or bracket, not the comma inside 1,400, or a dash with spaces.
+MEASURE_BREAK = re.compile(r"[,:](?=\s|$)|[;()\[\]|]|\s[-–—]+\s|—")
+# Where words after a number, or what it measures, go on to how, when or beside what: no part of what's measured.
+MEASURE_ENDS = frozenset({
+    "on", "at", "across", "during", "by", "with", "after", "through", "via", "using", "while", "for", "over", "from",
+    "and", "or", "but", "under", "within", "between", "since", "thanks", "when", "than", "in", "as", "which", "that",
+    "without", "because", "against", "compared", "versus"})
+# Where or beside what something was measured, as "on the test line" says: not what was.
+MEASURED_AT = re.compile(r"\b(?:on|at|across|over|in|under|within|during|against)\s+(?:the|a|an|our|my|its|their|each|every|all)\s+"
+                         r"[\w'’-]+(?:\s+(?!(?:by|from|to|fell|falling|rose|down|was|is|of)\b)[\w'’-]+){0,3}", re.I)
+# How far from a number its words are read, so a long line costs no more per number.
+MEASURE_REACH = 160
+# A word right before a number that makes it a label, as in "phase 3" or "version 2".
+NUMBER_LABEL = re.compile(r"\b(?:phases?|versions?|levels?|steps?|tiers?|grades?|class|rounds?|parts?|sections?|chapters?|sprints?|"
+                          r"gen|generation|numbers?|no\.|types?|quarters?|days?|weeks?|stages?|top|python|v)\s*$", re.I)
+_MEASURE_WORD = re.compile(r"[A-Za-z][\w'’-]*")
+
+
+def _measure_stems(words: Iterable[str], source: bool = False) -> frozenset[str]:
+    """The stems of the words that could name what's measured. A hyphenated word counts whole and by its parts, but in a
+    draft one with a joining word inside it, as "hardware-in-the-loop", only whole: its "loop" is no velocity loop."""
+    found = set()
+    for word in words:
+        parts = [part for part in word.split("-") if part]
+        joined = len(parts) > 2 and any(part.lower() in COUNT_STOP for part in parts[1:-1])
+        for piece in ["".join(parts), *(parts if len(parts) > 1 and (source or not joined) else ())]:
+            low, stem = piece.lower(), _stem(piece)
+            if (len(piece) < 3 and not (len(piece) == 2 and piece.isupper()) or low in UNMEASURED or stem in UNMEASURED
+                    or low.endswith("ly") and low not in NOT_ADVERBS
+                    or CHANGED.fullmatch(low) or CHANGE_NOUN.fullmatch(low) or COMPARED.fullmatch(low)):
+                continue
+            found.add(re.sub(r"(?:ing|ed|er|e)$", "", stem) if len(stem) > 5 else stem)
+    return frozenset(found)
+
+
+def _measured(sentence: str, start: int, end: int) -> tuple[frozenset[str], str, bool]:
+    """What the number at sentence[start:end] is plainly said to measure, as (the stems of its words, the words, whether
+    they stand before the number), or nothing where the line doesn't say so in its own clause."""
+    behind = sentence[max(0, start - MEASURE_REACH):start]
+    ahead = sentence[end:end + MEASURE_REACH]
+    cuts = list(MEASURE_BREAK.finditer(behind))
+    behind = behind[cuts[-1].end():] if cuts else behind
+    # After another number and "and", a second thing is measured: "cut overshoot 40% and test time by 35%".
+    second = list(re.finditer(r"\d\S*\s+and\s", behind))
+    behind = behind[second[-1].end():] if second else behind
+    cut = MEASURE_BREAK.search(ahead)
+    ahead = ahead[:cut.start()] if cut else ahead
+
+    def named(text: str, before: bool) -> tuple[frozenset[str], str, bool]:
+        # Where it was measured is no part of it, unless nothing else is said.
+        bare = MEASURED_AT.sub(lambda m: " " * len(m.group(0)), text)
+        stems = _measure_stems(_MEASURE_WORD.findall(bare))
+        if not stems:
+            bare, stems = text, _measure_stems(_MEASURE_WORD.findall(text))
+        kept = [m for m in _MEASURE_WORD.finditer(bare)
+                if m.group(0).lower() not in COUNT_STOP - {"times"} and (len(m.group(0)) > 2 or m.group(0).isupper())
+                and not re.fullmatch(r"(?:almost|\w{3,}ly|around|over|from)", m.group(0), re.I)]
+        return stems, " ".join(text[kept[0].start():kept[-1].end()].split())[:80] if kept else "", before
+
+    def up_to(words: list[re.Match[str]]) -> str:
+        """The text of the words after the number, as far as one that goes on to how, when or beside what."""
+        stop = next((m.start() for m in words if m.group(0).lower() in MEASURE_ENDS), len(ahead))
+        return ahead[words[0].start():stop] if words else ""
+
+    nothing = (frozenset[str](), "", False)
+    after = list(_MEASURE_WORD.finditer(ahead))[:14]
+    for at, word in enumerate(after[:4]):
+        if word.group(0).lower() in MEASURE_ENDS or word.group(0).lower() == "of":
+            break
+        if at == 0 and COMPARED.fullmatch(word.group(0)):
+            # "40% fewer failures", "40% faster builds". With nothing after it, "made builds 40% faster" says it before.
+            found = named(up_to(after[1:]), False)
+            if found[0]:
+                return found
+            break
+        if CHANGE_NOUN.fullmatch(word.group(0)):
+            if at:  # "a 40% test time reduction"
+                return named(ahead[:word.start()], False)
+            if len(after) > 1 and after[1].group(0).lower() in ("in", "of", "to", "for"):
+                return named(up_to(after[2:]), False)
+            return nothing  # "A 40% improvement" on what the sentence says.
+    before = list(_MEASURE_WORD.finditer(behind))
+    verbs = [at for at, m in enumerate(before) if CHANGED.fullmatch(m.group(0)) and (
+        m.group(0).lower() not in ("up", "down") or all(w.group(0).lower() in UNMEASURED for w in before[at + 1:]))]
+    if verbs:
+        found = named(behind[before[verbs[-1]].end():], True)
+        if found[0]:
+            return found
+        if any(m.group(0).lower() in ("it", "this", "that", "them", "these", "those") for m in before[verbs[-1] + 1:]):
+            return nothing  # "Reduced it by 40%" says what elsewhere.
+        # "Test time fell by 40%": it stands before the verb, back to the verb before that.
+        opening = before[verbs[-2]].end() if len(verbs) > 1 else 0
+        found = named(behind[opening:before[verbs[-1]].start()], True)
+        if found[0]:
+            return found
+        saved = re.match(r"sav", before[verbs[-1]].group(0), re.I)
+        if len(after) > 1 and after[0].group(0).lower() in (("of", "off", "from", "on", "in") if saved else ("of", "off")):
+            return named(up_to(after[1:]), False)
+    elif second:
+        return named(behind, True)
+    return nothing
+
+
+@functools.lru_cache(maxsize=16)
+def _source_measures(sources: str) -> dict[tuple[str, str], tuple[tuple[str, frozenset[str]], ...]]:
+    """For each percentage and count the sources state, the sentences that state it, as (the sentence, the stems of its
+    words). Where one plainly says what it measured, where it was measured isn't among them: "cut belt start-up overshoot
+    about 40% on the test line" gives no 40% for a test."""
+    found: dict[tuple[str, str], dict[str, tuple[str, frozenset[str]]]] = {}
+    for row in sources.splitlines():
+        for sentence in _sentences(row):
+            quantities = [q for q in number_quantities(sentence) if q.kind in ("percent", "number")]
+            if not quantities:
+                continue
+            said = re.sub(r"^[\s>*+-]*|\*\*", "", sentence).strip()
+            key = " ".join(said.rstrip(" .;:!?").split()).casefold()
+            whole = None
+            for q in quantities:
+                held = found.setdefault((q.kind, q.value), {})
+                if key in held:
+                    continue
+                _stems, _words, before = _measured(sentence, q.start, q.end)
+                place = MEASURED_AT.match(sentence, q.end + 1) if before else None
+                if place:
+                    stems = _measure_stems(_MEASURE_WORD.findall(sentence[:q.end] + " " + sentence[place.end():]), source=True)
+                else:
+                    whole = whole or _measure_stems(_MEASURE_WORD.findall(sentence), source=True)
+                    stems = whole
+                held[key] = (said, stems)
+    return {key: tuple(held.values()) for key, held in found.items()}
+
+
+class _Elsewhere:
+    """Judges what the numbers of one sentence of a draft measure (#595). What the whole sentence names is read once, and
+    held to each value's source lines once, so a long line of numbers costs no more per number."""
+
+    def __init__(self, label: str, sentence: str, row: str) -> None:
+        self.label, self.sentence, self.row = label, sentence, row
+        self.whole: frozenset[str] | None = None
+        self.judged: dict[tuple[str, str], bool] = {}
+        self.said: set[tuple[str, tuple[str, ...]]] = set()
+
+    def _shared(self, kind: str, value: str, held: tuple[tuple[str, frozenset[str]], ...]) -> bool:
+        """Whether the sentence as a whole shares a word with a source line that gives the number, or names nothing."""
+        if self.whole is None:
+            self.whole = (_measure_stems(_MEASURE_WORD.findall(MEASURED_AT.sub(" ", self.sentence)))
+                          or _measure_stems(_MEASURE_WORD.findall(self.row)))
+        if (kind, value) not in self.judged:
+            self.judged[kind, value] = not self.whole or _shares(self.whole, held)
+        return self.judged[kind, value]
+
+    def warning(self, kind: str, value: str, written: str, start: int, end: int,
+                held: tuple[tuple[str, frozenset[str]], ...]) -> str | None:
+        """The warning for the number at sentence[start:end] when no source sentence that gives it shares a word with what
+        the draft says it measures, or with the whole sentence where it doesn't plainly say."""
+        stems, words, _before = _measured(self.sentence, start, end)
+        if _shares(stems, held) if stems else self._shared(kind, value, held):
+            return None
+        told = (words if stems else "", tuple(quote for quote, _stems in held))
+        if told in self.said:
+            return None  # "Cut test time from 42 s to 9 s" is one thing to look at.
+        self.said.add(told)
+        measured = f" for {words!r}" if stems and words else ""
+        said = ", ".join(repr(quote) for quote in _distinct_quotes([_quoted_at(line, value) for line, _stems in held])[:3])
+        line = " ".join(re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", self.sentence[:400]).split())[:160]
+        return (f"{self.label} gives {written}{measured} in {line!r}, but your sources give {written} only for something else: "
+                f"{said}. If {written} is true of that, add it to your fact bank; if not, change the line.")
+
+
+def _shares(stems: frozenset[str], held: tuple[tuple[str, frozenset[str]], ...]) -> bool:
+    return any(_same_noun(stem, other) for _said, others in held for other in others for stem in stems)
+
+
 def count_warnings(body: str, sources: str, label: str) -> list[str]:
     """A warning for each number a draft gives that its sources give only beside other words, and for sole credit for
     an amount the sources say was shared, each quoting the source line, for the writer to judge (#568). Neither blocks:
     a number missing from the sources is number_errors' to report, and binding a number to the fact it counts, as a
     block, is the assay's (#261, #285)."""
     lines = _source_counts(sources)
+    measures = _source_measures(sources)
     warnings: list[str] = []
     for row in body.splitlines():
         if row.lstrip().startswith(("#", "= ", "@ ")):
@@ -5239,7 +5438,14 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
             verbs = list(SOLE_CREDIT.finditer(sentence))
             verb_ends = [m.end() for m in verbs]
             breaks = [m.start() for m in re.finditer(r"[;:]", sentence)]
+            measured = _Elsewhere(label, sentence, row)
             for q in number_quantities(sentence):
+                if q.kind == "percent":
+                    held = measures.get(("percent", q.value))
+                    # One the sources don't give is number_errors' to block.
+                    if held and (found := measured.warning(q.kind, q.value, q.text, q.start, q.end, held)):
+                        warnings.append(found)
+                    continue
                 # A year counts nothing here, and a comma after a number ends the clause, not the number.
                 if q.kind != "number" or re.fullmatch(r"(?:19|20)\d\d", q.value):
                     continue
@@ -5268,6 +5474,12 @@ def count_warnings(body: str, sources: str, label: str) -> list[str]:
                     warnings.append(
                         f"{label} gives you the credit for {written} in {quoted!r} ({verb!r}), but your sources say it "
                         f"was shared: {_quoted_at(holding[0][0], q.value)!r}. Say what your part was, as they do.")
+                elif not noun and not (sentence[end:end + 1] in tuple(")]/:-–x×") or q.start < opening
+                                       or re.search(r"[\w/:#+–-]$|[(\[]$", sentence[max(0, q.start - 1):q.start])
+                                       or NUMBER_LABEL.search(sentence, max(0, q.start - 16), q.start)):
+                    found = measured.warning(q.kind, q.value, written, q.start, end, measures[q.kind, q.value])
+                    if found:
+                        warnings.append(found)
     return list(dict.fromkeys(warnings))
 
 

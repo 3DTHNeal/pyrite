@@ -1,0 +1,140 @@
+"""What a draft says of a true number or a real honour that its sources don't: a percentage, or a count with no noun after
+it, that measures something else (#595), and a win over an event the record gives as less than one, whatever the verb
+(#603). Each only warns, quoting the source line, so each table has lines that must warn and true ones that mustn't."""
+import time
+import unittest
+
+from support import SOURCES
+
+import test_title_corpus as corpus
+from pyrite import checks
+
+ELSEWHERE = "only for something else"
+# The record the review found this in, with a drive engineer's facts.
+DRIVES = """- Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line
+- Built a hardware-in-the-loop rig with 140 automated tests, run nightly
+- Cut drive firmware image size from 512 KB to 300 KB to fit a cheaper microcontroller
+- Mentored 3 junior firmware engineers
+- Renegotiated two vendor contracts, saving 18% on the tooling budget
+- Drives come up 22% faster at start-up
+- Raised line coverage from 60% to 85%
+- Co-wrote a grant proposal funded at $450K; the lab director was PI
+"""
+
+
+class MeasuredElsewhere(unittest.TestCase):
+    """#595: the number is in the record, and what it's said to measure isn't what the record measured with it."""
+
+    # (the line, what the warning says the number is given for)
+    MADE_UP = (
+        ("- Automated hardware-in-the-loop regression tests for the drive line, cutting test time by 40%.", "test time"),
+        ("- Cut test time 40%.", "test time"),
+        ("- Reduced field defects by about 40%.", "field defects"),
+        ("- Test time down 40% with nightly runs.", "Test time"),
+        ("- Test time fell by 40%.", "Test time"),
+        ("- Achieved a 40% reduction in build time.", "build time"),
+        ("- 40% fewer field failures.", "field failures"),
+        ("- Made releases 40% faster.", "releases"),
+        ("- Improved team productivity by 40%.", "team productivity"),
+        # The rest of the sentence is the fact's, and what's measured still isn't.
+        ("- Tuned current and velocity loops on the belt drives, cutting energy use by 40%.", "energy use"),
+        # The test line is where it was measured, not what was.
+        ("- Cut test cost 40% on the new rig.", "test cost"),
+        ("- Cut cloud costs 18%.", "cloud costs"),
+        ("- Raised customer satisfaction from 60% to 85%.", "customer satisfaction"),
+    )
+    TRUE = (
+        "- Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line.",
+        "- Cut start-up overshoot 40%.",
+        "- Cut startup overshoot by 40%.",
+        "- Overshoot at start up fell 40%.",
+        "- Belt overshoot down 40% after retuning the velocity loops.",
+        "- A 40% drop in belt overshoot.",
+        "- Achieved a 40% reduction in start-up overshoot on the test line.",
+        "- Retuned the loops for 40% less overshoot.",
+        "- Tuned the belt's velocity loops, a 40% improvement over the old controller.",
+        "- Tuned belt start-up, with overshoot on the test line falling by about 40%.",
+        "- Overshoot, measured on the test line, is down 40%.",
+        "- Made belt starts 40% smoother by tuning the velocity loops.",
+        "- Reduced how far the belt overshoots at start-up by 40%.",
+        "I tuned the drive's current and velocity loops, which cut start-up overshoot by about 40%.",
+        "I tuned the belt's velocity loops. That was a 40% improvement.",
+        "- Saved 18% on tooling by renegotiating vendor contracts.",
+        "- Cut the tooling budget 18%.",
+        "- Made drive start-up 22% faster.",
+        "- Line coverage rose from 60% to 85%.",
+        "- Improved line coverage to 85%.",
+        "My tuning of the velocity loops reduced it by about 40%.",
+        "- Tuned the velocity loops for a 40% improvement on the test line.",
+    )
+
+    def warned(self, line, sources=DRIVES):
+        return checks.count_warnings(line, sources, "Resume")
+
+    def test_a_percentage_the_sources_give_for_something_else_warns_and_says_for_what(self):
+        for line, measured in self.MADE_UP:
+            with self.subTest(line):
+                found = self.warned(line)
+                self.assertTrue(found, "no warning")
+                self.assertIn(ELSEWHERE, found[-1])
+                self.assertIn(repr(measured), found[-1])
+
+    def test_a_true_restatement_has_no_warning(self):
+        for line in self.TRUE:
+            with self.subTest(line):
+                self.assertEqual(self.warned(line), [])
+
+    def test_every_source_line_said_again_has_no_warning(self):
+        for sources in (DRIVES, SOURCES):
+            for row in sources.splitlines():
+                with self.subTest(row):
+                    self.assertEqual(self.warned(row, sources), [])
+
+    def test_the_warning_quotes_the_facts_line(self):
+        self.assertEqual(self.warned("- Automated regression tests, cutting test time by 40%."), [
+            "Resume gives 40% for 'test time' in 'Automated regression tests, cutting test time by 40%.', but your sources "
+            "give 40% only for something else: 'Tuned current and velocity loops; cut belt start-up overshoot about 40% on the "
+            "test line'. If 40% is true of that, add it to your fact bank; if not, change the line."])
+
+    def test_a_count_with_no_noun_after_it(self):
+        for line in ("- Grew the customer base to 140.", "- Took boot time down to 140.", "- Raised $450K for robot arms."):
+            with self.subTest(line):
+                found = self.warned(line)
+                self.assertEqual(len(found), 1, found)
+        for line in ("- Built a rig and grew its automated tests to 140.", "- Junior engineers mentored: 3.",
+                     "- Helped win a grant of $450K.", "- There were 3.", "- 3."):
+            with self.subTest(line):
+                self.assertEqual(self.warned(line), [])
+
+    def test_a_number_and_the_one_it_came_from_are_one_warning(self):
+        facts = "- Cut motion-controller boot time from 42 s to 9 s\n"
+        self.assertEqual(len(self.warned("- Cut test time from 42 s to 9 s.", facts)), 1)
+        self.assertEqual(self.warned("- The controller boots in 9 s instead of 42 s.", facts), [])
+
+    def test_a_number_missing_from_the_sources_is_left_to_the_block(self):
+        self.assertEqual(self.warned("- Cut test time by 35%."), [])
+
+    def test_it_never_blocks_a_draft(self):
+        facts = ("- Tuned current and velocity loops; cut belt start-up overshoot about 40% on the test line",)
+        for kind in ("resume", "letter", "answer"):
+            with self.subTest(kind=kind):
+                errors, warnings = corpus.draft_result(kind, "- Automated regression tests, cutting test time by 40%.", facts)
+                self.assertEqual(errors, [])
+                self.assertEqual(len([warning for warning in warnings if ELSEWHERE in warning]), 1, warnings)
+
+    def test_a_long_line_takes_linear_time(self):
+        for piece in ("Cut test time by 40%, ", "cut test time and build time and more time ", "40% ", "a 40% cut in the time of ",
+                      "test-time-", "reduced by 40 ", "Cut "):
+            with self.subTest(piece):
+                times = []
+                for size in (30_000, 120_000):
+                    line = piece * (size // len(piece)) + "40%."
+                    checks.count_warnings("Warm up 40%.", DRIVES, "Resume")
+                    started = time.perf_counter()
+                    checks.count_warnings(line, DRIVES, "Resume")
+                    times.append(time.perf_counter() - started)
+                self.assertLess(times[1], times[0] * 8 + 0.05)
+
+
+if __name__ == "__main__":
+    unittest.main()
