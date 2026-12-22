@@ -4283,6 +4283,7 @@ const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resum
 // Why a rewrite waits: a run that's going may be writing this blocked draft now, so the two would write over each other
 // (#261). The server refuses it too (refresh.waits); this says so before asking to spend your Claude plan.
 function rewriteWaits(job) {
+  if (job.rewrite_waits) return job.rewrite_waits;
   const tasks = state.tasks || {};
   const run = job.status !== "needs_fix" ? null : tasks.claude && tasks.claude.state === "running" ? "daily run"
     : tasks.tailor && tasks.tailor.state === "running" ? "tailoring batch" : null;

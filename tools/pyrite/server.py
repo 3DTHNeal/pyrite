@@ -43,6 +43,7 @@ from . import (
     dealbreakers,
     discover,
     doctor,
+    drafthold,
     drafts,
     facts,
     factsuggest,
@@ -1238,6 +1239,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     job["draft_text"] = drafts.texts(job)
     job["draft_hash"] = drafts.hashes(job["draft_text"])
     job["can_edit"] = drafts.refusal(conn, job) is None
+    # Why a rewrite waits, for a ready draft a run is still writing, which the page can't tell for itself (#616).
+    job["rewrite_waits"] = refresh.run_writing(conn, job_id, "Rewrite it") or ""
     # Edited on the dashboard since Claude last wrote it, so a rewrite would throw the edit away (#569).
     job["hand_edited"] = drafts.hand_edited(conn, job_id)
     # Which line each number and term the verdict lists is on, in the documents as they are now (#531).
@@ -1430,8 +1433,11 @@ def _apply_action(conn, job_id: int, body: dict[str, Any], cfg: dict[str, Any]) 
             raise ValueError("The demo doesn't rebuild documents.")
         if job["status"] not in RECHECKABLE or not job["app_folder"]:
             raise ValueError("Only a draft you haven't sent can be checked again.")
-        if (refresh.states(conn).get(job_id) or {}).get("state") == "running":
+        if refresh.rewriting(conn, job_id):
             raise ValueError("This resume is being refreshed, and that run checks it when it's done.")
+        held = refresh.run_writing(conn, job_id, "Check it again")
+        if held:
+            raise ValueError(held)
         finish_job(conn, cfg, job_id)
     elif action == "fill_sheet":
         if IS_EXAMPLE:
@@ -2558,8 +2564,8 @@ def _confirm_line(body: dict[str, Any]) -> dict[str, Any]:
                                                   f"into facts.md under “{confirmed.TITLE}”: {entry['stored']}")
         conn.commit()
         check = None
-        # A resume being refreshed is checked by that run when it's done, as Check again says.
-        if job["status"] in RECHECKABLE and (refresh.states(conn).get(job_id) or {}).get("state") != "running":
+        # A draft being written is checked by that run when it's done, as Check again says.
+        if job["status"] in RECHECKABLE and not refresh.rewriting(conn, job_id) and not drafthold.holder(conn, job_id):
             # Confirming a line is no try at the draft, so a draft still blocked for another line uses none of the
             # daily run's tries, which Check again's do.
             report = finish_job(conn, cfg, job_id, count_try=False)

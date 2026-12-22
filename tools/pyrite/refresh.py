@@ -12,12 +12,13 @@ goes back. State lives in the job's events, so no schema change was needed.
 """
 import json
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import aiusage, checks, claude_code, store, tasks
+from . import aiusage, checks, claude_code, drafthold, store, tasks
 from .claude_code import ClaudeFailed, NoDocument, find_claude
 from .pipeline import finish_job, write_posting
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -82,6 +83,11 @@ class RefreshFailed(ClaudeFailed):
     pass
 
 
+class ChangedOnDisk(RefreshFailed):
+    """A file of the draft changed outside Pyrite while Claude wrote, as in a text editor. It's newer than anything this
+    run has, so it stays (#616)."""
+
+
 MOVED_ON = "You moved this job on during the run, so the draft stays as it was."
 # What a cover letter's findings start with, so a letter refresh is judged on the letter (#573).
 LETTER_LABEL = checks.DRAFT_LABELS[LETTER]
@@ -140,6 +146,11 @@ def states(conn) -> dict[int, dict[str, Any]]:
     """Each job's latest refresh of any kind, by job id, with `which` naming the kind of the run it was."""
     died = "The run stopped without finishing. Check the draft: the files from before it started are kept as *.previous.md in its folder."
     found = claude_code.latest(conn, STATE_NAMES, STALE_MINUTES, died)
+    # Once its worker has the draft, its process says whether it's going, not the clock: a laptop may have slept (#616).
+    for job_id, note in drafthold.notes(conn, drafthold.REWRITE).items():
+        run = found.get(job_id)
+        if run and note["since"] >= run["at"] and (run["state"] == "running" or run["detail"] == died):
+            run.update({"state": "running", "detail": ""} if note["going"] else {"state": "failed", "detail": died})
     starts = tuple(kind.started for kind in KINDS.values())
     rows = conn.execute(
         f"""SELECT job_id, kind FROM events WHERE id IN (
@@ -177,17 +188,37 @@ def clean_ask(ask: Any) -> str:
 RUNS = {tasks.CLAUDE: "daily run", tasks.TAILOR: "tailoring batch"}
 
 
-def waits(conn, job) -> str | None:
-    """Why a rewrite waits for a run that's going: a blocked draft is one the run may be writing now, so the two would
-    write over each other (#261). A ready draft is in no run's line. drafts.refusal holds Edit back the same way, and
-    the page asks nothing meanwhile (static/app.js, rewriteWaits)."""
-    if job["status"] != "needs_fix":
-        return None
+def _run_going(conn) -> str | None:
     latest = tasks.latest(conn)
-    for kind, name in RUNS.items():
-        if latest.get(kind, {}).get("state") == "running":
-            return f"The {name} may be rewriting this draft now. Rewrite it once that run is done."
-    return None
+    return next((name for kind, name in RUNS.items() if latest.get(kind, {}).get("state") == "running"), None)
+
+
+def run_writing(conn, job_id: int, then: str) -> str | None:
+    """Why nothing else may write or judge this draft: a run has it now, even one that's ready, whose warnings it's
+    clearing (#616). `then` is what to do once it's done: "Rewrite it"."""
+    if drafthold.holder(conn, job_id) != drafthold.RUN:
+        return None
+    return f"The {_run_going(conn) or 'daily run'} is writing this draft now. {then} once that run is done."
+
+
+def waits(conn, job) -> str | None:
+    """Why a rewrite waits for a run that's going: it's writing this draft, or, for a blocked draft, may get to it, so
+    the two would write over each other (#261). drafts.refusal holds Edit back the same way, and the page asks nothing
+    meanwhile (static/app.js, rewriteWaits)."""
+    held = run_writing(conn, job["id"], "Rewrite it")
+    if held or job["status"] != "needs_fix":
+        return held
+    name = _run_going(conn)
+    return f"The {name} may be rewriting this draft now. Rewrite it once that run is done." if name else None
+
+
+REWRITING = "This draft is already being rewritten."
+
+
+def rewriting(conn, job_id: int) -> str | None:
+    """Why a run leaves this draft alone: a rewrite you started has it, or has claimed it and is about to (#616)."""
+    going = (states(conn).get(job_id) or {}).get("state") == "running" or drafthold.holder(conn, job_id) == drafthold.REWRITE
+    return REWRITING if going else None
 
 
 def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
@@ -202,9 +233,7 @@ def refusal(conn, job, which: str = RESUME_KIND) -> str | None:
         return "There's no draft to rewrite yet. Use Tailor this one first."
     if which == LETTER_KIND and not (folder / LETTER).exists():
         return "This draft has no cover letter to refresh. Draft again writes one, if cover letters are on."
-    if states(conn).get(job["id"], {}).get("state") == "running":
-        return "This draft is already being rewritten."
-    return waits(conn, job)
+    return rewriting(conn, job["id"]) or waits(conn, job)
 
 
 def begin(conn, job_id: int, which: str = RESUME_KIND, ask: str = "") -> None:
@@ -302,11 +331,16 @@ def prompt(job, folder: str, feedback: str = "", polish: str = "", unusable: boo
     return text + claude_code.hand_back(kind.required, kind.optional)
 
 
-def _ask(conn, cfg, job_id: int, folder: str, claude: str, text: str, deadline: float, which: str) -> str:
+def _on_disk(folder: Path, names: Iterable[str]) -> dict[str, bytes | None]:
+    return {name: (folder / name).read_bytes() if (folder / name).exists() else None for name in names}
+
+
+def _ask(conn, cfg, job_id: int, folder: str, claude: str, text: str, deadline: float, which: str, left: dict[str, bytes | None]) -> str:
     """One run, its rewrite saved in the folder. Returns Claude's sentence for the dashboard.
 
     An answer missing a document it had to hand back counts as a failed run and raises NoDocument, leaving the files
     as they were. So does moving the job on while Claude wrote, since the documents on file are then the ones you sent.
+    `left` is each file as this run last left it: Claude has no tools here, so one that differs was changed by you.
     """
     kind = KINDS[which]
     answer = claude_code.ask(conn, job_id, kind.usage, command(claude, cfg), text, ROOT, deadline - time.monotonic(), TIME_LIMIT_MINUTES)
@@ -322,11 +356,21 @@ def _ask(conn, cfg, job_id: int, folder: str, claude: str, text: str, deadline: 
     job = get_job(conn, job_id)
     if job["status"] not in REFRESHABLE or job["applied_at"]:
         raise RefreshFailed(MOVED_ON)
+    _same_as_left(folder, left)
     claude_code.save_documents(ROOT / folder, found)
+    left.update(_on_disk(ROOT / folder, left))
     return summary
 
 
-def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, Any], deadline: float, which: str, ask: str) -> None:
+def _same_as_left(folder: str, left: dict[str, bytes | None]) -> None:
+    changed = [name for name, was in _on_disk(ROOT / folder, left).items() if was != left[name]]
+    if changed:
+        raise ChangedOnDisk(f"{' and '.join(changed)} changed on disk while Claude was writing, so your version was kept "
+                            "and the rewrite wasn't. Check again judges the draft as it is now.")
+
+
+def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, Any], deadline: float, which: str, ask: str,
+            left: dict[str, bytes | None]) -> None:
     """One more pass over a rewrite that passed with warnings it can clear. Only the warnings about what this run
     writes are asked about. If the pass fails the assay, or adds a title warning the rewrite didn't have (adv-warnings),
     the rewrite that passed goes back."""
@@ -340,13 +384,17 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
     files, kept = _snapshot(ROOT / folder, changes(which, cfg))
     try:
         text = prompt(get_job(conn, job_id), folder, polish="\n".join(f"- {item}" for item in asks), which=which, ask=ask, cfg=cfg)
-        _ask(conn, cfg, job_id, folder, claude, text, deadline, which)
+        _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         checked = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
         if checked["ok"] and not set(checks.title_warnings(checked)) - set(checks.title_warnings(report)):
             return
+    except ChangedOnDisk:
+        raise
     except ClaudeFailed:
         pass  # Moving the job on meanwhile lands here too, before anything was saved.
+    _same_as_left(folder, left)
     _put_back(files, kept)
+    left.update(_on_disk(ROOT / folder, left))
     job = get_job(conn, job_id)
     if job["status"] in REFRESHABLE and not job["applied_at"]:
         # A sent job's folder is a record, so it isn't rebuilt. The draft put back was judged before, so it's no try.
@@ -356,7 +404,7 @@ def _polish(conn, cfg, job_id: int, folder: str, claude: str, report: dict[str, 
         conn.commit()
 
 
-def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: str) -> str:
+def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: str, left: dict[str, bytes | None]) -> str:
     deadline = time.monotonic() + TIME_LIMIT_MINUTES * 60
     # Whether the resume blocked the draft before this run, so a letter refresh that leaves only its findings keeps the
     # new letter. A resume that blocks only now, for a change to your sources since its pass, isn't the letter's doing,
@@ -368,7 +416,7 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
         job = get_job(conn, job_id)
         text = prompt(job, folder, feedback, unusable=missing is not None, which=which, ask=ask, cfg=cfg)
         try:
-            summary = _ask(conn, cfg, job_id, folder, claude, text, deadline, which)
+            summary = _ask(conn, cfg, job_id, folder, claude, text, deadline, which, left)
         except NoDocument as err:
             missing = err
             names = wanted(which, cfg)
@@ -379,7 +427,7 @@ def _rewrite(conn, cfg, job_id: int, folder: str, claude: str, which: str, ask: 
         # A letter refresh's tries are yours, not the daily run's, so a failed one counts none of them (#573).
         report = finish_job(conn, cfg, job_id, count_try=which != LETTER_KIND)
         if report["ok"]:
-            _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask)
+            _polish(conn, cfg, job_id, folder, claude, report, deadline, which, ask, left)
             return summary
         if checks.unfixable(report):
             raise RefreshFailed("; ".join(report["errors"]))
@@ -431,14 +479,25 @@ def _put_back(files: list[Path], kept: dict[Path, bytes]) -> None:
 
 
 def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
-    """Do the rewrite the latest start asked for. On any failure the earlier draft and its documents go back. Returns
-    whether it worked."""
+    """Do the rewrite the latest start asked for, holding the draft until it's judged. On any failure the earlier draft
+    and its documents go back. Returns whether it worked."""
+    try:
+        with drafthold.holding(conn, job_id, drafthold.REWRITE, lambda: run_writing(conn, job_id, "Rewrite it")):
+            return _run(conn, cfg, job_id, claude)
+    except drafthold.Held as err:
+        log_event(conn, job_id, FAILED, str(err))
+        conn.commit()
+        return False
+
+
+def _run(conn, cfg, job_id: int, claude: str | None) -> bool:
     which, ask = request(conn, job_id)
     kind = KINDS[which]
     job = get_job(conn, job_id)
     write_posting(ROOT / job["app_folder"], job, overwrite=False)
     folder = job["app_folder"]
     files, kept = _snapshot(ROOT / folder, changes(which, cfg))
+    left = _on_disk(ROOT / folder, changes(which, cfg))
     # The copies from before this run, kept while it runs. A run that fails puts back the copies that were there
     # before it, so an earlier version kept there, such as the one before your own edit, isn't lost.
     previous = {path.parent / PREVIOUS_OF[path.name]: content for path, content in kept.items() if path.name in PREVIOUS_OF}
@@ -449,7 +508,7 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
         claude = claude or find_claude()
         if not claude:
             raise RefreshFailed("Claude Code wasn't found on this PC.")
-        summary = _rewrite(conn, cfg, job_id, folder, claude, which, ask)
+        summary = _rewrite(conn, cfg, job_id, folder, claude, which, ask, left)
     except Exception as err:  # Anything uncaught here would leave the dashboard saying "refreshing" for 25 minutes.
         rewritten = any(not path.exists() or path.read_bytes() != kept[path] for path in kept) or any(
             path.exists() for path in files if path not in kept) or any(path not in kept for path in _built_now(ROOT / folder))
@@ -458,6 +517,14 @@ def run(conn, cfg, job_id: int, claude: str | None = None) -> bool:
         if job["applied_at"]:
             # Sent meanwhile: the folder is now the record of what went, whatever it holds, so nothing is put back.
             log_event(conn, job_id, FAILED, f"{err} You sent this application during the run, so its folder was left as it was."[:1500])
+            conn.commit()
+            return False
+        try:
+            _same_as_left(folder, left)
+        except ChangedOnDisk as changed:
+            # Newer than the draft from before the run, so nothing is put back over it (#616).
+            said = "" if isinstance(err, ChangedOnDisk) else f"{str(err).rstrip().rstrip('.')}. "
+            log_event(conn, job_id, FAILED, f"{said}{changed}"[:1500])
             conn.commit()
             return False
         _put_back(files, kept)

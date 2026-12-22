@@ -220,9 +220,14 @@ def cmd_folder(args, conn):
 @_with_db
 def cmd_finish(args, conn):
     """Build the documents, run the fact checker, and only then mark a job ready."""
+    from . import refresh
+
     folder = get_job(conn, args.id)["app_folder"]
     if not folder:
         sys.exit("No application folder. Run `pyrite folder <id>` first.")
+    writing = refresh.run_writing(conn, args.id, "Finish it") or refresh.rewriting(conn, args.id)
+    if writing:
+        sys.exit(writing)  # A verdict now would be of text that's about to change (#616).
     report = pipeline.finish_job(conn, load_config(), args.id, say_building=True)
     if _as_json(args):
         _print_json(report)
