@@ -5716,6 +5716,48 @@ def wording_warnings(body: str, kind: str, label: str) -> list[str]:
     return warnings
 
 
+# #588: a brief names what you don't have on purpose, under its heading for gaps and wherever it has you say so.
+GAPS_HEADING = re.compile(r"\W*(?:\d+\W+)?(?:(?:the|your|known|honest|main|likely|other)\s+){0,2}gaps?\b", re.I)
+# What claims a thing even under that heading: "I have used Simulink", "you've built models in it".
+HELD_ANYWAY = re.compile(r"\b(?:I|you)(?:['’]ve|\s+have)?\s+(?:\w+ly\s+)?(?:used|built|ran|led|wrote|written|shipped|made|know|knew|"
+                         r"worked|designed|deployed|developed|delivered|maintained|owned|tuned|set\s+up)\b", re.I)
+# And what denies one right after it: "Simulink, which you haven't used".
+NOT_USED = re.compile(r"\W*(?:(?:which|that)\s+)?I(?:\s+have\s+not|\s+haven['’]t|\s+have\s+never|['’]ve\s+(?:not|never)|\s+never)\s+"
+                      r"(?:yet\s+)?(?:used|worked\s+with|touched|tried|done|had|held|known|shipped|deployed|learned|learnt)\b", re.I)
+# Between the names of a list that one denial covers: "I haven't used Kubernetes, Nomad or Simulink".
+LIST_JOIN = re.compile(r"\s*(?:[,/&]\s*)?(?:(?:or|nor|and)\s+)?", re.I)
+_YOU = re.compile(r"\byou\b", re.I)
+
+
+def _beyond_gaps(rows: list[str], terms: set[str], disclaimers: list[str]) -> str:
+    """A brief's rows as text, with each of `terms` taken out where the brief names it only as something not held: under a
+    heading for gaps, or in a sentence that denies it, read as the denial of an unsupported claim is (#588)."""
+    out = []
+    level = 0  # The level of the heading for gaps this row is under, or 0.
+    for row in rows:
+        heading = re.match(r"(#{1,6})\s+(.*)", row)
+        if heading and (not level or len(heading.group(1)) <= level):
+            level = len(heading.group(1)) if GAPS_HEADING.match(heading.group(2)) else 0
+        sentences = []
+        for sentence in claims.SENTENCE.split(_clean_markup(row)):
+            kept, at, listed = [], 0, -1
+            for match in WORD.finditer(sentence):
+                if match.group(0) not in terms:
+                    continue
+                # A brief speaks to you, so "you haven't used it" denies as "I haven't used it" does.
+                before, after = (_YOU.sub("I", part) for part in claims.either_side(sentence, match))
+                denied = (listed >= 0 and bool(LIST_JOIN.fullmatch(sentence, listed, match.start())) or bool(NOT_USED.match(after))
+                          or _disclaimed(before, after, disclaimers)) and not _affirmed(
+                    before + match.group(0) + after, len(before), len(before) + len(match.group(0)), disclaimers)
+                listed = match.end() if denied else -1
+                if denied or level and not HELD_ANYWAY.search(before + match.group(0) + after):
+                    kept += [sentence[at:match.start()], "it"]
+                    at = match.end()
+            sentences.append("".join([*kept, sentence[at:]]))
+        out.append("\n".join(sentences))
+    return "\n".join(out)
+
+
 def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "", title: str = "", posting: str = "") -> tuple[list[str], list[str]]:
     """Check an interview prep brief.
 
@@ -5760,7 +5802,10 @@ def check_brief(text: str, cfg: dict[str, Any], sources: str, company: str = "",
     # A term from the posting alone is a requirement, not something you can claim.
     plain = "\n".join(_clean_markup(line) for line in body.splitlines())
     allowed = vocabulary(f"{company} {title}") | {w.lower() for w in guard.get("ordinary_words", [])}
-    unclaimed = _novel_terms(plain, vocabulary(sources), allowed)
+    held = vocabulary(sources)
+    unclaimed = _novel_terms(plain, held, allowed)
+    if unclaimed:
+        unclaimed = _novel_terms(_beyond_gaps(body.splitlines(), set(unclaimed), disclaimer_patterns(guard)), held, allowed)
     asked_for = vocabulary(posting)
     from_posting = [term for term in unclaimed if term.lower().strip("+") in asked_for]
     from_nowhere = [term for term in unclaimed if term not in from_posting]

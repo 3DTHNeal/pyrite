@@ -592,11 +592,64 @@ class BriefChecker(unittest.TestCase):
         self.assertTrue(any("placeholder" in e for e in self.check("\n- Ask about [team name].\n")[0]))
 
     def test_a_term_from_the_posting_alone_is_flagged_as_a_gap(self):
-        errors, warnings = self.check("\n- They want Kubernetes, which you haven't used.\n", "Runs on Kubernetes.")
+        # Named as a gap, it needs no warning to say it's one (#588).
+        self.assertEqual(self.check("\n- They want Kubernetes, which you haven't used.\n", "Runs on Kubernetes."), ([], []))
+        errors, warnings = self.check("\n- They want Kubernetes, so lead with your deployments.\n", "Runs on Kubernetes.")
         self.assertEqual(errors, [])
         self.assertTrue(any("Kubernetes" in w and "gaps" in w for w in warnings))
-        _, warnings = self.check("\n- They want Kubernetes, which you haven't used.\n")
+        _, warnings = self.check("\n- They want Kubernetes, so lead with your deployments.\n")
         self.assertTrue(any("Kubernetes" in w and "or the posting" in w for w in warnings))
+
+    def test_a_term_named_only_as_a_gap_isnt_warned_about(self):
+        """#588: a brief's gaps exist to name what the candidate doesn't have, so warning of them teaches people to skip
+        warnings. A term the brief claims anywhere is still warned about, whether the posting names it or not."""
+        gaps = "\n## Gaps and honest answers\n\n"
+        honest = (
+            "- I have not used MATLAB/Simulink for design work; I tune loops on the target.",
+            "- I haven’t used Simulink.",
+            "- Say you have no experience with Simulink.",
+            "- I haven't used Kubernetes, Nomad or Simulink.",
+            "- They want Simulink, which you haven't used.",
+            "- You have never worked with Simulink.",
+            "- I lack Simulink experience.",
+            "- Simulink: you haven't used it, so say so.",
+            f"{gaps}- **Simulink:** the record has loop tuning on the target instead. Offer that.",
+            f"{gaps}1. MATLAB/Simulink. Say plainly what you tune loops with.",
+            "\n### Known gaps\n\n- Simulink.\n\n#### What to say\n\n- Simulink isn't in the record.",
+        )
+        claimed = (
+            "- Say you built the plant model in Simulink.",
+            "- Talk about your Simulink models.",
+            "- I have not used Kubernetes, but I ran the plant models in Simulink.",
+            "- I haven't had trouble with Simulink.",
+            "- They want Simulink, which you haven't used lately but have shipped, so lead with your Simulink models.",
+            "- I haven't used Simulink.\n- Lead with your Simulink models.",
+            f"{gaps}- I have used Simulink for 3 robot launches.",
+            f"{gaps}- You've built models in Simulink, so say so.",
+            f"{gaps}- No CAN depth.\n\n## Questions they'll ask\n\n- Walk through your Simulink models.",
+            "\n## Closing the gaps between teams\n\n- Walk through your Simulink models.",
+        )
+        for posting in ("", "We use MATLAB/Simulink and Kubernetes."):
+            for line in honest:
+                with self.subTest(line, posting=posting):
+                    self.assertEqual(self.check(f"\n{line}\n", posting)[1], [])
+            for line in claimed:
+                with self.subTest(line, posting=posting):
+                    warnings = self.check(f"\n{line}\n", posting)[1]
+                    self.assertEqual(len(warnings), 1, warnings)
+                    self.assertIn("Simulink", warnings[0])
+                    self.assertNotIn("Kubernetes", warnings[0])
+
+    def test_reading_a_briefs_gaps_takes_linear_time(self):
+        import time
+        times = []
+        for repeat in (300, 1200):
+            text = "\n" + "I have not used Simulink, but I ran Kubernetes. " * repeat + "\n"
+            self.check("\n- Simulink.\n")
+            started = time.perf_counter()
+            self.check(text)
+            times.append(time.perf_counter() - started)
+        self.assertLess(times[1], times[0] * 8 + 0.1)
 
 
 class Evasion(unittest.TestCase):
