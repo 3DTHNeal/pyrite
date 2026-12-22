@@ -19,7 +19,7 @@ from typing import Any
 
 from assay.factbank import uncommented
 
-from . import discover, factsdoc, inbox, mail, nearby, score, unenforced, util
+from . import discover, factsdoc, inbox, mail, nearby, score, tomledit, unenforced, util
 from .checks import listed_terms, signature, signs_as
 from .claude_code import find_claude, signed_in
 from .office import find_soffice
@@ -370,6 +370,7 @@ def workspace_todos(root: Path, cfg: dict[str, Any] | None) -> list[dict[str, An
                       "detail": "Until it's fixed, a board check stops before reading any job board. Fix it in the section "
                                 "below. A literal character such as ( or + needs a backslash before it."})
     todos += _score_todos(cfg)
+    todos += _flag_todos(cfg)
     todos += _master_todos(root, cfg)
     todos += _unguarded_todos(root, cfg)
     todos += _unenforced_todos(root, cfg)
@@ -432,6 +433,33 @@ def _score_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                       "title": f"A posting with a title and place you asked for scores {plain} when nothing else adds "
                                f"points, under the {keep} a board check keeps. So it's dropped.", "detail": shown})
     return todos
+
+
+# The pattern Pyrite shipped for Clearance or citizenship before it kept its own phrases for it, which misses "U.S.
+# persons", green card holders, ITAR and export control (#599).
+FORMER_CLEARANCE = r"security clearance|\bts/sci\b|top secret|active clearance|must be (a )?u\.?s\.? citizen"
+
+
+def _flag_todos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """The lines to paste over a flag still as an older example had it. search.toml is the user's, so Pyrite never
+    rewrites it, and a pattern of their own, or a flag taken out, is left alone."""
+    flags = [row for row in (cfg.get("scoring") or {}).get("flags") or [] if isinstance(row, list) and len(row) == 3]
+    old = next((row for row in flags if row[1] == FORMER_CLEARANCE), None)
+    if not old:
+        return []
+    lines = [[old[0], "@clearance", old[2]]]
+    named = " ".join(str(row[1]) for row in flags)
+    more = [row for row in _example_config()["scoring"]["flags"] if row[1] in ("@no-sponsorship", "@sponsors") and row[1] not in named]
+    lines += more
+    return [{"what": f"{old[0]}, one of the flags under [scoring] in profile/search.toml, has the pattern an older Pyrite "
+                     "came with. It misses \"U.S. persons\", green card holders, ITAR and export control.",
+             "fix": "To catch those too, put this in place of its line"
+                    + (". The rest is new, and marks what a posting says of visa sponsorship at no cost in points" if more else "") + ":\n"
+                    + "\n".join(f"{tomledit.dump(line, literal=True)}," for line in lines), "severity": "info",
+             "title": f"Your {old[0]} flag misses “U.S. persons”, green card holders and export control.",
+             "detail": "In Roles you want, under Advanced, set its pattern to @clearance."
+                       + (" Flags with the patterns @no-sponsorship and @sponsors mark what a posting says of visa "
+                          "sponsorship." if more else ""), "step": "roles"}]
 
 
 def _unenforced_todos(root: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:

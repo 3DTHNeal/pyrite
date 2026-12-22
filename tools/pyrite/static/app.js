@@ -1062,6 +1062,17 @@ const ADDED_MEANS = "You added this posting yourself. A run judges it ahead of t
 const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted", "needs_fix"].includes(job.status)
   ? pill("muted", "Added by you", ADDED_MEANS) : null);
 
+// The posting's own sentence behind a flag, quoted, or nothing when it has none, as for Outside your area.
+const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”` : undefined);
+
+// A warning when it costs points, as every flag without points of its own does. One that adds is good news, and one at 0
+// says something and leaves what to make of it to you.
+const flagTone = (job, flag) => {
+  const points = (job.flag_points || {})[flag] ?? 1;
+  return points > 0 ? "warn" : points < 0 ? "good" : "info";
+};
+const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
+
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
@@ -1090,7 +1101,7 @@ function cardMeta(job) {
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
   if (job.location_kind === "remote") meta.push(h("span", {}, "Remote"));
-  (job.flags || []).forEach((flag) => meta.push(pill("warn", flag)));
+  meta.push(...flagPills(job));
   return [...meta, ...(sent ? [] : freshnessPills(job, false))];
 }
 
@@ -1324,7 +1335,7 @@ function renderRadar() {
       triage(j, action, false).finally(() => { button.disabled = false; });
     } }, label);
   // What hid it comes first, since that's what the filtered-out list is for.
-  const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), freshnessPills(j));
+  const signals = (j, cls) => h("span", { class: cls }, why.get(j.id).map((w) => pill("warn", w.label, w.detail)), urgentPills(j), flagPills(j), freshnessPills(j));
   // Ticks outlive a redraw, but only for postings still in the list on show.
   [...radarTicked].forEach((id) => { if (!ids.includes(id)) radarTicked.delete(id); });
   const tickAll = h("input", { type: "checkbox", "aria-label": "Tick every posting on show" });
@@ -2482,7 +2493,7 @@ function dealbreakersSection() {
         field("Employers", companies, "One per line, as whole words of the name: Spacely holds back Spacely Sprockets, Inc.", "companies"),
         field("Words or phrases", words, "One per line, each whole and in any case, in the title or the posting: on-call, or commission only.", "words"))),
     h("div", { class: "panel" }, h("h2", {}, "Flags"),
-      h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml cost a job points and leave the choice to you. Tick one to rule a job out instead."),
+      h("p", { class: "muted hint" }, "The flags under [scoring] in search.toml mark a job, at a cost in points if you give them any, and leave the choice to you. Tick one to rule a job out instead."),
       flags.length ? h("div", { class: "option-fields" }, flags.map((flag) => h("label", { class: "check" }, flag.input, h("span", {}, flag.label))))
         : h("p", { class: "muted" }, "Your search has no flags under [scoring]."),
       counts.flags,
@@ -4697,7 +4708,8 @@ async function openJob(id, list, advance = false) {
     posting: [
       job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
       freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,
-      (job.flags.length ? h("div", { class: "callout" }, `Flagged: ${job.flags.join(", ")}`) : null),
+      (job.flags.length ? h("div", { class: "callout" }, h("strong", {}, "Flagged"), h("ul", {}, job.flags.map((flag) => h("li", {},
+        flag, flagQuote(job, flag) ? `. ${flagQuote(job, flag)}` : "")))) : null),
       readBlock(job),
       relocationBlock(job),
       culturePart(job),

@@ -1,0 +1,369 @@
+"""The flags the example's search.toml ships, each a family of the ways postings say one thing: what a wording must be
+flagged by, and what looks like it and must not be. A flag quotes the sentence it's from, so you decide from the
+posting's words and not from a label (#599, #598)."""
+import copy
+import json
+import re
+import time
+import tomllib
+import unittest
+
+from support import CFG, WORKSPACE_TODOS, Base  # Also points Pyrite at a throwaway workspace before it loads.
+
+from pyrite import dealbreakers, doctor, phrases, score, server, store
+from pyrite.sections import roles
+
+CLEARANCE = "Clearance or citizenship"
+NO_VISA = "No visa sponsorship"
+VISA = "Says it sponsors"
+TITLE = "Principal Firmware Engineer"
+
+NEEDS_CLEARANCE = (
+    # What it always caught.
+    "Active security clearance required.", "Must hold an active TS/SCI.", "Top Secret eligibility is a must.",
+    "An active clearance is preferred.", "You must be a U.S. citizen.", "Must be US citizen.",
+    # A clearance by its other names.
+    "Ability to obtain a Secret clearance.", "Must be able to obtain a DoD clearance.", "Requires a government security clearance.",
+    "Security clearances are required for this team.", "Security clearance is required, but a degree is not required.",
+    # Citizenship.
+    "Applicants must be U.S. citizens.", "All hires must be United States citizens.", "U.S. citizenship is required for this role.",
+    "US Citizenship required", "Requires U.S. citizenship.", "Requires U.S. citizenship or a security clearance.",
+    # U.S. persons, as export control says it.
+    "Applicants must be U.S. persons (citizens or green card holders).", "Must be a U.S. Person as defined by 22 CFR 120.62.",
+    "Open to US persons only.", "This position requires U.S. person status.", "You must qualify as a United States person.",
+    "Candidates must be citizens or green card holders.", "Limited to U.S. citizens or lawful permanent residents.",
+    "Must be a citizen or permanent resident of the United States.", "Applicants need to be citizens and/or green-card holders.",
+    "A U.S. citizen, green card holder, or protected individual under 8 U.S.C. 1324b.",
+    "Must hold a green card or be a citizen.", "Green card holders only.",
+    # The rules themselves.
+    "This role works with ITAR data.", "ITAR-restricted environment", "Compliance with the International Traffic in Arms Regulations.",
+    "You will work on export-controlled technology.", "Access to export controlled information.",
+    "This position is subject to U.S. export control regulations.", "To conform to U.S. export controls, applicants must be eligible.",
+    "Subject to the Export Administration Regulations (EAR).",
+)
+NEEDS_NO_CLEARANCE = (
+    # Said not to be needed.
+    "Security clearance: not required", "Security clearance: None", "Security Clearance Required: No",
+    "Security clearance not required.", "A security clearance is not required.", "No security clearance required.",
+    "No security clearance is needed for this role.", "This role does not require a security clearance.",
+    "Security clearance isn't required.", "Security clearance isn’t necessary.", "You can start without a security clearance.",
+    "No active clearance needed.", "U.S. citizenship is not required.", "No U.S. citizenship requirement.",
+    "This role does not require U.S. citizenship or a security clearance.",
+    "You don't need to be a U.S. person.", "You do not have to be a U.S. citizen.", "This work is not subject to ITAR.",
+    "This role is not export-controlled.", "Our products are not subject to export control regulations.",
+    # Another clearance, control, card or person.
+    "Clearance sale on bench power supplies.", "Handle customs clearance for prototypes.", "Check the clearance between the rotor and stator.",
+    "Export controls to a spreadsheet for the plant team.", "Export control settings from the drive.",
+    "Play guitar at our Friday jams.", "Fluent in avatar rigging.", "Protect our trade secrets.",
+    "We sponsor visas and green cards.", "We support green card applications.", "Offices across the U.S. Persons with disabilities may ask for help.",
+    "US persons with disabilities are encouraged to apply.", "Open to U.S. and non-U.S. persons.",
+    "We welcome citizens, permanent residents and visa holders.", "We don't discriminate by citizenship or immigration status.",
+    "Be a good corporate citizen.", "Build tools for citizens or city staff.",
+)
+
+NO_SPONSOR = (
+    # The verb, refused.
+    "We are unable to sponsor visas.", "We will not sponsor work visas.", "The company does not sponsor H-1B visas.",
+    "We do not sponsor.", "We cannot sponsor applicants for this role.", "We can't sponsor visas at this time.",
+    "We don’t sponsor work authorization.", "We won't sponsor or take over sponsorship of an employment visa.",
+    "Unable to sponsor or take over sponsorship of an employment visa at this time.", "We are not able to sponsor visas.",
+    "We are not currently sponsoring visas.", "Will not be able to sponsor candidates for this position.",
+    "We are not in a position to sponsor visas.", "We no longer sponsor new H-1B petitions.",
+    # The noun, refused.
+    "We do not offer visa sponsorship.", "We are unable to provide visa sponsorship.", "The company will not provide immigration sponsorship.",
+    "We cannot offer employment visa sponsorship.", "We are not offering sponsorship for this role.",
+    "Visa sponsorship is not available for this position.", "Sponsorship is not available.", "Visa sponsorship will not be provided.",
+    "Sponsorship for this role is not offered.", "Sponsorship isn't available.", "Visa sponsorship not available",
+    "Visa sponsorship is unavailable for this role.", "Visa sponsorship: No", "Visa sponsorship available? No",
+    "No visa sponsorship.", "No sponsorship available.", "No H-1B sponsorship for this opening.", "No relocation or visa sponsorship is available.",
+    "There is no visa sponsorship for this position.", "This position is not eligible for visa sponsorship.",
+    # Said of the applicant.
+    "Must be authorized to work in the United States without sponsorship.", "Authorized to work without employer sponsorship.",
+    "Must be legally authorized to work in the U.S. without the need for visa sponsorship now or in the future.",
+    "Able to work without current or future sponsorship.", "Must work in the US without requiring sponsorship.",
+    "Candidates must not require sponsorship.", "Applicants must not now or in the future require visa sponsorship.",
+    "Open to candidates who do not require visa sponsorship.", "Applicants requiring visa sponsorship will not be considered.",
+    "At this time, we are unable to offer visa sponsorship or relocation.", "We do not provide sponsorship for employment visas.",
+    "H1B sponsorship is not provided.", "Must work without sponsorship from an employer.", "We regret that we cannot sponsor.",
+    "Sponsorship: not available.", "Neither visa sponsorship nor relocation is offered.",
+    "This position does not provide immigration-related sponsorship.", "We aren't able to successfully sponsor visas for every role.",
+    "Candidates needing sponsorship need not apply.", "We do not provide visa support.", "Visa sponsorship is not something we can offer.",
+    "We are not considering candidates who require sponsorship.", "We do not have the ability to sponsor visas.",
+)
+NO_SPONSOR_NOT = (
+    # Not needed isn't not offered.
+    "No sponsorship is required.", "No sponsorship required for citizens.", "No visa sponsorship is needed for this role.",
+    "Sponsorship is not required.", "This role does not require sponsorship.", "You don't need sponsorship for this contract.",
+    # Sponsoring something else.
+    "No sponsorship of events.", "We do not sponsor events.", "We don't sponsor local sports teams.", "We cannot sponsor conferences or meetups.",
+    "Event sponsorship is not available this year.", "We do not offer event sponsorship.", "No sponsorship deals to manage.",
+    "Nothing ships without executive sponsorship.", "Projects fail without sponsorship from leadership.",
+    "Our company does not sponsor political campaigns.", "We never sponsor clinical trials.",
+    "We do not accept sponsored posts.", "Work with the executive sponsor of each program.", "You will not be a sponsor.",
+    # It does sponsor.
+    "We sponsor visas.", "Visa sponsorship is available.", "We offer visa sponsorship.", "Visa sponsorship: Yes",
+    "We sponsor H-1B visas and transfers.", "Do you need sponsorship?", "Company-sponsored health plan.",
+    "Visa sponsorship is available, though relocation is not provided.",
+)
+SPONSORS = (
+    "We sponsor visas.", "We sponsor H-1B visas and transfers.", "We do sponsor visas!", "We can sponsor work visas for this role.",
+    "We will sponsor an H-1B for the right person.", "Acme sponsors H-1B visas.", "We also sponsor green cards.",
+    "We are happy to sponsor visas.", "We're able to sponsor work permits.", "Open to sponsoring visas.", "Willing to sponsor H1B.",
+    "The company will sponsor candidates who need a work visa.", "We sponsor.",
+    "We offer visa sponsorship.", "We are happy to provide visa sponsorship.", "We offer competitive pay, relocation and visa sponsorship.",
+    "The company provides immigration sponsorship.", "Visa sponsorship is available for this position.", "Visa sponsorship available",
+    "Sponsorship available.", "Sponsorship for work visas is available.", "Visa sponsorship may be available for this role.",
+    "Visa sponsorship is offered.", "This role is eligible for visa sponsorship.", "Visa sponsorship: Yes", "Visa sponsorship available? Yes",
+)
+SPONSORS_NOT = (
+    "We do not sponsor visas.", "We are unable to sponsor visas.", "We're not able to sponsor visas.", "We are not currently able to sponsor visas.",
+    "We cannot offer visa sponsorship.", "We can not provide visa sponsorship.", "We are not able to provide visa sponsorship.",
+    "We offer great pay but are unable to provide visa sponsorship.", "We no longer sponsor visas.", "Acme never sponsors visas.",
+    "The company no longer sponsors visas.", "We offer no visa sponsorship.",
+    "Visa sponsorship is not available.", "Sponsorship is unavailable.", "No visa sponsorship available.", "No sponsorship is available.",
+    "No sponsorship available", "No H-1B sponsorship is offered.", "No relocation or visa sponsorship is available.", "Visa sponsorship: No",
+    "Visa sponsorship available? No", "Visa sponsorship available: No", "This role is not eligible for visa sponsorship.",
+    "Must be authorized to work without visa sponsorship.", "Applicants must not require visa sponsorship.", "No sponsorship is required.",
+    "Do you require visa sponsorship?", "We will not consider candidates who need visa sponsorship.",
+    "We sponsor local events.", "We sponsor a robotics team.", "We sponsor conferences.", "Event sponsorship is available.",
+    "Company-sponsored health plan.", "We sponsor your professional license.", "You will sponsor new engineers.",
+    "Executive sponsorship is provided by the VP.", "We accept all major cards, including Visa.",
+    "Sponsorship available of our annual gala.", "Neither visa sponsorship nor relocation is offered.",
+    "Mentorship and sponsorship are provided for every new engineer.", "We provide sponsorship for conference travel.",
+    "Do you provide visa sponsorship?", "We won't sponsor visas.", "We don’t offer visa sponsorship.",
+)
+
+
+def flagged(text, cfg=CFG, title=TITLE):
+    return score.evaluate(title, "Madison, WI", "", f"Embedded firmware in C++ and Python for robots.\n{text}", cfg).flags
+
+
+def pattern(label, cfg=CFG):
+    return next(row[1] for row in cfg["scoring"]["flags"] if row[0] == label)
+
+
+def with_flags(*rows):
+    cfg = copy.deepcopy(CFG)
+    cfg["scoring"]["flags"] = [list(row) for row in rows]
+    return cfg
+
+
+class Families(unittest.TestCase):
+    """Each wording, against the pattern as evaluate() uses it."""
+
+    def holds(self, label, said, unsaid):
+        for text in said:
+            with self.subTest(said=text):
+                self.assertIn(label, flagged(text))
+        for text in unsaid:
+            with self.subTest(unsaid=text):
+                self.assertNotIn(label, flagged(text))
+
+    def test_clearance_or_citizenship(self):
+        self.holds(CLEARANCE, NEEDS_CLEARANCE, NEEDS_NO_CLEARANCE)
+
+    def test_no_visa_sponsorship(self):
+        self.holds(NO_VISA, NO_SPONSOR, NO_SPONSOR_NOT)
+
+    def test_says_it_sponsors(self):
+        self.holds(VISA, SPONSORS, SPONSORS_NOT)
+
+    def test_a_posting_that_says_both_is_marked_with_both(self):
+        self.assertEqual(flagged("We sponsor H-1B transfers. We do not sponsor new visas."), [NO_VISA, VISA])
+
+    def test_a_long_line_is_read_quickly(self):
+        # A posting can be one line of many thousand words, and each flag reads the whole of it.
+        lines = ("we do not offer visa " * 3000, "not " * 15000, "U.S. " * 12000, "without the need for " * 3000,
+                 "sponsorship for the " * 3000, "a" * 60000, "we can will also " * 4000)
+        for label, regex, _points in CFG["scoring"]["flags"]:
+            for line in lines:
+                with self.subTest(label=label, line=line[:20]):
+                    start = time.perf_counter()
+                    re.search(phrases.expand(regex), line, re.I)
+                    self.assertLess(time.perf_counter() - start, 1.0)
+
+
+class Names(unittest.TestCase):
+    """search.toml calls a family by its name, alone or in a pattern of your own."""
+
+    def test_a_name_can_sit_in_your_own_pattern(self):
+        cfg = with_flags(["Clearance", "@clearance|polygraph", 8])
+        for text in ("Must be a U.S. person.", "A polygraph is part of hiring."):
+            self.assertEqual(flagged(text, cfg), ["Clearance"])
+        self.assertEqual(flagged("Python.", cfg), [])
+
+    def test_another_at_sign_is_left_alone(self):
+        for own in (r"\b@example\.com", "me@clearance.example", "@clearance-desk", r"\@clearance"):
+            with self.subTest(pattern=own):
+                self.assertEqual(phrases.expand(own), own)
+
+    def test_a_misspelled_name_is_said_not_matched_quietly(self):
+        found = score.bad_patterns(with_flags(["Clearance", "@clearence", 8]))
+        self.assertEqual([table for table, _ in found], ["scoring"])
+        self.assertIn("@clearance", found[0][1])
+        self.assertEqual(score.bad_patterns(CFG), [])
+        with self.assertRaisesRegex(ValueError, "@clearence"):
+            roles._rows([["Clearance", "@clearence", 8]], "Flags", True, [])
+        self.assertEqual(roles._rows([["Clearance", "@clearance", "8"]], "Flags", True, []), [["Clearance", "@clearance", 8]])
+
+
+class Points(unittest.TestCase):
+    """The sponsorship marks ship at 0 points, so they say something and move nothing until you give them points."""
+
+    def scored(self, text, *rows):
+        return score.evaluate(TITLE, "Madison, WI", "", f"Firmware in C++. {text}", with_flags(*rows) if rows else CFG)
+
+    def test_they_ship_moving_no_score(self):
+        plain = self.scored("")
+        for text, label in (("We sponsor visas.", VISA), ("We do not sponsor visas.", NO_VISA)):
+            with self.subTest(text=text):
+                marked = self.scored(text)
+                self.assertEqual((marked.score, marked.flags), (plain.score, [label]))
+                self.assertIn(f"{label.lower()} +0", marked.reasons)
+
+    def test_points_below_zero_add(self):
+        plain, liked = self.scored(""), self.scored("We sponsor visas.", [VISA, "@sponsors", -12])
+        self.assertEqual(liked.score, plain.score + 12)
+        self.assertIn("says it sponsors +12", liked.reasons)
+
+    def test_what_it_can_add_counts_in_the_most_a_posting_can_score(self):
+        with_none, liked = with_flags(), with_flags([VISA, "@sponsors", -12], ["PhD", "phd", 10])
+        self.assertEqual(score.reach(liked)[0], score.reach(with_none)[0])
+        self.assertEqual(score.reach(liked)[1], min(100, score.reach(with_none)[1] + 12))
+
+    def test_roles_you_want_takes_them(self):
+        self.assertEqual(roles._rows([[VISA, "@sponsors", "-12"], ["Travel", "travel", 0]], "Flags", True, []), [[VISA, "@sponsors", -12], ["Travel", "travel", 0]])
+        for points in ("-101", "101", "a", 1.5):
+            with self.subTest(points=points), self.assertRaises(ValueError):
+                roles._rows([[VISA, "@sponsors", points]], "Flags", True, [])
+        with self.assertRaises(ValueError):  # A skill's points still only add.
+            roles._rows([["python", -5]], "Skill points", False, [])
+
+
+class Quote(unittest.TestCase):
+    """The sentence a flag is from, in the posting's own words."""
+
+    def quote(self, text, label=CLEARANCE, cfg=CFG):
+        return score.flag_quotes([label], TITLE, text, cfg).get(label)
+
+    def test_it_is_the_whole_sentence_and_no_more(self):
+        said = "Applicants must be U.S. persons (citizens or green card holders)."
+        for text in (said, f"We build drives. {said} We pay well.", f"<b>\n- {said}\n- Python", f"Great team! {said} Apply today?"):
+            with self.subTest(text=text):
+                self.assertEqual(self.quote(text), said)
+
+    def test_the_points_in_an_abbreviation_end_nothing(self):
+        said = "Due to U.S. Export Control laws, e.g. ITAR, you must be a U.S. Person."
+        self.assertEqual(self.quote(f"We build drives. {said} We pay well."), said)
+
+    def test_a_long_one_is_cut_around_the_words_that_matched(self):
+        quote = self.quote("word " * 400 + "must be a U.S. citizen " + "word " * 400)
+        self.assertLessEqual(len(quote), score.QUOTE_LIMIT + 2)
+        self.assertIn("must be a U.S. citizen", quote)
+        self.assertTrue(quote.startswith("…") and quote.endswith("…"), quote)
+        self.assertNotIn("…ord", quote)
+
+    def test_nothing_is_quoted_for_a_flag_the_settings_no_longer_find(self):
+        self.assertIsNone(self.quote("A job like any other."))
+        self.assertIsNone(self.quote("Must be a U.S. citizen.", label="No such flag"))
+        self.assertIsNone(self.quote("Must be a U.S. citizen.", label=score.ELSEWHERE_FLAG))
+        self.assertEqual(score.flag_quotes([], TITLE, "Must be a U.S. citizen.", CFG), {})
+        self.assertEqual(score.flag_quotes([CLEARANCE], None, None, CFG), {})
+
+    def test_a_pattern_that_wont_compile_quotes_nothing(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["scoring"]["flags"] = [["Broken", "(", 1]]
+        self.assertEqual(score.flag_quotes(["Broken"], TITLE, "(", cfg), {})
+
+
+class Shown(Base):
+    """The quote reaches the card, Why it ranks here and the Dealbreakers preview."""
+
+    SAID = "Applicants must be U.S. persons (citizens or green card holders)."
+
+    def flagged_job(self, **kw):
+        verdict = score.evaluate(TITLE, "Madison, WI", "", f"Firmware in C++. {self.SAID} Good pay.", CFG)
+        job = self.add(**{"title": TITLE, "description": f"Firmware in C++. {self.SAID} Good pay.", "score": verdict.score,
+                          "flags": json.dumps(verdict.flags), "score_reasons": json.dumps(verdict.reasons), **kw})
+        self.conn.commit()
+        return job
+
+    def test_the_card_has_it(self):
+        job = self.flagged_job()
+        listed = next(j for j in server.build_state(self.conn, CFG)["jobs"] if j["id"] == job)
+        self.assertEqual((listed["flags"], listed["flag_quotes"]), ([CLEARANCE], {CLEARANCE: self.SAID}))
+        self.assertNotIn("description", listed)
+
+    def test_why_it_ranks_here_has_it_and_the_points_stay(self):
+        shown = server.job_detail(self.conn, self.flagged_job(), CFG)
+        self.assertIn(f"clearance or citizenship -8: “{self.SAID}”", shown["score_reasons"])
+
+    def test_a_mark_says_whether_it_costs_points(self):
+        # What a posting offers, or costs nothing, isn't coloured as a warning.
+        text = "We sponsor visas. Must be a U.S. person."
+        verdict = score.evaluate(TITLE, "Madison, WI", "", text, CFG)
+        job = self.add(title=TITLE, description=text, flags=json.dumps(verdict.flags))
+        self.conn.commit()
+        self.assertEqual(server.job_detail(self.conn, job, CFG)["flag_points"], {CLEARANCE: 8, VISA: 0})
+
+    def test_no_visa_sponsorship_can_be_a_dealbreaker(self):
+        text = "We are unable to sponsor visas."
+        self.add(title=TITLE, description=text, flags=json.dumps([NO_VISA]))
+        self.conn.commit()
+        self.assertIn(NO_VISA, dealbreakers.flag_labels(CFG))
+        found = dealbreakers.preview(self.conn, CFG, {"flags": [NO_VISA]})
+        self.assertEqual(found["jobs"][0]["labels"], [f"Flagged: {NO_VISA}, “{text}”"])
+        self.assertEqual(dealbreakers.preview(self.conn, CFG, {"flags": []})["total"], 0)
+
+    def test_the_dealbreakers_preview_has_it(self):
+        self.flagged_job()
+        found = dealbreakers.preview(self.conn, CFG, {"flags": [CLEARANCE]})
+        self.assertEqual(found["by_rule"]["flags"], 1)
+        self.assertEqual(found["jobs"][0]["labels"], [f"Flagged: {CLEARANCE}, “{self.SAID}”"])
+
+    def test_the_page_shows_it_on_cards_prospects_and_the_panel(self):
+        app = (server.STATIC / "app.js").read_text(encoding="utf-8")
+        for start, end in (("function cardMeta(", "\n}\n"), ("function renderRadar(", "\n}\n")):
+            part = app[app.index(start):]
+            self.assertIn("flagPills(", part[:part.index(end)], start)
+        panel = app[app.index("// What the posting says, and what Pyrite made of it."):]
+        self.assertIn("flagQuote(job, flag)", panel[:panel.index("activity:")])
+
+
+class Doctor(Base):
+    """An existing workspace's search.toml is the user's, so doctor shows the lines to paste and nothing writes them."""
+
+    def notes(self, flags):
+        cfg = copy.deepcopy(CFG)
+        cfg["scoring"]["flags"] = flags
+        return [todo for todo in WORKSPACE_TODOS(store.ROOT, cfg) if "flags under [scoring]" in todo["what"]]
+
+    def test_the_pattern_pyrite_used_to_ship_is_named_with_the_line_to_paste(self):
+        old = [CLEARANCE, doctor.FORMER_CLEARANCE, 8]
+        found = self.notes([old])
+        self.assertEqual((len(found), found[0]["severity"]), (1, "info"))
+        pasted = [line.strip() for line in found[0]["fix"].splitlines() if line.strip().startswith("[")]
+        rows = tomllib.loads("flags = [\n" + "\n".join(pasted) + "\n]")["flags"]
+        self.assertIn([CLEARANCE, pattern(CLEARANCE), 8], rows)
+
+    def test_the_sponsorship_flags_are_offered_beside_it_unless_you_have_them(self):
+        old = [CLEARANCE, doctor.FORMER_CLEARANCE, 8]
+        fix = self.notes([old])[0]["fix"]
+        self.assertIn("['No visa sponsorship', '@no-sponsorship', 0],", fix)
+        self.assertIn("['Says it sponsors', '@sponsors', 0],", fix)
+        fix = self.notes([old, ["My visa flag", "@no-sponsorship", 20]])[0]["fix"]
+        self.assertNotIn("@no-sponsorship", fix)
+        self.assertIn("@sponsors", fix)
+
+    def test_your_own_points_stay_in_the_line(self):
+        found = self.notes([[CLEARANCE, doctor.FORMER_CLEARANCE, 25]])
+        self.assertIn(", 25],", found[0]["fix"])
+
+    def test_nothing_is_said_of_the_new_one_or_your_own(self):
+        self.assertEqual(self.notes(CFG["scoring"]["flags"]), [])
+        self.assertEqual(self.notes([[CLEARANCE, "my own words", 8]]), [])
+        self.assertEqual(self.notes([]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
