@@ -202,6 +202,51 @@ class SendFirstOnAWarnedDraft(Browser):
         self.assertNotIn("read_first", server.build_state(self.conn, CFG)["briefing"]["pick"])
 
 
+class WholeReason(Browser):
+    """What put a draft at its place isn't cut off (#609): whole on a wide window, and on a phone's one press away, which
+    a refresh of the list doesn't undo."""
+
+    def setUp(self):
+        super().setUp()
+        self.quill, self.halcyon = self.job("Quill Robotics", RESUME), self.job("Halcyon Instruments", RESUME)
+        for job, score, place in ((self.quill, 70, "Sunnydale"), (self.halcyon, 75, "")):
+            self.conn.execute("UPDATE jobs SET fit = 'strong', score = ?, location = ?, fit_reason = ? WHERE id = ?",
+                              (score, place, "Motor-control firmware and test automation are the core of both the job and the "
+                                             "record, down to the same field bus and the same bench.", job))
+        self.conn.commit()
+
+    CUT = "els => els.map(el => el.scrollHeight > el.clientHeight + 1)"
+    WHY = "#orders .group-items .why"
+
+    def test_a_wide_window_shows_it_all_with_nothing_to_press(self):
+        for width in (1280, 900):
+            with self.subTest(width=width):
+                cut, said, more = self.page(lambda page, dialogs: (
+                    page.locator(self.WHY).evaluate_all(self.CUT), page.locator(self.WHY).last.inner_text(),
+                    page.locator("#orders button:text-is('Full reason')").first.is_visible()), width=width, height=800)
+                self.assertEqual((cut, more), ([False, False], False))
+                self.assertRegex(said, r"Priority: Quill Robotics \d+, Halcyon Instruments \d+\. Score: Quill Robotics 70, Halcyon Instruments 75\.")
+                self.assertIn("Preferred city Sunnydale +10 (Quill Robotics)", said)
+
+    def test_a_phone_shows_it_in_one_press_that_a_refresh_keeps(self):
+        def look(page, dialogs):
+            before = page.locator(self.WHY).evaluate_all(self.CUT)
+            page.locator("#orders button:text-is('Full reason')").last.click()
+            after = page.locator(self.WHY).evaluate_all(self.CUT)
+            page.evaluate("refresh()")
+            page.wait_for_timeout(300)
+            focused = page.evaluate("document.activeElement.textContent")
+            kept = page.locator(self.WHY).evaluate_all(self.CUT)
+            wide = page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.locator("#orders button:text-is('Less')").click()
+            return before, after, kept, focused, wide, page.locator(self.WHY).evaluate_all(self.CUT), page.locator("#drawer").is_visible()
+        before, after, kept, focused, wide, closed, drawer = self.page(look, width=390, height=844)
+        self.assertEqual((before, after, kept, closed), ([True, True], [True, False], [True, False], [True, True]))
+        self.assertEqual(focused, "Less")
+        self.assertTrue(wide)
+        self.assertFalse(drawer)  # The reason opens in place, not the job.
+
+
 class LetterOnABlockedResume(Browser):
     """Refresh cover letter on a draft blocked for its resume asks with that first, and the main button stays on the
     resume's fix (#573)."""

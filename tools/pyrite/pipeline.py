@@ -197,58 +197,61 @@ def _closes(job: dict[str, Any]) -> str:
     return f"closes {when}" if job.get("deadline_firm", True) else f"has its date {when}"
 
 
+def _fit_said(job: dict[str, Any], name: str) -> str:
+    """A draft's fit as a comparison says it, by name."""
+    fit = job.get("fit") or ""
+    return (f"{name} has no fit yet" if not fit else f"Claude said skip {name}" if fit == "skip"
+            else f"{name} is a stretch" if fit == "stretch" else f"{name} is a {fit} fit")
+
+
+# The same, once for two drafts that share it.
+_FITS_SAID = {"strong": "both strong fits", "good": "both good fits", "stretch": "both a stretch", "skip": "Claude said skip both",
+              "": "neither has a fit yet"}
+
+
+def _told_apart(ahead: dict[str, Any], behind: dict[str, Any]) -> tuple[str, str]:
+    """What to call each of two drafts: the company, with the title where they share it, and the number where both do."""
+    if ahead.get("company") != behind.get("company"):
+        return str(ahead.get("company")), str(behind.get("company"))
+    named = [f"{job.get('title')} at {job.get('company')}" for job in (ahead, behind)]
+    if named[0] == named[1]:
+        named = [f"{name} (job {job.get('id')})" for name, job in zip(named, (ahead, behind), strict=True)]
+    return named[0], named[1]
+
+
 def _send_why(ahead: dict[str, Any], behind: dict[str, Any], first: bool) -> str:
-    """What put `ahead` before `behind` in send_order(), the key that decided it, in the words of the draft it's said on:
-    the first in line (`first`), against the one after it, or any other, against the one just before it."""
-    def name(job: dict[str, Any]) -> str:
-        # Two drafts at one employer are told apart by title.
-        same = ahead.get("company") == behind.get("company")
-        return f"{job.get('title')} at {job.get('company')}" if same else str(job.get("company"))
-    other = behind if first else ahead
-    lead = f"Ahead of {name(other)}" if first else f"After {name(other)}"
-    # Who's who, as the draft it's said on sees it.
-    own, theirs = ("this one", name(behind)) if first else (name(ahead), "this one")
+    """What put `ahead` before `behind` in send_order(), the key that decided it: said on the first in line (`first`),
+    against the one after it, or on any other, against the one just before it. Every figure has its job's name beside it
+    and never "its" or "this one's", which leave you to work out whose they are, through a translation above all (#609).
+    No name is made possessive, which reads badly after one ending in s."""
+    a, b = _told_apart(ahead, behind)
+    lead = f"Ahead of {b}" if first else f"After {a}"
     soon_a, soon_b = bool(ahead.get("decide_soon")), bool(behind.get("decide_soon"))
     if soon_a and (not soon_b or max(ahead.get("days_to_deadline") or 0, 0) < max(behind.get("days_to_deadline") or 0, 0)):
-        closes = _closes(ahead)
-        if soon_b:
-            closes = closes.replace("closes ", "closes sooner, ", 1)
-        return f"{lead}: this one {closes}." if first else f"{lead}, which {closes}."
+        return f"{lead}: {a} {_closes(ahead)}" + (f"; {b} {_closes(behind)}." if soon_b else ".")
     fit_a, fit_b = ahead.get("fit") or "", behind.get("fit") or ""
+    fits = _FITS_SAID.get(fit_a, f"both {fit_a}") if fit_a == fit_b else f"{_fit_said(ahead, a)}, {_fit_said(behind, b)}"
     # By the order's own key: a skip and no verdict at all go last alike, so neither decides between them.
     last = len(SEND_FIT_ORDER)
     if SEND_FIT_ORDER.get(fit_a, last) != SEND_FIT_ORDER.get(fit_b, last):
-        where = (f"{theirs} has no fit yet" if not fit_b else f"Claude said skip {theirs}" if fit_b == "skip"
-                 else f"{theirs} is a stretch" if fit_b == "stretch" else f"{theirs} is {fit_b}")
-        return f"{lead}: a {fit_a} fit, where {where}."
-    fits = (f"both {fit_a} fits" if fit_a == fit_b and fit_a in SEND_FIT_ORDER else "both skips" if fit_a == fit_b == "skip"
-            else "neither has a fit yet" if fit_a == fit_b else "neither a strong, good or stretch fit")
+        return f"{lead}: {fits}."
     rank_a, rank_b = ahead.get("rank") or 0, behind.get("rank") or 0
+    score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
+    scores = f"Score: {a} {score_a}, {b} {score_b}."
     if rank_a != rank_b:
-        # "Its" is always the one named: no possessive of a name, which reads badly after one ending in s.
-        said = (f"{lead}: {fits}, and a priority of {rank_a} to its {rank_b}." if first
-                else f"{lead}: {fits}, and its priority is {rank_a} to this one's {rank_b}.")
-        score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
+        said = f"{lead}: {fits}. Priority: {a} {rank_a}, {b} {rank_b}."
         if score_a >= score_b:
             return said
-        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them. Said on the draft
-        # behind, the one ahead is the sentence's subject, so its own points need no "at" (#561).
-        here, there = ("here", f"at {name(behind)}") if first else ("", "here")
+        # The puzzle a card's Score poses: priority's own points outweigh the Score, so name them, each with its job.
         # Only the points they don't share: one both drafts have decides nothing between them.
-        points = ([f"{reason} {here}".rstrip() for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
-                  + [f"{reason} {there}" for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
-        if first:
-            decides = f"what decides it is {_joined(points)}" if points else "its priority points decide it"
-            return f"{said} This one's Score is lower, {score_a} to {score_b}, and {decides}."
-        # Named, not "Its", which read as this job's own Score (#561), and never made possessive.
-        puts = f"{_joined(points)} {'puts' if len(points) == 1 else 'put'}" if points else "its priority points put"
-        return f"{said} {name(ahead)} has the lower Score, {score_a} to this one's {score_b}, but {puts} it ahead."
-    score_a, score_b = ahead.get("score") or 0, behind.get("score") or 0
+        points = ([f"{reason} ({a})" for reason in _signed(ahead, "+") if reason not in _signed(behind, "+")]
+                  + [f"{reason} ({b})" for reason in _signed(behind, "-") if reason not in _signed(ahead, "-")])
+        return f"{said} {scores} What decides it: {_joined(points) if points else 'the points Priority adds to the Score'}."
     if score_a != score_b:
-        return f"{lead}: same fit and priority, and {own} has a higher Score, {score_a} to {score_b}."
+        return f"{lead}: same fit and priority. {scores}"
     # Then the one waiting longer, then the older row, as send_order() breaks a tie.
     waited = "has waited longer" if (ahead.get("first_seen") or "") != (behind.get("first_seen") or "") else "was added first"
-    return f"{lead}: same fit, priority and Score, and {own} {waited}."
+    return f"{lead}: same fit, priority and Score. {a} {waited}."
 
 
 def send_reasons(ordered: list[dict[str, Any]]) -> list[dict[str, Any]]:

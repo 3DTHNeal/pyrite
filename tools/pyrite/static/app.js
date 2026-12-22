@@ -740,6 +740,20 @@ function refocus(was) {
   if (target) target.focus();
 }
 
+// The Send items whose whole reason you opened on a narrow window, by job, so a refresh doesn't cut them again (#609).
+const reasonsOpen = new Set();
+
+// Shows the whole of what put a draft at its place, in place. A narrow window cuts it to two lines; a wide one never
+// does, and hides this.
+function wholeReason(o) {
+  const label = () => (reasonsOpen.has(o.job_id) ? "Less" : "Full reason");
+  return h("button", { class: "linkish reason-toggle", type: "button", title: `What put ${o.text} at its place`, onclick: (e) => {
+    if (!reasonsOpen.delete(o.job_id)) reasonsOpen.add(o.job_id);
+    e.currentTarget.textContent = label();
+    e.currentTarget.closest("li").classList.toggle("reason-open", reasonsOpen.has(o.job_id));
+  } }, label());
+}
+
 function renderOrders() {
   renderBriefing();
   const was = focusInOrders();
@@ -754,7 +768,7 @@ function renderOrders() {
     // A Judge item whose button was just refused says why, which pressing it again would only meet again.
     const refused = o.action === "run-claude" && claudeRefused ? `It couldn't start: ${claudeRefused}` : "";
     const why = refused || (grouped && o.own !== undefined ? o.own : o.detail);
-    return h("li", { "data-key": orderKey(o) },
+    return h("li", { "data-key": orderKey(o), class: o.whole ? `whole-reason${reasonsOpen.has(o.job_id) ? " reason-open" : ""}` : null },
       // A job opens its drawer, and a setup item opens the Profile section or tab that fixes it. One with nowhere to
       // go is fixed in a file, so it's text, not a button that does nothing.
       h(o.job_id || o.tab ? "button" : "div", { class: "order", type: o.job_id || o.tab ? "button" : null,
@@ -768,6 +782,7 @@ function renderOrders() {
           why ? h("span", { class: "why" }, why) : null)),
       o.alert_id ? h("button", { class: "btn dismiss", type: "button", onclick: () => dismissAlert(o.alert_id) }, "Dismiss") : null,
       o.mail_text ? mailFold(o.mail_text) : null,
+      o.whole && why ? wholeReason(o) : null,
       o.action === "recheck" && !state.demo ? checkButton([o.job_id], "Check again") : null,
       o.action === "gap_seen" && !state.demo ? h("button", { class: "btn dismiss", type: "button", title: "Keeps this draft as it is and takes it off the list.",
         onclick: (e) => gapSeen(o.job_id, e.currentTarget) }, "Got it") : null,
