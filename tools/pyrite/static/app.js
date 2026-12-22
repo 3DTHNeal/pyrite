@@ -1062,6 +1062,9 @@ const ADDED_MEANS = "You added this posting yourself. A run judges it ahead of t
 const addedPill = (job) => (job.added && !job.priority && ["new", "shortlisted", "needs_fix"].includes(job.status)
   ? pill("muted", "Added by you", ADDED_MEANS) : null);
 
+// The posting's own sentence behind a flag, quoted, or nothing when it has none, as for Outside your area.
+const flagQuote = (job, flag) => ((job.flag_quotes || {})[flag] ? `The posting says: “${job.flag_quotes[flag]}”` : undefined);
+
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
@@ -1090,7 +1093,7 @@ function cardMeta(job) {
   if (job.days_since_applied !== null && job.status === "applied") meta.push(h("span", {}, `Applied ${daysAgo(job.days_since_applied)}`));
   if (job.location_kind === "local") meta.push(h("span", {}, job.miles !== null && job.miles !== undefined ? `Local, ${milesAway(job.miles)}` : "Local"));
   if (job.location_kind === "remote") meta.push(h("span", {}, "Remote"));
-  (job.flags || []).forEach((flag) => meta.push(pill("warn", flag)));
+  (job.flags || []).forEach((flag) => meta.push(pill("warn", flag, flagQuote(job, flag))));
   return [...meta, ...(sent ? [] : freshnessPills(job, false))];
 }
 
@@ -4697,7 +4700,8 @@ async function openJob(id, list, advance = false) {
     posting: [
       job.may_be_repost ? h("div", { class: "callout" }, "This Workday link ends in -1 or similar, which often means the requisition has more than one posting. It may have been posted before. This is only a hint, and it doesn't affect priority.") : null,
       freshnessPills(job).length ? h("div", { class: "signals" }, freshnessPills(job)) : null,
-      (job.flags.length ? h("div", { class: "callout" }, `Flagged: ${job.flags.join(", ")}`) : null),
+      (job.flags.length ? h("div", { class: "callout" }, h("strong", {}, "Flagged"), h("ul", {}, job.flags.map((flag) => h("li", {},
+        flag, flagQuote(job, flag) ? `. ${flagQuote(job, flag)}` : "")))) : null),
       readBlock(job),
       relocationBlock(job),
       culturePart(job),

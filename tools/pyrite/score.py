@@ -7,7 +7,7 @@ from datetime import date, datetime
 from functools import lru_cache
 from typing import Any
 
-from . import nearby, quality
+from . import nearby, phrases, quality
 
 # Which scoring the postings in a database were scored with. Raise it by one in any change that alters what `evaluate`,
 # `quality.rejection` or `discover.gate` returns for a posting already stored: its score, reasons, flags, track, or whether
@@ -762,7 +762,7 @@ def _setting_patterns(cfg: dict[str, Any]) -> list[tuple[str, str, str]]:
     found += [("scoring", f"{key} under [scoring]", rf"\b(?:{p})\b") for key in ("exclude_titles", "level_top", "level_mid")
               for p in scoring.get(key) or []]
     found += [("scoring", "keywords under [scoring]", entry[0]) for entry in scoring.get("keywords") or [] if entry]
-    found += [("scoring", "flags under [scoring]", entry[1]) for entry in scoring.get("flags") or [] if len(entry) > 1]
+    found += [("scoring", "flags under [scoring]", phrases.expand(str(entry[1]))) for entry in scoring.get("flags") or [] if len(entry) > 1]
     found += [("promote", "cities under [promote]", city["match"]) for city in _tables(promote.get("cities")) if city.get("match")]
     for industry in _tables(promote.get("industry")):
         found += [("promote", f"terms of the [[promote.industry]] named {industry.get('name', '?')}", p)
@@ -773,7 +773,9 @@ def _setting_patterns(cfg: dict[str, Any]) -> list[tuple[str, str, str]]:
 def bad_patterns(cfg: dict[str, Any]) -> list[tuple[str, str]]:
     """Each pattern in search.toml that isn't a valid regular expression, as (its table, such as "location", and a
     sentence naming its setting)."""
-    problems = []
+    problems = [("scoring", f"flags under [scoring] in profile/search.toml has '{entry[1]}', and Pyrite keeps no phrases by that "
+                            f"name. It has {', '.join(f'@{name}' for name in phrases.FAMILIES)}.")
+                for entry in (cfg.get("scoring") or {}).get("flags") or [] if len(entry) > 1 and phrases.unknown(str(entry[1]))]
     for table, where, pattern in _setting_patterns(cfg):
         try:
             re.compile(str(pattern))
@@ -801,6 +803,61 @@ def _matched_words(found: re.Match[str]) -> str:
     while end < len(text) and text[end].isalnum():
         end += 1
     return " ".join(text[start:end].split()).lower()[:40]
+
+
+# The longest a flag's quote runs, before it's cut around the words that matched.
+QUOTE_LIMIT = 160
+# Where a sentence ends: a line's end, or a full stop with something other than a small letter after it. Not the one
+# after a lone letter, as in "U.S. Person", "e.g." and an initial.
+_SENTENCE_END = re.compile(r"\n|(?<!\b[A-Za-z])[.!?]+[\"”’)\]]*(?=\s+[^\sa-z])")
+_LIST_MARK = re.compile(r"^[\s\-*•·–—]+")
+
+
+def _sentence(found: re.Match[str]) -> str:
+    """The sentence a match is in, on one line, cut around the match when it's longer than QUOTE_LIMIT."""
+    text, room = found.string, QUOTE_LIMIT * 4
+    before, after = text[max(0, found.start() - room):found.start()], text[found.end():found.end() + room]
+    ends = [end.end() for end in _SENTENCE_END.finditer(before + found.group(0)[:1]) if end.end() <= len(before)]
+    start, stop = ends[-1] if ends else 0, _SENTENCE_END.search(after)
+    lead = _LIST_MARK.sub("", " ".join(before[start:].split()) + (" " if before[-1:].isspace() else ""))
+    said = " ".join(found.group(0).split())
+    tail = (" " if after[:1].isspace() else "") + " ".join(after[:stop.end() if stop else None].split())
+    if len(lead) + len(said) + len(tail) <= QUOTE_LIMIT:
+        return (lead + said + tail).strip()
+    each = max(0, QUOTE_LIMIT - len(said)) // 2
+    if len(lead) > each:
+        lead = "…" + lead[len(lead) - each:].partition(" ")[2]
+    if len(tail) > each:
+        tail = tail[:each].rpartition(" ")[0] + "…"
+    return (lead + said[:QUOTE_LIMIT] + tail).strip()
+
+
+def flag_quotes(labels: list[str], title: str | None, description: str | None, cfg: dict[str, Any]) -> dict[str, str]:
+    """The sentence each of a job's flags is from, by its label, read from the posting as it is now. A flag the settings
+    no longer have, or no longer find there, has none."""
+    if not labels:
+        return {}
+    body, quotes = f"{title or ''}\n{description or ''}", {}
+    for entry in (cfg.get("scoring") or {}).get("flags") or []:
+        if entry[0] not in labels or entry[0] in quotes:
+            continue
+        try:
+            found = re.search(phrases.expand(entry[1]), body, re.I)
+        except re.error:
+            continue  # doctor names a pattern that won't compile.
+        if found and found.group(0).strip():
+            quotes[entry[0]] = _sentence(found)
+    return quotes
+
+
+def quoted_reasons(reasons: list[str], quotes: dict[str, str]) -> list[str]:
+    """The Score's reasons with each flag's quote after its points, and nothing else changed."""
+    said = {label.lower(): quote for label, quote in quotes.items()}
+    out = []
+    for reason in reasons:
+        label = re.sub(r" [+-]\d+(?:\.\d+)?$", "", reason) if isinstance(reason, str) else ""
+        out.append(f"{reason}: “{said[label]}”" if label != reason and label in said else reason)
+    return out
 
 
 # The location kind of a posting kept though it's outside your area: one in an industry kept anywhere, or one you added.
@@ -859,7 +916,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
 
     flags = [ELSEWHERE_FLAG] if kind == ELSEWHERE else []
     for label, pattern, penalty in cfg["scoring"]["flags"]:
-        if re.search(pattern, body, re.I):
+        if re.search(phrases.expand(pattern), body, re.I):
             flags.append(label)
             score -= penalty
             reasons.append(f"{label.lower()} -{penalty}")

@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from .. import discover, factsdoc, score, store, tomledit, workspace
+from .. import discover, factsdoc, phrases, score, store, tomledit, workspace
 from ..steps import MAX_PATTERN, Draft, Plan, _config, _list, _one_line, drafter, view_part
 
 # The "**Emphasis by track:**" bullet in run-notes.md, and one track's line under it: "  - *AI systems:* the agents lead."
@@ -533,6 +533,8 @@ def _rows(raws, what: str, labeled: bool, old: list[Any]) -> list[list[Any]]:
             raise ValueError("Every flag needs a label: it's what the card shows.")
         if not pattern:
             raise ValueError(f"{'“' + label + '”' if label else 'A row'} needs a pattern.")
+        if labeled and phrases.unknown(pattern):
+            raise ValueError(f"Pyrite keeps no phrases called {pattern}. It has {', '.join(f'@{name}' for name in phrases.FAMILIES)}.")
         if pattern not in known:
             pattern = _title_pattern(pattern, "A pattern", whole=False)
         number = _points(points, f"The points for {label or pattern!r}")

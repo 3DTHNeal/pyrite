@@ -152,7 +152,9 @@ def check(job: dict[str, Any], cfg: dict[str, Any], description: str | None = No
     if found["flags"]:
         flagged = [flag for flag in job.get("flags") or [] if flag in found["flags"]]
         if flagged:
-            hits.append({"rule": "flags", "label": f"Flagged: {', '.join(flagged)}"})
+            quotes = score.flag_quotes(flagged, title, body, cfg)
+            shown = "; ".join(f"{flag}, “{quotes[flag]}”" if flag in quotes else flag for flag in flagged)
+            hits.append({"rule": "flags", "label": f"Flagged: {shown}"})
     return hits
 
 
