@@ -613,7 +613,8 @@ class OneEntryPerLine(BlockedPanel):
         path.write_text(path.read_text(encoding="utf-8").replace("12 services", "twelve services"), encoding="utf-8")
         box = self.detail()["blocked_box"]
         self.assertEqual(box["lines"], [])
-        self.assertTrue(any(said.startswith("12 in resume.md: the draft has changed since this check") for said in box["other"]), box)
+        self.assertTrue(any(said.startswith("Resume has numbers not in the fact bank: 12. The draft has changed since this check")
+                            for said in box["other"]), box)
 
     def test_a_very_long_line_is_quoted_around_what_blocked_it(self):
         self.blocked("- Reviewed " + "designs and notes and " * 60 + "ran 77 rigs " + "and read more notes " * 60 + "at last.")

@@ -176,8 +176,10 @@ def blocked_box(job) -> dict[str, Any]:
                 if value["value"] not in values:
                     values.append(value["value"])
         if at:
-            if at["unplaced"]:
+            if at["unplaced"] and at["values"]:
                 other.append(f"{', '.join(at['unplaced'])} in {at['file']}: {at['why']}.")
+            elif at["unplaced"]:
+                other.append(f"{finding.rstrip('.')}. {at['why'][:1].upper()}{at['why'][1:]}.")
             continue
         about = _about(finding, documents)
         if about is None:
