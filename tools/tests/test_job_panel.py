@@ -40,7 +40,7 @@ def node(names: list[str], call: str) -> str:
     if not found:
         raise unittest.SkipTest("node isn't installed")
     code = "\n".join([*(function(name) for name in names), f"console.log(JSON.stringify({call}));"])
-    return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run([found, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 class Panel(Base):

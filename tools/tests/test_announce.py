@@ -170,7 +170,7 @@ class CheckSaid(unittest.TestCase):
         plural = APP[APP.index("const plural"):].split("\n", 1)[0]
         code = (f"{plural}\nconst DRAFT_FILES = {{ resume: 'resume.md', letter: 'cover-letter.md' }};\n"
                 f"{APP[start:end]}\nconsole.log(draftCheckSaid({json.dumps(found)}));")
-        return subprocess.run([node, "-e", code], capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run([node, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
 
     BLOCK = {"errors": ["Resume has numbers not in the fact bank: 150"], "warnings": [],
              "lines": [{"line": 18, "errors": ["Resume has numbers not in the fact bank: 150"]}]}
@@ -210,7 +210,7 @@ class VerdictSaid(CheckSaid):
         verdict = verdict[:verdict.index("\n}\n") + 3]
         code = (f"{plural}\nconst DRAFT_FILES = {{ resume: 'resume.md', letter: 'cover-letter.md' }};\n"
                 f"{APP[start:end]}\n{verdict}\nconsole.log(verdictSaid({json.dumps(job)}));")
-        return subprocess.run([node, "-e", code], capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run([node, "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
 
     def test_a_term_finding_with_its_line_reads_as_one_sentence(self):
         error = "Resume names terms not in your approved sources: Award. Remove them, or add them if they're true."

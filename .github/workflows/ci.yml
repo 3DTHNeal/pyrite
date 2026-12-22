@@ -41,8 +41,9 @@ jobs:
     # The oldest Python Pyrite supports and the newest, on Linux and Windows. macOS isn't tested, and so isn't officially
     # supported: GitHub's hosted macOS runners too often couldn't take a job, and cancelled it after 15 minutes.
     # Windows runs the suite in about 18 minutes on main (December 2026), so 20 left no room for slow runners.
+    # On 2026-12-22 one Windows cell passed 30 (#612).
     name: test (${{ matrix.os }}, ${{ matrix.python }})
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

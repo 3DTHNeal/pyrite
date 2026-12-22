@@ -24,7 +24,7 @@ CUT = """() => [...document.querySelectorAll('.cards')].flatMap((cards) => {
 })"""
 BLOCKED = RESUME.rstrip("\n") + "\n- Ran 12 services.\n"
 # An edit of yours that a fact contradicts: the example's boot time went down to 9 s.
-EDIT = "- Cut motion-controller boot time from 42 s to 13 s on every board."
+EDIT = "- Cut motion-controller boot time from 42 s to 13 s."
 
 
 class Pipeline(Browser):
@@ -38,7 +38,7 @@ class CardWidth(Pipeline):
         self.add(source_id="1", company="Larkspur Instrumentation", title="Principal Electromechanical Instrumentation Engineer",
                  status="shortlisted", fit="strong", score=88, flags=json.dumps(LONGEST), location_kind="local")
         ready = self.job("Tidewater Sensors", RESUME)
-        self.conn.execute("UPDATE jobs SET flags = ?, score = 83, fit = 'good' WHERE id = ?", (json.dumps(LONGEST), ready))
+        self.conn.execute("UPDATE jobs SET flags = ?, description = '', score = 83, fit = 'good' WHERE id = ?", (json.dumps(LONGEST), ready))
         self.conn.commit()
 
         def look(page, dialogs):
