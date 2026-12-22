@@ -67,7 +67,7 @@ Commands use the Windows path `.venv/Scripts/python.exe`. Elsewhere, it's `.venv
 | `stop`, `backup`, `restore`, `health` | [Looking after Pyrite](upkeep.md) |
 | `relocate` | [Moving for a job](dashboard.md#moving-for-a-job) |
 | `add`, `skills`, `outlook` | [Finding and ranking postings](prospects.md) |
-| `culture`, `fill`, `autofill`, `sent`, `outreach`, `prep` | [Applying and after](applying.md) |
+| `culture`, `fill`, `autofill`, `sent`, `outreach`, `note`, `prep` | [Applying and after](applying.md) |
 | `code` | [Confirming with a code](profile.md#confirming-with-a-code) |
 | `ai-usage` | [The AI usage review](ai-usage.md) |
 | `mcp` | [Checking an agent's drafts](agents.md) |
