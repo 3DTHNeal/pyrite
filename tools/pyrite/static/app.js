@@ -3381,13 +3381,34 @@ function confirmAccept(job, note) {
   if (window.confirm(acceptQuestion(job))) moveWithUndo(job, { action: "accept", note });
 }
 
-// Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no longer covers the files.
-function confirmApplied(job, note) {
+// What a draft's pass left for you to judge, for I applied's question: how many warnings, with the first, and the lines
+// you confirmed as honest past the title check. "" for a clean one (#596).
+function passNotes(job) {
+  const warnings = (job.check_result && job.check_result.warnings) || [];
+  const lines = job.confirmed_in_draft || [];
+  const first = warnings.length ? sentence(clip(warnings[0], 280)) : "";
+  const warned = !first ? "" : warnings.length === 1 ? `The assay passed this draft with 1 thing worth a look: ${first}\n\n`
+    : `The assay passed this draft with ${warnings.length} things worth a look. The first: ${first}\n\n`;
+  const quoted = lines.slice(0, 2).map((line) => `“${clip(line, 200)}”`);
+  if (lines.length > 2) quoted.push(`${lines.length - 2} more`);
+  const vouched = !lines.length ? ""
+    : `It passed with ${lines.length === 1 ? "a line" : `${lines.length} lines`} you confirmed as honest: ${quoted.length < 3 ? quoted.join(" and ") : `${quoted[0]}, ${quoted[1]} and ${quoted[2]}`}\n\n`;
+  return warned + vouched;
+}
+
+// Applying freezes the folder as the record of what was sent, so it asks first, and says so plainly when the check no
+// longer covers the files, or passed them with something to read. It's the last moment that can reach you, and never
+// more than a question: OK records it either way.
+function appliedQuestion(job) {
   const changed = job.changed_since_check || [];
-  const question = changed.length
-    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\nUse Check again first if you can. Record that you applied to ${job.company} anyway?`
-    : `Record that you applied to ${job.company} today?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
-  if (window.confirm(question)) moveWithUndo(job, { action: "status", status: "applied", note });
+  const notes = passNotes(job);
+  return changed.length
+    ? `The fact check doesn't cover what's in the folder now: ${changed.join(", ")} changed after it passed.\n\n${notes}Use Check again first if you can. Record that you applied to ${job.company} anyway?`
+    : `${notes}Record that you applied to ${job.company} today${notes ? " anyway" : ""}?\n\nThis keeps a read-only copy of the documents as what was sent, freezes the folder and sets a follow-up reminder.`;
+}
+
+function confirmApplied(job, note) {
+  if (window.confirm(appliedQuestion(job))) moveWithUndo(job, { action: "status", status: "applied", note });
 }
 
 // ---- Triage: pass or tailor, then on to the next ----

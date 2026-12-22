@@ -1228,6 +1228,8 @@ def job_detail(conn, job_id: int, cfg: dict[str, Any]) -> dict[str, Any]:
     # would clear, which the verdict then points to rather than saying twice (#532).
     job["blocked_fix"] = drafts.panel_fix(job)
     job["confirm_covers"] = drafts.covered_by(job)
+    # The lines you confirmed as honest that a ready draft holds, which I applied's question names (#596).
+    job["confirmed_in_draft"] = drafts.confirmed_in(job, cfg)
     # The application's own questions and the answers that passed the assay, read-only once sent.
     job["answers"] = answers.panel(job, cfg)
     job["answers_run"] = answers.states(conn).get(job_id)

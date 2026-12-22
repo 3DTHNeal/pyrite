@@ -8,7 +8,7 @@ can't be edited at all.
 import hashlib
 from typing import Any
 
-from . import checks, handedit, refresh, tasks
+from . import checks, confirmed, handedit, refresh, tasks
 from .daily import TAILORING
 from .pipeline import DRAFT_LINE, finish_job
 from .store import IS_EXAMPLE, ROOT, get_job, log_event
@@ -251,15 +251,29 @@ def confirmable(job, cfg: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     documents = {kind: text for kind, text in texts(job).items() if text is not None}
     if not documents:
         return {}
-    confirmed: set[str] = set()
+    held: set[str] = set()
     posting = job["description"] or checks.saved_posting(ROOT / job["app_folder"])
-    sources, heading_source, _ = checks._sealed_sources(cfg, confirmed, ai=checks.review_called_for(job["title"], posting))
+    sources, heading_source, _ = checks._sealed_sources(cfg, held, ai=checks.review_called_for(job["title"], posting))
     found = checks.confirmable({FILES[kind]: text for kind, text in documents.items()}, cfg, sources, heading_source,
                                job["company"], job["title"], posting, job["source_key"], job["source_id"],
-                               frozenset(confirmed))
+                               frozenset(held))
     # Each line with the titles it gives that the record doesn't hold, so confirming it names them (#580).
     return {kind: [{**entry, "titles": checks.titles_claimed(entry["errors"])} for entry in found[name]]
             for kind, name in FILES.items() if name in found}
+
+
+def confirmed_in(job, cfg: dict[str, Any]) -> list[str]:
+    """The lines you confirmed as honest that a draft ready to send holds, where each was confirmed, as the check reads
+    them, so I applied's question names them (#596). A line of facts.md's this draft doesn't have isn't one."""
+    if job["status"] != "ready" or job["applied_at"] or not job["app_folder"]:
+        return []
+    held = checks.confirmed_lines(cfg)
+    found: list[str] = []
+    for kind, text in texts(job).items() if held else ():
+        rows = checks.COMMENT.sub("", text or "").split("\n")
+        spots = confirmed.places("\n".join(rows), kind)
+        found += [confirmed.stored(row) for row, spot in zip(rows, spots, strict=True) if confirmed.covers(held, confirmed.key(row), spot)]
+    return list(dict.fromkeys(found))
 
 
 def save(conn, cfg: dict[str, Any], job_id: int, body: dict[str, Any]) -> dict[str, Any]:
