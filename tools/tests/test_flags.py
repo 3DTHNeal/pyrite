@@ -3,7 +3,6 @@ flagged by, and what looks like it and must not be. A flag quotes the sentence i
 posting's words and not from a label (#599, #598)."""
 import copy
 import json
-import re
 import time
 import tomllib
 import unittest
@@ -112,8 +111,15 @@ SPONSORS = (
     "The company will sponsor candidates who need a work visa.", "We sponsor.",
     "We offer visa sponsorship.", "We are happy to provide visa sponsorship.", "We offer competitive pay, relocation and visa sponsorship.",
     "The company provides immigration sponsorship.", "Visa sponsorship is available for this position.", "Visa sponsorship available",
-    "Sponsorship available.", "Sponsorship for work visas is available.", "Visa sponsorship may be available for this role.",
+    "Sponsorship available.", "Sponsorship for work visas is available.",
     "Visa sponsorship is offered.", "This role is eligible for visa sponsorship.", "Visa sponsorship: Yes", "Visa sponsorship available? Yes",
+    # Words that take something back elsewhere, and nothing here.
+    "We sponsor visas at no cost to you.", "Not only do we pay well, we sponsor visas.", "If you need one, we will sponsor a visa.",
+    "We will sponsor your H-1B now or in the future.", "Don't worry about your visa: we sponsor H-1B visas.",
+    "Need a visa? We sponsor H-1B visas.", "Do we sponsor visas? Yes!", "do we sponsor visas? yes", "Visa sponsorship available? Yes, for every role.",
+    # What another sentence, bullet or cell says isn't about this one.
+    "No travel. We sponsor visas.", "- No travel\n- Visa sponsorship available\n- Not remote", "This role is not remote.\nWe sponsor visas.",
+    "Visa sponsorship: Yes | Relocation: No", "• No nights • Visa sponsorship available • No weekends", "We sponsor visas. No degree is required.",
 )
 SPONSORS_NOT = (
     "We do not sponsor visas.", "We are unable to sponsor visas.", "We're not able to sponsor visas.", "We are not currently able to sponsor visas.",
@@ -131,6 +137,47 @@ SPONSORS_NOT = (
     "Sponsorship available of our annual gala.", "Neither visa sponsorship nor relocation is offered.",
     "Mentorship and sponsorship are provided for every new engineer.", "We provide sponsorship for conference travel.",
     "Do you provide visa sponsorship?", "We won't sponsor visas.", "We don’t offer visa sponsorship.",
+    # Refused before the verb, at any distance (#613).
+    "We will not be able to sponsor visas for this role.", "We won't be able to sponsor work visas.", "We won’t be able to offer visa sponsorship.",
+    "We are not presently able to sponsor visas.", "We are not at this time able to offer visa sponsorship.",
+    "We may not be willing to sponsor H-1B visas.", "We might not be able to sponsor a visa.", "We are never able to sponsor visas.",
+    "Unfortunately, we are not currently in a position where we are able to sponsor visas.", "We dont offer visa sponsorship and cant be able to sponsor visas.",
+    "Neither we nor our clients are able to sponsor visas.", "None of our offices are able to sponsor visas.", "No one here is able to sponsor visas.",
+    "It is unlikely we will be able to sponsor a visa.", "It is unlikely that, for a role at this level, the company will sponsor a visa.",
+    "We regret that we are no longer able to sponsor visas.", "We doubt we will sponsor visas this year.", "We are rarely able to sponsor visas.",
+    "It is not the case that we sponsor visas.", "We do not, as a small company with limited means, have a program and so are not one of those able to sponsor visas.",
+    "We will not\nbe able to sponsor visas.", "We are not, at present,\nable to sponsor visas.", "Neither Acme nor\nGlobex sponsors visas.",
+    # Refused after it.
+    "Visa sponsorship is offered to nobody at this level.", "We sponsor visas, but not for this role.", "We sponsor visas except for this role.",
+    "We offer visa sponsorship for engineers; this role is not eligible.", "Able to sponsor visas? No.", "Visa sponsorship available?\nNo",
+    "Visa sponsorship available: \nNo", "We sponsor visas. Not for this role, though.", "We sponsor visas. However, this role is excluded.",
+    "We sponsor visas. This role does not qualify.", "We sponsor visas. Unfortunately, this one is on a client site.",
+    # Not said for sure.
+    "We may sponsor visas.", "Visa sponsorship may be available for this role.", "We may be able to sponsor visas.", "We might be willing to sponsor visas.",
+    "We will sponsor a visa if the budget allows.", "We sponsor visas depending on the role.", "Visa sponsorship is available on a case-by-case basis.",
+    "We will consider whether we are able to sponsor visas.", "Unless the law changes, we will sponsor visas.", "We hope to be able to sponsor visas next year.",
+    "We only sponsor H-1B transfers.", "We sponsor visas for certain roles.", "Until 2024 we were happy to sponsor visas.",
+    "In the past we were able to sponsor visas.",
+    "We will sponsor visas once funding closes.", "We are far from able to sponsor visas.", "We will sponsor zero visas.",
+    "Visa sponsorship available: N/A", "Sponsorship available: \u2610 Yes \u2610 No",
+    # Asked.
+    "do we sponsor visas? ask us",
+    "Will the company sponsor visas?", "Are you looking for an employer willing to sponsor your visa?", "Do we sponsor visas?",
+    # Asked of the applicant.
+    "Candidates must be able to sponsor their own visas.", "You must be willing to sponsor your own visa.",
+    # One sentence that says both.
+    "Acme sponsors visas in Canada but this role is in the US.",
+    "We sponsor H-1B transfers but do not sponsor new visas.", "We sponsor visas for engineers, not for this role.",
+)
+# Refusals @no-sponsorship should catch too, so a posting with one isn't left with no mark at all.
+NO_SPONSOR += (
+    "We will not be able to sponsor visas for this role.", "We won’t be able to offer visa sponsorship.", "We are not presently able to sponsor visas.",
+    "We are not willing to sponsor visas.", "We are not prepared to offer visa sponsorship.", "Neither we nor our clients are able to sponsor visas.",
+    "Neither Acme nor its partners will sponsor work visas.", "We're not going to be able to sponsor visas.",
+    "We have never been able to sponsor visas.", "We are not looking to sponsor visas.",
+)
+NO_SPONSOR_NOT += (
+    "Neither rain nor snow stops us, and we sponsor visas.", "Neither team sponsors events.", "We may not need to sponsor a visa.",
 )
 
 
@@ -171,15 +218,31 @@ class Families(unittest.TestCase):
     def test_a_posting_that_says_both_is_marked_with_both(self):
         self.assertEqual(flagged("We sponsor H-1B transfers. We do not sponsor new visas."), [NO_VISA, VISA])
 
+    def test_two_sentences_that_disagree_each_keep_their_own_mark_and_quote(self):
+        text = "We sponsor H-1B transfers. We will not be able to sponsor new visas."
+        self.assertEqual(flagged(text), [NO_VISA, VISA])
+        self.assertEqual(score.flag_quotes([NO_VISA, VISA], TITLE, text, CFG),
+                         {VISA: "We sponsor H-1B transfers.", NO_VISA: "We will not be able to sponsor new visas."})
+
+    def test_a_refusal_first_doesnt_hide_a_plain_offer_after_it(self):
+        text = "Contractors: we will not be able to sponsor visas.\nEmployees: we sponsor visas."
+        self.assertEqual(score.flag_quotes([VISA], TITLE, text, CFG), {VISA: "Employees: we sponsor visas."})
+
+    def test_a_pattern_of_your_own_beside_the_name_is_still_read_as_written(self):
+        cfg = with_flags([VISA, "@sponsors|relocation help", 0])
+        self.assertEqual(flagged("We will not be able to sponsor visas.", cfg), [])
+        self.assertEqual(flagged("We will not be able to sponsor visas, with no relocation help.", cfg), [VISA])
+        self.assertEqual(flagged("We sponsor visas.", cfg), [VISA])
+
     def test_a_long_line_is_read_quickly(self):
         # A posting can be one line of many thousand words, and each flag reads the whole of it.
         lines = ("we do not offer visa " * 3000, "not " * 15000, "U.S. " * 12000, "without the need for " * 3000,
-                 "sponsorship for the " * 3000, "a" * 60000, "we can will also " * 4000)
+                 "sponsorship for the " * 3000, "a" * 60000, "we can will also " * 4000, "we may sponsor a visa " * 3000, "Neither we " * 6000)
         for label, regex, _points in CFG["scoring"]["flags"]:
             for line in lines:
                 with self.subTest(label=label, line=line[:20]):
                     start = time.perf_counter()
-                    re.search(phrases.expand(regex), line, re.I)
+                    phrases.search(regex, line)
                     self.assertLess(time.perf_counter() - start, 1.0)
 
 

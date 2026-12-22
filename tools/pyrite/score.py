@@ -14,7 +14,7 @@ from . import nearby, phrases, quality
 # it's kept. The next sweep then rescores the prospects nobody has acted on, so none keeps an old score or a reason in old
 # words. Changes to `freshness`, `promotion` and `signals` don't need it, since the dashboard works those out afresh on
 # every load. A change to search.toml needs nothing here either: `settings_key` notices it.
-VERSION = 8
+VERSION = 9
 
 # What each part of a filter score is worth. `reach` works out from these what a posting can score at all.
 TITLE_POINTS = 25
@@ -807,9 +807,7 @@ def _matched_words(found: re.Match[str]) -> str:
 
 # The longest a flag's quote runs, before it's cut around the words that matched.
 QUOTE_LIMIT = 160
-# Where a sentence ends: a line's end, or a full stop with something other than a small letter after it. Not the one
-# after a lone letter, as in "U.S. Person", "e.g." and an initial.
-_SENTENCE_END = re.compile(r"\n|(?<!\b[A-Za-z])[.!?]+[\"”’)\]]*(?=\s+[^\sa-z])")
+_SENTENCE_END = re.compile(r"\n|" + phrases.SENTENCE_STOP)
 _LIST_MARK = re.compile(r"^[\s\-*•·–—]+")
 
 
@@ -842,7 +840,7 @@ def flag_quotes(labels: list[str], title: str | None, description: str | None, c
         if entry[0] not in labels or entry[0] in quotes:
             continue
         try:
-            found = re.search(phrases.expand(entry[1]), body, re.I)
+            found = phrases.search(entry[1], body)
         except re.error:
             continue  # doctor names a pattern that won't compile.
         if found and found.group(0).strip():
@@ -921,7 +919,7 @@ def evaluate(title: str, location: str, workplace: str, description: str, cfg: d
 
     flags = [ELSEWHERE_FLAG] if kind == ELSEWHERE else []
     for label, pattern, penalty in cfg["scoring"]["flags"]:
-        if re.search(phrases.expand(pattern), body, re.I):
+        if phrases.search(pattern, body):
             flags.append(label)
             score -= penalty
             reasons.append(f"{label.lower()} {f'-{penalty}' if penalty > 0 else f'+{-penalty}'}")

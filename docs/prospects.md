@@ -106,7 +106,7 @@ Flags are rows of a label, a pattern and points under `[scoring]` in `search.tom
 |---|---|---|
 | `@clearance` | A security clearance, U.S. citizenship, "U.S. persons", citizens or green card holders, ITAR, export-controlled work | "Security clearance not required", "customs clearance", "non-U.S. persons" |
 | `@no-sponsorship` | A posting that won't sponsor a work visa, or takes only people who don't need one: "unable to sponsor", "sponsorship is not available", "without employer sponsorship" | "No sponsorship is required", sponsoring events or teams |
-| `@sponsors` | A posting that says it does: "we sponsor H-1B visas", "visa sponsorship available" | "Do you require sponsorship?", and any refusal |
+| `@sponsors` | A posting that says it does: "we sponsor H-1B visas", "visa sponsorship available" | "Do you require sponsorship?", any refusal, and an offer its sentence limits or leaves in doubt: "we may sponsor", "but not for this role" |
 
 The example has the first as **Clearance or citizenship**, at 8 points, and the other two as **No visa sponsorship** and **Says it sponsors**, at 0. A posting that says both, such as one that takes H-1B transfers but files no new ones, gets both marks. One that says nothing gets neither, which isn't a yes or a no.
 
