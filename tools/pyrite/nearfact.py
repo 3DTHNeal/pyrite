@@ -5,6 +5,7 @@ draft's panel quotes the nearest fact beside the number (#584), and adds a line 
 a fact it disagrees with (#585). This only points: the verdict is the check's, never this, and where nothing in the
 bank counts the same thing it says nothing rather than guess.
 """
+import functools
 import re
 from typing import Any
 
@@ -48,7 +49,8 @@ def values(text: str) -> set[str]:
     return {_said(q) for q in quantities(text)}
 
 
-def _measures(text: str) -> list[dict[str, Any]]:
+@functools.lru_cache(maxsize=1024)
+def _measures(text: str) -> tuple[dict[str, Any], ...]:
     """Each number a line gives that could contradict another: what it is, what it counts, and the words around it. A
     year, or a number that's part of a name such as IEC 62304, counts nothing."""
     found = []
@@ -61,7 +63,7 @@ def _measures(text: str) -> list[dict[str, Any]]:
             around = _stems(f"{sentence[max(0, q.start - REACH):q.start]} {sentence[q.end:q.end + REACH]}")
             found.append({"value": _said(q), "noun": noun, "kind": "$" if "$" in q.text else "count" if counts else q.kind,
                           "about": {stem for stem in around if not (noun and checks._same_noun(stem, noun))}})
-    return found
+    return tuple(found)
 
 
 def nearest(line: str, value: str, bank: list[dict[str, str]]) -> dict[str, Any] | None:

@@ -472,5 +472,86 @@ class BlockedLines(Panel):
         self.assertTrue(seen)
 
 
+class ConfirmSaid(Panel):
+    """Confirming a line says what the assay then found, as Save and check does, and puts focus on a named box (#597)."""
+    SECOND = "- Firmware lead for the bench rebuild."
+
+    def confirmed(self, resume: str) -> dict:
+        self.assertFalse(self.draft(resume)["ok"])
+
+        def look(page, dialogs):
+            page.locator("#drawer .confirm-lines button[data-line]").first.click()
+            page.wait_for_function("() => document.getElementById('said').textContent.includes('Confirmed.')")
+            return page.evaluate("""() => { const el = document.activeElement;
+              return { said: document.getElementById("said").textContent, role: el.getAttribute("role"), cls: el.className,
+                       name: (document.getElementById(el.getAttribute("aria-labelledby")) || {}).textContent || "",
+                       live: document.querySelectorAll("#job-panel-documents [role=status], #job-panel-documents [aria-live]").length }; }""")
+        return self.panel(look)
+
+    def test_a_pass_is_said_with_what_the_other_ready_drafts_did(self):
+        folder = WORKSPACE / "applications" / f"panel-other-{id(self)}"
+        shutil.copytree(self.folder, folder)
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "resume.md").write_text(RESUME, encoding="utf-8")
+        other = self.add(status="shortlisted", source_id="2", app_folder=folder.relative_to(WORKSPACE).as_posix(),
+                         company=support.LETTER_ROLE[0], title=support.LETTER_ROLE[1], description="A posting.")
+        self.conn.commit()
+        self.assertTrue(pipeline.finish_job(self.conn, CFG, other)["ok"])
+        self.conn.commit()
+        seen = self.confirmed(CONFIRMABLE_RESUME)
+        self.assertEqual(seen["said"], "Confirmed. The assay passed this draft. Your other ready draft was checked again with it "
+                                       "too, and it still passes.")
+        self.assertEqual((seen["role"], seen["name"]), ("group", "The assay passed this draft"))
+        self.assertIn("passed", seen["cls"])
+
+    def test_a_draft_still_blocked_says_for_what(self):
+        seen = self.confirmed(CONFIRMABLE_RESUME.rstrip("\n") + "\n- Ran 77 rigs.\n")
+        self.assertTrue(seen["said"].startswith("Confirmed. The assay blocked this draft: 1 problem in the resume. Resume has "
+                                                "numbers not in the fact bank: 77, on resume.md, line "), seen["said"])
+        self.assertEqual((seen["role"], seen["name"]), ("group", "Line confirmed"))
+        # One region says it, so the box focus lands on isn't a second one.
+        self.assertEqual(seen["live"], 0)
+
+    def test_the_verdict_boxes_are_named_groups(self):
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME)["ok"])
+        seen = self.panel(lambda page, dialogs: page.evaluate("""() => [...document.querySelectorAll("#drawer .verdict")].map((el) =>
+          [el.getAttribute("role"), document.getElementById(el.getAttribute("aria-labelledby")).textContent])"""))
+        self.assertEqual(seen, [["group", "The assay blocked this draft"]])
+
+
+class LineQuotedOnce(Panel):
+    """The line offered to confirm is quoted where it's confirmed, and the verdict above only points there (#564)."""
+
+    def red(self, *lines: str) -> tuple[str, str, int]:
+        self.assertFalse(self.draft(CONFIRMABLE_RESUME.rstrip("\n") + "".join(f"\n{line}" for line in lines) + "\n")["ok"])
+        return self.panel(lambda page, dialogs: (
+            page.locator("#drawer .callout.bad").inner_text(), page.locator("#drawer .confirm-lines").inner_text(),
+            page.locator("#drawer .callout.bad li").count()))
+
+    def test_the_only_finding_is_said_as_one_line_to_confirm(self):
+        red, below, items = self.red()
+        self.assertIn("1 line to confirm, below. It's blocked for a title or a role.", red)
+        self.assertEqual(items, 0)
+        self.assertNotIn(HONEST[2:], red)
+        self.assertEqual(below.count(HONEST[2:]), 1)
+
+    def test_two_lines_are_counted(self):
+        red, _below, _items = self.red("- Firmware lead for the bench rebuild.")
+        self.assertIn("2 lines to confirm, below. They're blocked for a title or a role.", red)
+        self.assertNotIn("bench rebuild", red)
+
+    def test_with_another_finding_each_line_is_still_quoted_once(self):
+        titled = "- Firmware lead for 77 bench rebuilds."
+        red, below, _items = self.red("- Ran 78 rigs.", titled)
+        self.assertIn("2 lines to confirm, below.", red)
+        self.assertIn("78 is on resume.md, line", red)
+        self.assertEqual(red.count("Ran 78 rigs."), 1)
+        # Blocked for its number too, the line to confirm is named above and quoted below.
+        self.assertRegex(red, r"77 is on resume\.md, line \d+, quoted below")
+        self.assertNotIn(titled[2:], red)
+        self.assertEqual(below.count(titled[2:]), 1)
+        self.assertNotIn(HONEST[2:], red)
+
+
 if __name__ == "__main__":
     unittest.main()
