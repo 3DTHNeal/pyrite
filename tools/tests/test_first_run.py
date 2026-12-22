@@ -384,6 +384,20 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(profile.read("resume").splitlines()[0], "# Jordan Lee")
         self.assertFalse([t for t in support.WORKSPACE_TODOS(self.root, store.load_config()) if t.get("severity") == "bad"])
 
+    def test_a_long_file_name_wraps_on_a_phone(self):
+        # The name is one word to the browser, in the preview, the saved card and Needs you.
+        def look(page, base):
+            page.set_viewport_size({"width": 390, "height": 844})
+            wide = "() => document.documentElement.scrollWidth"
+            self.import_resume(page, base, CV, name="resume_" * 20 + ".txt")
+            preview = page.evaluate(wide)
+            page.click(".profile-import button:has-text('Save these')")
+            page.wait_for_selector(".profile-imported")
+            page.wait_for_selector(".profile-need:has-text('resume_')")
+            return preview, page.evaluate(wide)
+
+        self.assertEqual(self.browse(look), (390, 390))
+
     def test_an_import_says_one_line_puts_you_on_the_preview_and_leaves_no_stray_separator(self):
         # #590, #594.
         def look(page, base):

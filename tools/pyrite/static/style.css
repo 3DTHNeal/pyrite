@@ -679,7 +679,7 @@ textarea { width: 100%; resize: vertical; }
 .profile-card .sum { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .profile-card small { color: var(--ink-3); font-size: 12px; }
 .profile-history > p { margin-bottom: 8px; }
-.profile-history li { border-top: 1px solid var(--line); padding: 7px 0; }
+.profile-history li { border-top: 1px solid var(--line); padding: 7px 0; overflow-wrap: anywhere; }
 .profile-save { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: 13px; }
 .profile-save time { color: var(--ink-3); font: 12px var(--mono); }
 .profile-save .files { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
@@ -910,7 +910,7 @@ textarea { width: 100%; resize: vertical; }
 .profile-import, .profile-imported { display: grid; gap: 10px; margin-bottom: 16px; }
 /* Brought into view under the top bar, which stays over the page. */
 .profile-imported { scroll-margin-top: 72px; }
-.profile-import h3, .profile-imported h3 { margin: 0; font-size: 15px; }
+.profile-import h3, .profile-imported h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .profile-import-name { border: 1px solid var(--line); border-radius: 6px; margin: 0; padding: 6px 12px 10px; display: grid; gap: 4px; min-width: 0; }
 .profile-import-name legend { font-weight: 600; padding: 0 4px; }
 .profile-import-name span { overflow-wrap: anywhere; }
