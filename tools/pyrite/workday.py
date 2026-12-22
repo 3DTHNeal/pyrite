@@ -100,6 +100,8 @@ GRACE_MS = 1500
 # How long before an unchanged list with no match counts as a search's answer. Some tenants leave the last search's
 # list on show under a spinner while the next one loads, and taking it for the answer leaves that answer still to come.
 STALE_MS = 4000
+# How long an entry just found gets to take a click, before the list is read again in case the search's answer replaced it.
+OPTION_MS = 3000
 
 
 def ask(prompt: str) -> str:
@@ -596,7 +598,16 @@ def pick_search(page, selector, wanted: list[str], report: Report, what: str, mu
             return name
         if exact is not None:
             name = _picked_name(exact, wanted)
-            exact.first.click()
+            try:
+                exact.first.click(timeout=OPTION_MS)
+            except Exception:
+                # The entry can be in the whole list a tenant shows first, which the answer then replaces, and a
+                # single-value picker takes an exact match from the answer by itself.
+                chosen, exact = _results(page, allowed, set(), chosen_names=wanted)
+                if chosen is None and exact is None:
+                    raise
+                if exact is not None:
+                    exact.first.click()
             page.wait_for_timeout(300)
             report.filled.append(f"{what}: {name}")
             return name

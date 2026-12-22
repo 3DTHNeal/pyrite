@@ -811,6 +811,32 @@ class Autofill(ClaudeRun):
         self.assertEqual(still_open, 0, "a late answer opened the list again")
 
     @unittest.skipUnless(HAVE_BROWSER, "Playwright's Chromium isn't installed")
+    def test_an_answer_that_replaces_the_list_before_the_click_is_still_a_pick(self):
+        # The entry was in the whole list shown first, and the answer took that list's place, picking the entry itself,
+        # before the click landed. The click then waited 30 seconds for an entry that was gone, and gave up the block.
+        report = workday.Report()
+        found = workday._results
+
+        def slowly(page, *args, **kwargs):
+            answer = found(page, *args, **kwargs)
+            page.wait_for_timeout(800)  # Longer than the fixture's round trip, as on a slow computer.
+            return answer
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(FIXTURE)
+            page.evaluate("window.fullListFirst = true")
+            with mock.patch.object(workday, "SETTLE_MS", 100), mock.patch.object(workday, "_results", side_effect=slowly), \
+                    mock.patch.object(workday, "OPTION_MS", 300):
+                page.set_default_timeout(3000)
+                workday.fill_education(page, [{"school": "Western Prairie University", "degree": "Bachelor of Science",
+                                               "field": "", "gpa": "", "from": "", "to": ""}], report)
+            school = page.evaluate("document.querySelector('[id$=\"--school\"]').dataset.selected || ''")
+            browser.close()
+        self.assertEqual(school, "Western Prairie University")
+        self.assertIn("education 1 school: Western Prairie University", report.filled)
+
+    @unittest.skipUnless(HAVE_BROWSER, "Playwright's Chromium isn't installed")
     def test_a_list_kept_on_show_while_a_slow_search_loads_is_not_its_answer(self):
         # As on Medtronic's tenant: the next search keeps the last one's results on show under a spinner, and its answer
         # opens the list again seconds later. Taking the old results for the answer and closing the list left it open over
