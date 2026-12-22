@@ -1019,7 +1019,7 @@ class RunClaudeNow(ClaudeRun):
     def test_send_first_is_picked_from_every_ready_draft_not_only_this_runs(self):
         # #526: the second run's report said to send its own stretch first, ahead of a strong draft still waiting.
         self.claude_says()
-        self.assertIn(f"Send {self.posting_name()} first.", self.run_it())
+        self.assertIn(f"Send {self.posting_name()} first (read its 1 thing worth a look first).", self.run_it())
         strong = self.posting_name()
         # A posting you picked is written even as a stretch, as one added by hand is.
         self.posting = self.add(source_id="later", company="Fenwick", title="Director of Embedded Software", score=95,
@@ -1047,7 +1047,7 @@ class RunClaudeNow(ClaudeRun):
         self.conn.commit()
         self.claude_says(verdict='{"fit": "good", "reason": "Embedded work."}')
         said = self.run_it()
-        self.assertIn(f"Send {self.posting_name()} first.", said)
+        self.assertIn(f"Send {self.posting_name()} first (read its 1 thing worth a look first).", said)
         self.assertNotIn(f"Send {old}", said)
 
     def test_a_rewrite_after_a_block_is_told_of_the_title_warnings_too(self):
