@@ -975,6 +975,7 @@ def build_state(conn, cfg) -> dict[str, Any]:
     stats = {
         # Ready to send means it can go: a draft whose posting came down can't, though the funnel still has it there.
         "ready": len(sendable),
+        "ready_rewriting": sum(bool(j["refreshing"]) for j in sendable),
         "ready_recheck": sum(bool(j["changed_since_check"]) for j in sendable),
         "ready_closed": sum(j["status"] == "ready" and bool(j["posting_closed_at"]) for j in jobs),
         "awaiting": sum(j["status"] == "applied" for j in jobs),
@@ -1045,7 +1046,9 @@ def build_state(conn, cfg) -> dict[str, Any]:
     not_ready = {kind: why for kind in tasks.LABELS if kind != tasks.AI_USAGE and (why := tasks.not_ready(kind))}
     # What each Claude button would spend, from the postings waiting, the drafts in line, the limits and past runs (#552).
     batch, _ = tailor_line(in_line, cfg, tries, stretch=True, edited=edited)
-    spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line), batch=len(batch))
+    spent = spend.estimates(conn, cfg, judge=sum(map(worth_judging, jobs)), in_line=len(line),
+                            # One Claude is rewriting now isn't written twice, as the button's own count has it (#575).
+                            batch=sum(not j["refreshing"] for j in batch))
     orders = sorted(_setup_orders(cfg) + _nothing_kept_order(jobs, last_run)
                     + _judge_order(jobs, cfg, runs, waiting, not_ready.get(tasks.CLAUDE), spent["runs"][tasks.CLAUDE],
                                    calllimit.judge_said(conn, cfg))

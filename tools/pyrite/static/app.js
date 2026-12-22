@@ -571,9 +571,11 @@ function renderKpis() {
   fill($("kpis"),
     // What To do lists under Send: a draft to check again isn't ready to send until it passes again (#525).
     stat(s.to_send, "ready to send", ["Passed the fact check as it is now, with the posting still up",
-      s.to_send_warned ? `${warnedWords(s.to_send_warned, s.to_send)} something worth a look in ${s.to_send_warned === 1 ? "its" : "their"} panel` : "",
-      s.ready_recheck ? `${s.ready_recheck} more to check again, as ${s.ready_recheck === 1 ? "its" : "their"} files or sources changed since` : "",
-      s.ready_closed ? `${s.ready_closed} more whose posting came down` : ""].filter(Boolean).join(". ") + ".", s.to_send > 0),
+      s.to_send_warned ? `${warnedWords(s.to_send_warned, s.to_send)} something worth a look in ${s.to_send_warned === 1 ? "its" : "their"} panel` : ""].filter(Boolean).join(". ") + ".", s.to_send > 0),
+    // The rest of what the rail counts under Ready to send, each only when there is one, so the two add up (#546).
+    s.ready_recheck ? stat(s.ready_recheck, "to check again", "Files or sources changed since the assay passed it") : null,
+    s.ready_rewriting ? stat(s.ready_rewriting, "being rewritten", "Its new verdict isn't in yet") : null,
+    s.ready_closed ? stat(s.ready_closed, s.ready_closed === 1 ? "posting down" : "postings down", "Passed the fact check, but the posting came down") : null,
     stat(s.applied, "applied", `${s.applied_week} in the last 7 days`),
     stat(s.awaiting, "awaiting reply", s.follow_ups ? `${s.follow_ups} follow-up${s.follow_ups > 1 ? "s" : ""} due` : "No follow-ups due", s.follow_ups > 0),
     // Replies only: a rejection is counted beside it, not inside it, so the rate isn't flattering.
@@ -977,7 +979,7 @@ function closedLine() {
 
 // Each column is also a stage's own page, at #pipeline/ and its slug, which stages.js draws.
 const COLUMNS = [
-  { slug: "tailoring", title: "Being tailored", statuses: ["shortlisted", "needs_fix"], hint: "Claude writes these on the next run, or now with the button", batch: true },
+  { slug: "tailoring", title: "Being tailored", statuses: ["shortlisted", "needs_fix"], batch: true },
   { slug: "ready", title: "Ready to send", statuses: ["ready"], hint: "Read, then apply on the company's site" },
   { slug: "waiting", title: "Waiting to hear", statuses: ["applied"], hint: "Applied, nothing back yet" },
   { slug: "replied", title: "Replied", statuses: ["responded"] },
@@ -1120,6 +1122,28 @@ function flagTone(job, flag) {
 }
 const flagPills = (job) => (job.flags || []).map((flag) => pill(flagTone(job, flag), flag, flagQuote(job, flag)));
 
+// What happens next to a job under Being tailored, in To do's words (#575). It's said once on its card, the column
+// counts its cards by it, and the stage's page goes by the same. A job past the next run's share waits for a later one,
+// and all of them are only in line when a run writes none. In the order the column counts them.
+const TAILOR_NEXT = ["Being rewritten", "Next run", "Later run", "In line", "Held by your limit", "Waits for your pick", "Left to you",
+  "Stopped retrying", "Deadline passed"];
+const TAILOR_SKIPPED = { stretch: "Waits for your pick", score: "Waits for your pick", dealbreaker: "Waits for your pick", edited: "Left to you",
+  build: "Left to you", stuck: "Stopped retrying", expired: "Deadline passed" };
+function tailorNext(job) {
+  if (refreshing(job)) return "Being rewritten";
+  if (!job.queue_place) return TAILOR_SKIPPED[job.queue_skip] || "Left to you";
+  if (runHeld("claude")) return "Held by your limit";
+  const perDay = state.run ? state.run.tailor_per_day : 0;
+  return !perDay ? "In line" : job.queue_place <= perDay ? "Next run" : "Later run";
+}
+
+// Next run 2 · Waits for your pick 1, each kept whole where the line wraps.
+function tailorNextCounts(jobs) {
+  const said = jobs.map(tailorNext);
+  const counts = TAILOR_NEXT.map((next) => [next, said.filter((one) => one === next).length]).filter(([, count]) => count);
+  return counts.map(([next, count], i) => [i ? " · " : "", h("span", { class: "nowrap" }, `${next} ${count}`)]);
+}
+
 // A card shows what you'd act on. Once a job is sent, its score, fit and listing history no longer matter, so only the exceptions stay.
 function cardMeta(job) {
   const sent = !NOT_SENT.includes(job.status);
@@ -1137,7 +1161,7 @@ function cardMeta(job) {
   if (job.fit && !sent) meta.push(pill(FIT_TONE[job.fit] || "muted", job.fit === "skip" ? "Skip" : `${capitalized(job.fit)} fit`, clip(job.fit_reason, CARD_REASON)));
   if (job.refresh && job.refresh.state === "running") meta.push(pill("info", rewriteOf(job).running.replace("…", "")));
   if (job.prep && job.prep.state === "running") meta.push(pill("info", "Writing interview prep"));
-  if (job.status === "needs_fix") meta.push(pill("bad", "Failed assay"));
+  if (job.status === "needs_fix") meta.push(pill("bad", "Blocked"));
   if (job.status === "ready" && job.worth_a_look) meta.push(worthLookPill(job.worth_a_look));
   if (job.changed_since_check && job.changed_since_check.length) meta.push(pill("bad", "Changed since checked", `${job.changed_since_check.join(", ")} changed after the assay passed it`));
   if (job.changed_after_sending && job.changed_after_sending.length) meta.push(pill("bad", "Changed after sending", `${job.changed_after_sending.join(", ")} no longer match the sent copy`));
@@ -1172,13 +1196,14 @@ function renderBoard() {
       h("h3", { tabindex: "-1" }, stageIcon(STAGE_ICONS[col.statuses[0]]), h("span", { class: "column-title" }, col.title),
         // Read as "Ready to send, 5", not "Ready to send5", now that a run's end can put focus here (#576).
         h("span", { class: "visually-hidden" }, ", "), h("span", { class: "column-count" }, jobs.length)),
-      col.hint ? h("div", { class: "column-hint" }, col.hint) : null,
+      col.hint || (col.batch && jobs.length) ? h("div", { class: "column-hint" }, col.hint || tailorNextCounts(jobs)) : null,
       col.batch && (jobs.length || busy) ? h("div", { class: "row" }, h("button", {
         id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
-        "aria-disabled": batchHeld && !busy ? "true" : null, title: batchWhy || batchHeld || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
+        "aria-disabled": batchHeld && !busy ? "true" : null, title: batchWhy || batchHeld || `Have Claude write ${tailorNowSaid()}. Uses your Claude plan.`,
         onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : `${RUNS.tailor.idle}${batchHeld ? LIMIT_REACHED : ""}`)) : null,
       h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
-        h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title), h("span", { class: "meta" }, cardMeta(job))))));
+        h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title),
+        col.batch ? h("span", { class: "next-up" }, tailorNext(job)) : null, h("span", { class: "meta" }, cardMeta(job))))));
   }));
 }
 
@@ -2646,7 +2671,17 @@ function notReady(kind) {
   return (state.not_ready || {})[kind] || "";
 }
 
-// Why Tailor these now can't start, or "". It writes the jobs in line under Being tailored and the stretch fits. One
+// What Tailor these now would write: the jobs in line under Being tailored and the stretch fits, but not a draft Claude
+// is rewriting already. And that in words, for its tooltip and its question (#575).
+const tailorNow = () => state.jobs.filter((j) => (j.queue_place || (j.queue_skip === "stretch" && !j.applied_at)) && !refreshing(j));
+function tailorNowSaid() {
+  const all = tailorNow();
+  const stretch = all.filter((j) => j.queue_skip === "stretch").length;
+  const which = !stretch ? "" : `, ${stretch < all.length ? `${stretch} of them ` : ""}${stretch === 1 ? "a stretch fit" : "stretch fits"} you haven't picked`;
+  return `${plural(all.length, "draft")} now${which}`;
+}
+
+// Why Tailor these now can't start, or "". One
 // under the score bar, held back by a dealbreaker, past its deadline or stuck waits until you pick it, so with only
 // those there it would write nothing, after asking to use your Claude plan. A Claude run writes drafts too, so it waits.
 function tailorWhy() {
@@ -2654,9 +2689,8 @@ function tailorWhy() {
   const tasks = state.tasks || {};
   const why = notReady("tailor") || (tasks.claude && tasks.claude.state === "running" ? `${RUNS.claude.name} is going, and both write drafts, so this waits for it.` : "");
   if (why) return why;
-  const waiting = state.jobs.filter((j) => ["shortlisted", "needs_fix"].includes(j.status));
-  const writes = waiting.some((j) => j.queue_place || (j.queue_skip === "stretch" && !j.applied_at));
-  return writes || !waiting.length ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
+  const waiting = state.jobs.some((j) => ["shortlisted", "needs_fix"].includes(j.status));
+  return tailorNow().length || !waiting ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
 }
 
 // Why a run your limits hold would make no Claude call now, and until about when, or "". Its button stays in the tab
@@ -2741,11 +2775,11 @@ function renderRuns() {
 
 // Each run's question and what it does, which the estimate goes between (#574).
 const RUN_QUESTIONS = {
-  claude: ["Have Claude judge the new postings and tailor the best ones now?", "It can take a while and uses your Claude plan. Each draft still has to pass the assay."],
-  tailor: ["Have Claude write every draft under Being tailored now, stretch jobs included?", "It uses your Claude plan. Each draft still has to pass the assay."],
+  claude: [() => "Have Claude judge the new postings and tailor the best ones now?", "It can take a while and uses your Claude plan. Each draft still has to pass the assay."],
+  tailor: [() => `Have Claude write ${tailorNowSaid()}?`, "It uses your Claude plan. Each draft still has to pass the assay."],
 };
 // The question, then the estimate, what the run does, the rest of the estimate and what it sends.
-const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? `${RUN_QUESTIONS[kind][0]}${spendLead(kind)}\n\n${RUN_QUESTIONS[kind][1]}${spendSaid(kind)}${sendsSaid(kind)}` : "");
+const runQuestion = (kind) => (RUN_QUESTIONS[kind] ? `${RUN_QUESTIONS[kind][0]()}${spendLead(kind)}\n\n${RUN_QUESTIONS[kind][1]}${spendSaid(kind)}${sendsSaid(kind)}` : "");
 
 // A writing run stops when something under profile/ changes while Claude writes. When the change was yours, these say
 // so: that one warning clears and the job's timeline keeps that you said it. Again also starts the same kind of run.
@@ -4301,14 +4335,17 @@ function rewriteRefused(kind, why) {
   $("refresh-error").scrollIntoView({ block: "nearest" });
 }
 
+// A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569). For
+// the question of any rewrite, here and on Being tailored.
+const editsLost = (job) => (job.hand_edited
+  ? "\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept." : "");
+
 async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
   const waits = rewriteWaits(job);
   if (waits) return rewriteRefused(kind, waits);
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
-  // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
-  const edits = job.hand_edited ? `\n\nYou edited this draft by hand since Claude wrote it. The rewrite starts again from scratch, so your edits won't be kept.` : "";
   // A new letter can't clear a resume's findings, so on a draft blocked for its resume the question says that first and
   // what does, and that the letter is judged on the letter alone (#573).
   const resumeFirst = which === "letter" && job.resume_blocks;
@@ -4316,7 +4353,7 @@ async function startRefresh(job, which, askEl) {
     + "Edit the draft does that. A new cover letter won't.\n\nHave Claude rewrite the cover letter anyway?" : kind.question;
   const kept = resumeFirst ? "The new letter is kept if the letter passes the assay, and the draft stays blocked for its resume. "
     + "A failed try here doesn't count against the daily run's tries." : "The new version only replaces this one if it passes the assay.";
-  const question = `${lead}${spendLead(kind.spend)}${said}${edits}\n\nIt takes a few minutes and uses your Claude plan. ${kept} ${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
+  const question = `${lead}${spendLead(kind.spend)}${said}${editsLost(job)}\n\nIt takes a few minutes and uses your Claude plan. ${kept} ${kind.kept}${spendSaid(kind.spend)}${sendsSaid(kind.spend)}`;
   if (!window.confirm(question)) return;
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);

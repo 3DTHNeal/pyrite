@@ -282,12 +282,13 @@ td.empty-state .stage-icon { display: block; margin: 0 auto 8px; }
 .column-hint { color: var(--ink-3); font-size: 12px; padding: 0 6px 8px; }
 .column > .row { padding: 0 2px 8px; }
 /* Columns run to the bottom of the window, so a long one scrolls in place and the page doesn't. */
-.cards { display: grid; gap: 6px; max-height: max(320px, calc(100vh - 250px)); overflow-y: auto; }
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: max(320px, calc(100vh - 250px)); overflow-y: auto; }
 .card { display: block; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 11px; cursor: pointer; box-shadow: var(--shadow); transition: border-color .12s, box-shadow .12s, transform .12s; }
 .card:hover { border-color: var(--accent); box-shadow: var(--shadow-lift); transform: translateY(-1px); }
 @media (prefers-reduced-motion: reduce) { .card, .card:hover { transition: none; transform: none; } }
 .card .co { display: block; font-weight: 700; overflow-wrap: anywhere; }
 .card .ti { display: block; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.card .next-up { display: block; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
 .card .meta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 6px; font-size: 12px; color: var(--ink-3); }
 .pill { --tone: var(--ink-3); display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.35; padding: 0 7px; border-radius: 999px; color: var(--tone); border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); background: color-mix(in srgb, var(--tone) 12%, transparent); white-space: nowrap; }
 .pill[title] { cursor: help; }
@@ -358,9 +359,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 #radar.track-folded .fold-track, #radar.posted-folded .fold-posted { display: block; }
 #radar.signals-folded .fold-signals { display: flex; }
 #radar.posted-folded td.pay { white-space: normal; }
-/* A long signal, such as Pays well above similar roles, wraps rather than holding its column open. Half a line's height
+/* A long signal, such as Pays well above similar roles, wraps rather than holding its column open or being cut off in a card (#630). Half a line's height
    rounds a one-line pill as fully as the usual 999px, and keeps a two-line one's corners clear of its words. */
-#radar .pill { white-space: normal; border-radius: 9px; }
+#radar .pill, .card .pill { white-space: normal; border-radius: 9px; }
 .row-actions .btn + .btn { margin-left: 4px; }
 .btn.small { padding: 2px 8px; font-size: 12px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -498,9 +499,9 @@ textarea { width: 100%; resize: vertical; }
   main { padding: 14px 16px 48px; }
   .order { grid-template-columns: 76px minmax(0, 1fr); }
   /* An item's button, such as Run Claude now, goes under its words, which then have the width to be read. */
-  .order-list li { flex-wrap: wrap; }
-  .order-list li > .order { flex-basis: 100%; }
-  .order-list li > .dismiss { margin: 0 0 6px 98px; }
+  .order-list li, .group-head { flex-wrap: wrap; }
+  .order-list li > .order, .group-head > .order { flex-basis: 100%; }
+  .order-list li > .dismiss, .group-head > .dismiss { margin: 0 0 6px 98px; }
   .group-toggle { grid-template-columns: 76px minmax(0, 1fr) 14px; }
   .group-items { padding-left: 24px; }
   #radar-search, #archive-search { width: 100%; }
@@ -956,6 +957,7 @@ textarea { width: 100%; resize: vertical; }
 .draft-edit { width: 100%; font: 12.5px/1.5 var(--mono); }
 .draft-lines > li { margin-bottom: 6px; }
 .rewrite-row { flex-wrap: wrap; }
+.rewrite-row + .row { margin-top: 6px; }
 .rewrite-ask { flex: 1 1 100%; min-width: 0; }
 .answer-text { white-space: pre-wrap; }
 

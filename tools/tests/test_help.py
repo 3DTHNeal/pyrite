@@ -302,6 +302,7 @@ class InTheBrowser(Folder, Base):
     def test_the_privacy_page_is_linked_by_its_title_and_go_to_finds_it(self):
         # Round 3's QA, bug 14: the link read "docs/privacy.md", and Go to found nothing for "privacy".
         def look(page):
+            page.wait_for_function("() => state !== null")  # Help draws before the state is in, which Go to reads.
             return page.evaluate("""() => {
                 const box = document.createElement('p');
                 box.append(...withDocs("Help's page docs/privacy.md lists it all."));
