@@ -584,6 +584,18 @@ function renderKpis() {
       s.accepted ? `${s.accepted} accepted` : ""].filter(Boolean).join(", ")));
 }
 
+// Fill a box that may hold a fold, keeping it open, and focus on it, since the page draws itself again every few seconds
+// while a run goes (#600).
+function refillFold(box, ...parts) {
+  const was = box.querySelector("details");
+  const open = Boolean(was && was.open);
+  const focused = Boolean(was && was.querySelector("summary") === document.activeElement);
+  fill(box, ...parts);
+  const now = box.querySelector("details");
+  if (now && open) now.open = true;
+  if (now && focused) now.querySelector("summary").focus({ preventScroll: true });
+}
+
 // The report names jobs as they stood when it was written. Once you've applied or passed since, fold it away and say so.
 // The field report, which names jobs as they stood when the run ended. Once a job it names has moved on, or To do's
 // Send first is another draft, it folds away under what's changed and the draft to send first now (#547), so the
@@ -598,9 +610,17 @@ function renderBriefing() {
     changed.length === 1 ? `${changed[0].name} is ${changed[0].now} now`
       : changed.length ? `${changed.length} jobs it names have moved on: ${changed.map((c) => `${c.name}, ${c.now}`).join("; ")}` : ""].filter(Boolean);
   const pick = !b.pick ? "" : b.pick.now ? ` Send ${b.pick.now} first now${b.pick.was ? `, not ${b.pick.was}` : ""}.` : " Nothing is ready to send now.";
+  const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
+  // A run that failed leads with one marked line and the step that fits its cause. The long detail is folded, and said
+  // nowhere else (#600).
+  if (b.failed) {
+    return refillFold($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`),
+      h("div", { class: "callout bad failed-report" }, h("strong", {}, b.failed.line), h("p", {}, b.failed.next),
+        b.failed.detail ? h("details", {}, h("summary", {}, `What the run did${parts.length || pick ? `. Out of date: ${why}.${pick}` : ""}`),
+          h("p", {}, b.failed.detail)) : null));
+  }
   // A space between, so a screen reader reading the report it's focused on says "just now Judged", not "nowJudged".
   if (!parts.length && !pick) return fill($("briefing"), h("span", { class: "when" }, `Field report, ${ago(b.ts)}`), " ", b.body);
-  const why = parts.length ? parts.join("; ") : "its draft to send first has changed";
   return fill($("briefing"), h("details", { class: "stale-report" },
     h("summary", {}, `Field report from ${ago(b.ts)} is out of date: ${why}.${pick} The list below is current.`),
     h("p", {}, b.body)));
@@ -811,7 +831,9 @@ function firstSteps(after = false) {
   const guide = h("a", { href: "#help/first-week" }, "Your first week");
   const press = (id, label) => {
     const button = $(id);
-    return button && !button.disabled ? h("button", { class: "btn small", type: "button", onclick: () => button.click() }, label) : null;
+    const held = id === RUNS.claude.button ? runHeld("claude") : "";
+    return button && !button.disabled ? h("button", { class: "btn small", type: "button", "aria-disabled": held ? "true" : null, title: held || null,
+      onclick: () => button.click() }, `${label}${held ? LIMIT_REACHED : ""}`) : null;
   };
   const kept = state.jobs.filter((j) => j.status === "new").length;
   // Boards that failed when nothing was read: that's no connection or a wrong address, not filters leaving postings out.
@@ -1115,6 +1137,7 @@ const columnOrder = (col, jobs) => (col.statuses.includes("applied")
 
 function renderBoard() {
   const batchWhy = tailorWhy();
+  const batchHeld = batchWhy ? "" : runHeld("tailor");
   fill($("board"), COLUMNS.map((col) => {
     const jobs = columnOrder(col, state.jobs.filter((j) => col.statuses.includes(j.status)));
     const task = (state.tasks || {}).tailor;
@@ -1127,8 +1150,8 @@ function renderBoard() {
       col.hint ? h("div", { class: "column-hint" }, col.hint) : null,
       col.batch && (jobs.length || busy) ? h("div", { class: "row" }, h("button", {
         id: "run-tailor", class: "btn primary", type: "button", disabled: busy || Boolean(batchWhy),
-        title: batchWhy || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
-        onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle)) : null,
+        "aria-disabled": batchHeld && !busy ? "true" : null, title: batchWhy || batchHeld || "Have Claude write every draft in line now, and the stretch fits. Uses your Claude plan.",
+        onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : `${RUNS.tailor.idle}${batchHeld ? LIMIT_REACHED : ""}`)) : null,
       h("div", { class: "cards" }, jobs.map((job) => h("button", { class: "card", type: "button", "data-id": job.id, onclick: () => openJob(job.id, jobs.map((j) => j.id)) },
         h("span", { class: "co clamp" }, job.company), h("span", { class: "ti clamp" }, job.title), h("span", { class: "meta" }, cardMeta(job))))));
   }));
@@ -2611,6 +2634,11 @@ function tailorWhy() {
   return writes || !waiting.length ? "" : "Nothing here is in line, so this would write nothing. Tailor this one first puts a job in line.";
 }
 
+// Why a run your limits hold would make no Claude call now, and until about when, or "". Its button stays in the tab
+// order, says the limit is reached and, pressed, says why rather than asking a question whose answer is none (#586).
+const LIMIT_REACHED = " (limit reached)";
+const runHeld = (kind) => (["claude", "tailor"].includes(kind) && !state.demo && state.spend && state.spend.held) || "";
+
 // The scheduled runs waiting their turn behind a pan or the other writing run, by kind, and not going yet.
 function waitingRuns() {
   const tasks = state ? state.tasks || {} : {};
@@ -2618,10 +2646,16 @@ function waitingRuns() {
   return Object.keys(RUNS).filter((kind) => waiting[kind] && !(tasks[kind] && tasks[kind].state === "running"));
 }
 
+// Why a run failed, short: the cause, that nothing was lost and the step that fits, for one that Claude failed. The
+// detail of any other is short already (#600).
+const claudeFailed = (task) => Boolean(task.problem && task.problem.kind === "claude_failed");
+const failedSaid = (task) => (claudeFailed(task) ? `${task.problem.why}. ${task.problem.kept} ${task.problem.next}` : task.detail);
+
 function renderRuns() {
   const tasks = state.tasks || {};
   const waits = waitingRuns();
   const lines = runError ? [h("span", { class: "alert" }, runError)] : [];
+  if (runHeld("claude")) lines.push(h("span", {}, runHeld("claude")));
   let running = false;
   for (const [kind, run] of Object.entries(RUNS)) {
     const task = tasks[kind];
@@ -2634,8 +2668,11 @@ function renderRuns() {
       const why = notReady(kind);
       if (!("idleTitle" in button.dataset)) button.dataset.idleTitle = button.title;
       button.disabled = busy || Boolean(state.demo) || Boolean(why);
-      button.textContent = busy ? run.busy : run.idle;
-      button.title = state.demo ? DEMO_NO_RUNS : why || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
+      const held = button.disabled ? "" : runHeld(kind);
+      button.textContent = busy ? run.busy : `${run.idle}${held ? LIMIT_REACHED : ""}`;
+      if (held) button.setAttribute("aria-disabled", "true");
+      else button.removeAttribute("aria-disabled");
+      button.title = state.demo ? DEMO_NO_RUNS : why || held || (kind === "sweep" && mailSends() ? SWEEP_GMAIL_TITLE : button.dataset.idleTitle);
     }
     if (waits.includes(kind)) {
       const wait = state.waiting[kind];
@@ -2646,7 +2683,10 @@ function renderRuns() {
     const ended = task.finished_at || task.started_at;
     if (busy) lines.push(h("span", {}, `${run.name}, started ${ago(task.started_at)}: ${task.detail}`));
     else if (task.state === "failed") {
-      lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${task.detail}`));
+      lines.push(h("span", { class: "alert" }, `${run.name} ${task.stopped ? "was stopped" : "failed"} ${ago(ended)}: ${failedSaid(task)}`));
+      // The Claude run's detail is under its field report. A batch leaves none, so its own is folded here.
+      if (claudeFailed(task)) lines.push(kind === "claude" ? h("span", {}, "The field report on To do has the details.")
+        : h("details", {}, h("summary", {}, "What the batch did"), h("p", {}, task.problem.detail)));
       if (task.problem && task.problem.kind === "profile_changed") lines.push(profileChangeAnswers(kind, task, tasks));
     } else if (task.state === "cleared") {
       if (Date.now() - toDate(task.cleared_at).getTime() < RUN_RESULT_SHOWN_FOR) {
@@ -2656,7 +2696,7 @@ function renderRuns() {
       lines.push(h("span", {}, `${run.name} finished ${ago(ended)}. ${kind === "claude" ? "Its field report is on the To do page." : task.detail}`));
     }
   }
-  fill($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
+  refillFold($("runs"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
   // With Gmail as your mail, Check boards now starts a Claude run on it, so what that sends is said beside it (#542).
   const sweepSends = $("sweep-sends");
   if (sweepSends) {
@@ -2692,12 +2732,14 @@ function profileChangeAnswers(kind, task, tasks) {
   const why = state.demo ? DEMO_NO_RUNS : notReady(kind)
     || (writing ? `${RUNS[writing].name} is going, and both write drafts, so this waits for it.` : "");
   const asking = acceptPrompt && acceptPrompt.id === task.id;
+  const held = why ? "" : runHeld(kind);
   const answers = h("span", { class: "row run-answers" },
     h("button", { class: "btn small", type: "button", disabled: asking, title: "Clear this warning. The job's timeline keeps that you said so.",
       onclick: () => acceptProfileChange(kind, task, false) }, "I made this change"),
     h("button", { class: "btn small", type: "button", disabled: asking || Boolean(why),
-      title: why || "Clear this warning and start the run again. Uses your Claude plan.",
-      onclick: () => acceptProfileChange(kind, task, true) }, kind === "tailor" ? "I made it, tailor again" : "I made it, run Claude again"));
+      "aria-disabled": held ? "true" : null, title: why || held || "Clear this warning and start the run again. Uses your Claude plan.",
+      onclick: () => (held ? toast(held) : acceptProfileChange(kind, task, true)) },
+    `${kind === "tailor" ? "I made it, tailor again" : "I made it, run Claude again"}${held ? LIMIT_REACHED : ""}`));
   return asking ? h("span", { class: "stack" }, answers, acceptPrompt.el) : answers;
 }
 
@@ -2724,6 +2766,7 @@ async function acceptProfileChange(kind, task, retry) {
 }
 
 async function startRun(kind) {
+  if (runHeld(kind)) return toast(runHeld(kind));
   if (RUN_QUESTIONS[kind] && !window.confirm(runQuestion(kind))) return;
   runError = "";
   if (kind === "claude") claudeRefused = "";
@@ -2744,10 +2787,16 @@ function healthCheck(id) {
 }
 
 // Pyrite's own health, in the status pop-up: a line for each check that warns or fails. A failure counts as a problem
-// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice.
+// on the status line, as a failed run does. A run that failed is said by the runs line above, so it isn't said twice, nor
+// are the calls to Claude that failed it (#600).
 function renderHealth() {
+  const saidAbove = Object.keys(RUNS).some((kind) => {
+    const task = (state.tasks || {})[kind];
+    return task && task.state === "failed" && claudeFailed(task);
+  });
   const checks = ((state.health && state.health.checks) || []).filter((check) =>
-    ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed"));
+    ["warn", "fail"].includes(check.state) && !(["pan", "run"].includes(check.id) && check.cause === "failed")
+    && !(check.id === "claude" && saidAbove));
   const lines = checks.map((check) => h("span", { class: check.state === "fail" ? "alert" : "caution" },
     `${check.label}: ${check.detail}${check.since ? ` Noticed ${ago(check.since)}.` : ""}`));
   fill($("health"), lines.flatMap((line, index) => (index ? [h("br"), line] : [line])));
@@ -2818,7 +2867,7 @@ function refreshEnded(job) {
 function runEnded(kind, task, focusWas) {
   const run = RUNS[kind];
   if (task.state === "failed") {
-    announce(`${run.name} ${task.stopped ? "was stopped" : "failed"}: ${task.detail}`);
+    announce(`${run.name} ${task.stopped ? "was stopped" : "failed"}: ${failedSaid(task)}`);
     return;
   }
   if (task.state !== "done") return;
@@ -4155,8 +4204,24 @@ const REWRITES = {
 };
 const rewriteOf = (job) => REWRITES[(job.refresh && job.refresh.which) || "resume"] || REWRITES.resume;
 
+// Why a rewrite waits: a run that's going may be writing this blocked draft now, so the two would write over each other
+// (#261). The server refuses it too (refresh.waits); this says so before asking to spend your Claude plan.
+function rewriteWaits(job) {
+  const tasks = state.tasks || {};
+  const run = job.status !== "needs_fix" ? null : tasks.claude && tasks.claude.state === "running" ? "daily run"
+    : tasks.tailor && tasks.tailor.state === "running" ? "tailoring batch" : null;
+  return run ? `The ${run} may be rewriting this draft now. Rewrite it once that run is done.` : "";
+}
+
+function rewriteRefused(kind, why) {
+  fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, why)));
+  $("refresh-error").scrollIntoView({ block: "nearest" });
+}
+
 async function startRefresh(job, which, askEl) {
   const kind = REWRITES[which];
+  const waits = rewriteWaits(job);
+  if (waits) return rewriteRefused(kind, waits);
   const ask = askEl ? askEl.value.trim() : "";
   const said = ask ? `\n\nYour line for it: “${ask}”` : "";
   // A rewrite starts again from the posting and the fact bank, so the edits you made by hand won't be in it (#569).
@@ -4173,8 +4238,7 @@ async function startRefresh(job, which, askEl) {
   try {
     await act(job.id, { action: kind.action, ask }, ["rewriteAsk"]);
   } catch (err) {
-    fill($("refresh-error"), h("div", { class: "callout bad" }, h("strong", {}, `Couldn't start ${kind.label}`), h("p", {}, err.message)));
-    $("refresh-error").scrollIntoView({ block: "nearest" });
+    rewriteRefused(kind, err.message);
   }
 }
 

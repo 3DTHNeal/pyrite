@@ -9,9 +9,11 @@ A run asks before each call, never during one, so it stops between steps: a draf
 that passed keeps its warnings rather than spend a call clearing them. A one-job run, such as Refresh resume, asks you
 first every time and isn't held by these.
 """
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import claude_code
+from .util import clock, day
 
 PER_RUN, PER_WEEK = "max_calls", "max_calls_week"
 WHERE = "Settings › Daily run"
@@ -41,6 +43,60 @@ def _limit(count: int, limit: int, per: str) -> str:
 
 def week_reached(count: int, limit: int) -> str:
     return f"the last {claude_code.WEEK_DAYS} days made {calls(count)}, {_limit(count, limit, 'week')}"
+
+
+def until(conn, cfg: dict[str, Any], now: datetime | None = None) -> str:
+    """About when the weekly limit lifts, as "until about Tue Dec 22": when enough of the last 7 days' calls are over 7
+    days old for a run to make one (#586). "" with no weekly limit or with room under it. "About", since a run on one
+    job started meanwhile counts too, and puts it off."""
+    now = now or datetime.now(UTC)
+    limit = limits(cfg)[1]
+    if not limit:
+        return ""
+    made = [row[0] for row in conn.execute("SELECT ts FROM claude_runs WHERE ts >= ? ORDER BY ts", (claude_code.week_start(now),))]
+    if len(made) < limit:
+        return ""
+    lifts = (datetime.fromisoformat(made[len(made) - limit]) + timedelta(days=claude_code.WEEK_DAYS)).astimezone()
+    return f"until about {clock(lifts)} today" if lifts.date() == now.astimezone().date() else f"until about {day(lifts)}"
+
+
+def held(conn, cfg: dict[str, Any]) -> str:
+    """Why a run your limits hold would make no call now, for its button to say instead of asking (#586). "" when it
+    could make one."""
+    limit = limits(cfg)[1]
+    when = until(conn, cfg)
+    return (f"{_first_up(week_reached(week_used(conn), limit))}, so a run makes none {when}. {WHERE} sets the limit."
+            if when else "")
+
+
+def passing(conn, cfg: dict[str, Any], high: int, run: str) -> str:
+    """For the question of a run the limits don't hold, such as Refresh resume, whose calls still count: that the week's
+    limit is passed, or could be by a run of up to `high` calls (#586). `run` is what to call it: "one-job run"."""
+    limit = limits(cfg)[1]
+    if not limit:
+        return ""
+    used = week_used(conn)
+    if used > limit:
+        return f"You're past your weekly limit of {limit} ({used} so far); this {run} isn't held by it."
+    if used == limit:
+        return f"You've reached your weekly limit of {limit}; this {run} isn't held by it."
+    if used + high > limit:
+        return f"This could take you past your weekly limit of {limit} ({used} so far); a {run} isn't held by it."
+    return ""
+
+
+def check(cfg: dict[str, Any], worst: int) -> dict[str, Any]:
+    """`pyrite doctor`'s line for the limits (#586). `worst` is the most calls a daily run makes without one."""
+    per_run, per_week = limits(cfg)
+    parts = ([f"{per_run} a run"] if per_run else []) + ([f"{per_week} a week"] if per_week else [])
+    if parts:
+        return {"ok": True, "what": f"Claude call limits: {', '.join(parts)}", "fix": ""}
+    return {"ok": None, "what": "Claude call limits: no limit set",
+            "fix": f"A daily run, scheduled or not, can make up to {calls(worst)} with your settings. {WHERE} sets a limit."}
+
+
+def _first_up(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def room(conn, cfg: dict[str, Any]) -> tuple[int | None, str]:
@@ -109,16 +165,21 @@ def _waits(postings: int, drafts: int) -> str:
     return "waits" if postings + drafts == 1 else "wait"
 
 
-def stopped(why: str, postings: int, drafts: int) -> str:
-    """The field report's sentence for a run a limit stopped, with what waits for the next one."""
+def _holds(when: str) -> str:
+    return f" The limit holds {when}." if when else ""
+
+
+def stopped(why: str, postings: int, drafts: int, when: str = "") -> str:
+    """The field report's sentence for a run a limit stopped, with what waits for the next one. `when` is until()'s,
+    for the week's limit: a run's own lifts with the next run."""
     left = waiting(postings, drafts)
     if not left:
-        return f"{why}."
-    return f"{why}; {left} {_waits(postings, drafts)} for the next run."
+        return f"{why}.{_holds(when)}"
+    return f"{why}; {left} {_waits(postings, drafts)} for the next run.{_holds(when)}"
 
 
-def skipped_said(skipped: str, postings: int, drafts: int) -> str:
-    """The field report of a run the week's limit skipped: why, what waits, and where the limit is set."""
+def skipped_said(skipped: str, postings: int, drafts: int, when: str = "") -> str:
+    """The field report of a run the week's limit skipped: why, what waits, until about when, and where it's set."""
     left = waiting(postings, drafts)
     waits = f" {left[0].upper()}{left[1:]} {_waits(postings, drafts)} for a run under it." if left else ""
-    return f"{skipped}{waits} {WHERE} sets the limit."
+    return f"{skipped}{waits}{_holds(when)} {WHERE} sets the limit."

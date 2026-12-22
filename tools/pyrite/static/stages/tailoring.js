@@ -349,11 +349,12 @@ function tailoringFixCard(job, ctx, line, settings, next) {
 function tailoringRefresh(job, detail) {
   if (detail && !detail.can_refresh) return null;
   const busy = tailoringRefreshing(job);
+  const waits = rewriteWaits(job);
   const button = stageAct(job, busy ? "Refreshing resume…" : "Refresh resume", { action: "refresh_resume" }, {
     cls: "btn small", done: `Claude is rewriting the resume for ${job.company}. It replaces the draft only if it passes.`,
     ask: `Have Claude rewrite this resume from the posting and your fact bank?${spendLead("refresh")}\n\nIt takes a few minutes and uses your Claude plan. The new version only replaces this one if it passes the assay.${spendSaid("refresh")}${sendsSaid("refresh")}`,
-    title: inDemo() ? DEMO_NO_RUNS : "Claude rewrites the resume now, told what the assay found, up to three tries. Uses your Claude plan." });
-  button.disabled = busy || inDemo() || !detail;
+    title: inDemo() ? DEMO_NO_RUNS : waits || "Claude rewrites the resume now, told what the assay found, up to three tries. Uses your Claude plan." });
+  button.disabled = busy || inDemo() || !detail || Boolean(waits);
   return tailoringNamed(button, job);
 }
 
@@ -443,9 +444,10 @@ function tailoringBatchButton() {
   const tasks = state.tasks || {};
   const busy = Boolean(tasks.tailor && tasks.tailor.state === "running");
   const why = tailorWhy();
-  return h("button", { class: "btn primary", type: "button", disabled: busy || Boolean(why),
-    title: why || "Have Claude write everything in line now, and the stretch fits, without waiting for the daily run or its limit. Drafts it has stopped retrying are left alone. Uses your Claude plan.",
-    onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : RUNS.tailor.idle);
+  const held = busy || why ? "" : runHeld("tailor");
+  return h("button", { class: "btn primary", type: "button", disabled: busy || Boolean(why), "aria-disabled": held ? "true" : null,
+    title: why || held || "Have Claude write everything in line now, and the stretch fits, without waiting for the daily run or its limit. Drafts it has stopped retrying are left alone. Uses your Claude plan.",
+    onclick: () => startRun("tailor") }, busy ? RUNS.tailor.busy : `${RUNS.tailor.idle}${held ? LIMIT_REACHED : ""}`);
 }
 
 stagePage("tailoring", {

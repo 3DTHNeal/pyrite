@@ -1188,7 +1188,7 @@ class RunClaudeNow(ClaudeRun):
         with mock.patch.object(daily, "find_claude", return_value="claude"):
             self.assertFalse(tasks.run(self.conn, CFG, signed_out))
         self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["state"], "failed")
-        self.assertIsNone(tasks.latest(self.conn)[tasks.CLAUDE]["problem"])
+        self.assertEqual(tasks.latest(self.conn)[tasks.CLAUDE]["problem"]["kind"], "claude_failed")
         with self.assertRaisesRegex(ValueError, "isn't showing any more"):
             tasks.accept_profile_change(self.conn, signed_out)  # Any other failure stays until a run gets past it.
         with self.assertRaisesRegex(ValueError, "isn't showing any more"):

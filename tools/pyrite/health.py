@@ -12,6 +12,7 @@ three steps and never raises, so a check that breaks can't stop the run that cal
 fifteen minutes, and each run when it ends, so the pan and the daily run watch each other; `pyrite health` lets
 anything else watch too.
 """
+import json
 import shutil
 import sqlite3
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from pathlib import Path
 from time import monotonic as time_now
 from typing import Any
 
-from . import backup, doctor, inbox, interviews, notify, schedule, store, tasks
+from . import backup, doctor, inbox, interviews, notify, schedule, store, tasks, whyfailed
 from .discover import BOARD_KINDS
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
@@ -209,6 +210,15 @@ def _run(conn, check_id: str, now: datetime, own: dict[str, Any] | None, paused:
     return _found(check_id, label, OK, f"Last ran {_when(last, now)}.")
 
 
+def _why_failing(conn, ts: str) -> str:
+    """The cause and next step of the failed run whose call at `ts` this was, so an overloaded Claude isn't put down to
+    a sign-in (#600). "" for a run on one job, whose own panel says why."""
+    row = conn.execute("SELECT problem FROM tasks WHERE ok = 0 AND started_at <= ? AND finished_at >= ? AND problem IS NOT NULL "
+                       "ORDER BY id DESC LIMIT 1", (ts, ts)).fetchone()
+    problem = json.loads(row["problem"]) if row else {}
+    return whyfailed.short(problem) if problem.get("kind") == whyfailed.KIND else ""
+
+
 def _claude(conn, now: datetime) -> dict[str, Any]:
     rows = conn.execute("SELECT ts, ok FROM claude_runs WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 20",
                         (_iso(now - CLAUDE_WINDOW),)).fetchall()
@@ -220,12 +230,13 @@ def _claude(conn, now: datetime) -> dict[str, Any]:
     if not rows:
         # Nothing to judge by, which isn't the same as working again: a problem stays open until a call works.
         return _found("claude", "Claude calls", OFF, "No calls in the last three days.", UNCHECKED)
+    known = _why_failing(conn, rows[0]["ts"]) if failing else ""
     if failing >= CLAUDE_FAILS:
-        return _found("claude", "Claude calls", FAIL, f"The last {failing} calls to Claude failed. Settings › Claude Code "
-                                                      "says whether it's signed in.", "failing")
+        return _found("claude", "Claude calls", FAIL, f"The last {failing} calls to Claude failed" + (
+            f": {known}" if known else ". Settings › Claude Code says whether it's signed in."), "failing")
     if failing:
         return _found("claude", "Claude calls", WARN, f"The last {'call' if failing == 1 else f'{failing} calls'} to "
-                                                      "Claude failed.", "failing")
+                                                      f"Claude failed{f': {known}' if known else '.'}", "failing")
     return _found("claude", "Claude calls", OK, f"The last call worked, {_when(_at(rows[0]['ts']), now)}.")
 
 
